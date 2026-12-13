@@ -235,6 +235,30 @@ tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,
   No real-GPU measurement was available in the test environment; a real
   GPU should handle ~530 active draws easily, but use `?lowfx=1` on
   weak devices (disables shadows/post-processing/sky dome).
+- v4 truck remodel round 2 (supersedes the v3 front/cab construction;
+  dimensions, 6x4 layout, physics constants, hitch points and test
+  hooks unchanged): cab shell rebuilt as a lofted rounded-rectangle
+  profile (front corners r0.30→0.42 wrapping the glass, raked front
+  above the windshield base, crowned roof edge — envelope still
+  6.80 m × 2.50 m, roof 3.36 m class), nearly full-width curved
+  cylinder-segment windshield (R3.4 m) with interior-hint canvas
+  (dash band, headrests, driver-seat wheel), thin tinted visor strip
+  with end markers, large blank front panel, trapezoidal centre
+  grille (3 alu bars over dark slots, plain dark badge recess — no
+  coloured plate, corner intake slots), low flush bumper-corner
+  headlights (~0.45×0.30 m, one projector + indicator strip) in a
+  full-width body-colour bumper with black plate recess. Loop-tube
+  mirrors with visible cab connections + round kerb mirror, two-part
+  door glass quads, 5-segment arch trim, extruded-profile sculpted
+  roof deflector, lathed bulge-sidewall tyres with recessed dished
+  steel rims (tractor + trailer bogie), subtle trailer posts,
+  smaller fleet livery with thin low green stripe, off-white
+  `#eef0ee` canvas-shaded paint (green only as thin lower band/
+  stripe + door name). Scene meshes 1,830 → 1,779. Screenshots:
+  `docs/screenshots/v4-01..04` + `v4-compare-*` (game vs reference).
+  Verified: build passes; cab camera, keyboard drive, simulatePad
+  (RT + stick steer), wrong-depot interact (phase unchanged) and a
+  full autopilot delivery (NT$2,430) pass with 0 page errors.
 - v3 truck remodel (supersedes the v2 truck): fictional Japanese
   wide-cab COE 6x4 at real Super Great-class proportions — tractor
   6.80 m long / 2.5 m cab / roof 3.36 m, bogie axles 3.15 m + 4.52 m

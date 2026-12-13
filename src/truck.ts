@@ -1,6 +1,6 @@
 import {
   Scene, Vector3, MeshBuilder, StandardMaterial, Color3, TransformNode,
-  Color4, DynamicTexture,
+  Color4, DynamicTexture, Mesh, VertexData, Quaternion,
 } from "@babylonjs/core";
 import { solidMaterial, trailerSideMaterial, shopSignMaterial } from "./textures";
 import type { Collider, ConeProp } from "./world";
@@ -39,6 +39,87 @@ export interface TruckTelemetry {
  * Havok (when available) still powers static world bodies and dynamic
  * props (crates, barrels, cones); see havok.ts / world.ts.
  */
+/** Shared steel-wheel materials (v4): tread-band tyre texture + dished
+ *  rim-face canvas (vent holes, dish shading, hub ring). */
+function wheelMaterials(scene: Scene, prefix: string) {
+  const tyreTex = new DynamicTexture(prefix + "TyreTread", { width: 256, height: 64 }, scene, true);
+  {
+    const c = tyreTex.getContext() as CanvasRenderingContext2D;
+    c.fillStyle = "#17181b"; c.fillRect(0, 0, 256, 64);
+    c.strokeStyle = "#26292e"; c.lineWidth = 9;
+    for (let i = -2; i < 10; i++) { c.beginPath(); c.moveTo(i * 32, 66); c.lineTo(i * 32 + 30, -2); c.stroke(); }
+    c.fillStyle = "rgba(255,255,255,0.05)"; c.fillRect(0, 28, 256, 7);
+    tyreTex.uScale = 7; tyreTex.wrapU = 1; tyreTex.update();
+  }
+  const tyreMat = new StandardMaterial(prefix + "TyreMat", scene);
+  tyreMat.diffuseTexture = tyreTex; tyreMat.specularColor = new Color3(0.06, 0.06, 0.06);
+  const rimTex = new DynamicTexture(prefix + "RimFace", { width: 256, height: 256 }, scene, true);
+  {
+    const c = rimTex.getContext() as CanvasRenderingContext2D;
+    c.fillStyle = "#8f969d"; c.fillRect(0, 0, 256, 256);
+    const circ = (r: number, style: string) => { c.fillStyle = style; c.beginPath(); c.arc(128, 128, r, 0, Math.PI * 2); c.fill(); };
+    circ(127, "#c9ced3"); circ(114, "#a3aab0"); circ(96, "#878e95"); circ(64, "#9ba2a8"); circ(58, "#a8aeb4");
+    // dish shading: darker lower arc, light catch upper-left
+    const grad = c.createLinearGradient(0, 20, 0, 236);
+    grad.addColorStop(0, "rgba(255,255,255,0.10)"); grad.addColorStop(0.55, "rgba(0,0,0,0)"); grad.addColorStop(1, "rgba(0,0,0,0.16)");
+    c.fillStyle = grad; c.beginPath(); c.arc(128, 128, 96, 0, Math.PI * 2); c.fill();
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.31;
+      const hx = 128 + Math.cos(a) * 78, hy = 128 + Math.sin(a) * 78;
+      c.fillStyle = "#c3c9ce"; c.beginPath(); c.arc(hx, hy - 2, 12, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#272b2f"; c.beginPath(); c.arc(hx, hy, 11, 0, Math.PI * 2); c.fill();
+    }
+    circ(44, "#6d747a"); circ(30, "#7d848b"); circ(19, "#4c5257");
+    rimTex.update();
+  }
+  const rimFaceMat = new StandardMaterial(prefix + "RimFaceMat", scene);
+  rimFaceMat.diffuseTexture = rimTex; rimFaceMat.specularColor = new Color3(0.4, 0.42, 0.44);
+  const rimMat = solidMaterial(scene, prefix + "RimMat", "#939aa0");
+  rimMat.specularColor = new Color3(0.35, 0.37, 0.38);
+  const hubMat = solidMaterial(scene, prefix + "HubMat", "#6d747a");
+  const lugMat = solidMaterial(scene, prefix + "LugMat", "#33383d");
+  const sidewallMat = solidMaterial(scene, prefix + "SidewallMat", "#1f2124");
+  return { tyreMat, rimFaceMat, rimMat, hubMat, lugMat, sidewallMat };
+}
+type WheelMats = ReturnType<typeof wheelMaterials>;
+
+/** One Ø1.05 m wheel (v4): lathed tyre with bulged sidewalls + tread
+ *  texture, rim barrel, dished steel face recessed inset from the
+ *  sidewall, protruding hub + cap + 8 lug nuts on the outer face.
+ *  `side` = +1 for vehicle-left (+X) wheels. Returns the spin node. */
+function buildWheelSpin(scene: Scene, mats: WheelMats, side: number, width = 0.34) {
+  const spin = new TransformNode("wheelSpin", scene);
+  const hw = width / 2;
+  const profile = [
+    [0.29, -0.13], [0.38, -0.16], [0.46, -0.145], [0.505, -0.10], [0.525, -0.045],
+    [0.525, 0.045], [0.505, 0.10], [0.46, 0.145], [0.38, 0.16], [0.29, 0.13],
+  ].map(([r, a]) => new Vector3(r, a, 0));
+  const tyre = MeshBuilder.CreateLathe("tyre", { shape: profile, tessellation: 28 }, scene);
+  tyre.material = mats.tyreMat; tyre.rotation.z = Math.PI / 2; tyre.parent = spin; tyre.receiveShadows = true;
+  const barrel = MeshBuilder.CreateCylinder("rimBarrel", { diameter: 0.56, height: width - 0.08, tessellation: 20 }, scene);
+  barrel.material = mats.rimMat; barrel.rotation.z = Math.PI / 2; barrel.parent = spin;
+  const faceAxial = side * (hw - 0.07);
+  const face = MeshBuilder.CreateCylinder("rimFace", { diameter: 0.56, height: 0.03, tessellation: 24 }, scene);
+  face.material = mats.rimFaceMat; face.rotation.z = Math.PI / 2; face.position.x = faceAxial; face.parent = spin;
+  const lip = MeshBuilder.CreateTorus("rimLip", { diameter: 0.545, thickness: 0.035, tessellation: 20 }, scene);
+  lip.material = mats.rimMat; lip.rotation.y = Math.PI / 2; lip.position.x = faceAxial - side * 0.012; lip.parent = spin;
+  const hub = MeshBuilder.CreateCylinder("hub", { diameter: 0.24, height: 0.13, tessellation: 14 }, scene);
+  hub.material = mats.hubMat; hub.rotation.z = Math.PI / 2; hub.position.x = side * (hw - 0.04); hub.parent = spin;
+  const cap = MeshBuilder.CreateCylinder("hubCap", { diameter: 0.15, height: 0.06, tessellation: 14 }, scene);
+  cap.material = mats.rimMat; cap.rotation.z = Math.PI / 2; cap.position.x = side * (hw + 0.005); cap.parent = spin;
+  for (let li = 0; li < 8; li++) {
+    const a = (li / 8) * Math.PI * 2 + 0.2;
+    const lug = MeshBuilder.CreateCylinder("lugNut", { diameter: 0.048, height: 0.055, tessellation: 6 }, scene);
+    lug.material = mats.lugMat; lug.rotation.z = Math.PI / 2;
+    lug.position.set(side * (hw + 0.002), Math.cos(a) * 0.155, Math.sin(a) * 0.155);
+    lug.parent = spin;
+  }
+  // inner closing disc so the lathe bore never shows hollow from behind
+  const inner = MeshBuilder.CreateCylinder("rimInner", { diameter: 0.57, height: 0.03, tessellation: 20 }, scene);
+  inner.material = mats.hubMat; inner.rotation.z = Math.PI / 2; inner.position.x = -side * (hw - 0.07); inner.parent = spin;
+  return spin;
+}
+
 export class Truck {
   scene: Scene;
   // tractor state: origin at rear tandem axle midpoint, ground level
@@ -96,8 +177,30 @@ export class Truck {
     //   front tread centres ±1.02, rear ±0.95 (real 2.05 / 1.85 m).
     //   Number heights below are local metres above the road surface
     //   (tractorRoot sits at road level +0.12 in syncMeshes).
-    const cabPaint = solidMaterial(scene, "cabPaint", "#ece9e1");
-    cabPaint.specularColor = new Color3(0.38, 0.38, 0.36);
+    // off-white fleet paint (#eef0ee class) with fine canvas panel
+    // shading + roughness grain so large panels never read flat
+    const cabPaint = (() => {
+      const tex = new DynamicTexture("cabPaintTex", { width: 512, height: 512 }, scene, true);
+      const c = tex.getContext() as CanvasRenderingContext2D;
+      c.fillStyle = "#eef0ee"; c.fillRect(0, 0, 512, 512);
+      let s = 777;
+      const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) | 0; return ((s >>> 0) / 4294967296); };
+      for (let i = 0; i < 46; i++) { // broad tonal patches
+        c.fillStyle = rnd() < 0.5 ? "rgba(120,128,126,0.05)" : "rgba(255,255,255,0.06)";
+        c.beginPath(); c.ellipse(rnd() * 512, rnd() * 512, 30 + rnd() * 110, 20 + rnd() * 70, rnd() * 3, 0, Math.PI * 2); c.fill();
+      }
+      for (let i = 0; i < 2600; i++) { // fine grain
+        c.fillStyle = rnd() < 0.5 ? "rgba(90,98,96,0.05)" : "rgba(255,255,255,0.05)";
+        c.fillRect(rnd() * 512, rnd() * 512, 2, 2);
+      }
+      c.strokeStyle = "rgba(105,112,110,0.10)"; c.lineWidth = 2; // faint panel falls
+      for (const x of [128, 256, 384]) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, 512); c.stroke(); }
+      tex.wrapU = 1; tex.wrapV = 1; tex.update();
+      const m = new StandardMaterial("cabPaint", scene);
+      m.diffuseTexture = tex; m.bumpTexture = tex;
+      m.specularColor = new Color3(0.34, 0.34, 0.33);
+      return m;
+    })();
     const greenMat = solidMaterial(scene, "cabGreen", "#0b6b3a");
     greenMat.specularColor = new Color3(0.3, 0.34, 0.3);
     const steelMat = solidMaterial(scene, "bumperSteel", "#767e86");
@@ -108,14 +211,61 @@ export class Truck {
     const aluMatT = solidMaterial(scene, "cabAluMat", "#aab2b8");
     aluMatT.specularColor = new Color3(0.5, 0.52, 0.55);
     const shieldMat = solidMaterial(scene, "heatShieldMat", "#8b9297");
-    const rimMat = solidMaterial(scene, "rimMat", "#939aa0");
-    rimMat.specularColor = new Color3(0.35, 0.37, 0.38);
-    const hubDarkMat = solidMaterial(scene, "hubDarkMat", "#6d747a");
-    const lugMat = solidMaterial(scene, "lugMat", "#33383d");
-    const sidewallMat = solidMaterial(scene, "sidewallMat", "#202226");
-    const glassMat = solidMaterial(scene, "cabGlass", "#5f7488");
-    glassMat.specularColor = new Color3(0.65, 0.8, 0.92);
-    glassMat.emissiveColor = new Color3(0.09, 0.13, 0.17); // faint sky-lift so tinted glass reads in shade
+    const glassMat = solidMaterial(scene, "cabGlass", "#2e3e4f");
+    glassMat.specularColor = new Color3(0.16, 0.2, 0.25);
+    glassMat.emissiveColor = new Color3(0.02, 0.03, 0.04); // faint sky-lift so tinted glass reads in shade
+    glassMat.backFaceCulling = false; // door-glass quads are single-sided sheets
+    // Windshield canvas: semi-reflective blue-grey glass with an interior
+    // hint painted in (dark dash band at the base, seat headrests, the
+    // left-seat steering-wheel silhouette, pale rear-window light patch)
+    // so the curved screen never reads as a flat blue slab.
+    const glassHintMat = (() => {
+      const tex = new DynamicTexture("windshieldHint", { width: 1024, height: 512 }, scene, true);
+      const c = tex.getContext() as CanvasRenderingContext2D;
+      const g = c.createLinearGradient(0, 0, 0, 512);
+      g.addColorStop(0, "#9db4bf"); g.addColorStop(0.45, "#7d97a5"); g.addColorStop(1, "#5d7684");
+      c.fillStyle = g; c.fillRect(0, 0, 1024, 512);
+      // soft sky reflection streaks
+      c.globalAlpha = 0.10; c.fillStyle = "#ffffff";
+      for (const [x, w] of [[150, 90], [430, 60], [720, 110]] as const) { c.beginPath(); c.ellipse(x, 150, w, 210, 0.25, 0, Math.PI * 2); c.fill(); }
+      c.globalAlpha = 1;
+      // pale rear-window light patch between the headrests (ref cue)
+      c.fillStyle = "rgba(196,212,216,0.55)";
+      c.beginPath(); c.roundRect(390, 108, 250, 150, 26); c.fill();
+      // seat headrests + backrests (dark silhouettes through the tint)
+      c.fillStyle = "rgba(38,48,58,0.82)";
+      for (const hx of [212, 694]) {
+        c.beginPath(); c.roundRect(hx, 150, 122, 96, 26); c.fill();
+        c.beginPath(); c.roundRect(hx - 20, 238, 162, 190, 30); c.fill();
+      }
+      c.fillStyle = "rgba(30,40,50,0.85)"; // centre console hump between seats
+      c.beginPath(); c.roundRect(452, 300, 126, 110, 24); c.fill();
+      // steering wheel silhouette, vehicle-left seat (u ~0.71 = +X side,
+      // which appears on the viewer's right in a straight front view)
+      c.strokeStyle = "rgba(24,30,38,0.9)"; c.lineWidth = 15;
+      c.beginPath(); c.ellipse(726, 318, 74, 58, 0, Math.PI * 0.08, Math.PI * 0.92); c.stroke();
+      c.lineWidth = 11; c.beginPath(); c.moveTo(726, 350); c.lineTo(726, 396); c.stroke();
+      // dark dash band across the glass base
+      const dg = c.createLinearGradient(0, 392, 0, 512);
+      dg.addColorStop(0, "rgba(26,31,38,0)"); dg.addColorStop(0.35, "rgba(26,31,38,0.88)"); dg.addColorStop(1, "#161a1f");
+      c.fillStyle = dg; c.fillRect(0, 392, 1024, 120);
+      c.fillStyle = "rgba(140,160,170,0.35)"; c.fillRect(0, 400, 1024, 4); // dash top edge catch-light
+      // black frit border
+      c.strokeStyle = "#14181d"; c.lineWidth = 26; c.strokeRect(0, 0, 1024, 512);
+      tex.update();
+      const m = new StandardMaterial("windshieldHintMat", scene);
+      m.diffuseTexture = tex; m.specularColor = new Color3(0.72, 0.85, 0.95);
+      m.emissiveColor = new Color3(0.09, 0.11, 0.13); m.backFaceCulling = false;
+      return m;
+    })();
+    const smokedMat = solidMaterial(scene, "visorSmokedMat", "#262d34");
+    smokedMat.specularColor = new Color3(0.55, 0.62, 0.68); smokedMat.backFaceCulling = false;
+    const frameDarkMat = solidMaterial(scene, "glassFrameDarkMat", "#1d2126");
+    frameDarkMat.backFaceCulling = false;
+    const grilleDarkMat = solidMaterial(scene, "grilleDarkMat", "#2e343c");
+    grilleDarkMat.specularColor = new Color3(0.25, 0.27, 0.3); grilleDarkMat.backFaceCulling = false;
+    const slotDarkMat = solidMaterial(scene, "grilleSlotMat", "#14171b");
+    const wheelMats = wheelMaterials(scene, "tw");
     const trimMat = solidMaterial(scene, "cabTrimMat", "#1e2126");
     const amberMat = solidMaterial(scene, "amberMat", "#e08a1e", { emissive: "#6b3a04" });
     const redLightMat = solidMaterial(scene, "redLightMat", "#c0392b", { emissive: "#5c0d06" });
@@ -127,45 +277,7 @@ export class Truck {
     const grimeMat2 = solidMaterial(scene, "cabGrimeMat2", "#4a4238", { alpha: 0.15 });
     const mudMat = solidMaterial(scene, "mudguardMat", "#33363a");
     const plateMat = shopSignMaterial(scene, "truckPlateMat", "AW·2688", "#eef0ea", "#1c2430");
-    // steel rim face: light barrel lip, shaded dish, 10 dark vent holes,
-    // dark hub ring — the reference steel-wheel read (cap UV maps the
-    // disc face into the texture circle)
-    const rimFaceMat = (() => {
-      const tex = new DynamicTexture("rimFace", { width: 256, height: 256 }, scene, true);
-      const c = tex.getContext() as CanvasRenderingContext2D;
-      c.fillStyle = "#969da3"; c.fillRect(0, 0, 256, 256);
-      const circ = (r: number, style: string) => { c.fillStyle = style; c.beginPath(); c.arc(128, 128, r, 0, Math.PI * 2); c.fill(); };
-      circ(126, "#c3c9ce"); circ(112, "#a7adb3"); circ(94, "#8b9297"); circ(58, "#9aa1a7");
-      for (let i = 0; i < 10; i++) {
-        const a = (i / 10) * Math.PI * 2 + 0.31;
-        circ(46, "#00000000");
-        c.fillStyle = "#2e3236";
-        c.beginPath(); c.arc(128 + Math.cos(a) * 76, 128 + Math.sin(a) * 76, 13, 0, Math.PI * 2); c.fill();
-      }
-      circ(42, "#6d747a"); circ(19, "#4c5257");
-      tex.update();
-      const m = new StandardMaterial("rimFaceMat", scene);
-      m.diffuseTexture = tex; m.specularColor = new Color3(0.4, 0.42, 0.44);
-      return m;
-    })();
-    // tyre tread suggestion: subtle diagonal bars wrapped around the
-    // tread band (canvas texture; sidewall rings cover the caps)
-    const tyreMat = (() => {
-      const tex = new DynamicTexture("tyreTread", { width: 256, height: 64 }, scene, true);
-      const c = tex.getContext() as CanvasRenderingContext2D;
-      c.fillStyle = "#16171a"; c.fillRect(0, 0, 256, 64);
-      c.strokeStyle = "#232529"; c.lineWidth = 9;
-      for (let i = -2; i < 10; i++) {
-        c.beginPath(); c.moveTo(i * 32, 66); c.lineTo(i * 32 + 30, -2); c.stroke();
-      }
-      c.fillStyle = "rgba(255,255,255,0.05)"; c.fillRect(0, 28, 256, 7);
-      tex.uScale = 7; tex.vScale = 1;
-      tex.wrapU = 1;
-      tex.update();
-      const m = new StandardMaterial("tyreMat", scene);
-      m.diffuseTexture = tex; m.specularColor = new Color3(0.06, 0.06, 0.06);
-      return m;
-    })();
+    // (wheel tyre/rim materials now come from wheelMaterials() above)
     // mudflap lettering (fictional fleet name only, shared by all flaps)
     const flapLogoMat = (() => {
       const tex = new DynamicTexture("flapLogo", { width: 256, height: 128 }, scene, true);
@@ -185,7 +297,7 @@ export class Truck {
     const doorLogoMat = (() => {
       const tex = new DynamicTexture("doorLogo", { width: 512, height: 224 }, scene, true);
       const c = tex.getContext() as CanvasRenderingContext2D;
-      c.fillStyle = "#ece9e1"; c.fillRect(0, 0, 512, 224);
+      c.fillStyle = "#eef0ee"; c.fillRect(0, 0, 512, 224);
       c.fillStyle = "#0b6b3a"; c.textAlign = "center";
       c.font = 'bold 92px "Noto Sans TC","Microsoft JhengHei",sans-serif';
       c.fillText("榮聯貨運", 256, 100);
@@ -208,6 +320,126 @@ export class Truck {
       m.material = mat; m.position.set(x, y, z); m.rotation.set(rx, ry, rz); m.parent = parent; m.receiveShadows = true;
       return m;
     };
+    // tube between two points (mirror arms, rails): cylinder Y-axis aligned to dir
+    const TUBE = (name: string, a: number[], b: number[], diam: number, mat: any, parent: TransformNode) => {
+      const A = new Vector3(a[0], a[1], a[2]), Bv = new Vector3(b[0], b[1], b[2]);
+      const dir = Bv.subtract(A); const len = dir.length(); dir.normalize();
+      const m = MeshBuilder.CreateCylinder(name, { diameter: diam, height: len, tessellation: 10 }, scene);
+      m.material = mat; m.parent = parent; m.receiveShadows = true;
+      m.position.copyFrom(A).addInPlace(dir.multiplyByFloats(len / 2, len / 2, len / 2));
+      const up = new Vector3(0, 1, 0); const axis = Vector3.Cross(up, dir);
+      if (axis.lengthSquared() > 1e-6) {
+        axis.normalize();
+        m.rotationQuaternion = Quaternion.RotationAxis(axis, Math.acos(Math.max(-1, Math.min(1, dir.y))));
+      } else if (dir.y < 0) m.rotation.z = Math.PI;
+      return m;
+    };
+    // curved front panel: horizontal arc (radius R about a centre behind
+    // the cab) lofted through rows of [y, centreFrontZ] — windshield,
+    // its black surround and the thin tinted visor strip.
+    const ARC_R = 3.4;
+    const arcZ = (x: number, fcZ: number) => fcZ - ARC_R + Math.sqrt(Math.max(0.01, ARC_R * ARC_R - x * x));
+    const ARCPANEL = (name: string, halfW: number, rows: [number, number][], mat: any, parent: TransformNode, segX = 12) => {
+      const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+      rows.forEach(([y, fcZ], r) => {
+        for (let cj = 0; cj <= segX; cj++) {
+          const x = -halfW + (2 * halfW * cj) / segX;
+          pos.push(x, y, arcZ(x, fcZ)); uv.push(cj / segX, r / (rows.length - 1));
+        }
+      });
+      const W = segX + 1;
+      for (let r = 0; r < rows.length - 1; r++) for (let cj = 0; cj < segX; cj++) {
+        const a = r * W + cj, b = a + 1, cc = a + W, d = cc + 1;
+        idx.push(a, b, cc, b, d, cc);
+      }
+      const nrm: number[] = []; VertexData.ComputeNormals(pos, idx, nrm);
+      const m = new Mesh(name, scene);
+      const vd = new VertexData(); vd.positions = pos; vd.normals = nrm; vd.uvs = uv; vd.indices = idx; vd.applyToMesh(m);
+      m.material = mat; m.parent = parent; m.receiveShadows = true;
+      return m;
+    };
+    // flat quadrilateral in a constant-x plane from [z,y] corners (door glass)
+    const QUADZY = (name: string, x: number, pts: [number, number][], mat: any, parent: TransformNode) => {
+      const pos: number[] = [], uv: number[] = [];
+      pts.forEach(([z, y], i) => { pos.push(x, y, z); uv.push(i === 1 || i === 2 ? 1 : 0, i >= 2 ? 1 : 0); });
+      const idx = [0, 1, 2, 0, 2, 3];
+      const sn = x >= 0 ? 1 : -1; const nrm: number[] = [];
+      for (let i = 0; i < 4; i++) nrm.push(sn, 0, 0); // outward side normal (door planes)
+      const m = new Mesh(name, scene);
+      const vd = new VertexData(); vd.positions = pos; vd.normals = nrm; vd.uvs = uv; vd.indices = idx; vd.applyToMesh(m);
+      m.material = mat; m.parent = parent; m.receiveShadows = true;
+      return m;
+    };
+    // prism: closed side profile ([z,y] polygon) extruded across x0..x1
+    // (roof deflector fairing + its side cheeks). Winding auto-fixed by
+    // signed volume so cap/side normals point outward either way.
+    const PRISMZY = (name: string, profile: [number, number][], x0: number, x1: number, mat: any, parent: TransformNode) => {
+      const n = profile.length; const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+      for (const x of [x0, x1]) profile.forEach(([z, y], i) => { pos.push(x, y, z); uv.push(i / n, x === x0 ? 0 : 1); });
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        idx.push(i, n + i, j, j, n + i, n + j); // side quad
+        if (i >= 1 && i < n - 1) { idx.push(0, i, i + 1); idx.push(n, n + i + 1, n + i); } // caps (fan)
+      }
+      let vol = 0;
+      for (let t = 0; t < idx.length; t += 3) {
+        const ax = pos[idx[t] * 3], ay = pos[idx[t] * 3 + 1], az = pos[idx[t] * 3 + 2];
+        const bx = pos[idx[t + 1] * 3], by = pos[idx[t + 1] * 3 + 1], bz = pos[idx[t + 1] * 3 + 2];
+        const cxp = pos[idx[t + 2] * 3], cyp = pos[idx[t + 2] * 3 + 1], czp = pos[idx[t + 2] * 3 + 2];
+        vol += ax * (by * czp - bz * cyp) - ay * (bx * czp - bz * cxp) + az * (bx * cyp - by * cxp);
+      }
+      if (vol < 0) for (let t = 0; t < idx.length; t += 3) { const tmp = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = tmp; }
+      const nrm: number[] = []; VertexData.ComputeNormals(pos, idx, nrm);
+      const m = new Mesh(name, scene);
+      const vd = new VertexData(); vd.positions = pos; vd.normals = nrm; vd.uvs = uv; vd.indices = idx; vd.applyToMesh(m);
+      m.material = mat; m.parent = parent; m.receiveShadows = true;
+      return m;
+    };
+    // cab shell loft (v4): rounded-rectangle rings (top-view) stacked in
+    // y — bevelled/rounded front corners wrap the windshield, the front
+    // face rakes back above the glass base, roof edge crowns over. Flat
+    // sides/front keep every v3 attachment plane (door z, grille z4.80).
+    const SHELL = (rings: { y: number; hw: number; zF: number; zB: number; rF: number; rB: number }[]) => {
+      const ringPts = (r: typeof rings[0]): [number, number][] => {
+        const { hw, zF, zB, rF, rB } = r; const pts: [number, number][] = []; const SEG = 4;
+        const push = (x: number, z: number) => { pts.push([x, z]); };
+        for (let i = 0; i <= 2; i++) push(-(hw - rF) + (2 * (hw - rF) * i) / 2, zF);
+        const arc = (cx: number, cz: number, rr: number, a0: number, a1: number, count: number, skipFirst: boolean, skipLast: boolean) => {
+          for (let k = skipFirst ? 1 : 0; k <= count - (skipLast ? 1 : 0); k++) {
+            const th = ((a0 + ((a1 - a0) * k) / count) * Math.PI) / 180;
+            push(cx + rr * Math.cos(th), cz + rr * Math.sin(th));
+          }
+        };
+        arc(hw - rF, zF - rF, rF, 90, 0, SEG, true, false);       // FR corner
+        push(hw, zB + rB);                                        // right side end
+        arc(hw - rB, zB + rB, rB, 0, -90, SEG, true, false);     // BR corner
+        push(0, zB); push(-(hw - rB), zB);                        // back edge
+        arc(-(hw - rB), zB + rB, rB, -90, -180, SEG, true, false); // BL corner
+        push(-hw, zF - rF);                                       // left side end
+        arc(-(hw - rF), zF - rF, rF, 180, 90, SEG, true, true);   // FL corner (close)
+        return pts;
+      };
+      const all = rings.map(ringPts); const n = all[0].length;
+      const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+      rings.forEach((r, ri) => all[ri].forEach(([x, z], j) => { pos.push(x, r.y, z); uv.push(j / n, ri / (rings.length - 1)); }));
+      for (let ri = 0; ri < rings.length - 1; ri++) for (let j = 0; j < n; j++) {
+        const a = ri * n + j, b = ri * n + ((j + 1) % n), c = (ri + 1) * n + j, d = (ri + 1) * n + ((j + 1) % n);
+        idx.push(a, b, c, b, d, c);
+      }
+      const top = rings[rings.length - 1], bot = rings[0];
+      const topC = pos.length / 3; pos.push(0, top.y + 0.055, (top.zF + top.zB) / 2); uv.push(0.5, 1);
+      const botC = pos.length / 3; pos.push(0, bot.y - 0.02, (bot.zF + bot.zB) / 2); uv.push(0.5, 0);
+      const topOff = (rings.length - 1) * n;
+      for (let j = 0; j < n; j++) {
+        idx.push(topC, topOff + j, topOff + ((j + 1) % n));
+        idx.push(botC, ((j + 1) % n), j);
+      }
+      const nrm: number[] = []; VertexData.ComputeNormals(pos, idx, nrm);
+      const m = new Mesh("cabShell", scene);
+      const vd = new VertexData(); vd.positions = pos; vd.normals = nrm; vd.uvs = uv; vd.indices = idx; vd.applyToMesh(m);
+      m.material = cabPaint; m.parent = cab; m.receiveShadows = true;
+      return m;
+    };
 
     const cab = new TransformNode("cabGroup", scene);
     cab.parent = roll;
@@ -218,112 +450,117 @@ export class Truck {
     for (const sx of [-1, 1]) B("chassisRail", 0.26, 0.5, 6.2, darkMat, sx * 0.55, 0.95, 1.35, roll);
     for (const cz of [3.4, 1.9, 0.4, -1.2]) B("chassisCross", 1.35, 0.2, 0.24, darkMat, 0, 0.98, cz, roll);
 
-    // cab main shell: front face z4.80, back z2.05 (sleeper cab integral),
-    // sides x±1.25, y1.10..3.28. Steer tyre top (1.05) clears the shell.
-    const cabBody = MeshBuilder.CreateBox("cabBody", { width: 2.5, height: 2.18, depth: 2.75 }, scene);
-    cabBody.material = cabPaint; cabBody.position.set(0, 2.19, 3.425); cabBody.parent = cab; cabBody.receiveShadows = true;
-    // roof cap + sloped forehead panel above the windshield
-    B("cabRoofCap", 2.52, 0.1, 2.8, cabPaint, 0, 3.31, 3.42, cab);
-    B("cabForehead", 2.5, 0.38, 0.08, cabPaint, 0, 3.24, 4.72, cab, 0.5);
-    // green fleet lower band (y1.10..1.62), segmented around the steer
-    // wheel arch (arch opening z3.30..4.50, header above y1.25)
+    // cab main shell (v4 loft): envelope unchanged from v3 — front face
+    // z4.80, back z2.05, sides x±1.25 (2.50 m), roof edge y3.28 + crown
+    // 3.335 (roofCap top was 3.36). Rounded front corners (r0.30 low →
+    // r0.42 at the glass band) wrap the windshield; front face rakes
+    // from z4.80 at y2.00 to z4.64 at the glass top; sides fall straight
+    // so door/step/tank attachment planes are unchanged. Steer tyre
+    // top (1.05) still clears the shell base (1.10).
+    SHELL([
+      { y: 1.02, hw: 1.24, zF: 4.78, zB: 2.06, rF: 0.26, rB: 0.10 },
+      { y: 1.10, hw: 1.25, zF: 4.80, zB: 2.05, rF: 0.30, rB: 0.12 },
+      { y: 2.00, hw: 1.25, zF: 4.80, zB: 2.05, rF: 0.40, rB: 0.12 },
+      { y: 2.60, hw: 1.25, zF: 4.74, zB: 2.05, rF: 0.42, rB: 0.12 },
+      { y: 3.14, hw: 1.24, zF: 4.64, zB: 2.05, rF: 0.42, rB: 0.12 },
+      { y: 3.28, hw: 1.22, zF: 4.58, zB: 2.06, rF: 0.40, rB: 0.14 },
+    ]);
+    // thin green lower band (y1.10..1.34) + pinstripe — green is now
+    // only this low band/stripe and the small door fleet name.
     for (const sx of [-1, 1]) {
-      B("cabBandRear", 0.05, 0.52, 1.25, greenMat, sx * 1.255, 1.36, 2.67, cab);
-      B("cabBandArchHeader", 0.05, 0.37, 1.25, greenMat, sx * 1.255, 1.435, 3.9, cab);
-      B("cabBandFront", 0.05, 0.52, 0.3, greenMat, sx * 1.255, 1.36, 4.65, cab);
-      // green pinstripe above the band, full cab side + sleeper
-      B("cabSideStripe", 0.045, 0.15, 2.72, greenMat, sx * 1.255, 1.745, 3.43, cab);
+      B("cabBandRear", 0.05, 0.24, 1.25, greenMat, sx * 1.255, 1.22, 2.67, cab);
+      B("cabBandArchHeader", 0.05, 0.24, 1.25, greenMat, sx * 1.255, 1.22, 3.9, cab);
+      B("cabBandFront", 0.05, 0.24, 0.24, greenMat, sx * 1.255, 1.22, 4.38, cab);
+      B("cabSideStripe", 0.045, 0.09, 2.30, greenMat, sx * 1.255, 1.72, 3.24, cab);
       // cab suspension shadow gap at the cab/chassis interface
-      B("cabGapShadow", 0.05, 0.1, 2.72, trimMat, sx * 1.26, 1.13, 3.43, cab);
-      // body-colour A-pillar wrapping the front corner
-      B("cabCornerPillar", 0.18, 2.18, 0.46, cabPaint, sx * 1.22, 2.19, 4.72, cab, 0, -sx * 0.58, 0);
+      B("cabGapShadow", 0.05, 0.1, 2.30, trimMat, sx * 1.26, 1.13, 3.24, cab);
       // dark wheel-well backing inboard of the steer tyre (x±0.80,
       // tyre inner face at ±0.85): darkness seen through the arch gap
       B("wheelWellBacking", 0.06, 1.25, 1.45, trimMat, sx * 0.8, 0.88, 3.9, cab);
-      // arch eyebrow: three angled segments over the steer wheel
-      B("archBrowFront", 0.1, 0.15, 0.55, trimMat, sx * 1.24, 1.3, 4.42, cab, -0.5);
-      B("archBrowTop", 0.1, 0.15, 1.0, trimMat, sx * 1.26, 1.38, 3.9, cab);
-      B("archBrowRear", 0.1, 0.15, 0.55, trimMat, sx * 1.24, 1.3, 3.38, cab, 0.5);
+      // black wheel-arch trim band: five tangent segments over the tyre
+      for (const aDeg of [25, 55, 90, 125, 155]) {
+        const a = (aDeg * Math.PI) / 180;
+        B("archTrim", 0.07, 0.14, 0.44, trimMat, sx * 1.26, 0.92 + Math.sin(a) * 0.62, 3.9 + Math.cos(a) * 0.62, cab, a - Math.PI / 2);
+      }
       // subtle grime low on the cab sides (two stepped alpha bands),
       // kept clear of the arch opening
       B("cabGrimeLow", 0.03, 0.3, 1.2, grimeMat, sx * 1.27, 1.0, 2.68, cab);
       B("cabGrimeLow2", 0.03, 0.22, 1.2, grimeMat2, sx * 1.265, 1.33, 2.68, cab);
       B("cabGrimeFront", 0.03, 0.3, 0.34, grimeMat, sx * 1.27, 1.0, 4.63, cab);
     }
-    // front valance below the arch header line, ahead of the steer tyre
-    B("cabValanceFront", 2.5, 0.35, 0.06, greenMat, 0, 1.27, 4.81, cab);
-    B("cabValanceLow", 2.5, 0.18, 0.06, cabPaint, 0, 1.01, 4.81, cab);
+    // front valance ahead of the steer tyre: thin green stripe only,
+    // body-colour below (front flat between the corner arcs ~1.8 m)
+    B("cabValanceFront", 1.78, 0.07, 0.06, greenMat, 0, 1.20, 4.815, cab);
+    B("cabValanceLow", 1.78, 0.18, 0.06, cabPaint, 0, 1.05, 4.81, cab);
 
-    // ---- windshield: ONE raked curved glass (centre + wrapped corners)
-    // on a black surround, body-colour pillars outside. Dash hint strip
-    // along the glass bottom edge reads through the tinted glass. ----
-    const WS_RX = -0.08;
-    const wsSurround = MeshBuilder.CreateBox("windshieldSurround", { width: 2.38, height: 1.3, depth: 0.09 }, scene);
-    wsSurround.material = trimMat; wsSurround.position.set(0, 2.59, 4.83); wsSurround.rotation.x = WS_RX; wsSurround.parent = cab;
-    const wsGlassC = MeshBuilder.CreateBox("windshield", { width: 1.52, height: 1.16, depth: 0.05 }, scene);
-    wsGlassC.material = glassMat; wsGlassC.position.set(0, 2.59, 4.9); wsGlassC.rotation.x = WS_RX; wsGlassC.parent = cab;
+    // ---- windshield (v4): ONE curved cylinder-segment glass surface
+    // (R3.4 m arc wrapping into the shell's rounded front corners) with
+    // the interior-hint canvas, on a thin black surround ribbon. The
+    // painted shell corners outside the surround are the thin pillars.
+    // Slight rake: centre-front z 4.88 at the base (y2.06) → 4.74 at the
+    // top (y3.16), matching the shell front rake behind it. ----
+    ARCPANEL("windshieldSurround", 1.19, [[2.00, 4.845], [2.60, 4.775], [3.20, 4.695]], trimMat, cab);
+    ARCPANEL("windshield", 1.12, [[2.06, 4.88], [2.60, 4.815], [3.16, 4.74]], glassHintMat, cab);
+    // wipers parked horizontally at the glass base (pivot inboard,
+    // blade outboard along the base curve)
     for (const sx of [-1, 1]) {
-      const corner = MeshBuilder.CreateBox("windshieldCorner", { width: 0.52, height: 1.16, depth: 0.05 }, scene);
-      corner.material = glassMat; corner.position.set(sx * 0.97, 2.59, 4.83); corner.rotation.set(WS_RX, -sx * 0.62, 0); corner.parent = cab;
-      // body-colour A-pillar strip outboard of the glass corner
-      B("aPillar", 0.12, 1.24, 0.07, cabPaint, sx * 1.19, 2.59, 4.79, cab, WS_RX, -sx * 0.42, 0);
+      const zAt = (x: number) => arcZ(x, 4.868);
+      CYL("wiperPivot", 0.045, 0.045, 0.06, trimMat, sx * 0.44, 2.12, zAt(0.44) + 0.02, cab, Math.PI / 2, 0, 0, 10);
+      TUBE("wiperArm", [sx * 0.44, 2.13, zAt(0.44) + 0.045], [sx * 0.72, 2.155, zAt(0.72) + 0.045], 0.035, chromeMat, cab);
+      B("wiperBlade", 0.58, 0.06, 0.035, trimMat, sx * 0.82, 2.165, zAt(0.82) + 0.045, cab, 0, -sx * 0.24, 0);
     }
-    // black frit rails top/bottom + dash hint at the glass base
-    B("windshieldFritTop", 2.3, 0.07, 0.05, trimMat, 0, 3.19, 4.84, cab, WS_RX);
-    B("windshieldDashHint", 2.14, 0.11, 0.04, dashHintMat, 0, 2.08, 4.94, cab, WS_RX);
-    // wipers parked horizontally along the bottom edge, pivots at the
-    // outer ends (tandem layout), blades pointing inboard
+    // thin integrated tinted visor strip following the roof edge (no
+    // protruding slab): smoked ribbon hugging the glass arc above the
+    // screen, brow edge ~0.10 ahead of the glass top, marker lights
+    // inset at both ends.
+    ARCPANEL("sunVisorStrip", 1.17, [[3.18, 4.835], [3.245, 4.79], [3.30, 4.72]], smokedMat, cab);
     for (const sx of [-1, 1]) {
-      B("wiperPivot", 0.09, 0.09, 0.05, trimMat, sx * 0.5, 2.13, 4.96, cab, WS_RX);
-      B("wiperArm", 0.36, 0.04, 0.035, chromeMat, sx * 0.66, 2.17, 4.99, cab, WS_RX, 0, -sx * 0.14);
-      B("wiperBlade", 0.62, 0.065, 0.04, trimMat, sx * 0.86, 2.22, 5.0, cab, WS_RX, 0, -sx * 0.14);
+      const mz = arcZ(0.94, 4.83);
+      B("visorMarker", 0.17, 0.055, 0.04, drlMat, sx * 0.94, 3.235, mz + 0.015, cab, -0.35, -sx * 0.28, 0);
     }
 
     // ---- doors, windows, steps, mirrors (per side) ----
     for (const sx of [-1, 1]) {
-      // door shut lines: dark strips on the surface around the door
-      B("doorSeamFront", 0.045, 1.86, 0.06, trimMat, sx * 1.27, 2.09, 4.23, cab);
-      B("doorSeamRear", 0.045, 1.86, 0.06, trimMat, sx * 1.27, 2.09, 2.87, cab);
-      B("doorSeamTop", 0.045, 0.06, 1.38, trimMat, sx * 1.27, 3.03, 3.55, cab);
-      B("doorSeamBottom", 0.045, 0.06, 1.38, trimMat, sx * 1.27, 1.16, 3.55, cab);
-      // door panel (white, proud of the green band below the window)
-      B("cabDoor", 0.06, 1.86, 1.34, cabPaint, sx * 1.28, 2.09, 3.55, cab);
-      B("doorHandle", 0.07, 0.08, 0.3, chromeMat, sx * 1.33, 1.96, 3.04, cab);
-      const logo = MeshBuilder.CreatePlane("doorLogo", { width: 0.98, height: 0.42 }, scene);
+      // door shut lines: thin dark strips around the door
+      B("doorSeamFront", 0.04, 1.86, 0.05, trimMat, sx * 1.26, 2.09, 4.26, cab);
+      B("doorSeamRear", 0.04, 1.86, 0.05, trimMat, sx * 1.26, 2.09, 2.87, cab);
+      B("doorSeamTop", 0.04, 0.05, 1.40, trimMat, sx * 1.26, 3.03, 3.56, cab);
+      B("doorSeamBottom", 0.04, 0.05, 1.40, trimMat, sx * 1.26, 1.16, 3.56, cab);
+      // door panel (white, proud of the shell, below the window line)
+      B("cabDoor", 0.06, 1.86, 1.34, cabPaint, sx * 1.275, 2.09, 3.55, cab);
+      B("doorHandle", 0.07, 0.08, 0.28, chromeMat, sx * 1.33, 1.94, 3.08, cab);
+      const logo = MeshBuilder.CreatePlane("doorLogo", { width: 0.80, height: 0.30 }, scene);
       logo.material = doorLogoMat;
-      logo.position.set(sx * 1.325, 1.42, 3.3);
+      logo.position.set(sx * 1.315, 1.50, 3.42);
       logo.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
       logo.parent = cab;
-      // door window: framed glass with COE quarter-window break at the
-      // A-pillar, quarter glass wrapping the corner, black lower frame
-      B("sideWindowFrame", 0.055, 0.93, 1.25, trimMat, sx * 1.3, 2.52, 3.58, cab);
-      const win = MeshBuilder.CreateBox("sideWindow", { width: 0.045, height: 0.88, depth: 1.19 }, scene);
-      win.material = glassMat; win.position.set(sx * 1.325, 2.52, 3.56); win.parent = cab;
-      B("sideWindowSplit", 0.05, 0.88, 0.07, trimMat, sx * 1.335, 2.52, 4.08, cab);
-      // slanted A-pillar edge over the window front-top corner
-      B("sideWindowSlant", 0.055, 0.52, 0.09, trimMat, sx * 1.335, 2.8, 4.12, cab, 0.55);
-      // lower door window (ref two-part door glass): framed pane in the
-      // door mid-panel with its own slanted front edge
-      B("lowerWindowFrame", 0.05, 0.42, 0.68, trimMat, sx * 1.31, 1.83, 3.82, cab);
-      B("lowerWindowGlass", 0.045, 0.35, 0.6, glassMat, sx * 1.33, 1.83, 3.82, cab);
-      B("lowerWindowSlant", 0.05, 0.4, 0.07, trimMat, sx * 1.335, 1.85, 4.14, cab, 0.45);
-      B("cornerWindow", 0.32, 0.8, 0.045, glassMat, sx * 1.23, 2.54, 4.44, cab, -0.05, -sx * 0.58, 0);
-      B("windowLowerFrame", 0.06, 0.09, 1.34, trimMat, sx * 1.315, 2.06, 3.58, cab);
+      // two-part door glass (ref layout): upper window follows the
+      // slanted A-pillar (front-top corner cut back), thin black seals;
+      // lower small window with slanted front edge + black surround.
+      // Flat quads on the side plane, frame sheet 0.018 inboard/behind.
+      QUADZY("sideWindowFrame", sx * 1.302, [[4.37, 2.05], [4.00, 3.02], [2.93, 3.02], [2.93, 2.05]], frameDarkMat, cab);
+      QUADZY("sideWindow", sx * 1.320, [[4.30, 2.12], [4.03, 2.95], [2.99, 2.95], [2.99, 2.12]], glassMat, cab);
+      QUADZY("lowerWindowFrame", sx * 1.304, [[4.28, 1.58], [4.04, 1.99], [3.38, 1.99], [3.38, 1.58]], frameDarkMat, cab);
+      QUADZY("lowerWindowGlass", sx * 1.322, [[4.21, 1.64], [4.02, 1.93], [3.45, 1.93], [3.45, 1.64]], glassMat, cab);
       // sleeper window + storage door on the cab rear side panel
       B("sleeperWindowFrame", 0.05, 0.54, 0.56, trimMat, sx * 1.26, 2.62, 2.36, cab);
       B("sleeperWindow", 0.04, 0.44, 0.47, glassMat, sx * 1.285, 2.62, 2.36, cab);
       B("sleeperStorageDoor", 0.04, 0.5, 0.6, cabPaint, sx * 1.27, 1.38, 2.36, cab);
       B("sleeperStorageSeam", 0.045, 0.54, 0.05, greenMat, sx * 1.27, 1.38, 2.68, cab);
-      // mirrors: arms from the upper A-pillar + lower door corner,
-      // vertical drop rod, large main mirror + wide-angle below.
-      // Housing long axis is fore-aft (z), glass faces rearward (-z).
-      CYL("mirrorArmTop", 0.055, 0.055, 0.46, darkMat, sx * 1.45, 3.2, 4.5, cab, 0, 0, Math.PI / 2, 8);
-      CYL("mirrorDropArm", 0.05, 0.05, 1.0, darkMat, sx * 1.66, 2.85, 4.5, cab, 0, 0, 0, 8);
-      CYL("mirrorArmLow", 0.045, 0.045, 0.46, darkMat, sx * 1.45, 2.38, 4.5, cab, 0, 0, Math.PI / 2, 8);
-      B("mirrorHousing", 0.16, 0.68, 0.4, trimMat, sx * 1.66, 2.86, 4.5, cab);
-      B("mirrorGlass", 0.13, 0.6, 0.03, chromeMat, sx * 1.66, 2.86, 4.29, cab);
-      B("mirrorWideHousing", 0.16, 0.32, 0.38, trimMat, sx * 1.66, 2.38, 4.5, cab);
-      B("mirrorWideGlass", 0.13, 0.25, 0.03, chromeMat, sx * 1.66, 2.38, 4.3, cab);
+      // mirrors (ref close-up loop arms): thin tubes from the A-pillar
+      // top, mid and lower door front corner out to a vertical drop rod;
+      // stacked main + wide-angle rectangular heads at windshield height,
+      // glass facing rearward. Every arm visibly connects cab to head.
+      TUBE("mirrorArmTop", [sx * 1.22, 3.20, 4.40], [sx * 1.62, 3.24, 4.48], 0.05, darkMat, cab);
+      TUBE("mirrorArmMid", [sx * 1.26, 2.62, 4.44], [sx * 1.62, 2.62, 4.48], 0.045, darkMat, cab);
+      TUBE("mirrorArmLow", [sx * 1.27, 2.28, 4.38], [sx * 1.62, 2.30, 4.48], 0.05, darkMat, cab);
+      TUBE("mirrorDrop", [sx * 1.62, 3.26, 4.48], [sx * 1.62, 2.28, 4.48], 0.05, darkMat, cab);
+      B("mirrorMainHousing", 0.15, 0.46, 0.24, trimMat, sx * 1.63, 2.94, 4.48, cab);
+      B("mirrorMainGlass", 0.12, 0.40, 0.03, chromeMat, sx * 1.63, 2.94, 4.345, cab);
+      B("mirrorWideHousing", 0.15, 0.27, 0.24, trimMat, sx * 1.63, 2.52, 4.48, cab);
+      B("mirrorWideGlass", 0.12, 0.21, 0.03, chromeMat, sx * 1.63, 2.52, 4.345, cab);
+      B("mirrorMountTop", 0.10, 0.14, 0.10, darkMat, sx * 1.24, 3.20, 4.40, cab);
+      B("mirrorMountLow", 0.10, 0.14, 0.10, darkMat, sx * 1.27, 2.38, 4.40, cab);
       // three aluminium access steps below the door (staggered outboard,
       // clear of the steer tyre outer face at |x|1.19)
       B("cabStep1", 0.3, 0.07, 0.95, aluMatT, sx * 1.38, 1.0, 3.3, cab);
@@ -336,75 +573,82 @@ export class Truck {
       // grab rail at the door rear edge
       CYL("grabRail", 0.05, 0.05, 1.45, chromeMat, sx * 1.33, 1.95, 2.84, cab, 0, 0, 0, 8);
       // side repeater indicator on the front corner of the cab
-      B("sideRepeater", 0.04, 0.09, 0.2, amberMat, sx * 1.27, 1.5, 4.68, cab);
+      B("sideRepeater", 0.04, 0.09, 0.2, amberMat, sx * 1.27, 1.5, 4.42, cab);
     }
-    // front blind-spot (kerb) mirror, passenger side = local -X:
-    // short angled arm off the visor corner, tilted down-forward
-    CYL("blindSpotArm", 0.045, 0.045, 0.5, darkMat, -1.34, 3.34, 4.98, cab, 0, 0, Math.PI / 2 - 0.35, 8);
-    CYL("blindSpotMirror", 0.16, 0.16, 0.07, trimMat, -1.56, 3.3, 5.04, cab, Math.PI / 2 - 0.65, 0, 0, 16);
-    CYL("blindSpotGlass", 0.135, 0.135, 0.03, chromeMat, -1.58, 3.37, 5.09, cab, Math.PI / 2 - 0.65, 0, 0, 16);
+    // round kerb mirror on the front-left top-corner arm (local +X,
+    // image-left in the front view as in the close-up ref): tube from
+    // the A-pillar top reaching forward over the windshield corner,
+    // disc tilted down-forward.
+    TUBE("kerbArm", [1.24, 3.22, 4.46], [1.44, 3.32, 4.92], 0.045, darkMat, cab);
+    TUBE("kerbArmBrace", [1.38, 3.28, 4.72], [1.44, 3.32, 4.92], 0.035, darkMat, cab);
+    CYL("kerbMirror", 0.155, 0.155, 0.06, trimMat, 1.46, 3.30, 4.97, cab, Math.PI / 2 - 0.7, 0, 0, 18);
+    CYL("kerbMirrorGlass", 0.132, 0.132, 0.025, chromeMat, 1.46, 3.335, 5.005, cab, Math.PI / 2 - 0.7, 0, 0, 18);
 
-    // ---- grille: black band frame, three chrome-edged horizontal
-    // slats, blank fictional badge plate centre (no emblem) ----
-    B("grilleFrame", 1.16, 0.62, 0.1, trimMat, 0, 1.44, 4.84, cab);
-    for (let gi = 0; gi < 3; gi++) {
-      B("grilleSlatGap", 1.02, 0.12, 0.04, darkMat, 0, 1.26 + gi * 0.18, 4.89, cab);
-      B("grilleSlat", 1.02, 0.09, 0.05, aluMatT, 0, 1.33 + gi * 0.18, 4.9, cab);
-    }
-    B("grilleBadgePlate", 0.36, 0.22, 0.05, greenMat, 0, 1.44, 4.92, cab);
-    B("grilleBadgeFrame", 0.45, 0.31, 0.03, chromeMat, 0, 1.44, 4.9, cab);
-    // black slot between grille and bumper (ref close-up layout cue,
-    // kept in our own rectangular language, no brand copying)
-    B("grilleLowerSlot", 1.7, 0.09, 0.06, trimMat, 0, 1.16, 4.83, cab);
-    // ---- headlight clusters: large integrated corner units with twin
-    // projector lenses (chrome rings), LED DRL strip on top, amber
-    // indicator section outboard. Centre y1.62 ≈ real COE lamp height.
-    for (const sx of [-0.92, 0.92]) {
-      B("headlightFrame", 0.72, 0.7, 0.07, chromeMat, sx, 1.52, 4.82, cab);
-      B("headlightHousing", 0.66, 0.64, 0.12, trimMat, sx, 1.52, 4.84, cab);
-      B("headlightInner", 0.58, 0.56, 0.05, darkMat, sx, 1.52, 4.9, cab);
-      const sgn = sx > 0 ? 1 : -1;
-      // projector lenses: chrome ring torus + emissive lens disc
-      const proj = (lx: number, ly: number, d: number) => {
-        CYL("projectorLens", d, d, 0.06, headMat, sx + lx, ly, 4.94, cab, Math.PI / 2, 0, 0, 14);
-        const ring = MeshBuilder.CreateTorus("projectorRing", { diameter: d + 0.04, thickness: 0.035, tessellation: 14 }, scene);
-        ring.material = chromeMat; ring.position.set(sx + lx, ly, 4.95); ring.parent = cab;
-      };
-      proj(-0.15 * sgn, 1.57, 0.23);
-      proj(0.13 * sgn, 1.48, 0.185);
-      B("drlStrip", 0.58, 0.1, 0.045, drlMat, sx, 1.78, 4.93, cab);
-      B("indicatorSection", 0.13, 0.48, 0.05, amberMat, sx + 0.24 * sgn, 1.5, 4.93, cab);
-      B("headlightLowerTrim", 0.58, 0.07, 0.045, chromeMat, sx, 1.26, 4.93, cab);
-    }
-    // ---- bumper: body-colour, close under the grille, black step pads,
-    // fog lamps in the corners, Taiwan plate, lower intake + underrun
-    B("bumper", 2.52, 0.4, 0.26, cabPaint, 0, 0.92, 4.88, cab);
-    B("bumperStepPadL", 0.62, 0.06, 0.3, trimMat, -0.85, 1.15, 4.88, cab);
-    B("bumperStepPadR", 0.62, 0.06, 0.3, trimMat, 0.85, 1.15, 4.88, cab);
+    // ---- front face below the glass (v4, ref close-up layout): a large
+    // BLANK body-colour panel (the shell itself, y2.00 down to the
+    // grille) with fine shut seams — no black band. Grille is a centre
+    // inset, trapezoidal (wider at top), 3 chrome bars over dark slots,
+    // plain dark blank badge recess in the middle bar. Vertical black
+    // intake slots sit on the rounded corners either side. ----
+    B("frontPanelSeamTop", 1.76, 0.025, 0.03, trimMat, 0, 1.985, 4.812, cab);
     for (const sx of [-1, 1]) {
-      B("bumperCorner", 0.34, 0.38, 0.3, cabPaint, sx * 1.28, 0.92, 4.8, cab, 0, sx * 0.45, 0);
-      // bumper corner lamp unit (main lamp + indicator) under the
-      // headlight cluster, fog lamp integrated inboard
-      B("bumperLampHousing", 0.54, 0.26, 0.06, trimMat, sx * 0.95, 0.88, 5.0, cab);
-      B("bumperLampLens", 0.3, 0.17, 0.04, fogMat, sx * 0.86, 0.88, 5.04, cab);
-      B("bumperLampIndicator", 0.15, 0.17, 0.04, amberMat, sx * 1.1, 0.88, 5.04, cab);
+      B("frontPanelSeamV", 0.025, 0.68, 0.03, trimMat, sx * 0.87, 1.66, 4.812, cab);
+      // corner intake slot following the corner arc at 45°
+      B("cornerIntake", 0.17, 0.52, 0.05, slotDarkMat, sx * 1.155, 1.48, 4.705, cab, 0, sx * 0.75, 0);
+      for (const ry of [1.34, 1.48, 1.62]) B("cornerIntakeRib", 0.14, 0.04, 0.03, grilleDarkMat, sx * 1.17, ry, 4.72, cab, 0, sx * 0.75, 0);
     }
-    B("plateRecess", 0.84, 0.3, 0.04, trimMat, 0, 0.92, 5.01, cab);
-    const plate = MeshBuilder.CreatePlane("frontPlate", { width: 0.72, height: 0.24 }, scene);
-    plate.material = plateMat; plate.position.set(0, 0.92, 5.04); plate.rotation.y = Math.PI; plate.parent = cab;
+    {
+      // trapezoidal grille panel (top 1.34 wide @y1.82 → bottom 1.14 @y1.16,
+      // z 4.845 top slanting back to 4.815 at the base)
+      const gpos = [-0.67, 1.82, 4.845, 0.67, 1.82, 4.845, -0.57, 1.16, 4.815, 0.57, 1.16, 4.815];
+      const gidx = [0, 2, 1, 0, 3, 2]; const gnrm: number[] = [];
+      VertexData.ComputeNormals(gpos, gidx, gnrm);
+      const gpanel = new Mesh("grillePanel", scene);
+      const gvd = new VertexData(); gvd.positions = gpos; gvd.normals = gnrm; gvd.uvs = [0, 1, 1, 1, 0, 0, 1, 0]; gvd.indices = gidx; gvd.applyToMesh(gpanel);
+      gpanel.material = grilleDarkMat; gpanel.parent = cab; gpanel.receiveShadows = true;
+      const gw = (y: number) => 1.06 + ((y - 1.16) / 0.66) * 0.20;
+      const gz = (y: number) => 4.815 + ((y - 1.16) / 0.66) * 0.03;
+      for (const sy of [1.68, 1.50, 1.32]) {
+        B("grilleSlot", gw(sy + 0.075) - 0.04, 0.085, 0.025, slotDarkMat, 0, sy + 0.075, gz(sy + 0.075) + 0.012, cab);
+        B("grilleSlat", gw(sy), 0.075, 0.035, aluMatT, 0, sy, gz(sy) + 0.018, cab);
+      }
+      // plain dark blank badge recess breaking the middle bar (no plate)
+      B("grilleBadgeRecess", 0.38, 0.115, 0.03, slotDarkMat, 0, 1.50, gz(1.50) + 0.032, cab);
+    }
+    // black slot between grille and bumper
+    B("grilleLowerSlot", 1.66, 0.07, 0.05, trimMat, 0, 1.085, 4.815, cab);
+    // ---- bumper: full-width body-colour, low under the grille line,
+    // black centre recess with the plate, step tread on top corners.
+    // Headlights sit LOW in the bumper corners: flush rectangular units
+    // (~0.45×0.30 m) — one projector circle in a clear housing with an
+    // indicator strip below the main lamp. Front face stays z5.01. ----
+    B("bumper", 2.52, 0.44, 0.24, cabPaint, 0, 0.80, 4.89, cab);
+    for (const sx of [-1, 1]) {
+      B("bumperStepPad", 0.55, 0.04, 0.20, trimMat, sx * 0.92, 1.03, 4.90, cab); // step tread on bumper top edge
+      const sgn = sx;
+      B("headlightFrame", 0.49, 0.33, 0.05, chromeMat, sx * 0.97, 0.84, 5.005, cab);
+      B("headlightHousing", 0.45, 0.30, 0.06, slotDarkMat, sx * 0.97, 0.84, 5.015, cab);
+      B("headlightLensPanel", 0.41, 0.17, 0.03, slotDarkMat, sx * 0.97, 0.915, 5.04, cab);
+      // single projector: chrome ring + emissive lens, inboard-top
+      CYL("projectorLens", 0.155, 0.155, 0.05, headMat, sx * 0.97 - sgn * 0.095, 0.915, 5.055, cab, Math.PI / 2, 0, 0, 16);
+      const pring = MeshBuilder.CreateTorus("projectorRing", { diameter: 0.185, thickness: 0.032, tessellation: 16 }, scene);
+      pring.material = chromeMat; pring.position.set(sx * 0.97 - sgn * 0.095, 0.915, 5.06); pring.parent = cab;
+      B("headlightReflector", 0.15, 0.13, 0.025, aluMatT, sx * 0.97 + sgn * 0.115, 0.915, 5.045, cab);
+      // indicator strip below the main lamp
+      B("headlightIndicator", 0.41, 0.075, 0.035, amberMat, sx * 0.97, 0.745, 5.045, cab);
+      B("bumperSideMarker", 0.05, 0.09, 0.14, amberMat, sx * 1.30, 0.80, 4.72, cab, 0, sx * 0.45, 0);
+    }
+    B("plateRecess", 1.08, 0.28, 0.04, trimMat, 0, 0.80, 5.012, cab);
+    const plate = MeshBuilder.CreatePlane("frontPlate", { width: 0.62, height: 0.22 }, scene);
+    plate.material = plateMat; plate.position.set(0, 0.80, 5.038); plate.rotation.y = Math.PI; plate.parent = cab;
     // lower intake below the bumper line, behind the front underrun bar
-    B("frontIntake", 1.66, 0.26, 0.08, trimMat, 0, 0.58, 4.74, cab);
-    for (let ii = -3; ii <= 3; ii++) B("intakeSlat", 0.05, 0.22, 0.04, darkMat, ii * 0.22, 0.58, 4.79, cab);
-    B("frontUnderrun", 2.3, 0.14, 0.09, steelMat, 0, 0.44, 4.88, cab);
-    for (const sx of [-0.85, 0.85]) B("frontUnderrunSupport", 0.09, 0.34, 0.09, darkMat, sx, 0.6, 4.82, cab, 0.25);
+    B("frontIntake", 1.66, 0.20, 0.08, trimMat, 0, 0.48, 4.80, cab);
+    for (let ii = -3; ii <= 3; ii++) B("intakeSlat", 0.05, 0.16, 0.04, darkMat, ii * 0.22, 0.48, 4.845, cab);
+    B("frontUnderrun", 2.3, 0.14, 0.09, steelMat, 0, 0.36, 4.88, cab);
+    for (const sx of [-0.85, 0.85]) B("frontUnderrunSupport", 0.09, 0.30, 0.09, darkMat, sx, 0.52, 4.84, cab, 0.25);
 
-    // ---- sun visor: thin, full-width, three segments following the
-    // cab top curve; green front edge, amber markers beneath ----
-    B("sunVisor", 1.5, 0.045, 0.46, trimMat, 0, 3.36, 5.04, cab, -0.14);
-    for (const sx of [-1, 1]) B("sunVisorCorner", 0.56, 0.045, 0.42, trimMat, sx * 1.0, 3.35, 5.0, cab, -0.14, -sx * 0.42, 0);
-    B("sunVisorEdge", 1.52, 0.04, 0.07, chromeMat, 0, 3.33, 5.26, cab, -0.14);
-    for (const sx of [-1, 1]) B("sunVisorMount", 0.08, 0.14, 0.3, darkMat, sx * 0.7, 3.38, 4.86, cab, -0.14);
-    for (let i = -2; i <= 2; i++) B("visorLight", 0.14, 0.06, 0.05, amberMat, i * 0.44, 3.3, 5.24, cab);
+    // (sun visor is now the thin smoked strip above the windshield;
+    // its end marker lights are inset there — see windshield block)
     // twin air horns on the roof front corners (Taiwan owner-driver cue)
     for (const sx of [-1, 1]) {
       CYL("airHorn", 0.035, 0.11, 0.52, chromeMat, sx * 0.85, 3.44, 4.35, cab, Math.PI / 2 - 0.12, 0, 0, 10);
@@ -414,23 +658,18 @@ export class Truck {
     // ---- cab rear: vents on the back panel (seen through the gap) ----
     for (let vi = 0; vi < 3; vi++) B("cabRearVent", 1.25, 0.12, 0.06, trimMat, 0, 2.35 + vi * 0.22, 2.03, cab);
 
-    // ---- roof air deflector: four curved panels rising from the cab
-    // rear roof edge and angling back to just above gutter height,
-    // clear of the trailer front (z1.25); top y≈3.92 ≈ trailer roof.
-    // Body colour with green top trim, struts + side cheeks. ----
-    B("roofDeflector1", 2.42, 0.38, 0.07, cabPaint, 0, 3.42, 2.3, cab, 0.1);
-    B("roofDeflector2", 2.42, 0.38, 0.07, cabPaint, 0, 3.58, 2.12, cab, 0.34);
-    B("roofDeflector3", 2.42, 0.38, 0.07, cabPaint, 0, 3.72, 1.9, cab, 0.58);
-    B("roofDeflector4", 2.42, 0.38, 0.07, cabPaint, 0, 3.83, 1.68, cab, 0.82);
-    B("roofDeflector5", 2.42, 0.38, 0.07, cabPaint, 0, 3.9, 1.5, cab, 1.02);
-    B("roofDeflectorEdge", 2.46, 0.09, 0.1, greenMat, 0, 3.96, 1.42, cab, 1.05);
-    // low front fairing panel blending the deflector foot into the roof
-    B("roofDeflectorFoot", 2.42, 0.3, 0.07, cabPaint, 0, 3.36, 2.48, cab, 0.02);
+    // ---- roof air deflector (v4): smooth sculpted fairing — extruded
+    // side profile with a curved top line from mid-roof rising back to
+    // trailer-top height (top y3.96 ≈ trailer roof 3.98), underside
+    // returning to the foot; side cheeks close it to the roof. From the
+    // front it reads as a rounded roof extension, not stacked slabs.
+    // Rear edge z1.46 stays clear of the trailer front (z0.75 rel. to
+    // kingpin / ~1.25 in tractor frame when coupled) — unchanged gap. ----
+    PRISMZY("roofDeflector", [[2.55, 3.30], [2.38, 3.46], [2.16, 3.64], [1.96, 3.79], [1.78, 3.89], [1.64, 3.95], [1.52, 3.96], [1.46, 3.84], [1.62, 3.80], [1.86, 3.70], [2.10, 3.55], [2.32, 3.40], [2.48, 3.26]], -1.20, 1.20, cabPaint, cab);
     for (const sx of [-1, 1]) {
       B("roofDeflectorStrut", 0.09, 0.6, 0.09, darkMat, sx * 0.92, 3.46, 2.08, cab, 0.35);
       B("roofDeflectorStrut2", 0.09, 0.55, 0.09, darkMat, sx * 0.92, 3.62, 1.78, cab, 0.7);
-      B("roofDeflectorCheek1", 0.06, 0.55, 0.42, cabPaint, sx * 1.21, 3.56, 2.04, cab, 0.4);
-      B("roofDeflectorCheek2", 0.06, 0.5, 0.38, cabPaint, sx * 1.21, 3.82, 1.68, cab, 0.85);
+      PRISMZY("deflectorCheek", [[2.52, 3.28], [2.32, 3.48], [2.02, 3.72], [1.72, 3.88], [1.52, 3.92], [1.50, 3.30]], sx > 0 ? 1.20 : -1.25, sx > 0 ? 1.25 : -1.20, cabPaint, cab);
       // cab side extenders / gap deflectors behind the sleeper corners
       B("cabSideDeflector", 0.05, 1.55, 0.34, cabPaint, sx * 1.28, 2.35, 1.92, cab, 0, sx * 0.2, 0);
       B("cabSideDeflectorTrim", 0.055, 1.55, 0.06, greenMat, sx * 1.28, 2.35, 1.76, cab, 0, sx * 0.2, 0);
@@ -546,30 +785,12 @@ export class Truck {
     // texture, sidewall rings, recessed Ø0.57 steel rim (22.5 in),
     // hub + cap + 8 lug nuts on the outer face only. Steer at the
     // physics wheelbase z3.90; bogies at real 6x4 stations. ----
-    const makeWheel = (x: number, z: number, steered: boolean, width = 0.34) => {
+    const makeWheel = (x: number, z: number, steered: boolean) => {
       const pivot = new TransformNode("wheelPivot", scene);
       pivot.position.set(x, 0.525, z); pivot.parent = root;
-      const spin = new TransformNode("wheelSpin", scene);
-      spin.parent = pivot;
       const side = x < 0 ? -1 : 1;
-      CYL("tyre", 0.525, 0.525, width, tyreMat, 0, 0, 0, spin, 0, 0, Math.PI / 2, 22);
-      CYL("sidewallRing", 0.44, 0.44, width + 0.035, sidewallMat, 0, 0, 0, spin, 0, 0, Math.PI / 2, 22);
-      for (const tx of [-1, 1]) {
-        const shoulder = MeshBuilder.CreateTorus("tyreShoulder", { diameter: 0.99, thickness: 0.085, tessellation: 22 }, scene);
-        shoulder.material = sidewallMat; shoulder.rotation.y = Math.PI / 2;
-        shoulder.position.x = tx * (width / 2 - 0.035); shoulder.parent = spin;
-      }
-      CYL("rim", 0.285, 0.285, width - 0.05, rimMat, 0, 0, 0, spin, 0, 0, Math.PI / 2, 18);
-      CYL("rimFace", 0.285, 0.285, 0.035, rimFaceMat, side * (width / 2 + 0.008), 0, 0, spin, 0, 0, Math.PI / 2, 22);
-      const rimLip = MeshBuilder.CreateTorus("rimLip", { diameter: 0.56, thickness: 0.04, tessellation: 18 }, scene);
-      rimLip.material = rimMat; rimLip.rotation.y = Math.PI / 2;
-      rimLip.position.x = side * (width / 2 - 0.01); rimLip.parent = spin;
-      CYL("hub", 0.13, 0.13, width + 0.015, hubDarkMat, 0, 0, 0, spin, 0, 0, Math.PI / 2, 12);
-      CYL("hubCap", 0.085, 0.085, 0.1, rimMat, side * (width / 2 + 0.01), 0, 0, spin, 0, 0, Math.PI / 2, 12);
-      for (let li = 0; li < 8; li++) {
-        const a = (li / 8) * Math.PI * 2 + 0.2;
-        CYL("lugNut", 0.024, 0.024, 0.055, lugMat, side * (width / 2 + 0.03), Math.cos(a) * 0.165, Math.sin(a) * 0.165, spin, 0, 0, Math.PI / 2, 6);
-      }
+      const spin = buildWheelSpin(scene, wheelMats, side);
+      spin.parent = pivot;
       if (steered) this.frontWheelPivots.push(pivot);
       this.wheelSpinners.push(spin);
       return pivot;
@@ -588,13 +809,13 @@ export class Truck {
     const root = new TransformNode("trailer", scene);
     this.trailerRoot = root;
     const sideMat = trailerSideMaterial(scene);
-    const plainMat = solidMaterial(scene, "trailerPlain", "#e8e4da");
+    const plainMat = solidMaterial(scene, "trailerPlain", "#f0ede6");
     const darkMat = solidMaterial(scene, "trailerDark", "#2b2e33");
     const redMat = solidMaterial(scene, "trailerRed", "#c0392b", { emissive: "#4d0d06" });
     const amberTMat = solidMaterial(scene, "trailerAmberMat", "#e08a1e", { emissive: "#6b3a04" });
     const aluMat = solidMaterial(scene, "trailerAluMat", "#b9bfc4");
     aluMat.specularColor = new Color3(0.5, 0.5, 0.5);
-    const postMat = solidMaterial(scene, "trailerPostMat", "#e3ded2");
+    const postMat = solidMaterial(scene, "trailerPostMat", "#dcd6ca"); // matches rendered panel tone: subtle seams, not bright bars
     const plateMatT = shopSignMaterial(scene, "trailerPlateMat", "AW·2688", "#eef0ea", "#1c2430");
     // fleet-lettered mudflap decal (shared, fictional name only)
     const flapLogoTMat = (() => {
@@ -641,7 +862,7 @@ export class Truck {
     // vertical panel posts segmenting the livery slab (8 bays)
     for (const sx of [-1, 1]) {
       for (let pi = 0; pi < 9; pi++) {
-        TB("trailerPanelPost", 0.045, 2.34, 0.1, postMat, sx * 1.318, 2.45, 0.62 - pi * 1.58);
+        TB("trailerPanelPost", 0.035, 2.34, 0.07, postMat, sx * 1.308, 2.45, 0.62 - pi * 1.58);
       }
     }
     // rear doors at z-12.0: two panels, hinges, vertical lock rods,
@@ -665,9 +886,10 @@ export class Truck {
       TB("trailerTailClear", 0.1, 0.16, 0.05, plainMat, sx * 1.02 + 0.19, 1.22, -12.13);
     }
     TB("rearDoorSeam", 0.05, 2.55, 0.05, darkMat, 0, 2.48, -12.08);
-    const rearSign = MeshBuilder.CreatePlane("trailerRearSign", { width: 2.0, height: 0.95 }, scene);
-    rearSign.material = shopSignMaterial(scene, "trailerRearSignMat", "榮聯貨運", "#b03a2e");
-    rearSign.position.set(0, 3.15, -12.09); rearSign.parent = root;
+    // small fleet name high on the rear doors (was a big red sign)
+    const rearSign = MeshBuilder.CreatePlane("trailerRearSign", { width: 1.15, height: 0.30 }, scene);
+    rearSign.material = shopSignMaterial(scene, "trailerRearSignMat", "榮聯貨運", "#f0ede6", "#0b6b3a");
+    rearSign.position.set(0, 3.42, -12.09); rearSign.parent = root;
     TB("rearDoorTopRail", 2.5, 0.12, 0.06, aluMat, 0, 3.78, -12.08);
     // reflective chevrons on the lower doors
     for (let ci = 0; ci < 4; ci++) {
@@ -725,76 +947,10 @@ export class Truck {
     // physics kingpin->axle reference). Same Ø1.05 wheel build as the
     // tractor: tread texture, sidewall rings, recessed steel rim,
     // hub + 8 lug nuts on the outer face.
-    const tyreMatT = (() => {
-      const tex = new DynamicTexture("trailerTyreTread", { width: 256, height: 64 }, scene, true);
-      const c = tex.getContext() as CanvasRenderingContext2D;
-      c.fillStyle = "#16171a"; c.fillRect(0, 0, 256, 64);
-      c.strokeStyle = "#232529"; c.lineWidth = 9;
-      for (let i = -2; i < 10; i++) {
-        c.beginPath(); c.moveTo(i * 32, 66); c.lineTo(i * 32 + 30, -2); c.stroke();
-      }
-      c.fillStyle = "rgba(255,255,255,0.05)"; c.fillRect(0, 28, 256, 7);
-      tex.uScale = 7; tex.wrapU = 1;
-      tex.update();
-      const m = new StandardMaterial("trailerTyreMat", scene);
-      m.diffuseTexture = tex; m.specularColor = new Color3(0.06, 0.06, 0.06);
-      return m;
-    })();
-    const rimFaceTMat = (() => {
-      const tex = new DynamicTexture("trailerRimFace", { width: 256, height: 256 }, scene, true);
-      const c = tex.getContext() as CanvasRenderingContext2D;
-      c.fillStyle = "#969da3"; c.fillRect(0, 0, 256, 256);
-      const circ = (r: number, style: string) => { c.fillStyle = style; c.beginPath(); c.arc(128, 128, r, 0, Math.PI * 2); c.fill(); };
-      circ(126, "#c3c9ce"); circ(112, "#a7adb3"); circ(94, "#8b9297"); circ(58, "#9aa1a7");
-      for (let i = 0; i < 10; i++) {
-        const a = (i / 10) * Math.PI * 2 + 0.31;
-        c.fillStyle = "#2e3236";
-        c.beginPath(); c.arc(128 + Math.cos(a) * 76, 128 + Math.sin(a) * 76, 13, 0, Math.PI * 2); c.fill();
-      }
-      circ(42, "#6d747a"); circ(19, "#4c5257");
-      tex.update();
-      const m = new StandardMaterial("trailerRimFaceMat", scene);
-      m.diffuseTexture = tex; m.specularColor = new Color3(0.4, 0.42, 0.44);
-      return m;
-    })();
-    const sidewallTMat = solidMaterial(scene, "trailerSidewallMat", "#202226");
-    const rimTMat = solidMaterial(scene, "trailerRimMat", "#939aa0");
-    rimTMat.specularColor = new Color3(0.35, 0.37, 0.38);
-    const hubTMat = solidMaterial(scene, "trailerHubDarkMat", "#6d747a");
-    const lugTMat = solidMaterial(scene, "trailerLugMat", "#33383d");
+    const trailerWheelMats = wheelMaterials(scene, "trw");
     const makeWheel = (x: number, z: number) => {
-      const spin = new TransformNode("trailerWheelSpin", scene);
+      const spin = buildWheelSpin(scene, trailerWheelMats, x < 0 ? -1 : 1);
       spin.position.set(x, 0.525, z); spin.parent = root;
-      const side = x < 0 ? -1 : 1;
-      const width = 0.34;
-      const tyre = MeshBuilder.CreateCylinder("trailerTyre", { diameter: 1.05, height: width, tessellation: 22 }, scene);
-      tyre.material = tyreMatT; tyre.rotation.z = Math.PI / 2; tyre.parent = spin;
-      const swall = MeshBuilder.CreateCylinder("trailerSidewallRing", { diameter: 0.88, height: width + 0.035, tessellation: 22 }, scene);
-      swall.material = sidewallTMat; swall.rotation.z = Math.PI / 2; swall.parent = spin;
-      for (const tx of [-1, 1]) {
-        const shoulder = MeshBuilder.CreateTorus("trailerTyreShoulder", { diameter: 0.99, thickness: 0.085, tessellation: 22 }, scene);
-        shoulder.material = sidewallTMat; shoulder.rotation.y = Math.PI / 2;
-        shoulder.position.x = tx * (width / 2 - 0.035); shoulder.parent = spin;
-      }
-      const rim = MeshBuilder.CreateCylinder("trailerRim", { diameter: 0.57, height: width - 0.05, tessellation: 18 }, scene);
-      rim.material = rimTMat; rim.rotation.z = Math.PI / 2; rim.parent = spin;
-      const rimFace = MeshBuilder.CreateCylinder("trailerRimFace", { diameter: 0.57, height: 0.035, tessellation: 22 }, scene);
-      rimFace.material = rimFaceTMat; rimFace.rotation.z = Math.PI / 2;
-      rimFace.position.x = side * (width / 2 + 0.008); rimFace.parent = spin;
-      const rimLip = MeshBuilder.CreateTorus("trailerRimLip", { diameter: 0.56, thickness: 0.04, tessellation: 18 }, scene);
-      rimLip.material = rimTMat; rimLip.rotation.y = Math.PI / 2;
-      rimLip.position.x = side * (width / 2 - 0.01); rimLip.parent = spin;
-      const hub = MeshBuilder.CreateCylinder("trailerHub", { diameter: 0.26, height: width + 0.015, tessellation: 12 }, scene);
-      hub.material = hubTMat; hub.rotation.z = Math.PI / 2; hub.parent = spin;
-      const hubCap = MeshBuilder.CreateCylinder("trailerHubCap", { diameter: 0.17, height: 0.1, tessellation: 12 }, scene);
-      hubCap.material = rimTMat; hubCap.rotation.z = Math.PI / 2; hubCap.position.x = side * (width / 2 + 0.01); hubCap.parent = spin;
-      for (let li = 0; li < 8; li++) {
-        const a = (li / 8) * Math.PI * 2 + 0.2;
-        const lug = MeshBuilder.CreateCylinder("trailerLugNut", { diameter: 0.048, height: 0.055, tessellation: 6 }, scene);
-        lug.material = lugTMat; lug.rotation.z = Math.PI / 2;
-        lug.position.set(side * (width / 2 + 0.03), Math.cos(a) * 0.165, Math.sin(a) * 0.165);
-        lug.parent = spin;
-      }
       this.trailerSpinners.push(spin);
     };
     makeWheel(-1.05, -6.1); makeWheel(1.05, -6.1);

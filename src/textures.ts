@@ -603,7 +603,7 @@ export function shopSignMaterial(scene: Scene, name: string, text: string, bg: s
 export function trailerSideMaterial(scene: Scene): StandardMaterial {
   const r = rng(14101);
   const tex = canvasTexture(scene, "trailerSide", 1024, 256, (ctx, w, h) => {
-    ctx.fillStyle = "#f2f0e8";
+    ctx.fillStyle = "#f6f6f2";
     ctx.fillRect(0, 0, w, h);
     // vertical panel seams: subtle (strong rib shading read as curtains)
     for (let x = 0; x < w; x += 128) {
@@ -621,26 +621,26 @@ export function trailerSideMaterial(scene: Scene): StandardMaterial {
     ctx.fillStyle = "rgba(255,255,255,0.35)";
     ctx.fillRect(0, 63, w, 2);
     ctx.fillRect(0, h - 61, w, 2);
-    // green livery bands
+    // thin green stripe low + hairline top edge (v4: green stays minor)
     ctx.fillStyle = "#0b6b3a";
-    ctx.fillRect(0, h - 52, w, 52);
-    ctx.fillRect(0, 0, w, 18);
+    ctx.fillRect(0, h - 30, w, 30);
+    ctx.fillRect(0, 0, w, 10);
     // reflective conspicuity tape segments along the bottom edge
     for (let x = 8; x < w; x += 72) {
       ctx.fillStyle = (x / 72) % 2 < 1 ? "#e8e8e2" : "#c0392b";
-      ctx.fillRect(x, h - 44, 34, 7);
+      ctx.fillRect(x, h - 22, 34, 6);
     }
     for (let i = 0; i < 700; i++) { // road grime low down
       ctx.fillStyle = "rgba(90,80,60,0.08)";
       ctx.fillRect(r() * w, h - 60 + r() * 55, 3, 3);
     }
     ctx.fillStyle = "#0b6b3a";
-    ctx.font = 'bold 92px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+    ctx.font = 'bold 62px "Noto Sans TC","Microsoft JhengHei",sans-serif';
     ctx.textAlign = "center";
-    ctx.fillText("榮聯貨運", w / 2, 118);
-    ctx.font = "bold 40px sans-serif";
+    ctx.fillText("榮聯貨運", w / 2, 112);
+    ctx.font = "bold 29px sans-serif";
     ctx.fillStyle = "#555555";
-    ctx.fillText("RONGLIAN FREIGHT  ·  東海岸冷鏈運輸", w / 2, 175);
+    ctx.fillText("RONGLIAN FREIGHT  ·  東海岸冷鏈運輸", w / 2, 158);
   });
   const bump = canvasTexture(scene, "trailerSideBump", 1024, 256, (ctx, w, h) => {
     ctx.fillStyle = "#808080";
