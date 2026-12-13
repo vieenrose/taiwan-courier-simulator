@@ -127,6 +127,27 @@ export class Truck {
     const grimeMat2 = solidMaterial(scene, "cabGrimeMat2", "#4a4238", { alpha: 0.15 });
     const mudMat = solidMaterial(scene, "mudguardMat", "#33363a");
     const plateMat = shopSignMaterial(scene, "truckPlateMat", "AW·2688", "#eef0ea", "#1c2430");
+    // steel rim face: light barrel lip, shaded dish, 10 dark vent holes,
+    // dark hub ring — the reference steel-wheel read (cap UV maps the
+    // disc face into the texture circle)
+    const rimFaceMat = (() => {
+      const tex = new DynamicTexture("rimFace", { width: 256, height: 256 }, scene, true);
+      const c = tex.getContext() as CanvasRenderingContext2D;
+      c.fillStyle = "#969da3"; c.fillRect(0, 0, 256, 256);
+      const circ = (r: number, style: string) => { c.fillStyle = style; c.beginPath(); c.arc(128, 128, r, 0, Math.PI * 2); c.fill(); };
+      circ(126, "#c3c9ce"); circ(112, "#a7adb3"); circ(94, "#8b9297"); circ(58, "#9aa1a7");
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2 + 0.31;
+        circ(46, "#00000000");
+        c.fillStyle = "#2e3236";
+        c.beginPath(); c.arc(128 + Math.cos(a) * 76, 128 + Math.sin(a) * 76, 13, 0, Math.PI * 2); c.fill();
+      }
+      circ(42, "#6d747a"); circ(19, "#4c5257");
+      tex.update();
+      const m = new StandardMaterial("rimFaceMat", scene);
+      m.diffuseTexture = tex; m.specularColor = new Color3(0.4, 0.42, 0.44);
+      return m;
+    })();
     // tyre tread suggestion: subtle diagonal bars wrapped around the
     // tread band (canvas texture; sidewall rings cover the caps)
     const tyreMat = (() => {
@@ -220,9 +241,9 @@ export class Truck {
       // tyre inner face at ±0.85): darkness seen through the arch gap
       B("wheelWellBacking", 0.06, 1.25, 1.45, trimMat, sx * 0.8, 0.88, 3.9, cab);
       // arch eyebrow: three angled segments over the steer wheel
-      B("archBrowFront", 0.1, 0.14, 0.55, cabPaint, sx * 1.24, 1.3, 4.42, cab, -0.5);
-      B("archBrowTop", 0.1, 0.14, 1.0, cabPaint, sx * 1.26, 1.38, 3.9, cab);
-      B("archBrowRear", 0.1, 0.14, 0.55, cabPaint, sx * 1.24, 1.3, 3.38, cab, 0.5);
+      B("archBrowFront", 0.1, 0.15, 0.55, trimMat, sx * 1.24, 1.3, 4.42, cab, -0.5);
+      B("archBrowTop", 0.1, 0.15, 1.0, trimMat, sx * 1.26, 1.38, 3.9, cab);
+      B("archBrowRear", 0.1, 0.15, 0.55, trimMat, sx * 1.24, 1.3, 3.38, cab, 0.5);
       // subtle grime low on the cab sides (two stepped alpha bands),
       // kept clear of the arch opening
       B("cabGrimeLow", 0.03, 0.3, 1.2, grimeMat, sx * 1.27, 1.0, 2.68, cab);
@@ -242,8 +263,8 @@ export class Truck {
     const wsGlassC = MeshBuilder.CreateBox("windshield", { width: 1.52, height: 1.16, depth: 0.05 }, scene);
     wsGlassC.material = glassMat; wsGlassC.position.set(0, 2.59, 4.9); wsGlassC.rotation.x = WS_RX; wsGlassC.parent = cab;
     for (const sx of [-1, 1]) {
-      const corner = MeshBuilder.CreateBox("windshieldCorner", { width: 0.44, height: 1.16, depth: 0.05 }, scene);
-      corner.material = glassMat; corner.position.set(sx * 0.94, 2.59, 4.84); corner.rotation.set(WS_RX, -sx * 0.5, 0); corner.parent = cab;
+      const corner = MeshBuilder.CreateBox("windshieldCorner", { width: 0.52, height: 1.16, depth: 0.05 }, scene);
+      corner.material = glassMat; corner.position.set(sx * 0.97, 2.59, 4.83); corner.rotation.set(WS_RX, -sx * 0.62, 0); corner.parent = cab;
       // body-colour A-pillar strip outboard of the glass corner
       B("aPillar", 0.12, 1.24, 0.07, cabPaint, sx * 1.19, 2.59, 4.79, cab, WS_RX, -sx * 0.42, 0);
     }
@@ -253,9 +274,9 @@ export class Truck {
     // wipers parked horizontally along the bottom edge, pivots at the
     // outer ends (tandem layout), blades pointing inboard
     for (const sx of [-1, 1]) {
-      B("wiperPivot", 0.09, 0.09, 0.05, trimMat, sx * 1.0, 2.16, 4.97, cab, WS_RX);
-      B("wiperArm", 0.3, 0.04, 0.035, chromeMat, sx * 0.84, 2.17, 4.99, cab, WS_RX, 0, sx * 0.03);
-      B("wiperBlade", 0.6, 0.065, 0.04, trimMat, sx * 0.52, 2.18, 5.0, cab, WS_RX, 0, sx * 0.03);
+      B("wiperPivot", 0.09, 0.09, 0.05, trimMat, sx * 0.5, 2.13, 4.96, cab, WS_RX);
+      B("wiperArm", 0.36, 0.04, 0.035, chromeMat, sx * 0.66, 2.17, 4.99, cab, WS_RX, 0, -sx * 0.14);
+      B("wiperBlade", 0.62, 0.065, 0.04, trimMat, sx * 0.86, 2.22, 5.0, cab, WS_RX, 0, -sx * 0.14);
     }
 
     // ---- doors, windows, steps, mirrors (per side) ----
@@ -268,17 +289,24 @@ export class Truck {
       // door panel (white, proud of the green band below the window)
       B("cabDoor", 0.06, 1.86, 1.34, cabPaint, sx * 1.28, 2.09, 3.55, cab);
       B("doorHandle", 0.07, 0.08, 0.3, chromeMat, sx * 1.33, 1.96, 3.04, cab);
-      const logo = MeshBuilder.CreatePlane("doorLogo", { width: 1.16, height: 0.5 }, scene);
+      const logo = MeshBuilder.CreatePlane("doorLogo", { width: 0.98, height: 0.42 }, scene);
       logo.material = doorLogoMat;
-      logo.position.set(sx * 1.325, 1.58, 3.58);
+      logo.position.set(sx * 1.325, 1.42, 3.3);
       logo.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
       logo.parent = cab;
       // door window: framed glass with COE quarter-window break at the
       // A-pillar, quarter glass wrapping the corner, black lower frame
-      B("sideWindowFrame", 0.055, 0.98, 1.3, trimMat, sx * 1.3, 2.52, 3.58, cab);
-      const win = MeshBuilder.CreateBox("sideWindow", { width: 0.045, height: 0.88, depth: 1.18 }, scene);
+      B("sideWindowFrame", 0.055, 0.93, 1.25, trimMat, sx * 1.3, 2.52, 3.58, cab);
+      const win = MeshBuilder.CreateBox("sideWindow", { width: 0.045, height: 0.88, depth: 1.19 }, scene);
       win.material = glassMat; win.position.set(sx * 1.325, 2.52, 3.56); win.parent = cab;
       B("sideWindowSplit", 0.05, 0.88, 0.07, trimMat, sx * 1.335, 2.52, 4.08, cab);
+      // slanted A-pillar edge over the window front-top corner
+      B("sideWindowSlant", 0.055, 0.52, 0.09, trimMat, sx * 1.335, 2.8, 4.12, cab, 0.55);
+      // lower door window (ref two-part door glass): framed pane in the
+      // door mid-panel with its own slanted front edge
+      B("lowerWindowFrame", 0.05, 0.42, 0.68, trimMat, sx * 1.31, 1.83, 3.82, cab);
+      B("lowerWindowGlass", 0.045, 0.35, 0.6, glassMat, sx * 1.33, 1.83, 3.82, cab);
+      B("lowerWindowSlant", 0.05, 0.4, 0.07, trimMat, sx * 1.335, 1.85, 4.14, cab, 0.45);
       B("cornerWindow", 0.32, 0.8, 0.045, glassMat, sx * 1.23, 2.54, 4.44, cab, -0.05, -sx * 0.58, 0);
       B("windowLowerFrame", 0.06, 0.09, 1.34, trimMat, sx * 1.315, 2.06, 3.58, cab);
       // sleeper window + storage door on the cab rear side panel
@@ -289,13 +317,13 @@ export class Truck {
       // mirrors: arms from the upper A-pillar + lower door corner,
       // vertical drop rod, large main mirror + wide-angle below.
       // Housing long axis is fore-aft (z), glass faces rearward (-z).
-      CYL("mirrorArmTop", 0.055, 0.055, 0.42, darkMat, sx * 1.44, 3.18, 4.5, cab, 0, 0, Math.PI / 2, 8);
-      CYL("mirrorDropArm", 0.05, 0.05, 0.95, darkMat, sx * 1.64, 2.78, 4.5, cab, 0, 0, 0, 8);
-      CYL("mirrorArmLow", 0.045, 0.045, 0.42, darkMat, sx * 1.44, 2.42, 4.5, cab, 0, 0, Math.PI / 2, 8);
-      B("mirrorHousing", 0.15, 0.6, 0.38, trimMat, sx * 1.64, 2.78, 4.5, cab);
-      B("mirrorGlass", 0.13, 0.52, 0.03, chromeMat, sx * 1.64, 2.78, 4.3, cab);
-      B("mirrorWideHousing", 0.15, 0.3, 0.36, trimMat, sx * 1.64, 2.3, 4.5, cab);
-      B("mirrorWideGlass", 0.13, 0.23, 0.03, chromeMat, sx * 1.64, 2.3, 4.31, cab);
+      CYL("mirrorArmTop", 0.055, 0.055, 0.46, darkMat, sx * 1.45, 3.2, 4.5, cab, 0, 0, Math.PI / 2, 8);
+      CYL("mirrorDropArm", 0.05, 0.05, 1.0, darkMat, sx * 1.66, 2.85, 4.5, cab, 0, 0, 0, 8);
+      CYL("mirrorArmLow", 0.045, 0.045, 0.46, darkMat, sx * 1.45, 2.38, 4.5, cab, 0, 0, Math.PI / 2, 8);
+      B("mirrorHousing", 0.16, 0.68, 0.4, trimMat, sx * 1.66, 2.86, 4.5, cab);
+      B("mirrorGlass", 0.13, 0.6, 0.03, chromeMat, sx * 1.66, 2.86, 4.29, cab);
+      B("mirrorWideHousing", 0.16, 0.32, 0.38, trimMat, sx * 1.66, 2.38, 4.5, cab);
+      B("mirrorWideGlass", 0.13, 0.25, 0.03, chromeMat, sx * 1.66, 2.38, 4.3, cab);
       // three aluminium access steps below the door (staggered outboard,
       // clear of the steer tyre outer face at |x|1.19)
       B("cabStep1", 0.3, 0.07, 0.95, aluMatT, sx * 1.38, 1.0, 3.3, cab);
@@ -312,38 +340,41 @@ export class Truck {
     }
     // front blind-spot (kerb) mirror, passenger side = local -X:
     // short angled arm off the visor corner, tilted down-forward
-    CYL("blindSpotArm", 0.045, 0.045, 0.5, darkMat, -1.34, 3.3, 5.0, cab, 0, 0, Math.PI / 2 - 0.35, 8);
-    B("blindSpotMirror", 0.34, 0.22, 0.06, trimMat, -1.56, 3.24, 5.08, cab, -0.55, 0, 0.1);
-    B("blindSpotGlass", 0.29, 0.17, 0.025, chromeMat, -1.56, 3.28, 5.12, cab, -0.55, 0, 0.1);
+    CYL("blindSpotArm", 0.045, 0.045, 0.5, darkMat, -1.34, 3.34, 4.98, cab, 0, 0, Math.PI / 2 - 0.35, 8);
+    CYL("blindSpotMirror", 0.16, 0.16, 0.07, trimMat, -1.56, 3.3, 5.04, cab, Math.PI / 2 - 0.65, 0, 0, 16);
+    CYL("blindSpotGlass", 0.135, 0.135, 0.03, chromeMat, -1.58, 3.37, 5.09, cab, Math.PI / 2 - 0.65, 0, 0, 16);
 
     // ---- grille: black band frame, three chrome-edged horizontal
     // slats, blank fictional badge plate centre (no emblem) ----
-    B("grilleFrame", 1.14, 0.64, 0.1, trimMat, 0, 1.62, 4.84, cab);
+    B("grilleFrame", 1.16, 0.62, 0.1, trimMat, 0, 1.44, 4.84, cab);
     for (let gi = 0; gi < 3; gi++) {
-      B("grilleSlatGap", 1.0, 0.13, 0.04, darkMat, 0, 1.43 + gi * 0.19, 4.89, cab);
-      B("grilleSlat", 1.0, 0.085, 0.05, aluMatT, 0, 1.5 + gi * 0.19, 4.9, cab);
+      B("grilleSlatGap", 1.02, 0.12, 0.04, darkMat, 0, 1.26 + gi * 0.18, 4.89, cab);
+      B("grilleSlat", 1.02, 0.09, 0.05, aluMatT, 0, 1.33 + gi * 0.18, 4.9, cab);
     }
-    B("grilleBadgePlate", 0.36, 0.22, 0.05, greenMat, 0, 1.62, 4.92, cab);
-    B("grilleBadgeFrame", 0.45, 0.31, 0.03, chromeMat, 0, 1.62, 4.9, cab);
+    B("grilleBadgePlate", 0.36, 0.22, 0.05, greenMat, 0, 1.44, 4.92, cab);
+    B("grilleBadgeFrame", 0.45, 0.31, 0.03, chromeMat, 0, 1.44, 4.9, cab);
+    // black slot between grille and bumper (ref close-up layout cue,
+    // kept in our own rectangular language, no brand copying)
+    B("grilleLowerSlot", 1.7, 0.09, 0.06, trimMat, 0, 1.16, 4.83, cab);
     // ---- headlight clusters: large integrated corner units with twin
     // projector lenses (chrome rings), LED DRL strip on top, amber
     // indicator section outboard. Centre y1.62 ≈ real COE lamp height.
-    for (const sx of [-0.9, 0.9]) {
-      B("headlightFrame", 0.68, 0.66, 0.07, chromeMat, sx, 1.62, 4.82, cab);
-      B("headlightHousing", 0.62, 0.6, 0.12, trimMat, sx, 1.62, 4.84, cab);
-      B("headlightInner", 0.54, 0.52, 0.05, darkMat, sx, 1.62, 4.9, cab);
+    for (const sx of [-0.92, 0.92]) {
+      B("headlightFrame", 0.72, 0.7, 0.07, chromeMat, sx, 1.52, 4.82, cab);
+      B("headlightHousing", 0.66, 0.64, 0.12, trimMat, sx, 1.52, 4.84, cab);
+      B("headlightInner", 0.58, 0.56, 0.05, darkMat, sx, 1.52, 4.9, cab);
       const sgn = sx > 0 ? 1 : -1;
       // projector lenses: chrome ring torus + emissive lens disc
       const proj = (lx: number, ly: number, d: number) => {
         CYL("projectorLens", d, d, 0.06, headMat, sx + lx, ly, 4.94, cab, Math.PI / 2, 0, 0, 14);
-        const ring = MeshBuilder.CreateTorus("projectorRing", { diameter: d + 0.035, thickness: 0.03, tessellation: 14 }, scene);
+        const ring = MeshBuilder.CreateTorus("projectorRing", { diameter: d + 0.04, thickness: 0.035, tessellation: 14 }, scene);
         ring.material = chromeMat; ring.position.set(sx + lx, ly, 4.95); ring.parent = cab;
       };
-      proj(-0.14 * sgn, 1.66, 0.2);
-      proj(0.12 * sgn, 1.59, 0.155);
-      B("drlStrip", 0.52, 0.095, 0.045, drlMat, sx, 1.86, 4.93, cab);
-      B("indicatorSection", 0.13, 0.44, 0.05, amberMat, sx + 0.215 * sgn, 1.56, 4.93, cab);
-      B("headlightLowerTrim", 0.54, 0.07, 0.045, chromeMat, sx, 1.37, 4.93, cab);
+      proj(-0.15 * sgn, 1.57, 0.23);
+      proj(0.13 * sgn, 1.48, 0.185);
+      B("drlStrip", 0.58, 0.1, 0.045, drlMat, sx, 1.78, 4.93, cab);
+      B("indicatorSection", 0.13, 0.48, 0.05, amberMat, sx + 0.24 * sgn, 1.5, 4.93, cab);
+      B("headlightLowerTrim", 0.58, 0.07, 0.045, chromeMat, sx, 1.26, 4.93, cab);
     }
     // ---- bumper: body-colour, close under the grille, black step pads,
     // fog lamps in the corners, Taiwan plate, lower intake + underrun
@@ -352,8 +383,11 @@ export class Truck {
     B("bumperStepPadR", 0.62, 0.06, 0.3, trimMat, 0.85, 1.15, 4.88, cab);
     for (const sx of [-1, 1]) {
       B("bumperCorner", 0.34, 0.38, 0.3, cabPaint, sx * 1.28, 0.92, 4.8, cab, 0, sx * 0.45, 0);
-      CYL("fogLamp", 0.09, 0.09, 0.06, fogMat, sx * 0.98, 0.9, 5.02, cab, Math.PI / 2, 0, 0, 10);
-      B("fogLampHousing", 0.24, 0.18, 0.04, trimMat, sx * 0.98, 0.9, 5.0, cab);
+      // bumper corner lamp unit (main lamp + indicator) under the
+      // headlight cluster, fog lamp integrated inboard
+      B("bumperLampHousing", 0.54, 0.26, 0.06, trimMat, sx * 0.95, 0.88, 5.0, cab);
+      B("bumperLampLens", 0.3, 0.17, 0.04, fogMat, sx * 0.86, 0.88, 5.04, cab);
+      B("bumperLampIndicator", 0.15, 0.17, 0.04, amberMat, sx * 1.1, 0.88, 5.04, cab);
     }
     B("plateRecess", 0.84, 0.3, 0.04, trimMat, 0, 0.92, 5.01, cab);
     const plate = MeshBuilder.CreatePlane("frontPlate", { width: 0.72, height: 0.24 }, scene);
@@ -366,9 +400,9 @@ export class Truck {
 
     // ---- sun visor: thin, full-width, three segments following the
     // cab top curve; green front edge, amber markers beneath ----
-    B("sunVisor", 1.5, 0.045, 0.46, cabPaint, 0, 3.36, 5.04, cab, -0.14);
-    for (const sx of [-1, 1]) B("sunVisorCorner", 0.56, 0.045, 0.42, cabPaint, sx * 1.0, 3.35, 5.0, cab, -0.14, -sx * 0.42, 0);
-    B("sunVisorEdge", 1.52, 0.04, 0.07, greenMat, 0, 3.33, 5.26, cab, -0.14);
+    B("sunVisor", 1.5, 0.045, 0.46, trimMat, 0, 3.36, 5.04, cab, -0.14);
+    for (const sx of [-1, 1]) B("sunVisorCorner", 0.56, 0.045, 0.42, trimMat, sx * 1.0, 3.35, 5.0, cab, -0.14, -sx * 0.42, 0);
+    B("sunVisorEdge", 1.52, 0.04, 0.07, chromeMat, 0, 3.33, 5.26, cab, -0.14);
     for (const sx of [-1, 1]) B("sunVisorMount", 0.08, 0.14, 0.3, darkMat, sx * 0.7, 3.38, 4.86, cab, -0.14);
     for (let i = -2; i <= 2; i++) B("visorLight", 0.14, 0.06, 0.05, amberMat, i * 0.44, 3.3, 5.24, cab);
     // twin air horns on the roof front corners (Taiwan owner-driver cue)
@@ -384,15 +418,19 @@ export class Truck {
     // rear roof edge and angling back to just above gutter height,
     // clear of the trailer front (z1.25); top y≈3.92 ≈ trailer roof.
     // Body colour with green top trim, struts + side cheeks. ----
-    B("roofDeflector1", 2.34, 0.4, 0.07, cabPaint, 0, 3.44, 1.98, cab, 0.18);
-    B("roofDeflector2", 2.34, 0.4, 0.07, cabPaint, 0, 3.6, 1.88, cab, 0.45);
-    B("roofDeflector3", 2.34, 0.4, 0.07, cabPaint, 0, 3.74, 1.74, cab, 0.7);
-    B("roofDeflector4", 2.34, 0.4, 0.07, cabPaint, 0, 3.85, 1.6, cab, 0.95);
-    B("roofDeflectorEdge", 2.38, 0.1, 0.09, greenMat, 0, 3.97, 1.48, cab, 1.0);
+    B("roofDeflector1", 2.42, 0.38, 0.07, cabPaint, 0, 3.42, 2.3, cab, 0.1);
+    B("roofDeflector2", 2.42, 0.38, 0.07, cabPaint, 0, 3.58, 2.12, cab, 0.34);
+    B("roofDeflector3", 2.42, 0.38, 0.07, cabPaint, 0, 3.72, 1.9, cab, 0.58);
+    B("roofDeflector4", 2.42, 0.38, 0.07, cabPaint, 0, 3.83, 1.68, cab, 0.82);
+    B("roofDeflector5", 2.42, 0.38, 0.07, cabPaint, 0, 3.9, 1.5, cab, 1.02);
+    B("roofDeflectorEdge", 2.46, 0.09, 0.1, greenMat, 0, 3.96, 1.42, cab, 1.05);
+    // low front fairing panel blending the deflector foot into the roof
+    B("roofDeflectorFoot", 2.42, 0.3, 0.07, cabPaint, 0, 3.36, 2.48, cab, 0.02);
     for (const sx of [-1, 1]) {
-      B("roofDeflectorStrut", 0.09, 0.65, 0.09, darkMat, sx * 0.92, 3.5, 1.82, cab, 0.45);
-      B("roofDeflectorCheek1", 0.06, 0.5, 0.36, cabPaint, sx * 1.17, 3.58, 1.9, cab, 0.4);
-      B("roofDeflectorCheek2", 0.06, 0.45, 0.32, cabPaint, sx * 1.17, 3.8, 1.68, cab, 0.8);
+      B("roofDeflectorStrut", 0.09, 0.6, 0.09, darkMat, sx * 0.92, 3.46, 2.08, cab, 0.35);
+      B("roofDeflectorStrut2", 0.09, 0.55, 0.09, darkMat, sx * 0.92, 3.62, 1.78, cab, 0.7);
+      B("roofDeflectorCheek1", 0.06, 0.55, 0.42, cabPaint, sx * 1.21, 3.56, 2.04, cab, 0.4);
+      B("roofDeflectorCheek2", 0.06, 0.5, 0.38, cabPaint, sx * 1.21, 3.82, 1.68, cab, 0.85);
       // cab side extenders / gap deflectors behind the sleeper corners
       B("cabSideDeflector", 0.05, 1.55, 0.34, cabPaint, sx * 1.28, 2.35, 1.92, cab, 0, sx * 0.2, 0);
       B("cabSideDeflectorTrim", 0.055, 1.55, 0.06, greenMat, sx * 1.28, 2.35, 1.76, cab, 0, sx * 0.2, 0);
@@ -468,8 +506,11 @@ export class Truck {
     CYL("exhaustDownpipe", 0.065, 0.065, 0.42, steelMat, -1.01, 0.43, 1.36, roll, 1.15, 0, 0, 10);
     CYL("exhaustTip", 0.06, 0.055, 0.24, chromeMat, -1.01, 0.29, 1.31, roll, 1.35, 0, 0, 10);
     // side guards under the tank / muffler, plus a short rear segment
-    B("sideGuardTractorL", 0.06, 0.28, 1.55, aluMatT, 1.33, 0.52, 2.07, roll);
-    B("sideGuardTractorR", 0.06, 0.28, 1.6, aluMatT, -1.3, 0.46, 2.1, roll);
+    B("sideGuardTractorL1", 0.06, 0.09, 1.55, darkMat, 1.34, 0.66, 2.07, roll);
+    B("sideGuardTractorL2", 0.06, 0.09, 1.55, darkMat, 1.34, 0.46, 2.07, roll);
+    B("sideGuardTractorR1", 0.06, 0.09, 1.6, darkMat, -1.32, 0.62, 2.1, roll);
+    B("sideGuardTractorR2", 0.06, 0.09, 1.6, darkMat, -1.32, 0.42, 2.1, roll);
+    for (const sx of [-1, 1]) for (const gz of [1.5, 2.65]) B("sideGuardPostT2", 0.06, 0.34, 0.06, darkMat, sx * 1.32, 0.56, gz, roll);
     for (const sx of [-1, 1]) {
       B("sideGuardRear", 0.06, 0.26, 0.55, aluMatT, sx * 1.24, 0.55, -1.58, roll);
       B("sideMarker", 0.05, 0.09, 0.18, amberMat, sx * 1.36, 0.52, 2.8, roll);
@@ -519,6 +560,7 @@ export class Truck {
         shoulder.position.x = tx * (width / 2 - 0.035); shoulder.parent = spin;
       }
       CYL("rim", 0.285, 0.285, width - 0.05, rimMat, 0, 0, 0, spin, 0, 0, Math.PI / 2, 18);
+      CYL("rimFace", 0.285, 0.285, 0.035, rimFaceMat, side * (width / 2 + 0.008), 0, 0, spin, 0, 0, Math.PI / 2, 22);
       const rimLip = MeshBuilder.CreateTorus("rimLip", { diameter: 0.56, thickness: 0.04, tessellation: 18 }, scene);
       rimLip.material = rimMat; rimLip.rotation.y = Math.PI / 2;
       rimLip.position.x = side * (width / 2 - 0.01); rimLip.parent = spin;
@@ -526,7 +568,7 @@ export class Truck {
       CYL("hubCap", 0.085, 0.085, 0.1, rimMat, side * (width / 2 + 0.01), 0, 0, spin, 0, 0, Math.PI / 2, 12);
       for (let li = 0; li < 8; li++) {
         const a = (li / 8) * Math.PI * 2 + 0.2;
-        CYL("lugNut", 0.024, 0.024, 0.055, lugMat, side * (width / 2 + 0.005), Math.cos(a) * 0.165, Math.sin(a) * 0.165, spin, 0, 0, Math.PI / 2, 6);
+        CYL("lugNut", 0.024, 0.024, 0.055, lugMat, side * (width / 2 + 0.03), Math.cos(a) * 0.165, Math.sin(a) * 0.165, spin, 0, 0, Math.PI / 2, 6);
       }
       if (steered) this.frontWheelPivots.push(pivot);
       this.wheelSpinners.push(spin);
@@ -552,7 +594,7 @@ export class Truck {
     const amberTMat = solidMaterial(scene, "trailerAmberMat", "#e08a1e", { emissive: "#6b3a04" });
     const aluMat = solidMaterial(scene, "trailerAluMat", "#b9bfc4");
     aluMat.specularColor = new Color3(0.5, 0.5, 0.5);
-    const postMat = solidMaterial(scene, "trailerPostMat", "#dcd8ce");
+    const postMat = solidMaterial(scene, "trailerPostMat", "#e3ded2");
     const plateMatT = shopSignMaterial(scene, "trailerPlateMat", "AW·2688", "#eef0ea", "#1c2430");
     // fleet-lettered mudflap decal (shared, fictional name only)
     const flapLogoTMat = (() => {
@@ -575,7 +617,7 @@ export class Truck {
     // (12.75 m box; combination with the 6.80 m tractor ≈ 16.5 m).
     // Physics reference unchanged: bogie midpoint stays exactly
     // kingpinToTrailerAxle (7.4 m) behind the kingpin; axles at
-    // -6.05 / -7.40 / -8.75 (1.35 m spread), rear overhang 3.25 m.
+    // -6.10 / -7.40 / -8.70 (1.30 m spread), rear overhang 3.30 m.
     // Box floor y1.105, roof y3.855 (+0.08 roof slab ≈3.9 m class).
     // The procedural livery side panels (Carbon container texture
     // integration on the depot containers is untouched) are broken
@@ -599,17 +641,21 @@ export class Truck {
     // vertical panel posts segmenting the livery slab (8 bays)
     for (const sx of [-1, 1]) {
       for (let pi = 0; pi < 9; pi++) {
-        TB("trailerPanelPost", 0.07, 2.75, 0.11, postMat, sx * 1.325, 2.48, 0.62 - pi * 1.58);
+        TB("trailerPanelPost", 0.045, 2.34, 0.1, postMat, sx * 1.318, 2.45, 0.62 - pi * 1.58);
       }
     }
     // rear doors at z-12.0: two panels, hinges, vertical lock rods,
     // chevron conspicuity strip, plate, segmented tail lights
     for (const sx of [-1, 1]) {
       TB("trailerRearDoor", 1.18, 2.55, 0.09, plainMat, sx * 0.6, 2.48, -12.02);
-      for (let hi = 0; hi < 3; hi++) TB("rearDoorHinge", 0.1, 0.22, 0.06, darkMat, sx * 1.22, 1.6 + hi * 0.85, -12.09);
-      const rod = MeshBuilder.CreateCylinder("rearLockRod", { diameter: 0.06, height: 2.35, tessellation: 8 }, scene);
-      rod.material = aluMat; rod.position.set(sx * 0.16, 2.48, -12.12); rod.parent = root;
-      TB("rearLockHandle", 0.2, 0.07, 0.07, darkMat, sx * 0.16, 1.78, -12.16);
+      for (let hi = 0; hi < 4; hi++) TB("rearDoorHinge", 0.16, 0.2, 0.06, aluMat, sx * 1.24, 1.55 + hi * 0.62, -12.09);
+      for (const rodOff of [-0.28, 0.28]) {
+        const rod = MeshBuilder.CreateCylinder("rearLockRod", { diameter: 0.055, height: 2.35, tessellation: 8 }, scene);
+        rod.material = aluMat; rod.position.set(sx * 0.6 + rodOff, 2.48, -12.12); rod.parent = root;
+        TB("rearLockHandle", 0.22, 0.07, 0.07, darkMat, sx * 0.6 + rodOff, 1.72, -12.16);
+        TB("rearLockCamTop", 0.12, 0.16, 0.06, darkMat, sx * 0.6 + rodOff, 3.62, -12.11);
+        TB("rearLockCamMid", 0.1, 0.12, 0.06, darkMat, sx * 0.6 + rodOff, 2.48, -12.11);
+      }
       TB("trailerCornerPost", 0.15, 2.75, 0.15, aluMat, sx * 1.28, 2.48, -11.98);
       TB("trailerFrontPost", 0.15, 2.75, 0.15, aluMat, sx * 1.28, 2.48, 0.72);
       // segmented tail-light clusters in the rear corners
@@ -640,9 +686,10 @@ export class Truck {
       for (const mz of [-2.2, -5.4, -8.6, -11.4]) {
         TB("sideMarkerT", 0.05, 0.09, 0.18, amberTMat, sx * 1.34, 1.28, mz);
       }
-      // side guard between landing gear and the bogie
-      TB("sideGuard", 0.08, 0.32, 4.0, aluMat, sx * 1.3, 0.72, -3.9);
-      for (const gz of [-2.2, -3.9, -5.6]) TB("sideGuardPost", 0.08, 0.46, 0.08, darkMat, sx * 1.28, 0.9, gz);
+      // side guard between landing gear and the bogie (twin rails)
+      TB("sideGuardTop", 0.07, 0.1, 4.0, aluMat, sx * 1.3, 0.84, -3.9);
+      TB("sideGuardLow", 0.07, 0.1, 4.0, aluMat, sx * 1.3, 0.58, -3.9);
+      for (const gz of [-2.2, -3.9, -5.6]) TB("sideGuardPost", 0.08, 0.52, 0.08, darkMat, sx * 1.28, 0.72, gz);
       // mudflaps with fleet lettering behind the last bogie axle
       TB("trailerMudflap", 0.66, 0.62, 0.07, darkMat, sx * 1.1, 0.52, -9.45);
       const flap = MeshBuilder.CreatePlane("trailerMudflapLogo", { width: 0.5, height: 0.25 }, scene);
@@ -674,7 +721,7 @@ export class Truck {
     // spare wheel slung under the rear frame
     const spare = MeshBuilder.CreateCylinder("spareTyre", { diameter: 1.0, height: 0.28, tessellation: 16 }, scene);
     spare.material = darkMat; spare.position.set(0, 0.52, -4.6); spare.parent = root;
-    // tri-axle bogie at -6.05 / -7.40 / -8.75 (midpoint -7.40 = the
+    // tri-axle bogie at -6.10 / -7.40 / -8.70 (midpoint -7.40 = the
     // physics kingpin->axle reference). Same Ø1.05 wheel build as the
     // tractor: tread texture, sidewall rings, recessed steel rim,
     // hub + 8 lug nuts on the outer face.
@@ -691,6 +738,23 @@ export class Truck {
       tex.update();
       const m = new StandardMaterial("trailerTyreMat", scene);
       m.diffuseTexture = tex; m.specularColor = new Color3(0.06, 0.06, 0.06);
+      return m;
+    })();
+    const rimFaceTMat = (() => {
+      const tex = new DynamicTexture("trailerRimFace", { width: 256, height: 256 }, scene, true);
+      const c = tex.getContext() as CanvasRenderingContext2D;
+      c.fillStyle = "#969da3"; c.fillRect(0, 0, 256, 256);
+      const circ = (r: number, style: string) => { c.fillStyle = style; c.beginPath(); c.arc(128, 128, r, 0, Math.PI * 2); c.fill(); };
+      circ(126, "#c3c9ce"); circ(112, "#a7adb3"); circ(94, "#8b9297"); circ(58, "#9aa1a7");
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2 + 0.31;
+        c.fillStyle = "#2e3236";
+        c.beginPath(); c.arc(128 + Math.cos(a) * 76, 128 + Math.sin(a) * 76, 13, 0, Math.PI * 2); c.fill();
+      }
+      circ(42, "#6d747a"); circ(19, "#4c5257");
+      tex.update();
+      const m = new StandardMaterial("trailerRimFaceMat", scene);
+      m.diffuseTexture = tex; m.specularColor = new Color3(0.4, 0.42, 0.44);
       return m;
     })();
     const sidewallTMat = solidMaterial(scene, "trailerSidewallMat", "#202226");
@@ -714,6 +778,9 @@ export class Truck {
       }
       const rim = MeshBuilder.CreateCylinder("trailerRim", { diameter: 0.57, height: width - 0.05, tessellation: 18 }, scene);
       rim.material = rimTMat; rim.rotation.z = Math.PI / 2; rim.parent = spin;
+      const rimFace = MeshBuilder.CreateCylinder("trailerRimFace", { diameter: 0.57, height: 0.035, tessellation: 22 }, scene);
+      rimFace.material = rimFaceTMat; rimFace.rotation.z = Math.PI / 2;
+      rimFace.position.x = side * (width / 2 + 0.008); rimFace.parent = spin;
       const rimLip = MeshBuilder.CreateTorus("trailerRimLip", { diameter: 0.56, thickness: 0.04, tessellation: 18 }, scene);
       rimLip.material = rimTMat; rimLip.rotation.y = Math.PI / 2;
       rimLip.position.x = side * (width / 2 - 0.01); rimLip.parent = spin;
@@ -725,14 +792,14 @@ export class Truck {
         const a = (li / 8) * Math.PI * 2 + 0.2;
         const lug = MeshBuilder.CreateCylinder("trailerLugNut", { diameter: 0.048, height: 0.055, tessellation: 6 }, scene);
         lug.material = lugTMat; lug.rotation.z = Math.PI / 2;
-        lug.position.set(side * (width / 2 + 0.005), Math.cos(a) * 0.165, Math.sin(a) * 0.165);
+        lug.position.set(side * (width / 2 + 0.03), Math.cos(a) * 0.165, Math.sin(a) * 0.165);
         lug.parent = spin;
       }
       this.trailerSpinners.push(spin);
     };
-    makeWheel(-1.05, -6.05); makeWheel(1.05, -6.05);
+    makeWheel(-1.05, -6.1); makeWheel(1.05, -6.1);
     makeWheel(-1.05, -7.4); makeWheel(1.05, -7.4);
-    makeWheel(-1.05, -8.75); makeWheel(1.05, -8.75);
+    makeWheel(-1.05, -8.7); makeWheel(1.05, -8.7);
   }
 
 

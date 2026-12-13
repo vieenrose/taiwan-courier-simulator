@@ -247,7 +247,10 @@ tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,
   box (tri-axle midpoint unchanged at the 7.4 m physics reference),
   panelled sides, level fifth-wheel stance. Combination ≈16.5 m;
   physics constants, hitch points and colliders updated to match.
-  Scene mesh count ≈1,780 (was ~1,460). Screenshots (traffic hidden,
+  Scene mesh count ≈1,830 (was ~1,460; incl. the v3 audit
+  pass against generated COE reference views: larger corner lamp
+  clusters + bumper corner lamps, smoked visor, smoother deflector,
+  two-part door glass, rim vent-hole faces, 4-rod rear doors). Screenshots (traffic hidden,
   staged on the road): `docs/screenshots/v3-*`.
 - v2 graphics: remodelled COE tractor (7.5 m long, 2.5 m cab, roof
   3.53 m, wheelbase 3.9 m, front overhang 0.72 m) + 11.1 m tri-axle
