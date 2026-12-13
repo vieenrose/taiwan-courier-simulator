@@ -235,6 +235,20 @@ tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,
   No real-GPU measurement was available in the test environment; a real
   GPU should handle ~530 active draws easily, but use `?lowfx=1` on
   weak devices (disables shadows/post-processing/sky dome).
+- v3 truck remodel (supersedes the v2 truck): fictional Japanese
+  wide-cab COE 6x4 at real Super Great-class proportions — tractor
+  6.80 m long / 2.5 m cab / roof 3.36 m, bogie axles 3.15 m + 4.52 m
+  behind the steer axle (1.37 m spread), Ø1.05 m tyres (295/80R22.5
+  class) with recessed steel rims, hubs and lug nuts, horizontal
+  under-cab muffler/DPF (no vertical stack), one-piece curved
+  windshield, integrated LED headlight clusters, slatted grille with
+  blank badge plate, curved roof deflector + side extenders, big
+  COE mirrors, 3 access steps, aluminium fuel tank. Trailer: 12.75 m
+  box (tri-axle midpoint unchanged at the 7.4 m physics reference),
+  panelled sides, level fifth-wheel stance. Combination ≈16.5 m;
+  physics constants, hitch points and colliders updated to match.
+  Scene mesh count ≈1,780 (was ~1,460). Screenshots (traffic hidden,
+  staged on the road): `docs/screenshots/v3-*`.
 - v2 graphics: remodelled COE tractor (7.5 m long, 2.5 m cab, roof
   3.53 m, wheelbase 3.9 m, front overhang 0.72 m) + 11.1 m tri-axle
   semi-trailer (combination ≈15.3 m), white/green 榮聯貨運 fleet livery,

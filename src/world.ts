@@ -1360,12 +1360,25 @@ export class World {
     };
     // COE cab at the front (+Z): flat face, big windshield, bumper, mirrors
     TB2(name + "Cab", 2.4, 1.95, 1.7, cabMat, 0, 1.85, len / 2 - 1.05);
-    TB2(name + "Windshield", 2.15, 0.95, 0.08, glassT, 0, 2.25, len / 2 - 0.18);
-    TB2(name + "GrilleBand", 1.6, 0.5, 0.08, darkT, 0, 1.35, len / 2 - 0.16);
+    TB2(name + "WindshieldSurround", 2.26, 1.06, 0.07, darkT, 0, 2.25, len / 2 - 0.19);
+    TB2(name + "Windshield", 2.15, 0.95, 0.09, glassT, 0, 2.25, len / 2 - 0.17);
+    TB2(name + "GrilleBand", 1.3, 0.52, 0.08, darkT, 0, 1.42, len / 2 - 0.17);
+    for (let gi = 0; gi < 3; gi++) TB2(name + "GrilleSlat", 1.16, 0.07, 0.04, steelT, 0, 1.28 + gi * 0.15, len / 2 - 0.13);
+    const lampT = solidMaterial(scene, name + "LampMat", "#fff3cf", { emissive: "#a8873a" });
+    const drlT = solidMaterial(scene, name + "DrlMat", "#f4f8ff", { emissive: "#b9cfe8" });
+    const indT = solidMaterial(scene, name + "IndMat", "#e08a1e", { emissive: "#6b3a04" });
+    for (const sx of [-0.92, 0.92]) {
+      TB2(name + "HeadlightHousing", 0.54, 0.42, 0.09, darkT, sx, 1.45, len / 2 - 0.17);
+      TB2(name + "HeadlightLens", 0.44, 0.2, 0.05, lampT, sx, 1.42, len / 2 - 0.12);
+      TB2(name + "DrlStrip", 0.46, 0.07, 0.04, drlT, sx, 1.62, len / 2 - 0.12);
+      TB2(name + "Indicator", 0.46, 0.09, 0.04, indT, sx, 1.27, len / 2 - 0.12);
+    }
     TB2(name + "Bumper", 2.42, 0.4, 0.24, steelT, 0, 0.82, len / 2 - 0.12);
     for (const sx of [-1, 1]) {
       TB2(name + "SideGlass", 0.07, 0.85, 1.1, glassT, sx * 1.21, 2.25, len / 2 - 1.1);
-      TB2(name + "Mirror", 0.1, 0.42, 0.3, darkT, sx * 1.38, 2.3, len / 2 - 0.35);
+      TB2(name + "MirrorArm", 0.34, 0.06, 0.06, darkT, sx * 1.32, 2.62, len / 2 - 0.4);
+      TB2(name + "Mirror", 0.12, 0.52, 0.34, darkT, sx * 1.46, 2.32, len / 2 - 0.4);
+      TB2(name + "MirrorWide", 0.12, 0.24, 0.32, darkT, sx * 1.46, 1.95, len / 2 - 0.4);
       TB2(name + "Step", 0.42, 0.1, 0.8, steelT, sx * 1.28, 0.95, len / 2 - 1.1);
     }
     TB2(name + "Frame", 2.0, 0.45, len - 1.6, darkT, 0, 0.95, -0.55);
@@ -1396,14 +1409,18 @@ export class World {
       drumBand.position.set(0, 2.45, -1.2); drumBand.parent = root;
     }
     const wheelMatT = solidMaterial(scene, name + "Wheel", "#1c1c1e");
-    const hubMatT = solidMaterial(scene, name + "Hub", "#aeb6bc");
-    for (const [wx, wz] of [[-1.08, len / 2 - 1.35], [1.08, len / 2 - 1.35], [-1.08, -len / 2 + 1.7], [1.08, -len / 2 + 1.7], [-1.08, -len / 2 + 2.85], [1.08, -len / 2 + 2.85]] as [number, number][]) {
-      const wheel = MeshBuilder.CreateCylinder(name + "WheelM", { diameter: 0.95, height: 0.36, tessellation: 12 }, scene);
+    const hubMatT = solidMaterial(scene, name + "Hub", "#939aa0");
+    const capMatT = solidMaterial(scene, name + "HubCap", "#6d747a");
+    for (const [wx, wz] of [[-1.06, len / 2 - 1.35], [1.06, len / 2 - 1.35], [-1.06, -len / 2 + 1.7], [1.06, -len / 2 + 1.7], [-1.06, -len / 2 + 2.85], [1.06, -len / 2 + 2.85]] as [number, number][]) {
+      const wheel = MeshBuilder.CreateCylinder(name + "WheelM", { diameter: 1.02, height: 0.33, tessellation: 14 }, scene);
       wheel.material = wheelMatT; wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(wx, 0.475, wz); wheel.parent = root;
-      const hubc = MeshBuilder.CreateCylinder(name + "HubM", { diameter: 0.48, height: 0.4, tessellation: 12 }, scene);
-      hubc.material = hubMatT; hubc.rotation.z = Math.PI / 2;
-      hubc.position.set(wx, 0.475, wz); hubc.parent = root;
+      wheel.position.set(wx, 0.51, wz); wheel.parent = root;
+      const rimc = MeshBuilder.CreateCylinder(name + "RimM", { diameter: 0.54, height: 0.3, tessellation: 14 }, scene);
+      rimc.material = hubMatT; rimc.rotation.z = Math.PI / 2;
+      rimc.position.set(wx, 0.51, wz); rimc.parent = root;
+      const hubc = MeshBuilder.CreateCylinder(name + "HubM", { diameter: 0.2, height: 0.38, tessellation: 10 }, scene);
+      hubc.material = capMatT; hubc.rotation.z = Math.PI / 2;
+      hubc.position.set(wx, 0.51, wz); hubc.parent = root;
     }
     return root;
   }
