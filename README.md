@@ -1,8 +1,252 @@
-# Taiwan Truck Simulator
+# Taiwan Truck Simulator — 臺灣貨運模擬器
 
-First 3D game built by Game Forge: an original ETS2-style truck-driving
-game set on a Taiwan-inspired road, built with Babylon.js + TypeScript +
-Vite (Havok physics).
+An original, ETS2-*style* 3D truck-driving game set on a Taiwan-inspired
+east-coast highway (台11線 style: 花蓮 → 豐濱 → 成功 → 臺東), built with
+**Babylon.js + TypeScript + Vite**. All content is procedural (meshes and
+canvas textures generated in code) — no external assets, no real truck
+brands, no real logistics-company logos, no ETS2 assets. Invented livery:
+**榮聯貨運 RONGLIAN FREIGHT · 東海岸冷鏈運輸**.
 
-Status: scaffold — the game itself is built by the Orca worker in its
-dedicated worktree of this repository.
+![Start screen](docs/screenshots/01-start-screen.jpg)
+
+## How to run
+
+```sh
+npm install
+npm run dev        # development server
+```
+
+Then open **http://127.0.0.1:5173/** in your browser (Vite prints the URL;
+the port is pinned to 5173 in `vite.config.ts`).
+
+Production build (also used for headless verification):
+
+```sh
+npm run build      # type-check (tsc --noEmit) + vite build -> dist/
+npm run preview    # serves dist/ at http://127.0.0.1:4173/
+```
+
+Optional URL parameters:
+
+| Parameter | Effect |
+|---|---|
+| `?lowfx=1` | Low-effects mode: no shadow map, lower render resolution. For weak/software GPUs. |
+| `?autopilot=1` | Starts the game and enables the debug autopilot (drives the current job). |
+| `?cam=cab` | Start in cab camera. |
+| `?start=1` | Skip the start screen. |
+| `?depot=taitung` | Teleport the truck to a depot zone (`hualien`, `fengbin`, `chenggong`, `taitung`). |
+
+## Controls
+
+Keyboard and gamepad can be used **at the same time**; inputs are merged
+each frame (stronger pedal demand / keyboard steering wins).
+
+| Action | Keyboard | Xbox controller | PlayStation (PS4/PS5) |
+|---|---|---|---|
+| Steer | `A`/`D` or `←`/`→` | Left stick ←/→, or D-Pad ←/→ | Left stick ←/→, or D-Pad ←/→ |
+| Throttle | `W` / `↑` | **RT** (button 7, analog) | **R2** (button 7, analog) |
+| Brake / reverse | `S` / `↓` | **LT** (button 6, analog) | **L2** (button 6, analog) |
+| Handbrake | `Space` | **B** (button 1, hold) | **Circle** (button 1, hold) |
+| Interact (start game, confirm load/unload, next job) | `Enter` / `E` | **A** (button 0, tap) | **Cross** (button 0, tap) |
+| Camera chase/cab toggle | `C` | **Y** (button 3, tap) | **Triangle** (button 3, tap) |
+| Pause | `P` / `Esc` | **Menu** (button 9, tap) | **Options** (button 9, tap) |
+| Reset truck to road | `R` | **Back** (button 8, tap) | **Share/Create** (button 8, tap) |
+| Horn | `H` | **L3** (button 10, hold) | **L3** (button 10, hold) |
+| Engine sound on/off | `M` | — | — |
+
+Gamepad details (W3C *standard* mapping, `navigator.getGamepads()` —
+Xbox controllers and DualShock 4 / DualSense all report this mapping):
+
+- Steering stick has a ~0.18 radial deadzone, smoothing, and auto-centre;
+  D-Pad ←/→ also steers. Steering angle is speed-sensitive (less lock at
+  highway speed), like a real truck.
+- Triggers are **analog** (progressive pedals), not on/off. Holding
+  LT/L2 brakes progressively; **holding LT/L2 while stopped (or at very
+  low speed) drives in reverse** — you will not get stuck.
+- `gamepadconnected` / `gamepaddisconnected` show a short HUD notice with
+  the pad id. If several pads are connected, the first one producing
+  input is used.
+- Rumble is attempted (guarded `try/catch`, silently skipped where
+  unsupported) on collisions and on delivery success — works on Xbox and
+  DualSense in Chrome.
+- Touch controls (on-screen ◀ ▶ ▲ ▼ + handbrake) appear automatically on
+  touch devices.
+
+## The job loop (ETS2 core)
+
+1. You spawn parked in the pickup depot zone (花蓮貨運站). Stay stopped in
+   the green zone for ~1.4 s (or press `E`/`Enter`/pad **A**) to load.
+2. A destination depot is marked with a green beacon pillar, a minimap
+   marker, a distance readout and a navigation arrow. Drive there.
+3. Stop inside the destination's green zone for ~1.4 s (or confirm with
+   Interact) to unload. **Wrong-depot zones and moving through a zone
+   never complete a delivery** — you must be stopped in the right zone.
+4. A delivery summary shows the cargo, route, payment in **NT$** (base +
+   distance rate, plus a 準時獎金 on-time bonus if you are fast).
+   Press `Enter`/`E` (or pad **A**) to accept the next job; the loop
+   repeats with a new cargo （冷凍漁獲， 水泥， 砂石建材， 稻米， 冷鏈民生箱貨…),
+   a new pickup depot and a new destination.
+
+HUD: speed (km/h), gear + RPM, current job （phase, cargo, route,
+distance), NT$ earned, minimap with depots/truck/target, directional
+arrow to the target, off-road / wrong-way / collision warnings, and a
+loading progress bar. Press `Esc`/`P` to pause, `C` (or pad **Y**) to
+switch between chase camera and cab camera (cab camera hides the cab).
+
+## The world
+
+A closed-loop circuit based on the 台11線 east-coast highway sequence
+southbound （花蓮/吉安 → 鹽寮 → 磯崎 → 豐濱 → 石梯 → 長濱 → 三仙台 → 成功 →
+東河 → 都蘭 → 富岡/臺東； distances/scenery compressed, order and names
+kept, Traditional Chinese + pinyin on signs, 台11線 route badging and
+里程牌 km posts). Right-hand traffic: heading south the Pacific is on
+your left (east) and the coastal mountains on your right (west).
+
+Procedural scenery includes: curved asphalt road with edge lines and a
+dashed centre line, W-beam guardrail on the ocean-side shoulder, utility
+poles, warning signs （落石注意 / 測速照相 / 彎路注意）, ocean and sand shore,
+rice paddies, green coastal mountains, trees and coastal rocks, town
+buildings with Traditional-Chinese shop signs （麵店， 書店， 雜貨， 藥局…),
+a convenience store （便利商店， generic), a red-and-gold temple （媽祖廟）
+with lanterns, a generic fuel stop （加油站）, and a 三仙台-style multi-arch
+bridge landmark over the water. Four freight depots （花蓮 / 豐濱 / 成功 /
+臺東貨運站） each have a warehouse with roller door and name sign, concrete
+apron, weighbridge （地磅）, loading zone, pallets, crates, barrels,
+containers, and (at the fishing depots) a forklift.
+
+Traffic: four cars/vans drive the loop in the opposite lane and slow
+behind you; parked cars and scooters sit in towns; a taper of traffic
+cones narrows one lane on the route (cones can be knocked over).
+
+![台11線磯崎 sign](docs/screenshots/02-road-sign.jpg)
+![Trailer livery](docs/screenshots/03-trailer-livery.jpg)
+![Fengbin depot](docs/screenshots/04-depot.jpg)
+![Temple](docs/screenshots/05-temple.jpg)
+![Delivery summary](docs/screenshots/06-delivered.png)
+
+## The truck
+
+A fictional Japanese cab-over （平頭/COE) tractor in the proportions of
+the Hino 700 / FUSO Super Great / UD Quon class — flat tall cab, big
+windshield, mirrors, sun visor, roof air deflector, sleeper pod, roof
+marker lights, **no badges or brand names anywhere** — pulling a
+semi-trailer （聯結車） with fictional 榮聯貨運 livery. Front wheels steer
+visually and all wheels spin; the trailer articulates naturally (it
+off-tracks in corners and can jackknife if you reverse carelessly).
+
+### Physics: Havok + documented vehicle fallback
+
+- **Havok is genuinely loaded and used**: the WASM is loaded from the
+  `@babylonjs/havok` npm package (`src/havok.ts`, fetched via Vite's
+  `?url` handling of the package's `.wasm` export; it is emitted to
+  `dist/assets/HavokPhysics-*.wasm` by the build) and Babylon Physics V2
+  is enabled for the scene. Havok powers the static ground body and
+  dynamic props (depot crates, barrels and the road-work cones, which
+  can be knocked over and tumble).
+- The **vehicle itself uses a documented custom arcade constraint**
+  (`src/truck.ts`): a kinematic bicycle model for the tractor
+  (speed-sensitive steering, heavy-truck engine/brake/drag curves,
+  trailer-friendly top speed) plus an articulated-trailer constraint
+  (trailer axle held a fixed kingpin distance from the fifth wheel,
+  rolling along its own heading). A full Havok joining/wheel-raycast
+  vehicle with an articulated trailer proved impractical to make
+  stable and drivable for this MVP, so Havok handles the world/props
+  and the truck uses the constraint model. If Havok fails to load, the
+  game logs a warning and continues with the custom vehicle physics
+  (props then fall back to simple animation).
+
+## Project layout
+
+```
+index.html          canvas + page shell
+src/main.ts         engine/scene/camera/lights, main loop, input merge, autopilot, debug hooks
+src/world.ts        台11線 loop road, terrain/ocean, depots, towns, temple, signs, traffic, cones, bridge
+src/truck.ts        COE tractor + articulated semi-trailer meshes and vehicle model
+src/jobs.ts         job loop state machine (pickup -> deliver -> summary), payments, wrong-zone guards
+src/hud.ts          DOM HUD: start screen, job panel, dashboard, minimap, summary, touch controls
+src/gamepad.ts      Gamepad API reader (standard mapping, deadzone, edge actions, rumble, sim hook)
+src/havok.ts        Havok WASM loading + Physics V2 enablement (with fallback)
+src/textures.ts     procedural canvas textures (asphalt, grass, buildings, signs, trailer livery)
+docs/taiwan-realism-research.md   Taiwan realism research brief used for the route/culture details
+docs/screenshots/   verification screenshots
+```
+
+## Verification (actually run)
+
+- `npm install` ✅, `npm run build` ✅ (type-checks clean; note the
+  expected "chunk larger than 500 kB" Vite warning from Babylon.js).
+- Browser-tested in headless Chrome (SwiftShader WebGL2) against the
+  production preview build:
+  - **Full job loop driven end-to-end by the debug autopilot**
+    (pure-pursuit lane following in the normal input path — not a
+    teleport): spawned at 華蓮， loaded, drove the loop to 豐濱 staying
+    in lane (lateral ≈ −2 to −4 m), stopped in the delivery zone,
+    earned **NT$ 2,430**, summary shown, `Enter` accepted the next job.
+  - Manual keyboard driving （起動/accelerate/stop/reverse), cab camera
+    toggle, pause — all work. Wrong-depot stops do **not** complete a
+    delivery (asserted in the pad test below).
+  - **Gamepad**: no physical Xbox/PlayStation pad was available in the
+    test environment, so the mapping is verified in code plus with the
+    built-in **simulated-pad hook** (`window.__tts.simulatePad(...)`,
+    documented below): pad A/Cross starts the game and accepts the next
+    job, analog RT drives (0.65 → accelerating), left stick steers,
+    LT/L2 at a standstill reverses, B/Circle handbrake flag, Y/Triangle
+    toggles camera, Menu/Options pauses, Back/Share resets the truck to
+    the road, L3 horn flag — all passed headlessly with keyboard input
+    working simultaneously. Connect/disconnect notices were tested by
+    dispatching `gamepadconnected`/`gamepaddisconnected` events; the
+    notices work, though my deliberately incomplete fake pad object also
+    tripped two errors inside Babylon's own internal device-input
+    listener (real pads always send complete spec objects) — a
+    test-harness artifact, not a game bug. **Please test with real
+    Xbox / DualShock 4 / DualSense hardware** — polling uses the raw
+    Gamepad API standard indices, which those pads report in
+    Chrome/Firefox.
+  - Console: no game errors in normal play (only benign WebGL
+    performance warnings from SwiftShader, and the synthetic-event
+    artifact noted above).
+
+Debug/test hooks are exposed as `window.__tts` (used by the headless
+tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,
+`teleportToDepot(id)`, `teleportNearDepot(id, metres)`,
+`resetTruckToRoad()`, `snapCamera()`, `simulatePad(partial|null)`
+(feeds a fake standard-mapping pad: `{axes:[x,y,...], buttons:{7:0.65}}`),
+`padState()`, and direct `truck`/`jobs`/`world`/`scene` references.
+
+## Known limitations
+
+- The route is a closed loop (the return leg is the mountain/Rift-Valley
+  side roads back to 花蓮） rather than a point-to-point 台11線； places,
+  order and landmarks follow the real southbound sequence, distances are
+  compressed.
+- Physics: see "Physics" above — Havok for world/props, custom arcade
+  constraint for the vehicle. Collisions with buildings/vehicles/props
+  are circle-based approximations.
+- Performance: ~1,160 meshes (many low-poly/instanced trees). On the
+  headless SwiftShader software renderer it runs at ~3 fps at 1280×800
+  full-effects (≈25 fps with `?lowfx=1` at 900×560); on a real GPU it
+  is expected to be far smoother, but very weak devices may want
+  `?lowfx=1`.
+- Audio is a simple synthesized engine hum + horn (WebAudio, no assets);
+  there is no traffic AI beyond following the loop and queueing behind
+  the player, and no multiplayer/save system.
+
+## Realism points applied / deferred
+
+Applied from `docs/taiwan-realism-research.md`: 台11線 southbound
+sequence with place names （鹽寮， 磯崎， 豐濱， 石梯， 長濱， 三仙台， 成功， 東河，
+都蘭， 富岡， 臺東）, ocean-left/mountains-right geography, right-hand
+traffic, fictional COE tractor proportions + fictional 榮聯貨運 livery
+(right proportions, no badges), heavy acceleration/long braking and
+trailer off-tracking, realistic east-coast cargo list, depot details
+(roller doors, dock apron, weighbridge, pallets, forklift, container
+yard), bilingual Traditional-Chinese signs with 台11線 badging and km
+posts, 落石/測速/彎路 warning signs, guardrails, utility poles, generic
+fuel stop and convenience store, temple, fishing-harbour crates/barrels,
+parked scooters.
+
+Deferred: generated key art / synthesized textures (procedural canvas
+art used instead), moving scooters and richer traffic vocations
+（砂石車/攪拌車/槽車…), overhead power-line wires, 機慢車道/槽化線/hatch
+markings and crosswalks, tunnels/cliffs and the 台9線/國道 corridors,
+full Havok vehicle joints.
