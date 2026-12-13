@@ -1,0 +1,189 @@
+// Browser Gamepad API — W3C "standard" mapping (Xbox / DualShock 4 / DualSense),
+// with a sane fallback for non-standard pads. No external library.
+// Merged with keyboard input in main.ts; keyboard keeps working alongside.
+//
+// Standard mapping indices:
+//   axes[0]/[1] left stick, axes[2]/[3] right stick
+//   buttons: 0 A/Cross, 1 B/Circle, 2 X/Square, 3 Y/Triangle,
+//            4 LB/L1, 5 RB/R1, 6 LT/L2 (analog), 7 RT/R2 (analog),
+//            8 Back/Share/Create, 9 Start/Menu/Options, 10 L3, 11 R3,
+//            12 D-Pad Up, 13 D-Pad Down, 14 D-Pad Left, 15 D-Pad Right
+
+export interface PadState {
+  connected: boolean;
+  id: string;
+  mapping: string;
+  /** -1 (stick right / D) .. +1 (stick left / A), matching keyboard steer convention where +1 = left */
+  steer: number;
+  throttle: number; // 0..1 analog (RT / R2)
+  brake: number;    // 0..1 analog (LT / L2); hold at a standstill to reverse (handled by vehicle code)
+  handbrake: boolean;
+  horn: boolean;
+  // edge-triggered taps (true only on the frame the button goes down)
+  interact: boolean;  // A / Cross (button 0)
+  camera: boolean;    // Y / Triangle (button 3)
+  pause: boolean;     // Menu / Options (button 9)
+  reset: boolean;     // Back / Share (button 8)
+}
+
+const DEADZONE = 0.18;
+
+/** Simulated pad for headless verification (no physical pad needed). Enabled via __tts.simulatePad(). */
+export const padSim = {
+  enabled: false,
+  axes: [0, 0, 0, 0],
+  buttons: new Array(16).fill(0) as number[],
+};
+
+function applyDeadzone(v: number): number {
+  const a = Math.abs(v);
+  if (a < DEADZONE) return 0;
+  return Math.sign(v) * Math.min(1, (a - DEADZONE) / (1 - DEADZONE));
+}
+
+export class GamepadReader {
+  private smoothedSteer = 0;
+  private prevButtons = new Array(16).fill(false);
+  private lastPadIndex = -1;
+  onConnect: ((id: string) => void) | null = null;
+  onDisconnect: ((id: string) => void) | null = null;
+  private wasConnectedId = "";
+
+  constructor() {
+    window.addEventListener("gamepadconnected", (e) => {
+      this.onConnect?.(e.gamepad.id);
+    });
+    window.addEventListener("gamepaddisconnected", (e) => {
+      this.onDisconnect?.(e.gamepad.id);
+    });
+  }
+
+  /** Test/debug hook: feed a fake standard-mapping pad. axes/buttons optional. */
+  simulate(partial: { axes?: number[]; buttons?: Record<number, number> } | null) {
+    if (!partial) {
+      padSim.enabled = false;
+      padSim.axes = [0, 0, 0, 0];
+      padSim.buttons = new Array(16).fill(0);
+      return;
+    }
+    padSim.enabled = true;
+    if (partial.axes) padSim.axes = [...partial.axes, 0, 0, 0, 0].slice(0, 4);
+    if (partial.buttons) {
+      for (const [k, v] of Object.entries(partial.buttons)) {
+        const idx = Number(k);
+        if (idx >= 0 && idx < 16) padSim.buttons[idx] = v;
+      }
+    }
+  }
+
+  private pickPad(): Gamepad | null {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const live = Array.from(pads).filter((p): p is Gamepad => !!p && p.connected);
+    if (live.length === 0) return null;
+    // Prefer the pad that is producing input; otherwise keep the last used / first.
+    for (const p of live) {
+      const active =
+        Math.abs(p.axes[0] ?? 0) > DEADZONE ||
+        p.buttons.some((b) => b.pressed || b.value > 0.05);
+      if (active) { this.lastPadIndex = p.index; return p; }
+    }
+    const last = live.find((p) => p.index === this.lastPadIndex);
+    if (last) return last;
+    this.lastPadIndex = live[0].index;
+    return live[0];
+  }
+
+  poll(dt: number): PadState {
+    const out: PadState = {
+      connected: false, id: "", mapping: "", steer: 0,
+      throttle: 0, brake: 0, handbrake: false, horn: false,
+      interact: false, camera: false, pause: false, reset: false,
+    };
+
+    let axes: number[] = [0, 0, 0, 0];
+    let buttons: { pressed: boolean; value: number }[] = [];
+    let id = "";
+    let mapping = "";
+
+    if (padSim.enabled) {
+      axes = padSim.axes;
+      buttons = padSim.buttons.map((v) => ({ pressed: v > 0.05, value: v }));
+      id = "Simulated standard pad (test hook)";
+      mapping = "standard";
+      out.connected = true;
+    } else {
+      const pad = this.pickPad();
+      if (!pad) {
+        this.smoothedSteer *= Math.max(0, 1 - dt * 6);
+        this.prevButtons = new Array(16).fill(false);
+        if (this.wasConnectedId) { this.wasConnectedId = ""; }
+        return out;
+      }
+      axes = [...pad.axes];
+      buttons = pad.buttons.map((b) => ({ pressed: b.pressed, value: b.value }));
+      id = pad.id;
+      mapping = pad.mapping || "";
+      out.connected = true;
+      if (this.wasConnectedId !== pad.id) {
+        this.wasConnectedId = pad.id;
+        this.onConnect?.(pad.id);
+      }
+    }
+    out.id = id;
+    out.mapping = mapping;
+
+    const btn = (i: number) => buttons[i] ?? { pressed: false, value: 0 };
+    const btnVal = (i: number) => Math.max(0, Math.min(1, btn(i).value));
+
+    // Steering: left stick X with radial-ish deadzone + smoothing/auto-centre,
+    // D-Pad Left(14)/Right(15) override when pressed.
+    let steerTarget = -applyDeadzone(axes[0] ?? 0); // stick right (positive X) = steer right = -1 in our convention
+    if (btn(14).pressed) steerTarget = 1;
+    else if (btn(15).pressed) steerTarget = -1;
+    const smoothing = steerTarget !== 0 ? 14 : 10; // /s approach; auto-centres when released
+    this.smoothedSteer += (steerTarget - this.smoothedSteer) * Math.min(1, dt * smoothing);
+    if (Math.abs(this.smoothedSteer) < 0.001) this.smoothedSteer = 0;
+    out.steer = Math.max(-1, Math.min(1, this.smoothedSteer));
+
+    // Analog triggers (progressive). Fallback for non-standard pads: same indices when present.
+    out.throttle = btnVal(7);
+    out.brake = btnVal(6);
+    out.handbrake = btn(1).pressed;
+    out.horn = btn(10).pressed;
+
+    // Edge-triggered actions
+    const edge = (i: number) => {
+      const now = btn(i).pressed;
+      const was = this.prevButtons[i];
+      this.prevButtons[i] = now;
+      return now && !was;
+    };
+    out.interact = edge(0);
+    out.camera = edge(3);
+    out.pause = edge(9);
+    out.reset = edge(8);
+    // keep prev in sync for all buttons
+    for (let i = 0; i < 16; i++) this.prevButtons[i] = btn(i).pressed;
+
+    return out;
+  }
+
+  /** Guarded rumble (Chrome + vibrationActuator). Silently skipped where unsupported. */
+  rumble(durationMs = 220, strong = 0.7, weak = 0.35) {
+    try {
+      if (padSim.enabled) return;
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      for (const p of pads) {
+        if (!p || !p.connected) continue;
+        const act = (p as any).vibrationActuator;
+        if (act && typeof act.playEffect === "function") {
+          void act.playEffect("dual-rumble", {
+            duration: durationMs,
+            strongMagnitude: strong,
+            weakMagnitude: weak,
+          }).catch(() => undefined);
+        }
+      }
+    } catch (e) { /* unsupported — fine */ }
+  }
+}
