@@ -56,6 +56,7 @@ const CSS = `
 #summaryCard h2{margin:0 0 6px;color:#8fd6a0}
 #paused{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(4,10,16,.55);font-size:30px;font-weight:900;letter-spacing:.1em}
 #touch{position:absolute;inset:auto 0 0 0;display:none;justify-content:space-between;padding:0 10px 84px;pointer-events:none}
+#tts-ui:not(.started) #jobPanel,#tts-ui:not(.started) #moneyPanel,#tts-ui:not(.started) #minimap,#tts-ui:not(.started) #dash,#tts-ui:not(.started) #touch{display:none !important}
 #touch .cluster{display:flex;gap:10px;pointer-events:none}
 .tbtn{pointer-events:auto;width:62px;height:62px;border-radius:50%;background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.45);color:#fff;font-size:24px;font-weight:900;display:flex;align-items:center;justify-content:center;user-select:none;-webkit-user-select:none;touch-action:none}
 .tbtn:active{background:rgba(255,255,255,.35)}
@@ -154,6 +155,28 @@ export class Hud {
     (root.querySelector("#startBtn") as HTMLButtonElement).addEventListener("click", () => { this.onStart?.(); });
     (root.querySelector("#nextJobBtn") as HTMLButtonElement).addEventListener("click", () => { this.onNextJob?.(); });
 
+    // Optional synthesized start-screen key image (Carbon/Gemini delivery):
+    // probed without blocking; applied under a readability gradient only
+    // when a real image exists under textures/generated/.
+    void (async () => {
+      for (const base of ["key-art-taiwan-coast", "key-image", "start-screen", "hero", "start-key"]) {
+        for (const ext of ["jpg", "png", "webp"]) {
+          const url = `textures/generated/${base}.${ext}`;
+          try {
+            const res = await fetch(url);
+            const ct = res.headers.get("content-type") ?? "";
+            if (!res.ok || !ct.startsWith("image/")) continue;
+            const screen = this.el.startScreen;
+            screen.style.backgroundImage = `linear-gradient(180deg, rgba(6,18,28,.42), rgba(6,18,28,.8)), url("${url}")`;
+            screen.style.backgroundSize = "cover";
+            screen.style.backgroundPosition = "center";
+            console.log(`[TTS] generated key image integrated: ${url}`);
+            return;
+          } catch { /* procedural gradient stays */ }
+        }
+      }
+    })();
+
     if ("ontouchstart" in window) document.body.classList.add("tts-touch");
     root.querySelectorAll(".tbtn").forEach((btn) => {
       const key = (btn as HTMLElement).dataset.k as keyof TouchInput;
@@ -169,7 +192,7 @@ export class Hud {
 
   private world!: World;
 
-  hideStart() { this.el.startScreen.style.display = "none"; }
+  hideStart() { this.el.startScreen.style.display = "none"; this.root.classList.add("started"); }
   setPadStatus(text: string) { if (this.el.padStatus) this.el.padStatus.textContent = text; }
   showSummary(job: JobState, money: number) {
     this.el.sumCargo.textContent = `${job.cargoZh} · ${job.from.nameZh} → ${job.to.nameZh}`;

@@ -1,8 +1,12 @@
 import {
   Scene, Vector3, MeshBuilder, StandardMaterial, Color3, VertexData, TransformNode,
   Curve3, Mesh, PhysicsAggregate, PhysicsShapeType, PhysicsMotionType, Quaternion, InstancedMesh,
+  Texture, VertexBuffer,
 } from "@babylonjs/core";
-import { asphaltMaterial, grassMaterial, buildingMaterial, signMaterial, shopSignMaterial, solidMaterial } from "./textures";
+import {
+  asphaltMaterial, grassMaterial, buildingMaterial, signMaterial, shopSignMaterial, solidMaterial,
+  sandMaterial, concreteMaterial, rockMaterial, corrugatedMaterial, rollerDoorMaterial, gravelMaterial, oceanMaterial,
+} from "./textures";
 
 export interface DepotDef {
   id: string; nameZh: string; nameEn: string;
@@ -45,6 +49,7 @@ export class World {
   colliders: Collider[] = [];
   traffic: TrafficCar[] = [];
   cones: ConeProp[] = [];
+  private oceanTex: Texture | null = null;
   private zoneMats = new Map<string, StandardMaterial>();
   private beacons = new Map<string, TransformNode>();
   private beaconArrows = new Map<string, any>();
@@ -137,6 +142,28 @@ export class World {
 
   private buildRoadMesh() {
     const scene = this.scene; const n = this.samples.length;
+    // gravel shoulder ribbon under the asphalt (readable beach/shoulder/grass zoning)
+    {
+      const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
+      const half = this.roadHalfWidth + 3.4;
+      for (let i = 0; i <= n; i++) {
+        const idx = i % n; const p = this.samples[idx]; const perp = this.perpAt(idx);
+        const cum = i === n ? this.totalLength : this.cumulative[idx];
+        const l = p.add(perp.multiplyByFloats(-half, 0, -half));
+        const r = p.add(perp.multiplyByFloats(half, 0, half));
+        positions.push(l.x, 0.07, l.z, r.x, 0.07, r.z);
+        normals.push(0, 1, 0, 0, 1, 0);
+        uvs.push(0, cum / 8, 1, cum / 8);
+        if (i < n) { const a = i * 2, b = a + 1, c = a + 2, d = a + 3; indices.push(a, c, b, b, c, d); }
+      }
+      const shoulder = new Mesh("roadShoulder", scene);
+      const vd = new VertexData();
+      vd.positions = positions; vd.normals = normals; vd.uvs = uvs; vd.indices = indices;
+      vd.applyToMesh(shoulder);
+      shoulder.material = gravelMaterial(scene);
+      shoulder.receiveShadows = true;
+      shoulder.isPickable = false;
+    }
     const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
     for (let i = 0; i <= n; i++) {
       const idx = i % n; const p = this.samples[idx]; const perp = this.perpAt(idx);
@@ -169,13 +196,34 @@ export class World {
         agg.body.setMotionType(PhysicsMotionType.STATIC);
       } catch (e) { console.warn("[TTS] ground physics body failed", e); }
     }
-    const oceanMat = solidMaterial(scene, "oceanMat", "#0e4d70");
-    oceanMat.specularColor = new Color3(0.03, 0.05, 0.07);
+    const oceanMat = oceanMaterial(scene);
+    this.oceanTex = (oceanMat.diffuseTexture as Texture) ?? null;
     const ocean = MeshBuilder.CreateGround("ocean", { width: 600, height: 1200 }, scene);
     ocean.position.set(565, 0.05, 0); ocean.material = oceanMat;
-    const sandMat = solidMaterial(scene, "sandMat", "#c9ae7c");
-    const sand = MeshBuilder.CreateBox("shore", { width: 30, height: 0.18, depth: 800 }, scene);
-    sand.position.set(262, 0.07, 0); sand.material = sandMat; sand.receiveShadows = true;
+    const sand = MeshBuilder.CreateBox("shore", { width: 18, height: 0.18, depth: 800 }, scene);
+    sand.position.set(256, 0.07, 0); sand.material = sandMaterial(scene); sand.receiveShadows = true;
+    // foam line where beach meets water (ocean plane starts at x=265)
+    const foamMat = solidMaterial(scene, "foamMat", "#eef6f4", { alpha: 0.65 });
+    const foam = MeshBuilder.CreateBox("shoreFoam", { width: 2.4, height: 0.06, depth: 800 }, scene);
+    foam.position.set(264.5, 0.12, 0); foam.material = foamMat;
+    // concrete seawall segments along the coast (gaps at the depot frontages),
+    // merged into a single mesh
+    {
+      const seawallMat = concreteMaterial(scene, "seawall");
+      const depotZs = [0.26, 0.52, 0.78].map((f) => this.samples[Math.floor(f * this.samples.length)].z);
+      const segs: Mesh[] = [];
+      for (let z = -340; z <= 340; z += 20) {
+        if (depotZs.some((dz) => Math.abs(dz - z) < 46)) continue;
+        const seg = MeshBuilder.CreateBox("seawallSeg", { width: 1.4, height: 1.15, depth: 19 }, scene);
+        seg.material = seawallMat;
+        seg.position.set(246.5, 0.55, z);
+        segs.push(seg);
+      }
+      if (segs.length > 1) {
+        const merged = Mesh.MergeMeshes(segs, true, true);
+        if (merged) { merged.name = "seawall"; merged.material = seawallMat; merged.receiveShadows = true; }
+      }
+    }
   }
 
   private addDynamicProp(mesh: any, shape: PhysicsShapeType, mass: number) {
@@ -195,15 +243,18 @@ export class World {
       { id: "chenggong", zh: "成功", en: "Chenggong", frac: 0.52 },
       { id: "taitung", zh: "臺東", en: "Taitung", frac: 0.78 },
     ];
-    const concreteMat = solidMaterial(scene, "concreteMat", "#9a9a94");
+    const concreteMat = concreteMaterial(scene, "depotConcrete", "#a3a39b");
     const wallMats = [
       buildingMaterial(scene, "depotWallA", "#b8b0a0", 2, 6),
       buildingMaterial(scene, "depotWallB", "#a8b4b8", 2, 6),
       buildingMaterial(scene, "depotWallC", "#c0b498", 2, 6),
       buildingMaterial(scene, "depotWallD", "#b0a8b0", 2, 6),
     ];
-    const roofMat = solidMaterial(scene, "roofMat", "#6b4a3a");
-    const doorMat = solidMaterial(scene, "doorMat", "#3a3f44");
+    const roofMat = corrugatedMaterial(scene, "depotRoof", "#74503e");
+    const doorMats = defs.map((d) => rollerDoorMaterial(scene, "rollerDoor_" + d.id));
+    const trimMat = solidMaterial(scene, "depotTrimMat", "#3c4147");
+    const officeGlassMat = solidMaterial(scene, "officeGlassMat", "#24384a");
+    officeGlassMat.specularColor = new Color3(0.5, 0.6, 0.7);
     const crateMat = solidMaterial(scene, "crateMat", "#a87c4f");
     const barrelMat = solidMaterial(scene, "barrelMat", "#2e6da4");
 
@@ -229,7 +280,29 @@ export class World {
       const roof = MeshBuilder.CreateBox("whroof", { width: 14.5, height: 0.7, depth: 23.5 }, scene);
       roof.material = roofMat; roof.position.set(31, 8.35, 0); roof.parent = root;
       const door = MeshBuilder.CreateBox("door", { width: 0.3, height: 5.5, depth: 9 }, scene);
-      door.material = doorMat; door.position.set(24.4, 2.8, 0); door.parent = root;
+      door.material = doorMats[di]; door.position.set(24.4, 2.8, 0); door.parent = root;
+      // parapet lip, corner columns, office window strip beside the roller door, drainpipe
+      for (const [pw, pd, px, pz] of [[14.6, 0.35, 31, -11.6], [14.6, 0.35, 31, 11.6], [0.35, 23.6, 24, 0], [0.35, 23.6, 38, 0]] as [number, number, number, number][]) {
+        const par = MeshBuilder.CreateBox("whParapet", { width: pw, height: 0.55, depth: pd }, scene);
+        par.material = trimMat; par.position.set(px, 8.85, pz); par.parent = root;
+      }
+      for (const cz of [-10.8, 10.8]) {
+        const col = MeshBuilder.CreateBox("whColumn", { width: 0.5, height: 8, depth: 0.5 }, scene);
+        col.material = trimMat; col.position.set(24.6, 4, cz); col.parent = root;
+      }
+      for (let wi = 0; wi < 3; wi++) {
+        const winF = MeshBuilder.CreateBox("officeWinFrame", { width: 0.18, height: 1.5, depth: 2.2 }, scene);
+        winF.material = trimMat; winF.position.set(24.45, 6.4, -7.5 + wi * 2.8); winF.parent = root;
+        const winG = MeshBuilder.CreateBox("officeWinGlass", { width: 0.12, height: 1.3, depth: 1.9 }, scene);
+        winG.material = officeGlassMat; winG.position.set(24.4, 6.4, -7.5 + wi * 2.8); winG.parent = root;
+      }
+      const gutter = MeshBuilder.CreateCylinder("whGutter", { diameter: 0.16, height: 22, tessellation: 8 }, scene);
+      gutter.material = trimMat; gutter.rotation.x = Math.PI / 2; gutter.position.set(24.3, 8.15, 0); gutter.parent = root;
+      const downpipe = MeshBuilder.CreateCylinder("whDownpipe", { diameter: 0.14, height: 8, tessellation: 8 }, scene);
+      downpipe.material = trimMat; downpipe.position.set(24.3, 4, -10.9); downpipe.parent = root;
+      // rooftop vent stack
+      const vent = MeshBuilder.CreateCylinder("whVent", { diameter: 0.7, height: 1.6, tessellation: 10 }, scene);
+      vent.material = trimMat; vent.position.set(31, 9.3, -6); vent.parent = root;
       const sign = MeshBuilder.CreatePlane("depotSign", { width: 11, height: 3.4 }, scene);
       sign.material = signMaterial(scene, "depotSign_" + def.id, [`${def.zh}貨運站`], def.en.toUpperCase());
       sign.position.set(24.25, 6.6, 0); sign.rotation.y = Math.PI / 2; sign.parent = root;
@@ -271,6 +344,12 @@ export class World {
         const wp0 = toWorld(px, pz);
         const pal = MeshBuilder.CreateBox("pallet", { width: 1.8, height: 0.16, depth: 1.8 }, scene);
         pal.material = palletMat; pal.position.set(wp0.x, 0.2, wp0.z); pal.rotation.y = yaw;
+        for (let si = 0; si < 3; si++) { // deck boards on top of the pallet
+          const board = MeshBuilder.CreateBox("palletBoard", { width: 1.8, height: 0.05, depth: 0.34 }, scene);
+          board.material = palletMat;
+          const bp2 = toWorld(px, pz - 0.6 + si * 0.6);
+          board.position.set(bp2.x, 0.3, bp2.z); board.rotation.y = yaw;
+        }
         for (let bi = 0; bi < 3; bi++) {
           const bx = MeshBuilder.CreateBox("palletBox", { width: 1.5, height: 0.85, depth: 1.5 }, scene);
           bx.material = cardMat;
@@ -281,7 +360,7 @@ export class World {
       }
       // container yard (fictional colours, no logos)
       const contColors = ["#a84a32", "#2e6da4", "#3a7a4a", "#b07a2e"];
-      const contMat = solidMaterial(scene, "containerMat_" + def.id, contColors[di % contColors.length]);
+      const contMat = corrugatedMaterial(scene, "container_" + def.id, contColors[di % contColors.length], "榮聯貨運");
       for (const [cx, cy] of [[26.5, 1.45], [26.5, 4.15], [23.4, 1.45]] as [number, number][]) {
         const cont = MeshBuilder.CreateBox("container", { width: 2.6, height: 2.6, depth: 12 }, scene);
         cont.material = contMat;
@@ -310,6 +389,25 @@ export class World {
         }
         const guardTop = MeshBuilder.CreateBox("forkGuardTop", { width: 1.15, height: 0.1, depth: 1.4 }, scene);
         guardTop.material = flDark; guardTop.position.set(0, 2.55, -0.35); guardTop.parent = flRoot;
+        // mast crossbar, seat, steering column/wheel, counterweight, exhaust
+        const mastBar = MeshBuilder.CreateBox("forkMastBar", { width: 1.1, height: 0.16, depth: 0.12 }, scene);
+        mastBar.material = flDark; mastBar.position.set(0, 2.7, 1.25); mastBar.parent = flRoot;
+        const seat = MeshBuilder.CreateBox("forkSeat", { width: 0.55, height: 0.14, depth: 0.5 }, scene);
+        seat.material = flDark; seat.position.set(0, 1.15, -0.45); seat.parent = flRoot;
+        const seatBack = MeshBuilder.CreateBox("forkSeatBack", { width: 0.55, height: 0.6, depth: 0.13 }, scene);
+        seatBack.material = flDark; seatBack.position.set(0, 1.5, -0.68); seatBack.rotation.x = 0.18; seatBack.parent = flRoot;
+        const steerCol = MeshBuilder.CreateCylinder("forkSteerCol", { diameter: 0.08, height: 0.6, tessellation: 8 }, scene);
+        steerCol.material = flDark; steerCol.rotation.x = 0.5; steerCol.position.set(0, 1.35, 0.35); steerCol.parent = flRoot;
+        const steerWheel = MeshBuilder.CreateTorus("forkSteerWheel", { diameter: 0.42, thickness: 0.06, tessellation: 12 }, scene);
+        steerWheel.material = flDark; steerWheel.rotation.x = Math.PI / 2 - 0.5; steerWheel.position.set(0, 1.55, 0.3); steerWheel.parent = flRoot;
+        const counter = MeshBuilder.CreateBox("forkCounterweight", { width: 1.05, height: 0.8, depth: 0.55 }, scene);
+        counter.material = flMat; counter.position.set(0, 0.7, -1.25); counter.parent = flRoot;
+        const forkExhaust = MeshBuilder.CreateCylinder("forkExhaust", { diameter: 0.11, height: 0.9, tessellation: 8 }, scene);
+        forkExhaust.material = flDark; forkExhaust.position.set(0.42, 1.35, -0.9); forkExhaust.parent = flRoot;
+        for (const sx of [-0.48, 0.48]) {
+          const guardSide = MeshBuilder.CreateBox("forkGuardSide", { width: 0.09, height: 0.09, depth: 1.4 }, scene);
+          guardSide.material = flDark; guardSide.position.set(sx, 1.85, -0.7); guardSide.parent = flRoot;
+        }
         for (const [wx, wz] of [[-0.55, 0.75], [0.55, 0.75], [-0.55, -0.85], [0.55, -0.85]] as [number, number][]) {
           const wheel = MeshBuilder.CreateCylinder("forkWheel", { diameter: 0.55, height: 0.28, tessellation: 10 }, scene);
           wheel.material = flDark; wheel.rotation.z = Math.PI / 2; wheel.position.set(wx, 0.28, wz); wheel.parent = flRoot;
@@ -317,17 +415,77 @@ export class World {
         this.colliders.push({ x: fp.x, z: fp.z, r: 2.0, label: "forklift" });
       }
 
+      // --- harbour dressing: fishing boats + buoys at Chenggong, stacked fish crates at Hualien ---
+      if (di === 2) {
+        const hullMat = solidMaterial(scene, "boatHullMat", "#2e6da4");
+        const hullWhite = solidMaterial(scene, "boatWhiteMat", "#e8e6de");
+        const boatDark = solidMaterial(scene, "boatDarkMat", "#23262a");
+        const buoyMat = solidMaterial(scene, "buoyMat", "#e8641e", { emissive: "#4d1c00" });
+        const makeBoat = (name: string, ox: number, oz: number, ryOff: number) => {
+          const bp = toWorld(ox, oz);
+          const rootB = new TransformNode(name, scene);
+          rootB.position.set(bp.x, 0.15, bp.z); rootB.rotation.y = yaw + ryOff;
+          const hull = MeshBuilder.CreateBox(name + "Hull", { width: 3.4, height: 1.5, depth: 9.5 }, scene);
+          hull.material = hullMat; hull.position.y = 0.75; hull.parent = rootB;
+          const bow = MeshBuilder.CreateBox(name + "Bow", { width: 2.6, height: 1.4, depth: 2.6 }, scene);
+          bow.material = hullMat; bow.rotation.y = Math.PI / 4; bow.position.set(0, 0.75, 5.4); bow.parent = rootB;
+          const rim = MeshBuilder.CreateBox(name + "Rim", { width: 3.7, height: 0.22, depth: 9.8 }, scene);
+          rim.material = hullWhite; rim.position.y = 1.55; rim.parent = rootB;
+          const cabinB = MeshBuilder.CreateBox(name + "Cabin", { width: 2.6, height: 1.9, depth: 3 }, scene);
+          cabinB.material = hullWhite; cabinB.position.set(0, 2.5, 1.8); cabinB.parent = rootB;
+          const cabinWin = MeshBuilder.CreateBox(name + "CabinWin", { width: 2.7, height: 0.7, depth: 3.1 }, scene);
+          cabinWin.material = solidMaterial(scene, name + "WinMat", "#24384a"); cabinWin.position.set(0, 2.95, 1.8); cabinWin.parent = rootB;
+          const mastB = MeshBuilder.CreateCylinder(name + "Mast", { diameter: 0.16, height: 6.5, tessellation: 8 }, scene);
+          mastB.material = boatDark; mastB.position.set(0, 4.2, 3.2); mastB.parent = rootB;
+          const boom = MeshBuilder.CreateCylinder(name + "Boom", { diameter: 0.12, height: 4.2, tessellation: 8 }, scene);
+          boom.material = boatDark; boom.rotation.x = 0.9; boom.position.set(0, 4.6, 1.6); boom.parent = rootB;
+          for (let ci = 0; ci < 3; ci++) {
+            const bc = MeshBuilder.CreateBox(name + "DeckCrate", { width: 1.1, height: 0.6, depth: 1.4 }, scene);
+            bc.material = solidMaterial(scene, name + "CrateMat" + ci, "#3a7ac8");
+            bc.position.set(-0.7 + (ci % 2) * 1.3, 1.95 + Math.floor(ci / 2) * 0.62, -2.6); bc.parent = rootB;
+          }
+          for (const fz of [-3, 0, 3]) { // tyre fenders
+            const fender = MeshBuilder.CreateTorus(name + "Fender", { diameter: 0.7, thickness: 0.18, tessellation: 10 }, scene);
+            fender.material = boatDark; fender.rotation.y = Math.PI / 2; fender.position.set(-1.85, 1.1, fz); fender.parent = rootB;
+          }
+          this.colliders.push({ x: bp.x, z: bp.z, r: 5, label: "fishing boat" });
+        };
+        makeBoat("boatA", 54, -16, 0.35);
+        makeBoat("boatB", 58, 18, -0.5);
+        for (let bi = 0; bi < 7; bi++) {
+          const bp2 = toWorld(46 + (bi % 3) * 5, -26 + bi * 8);
+          const buoy = MeshBuilder.CreateSphere("harbourBuoy", { diameter: 1.1, segments: 10 }, scene);
+          buoy.material = buoyMat; buoy.position.set(bp2.x, 0.35, bp2.z); buoy.scaling.y = 0.85;
+          const btop = MeshBuilder.CreateCylinder("buoyTop", { diameter: 0.18, height: 0.7, tessellation: 8 }, scene);
+          btop.material = buoyMat; btop.position.set(bp2.x, 0.95, bp2.z);
+        }
+        // stacked fish crates on the quay side
+        for (let ci = 0; ci < 5; ci++) {
+          const cp = toWorld(38, 14 + (ci % 3) * 1.3);
+          const fc = MeshBuilder.CreateBox("fishCrate", { width: 1.2, height: 0.55, depth: 1.6 }, scene);
+          fc.material = solidMaterial(scene, "fishCrateMat" + ci, ci % 2 ? "#3a7ac8" : "#d9d4c5");
+          fc.position.set(cp.x, 0.4 + Math.floor(ci / 3) * 0.58, cp.z); fc.rotation.y = yaw + ci * 0.12;
+        }
+      }
+      if (di === 0) {
+        const buoyMat2 = solidMaterial(scene, "buoyMatHualien", "#e8641e", { emissive: "#4d1c00" });
+        for (let bi = 0; bi < 4; bi++) {
+          const bp3 = toWorld(24, 21 + bi * 1.2);
+          const buoy = MeshBuilder.CreateSphere("quayBuoy", { diameter: 0.9, segments: 10 }, scene);
+          buoy.material = buoyMat2; buoy.position.set(bp3.x, 0.55, bp3.z);
+        }
+      }
+
       const zoneMat = new StandardMaterial("zoneMat_" + def.id, scene);
-      zoneMat.diffuseColor = new Color3(0.1, 0.55, 0.2);
-      zoneMat.emissiveColor = new Color3(0.02, 0.16, 0.04);
-      zoneMat.alpha = 0.4; zoneMat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+      zoneMat.diffuseColor = new Color3(0.08, 0.4, 0.16);
+      zoneMat.emissiveColor = new Color3(0.01, 0.06, 0.015);
+      zoneMat.alpha = 0.5; zoneMat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
       const disc = MeshBuilder.CreateCylinder("zone_" + def.id, { diameter: 23, height: 0.1, tessellation: 28 }, scene);
       disc.material = zoneMat; disc.position.set(zoneCenter.x, 0.2, zoneCenter.z); disc.receiveShadows = true;
       this.zoneMats.set(def.id, zoneMat);
 
-      const ringMat = solidMaterial(scene, "zoneRing_" + def.id, "#ffffff", { emissive: "#888888" });
-      const ring = MeshBuilder.CreateCylinder("zoneRing", { diameter: 24.6, height: 0.06, tessellation: 28 }, scene);
-      ring.material = ringMat; ring.position.set(zoneCenter.x, 0.15, zoneCenter.z);
+      // (previously a solid white/green disc under the zone: read as a
+      // helipad. The tinted zone disc on the concrete pad is enough.)
 
       const beaconMat = new StandardMaterial("beaconMat_" + def.id, scene);
       beaconMat.diffuseColor = new Color3(0.25, 1, 0.45);
@@ -398,6 +556,20 @@ export class World {
         roof.material = roofMats[Math.floor(rnd() * roofMats.length)];
         roof.position.set(pos.x, hgt + 0.3, pos.z); roof.rotation.y = b.rotation.y;
         this.colliders.push({ x: pos.x, z: pos.z, r: Math.max(wdt, dep) * 0.62, label: "building" });
+        // rooftop water tank on some buildings, AC unit on a wall on others
+        if (i % 4 === 0) {
+          const tankM = MeshBuilder.CreateCylinder("roofTank", { diameter: 1.8, height: 1.8, tessellation: 10 }, scene);
+          tankM.material = solidMaterial(scene, "roofTankMat" + pos.x.toFixed(0), "#8f979e");
+          tankM.position.set(pos.x + wdt * 0.18, hgt + 1.4, pos.z - dep * 0.15); tankM.rotation.y = b.rotation.y;
+        }
+        if (i % 2 === 1) {
+          const ac = MeshBuilder.CreateBox("wallAC", { width: 1.1, height: 0.8, depth: 0.5 }, scene);
+          ac.material = solidMaterial(scene, "acMat" + pos.z.toFixed(0), "#c9cdc9");
+          const toRoad2 = s.pos.subtract(pos); toRoad2.y = 0; toRoad2.normalize();
+          const off2 = Math.max(wdt, dep) / 2 + 0.3;
+          ac.position.set(pos.x + toRoad2.x * off2, hgt * 0.72, pos.z + toRoad2.z * off2);
+          ac.rotation.y = Math.atan2(toRoad2.x, toRoad2.z);
+        }
         if (i % 3 === 0) {
           const [txt, bg] = shopTexts[shopIdx % shopTexts.length]; shopIdx++;
           const sm = MeshBuilder.CreatePlane("shopSign", { width: 6, height: 2.2 }, scene);
@@ -406,6 +578,11 @@ export class World {
           const off = Math.max(wdt, dep) / 2 + 0.35;
           sm.position.set(pos.x + toRoad.x * off, hgt * 0.55, pos.z + toRoad.z * off);
           sm.rotation.y = Math.atan2(-toRoad.x, -toRoad.z);
+          // striped shop awning below the sign
+          const awn = MeshBuilder.CreateBox("shopAwning", { width: 6.4, height: 0.12, depth: 2.2 }, scene);
+          awn.material = solidMaterial(scene, "awningMat" + shopIdx, bg);
+          awn.position.set(pos.x + toRoad.x * (off + 0.8), hgt * 0.42, pos.z + toRoad.z * (off + 0.8));
+          awn.rotation.y = Math.atan2(toRoad.x, toRoad.z); awn.rotation.x = -0.42;
         }
       }
     }
@@ -441,6 +618,41 @@ export class World {
       tsign.material = shopSignMaterial(scene, "templeSignMat", "媽祖廟", "#a83226");
       // face toward the road: local +Z after yaw+PI points back roughly toward road
       tsign.position.set(0, 6, 5.65); tsign.rotation.y = Math.PI; tsign.parent = root;
+      // upturned eave corners, ridge ornaments, doors/lattice, steps, stone lanterns, incense burner
+      const stoneMat = solidMaterial(scene, "templeStoneMat", "#9a958a");
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const eave = MeshBuilder.CreateBox("templeEaveTip", { width: 1.6, height: 0.22, depth: 1.6 }, scene);
+        eave.material = gold; eave.position.set(sx * 8.2, 8.6, sz * 5.4); eave.rotation.set(sz * 0.35, 0, -sx * 0.35); eave.parent = root;
+      }
+      for (const sx of [-1, 1]) {
+        const orb = MeshBuilder.CreateSphere("templeRidgeOrb", { diameter: 1.1, segments: 8 }, scene);
+        orb.material = gold; orb.position.set(sx * 1.2, 11.9, 0); orb.parent = root;
+      }
+      for (let si = 0; si < 2; si++) {
+        const stepT = MeshBuilder.CreateBox("templeStep", { width: 10 - si * 1.4, height: 0.35, depth: 1.1 }, scene);
+        stepT.material = stoneMat; stepT.position.set(0, 0.18 + si * 0.33, 6.6 - si * 0.9); stepT.parent = root;
+      }
+      for (const dx of [-1.8, 1.8]) {
+        const doorT = MeshBuilder.CreateBox("templeDoor", { width: 2.6, height: 4.2, depth: 0.24 }, scene);
+        doorT.material = solidMaterial(scene, "templeDoorMat" + dx, "#3d2c1c");
+        doorT.position.set(dx, 2.9, 4.62); doorT.parent = root;
+      }
+      for (const sx of [-1, 1]) {
+        const lat = MeshBuilder.CreateBox("templeLattice", { width: 0.18, height: 2.6, depth: 2.4 }, scene);
+        lat.material = gold; lat.position.set(sx * 6.1, 3.6, 0.8); lat.parent = root;
+        const sl = MeshBuilder.CreateCylinder("stoneLanternPost", { diameter: 0.35, height: 1.6, tessellation: 8 }, scene);
+        sl.material = stoneMat; sl.position.set(sx * 4.6, 0.8, 7.6); sl.parent = root;
+        const slBox = MeshBuilder.CreateBox("stoneLanternBox", { width: 0.8, height: 0.7, depth: 0.8 }, scene);
+        slBox.material = stoneMat; slBox.position.set(sx * 4.6, 1.95, 7.6); slBox.parent = root;
+        const slTop = MeshBuilder.CreateCylinder("stoneLanternTop", { diameterTop: 0.15, diameterBottom: 1.15, height: 0.55, tessellation: 6 }, scene);
+        slTop.material = stoneMat; slTop.position.set(sx * 4.6, 2.55, 7.6); slTop.parent = root;
+      }
+      const burner = MeshBuilder.CreateCylinder("incenseBurner", { diameter: 1.5, height: 1.1, tessellation: 10 }, scene);
+      burner.material = solidMaterial(scene, "burnerMat", "#5c4a34"); burner.position.set(0, 1.05, 7.4); burner.parent = root;
+      for (let ii = -1; ii <= 1; ii++) {
+        const stick = MeshBuilder.CreateCylinder("incenseStick", { diameter: 0.05, height: 1.1, tessellation: 5 }, scene);
+        stick.material = red; stick.position.set(ii * 0.3, 2.0, 7.4); stick.rotation.z = ii * 0.16; stick.parent = root;
+      }
       // lanterns
       const lanternMat = solidMaterial(scene, "lanternMat", "#d23c22", { emissive: "#7a1a08" });
       for (const px of [-6.4, 6.4]) {
@@ -517,44 +729,89 @@ export class World {
       field.position.set(248, 0.11, -140 + i * 95);
       field.receiveShadows = true;
     }
-    // mountains west / north-west
-    const hillMat = solidMaterial(scene, "hillMat", "#3e6b34");
-    const rockMat = solidMaterial(scene, "rockMat", "#7d7a74");
+    // mountains west / north-west: noise-displaced domes with strata rock texture
+    // (instead of v1's flat green cones), some with a secondary shoulder peak
+    const rockMat = rockMaterial(scene, "mountainRock");
+    const displacedHill = (name: string, x: number, z: number, r: number, h: number, seed: number) => {
+      const hill = MeshBuilder.CreateSphere(name, { diameter: r * 2, segments: 18 }, scene);
+      const pos = hill.getVerticesData(VertexBuffer.PositionKind);
+      const idxArr = hill.getIndices();
+      if (pos) {
+        for (let vi = 0; vi < pos.length; vi += 3) {
+          const px = pos[vi], py = pos[vi + 1], pz = pos[vi + 2];
+          const nn = 1
+            + 0.15 * Math.sin(px * 0.045 + seed) * Math.cos(pz * 0.05 - seed)
+            + 0.09 * Math.sin(py * 0.07 + px * 0.03 + seed * 2)
+            + 0.05 * Math.cos(pz * 0.11 - px * 0.04);
+          pos[vi] = px * nn; pos[vi + 2] = pz * nn;
+          pos[vi + 1] = py * (1 + (nn - 1) * 0.55);
+        }
+        hill.setVerticesData(VertexBuffer.PositionKind, pos);
+        if (idxArr) {
+          const normals = new Array<number>(pos.length).fill(0);
+          VertexData.ComputeNormals(pos, idxArr, normals);
+          hill.setVerticesData(VertexBuffer.NormalKind, normals);
+        }
+      }
+      hill.material = rockMat;
+      hill.position.set(x, 0, z);
+      hill.scaling.y = h / r;
+      hill.rotation.y = seed;
+      hill.receiveShadows = true;
+      return hill;
+    };
     const hills: [number, number, number, number][] = [
       [-380, -220, 150, 95], [-430, -40, 180, 120], [-400, 160, 160, 105], [-330, 320, 140, 80],
       [-180, -420, 170, 90], [40, -440, 190, 85], [-460, -330, 140, 130], [-300, -340, 120, 70],
     ];
-    for (const [x, z, r, h] of hills) {
-      const hill = MeshBuilder.CreateCylinder("mountain", { diameterTop: r * 0.18, diameterBottom: r * 2, height: h, tessellation: 9 }, scene);
-      hill.material = rnd() < 0.3 ? rockMat : hillMat;
-      hill.position.set(x, h / 2 - 2, z);
-      hill.rotation.y = rnd() * Math.PI;
-    }
-    // smaller green hills east-north beyond road end (not in ocean)
-    for (const [x, z, r, h] of [[190, -360, 90, 45], [-60, 380, 110, 55]] as [number, number, number, number][]) {
-      const hill = MeshBuilder.CreateSphere("hill", { diameter: r * 2, segments: 12 }, scene);
-      hill.material = hillMat; hill.position.set(x, -r * 0.35, z); hill.scaling.y = h / r;
-    }
+    hills.forEach(([x, z, r, h], hi) => {
+      displacedHill("mountain" + hi, x, z, r, h, hi * 1.37 + 0.5);
+      if (hi % 2 === 0) displacedHill("mountainShoulder" + hi, x + r * 0.55, z + r * 0.3, r * 0.55, h * 0.55, hi * 2.1 + 2);
+    });
+    // smaller ridges at the north/south ends + rocky headlands in the sea
+    displacedHill("ridgeNorth", 190, -360, 90, 45, 7.7);
+    displacedHill("ridgeSouth", -60, 380, 110, 55, 9.1);
+    displacedHill("headlandN", 288, -330, 42, 22, 3.3);
+    displacedHill("headlandS", 292, 335, 48, 18, 5.9);
   }
 
   private buildTreesAndRocks() {
     const scene = this.scene; const rnd = mulberry32(4242);
-    const trunkMesh = MeshBuilder.CreateCylinder("trunkProto", { diameter: 0.45, height: 2.6, tessellation: 6 }, scene);
-    trunkMesh.material = solidMaterial(scene, "trunkMat", "#6b4a2f");
-    trunkMesh.isVisible = false;
-    const leafMesh = MeshBuilder.CreateSphere("leafProto", { diameter: 3.4, segments: 8 }, scene);
-    leafMesh.material = solidMaterial(scene, "leafMat", "#3f7a30");
-    leafMesh.isVisible = false;
-    const palmTop = MeshBuilder.CreateCylinder("palmProto", { diameterTop: 0.4, diameterBottom: 3.6, height: 1.6, tessellation: 7 }, scene);
-    palmTop.material = solidMaterial(scene, "palmMat", "#4c8a3a");
-    palmTop.isVisible = false;
+    // Static vegetation/rocks merged into a handful of meshes (v1 used ~340
+    // individual instanced meshes). Per-tree variation is baked into the
+    // merged geometry before merging.
+    const trunkMat = solidMaterial(scene, "trunkMat", "#6b4a2f");
+    const leafMatA = solidMaterial(scene, "leafMatA", "#2f6128");
+    const leafMatB = solidMaterial(scene, "leafMatB", "#3d6d2f");
+    const palmMat = solidMaterial(scene, "palmMat", "#4c8a3a");
+    const bushMat = solidMaterial(scene, "bushMat", "#2a5023");
+    // Merged per 160 m spatial cell, NOT into one map-wide mesh: a single
+    // merged canopy mesh spanning the whole island is never frustum-culled,
+    // so SwiftShader vertex-processes every tree every frame (measured:
+    // hiding the 6 vegetation meshes doubled FPS 5 -> 10).
+    const mergedInto = (list: Mesh[], name: string, mat: any) => {
+      const cells = new Map<string, Mesh[]>();
+      for (const m of list) {
+        const key = `${Math.floor(m.position.x / 160)}_${Math.floor(m.position.z / 160)}`;
+        const arr = cells.get(key) ?? [];
+        arr.push(m); cells.set(key, arr);
+      }
+      for (const [key, arr] of cells) {
+        if (arr.length < 2) continue;
+        const merged = Mesh.MergeMeshes(arr, true, true);
+        if (merged) {
+          merged.name = `${name}_${key}`;
+          merged.material = mat;
+          merged.receiveShadows = true;
+        }
+      }
+    };
 
     const positions: { x: number; z: number; s: number; palm: boolean }[] = [];
     let guard = 0;
-    while (positions.length < 170 && guard++ < 4000) {
-      const x = -420 + rnd() * 650; const z = -380 + rnd() * 760;
-      if (x > 250) continue;
-      // far enough from road?
+    while (positions.length < 175 && guard++ < 5000) {
+      const x = -420 + rnd() * 660; const z = -380 + rnd() * 760;
+      if (x > 248) continue;
       let ok = true;
       for (let i = 0; i < this.samples.length; i += 6) {
         const s = this.samples[i]; const dx = s.x - x, dz = s.z - z;
@@ -563,33 +820,152 @@ export class World {
       if (!ok) continue;
       for (const d of this.depots) { const dx = d.zoneCenter.x - x, dz = d.zoneCenter.z - z; if (dx * dx + dz * dz < 22 * 22) { ok = false; break; } }
       if (!ok) continue;
-      positions.push({ x, z, s: 0.8 + rnd() * 0.9, palm: x > 150 && rnd() < 0.5 });
+      positions.push({ x, z, s: 0.8 + rnd() * 0.95, palm: x > 150 && rnd() < 0.5 });
     }
-    const trunkInst: InstancedMesh[] = [], leafInst: InstancedMesh[] = [], palmInst: InstancedMesh[] = [];
+
+    const trunkList: Mesh[] = [], canopyA: Mesh[] = [], canopyB: Mesh[] = [], frondList: Mesh[] = [];
     positions.forEach((p, i) => {
-      const t = new InstancedMesh("trunk" + i, trunkMesh);
-      t.position.set(p.x, 1.3 * p.s, p.z); t.scaling.setAll(p.s);
-      trunkInst.push(t);
+      const palmScale = p.palm ? 1.6 : 1;
+      const trunk = MeshBuilder.CreateCylinder("trunk", { diameterTop: 0.3, diameterBottom: 0.52, height: 2.7, tessellation: 6 }, scene);
+      trunk.material = trunkMat;
+      trunk.position.set(p.x, 1.35 * p.s * palmScale, p.z);
+      trunk.scaling.set(p.s, p.s * palmScale, p.s);
+      trunk.rotation.set((rnd() - 0.5) * 0.07, rnd() * 3, (rnd() - 0.5) * (p.palm ? 0.16 : 0.07));
+      trunkList.push(trunk);
+      const topY = 2.7 * p.s * palmScale;
       if (p.palm) {
-        const c = new InstancedMesh("palmTop" + i, palmTop);
-        c.position.set(p.x, 5.4 * p.s, p.z); c.scaling.setAll(p.s); c.rotation.y = i;
-        palmInst.push(c);
+        // drooping fronds: six elongated blades radiating from the crown
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + i * 0.7;
+          const frond = MeshBuilder.CreateBox("palmFrond", { width: 0.34 * p.s, height: 0.07, depth: 2.9 * p.s }, scene);
+          frond.material = palmMat;
+          frond.position.set(p.x + Math.sin(a) * 1.25 * p.s, topY + 0.15 * p.s, p.z + Math.cos(a) * 1.25 * p.s);
+          frond.rotation.set(0.55, a, 0);
+          frondList.push(frond);
+        }
+        const spear = MeshBuilder.CreateCylinder("palmSpear", { diameterTop: 0.05, diameterBottom: 0.4, height: 1.1 * p.s, tessellation: 6 }, scene);
+        spear.material = palmMat;
+        spear.position.set(p.x, topY + 0.4 * p.s, p.z);
+        frondList.push(spear);
       } else {
-        const l = new InstancedMesh("leaf" + i, leafMesh);
-        l.position.set(p.x, (3.6 + (i % 3) * 0.5) * p.s, p.z); l.scaling.setAll(p.s); l.rotation.y = i * 1.7;
-        leafInst.push(l);
+        // multi-part canopy: three offset blobs per tree, varied per instance
+        const list = i % 2 ? canopyA : canopyB;
+        const blobs: [number, number, number, number][] = [
+          [0, 0, 0, 3.4], [1.45, 0.65, 0.4, 2.2], [-1.35, 0.45, -0.55, 2.05], [0.3, -0.75, 1.2, 1.8],
+        ];
+        for (const [ox, oy, oz, od] of blobs) {
+          const blob = MeshBuilder.CreateSphere("canopyBlob", { diameter: od, segments: 9 }, scene);
+          blob.material = i % 2 ? leafMatA : leafMatB;
+          blob.position.set(
+            p.x + ox * p.s,
+            (3.8 + (i % 3) * 0.45 + oy) * p.s,
+            p.z + oz * p.s,
+          );
+          blob.scaling.set(p.s * (0.9 + rnd() * 0.34), p.s * 0.66, p.s * (0.9 + rnd() * 0.34));
+          blob.rotation.y = i * 1.7 + rnd() * 2;
+          list.push(blob);
+        }
       }
     });
-    void trunkInst; void leafInst; void palmInst;
-    // coastal rocks
-    const rockMat = solidMaterial(scene, "coastRockMat", "#8a857c");
-    for (let i = 0; i < 26; i++) {
-      const r = MeshBuilder.CreateCylinder("coastRock", { diameterTop: 0.6, diameterBottom: 2 + rnd() * 3, height: 1 + rnd() * 2, tessellation: 6 }, scene);
-      r.material = rockMat;
-      r.position.set(252 + rnd() * 22, 0.5, -340 + rnd() * 680);
-      r.rotation.y = rnd() * 3;
+    mergedInto(trunkList, "treeTrunks", trunkMat);
+    mergedInto(canopyA, "treeCanopiesA", leafMatA);
+    mergedInto(canopyB, "treeCanopiesB", leafMatB);
+    mergedInto(frondList, "palmFronds", palmMat);
+
+    // bushes hugging the roadside (multi-blob, merged)
+    const bushList: Mesh[] = [];
+    let bushGuard = 0;
+    while (bushList.length < 190 && bushGuard++ < 900) {
+      const idx = Math.floor(rnd() * this.samples.length);
+      const s = this.sampleAtFloat(idx);
+      const side = rnd() < 0.5 ? -1 : 1;
+      const dist = 10.5 + rnd() * 17;
+      const bx = s.pos.x + s.perp.x * side * dist + (rnd() - 0.5) * 8;
+      const bz = s.pos.z + s.perp.z * side * dist + (rnd() - 0.5) * 8;
+      if (bx > 250) continue;
+      let nearDepot = false;
+      for (const d of this.depots) { const dx = d.zoneCenter.x - bx, dz = d.zoneCenter.z - bz; if (dx * dx + dz * dz < 24 * 24) { nearDepot = true; break; } }
+      if (nearDepot) continue;
+      const bs = 0.6 + rnd() * 0.9;
+      for (const [ox, oz, od] of [[0, 0, 1.9], [0.8, 0.3, 1.25]] as [number, number, number][]) {
+        const bush = MeshBuilder.CreateSphere("roadsideBush", { diameter: od, segments: 8 }, scene);
+        bush.material = bushMat;
+        bush.position.set(bx + ox * bs, 0.65 * bs, bz + oz * bs);
+        bush.scaling.set(bs, bs * 0.62, bs);
+        bush.rotation.y = rnd() * 3;
+        bushList.push(bush);
+      }
     }
+    mergedInto(bushList, "roadsideBushes", bushMat);
+
+    // weathered rocks: displaced low-poly spheres, coastal + foothills (merged)
+    const rockMat = rockMaterial(scene, "coastRock");
+    const rockList: Mesh[] = [];
+    const displace = (mesh: Mesh, seed: number) => {
+      const pos = mesh.getVerticesData(VertexBuffer.PositionKind);
+      const idxArr = mesh.getIndices();
+      if (!pos) return;
+      for (let vi = 0; vi < pos.length; vi += 3) {
+        const px = pos[vi], py = pos[vi + 1], pz = pos[vi + 2];
+        const nn = 1 + 0.22 * Math.sin(px * 3.1 + seed) * Math.cos(pz * 2.7 - seed) + 0.12 * Math.sin(py * 4.3 + px * 2.0);
+        pos[vi] *= nn; pos[vi + 1] *= 1 + (nn - 1) * 0.6; pos[vi + 2] *= nn;
+      }
+      mesh.setVerticesData(VertexBuffer.PositionKind, pos);
+      if (idxArr) {
+        const normals = new Array<number>(pos.length).fill(0);
+        VertexData.ComputeNormals(pos, idxArr, normals);
+        mesh.setVerticesData(VertexBuffer.NormalKind, normals);
+      }
+    };
+    for (let i = 0; i < 54; i++) {
+      const coastal = i < 34;
+      const rock = MeshBuilder.CreateSphere("shoreRock", { diameter: 2, segments: 8 }, scene);
+      rock.material = rockMat;
+      const rs = coastal ? 0.7 + rnd() * 1.9 : 1 + rnd() * 2.6;
+      let rx = coastal ? 248 + rnd() * 26 : -420 + rnd() * 380;
+      let rz = coastal ? -350 + rnd() * 700 : -380 + rnd() * 760;
+      if (!coastal) {
+        // keep inland rocks off the road corridor and out of the depots
+        for (let i2 = 0; i2 < this.samples.length; i2 += 4) {
+          const smp = this.samples[i2]; const dx = smp.x - rx, dz = smp.z - rz;
+          if (dx * dx + dz * dz < 16 * 16) { rx -= 40; break; }
+        }
+        for (const d of this.depots) { const dx = d.zoneCenter.x - rx, dz = d.zoneCenter.z - rz; if (dx * dx + dz * dz < 28 * 28) { rx -= 45; } }
+      }
+      rock.position.set(rx, rs * 0.18, rz);
+      rock.scaling.set(rs * (0.8 + rnd() * 0.5), rs * (0.55 + rnd() * 0.4), rs * (0.8 + rnd() * 0.5));
+      rock.rotation.set(rnd() * 0.6, rnd() * 3, rnd() * 0.6);
+      displace(rock, i * 1.7 + 1);
+      rockList.push(rock);
+    }
+    mergedInto(rockList, "rocks", rockMat);
+
+    // concrete tetrapods on the shore near Chenggong and two other coves (merged)
+    const tetraMat = concreteMaterial(scene, "tetrapodConcrete", "#a8a8a2");
+    const tetraList: Mesh[] = [];
+    const chenggongSample = this.samples[Math.floor(0.52 * this.samples.length)];
+    const clusterCenters: [number, number][] = [
+      [257, chenggongSample.z - 30], [259, chenggongSample.z + 34],
+      [256, -190], [258, 150], [257, -320],
+    ];
+    for (const [tcx, tcz] of clusterCenters) {
+      for (let ti = 0; ti < 6; ti++) {
+        const cxp = tcx + (rnd() - 0.5) * 9, czp = tcz + (rnd() - 0.5) * 12;
+        const arms: [number, number, number, number][] = [
+          [0.62, 0, 0.62, 0], [-0.62, 2.1, 0.62, 0.8], [0.62, 4.2, -0.62, 1.6], [-0.62, 1.05, -0.62, 2.4],
+        ];
+        for (const [rx, ry, rz, off] of arms) {
+          const arm = MeshBuilder.CreateCylinder("tetrapodArm", { diameter: 0.55, height: 2.7, tessellation: 7 }, scene);
+          arm.material = tetraMat;
+          arm.position.set(cxp + Math.sin(off) * 0.5, 0.75, czp + Math.cos(off) * 0.5);
+          arm.rotation.set(rx, ry, rz);
+          tetraList.push(arm);
+        }
+      }
+    }
+    mergedInto(tetraList, "tetrapods", tetraMat);
   }
+
 
   private buildSigns() {
     const scene = this.scene;
@@ -650,7 +1026,7 @@ export class World {
       railMat.specularColor = new Color3(0.6, 0.65, 0.7);
       railMat.backFaceCulling = false;
       let v = 0;
-      for (let i = startI; i <= endI; i += 2) {
+      for (let i = startI; i <= endI; i += 1) {
         const smp = this.sampleAtFloat(i);
         const out = smp.perp.multiplyByFloats(-1, 0, -1);
         const x = smp.pos.x + out.x * 8.4, z = smp.pos.z + out.z * 8.4;
@@ -665,19 +1041,34 @@ export class World {
       vd.applyToMesh(rail);
       rail.material = railMat;
       const postMat = solidMaterial(scene, "guardPostMat", "#6f777e");
-      for (let i = startI; i <= endI; i += 15) {
+      // posts at ~4 m spacing (realistic), merged into a single mesh
+      const guardPosts: Mesh[] = [];
+      for (let i = startI; i <= endI; i += 2) {
         const smp = this.sampleAtFloat(i);
         const out = smp.perp.multiplyByFloats(-1, 0, -1);
-        const post = MeshBuilder.CreateBox("guardPost", { width: 0.18, height: 0.95, depth: 0.18 }, scene);
+        const post = MeshBuilder.CreateBox("guardPost", { width: 0.16, height: 0.95, depth: 0.16 }, scene);
         post.material = postMat;
         post.position.set(smp.pos.x + out.x * 8.55, 0.48, smp.pos.z + out.z * 8.55);
         post.rotation.y = smp.yaw;
+        guardPosts.push(post);
+        const spacer = MeshBuilder.CreateBox("guardSpacer", { width: 0.12, height: 0.14, depth: 0.22 }, scene);
+        spacer.material = postMat;
+        spacer.position.set(smp.pos.x + out.x * 8.45, 0.72, smp.pos.z + out.z * 8.45);
+        spacer.rotation.y = smp.yaw;
+        guardPosts.push(spacer);
+      }
+      if (guardPosts.length > 1) {
+        const mergedPosts = Mesh.MergeMeshes(guardPosts, true, true);
+        if (mergedPosts) { mergedPosts.name = "guardrailPosts"; mergedPosts.material = postMat; mergedPosts.receiveShadows = true; }
       }
     }
-    // ---- utility poles along the mountain side (+perp, inside the loop) ----
+    // ---- utility poles along the mountain side (+perp, inside the loop),
+    // ---- merged, with sagging overhead wires between consecutive poles ----
     {
       const poleMat = solidMaterial(scene, "poleMat", "#6b543c");
       const armMat = solidMaterial(scene, "poleArmMat", "#574434");
+      const poleList: Mesh[] = [], armList: Mesh[] = [];
+      const wireTops: { a: Vector3; b: Vector3; c: Vector3 }[] = [];
       for (let i = 12; i < this.samples.length; i += 36) {
         const smp = this.sampleAtFloat(i);
         const pos = smp.pos.clone().addInPlace(smp.perp.multiplyByFloats(11.5, 0, 11.5));
@@ -686,11 +1077,82 @@ export class World {
         if (nearDepot) continue;
         const pole = MeshBuilder.CreateCylinder("utilityPole", { diameter: 0.32, height: 9.5, tessellation: 7 }, scene);
         pole.material = poleMat; pole.position.set(pos.x, 4.75, pos.z); pole.rotation.y = smp.yaw;
+        poleList.push(pole);
         const arm = MeshBuilder.CreateBox("poleArm", { width: 2.6, height: 0.16, depth: 0.16 }, scene);
         arm.material = armMat; arm.position.set(pos.x, 8.7, pos.z); arm.rotation.y = smp.yaw;
+        armList.push(arm);
         const arm2 = MeshBuilder.CreateBox("poleArm2", { width: 2.0, height: 0.14, depth: 0.14 }, scene);
         arm2.material = armMat; arm2.position.set(pos.x, 7.9, pos.z); arm2.rotation.y = smp.yaw;
+        armList.push(arm2);
+        // crossarm end points (arm runs along local X after yaw rotation)
+        const armDir = new Vector3(Math.cos(smp.yaw), 0, -Math.sin(smp.yaw));
+        const topA = pos.clone().addInPlace(armDir.multiplyByFloats(1.15, 0, 1.15)); topA.y = 8.86;
+        const topB = pos.clone(); topB.y = 8.04;
+        const topC = pos.clone().addInPlace(new Vector3(armDir.x * -1.15, 0, armDir.z * -1.15)); topC.y = 8.86;
+        wireTops.push({ a: topA, b: topB, c: topC });
       }
+      const mergedPoles = Mesh.MergeMeshes(poleList, true, true);
+      if (mergedPoles) { mergedPoles.name = "utilityPoles"; mergedPoles.material = poleMat; mergedPoles.receiveShadows = true; }
+      const mergedArms = Mesh.MergeMeshes(armList, true, true);
+      if (mergedArms) { mergedArms.name = "utilityPoleArms"; mergedArms.material = armMat; mergedArms.receiveShadows = true; }
+      // overhead wires with catenary sag between neighbouring poles
+      const wireLines: Vector3[][] = [];
+      for (let w = 0; w + 1 < wireTops.length; w++) {
+        const p0 = wireTops[w], p1 = wireTops[w + 1];
+        if (Vector3.Distance(p0.b, p1.b) > 110) continue; // gap at a skipped depot pole
+        for (const key of ["a", "b", "c"] as const) {
+          const line: Vector3[] = [];
+          for (let k = 0; k <= 6; k++) {
+            const t = k / 6;
+            const pt = Vector3.Lerp(p0[key], p1[key], t);
+            pt.y -= Math.sin(t * Math.PI) * (key === "b" ? 0.9 : 1.25);
+            line.push(pt);
+          }
+          wireLines.push(line);
+        }
+      }
+      if (wireLines.length > 0) {
+        const wires = MeshBuilder.CreateLineSystem("powerWires", { lines: wireLines }, scene);
+        wires.color = new Color3(0.07, 0.07, 0.08);
+        wires.alpha = 0.9;
+        wires.isPickable = false;
+      }
+    }
+    // ---- streetlights along both shoulders (merged poles/arms/heads) ----
+    {
+      const lampPoleMat = solidMaterial(scene, "streetlightMat", "#5d646b");
+      const lampHeadMat = solidMaterial(scene, "streetlightHeadMat", "#d8cdb0", { emissive: "#6b5a26" });
+      const lampPoles: Mesh[] = [], lampArms: Mesh[] = [], lampHeads: Mesh[] = [];
+      let lampSide = 1;
+      for (let i = 20; i < this.samples.length; i += 58) {
+        lampSide = -lampSide;
+        const smp = this.sampleAtFloat(i);
+        const pos = smp.pos.clone().addInPlace(smp.perp.multiplyByFloats(lampSide * 8.6, 0, lampSide * 8.6));
+        let nearDepot = false;
+        for (const d of this.depots) { const dx = d.zoneCenter.x - pos.x, dz = d.zoneCenter.z - pos.z; if (dx * dx + dz * dz < 22 * 22) { nearDepot = true; break; } }
+        if (nearDepot) continue;
+        const poleL = MeshBuilder.CreateCylinder("streetlightPole", { diameter: 0.18, height: 7.2, tessellation: 7 }, scene);
+        poleL.material = lampPoleMat; poleL.position.set(pos.x, 3.6, pos.z);
+        lampPoles.push(poleL);
+        const towardRoad = smp.perp.multiplyByFloats(-lampSide, 0, -lampSide);
+        const armEnd = pos.clone().addInPlace(towardRoad.multiplyByFloats(2.6, 0, 2.6));
+        const armL = MeshBuilder.CreateBox("streetlightArm", { width: 0.1, height: 0.1, depth: 2.7 }, scene);
+        armL.material = lampPoleMat;
+        armL.position.set((pos.x + armEnd.x) / 2, 7.1, (pos.z + armEnd.z) / 2);
+        armL.rotation.y = Math.atan2(armEnd.x - pos.x, armEnd.z - pos.z);
+        lampArms.push(armL);
+        const headL = MeshBuilder.CreateBox("streetlightHead", { width: 0.42, height: 0.14, depth: 0.95 }, scene);
+        headL.material = lampHeadMat;
+        headL.position.set(armEnd.x, 7.0, armEnd.z);
+        headL.rotation.y = armL.rotation.y;
+        lampHeads.push(headL);
+      }
+      const mp = Mesh.MergeMeshes(lampPoles, true, true);
+      if (mp) { mp.name = "streetlightPoles"; mp.material = lampPoleMat; mp.receiveShadows = true; }
+      const ma = Mesh.MergeMeshes(lampArms, true, true);
+      if (ma) { ma.name = "streetlightArms"; ma.material = lampPoleMat; ma.receiveShadows = true; }
+      const mh = Mesh.MergeMeshes(lampHeads, true, true);
+      if (mh) { mh.name = "streetlightHeads"; mh.material = lampHeadMat; }
     }
     // ---- 三仙台 eight-arch bridge landmark over the water (decorative, east of the road) ----
     {
@@ -846,10 +1308,32 @@ export class World {
     cabin.material = solidMaterial(scene, name + "Glass", "#22303c");
     cabin.position.set(0, 0.35 + hgt * 0.55 + hgt * 0.25, -len * 0.04); cabin.parent = root;
     const wheelMat = solidMaterial(scene, name + "Wheel", "#1c1c1e");
+    const hubCapMat = solidMaterial(scene, name + "Hub", "#aeb6bc");
     for (const [wx, wz] of [[-wdt / 2, len * 0.32], [wdt / 2, len * 0.32], [-wdt / 2, -len * 0.32], [wdt / 2, -len * 0.32]] as [number, number][]) {
       const wheel = MeshBuilder.CreateCylinder(name + "WheelM", { diameter: 0.62, height: 0.3, tessellation: 10 }, scene);
       wheel.material = wheelMat; wheel.rotation.z = Math.PI / 2;
       wheel.position.set(wx, 0.31, wz); wheel.parent = root;
+      const hubc = MeshBuilder.CreateCylinder(name + "HubM", { diameter: 0.3, height: 0.34, tessellation: 10 }, scene);
+      hubc.material = hubCapMat; hubc.rotation.z = Math.PI / 2;
+      hubc.position.set(wx, 0.31, wz); hubc.parent = root;
+    }
+    // bumpers, roof panel over the glass cabin, mirrors, tail lights
+    const trimCarMat = solidMaterial(scene, name + "Trim", "#26292d");
+    for (const bz of [len / 2 + 0.06, -len / 2 - 0.06]) {
+      const bumpCar = MeshBuilder.CreateBox(name + "Bumper", { width: wdt + 0.08, height: 0.32, depth: 0.22 }, scene);
+      bumpCar.material = trimCarMat; bumpCar.position.set(0, 0.48 * hgt, bz); bumpCar.parent = root;
+    }
+    const roofPanel = MeshBuilder.CreateBox(name + "Roof", { width: wdt * 0.84, height: 0.1, depth: len * 0.44 }, scene);
+    roofPanel.material = bodyMat;
+    roofPanel.position.set(0, 0.35 + hgt * 0.55 + hgt * 0.5 + 0.04, -len * 0.04); roofPanel.parent = root;
+    for (const sx of [-1, 1]) {
+      const mirCar = MeshBuilder.CreateBox(name + "Mirror", { width: 0.09, height: 0.22, depth: 0.16 }, scene);
+      mirCar.material = trimCarMat; mirCar.position.set(sx * (wdt / 2 + 0.1), hgt * 1.02, len * 0.18); mirCar.parent = root;
+    }
+    const tailCarMat = solidMaterial(scene, name + "Tail", "#c0392b", { emissive: "#5c0d06" });
+    for (const lx of [-wdt * 0.3, wdt * 0.3]) {
+      const tl = MeshBuilder.CreateBox(name + "TailLight", { width: 0.34, height: 0.16, depth: 0.08 }, scene);
+      tl.material = tailCarMat; tl.position.set(lx, 0.72 * hgt, -len / 2 - 0.16); tl.parent = root;
     }
     const lightMat = solidMaterial(scene, name + "Light", "#ffe9a8", { emissive: "#8a7420" });
     for (const lx of [-wdt * 0.3, wdt * 0.3]) {
@@ -859,23 +1343,89 @@ export class World {
     return root;
   }
 
+  // Simplified category-correct COE trucks for traffic (medium rigid box,
+  // cement mixer, dump): recognizable silhouettes/proportions, low detail.
+  makeTruckMesh(name: string, kind: "box" | "mixer" | "dump", color: string): TransformNode {
+    const scene = this.scene;
+    const root = new TransformNode(name, scene);
+    const len = kind === "mixer" ? 8.6 : kind === "box" ? 8.2 : 7.8;
+    const cabMat = solidMaterial(scene, name + "CabMat", color);
+    const darkT = solidMaterial(scene, name + "Dark", "#26292d");
+    const glassT = solidMaterial(scene, name + "Glass", "#2b3d4e");
+    const steelT = solidMaterial(scene, name + "Steel", "#8b9297");
+    const TB2 = (nm: string, w: number, h: number, dep: number, mat: any, x: number, y: number, z: number, rx = 0) => {
+      const m = MeshBuilder.CreateBox(nm, { width: w, height: h, depth: dep }, scene);
+      m.material = mat; m.position.set(x, y, z); if (rx) m.rotation.x = rx; m.parent = root; m.receiveShadows = true;
+      return m;
+    };
+    // COE cab at the front (+Z): flat face, big windshield, bumper, mirrors
+    TB2(name + "Cab", 2.4, 1.95, 1.7, cabMat, 0, 1.85, len / 2 - 1.05);
+    TB2(name + "Windshield", 2.15, 0.95, 0.08, glassT, 0, 2.25, len / 2 - 0.18);
+    TB2(name + "GrilleBand", 1.6, 0.5, 0.08, darkT, 0, 1.35, len / 2 - 0.16);
+    TB2(name + "Bumper", 2.42, 0.4, 0.24, steelT, 0, 0.82, len / 2 - 0.12);
+    for (const sx of [-1, 1]) {
+      TB2(name + "SideGlass", 0.07, 0.85, 1.1, glassT, sx * 1.21, 2.25, len / 2 - 1.1);
+      TB2(name + "Mirror", 0.1, 0.42, 0.3, darkT, sx * 1.38, 2.3, len / 2 - 0.35);
+      TB2(name + "Step", 0.42, 0.1, 0.8, steelT, sx * 1.28, 0.95, len / 2 - 1.1);
+    }
+    TB2(name + "Frame", 2.0, 0.45, len - 1.6, darkT, 0, 0.95, -0.55);
+    if (kind === "box") {
+      TB2(name + "CargoBox", 2.45, 2.35, len - 2.2, solidMaterial(scene, name + "BoxMat", "#e6e2d6"), 0, 2.35, -len / 2 + (len - 2.2) / 2 + 0.35);
+    } else if (kind === "dump") {
+      const bedMat = solidMaterial(scene, name + "BedMat", "#5d646b");
+      const bedLen = len - 2.4;
+      TB2(name + "BedFloor", 2.4, 0.18, bedLen, bedMat, 0, 1.35, -len / 2 + bedLen / 2 + 0.3);
+      for (const sx of [-1, 1]) TB2(name + "BedSide", 0.1, 1.15, bedLen, bedMat, sx * 1.18, 2.0, -len / 2 + bedLen / 2 + 0.3);
+      TB2(name + "BedFront", 2.4, 1.15, 0.1, bedMat, 0, 2.0, -len / 2 + bedLen + 0.3);
+      TB2(name + "BedTail", 2.4, 1.15, 0.1, bedMat, 0, 2.0, -len / 2 + 0.3);
+    } else {
+      // mixer drum: tilted cylinder + end cones on a subframe
+      const drumMat = solidMaterial(scene, name + "DrumMat", "#cfd4d6");
+      const drum = MeshBuilder.CreateCylinder(name + "Drum", { diameter: 1.95, height: 3.4, tessellation: 14 }, scene);
+      drum.material = drumMat; drum.rotation.x = Math.PI / 2 + 0.16;
+      drum.position.set(0, 2.45, -1.2); drum.parent = root; drum.receiveShadows = true;
+      const coneF = MeshBuilder.CreateCylinder(name + "DrumFront", { diameterTop: 0.55, diameterBottom: 1.9, height: 1.1, tessellation: 14 }, scene);
+      coneF.material = drumMat; coneF.rotation.x = Math.PI / 2 + 0.16;
+      coneF.position.set(0, 2.72, 0.85); coneF.parent = root;
+      const coneR = MeshBuilder.CreateCylinder(name + "DrumRear", { diameterTop: 1.9, diameterBottom: 0.7, height: 1.0, tessellation: 14 }, scene);
+      coneR.material = steelT; coneR.rotation.x = Math.PI / 2 + 0.16;
+      coneR.position.set(0, 2.18, -3.25); coneR.parent = root;
+      const drumBand = MeshBuilder.CreateTorus(name + "DrumBand", { diameter: 1.98, thickness: 0.14, tessellation: 18 }, scene);
+      drumBand.material = solidMaterial(scene, name + "StripeMat", "#c96a2a");
+      drumBand.rotation.x = Math.PI / 2 + 0.16;
+      drumBand.position.set(0, 2.45, -1.2); drumBand.parent = root;
+    }
+    const wheelMatT = solidMaterial(scene, name + "Wheel", "#1c1c1e");
+    const hubMatT = solidMaterial(scene, name + "Hub", "#aeb6bc");
+    for (const [wx, wz] of [[-1.08, len / 2 - 1.35], [1.08, len / 2 - 1.35], [-1.08, -len / 2 + 1.7], [1.08, -len / 2 + 1.7], [-1.08, -len / 2 + 2.85], [1.08, -len / 2 + 2.85]] as [number, number][]) {
+      const wheel = MeshBuilder.CreateCylinder(name + "WheelM", { diameter: 0.95, height: 0.36, tessellation: 12 }, scene);
+      wheel.material = wheelMatT; wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(wx, 0.475, wz); wheel.parent = root;
+      const hubc = MeshBuilder.CreateCylinder(name + "HubM", { diameter: 0.48, height: 0.4, tessellation: 12 }, scene);
+      hubc.material = hubMatT; hubc.rotation.z = Math.PI / 2;
+      hubc.position.set(wx, 0.475, wz); hubc.parent = root;
+    }
+    return root;
+  }
+
   private buildTrafficAndCones() {
     const scene = this.scene;
-    const carDefs: { frac: number; cruise: number; color: string; small?: boolean }[] = [
+    const carDefs: { frac: number; cruise: number; color: string; small?: boolean; kind?: "box" | "mixer" | "dump" }[] = [
       { frac: 0.12, cruise: 13, color: "#b03a2e" },
-      { frac: 0.35, cruise: 11, color: "#2e6db0", small: true },
+      { frac: 0.35, cruise: 10, color: "#e6e2d6", kind: "box" },
       { frac: 0.58, cruise: 14, color: "#d9d4c5" },
-      { frac: 0.83, cruise: 12, color: "#3a7a4a", small: true },
+      { frac: 0.83, cruise: 10, color: "#c96a2a", kind: "dump" },
+      { frac: 0.66, cruise: 9, color: "#d8d3c8", kind: "mixer" },
     ];
     for (let i = 0; i < carDefs.length; i++) {
       const d = carDefs[i];
-      const node = this.makeCarMesh("trafficCar" + i, d.color, d.small);
+      const node = d.kind ? this.makeTruckMesh("trafficTruck" + i, d.kind, d.color) : this.makeCarMesh("trafficCar" + i, d.color, d.small);
       const idxFloat = d.frac * this.samples.length;
       const s = this.sampleAtFloat(idxFloat);
       this.traffic.push({
         node, indexFloat: idxFloat, speed: d.cruise, cruise: d.cruise,
         lane: 3.6, // +perp (inside lane) — opposite the recommended player lane
-        pos: s.pos.clone(), yaw: s.yaw, len: d.small ? 4.2 : 4.8,
+        pos: s.pos.clone(), yaw: s.yaw, len: d.kind === "mixer" ? 8.6 : d.kind === "box" ? 8.2 : d.kind === "dump" ? 7.8 : d.small ? 4.2 : 4.8,
       });
     }
     // parked cars near depots
@@ -978,6 +1528,11 @@ export class World {
       car.node.position.set(car.pos.x, 0.12, car.pos.z);
       car.node.rotation.y = car.yaw;
       void truckYaw;
+    }
+    // slow ocean drift so the water does not look frozen
+    if (this.oceanTex) {
+      this.oceanTex.uOffset = (this.time * 0.006) % 1;
+      this.oceanTex.vOffset = (this.time * 0.0035) % 1;
     }
     // knocked cones fall over (visual fallback; Havok may also move the cone mesh)
     for (const cone of this.cones) {

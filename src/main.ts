@@ -1,6 +1,7 @@
 import {
   Engine, Scene, Vector3, Color3, Color4, FreeCamera, HemisphericLight, DirectionalLight,
-  ShadowGenerator,
+  ShadowGenerator, DefaultRenderingPipeline, ImageProcessingConfiguration, DynamicTexture,
+  MeshBuilder, StandardMaterial,
 } from "@babylonjs/core";
 import { initHavok } from "./havok";
 import { World } from "./world";
@@ -14,10 +15,44 @@ const LOWFX = params.get("lowfx") === "1";
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true });
 const scene = new Scene(engine);
-scene.clearColor = new Color4(0.42, 0.63, 0.82, 1);
+scene.clearColor = new Color4(0.55, 0.68, 0.8, 1);
 scene.fogMode = Scene.FOGMODE_EXP2;
-scene.fogDensity = 0.00085;
-scene.fogColor = new Color3(0.62, 0.75, 0.85);
+scene.fogDensity = 0.00045;
+scene.fogColor = new Color3(0.82, 0.78, 0.66);
+
+// --- sky dome: vertical canvas gradient (zenith -> warm golden horizon) ---
+{
+  const skyTex = new DynamicTexture("skyGradient", { width: 1024, height: 512 }, scene, true);
+  const sx = skyTex.getContext() as CanvasRenderingContext2D;
+  // canvas y is flipped when uploaded (sphere v runs bottom-to-top in texture space)
+  const grad = sx.createLinearGradient(0, 512, 0, 0);
+  grad.addColorStop(0, "#2e5f8a");
+  grad.addColorStop(0.42, "#6fa3c8");
+  grad.addColorStop(0.68, "#b9cdd3");
+  grad.addColorStop(0.84, "#f2c98d");
+  grad.addColorStop(0.92, "#e8a96b");
+  grad.addColorStop(1, "#7d8b84");
+  sx.fillStyle = grad;
+  sx.fillRect(0, 0, 1024, 512);
+  // soft warm glow patch low on the horizon (east)
+  const glow = sx.createRadialGradient(760, 452, 8, 760, 452, 260);
+  glow.addColorStop(0, "rgba(255,214,150,0.85)");
+  glow.addColorStop(1, "rgba(255,214,150,0)");
+  sx.fillStyle = glow;
+  sx.fillRect(0, 0, 1024, 512);
+  skyTex.update();
+  const skyMat = new StandardMaterial("skyMat", scene);
+  skyMat.diffuseTexture = skyTex;
+  skyMat.emissiveColor = new Color3(1, 1, 1);
+  skyMat.disableLighting = true;
+  skyMat.backFaceCulling = false;
+  skyMat.fogEnabled = false;
+  const sky = MeshBuilder.CreateSphere("skyDome", { diameter: 2400, segments: 24 }, scene);
+  sky.material = skyMat;
+  sky.isPickable = false;
+  if (LOWFX) sky.isVisible = false; // clearColor + fog carry the lowfx sky
+  sky.alwaysSelectAsActiveMesh = true;
+}
 
 const camera = new FreeCamera("camera", new Vector3(0, 30, 40), scene);
 camera.fov = 0.95;
@@ -25,22 +60,46 @@ camera.minZ = 0.3;
 camera.maxZ = 2500;
 camera.inputs.clear();
 
-const hemi = new HemisphericLight("hemi", new Vector3(0.15, 1, 0.1), scene);
-hemi.intensity = 0.6;
-hemi.groundColor = new Color3(0.35, 0.45, 0.28);
+const hemi = new HemisphericLight("hemi", new Vector3(0.12, 1, 0.06), scene);
+hemi.intensity = 0.85;
+hemi.diffuse = new Color3(0.62, 0.72, 0.88);
+hemi.groundColor = new Color3(0.42, 0.4, 0.3);
 
-const sun = new DirectionalLight("sun", new Vector3(-0.5, -1, -0.3), scene);
-sun.intensity = 1.75;
-sun.position.set(150, 220, 90);
-sun.orthoLeft = -95; sun.orthoRight = 95; sun.orthoTop = 95; sun.orthoBottom = -95;
-sun.shadowMinZ = 10; sun.shadowMaxZ = 700;
+// golden-hour sun, low in the east (ocean side) so vehicle/depot shadows rake westward
+const sun = new DirectionalLight("sun", new Vector3(-0.85, -0.42, 0.25), scene);
+sun.diffuse = new Color3(1.0, 0.83, 0.6);
+sun.specular = new Color3(1.0, 0.9, 0.75);
+sun.intensity = 2.35;
+sun.position.set(190, 95, -55);
+sun.orthoLeft = -78; sun.orthoRight = 78; sun.orthoTop = 78; sun.orthoBottom = -78;
+sun.shadowMinZ = 10; sun.shadowMaxZ = 600;
 const shadowGen: ShadowGenerator | null = LOWFX ? null : new ShadowGenerator(2048, sun);
 if (shadowGen) {
   shadowGen.useBlurExponentialShadowMap = true;
   shadowGen.blurKernel = 16;
   shadowGen.setTransparencyShadow(true);
+  shadowGen.bias = 0.001;
+  shadowGen.normalBias = 1.0;
 }
-if (LOWFX) { engine.setHardwareScalingLevel(2.2); sun.intensity = 2.0; }
+if (LOWFX) { engine.setHardwareScalingLevel(2.2); sun.intensity = 2.3; }
+
+// --- post-processing (full mode only; lowfx headless path stays direct) ---
+// ACES tonemapping + exposure/contrast + vignette + FXAA via the default
+// pipeline. SSAO is intentionally not enabled: at this scene scale it was
+// not performant enough in SwiftShader/typical integrated GPUs, and the
+// task gates it behind the lowfx path anyway.
+if (!LOWFX) {
+  const pipeline = new DefaultRenderingPipeline("defaultPipeline", true, scene, [camera]);
+  pipeline.fxaaEnabled = true;
+  const ip = pipeline.imageProcessing;
+  ip.toneMappingEnabled = true;
+  ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+  ip.exposure = 1.34;
+  ip.contrast = 1.07;
+  ip.vignetteEnabled = true;
+  ip.vignetteWeight = 0.42;
+  ip.vignetteStretch = 0.85;
+}
 
 let started = false;
 let paused = false;
@@ -50,6 +109,7 @@ let muted = false;
 let menuAngle = 0;
 let camYaw = 0;
 let camPos = new Vector3(0, 8, -20);
+let camOverride: { pos: Vector3; tgt: Vector3 } | null = null;
 let truckRoadIndex = 0;
 let havokEnabled = false;
 let havokError = "";
@@ -95,7 +155,7 @@ async function init() {
 
   // shadows: cast for most meshes except ground/road/ocean/zones/beacons/clouds/sky bits
   const noCast = (name: string) =>
-    /ground|roadMesh|ocean|zone|beacon|cloudPuff|shore|road$|pad$|riceStrip|riceWater/i.test(name);
+    /ground|roadMesh|ocean|zone|beacon|cloudPuff|shore|road$|pad$|riceStrip|riceWater|skyDome|powerWires/i.test(name);
   for (const m of scene.meshes) {
     m.receiveShadows = true;
     if (!noCast(m.name) && m.isVisible) {
@@ -354,6 +414,11 @@ async function init() {
   });
 
   function updateCamera(dt: number) {
+    if (camOverride) {
+      camera.position.copyFrom(camOverride.pos);
+      camera.setTarget(camOverride.tgt);
+      return;
+    }
     if (!started) {
       menuAngle += dt * 0.12;
       const cx = truck.x + Math.cos(menuAngle) * 30;
@@ -363,14 +428,17 @@ async function init() {
       return;
     }
     if (cameraMode === "cab") {
+      // LHD driver eye: local +X is the vehicle's left (steering wheel,
+      // seat and dash cluster sit at x+0.62, z~3.1-3.8 in truck space)
       const fx = Math.sin(truck.yaw), fz = Math.cos(truck.yaw);
+      const rx = Math.cos(truck.yaw), rz = -Math.sin(truck.yaw);
       const eye = new Vector3(
-        truck.x + fx * 2.7 - Math.cos(truck.yaw) * 0.0,
-        3.25,
-        truck.z + fz * 2.7,
+        truck.x + fx * 3.15 + rx * 0.62,
+        3.14,
+        truck.z + fz * 3.15 + rz * 0.62,
       );
       camera.position.copyFrom(eye);
-      camera.setTarget(new Vector3(eye.x + fx * 30, 2.2, eye.z + fz * 30));
+      camera.setTarget(new Vector3(eye.x + fx * 30, 2.5, eye.z + fz * 30));
       return;
     }
     // chase
@@ -386,10 +454,10 @@ async function init() {
     camera.setTarget(new Vector3(truck.x + Math.sin(truck.yaw) * 5, 2.2, truck.z + Math.cos(truck.yaw) * 5));
   }
 
-  // sun shadow frustum follows the truck for crisp local shadows
+  // sun shadow frustum follows the truck for crisp local shadows (low golden-hour angle)
   let teleRef = truck.telemetry();
   scene.onBeforeRenderObservable.add(() => {
-    sun.position.set(truck.x + 130, 200, truck.z + 80);
+    sun.position.set(truck.x + 190, 95, truck.z - 55);
     sun.setDirectionToTarget(new Vector3(truck.x, 0, truck.z));
   });
 
@@ -439,6 +507,10 @@ async function init() {
     nextJob: () => hud.onNextJob?.(),
     resetTruckToRoad: () => resetTruckToRoad(),
     snapCamera: () => snapChaseCamera(),
+    setCamOverride: (px: number, py: number, pz: number, tx: number, ty: number, tz: number) => {
+      camOverride = { pos: new Vector3(px, py, pz), tgt: new Vector3(tx, ty, tz) };
+    },
+    clearCamOverride: () => { camOverride = null; },
     simulatePad: (partial: any) => pad.simulate(partial ?? null),
     padState: () => padState,
     setPaused: (v: boolean) => { paused = !!v; hud.setPaused(paused); },
@@ -461,6 +533,8 @@ async function init() {
         conesKnocked: world.cones.filter((c) => c.knocked).length,
         pad: padState ? { connected: padState.connected, id: padState.id, mapping: padState.mapping, steer: padState.steer, throttle: padState.throttle, brake: padState.brake } : null,
         fps: Math.round(engine.getFps()),
+        meshes: scene.meshes.length,
+        activeMeshes: scene.getActiveMeshes().length,
       };
     },
     truck, jobs, world, scene, engine, camera,
