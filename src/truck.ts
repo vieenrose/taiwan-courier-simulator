@@ -62,6 +62,7 @@ export class Truck {
   private trailerSpinners: TransformNode[] = [];
   private bodyRollNode!: TransformNode;
   private steeringPivot!: TransformNode;
+  private cabInterior!: TransformNode;
   private steeringSpin!: TransformNode;
 
   constructor(scene: Scene) {
@@ -265,6 +266,8 @@ export class Truck {
     // on local +X (vehicle left), wheel centred on it. ---
     const interior = new TransformNode("cabInterior", scene);
     interior.parent = roll;
+    interior.setEnabled(false); // enabled by setCabVisible(false) in cab cam
+    this.cabInterior = interior;
     const dashMat = solidMaterial(scene, "dashMat", "#31353b");
     const seatMat = solidMaterial(scene, "seatMat", "#3d4a63");
     B("dashPanel", 2.3, 0.55, 0.5, dashMat, 0, 2.62, 4.12, interior);
@@ -708,6 +711,8 @@ export class Truck {
 
   setCabVisible(v: boolean) {
     this.cabGroup.setEnabled(v);
+    // interior only matters (and only costs draw calls) in cab camera
+    this.cabInterior?.setEnabled(!v);
   }
 
   telemetry(): TruckTelemetry {

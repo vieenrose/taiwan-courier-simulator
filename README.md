@@ -204,7 +204,10 @@ docs/screenshots/   verification screenshots
     Chrome/Firefox.
   - Console: no game errors in normal play (only benign WebGL
     performance warnings from SwiftShader, and the synthetic-event
-    artifact noted above).
+    artifact noted above). The v2 functional re-run (wrong-depot,
+    keyboard, simulatePad RT + steering, autopilot delivery
+    NT$ 2,430) reported **zero** page errors, so the two Babylon
+    synthetic-pad errors from v1 did not reproduce.
 
 Debug/test hooks are exposed as `window.__tts` (used by the headless
 tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,
@@ -222,11 +225,25 @@ tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,
 - Physics: see "Physics" above — Havok for world/props, custom arcade
   constraint for the vehicle. Collisions with buildings/vehicles/props
   are circle-based approximations.
-- Performance: ~1,160 meshes (many low-poly/instanced trees). On the
-  headless SwiftShader software renderer it runs at ~3 fps at 1280×800
-  full-effects (≈25 fps with `?lowfx=1` at 900×560); on a real GPU it
-  is expected to be far smoother, but very weak devices may want
-  `?lowfx=1`.
+- Performance: ~1,460 meshes after the v2 graphics pass (detailed hero
+  tractor/trailer, chunked-merged vegetation, traffic trucks), up from
+  ~1,160 in v1. Headless SwiftShader (software renderer, measured
+  2026-12-13, machine load varying): v1 ≈25 fps `?lowfx=1` at 854×480
+  and ≈3 fps full-effects at 1280×720; v2 ≈5–11 fps lowfx and ≈1–2 fps
+  full in the same tests (roughly 2× slower lowfx under identical
+  conditions — the detailed truck alone is ~430 meshes vs ~130 in v1).
+  No real-GPU measurement was available in the test environment; a real
+  GPU should handle ~530 active draws easily, but use `?lowfx=1` on
+  weak devices (disables shadows/post-processing/sky dome).
+- v2 graphics: remodelled COE tractor (7.5 m long, 2.5 m cab, roof
+  3.53 m, wheelbase 3.9 m, front overhang 0.72 m) + 11.1 m tri-axle
+  semi-trailer (combination ≈15.3 m), white/green 榮聯貨運 fleet livery,
+  LHD cab interior, golden-hour lighting with ACES pipeline, and six
+  synthesized Carbon textures under `public/textures/generated/`
+  (downscaled: asphalt bump, coastal-terrain shoulder, concrete seawall,
+  tinted corrugated containers, warehouse roller door, start-screen key
+  art) with procedural fallbacks. Screenshots: `docs/screenshots/v2-*`
+  (headless SwiftShader, not a real GPU).
 - Audio is a simple synthesized engine hum + horn (WebAudio, no assets);
   there is no traffic AI beyond following the loop and queueing behind
   the player, and no multiplayer/save system.
