@@ -201,7 +201,102 @@ Phase 0+1 screenshots (headless SwiftShader, `?lowfx=1` — not a real GPU):
 Headless verification harness: `scripts/verify-headless.mjs` (system
 Chrome via CDP against a 4173 preview; see Verification below).
 
-## v5 graphics pass (current)
+## v6 graphics follow-up (current)
+
+Neon judged the v5 stills "KEEP IMPROVING" and flagged: invisible cast
+shadows, guardrail across the depot driveway, flat printed facades,
+lollipop trees, oval cloud meshes, no readable shoreline, and several
+props that were claimed but never photographed. v6 fixes those in
+priority order; every claim below points at a committed screenshot.
+
+**Shadows (the contradicted v5 claim).** The shadow map, caster
+registration (1,887 meshes including thin-instanced trees) and receivers
+were actually correct — a top-down experiment showed clear directional
+shadows. They were invisible because the ambient stack (hemispheric +
+environment + two fills) was as bright on horizontal surfaces as the sun,
+and `shadowGen.darkness` was only 0.16. v6 makes the sun dominant
+(intensity 4.0, hemi 0.30, environment 0.22, fills 0.18/0.10, darkness
+0.07 High / 0.11 Medium; the 156 m truck-following ortho box in main.ts is
+unchanged and was verified correct). Evidence: container, palm, bin and
+truck shadows on the Fengbin apron in `v6-06-depot.jpg` (and at Medium in
+`v6-15-medium-depot.jpg`), pole/yard shadows raking across the road in
+`v6-08-low-sun.jpg`. SSAO2 is **kept and visible**: compare
+`v6-13-ssao-on.jpg` vs `v6-13-ssao-off.jpg` — the container/deck contact
+and the crate stack corners darken only with SSAO on (High only).
+
+**Vegetation & terrain.** Sphere/disc/wedge canopies and box palm fronds
+are gone at Medium/High: thin-instanced species now use alpha-tested
+canvas foliage cards (leaf clusters with sky holes, two-sided lighting)
+on tapered trunks with branch cylinders; the palm crown radiates nine
+frond cards from a collar. Grass tufts, shrubs and boulders now respect
+exclusion zones (road centreline lateral ≥ 8.6–10 m, depot pads, building
+footprints, harbour quays, street-prop footprints), so nothing grows on
+asphalt or aprons or through signs. The three delivered Carbon textures
+are integrated (see Verification for seam notes).
+
+**Buildings & placement.** Window modules are proud boxes with dark
+reveal frames and separate sills (no coplanar planes); printed windows
+are suppressed on the dense presets so facades are not flat prints;
+shop signs snap to their building's local facade axis (the v5 sign sat
+around the corner and was clipped) and window rows skip the sign band.
+The guardrail now breaks at every depot driveway (`v6-06-depot.jpg`).
+The green "riceCoast" boxes on the beach are deleted; inland paddies use
+a planted-row paddy texture with earth bunds.
+
+**Sky & shoreline.** The oval cloud meshes are deleted (cirrus is baked
+into the sky texture). The shoreline now has a dark alpha-gradient
+wet-sand band and thin alpha-blended foam ribbons at the waterline
+(`v6-05-coastal-road.jpg`). Note: v6 found that `StandardMaterial.clone()`
+cloned the foam DynamicTexture into an empty canvas, which is why the
+v5 foam was invisible; the bands now share the source texture.
+
+**Truck finish.** Cab-corner bevel strips and steer-fender lips, a
+brighter emissive cabin (dash/seats/dome light behind the glass), and
+additive brake-light halos. The windshield itself needed a real fix:
+as a PBRMaterial the painted interior-hint panel rendered pure black in
+backlit angles on every preset despite a light texture and emissive map
+(measured in-page); it is now an unlit StandardMaterial sampling the same
+canvas, so the seats/wheel/dash hint reads in `v6-01-cabfront.jpg`.
+Brake lamps glow under held brakes in `v6-12-brake.jpg`.
+
+**Props integrity.** Bus shelter （公車站 sign), betel-nut stand （檳榔
+sign), both vending machines (lit faces), produce stalls, harbour
+quay/boats/fish crates/nets/buoys and temple lions/lanterns/burner are
+staged where the capture script actually photographs them:
+`v6-10-street-props.jpg`, `v6-14-street-props-close.jpg`,
+`v6-09-harbour.jpg`, `v6-11-temple.jpg`.
+
+Same-angle comparisons (left: v4, right: v6 — v4 camera offsets and
+locations reproduced, including the 五金 shop and the Fengbin rear 3/4):
+
+![v4 vs v6 cab front](docs/screenshots/v6-compare-front.jpg)
+![v4 vs v6 front 3/4](docs/screenshots/v6-compare-front34.jpg)
+![v4 vs v6 side profile](docs/screenshots/v6-compare-side.jpg)
+![v4 vs v6 rear 3/4](docs/screenshots/v6-compare-rear34.jpg)
+
+v6 scenery (High unless noted, real-GPU headless Chrome, HUD/traffic
+hidden; capture script `scripts/capture-v6.mjs`):
+
+![Coastal road, wet sand and foam](docs/screenshots/v6-05-coastal-road.jpg)
+![Fengbin depot: shadows, open driveway](docs/screenshots/v6-06-depot.jpg)
+![Village 五金 facade: sign unclipped, recessed windows](docs/screenshots/v6-07-village.jpg)
+![Low-sun street shadows](docs/screenshots/v6-08-low-sun.jpg)
+![Harbour quay, boats, crates, nets](docs/screenshots/v6-09-harbour.jpg)
+![Street props](docs/screenshots/v6-10-street-props.jpg)
+![Temple props](docs/screenshots/v6-11-temple.jpg)
+![Brake lights held](docs/screenshots/v6-12-brake.jpg)
+![SSAO on (High)](docs/screenshots/v6-13-ssao-on.jpg)
+![SSAO off (High)](docs/screenshots/v6-13-ssao-off.jpg)
+![Depot at Medium](docs/screenshots/v6-15-medium-depot.jpg)
+
+Truck beauty angles: `docs/screenshots/v6-01-cabfront.jpg`,
+`v6-02-front34.jpg`, `v6-03-side.jpg`, `v6-04-rear34.jpg`. The capture
+script is `scripts/capture-v6.mjs` (real-GPU headless Chrome on port
+4185/9388, HUD hidden, traffic and gameplay zone beacons disabled). It is
+documentation only and does not affect gameplay.
+
+## v5 graphics pass (superseded by v6)
+
 
 The v5 pass targets a visible quality jump at the same camera angles while
 keeping the Low preset identical to the old lowfx path (the headless suite
@@ -405,21 +500,30 @@ tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,
   constraint for the vehicle. Collisions with buildings/vehicles/props
   are circle-based approximations.
 - Performance: scene content was 1,872 meshes / 411 materials in the v4
-  baseline (Low or full; the truck dominates). v5 Low keeps 1,877 meshes
-  / 416 materials (the extra foam bands, closed cab front and contact
-  shadows); v5 Medium/High add 90 meshes and 4,067 thin instances in 8
-  draw-call families for the scenery density, for 1,967 meshes / 499
-  materials (56 PBR materials on Medium/High). Measured at 1280×720 on
-  this machine's Intel Arc iGPU (headless Chrome, ANGLE/GL) over a 6 s
-  steady-state sample: v4 Low 59.7 fps / 978 draws-per-frame; v4 full
-  35.5 fps / 2,755 draws (v4 “full” had no working shadow map — see the v5
-  changelog); v5 Low 59.2 fps / 978 draws; v5 Medium 30.7 fps
-  / 2,884 draws; v5 High 25.8 fps / 2,890 draws (draws include the shadow
-  map pass; High also runs SSAO2 at half resolution). **Headless
-  SwiftShader/software WebGL is not representative**: the same poses
-  measure ≈4 fps (Low), ≈1 fps (Medium) and <1 fps (High) at 1280×720,
-  which is why the automated suite runs Low. Use Low on weak/software
-  GPUs; Medium is the default for real GPUs, High for a discrete GPU.
+  baseline (Low or full; the truck dominates). v6 Low: 1,901 meshes /
+  426 materials, no thin instances. v6 Medium/High: 2,006 meshes /
+  524 materials, 4,615 thin instances. Measured at 1280×720 on this
+  machine's Intel Arc iGPU (headless Chrome, ANGLE/GL) at the Fengbin
+  depot pose, counting rAF frames over a steady 6 s window: Low
+  27.5 fps / 705 draws; Medium 11.9 fps / 2,361 draws; High 10.2 fps /
+  2,366 draws (draws include the shadow map pass; High also runs SSAO2).
+  **Headless numbers are not representative of a discrete-GPU desktop**
+  and vary with pose/hardware; the automated suite runs Low. Use Low on
+  weak/software GPUs; Medium is the default for real GPUs, High for a
+  discrete GPU.
+- v6 graphics follow-up (Neon-ranked defects): sun-dominant lighting so
+  the proven shadow map actually reads (ambient stack was washing it out);
+  alpha-card foliage species replacing sphere canopies, texture/prop
+  exclusion zones; proud window modules + facade-snapped shop signs,
+  guardrail breaks at depot driveways, beach paddies deleted; sky-baked
+  cirrus (cloud meshes deleted), wet-sand band + shared-texture foam
+  ribbons (Material.clone() had emptied the foam texture); cab bevels,
+  emissive cabin, brake halos, and the windshield rebuilt as an unlit
+  impostor after the PBR version measured pure black backlit. Carbon
+  rock-cliff / gravel-dirt / grass-field integrated (Verification);
+  `concrete-wall-seamless.png` had only its meta file delivered, so it
+  and later Carbon files are pending. Screenshots `v6-01..15` +
+  `v6-compare-*`; capture script `scripts/capture-v6.mjs`.
 - v5 graphics pass (owner-prioritised visible quality jump; gameplay,
   physics, controls, the `__tts` hooks and the 35-check suite preserved):
   procedural PBR normal/ORM pipeline on the major surfaces (asphalt,
@@ -442,7 +546,38 @@ tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,
 
 Verified: `npm run build` passes; `node scripts/verify-headless.mjs`
 reports **35/35 PASS, 0 page errors** at the Low preset (`?lowfx=1`), the
-same path as the old lowfx mode (re-run on the final committed tree).
+same path as the old lowfx mode (run on the final v6 tree; port 4173,
+never the owner dev server on 5173).
+
+Carbon textures integrated in v6 (2048×2048 deliveries downsized to
+512×512 JPEG, edge-blended to be tile-safe; measured seam luminance
+differences 14–23/255, i.e. not perfectly seamless, hence the blending):
+`rock-cliff.jpg` as the cliff/boulder albedo (`rockMaterial`),
+`gravel-dirt.jpg` as a small-scale soft-light detail overlay on the
+shoulder gravel, `grass-field.jpg` as a jittered multi-pass soft-light
+detail overlay on the terrain base. `concrete-wall-seamless.png` was
+**not** delivered (only its `.meta.json` exists in the answers folder),
+so concrete/seawall still uses the procedural texture; remaining Carbon
+deliveries will be integrated the same way when they arrive.
+
+`applyMaps` audit (v6): metallic is **not** derived from luminance — the
+ORM blue channel and `mat.metallic` both come from the caller's explicit
+`opts.metallic` (paint 0.06, trailer side 0.08, rims 0.75, ocean 0.04;
+surfaces that pass none default to 0, which is correct for terrain,
+facades and rock). Chrome/steel/glass use `pbrSolid`/`pbrGlass` with
+explicit metallic/roughness, bypassing `applyMaps`. Roughness is written
+per-pixel from the caller's `roughness` base ± luminance contrast, with
+`mat.roughness = 1` as the ORM sentinel. The one material that broke
+under this path was the windshield (roughness 0.035 request became an
+ORM-driven ≈1 surface and rendered black); it no longer uses PBR.
+
+Remaining limits (honest): foliage cards are still billboard geometry —
+readable at chase distance, clearly flat up close, with alpha-test
+aliasing; foam footprints are thin lines, not a wash cycle; harbour
+boats are stylised boxes; the windshield is a painted impostor over a
+low-detail emissive cabin, not a transparent view of a modelled cab;
+headless FPS above is iGPU/ANGLE-bound and will differ substantially on
+real hardware.
 - v4 truck remodel round 2 (supersedes the v3 front/cab construction;
   dimensions, 6x4 layout, physics constants, hitch points and test
   hooks unchanged): cab shell rebuilt as a lofted rounded-rectangle
