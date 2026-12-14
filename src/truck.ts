@@ -27,6 +27,7 @@ export interface TruckTelemetry {
   jackknife: number;      // rad between tractor and trailer
   hitSomething: boolean;  // this step
   knockedCone: boolean;
+  impactKmh: number;      // closing speed (km/h) of this step's collision, 0 if none
 }
 
 /**
@@ -133,6 +134,7 @@ export class Truck {
   wheelSpin = 0; trailerWheelSpin = 0;
   offroad = false; wrongWay = false;
   hitSomething = false; knockedConeFlag = false;
+  lastImpactKmh = 0; // pre-damping speed of the most recent collision step
   private accelSmoothed = 0;
 
   tractorRoot!: TransformNode;
@@ -1065,7 +1067,9 @@ export class Truck {
     this.trailerZ = h.z - dirZ * this.kingpinToTrailerAxle;
 
     // --- collisions (circles) ---
+    const preCollisionKmh = Math.abs(this.speed * 3.6);
     this.resolveCollisions(opts.colliders, opts.cones, opts.onKnockCone);
+    this.lastImpactKmh = this.hitSomething ? preCollisionKmh : 0;
 
     // --- wheel spin ---
     this.wheelSpin += (this.speed / 0.525) * dt;
@@ -1186,6 +1190,7 @@ export class Truck {
       offroad: this.offroad, wrongWay: this.wrongWay,
       jackknife: Math.abs(wrapAngle(this.yaw - this.trailerYaw)),
       hitSomething: this.hitSomething, knockedCone: this.knockedConeFlag,
+      impactKmh: this.lastImpactKmh,
     };
   }
 }

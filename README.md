@@ -53,6 +53,8 @@ each frame (stronger pedal demand / keyboard steering wins).
 | Reset truck to road | `R` | **Back** (button 8, tap) | **Share/Create** (button 8, tap) |
 | Horn | `H` | **L3** (button 10, hold) | **L3** (button 10, hold) |
 | Engine sound on/off | `M` | — | — |
+| Photo mode (clean HUD + snapshot in pause menu) | `F` | — | — |
+| Hold to refuel / repair / rest at a service zone | hold `E` / `Enter` | hold **A** / Cross | hold **Cross** |
 
 Gamepad details (W3C *standard* mapping, `navigator.getGamepads()` —
 Xbox controllers and DualShock 4 / DualSense all report this mapping):
@@ -144,6 +146,32 @@ distance), NT$ earned, minimap with depots/truck/target, directional
 arrow to the target, off-road / wrong-way / collision warnings, and a
 loading progress bar. Press `Esc`/`P` to pause, `C` (or pad **Y**) to
 switch between chase camera and cab camera (cab camera hides the cab).
+
+## Simulation consequences (Phase 1)
+
+All tunables live in one block, `SIM_CONFIG` in `src/sim.ts` (also exposed
+at `window.__tts.state().simConfig`):
+
+| System | Tuning | Rules |
+|---|---|---|
+| Fuel | 350 L tank · NT$30/L · refuel 25 L/s | Consumption ≈28–38 L/100 km (shown-scale) at cruise, rising with RPM/throttle and heavier loaded. HUD shows litres + bar by the speed cluster; warning under 15%. Refuel by stopping in a marked service zone (every depot, plus the roadside 加油站） and **holding** Interact （`E`/Enter/pad A) — charged immediately. Empty tank: no acceleration; when stopped you are towed to the nearest depot for **NT$1,500** with 60 L. |
+| Damage | NT$30 per truck-% · repair 25%/s | Collision closing speed → damage ( <5 km/h ≈0, hard hits up to 12%/hit, 1 s anti-scrape cooldown). Cargo damage accumulates (75% of truck damage) only while loaded. Repair by holding Interact at a depot service point, charged immediately, damage → 0. HUD shows 🔧 truck % + cargo % when >0. Cargo damage cuts that job's pay by that % (max 50%). |
+| Fines | NT$600 + NT$80 per km/h over the limit | Signed 測速照相 + 速限 zones: town/depot approaches **40 km/h**, open highway **80 km/h**. Exceeding by >10 km/h sustained >2 s = one ticket per camera per pass (20 s cooldown, re-arms on exit), accrued to the current job. No police chase. |
+| Fatigue | 100% per 20 min driving · rest 4 s | Driving accumulates fatigue % (thin bar under the speed cluster; LOWFX test boots run 2×). Rest at a depot service point by holding Interact 4 s → 0. ≥80%: subtle pulsing screen-edge vignette. At 100%: −10% on the next delivery until rested. |
+
+**Itemised delivery summary:** gross pay (base + distance + any on-time
+bonus) − cargo-damage penalty − fatigue penalty − speeding fines =
+**NET credited to your profile money**. Fuel/repair/tow are already paid
+at point of use, so nothing is double-counted. A clean run shows all
+penalty lines as NT$0 with NET = gross.
+
+Test-only debug hook (not gameplay):
+`window.__tts.debugSetSim({fuel, dmg, cargoDmg, fatigue, money, speedKmh})`
+sets sim values directly; `__tts.state()` reports `fuelLitres`,
+`truckDamagePct`, `cargoDamagePct`, `fatiguePct`, `jobFinesNT`,
+`accruedPenaltyNT`, `speedLimitKmh`, the service points and cameras.
+`__tts.teleportToService(id)` / `__tts.teleportToSpeedCamera(id)` place
+the truck at those points for testing.
 
 ## The world
 
@@ -264,6 +292,9 @@ docs/screenshots/   verification screenshots
 Debug/test hooks are exposed as `window.__tts` (used by the headless
 tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,
 `teleportToDepot(id)`, `teleportNearDepot(id, metres)`,
+`teleportToService(id)`, `teleportToSpeedCamera(id)`,
+`debugSetSim({...})` (test-only Phase-1 sim setter), `snapshot()`,
+`togglePhotoMode(bool)`, `resetProfile()`, `saveProfile()`,
 `resetTruckToRoad()`, `snapCamera()`, `simulatePad(partial|null)`
 (feeds a fake standard-mapping pad: `{axes:[x,y,...], buttons:{7:0.65}}`),
 `padState()`, and direct `truck`/`jobs`/`world`/`scene` references.

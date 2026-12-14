@@ -10,6 +10,9 @@ import { Jobs, DISTANCE_SCALE_KM } from "./jobs";
 import { Hud } from "./hud";
 import { GamepadReader, type PadState } from "./gamepad";
 import { ProfileStore, keyLabel, type Keybinds } from "./profile";
+import {
+  SIM_CONFIG, clampPct, fuelLitresPerSec, damageFromImpact, SpeedTrapTracker,
+} from "./sim";
 
 const params = new URLSearchParams(location.search);
 const profile = new ProfileStore();
@@ -141,7 +144,7 @@ async function init() {
 
   const jobs = new Jobs(world, {
     onMessage: (m, kind) => hud.toast(m, kind === "warn" ? "warn" : kind === "good" ? "info" : "info"),
-    onLoaded: () => { /* toast already shown */ },
+    onLoaded: () => { cargoDamagePct = 0; /* fresh cargo; toast already shown */ },
     onDelivered: (job) => {
       // profile money is the single source of truth; jobs.money was credited
       // with NET pay inside Jobs, mirror it + lifetime stats, then persist.
@@ -149,6 +152,7 @@ async function init() {
       profile.data.lifetime.deliveries = job.deliveriesCompleted;
       profile.data.lifetime.totalEarningsNT += job.lastPayment;
       profile.data.lifetime.totalDistanceKm += job.distanceKmShown;
+      syncVehicleToProfile();
       profile.save();
       hud.refreshSettings(profile.data);
       hud.showSummary(job, jobs.money); pad.rumble(420, 0.55, 0.75);
@@ -161,6 +165,244 @@ async function init() {
   pad.onDisconnect = (id) => { hud.toast(`🎮 控制器已斷線：${id.slice(0, 50)}`, "warn"); hud.setPadStatus("🎮 控制器已斷線 — 按任意鍵盤或重新連接"); };
   let padState: PadState | null = null;
   let wasHit = false;
+
+  // ---------------------------------------------------------- Phase-1 sim state
+  // Tunables: SIM_CONFIG in sim.ts. Money lives in the profile (jobs.money
+  // is kept in sync); vehicle state mirrors profile.data.vehicle and is
+  // written back on every explicit save (delivery/purchase/settings/hide).
+  let fuelLitres = profile.data.vehicle.fuelLitres;
+  let truckDamagePct = profile.data.vehicle.truckDamagePct;
+  let fatiguePct = profile.data.vehicle.fatiguePct;
+  let cargoDamagePct = 0;
+  let jobFinesNT = 0;
+  let cashCarrierNT = 0; // fractional NT$ carried between service ticks (charges stay integer)
+  let simTimeSec = 0;
+  let damageCooldownSec = 0;
+  let towTimerSec = 0;
+  let lowFuelWarned = false;
+  let restProgressSec = 0;
+  let holdKind: "" | "fuel" | "repair" | "rest" = "";
+  let holdStartMissing = 0;
+  let holdCostNT = 0;
+  let servicePromptCurrent = "";
+  let serviceProgressCurrent = 0;
+  let currentSpeedLimitKmh: number | null = null;
+  let lastFineInfo: { cameraId: string; limitKmh: number; speedKmh: number; fineNT: number; simTimeSec: number } | null = null;
+  const trapTracker = new SpeedTrapTracker();
+
+  function syncVehicleToProfile() {
+    profile.data.vehicle.fuelLitres = fuelLitres;
+    profile.data.vehicle.truckDamagePct = truckDamagePct;
+    profile.data.vehicle.fatiguePct = fatiguePct;
+  }
+  function setMoneyNT(v: number) {
+    profile.data.money = Math.round(v);
+    jobs.money = profile.data.money;
+  }
+  /** Deduct a (possibly fractional) NT$ amount, keeping the balance integer. */
+  function spendNT(amount: number): number {
+    if (amount <= 0) return 0;
+    cashCarrierNT += amount;
+    const whole = Math.floor(cashCarrierNT + 1e-9);
+    if (whole <= 0) return 0;
+    cashCarrierNT -= whole;
+    setMoneyNT(profile.data.money - whole);
+    return whole;
+  }
+  function applySimReset() {
+    fuelLitres = profile.data.vehicle.fuelLitres;
+    truckDamagePct = profile.data.vehicle.truckDamagePct;
+    fatiguePct = profile.data.vehicle.fatiguePct;
+    cargoDamagePct = 0; jobFinesNT = 0; cashCarrierNT = 0;
+    restProgressSec = 0; holdKind = ""; holdCostNT = 0; lowFuelWarned = false; lastFineInfo = null;
+    trapTracker.reset();
+  }
+  function isLoadedNow(): boolean { return jobs.getState().phase === "toDeliver"; }
+  function simSnapshotForJob() { return { cargoDamagePct, fatiguePct, jobFinesNT }; }
+  function simStateValues() {
+    return {
+      fuelLitres, truckDamagePct, cargoDamagePct, fatiguePct, jobFinesNT,
+      accruedPenaltyNT: jobs.accruedPenaltyNT(simSnapshotForJob()),
+      money: profile.data.money,
+    };
+  }
+  function currentServicePoint() {
+    let best: (typeof world.servicePoints)[number] | null = null; let bestD = Infinity;
+    for (const sp of world.servicePoints) {
+      const dx = sp.x - truck.x, dz = sp.z - truck.z;
+      const d = Math.hypot(dx, dz);
+      if (d <= sp.radiusM && d < bestD) { best = sp; bestD = d; }
+    }
+    return best;
+  }
+  function serviceDesiredKind(sp: ReturnType<typeof currentServicePoint>): "" | "fuel" | "repair" | "rest" {
+    if (!sp) return "";
+    if (sp.kind === "fuel") return fuelLitres < SIM_CONFIG.tankCapacityLitres - 0.05 ? "fuel" : "";
+    if (truckDamagePct > 0.05) return "repair";
+    if (fuelLitres < SIM_CONFIG.tankCapacityLitres - 0.05) return "fuel";
+    if (fatiguePct > 0.05) return "rest";
+    return "";
+  }
+  function serviceApplicableHere(): boolean {
+    if (!started || Math.abs(truck.speed) >= 0.6) return false;
+    return serviceDesiredKind(currentServicePoint()) !== "";
+  }
+  function doTow() {
+    let dep = world.depots[0]; let bd = Infinity;
+    for (const d of world.depots) {
+      const dd = Math.hypot(d.zoneCenter.x - truck.x, d.zoneCenter.z - truck.z);
+      if (dd < bd) { bd = dd; dep = d; }
+    }
+    setMoneyNT(profile.data.money - SIM_CONFIG.towFeeNT);
+    fuelLitres = SIM_CONFIG.towFuelLitres;
+    lowFuelWarned = false; towTimerSec = 0;
+    truck.setPose(dep.zoneCenter.x, dep.zoneCenter.z, dep.yaw);
+    truck.speed = 0;
+    truckRoadIndex = dep.sampleIndex;
+    snapChaseCamera();
+    syncVehicleToProfile();
+    profile.save();
+    hud.toast(`⛽ 沒油了！拖車費 NT$ ${SIM_CONFIG.towFeeNT.toLocaleString()} — 送往 ${dep.nameZh} 補給 ${SIM_CONFIG.towFuelLitres}L`, "warn");
+    pad.rumble(300, 0.6, 0.5);
+  }
+  function endHold(saveIt = true) {
+    holdKind = ""; holdCostNT = 0; restProgressSec = 0;
+    if (saveIt) { syncVehicleToProfile(); profile.save(); }
+  }
+  function stepServices(dt: number) {
+    const sp = currentServicePoint();
+    if (!sp || Math.abs(truck.speed) >= 0.6 || jobs.getState().phase === "summary") {
+      if (holdKind !== "") endHold();
+      return;
+    }
+    const desired = serviceDesiredKind(sp);
+    const keyTxt = keyLabel(binds().interact);
+    if (!desired) {
+      servicePromptCurrent = sp.kind === "fuel"
+        ? `⛽ 加油站 Fuel station — 油已滿 (${Math.round(fuelLitres)}L)`
+        : `🔧 維修/休息站 Service point — 無需維修/加油，疲勞 ${Math.round(fatiguePct)}%`;
+      if (holdKind !== "") endHold();
+      return;
+    }
+    servicePromptCurrent = desired === "fuel"
+      ? `⛽ 按住 ${keyTxt} 加油 NT$${SIM_CONFIG.fuelPriceNTperLitre}/L（${Math.round(fuelLitres)}L）— Hold to refuel`
+      : desired === "repair"
+        ? `🔧 按住 ${keyTxt} 維修 NT$${SIM_CONFIG.repairPriceNTperPct}/%（車損 ${truckDamagePct.toFixed(1)}%）— Hold to repair`
+        : `😴 按住 ${keyTxt} 休息 ${SIM_CONFIG.restDurationSec} 秒（疲勞 ${Math.round(fatiguePct)}%）— Hold to rest`;
+    if (!interactHeldNow()) {
+      if (desired === "rest" && restProgressSec > 0) {
+        restProgressSec = Math.max(0, restProgressSec - dt * 2);
+        serviceProgressCurrent = restProgressSec / SIM_CONFIG.restDurationSec;
+      }
+      if (holdKind !== "") endHold();
+      return;
+    }
+    if (holdKind !== desired) {
+      holdKind = desired; holdCostNT = 0;
+      holdStartMissing = desired === "fuel" ? SIM_CONFIG.tankCapacityLitres - fuelLitres
+        : desired === "repair" ? truckDamagePct : SIM_CONFIG.restDurationSec;
+      if (desired !== "rest") restProgressSec = 0;
+    }
+    if (desired === "fuel") {
+      let add = Math.min(SIM_CONFIG.refuelRateLitresPerSec * dt, SIM_CONFIG.tankCapacityLitres - fuelLitres);
+      let cost = add * SIM_CONFIG.fuelPriceNTperLitre;
+      const affordableNT = profile.data.money + cashCarrierNT;
+      if (cost > affordableNT) { add = Math.max(0, affordableNT / SIM_CONFIG.fuelPriceNTperLitre); cost = add * SIM_CONFIG.fuelPriceNTperLitre; }
+      if (add > 0.0001) { fuelLitres += add; holdCostNT += spendNT(cost); }
+      serviceProgressCurrent = holdStartMissing > 0.01
+        ? Math.max(0, Math.min(1, (holdStartMissing - (SIM_CONFIG.tankCapacityLitres - fuelLitres)) / holdStartMissing)) : 1;
+      servicePromptCurrent = add > 0.0001
+        ? `⛽ 加油中 Refuelling… ${Math.round(fuelLitres)}L（本段 -NT$ ${holdCostNT.toLocaleString()}）`
+        : `⛽ 錢不足無法加油 Insufficient NT$ for fuel`;
+      if (SIM_CONFIG.tankCapacityLitres - fuelLitres < 0.05) {
+        hud.toast(`⛽ 加滿油 ${Math.round(fuelLitres)}L（-NT$ ${holdCostNT.toLocaleString()}）`, "good");
+        endHold();
+      }
+    } else if (desired === "repair") {
+      let fix = Math.min(SIM_CONFIG.repairRatePctPerSec * dt, truckDamagePct);
+      let cost = fix * SIM_CONFIG.repairPriceNTperPct;
+      const affordableNT = profile.data.money + cashCarrierNT;
+      if (cost > affordableNT) { fix = Math.max(0, affordableNT / SIM_CONFIG.repairPriceNTperPct); cost = fix * SIM_CONFIG.repairPriceNTperPct; }
+      if (fix > 0.0001) { truckDamagePct -= fix; holdCostNT += spendNT(cost); }
+      serviceProgressCurrent = holdStartMissing > 0.01
+        ? Math.max(0, Math.min(1, (holdStartMissing - truckDamagePct) / holdStartMissing)) : 1;
+      servicePromptCurrent = fix > 0.0001
+        ? `🔧 維修中 Repairing… 車損 ${truckDamagePct.toFixed(1)}%（本段 -NT$ ${holdCostNT.toLocaleString()}）`
+        : `🔧 錢不足無法維修 Insufficient NT$ for repair`;
+      if (truckDamagePct <= 0.05) {
+        truckDamagePct = 0;
+        hud.toast(`🔧 維修完成！車損歸零（-NT$ ${holdCostNT.toLocaleString()}）`, "good");
+        endHold();
+      }
+    } else {
+      restProgressSec += dt;
+      serviceProgressCurrent = Math.min(1, restProgressSec / SIM_CONFIG.restDurationSec);
+      servicePromptCurrent = `😴 休息中 Resting… ${Math.round(serviceProgressCurrent * 100)}%（放開中斷）`;
+      if (restProgressSec >= SIM_CONFIG.restDurationSec) {
+        fatiguePct = 0;
+        hud.toast("😴 休息完成 — 疲勞歸零 Rested", "good");
+        endHold();
+      }
+    }
+  }
+  function stepSim(dt: number, input: DriveInput, teleNow: ReturnType<Truck["telemetry"]>) {
+    simTimeSec += dt;
+    damageCooldownSec -= dt;
+    servicePromptCurrent = "";
+    serviceProgressCurrent = 0;
+    // collision damage from closing speed (1 s cooldown avoids scrape stacking)
+    if (teleNow.hitSomething && damageCooldownSec <= 0) {
+      const dmg = damageFromImpact(teleNow.impactKmh);
+      if (dmg > 0) {
+        truckDamagePct = clampPct(truckDamagePct + dmg);
+        damageCooldownSec = 1;
+        let extra = "";
+        if (isLoadedNow()) {
+          const cd = Math.min(12, dmg * 0.75);
+          cargoDamagePct = clampPct(cargoDamagePct + cd);
+          extra = ` · 貨損 +${cd.toFixed(1)}%`;
+        }
+        hud.toast(`💥 碰撞！車損 +${dmg.toFixed(1)}%（共 ${truckDamagePct.toFixed(0)}%）${extra}`, "warn");
+      }
+    }
+    // fuel burn
+    const loaded = isLoadedNow();
+    if (fuelLitres > 0) {
+      fuelLitres = Math.max(0, fuelLitres - fuelLitresPerSec({
+        speedMps: truck.speed, throttle: input.throttle, rpm: teleNow.rpm, loaded,
+      }) * dt);
+    }
+    const fuelPctNow = (fuelLitres / SIM_CONFIG.tankCapacityLitres) * 100;
+    if (fuelPctNow < SIM_CONFIG.lowFuelPct && fuelLitres > 0 && !lowFuelWarned) {
+      lowFuelWarned = true;
+      hud.toast(`⛽ 低油警告！剩餘 ${Math.round(fuelLitres)}L — 請前往加油站`, "warn");
+    }
+    if (fuelPctNow >= SIM_CONFIG.lowFuelPct + 2) lowFuelWarned = false;
+    // empty tank: coast to a stop, then tow (throttle is cut in the loop)
+    if (fuelLitres <= 0 && Math.abs(truck.speed) < 0.3) {
+      towTimerSec += dt;
+      if (towTimerSec >= 1) doTow();
+    } else towTimerSec = 0;
+    // fatigue while driving (LOWFX test boots run the rate 2x faster)
+    if (Math.abs(truck.speed) > 1 && jobs.getState().phase !== "summary") {
+      fatiguePct = clampPct(fatiguePct + SIM_CONFIG.fatigueRatePctPerSec * (LOWFX ? 2 : 1) * dt);
+    }
+    // signed speed cameras
+    currentSpeedLimitKmh = null;
+    for (const cam of world.speedCameras) {
+      const dx = truck.x - cam.x, dz = truck.z - cam.z;
+      if (dx * dx + dz * dz <= cam.radiusM * cam.radiusM) { currentSpeedLimitKmh = cam.limitKmh; break; }
+    }
+    const fine = trapTracker.update(dt, world.speedCameras, truck.x, truck.z, Math.abs(truck.speed * 3.6), simTimeSec);
+    if (fine) {
+      jobFinesNT += fine.fineNT;
+      lastFineInfo = { cameraId: fine.cameraId, limitKmh: fine.limitKmh, speedKmh: Math.round(fine.speedKmh), fineNT: fine.fineNT, simTimeSec: Math.round(simTimeSec * 10) / 10 };
+      hud.toast(`📷 超速照相罰單！速限 ${fine.limitKmh} km/h · 時速 ${Math.round(fine.speedKmh)} — 罰款 NT$ ${fine.fineNT.toLocaleString()}（計入本趟）`, "warn");
+      pad.rumble(220, 0.5, 0.5);
+    }
+    stepServices(dt);
+    syncVehicleToProfile();
+  }
 
   // ---------------------------------------------------------- settings / profile wiring
   const binds = (): Keybinds => profile.data.keybinds;
@@ -203,6 +445,7 @@ async function init() {
     muted = profile.data.settings.muted;
     jobs.money = profile.data.money;
     jobs.state.deliveriesCompleted = 0;
+    applySimReset();
     hud.setCapturing(null);
     applyCameraMode(profile.data.settings.defaultCamera);
     hud.setFps(null);
@@ -228,6 +471,7 @@ async function init() {
     if (jobs.getState().phase === "summary") {
       hud.hideSummary();
       jobs.acceptNextJob();
+      cargoDamagePct = 0; jobFinesNT = 0; // per-job penalties reset for the new job
       hud.toast(`新工作：${jobs.getState().cargoZh} ${jobs.getState().from.nameZh} → ${jobs.getState().to.nameZh}`);
     }
   };
@@ -286,7 +530,8 @@ async function init() {
     if (e.code === b.interact || e.code === "Enter") {
       if (!started) startGame();
       else if (jobs.getState().phase === "summary") hud.onNextJob?.();
-      else jobs.interact(truck.x, truck.z, truck.speed);
+      else if (!serviceApplicableHere()) jobs.interact(truck.x, truck.z, truck.speed);
+      // else: at a service point — holding the key runs fuel/repair/rest in stepServices
     }
     if (e.code === b.reset && started) resetTruckToRoad();
   });
@@ -330,7 +575,7 @@ async function init() {
       if (!started) { startInteract(); return; }
       const job = jobs.getState();
       if (job.phase === "summary") { hud.onNextJob?.(); return; }
-      if (jobs.interact(truck.x, truck.z, truck.speed)) {
+      if (!serviceApplicableHere() && jobs.interact(truck.x, truck.z, truck.speed)) {
         hud.toast(jobs.getState().phase === "toPickup" ? "裝貨中… Loading" : "卸貨中… Unloading");
       }
     };
@@ -455,6 +700,22 @@ async function init() {
     truckRoadIndex = dep.sampleIndex;
     snapChaseCamera();
   }
+  function teleportToService(id: string) {
+    const sp = world.servicePoints.find((s) => s.id === id) ?? world.servicePoints[0];
+    if (!sp) return;
+    truck.setPose(sp.x, sp.z, sp.yaw);
+    truck.speed = 0;
+    snapChaseCamera();
+  }
+  function teleportToSpeedCamera(id: string) {
+    const cam = world.speedCameras.find((c) => c.id === id) ?? world.speedCameras[0];
+    if (!cam) return;
+    const s = world.sampleAtFloat(cam.sampleIndex);
+    truck.setPose(s.pos.x - s.perp.x * 3.6, s.pos.z - s.perp.z * 3.6, s.yaw);
+    truck.speed = 0;
+    truckRoadIndex = cam.sampleIndex;
+    snapChaseCamera();
+  }
   function teleportNearDepot(id: string, metresBefore = 70) {
     const dep = world.depots.find((d) => d.id === id) ?? world.depots[0];
     const spacing = world.totalLength / world.samples.length;
@@ -492,6 +753,7 @@ async function init() {
       const jobPhase = jobs.getState().phase;
       let input = gatherInput();
       if (!started || jobPhase === "summary") input = { throttle: 0, brake: 1, steer: 0, handbrake: started };
+      if (started && fuelLitres <= 0) input = { ...input, throttle: 0 }; // empty tank: no acceleration
       if (started) {
         const colliders = [...world.colliders];
         for (const car of world.traffic) colliders.push({ x: car.pos.x, z: car.pos.z, r: 2.7, label: "traffic" });
@@ -503,8 +765,9 @@ async function init() {
             onKnockCone: (c, fx, fz) => world.knockCone(c, fx, fz),
           });
         }
-        const delivered = jobs.update(dt, truck.x, truck.z, truck.speed);
+        const delivered = jobs.update(dt, truck.x, truck.z, truck.speed, simSnapshotForJob());
         void delivered;
+        stepSim(dt, input, truck.telemetry());
       }
       world.update(dt, new Vector3(truck.x, 0, truck.z), truck.speed, truck.yaw);
       tele = truck.telemetry();
@@ -588,14 +851,20 @@ async function init() {
       else if (inZoneNow && stopped && job.zoneTimer > 0) prompt = job.phase === "toPickup" ? "裝貨中… Loading — stay stopped" : "卸貨中… Unloading — stay stopped";
       else if (distM < 45) prompt = job.phase === "toPickup" ? "裝貨區就在前方 ▸ Depot ahead" : "卸貨區就在前方 ▸ Delivery ahead";
     }
+    if (servicePromptCurrent) prompt = servicePromptCurrent;
+    else if (currentSpeedLimitKmh && Math.abs(truck.speed * 3.6) > currentSpeedLimitKmh) {
+      prompt = `📷 測速照相！速限 ${currentSpeedLimitKmh} km/h — 時速 ${Math.round(Math.abs(truck.speed * 3.6))}（超速將罰款）`;
+    }
     hud.update({
       speedKmh: tele.speedKmh, gear: tele.gear, rpm: tele.rpm,
+      fuelLitres, fuelCapacityLitres: SIM_CONFIG.tankCapacityLitres,
+      truckDamagePct, fatiguePct, cargoDamagePct,
       money: jobs.money, job,
       targetX: target.zoneCenter.x, targetZ: target.zoneCenter.z,
       truckX: truck.x, truckZ: truck.z, truckYaw: truck.yaw,
       distanceKmShown: distM * DISTANCE_SCALE_KM,
       offroad: tele.offroad, wrongWay: tele.wrongWay, hit: tele.hitSomething,
-      loadingProgress: job.zoneTimer > 0 ? clamp(job.zoneTimer / 1.4, 0, 1) : 0,
+      loadingProgress: serviceProgressCurrent > 0 ? serviceProgressCurrent : job.zoneTimer > 0 ? clamp(job.zoneTimer / 1.4, 0, 1) : 0,
       prompt, cameraMode,
     });
   }
@@ -621,6 +890,25 @@ async function init() {
     },
     teleportToDepot,
     teleportNearDepot,
+    teleportToService,
+    teleportToSpeedCamera,
+    /** TEST-ONLY debug setter for the Phase-1 sim (not gameplay):
+     *  debugSetSim({fuel, dmg, cargoDmg, fatigue, money, speedKmh}) sets
+     *  truck.speed directly when speedKmh is given. Persists profile. */
+    debugSetSim: (o: any) => {
+      if (o && typeof o === "object") {
+        if (typeof o.fuel === "number") fuelLitres = Math.max(0, Math.min(SIM_CONFIG.tankCapacityLitres, o.fuel));
+        if (typeof o.dmg === "number") truckDamagePct = clampPct(o.dmg);
+        if (typeof o.cargoDmg === "number") cargoDamagePct = clampPct(o.cargoDmg);
+        if (typeof o.fatigue === "number") fatiguePct = clampPct(o.fatigue);
+        if (typeof o.money === "number") setMoneyNT(o.money);
+        if (typeof o.speedKmh === "number" && Number.isFinite(o.speedKmh)) truck.speed = o.speedKmh / 3.6;
+        if (typeof o.speed === "number" && Number.isFinite(o.speed)) truck.speed = o.speed;
+        syncVehicleToProfile();
+        profile.save();
+      }
+      return simStateValues();
+    },
     nextJob: () => hud.onNextJob?.(),
     resetTruckToRoad: () => resetTruckToRoad(),
     snapCamera: () => snapChaseCamera(),
@@ -648,6 +936,8 @@ async function init() {
           phase: job.phase, cargoZh: job.cargoZh, cargoEn: job.cargoEn,
           from: job.from.id, fromZh: job.from.nameZh, to: job.to.id, toZh: job.to.nameZh,
           payment: job.payment, lastPayment: job.lastPayment, distanceM: job.distanceM,
+          grossPay: job.lastGrossPay, cargoPenaltyNT: job.lastCargoPenaltyNT,
+          fatiguePenaltyNT: job.lastFatiguePenaltyNT, finesNT: job.lastFinesNT, netPay: job.lastNetPay,
           elapsed: job.elapsed, zoneTimer: job.zoneTimer, deliveriesCompleted: job.deliveriesCompleted,
           targetId: (job.phase === "toDeliver" ? job.to : job.from).id,
         },
@@ -657,6 +947,15 @@ async function init() {
         fps: Math.round(engine.getFps()),
         photoMode,
         profile: JSON.parse(JSON.stringify(profile.data)),
+        // Phase-1 sim state
+        fuelLitres, fuelPct: (fuelLitres / SIM_CONFIG.tankCapacityLitres) * 100,
+        truckDamagePct, cargoDamagePct, fatiguePct, jobFinesNT,
+        accruedPenaltyNT: jobs.accruedPenaltyNT(simSnapshotForJob()),
+        speedLimitKmh: currentSpeedLimitKmh,
+        lastFine: lastFineInfo,
+        simConfig: SIM_CONFIG,
+        servicePoints: world.servicePoints.map((s) => ({ id: s.id, labelZh: s.labelZh, kind: s.kind, depotId: s.depotId ?? null, x: s.x, z: s.z, radiusM: s.radiusM, yaw: s.yaw })),
+        speedCameras: world.speedCameras.map((c) => ({ id: c.id, labelZh: c.labelZh, x: c.x, z: c.z, limitKmh: c.limitKmh, radiusM: c.radiusM, sampleIndex: c.sampleIndex })),
         meshes: scene.meshes.length,
         activeMeshes: scene.getActiveMeshes().length,
       };

@@ -41,6 +41,9 @@ export interface HudSnapshot {
   loadingProgress: number; // 0..1, 0 = not loading
   prompt: string;
   cameraMode: string;
+  // Phase-1 sim cluster (optional for backwards compatibility)
+  fuelLitres?: number; fuelCapacityLitres?: number;
+  truckDamagePct?: number; fatiguePct?: number; cargoDamagePct?: number;
 }
 
 const CSS = `
@@ -63,6 +66,13 @@ const CSS = `
 #rpmBarWrap{height:8px;background:rgba(255,255,255,.15);border-radius:4px;margin-top:8px;overflow:hidden}
 #rpmBar{height:100%;width:20%;background:linear-gradient(90deg,#3fae5a,#e8c832,#d8452e);transition:width .1s}
 #camMode{font-size:11px;opacity:.75;margin-top:5px}
+#fuelRow,#fatigueRow{display:flex;align-items:center;gap:7px;font-size:12px;margin-top:7px;color:#d7e6f5}
+#fuelBarWrap,#fatigueBarWrap{flex:1;height:6px;background:rgba(255,255,255,.15);border-radius:3px;overflow:hidden}
+#fuelBar{height:100%;background:#4ade80;width:100%}
+#fuelBar.low{background:#e8452e}
+#fatigueBar{height:100%;background:#7a9a5a;width:0%}
+#dmgRow{font-size:12px;margin-top:5px;color:#ffb347;font-weight:700}
+#fatigueVignette{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 140px 40px rgba(10,5,2,.92);opacity:0}
 #centerMsg{position:absolute;left:50%;top:16%;transform:translateX(-50%);font-size:22px;font-weight:800;text-align:center;text-shadow:0 2px 10px rgba(0,0,0,.7);max-width:80vw}
 #prompt{position:absolute;left:50%;bottom:21%;transform:translateX(-50%);font-size:17px;font-weight:700;background:rgba(10,22,32,.75);padding:8px 16px;border-radius:10px;border:1px solid rgba(255,255,255,.2)}
 #warn{position:absolute;left:50%;bottom:30%;transform:translateX(-50%);font-size:19px;font-weight:900;color:#ff6b5e;text-shadow:0 2px 8px #000;letter-spacing:.05em}
@@ -105,7 +115,7 @@ const CSS = `
 #fpsCounter{position:absolute;top:10px;left:50%;transform:translateX(-50%);font-family:ui-monospace,monospace;font-size:12px;font-weight:700;background:rgba(8,14,20,.65);padding:3px 10px;border-radius:8px;display:none}
 #photoBar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:none;gap:10px;pointer-events:auto;background:rgba(10,22,32,.8);border:1px solid rgba(255,255,255,.25);border-radius:12px;padding:9px 14px;align-items:center;font-size:13px}
 #tts-ui.photo #photoBar{display:flex}
-#tts-ui.photo #jobPanel,#tts-ui.photo #moneyPanel,#tts-ui.photo #minimap,#tts-ui.photo #dash,#tts-ui.photo #prompt,#tts-ui.photo #toast,#tts-ui.photo #warn,#tts-ui.photo #centerMsg,#tts-ui.photo #loadWrap,#tts-ui.photo #touch,#tts-ui.photo #fpsCounter,#tts-ui.photo #paused{display:none !important}
+#tts-ui.photo #jobPanel,#tts-ui.photo #moneyPanel,#tts-ui.photo #minimap,#tts-ui.photo #dash,#tts-ui.photo #prompt,#tts-ui.photo #toast,#tts-ui.photo #warn,#tts-ui.photo #centerMsg,#tts-ui.photo #loadWrap,#tts-ui.photo #touch,#tts-ui.photo #fpsCounter,#tts-ui.photo #paused,#tts-ui.photo #fatigueVignette{display:none !important}
 #touch{position:absolute;inset:auto 0 0 0;display:none;justify-content:space-between;padding:0 10px 84px;pointer-events:none}
 #tts-ui:not(.started) #jobPanel,#tts-ui:not(.started) #moneyPanel,#tts-ui:not(.started) #minimap,#tts-ui:not(.started) #dash,#tts-ui:not(.started) #touch{display:none !important}
 #touch .cluster{display:flex;gap:10px;pointer-events:none}
@@ -153,8 +163,12 @@ export class Hud {
         <div><span id="speed">0</span> <span id="speedUnit">km/h</span></div>
         <div id="gearRow">排檔 <span id="gear">N</span> · <span id="rpm">650</span> rpm</div>
         <div id="rpmBarWrap"><div id="rpmBar"></div></div>
+        <div id="fuelRow"><span>⛽</span><span id="fuelText">350 L</span><div id="fuelBarWrap"><div id="fuelBar"></div></div></div>
+        <div id="fatigueRow"><span>😴</span><span id="fatigueText">0%</span><div id="fatigueBarWrap"><div id="fatigueBar"></div></div></div>
+        <div id="dmgRow" style="display:none">🔧 <span id="dmgText"></span> · 📦貨損 <span id="cargoDmgText"></span></div>
         <div id="camMode">追逐鏡頭 CHASE (C)</div>
       </div>
+      <div id="fatigueVignette"></div>
       <div id="fpsCounter">— FPS</div>
       <div id="photoBar"><span>📸 照片模式</span><button class="setBtn" id="snapshotBtn">⬇ 儲存截圖 Snapshot PNG</button><button class="setBtn" id="photoExitBtn">✕ 離開 (F / Esc)</button></div>
       <div id="centerMsg"></div>
@@ -219,7 +233,7 @@ export class Hud {
     document.body.appendChild(root);
     this.root = root;
     const $ = (id: string) => root.querySelector("#" + id) as HTMLElement;
-    for (const id of ["jobPhase","jobTitle","jobSub","jobDist","navArrow","money","speed","gear","rpm","rpmBar","camMode","centerMsg","warn","prompt","loadWrap","loadBar","toast","startScreen","summary","sumCargo","sumPay","sumDetail","paused","padStatus","fpsCounter","profileSummary","lowfxNote"]) {
+    for (const id of ["jobPhase","jobTitle","jobSub","jobDist","navArrow","money","speed","gear","rpm","rpmBar","camMode","centerMsg","warn","prompt","loadWrap","loadBar","toast","startScreen","summary","sumCargo","sumPay","sumDetail","paused","padStatus","fpsCounter","profileSummary","lowfxNote","fuelText","fuelBar","fatigueText","fatigueBar","fatigueVignette","dmgRow","dmgText","cargoDmgText"]) {
       this.el[id] = $(id);
     }
     const mini = root.querySelector("#minimap") as HTMLCanvasElement;
@@ -341,8 +355,23 @@ export class Hud {
   setPadStatus(text: string) { if (this.el.padStatus) this.el.padStatus.textContent = text; }
   showSummary(job: JobState, money: number) {
     this.el.sumCargo.textContent = `${job.cargoZh} · ${job.from.nameZh} → ${job.to.nameZh}`;
-    this.el.sumPay.textContent = `NT$ ${job.lastPayment.toLocaleString()}`;
-    this.el.sumDetail.textContent = `運費 NT$ ${job.payment.toLocaleString()}${job.lastBonus ? ` · 準時獎金 NT$ ${job.lastBonus.toLocaleString()}` : ""} · 用時 ${Math.round(job.lastTime)} 秒 · 總收入 NT$ ${money.toLocaleString()}`;
+    const nt = (v: number) => `NT$ ${Math.round(v).toLocaleString()}`;
+    const gross = job.lastGrossPay || job.payment + job.lastBonus;
+    const cargoPen = job.lastCargoPenaltyNT;
+    const fatPen = job.lastFatiguePenaltyNT;
+    const fines = job.lastFinesNT;
+    const net = job.lastNetPay || job.lastPayment;
+    this.el.sumPay.textContent = net === gross ? nt(net) : `NET ${nt(net)}`;
+    const clean = cargoPen === 0 && fatPen === 0 && fines === 0;
+    this.el.sumDetail.innerHTML =
+      `毛運費 Gross pay：<b>${nt(gross)}</b>（運費 ${nt(job.payment)}${job.lastBonus ? ` + 準時獎金 ${nt(job.lastBonus)}` : ""}）<br>` +
+      `貨損扣款 Cargo damage ${job.cargoDamagePct.toFixed(0)}%：-${nt(cargoPen)}<br>` +
+      `超速罰款 Speeding fines：-${nt(fines)}<br>` +
+      `疲勞扣款 Fatigue penalty：-${nt(fatPen)}<br>` +
+      (clean
+        ? `<b style="color:#8fd6a0">無扣款 — NET = 毛運費 ✓ No deductions</b><br>`
+        : `<b>實領 NET credited：${nt(net)}</b><br>`) +
+      `用時 ${Math.round(job.lastTime)} 秒 · 錢包總額 NT$ ${Math.round(money).toLocaleString()}`;
     this.el.summary.style.display = "flex";
     this.el.centerMsg.textContent = "";
   }
@@ -366,6 +395,30 @@ export class Hud {
     this.el.rpmBar.style.width = `${Math.min(100, ((s.rpm - 500) / 2000) * 100)}%`;
     this.el.money.textContent = `NT$ ${s.money.toLocaleString()}`;
     this.el.camMode.textContent = s.cameraMode === "cab" ? "駕駛艙鏡頭 CAB (C)" : "追逐鏡頭 CHASE (C)";
+    // Phase-1 sim cluster: fuel litres + bar, thin fatigue bar, damage line
+    if (s.fuelLitres !== undefined) {
+      const cap = s.fuelCapacityLitres ?? 350;
+      const pct = Math.max(0, Math.min(100, (s.fuelLitres / cap) * 100));
+      this.el.fuelText.textContent = `${Math.round(s.fuelLitres)} L · ${Math.round(pct)}%`;
+      this.el.fuelBar.style.width = `${pct}%`;
+      this.el.fuelBar.className = pct < 15 ? "low" : "";
+    }
+    if (s.fatiguePct !== undefined) {
+      const f = Math.max(0, Math.min(100, s.fatiguePct));
+      this.el.fatigueText.textContent = `${Math.round(f)}%`;
+      this.el.fatigueBar.style.width = `${f}%`;
+      this.el.fatigueBar.style.background = f >= 80 ? "#b0552e" : f >= 50 ? "#c9a227" : "#7a9a5a";
+      // subtle pulsing vignette only at high fatigue
+      this.el.fatigueVignette.style.opacity = f >= 80 ? String(0.38 + 0.22 * Math.sin(Date.now() / 420)) : "0";
+    }
+    const dmg = s.truckDamagePct ?? 0, cdmg = s.cargoDamagePct ?? 0;
+    if (dmg > 0.05 || cdmg > 0.05) {
+      this.el.dmgRow.style.display = "block";
+      this.el.dmgText.textContent = `車損 ${dmg.toFixed(1)}%`;
+      this.el.cargoDmgText.textContent = `${cdmg.toFixed(1)}%`;
+    } else {
+      this.el.dmgRow.style.display = "none";
+    }
 
     const job = s.job;
     const phaseKey = job.phase + job.cargoZh + job.from.id + job.to.id;

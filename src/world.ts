@@ -18,6 +18,14 @@ export interface TrafficCar {
   node: TransformNode; indexFloat: number; speed: number; cruise: number;
   lane: number; pos: Vector3; yaw: number; len: number;
 }
+export interface ServicePointDef {
+  id: string; labelZh: string; kind: "depot" | "fuel"; depotId?: string;
+  x: number; z: number; radiusM: number; yaw: number;
+}
+export interface SpeedCameraDef {
+  id: string; labelZh: string; x: number; z: number;
+  limitKmh: number; radiusM: number; sampleIndex: number;
+}
 export interface ConeProp {
   node: TransformNode; x: number; z: number; knocked: boolean;
   fallDir: number; fallAmt: number; yaw: number;
@@ -47,6 +55,8 @@ export class World {
   roadHalfWidth = 7;
   depots: DepotDef[] = [];
   colliders: Collider[] = [];
+  servicePoints: ServicePointDef[] = [];
+  speedCameras: SpeedCameraDef[] = [];
   traffic: TrafficCar[] = [];
   cones: ConeProp[] = [];
   private oceanTex: Texture | null = null;
@@ -68,6 +78,7 @@ export class World {
     this.buildTreesAndRocks();
     this.buildSigns();
     this.buildKmPostsAndWarnings();
+    this.buildSpeedCameras();
     this.buildTrafficAndCones();
     this.buildClouds();
     this.buildGuardrailsPolesBridgeStore();
@@ -480,6 +491,30 @@ export class World {
       zoneMat.diffuseColor = new Color3(0.08, 0.4, 0.16);
       zoneMat.emissiveColor = new Color3(0.01, 0.06, 0.015);
       zoneMat.alpha = 0.5; zoneMat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+      // --- Phase-1 service point (fuel/repair/rest): a marked pad offset
+      // 18 m along the depot tangent from the job-zone centre, so its
+      // centre is outside the 12.5 m loading zone (no interact clash).
+      const svcCenter = zoneCenter.clone().addInPlace(tangent.multiplyByFloats(18, 0, 18)); svcCenter.y = 0;
+      this.servicePoints.push({ id: "svc-" + def.id, labelZh: def.zh, kind: "depot", depotId: def.id, x: svcCenter.x, z: svcCenter.z, radiusM: 8, yaw });
+      const svcDiscMat = new StandardMaterial("svcZoneMat_" + def.id, scene);
+      svcDiscMat.diffuseColor = new Color3(0.05, 0.35, 0.5);
+      svcDiscMat.emissiveColor = new Color3(0.01, 0.08, 0.12);
+      svcDiscMat.alpha = 0.45; svcDiscMat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+      const svcDisc = MeshBuilder.CreateCylinder("serviceZone_" + def.id, { diameter: 16, height: 0.1, tessellation: 24 }, scene);
+      svcDisc.material = svcDiscMat; svcDisc.position.set(15, 0.19, 18); svcDisc.parent = root; svcDisc.receiveShadows = true;
+      const pumpMatS = solidMaterial(scene, "svcPumpMat_" + def.id, "#c0392b");
+      const svcPump = MeshBuilder.CreateBox("svcPump", { width: 1.1, height: 1.7, depth: 0.8 }, scene);
+      svcPump.material = pumpMatS; svcPump.position.set(21.5, 0.95, 18); svcPump.parent = root; svcPump.receiveShadows = true;
+      const svcSign = MeshBuilder.CreatePlane("svcSign", { width: 8.5, height: 2.4 }, scene);
+      svcSign.material = signMaterial(scene, "svcSignMat_" + def.id, ["加油・維修・休息"], "FUEL · REPAIR · REST");
+      svcSign.position.set(22.2, 3.4, 18); svcSign.rotation.y = Math.PI / 2; svcSign.parent = root;
+      for (const sx of [15.8, 18.2]) { // slim sign posts for the service sign
+        const postS = MeshBuilder.CreateCylinder("svcSignPost", { diameter: 0.16, height: 3.4, tessellation: 8 }, scene);
+        postS.material = trimMat; postS.position.set(22.3, 1.7, 18 + (sx - 17)); postS.parent = root;
+      }
+      const svcPumpWorld = toWorld(21.5, 18);
+      this.colliders.push({ x: svcPumpWorld.x, z: svcPumpWorld.z, r: 1.1, label: "service pump" });
+
       const disc = MeshBuilder.CreateCylinder("zone_" + def.id, { diameter: 23, height: 0.1, tessellation: 28 }, scene);
       disc.material = zoneMat; disc.position.set(zoneCenter.x, 0.2, zoneCenter.z); disc.receiveShadows = true;
       this.zoneMats.set(def.id, zoneMat);
@@ -689,6 +724,14 @@ export class World {
       const gsign = MeshBuilder.CreatePlane("gasSign", { width: 9, height: 2.6 }, scene);
       gsign.material = signMaterial(scene, "gasSignMat", ["加油站"], "FUEL");
       gsign.position.set(0, 6.4, 0); gsign.parent = root;
+      // Phase-1 roadside fuel point (the existing fictional station pad)
+      this.servicePoints.push({ id: "fuel-roadside", labelZh: "加油站", kind: "fuel", x: pos.x, z: pos.z, radiusM: 9, yaw: s.yaw });
+      const fuelDiscMat = new StandardMaterial("fuelZoneMat", scene);
+      fuelDiscMat.diffuseColor = new Color3(0.05, 0.35, 0.5);
+      fuelDiscMat.emissiveColor = new Color3(0.01, 0.08, 0.12);
+      fuelDiscMat.alpha = 0.4; fuelDiscMat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+      const fuelDisc = MeshBuilder.CreateCylinder("fuelZone", { diameter: 18, height: 0.08, tessellation: 24 }, scene);
+      fuelDisc.material = fuelDiscMat; fuelDisc.position.set(0, 0.16, 0); fuelDisc.parent = root; fuelDisc.receiveShadows = true;
       // pad
       const pad = MeshBuilder.CreateBox("gasPad", { width: 20, height: 0.14, depth: 15 }, scene);
       pad.material = solidMaterial(scene, "gasPadMat", "#9a9a94"); pad.position.y = 0.06; pad.parent = root; pad.receiveShadows = true;
@@ -1294,6 +1337,62 @@ export class World {
       board.rotation.y = smp.yaw;
       const back = MeshBuilder.CreateBox("warnBack", { width: 3.85, height: 1.75, depth: 0.08 }, scene);
       back.material = poleMat; back.position.set(pos.x + smp.tangent.x * 0.08, 3.6, pos.z + smp.tangent.z * 0.08); back.rotation.y = smp.yaw;
+    });
+  }
+
+  /** Phase-1 signed speed-camera zones: town/depot approaches 40 km/h
+   *  (24 samples before each depot with a tighter 26 m radius — close
+   *  enough that a truck slowing for the depot is already near the
+   *  limit when entering the zone, while a truck cruising through town
+   *  at >50 km/h is inside long enough to be ticketed)
+   *  and open-highway 80 km/h cameras (45 m radius).
+   *  Detection centre is the road centre point; visuals sit roadside. */
+  private buildSpeedCameras() {
+    const scene = this.scene;
+    const poleMat = solidMaterial(scene, "speedCamPoleMat", "#5d646b");
+    const camBoxMat = solidMaterial(scene, "speedCamBoxMat", "#2b2f34");
+    const defs: { id: string; labelZh: string; sampleIndex: number; limitKmh: number; radiusM: number }[] = [];
+    for (const d of this.depots) {
+      defs.push({ id: "town-" + d.id, labelZh: d.nameZh + "市區", sampleIndex: this.wrapIdx(d.sampleIndex - 24), limitKmh: 40, radiusM: 26 });
+    }
+    [0.10, 0.36, 0.62, 0.88].forEach((frac, i) => {
+      defs.push({ id: "hwy-" + i, labelZh: "開放路段", sampleIndex: this.wrapIdx(Math.floor(frac * this.samples.length)), limitKmh: 80, radiusM: 45 });
+    });
+    defs.forEach((def, ci) => {
+      const smp = this.sampleAtFloat(def.sampleIndex);
+      const centre = smp.pos.clone();
+      this.speedCameras.push({ id: def.id, labelZh: def.labelZh, x: centre.x, z: centre.z, limitKmh: def.limitKmh, radiusM: def.radiusM, sampleIndex: def.sampleIndex });
+      const sidePos = centre.clone().addInPlace(smp.perp.multiplyByFloats(10.4, 0, 10.4));
+      // camera pole + housing aimed back at the road
+      const pole = MeshBuilder.CreateCylinder("speedCamPole_" + def.id, { diameter: 0.22, height: 5.4, tessellation: 8 }, scene);
+      pole.material = poleMat; pole.position.set(sidePos.x, 2.7, sidePos.z);
+      const housing = MeshBuilder.CreateBox("speedCamBox_" + def.id, { width: 0.55, height: 0.4, depth: 1.1 }, scene);
+      housing.material = camBoxMat;
+      housing.position.set(sidePos.x - smp.perp.x * 0.5, 5.25, sidePos.z - smp.perp.z * 0.5);
+      housing.rotation.y = Math.atan2(-smp.perp.x, -smp.perp.z);
+      this.colliders.push({ x: sidePos.x, z: sidePos.z, r: 0.55, label: "speed camera pole" });
+      // 測速照相 warning board (faces oncoming +index traffic, like other signs)
+      for (const off of [-1.4, 1.4]) {
+        const post = MeshBuilder.CreateCylinder("speedSignPost_" + def.id, { diameter: 0.15, height: 4.4, tessellation: 8 }, scene);
+        post.material = poleMat;
+        post.position.set(sidePos.x + smp.perp.x * off, 2.2, sidePos.z + smp.perp.z * off);
+      }
+      const board = MeshBuilder.CreatePlane("speedWarnBoard_" + def.id, { width: 4.0, height: 1.8 }, scene);
+      board.material = shopSignMaterial(scene, "speedWarnMat_" + ci, "測速照相", "#e3a008", "#17130a");
+      board.position.set(sidePos.x, 3.9, sidePos.z); board.rotation.y = smp.yaw;
+      const back = MeshBuilder.CreateBox("speedWarnBack_" + def.id, { width: 4.1, height: 1.9, depth: 0.08 }, scene);
+      back.material = poleMat;
+      back.position.set(sidePos.x + smp.tangent.x * 0.08, 3.9, sidePos.z + smp.tangent.z * 0.08); back.rotation.y = smp.yaw;
+      // limit board just ahead of the warning board
+      const limPos = sidePos.clone().addInPlace(smp.tangent.multiplyByFloats(3.2, 0, 3.2));
+      const limBoard = MeshBuilder.CreatePlane("speedLimitBoard_" + def.id, { width: 3.2, height: 1.6 }, scene);
+      limBoard.material = signMaterial(scene, "speedLimitMat_" + ci, [`速限 ${def.limitKmh}`], "SPEED LIMIT");
+      limBoard.position.set(limPos.x, 2.9, limPos.z); limBoard.rotation.y = smp.yaw;
+      for (const off of [-1.1, 1.1]) {
+        const post = MeshBuilder.CreateCylinder("speedLimitPost_" + def.id, { diameter: 0.14, height: 3.2, tessellation: 8 }, scene);
+        post.material = poleMat;
+        post.position.set(limPos.x + smp.perp.x * off, 1.6, limPos.z + smp.perp.z * off);
+      }
     });
   }
 

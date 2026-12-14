@@ -1,4 +1,11 @@
 import type { World, DepotDef } from "./world";
+import { cargoPenaltyNT, fatiguePenaltyNT } from "./sim";
+
+export interface SimSnapshotForJob {
+  cargoDamagePct: number;
+  fatiguePct: number;
+  jobFinesNT: number;
+}
 
 export type JobPhase = "toPickup" | "loading" | "toDeliver" | "unloading" | "summary";
 
@@ -9,6 +16,10 @@ export interface JobState {
   payment: number; distanceM: number; distanceKmShown: number;
   elapsed: number; zoneTimer: number;
   lastPayment: number; lastBonus: number; lastTime: number;
+  // Phase 1 itemisation (last* are filled at delivery; lastPayment = NET credited)
+  lastGrossPay: number; lastCargoPenaltyNT: number; lastFatiguePenaltyNT: number;
+  lastFinesNT: number; lastNetPay: number;
+  cargoDamagePct: number; jobFinesNT: number;
   targetDepot: DepotDef;
   deliveriesCompleted: number;
 }
@@ -70,6 +81,8 @@ export class Jobs {
       from, to, payment, distanceM, distanceKmShown,
       elapsed: 0, zoneTimer: 0,
       lastPayment: 0, lastBonus: 0, lastTime: 0,
+      lastGrossPay: 0, lastCargoPenaltyNT: 0, lastFatiguePenaltyNT: 0,
+      lastFinesNT: 0, lastNetPay: 0, cargoDamagePct: 0, jobFinesNT: 0,
       targetDepot: from,
       deliveriesCompleted: 0,
     };
@@ -103,7 +116,7 @@ export class Jobs {
   }
 
   /** Returns true when a delivery was just completed this step. */
-  update(dt: number, x: number, z: number, speed: number): boolean {
+  update(dt: number, x: number, z: number, speed: number, sim?: SimSnapshotForJob): boolean {
     const s = this.state;
     if (s.phase === "summary") return false;
     this.hintCooldown = Math.max(0, this.hintCooldown - dt);
@@ -116,6 +129,7 @@ export class Jobs {
         if (stopped) {
           s.zoneTimer += dt;
           if (s.zoneTimer >= LOAD_TIME) {
+            s.cargoDamagePct = 0; // fresh cargo, no damage yet
             s.phase = "toDeliver";
             s.zoneTimer = 0;
             s.elapsed = 0;
@@ -152,13 +166,29 @@ export class Jobs {
             const bonus = s.elapsed < parTime ? 400 : 0;
             s.lastBonus = bonus;
             s.lastTime = s.elapsed;
-            s.lastPayment = s.payment + bonus;
-            this.money += s.lastPayment;
+            // Itemised Phase-1 settlement: NET = gross - cargo penalty -
+            // fatigue penalty - fines. Fuel/repair/tow were already paid
+            // at point of use (profile money), so no double counting here.
+            const gross = s.payment + bonus;
+            const simCargo = sim?.cargoDamagePct ?? s.cargoDamagePct;
+            const cargoPen = cargoPenaltyNT(gross, simCargo);
+            const fatiguePen = fatiguePenaltyNT(gross, sim?.fatiguePct ?? 0);
+            const fines = Math.round(sim?.jobFinesNT ?? s.jobFinesNT);
+            const net = Math.max(0, gross - cargoPen - fatiguePen - fines);
+            s.lastGrossPay = gross;
+            s.lastCargoPenaltyNT = cargoPen;
+            s.lastFatiguePenaltyNT = fatiguePen;
+            s.lastFinesNT = fines;
+            s.lastNetPay = net;
+            s.cargoDamagePct = simCargo;
+            s.jobFinesNT = fines;
+            s.lastPayment = net; // legacy field: NET actually credited
+            this.money += net;
             s.deliveriesCompleted += 1;
             s.phase = "summary";
             s.zoneTimer = 0;
             this.world.setActiveDepot(null);
-            this.events.onMessage(`送達 ${s.to.nameZh}！NT$ ${s.lastPayment.toLocaleString()}`, "good");
+            this.events.onMessage(`送達 ${s.to.nameZh}！NT$ ${net.toLocaleString()}${net !== gross ? `（毛 NT$ ${gross.toLocaleString()}）` : ""}`, "good");
             this.events.onDelivered(s);
             return true;
           }
@@ -178,6 +208,15 @@ export class Jobs {
       }
     }
     return false;
+  }
+
+  /** Projected penalties (NT$) against the current job if delivered now,
+   *  ignoring the not-yet-known on-time bonus (computed on base payment). */
+  accruedPenaltyNT(sim?: SimSnapshotForJob): number {
+    const gross = this.state.payment;
+    return cargoPenaltyNT(gross, sim?.cargoDamagePct ?? this.state.cargoDamagePct)
+      + fatiguePenaltyNT(gross, sim?.fatiguePct ?? 0)
+      + Math.round(sim?.jobFinesNT ?? this.state.jobFinesNT);
   }
 
   acceptNextJob() {
