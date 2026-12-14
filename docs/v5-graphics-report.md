@@ -187,7 +187,7 @@ Command: `npm run build && node scripts/verify-headless.mjs` (system
 Chrome via CDP, SwiftShader, preview on a free port 4173).
 
 - Build: **passes** (`tsc --noEmit` + Vite).
-- Suite: **35/35 PASS** (all 35 checks), 0 failures, **0 page errors**. Final state at Low: 1,877 meshes, 5 fps in SwiftShader (not representative).
+- Suite: **35/35 PASS** (all 35 checks), 0 failures, **0 page errors**. Final state at Low: 1,877 meshes, 5 fps in SwiftShader (not representative). Re-run once more on the final committed tree (`d6f637f`) after the last High-only edits: same 35/35 PASS, 0 page errors.
 - Preset under test: **Low** (`?lowfx=1`), which is the old lowfx path
   (no shadow map, no post pipeline, no PBR, 2.2× scaling). Low still
   reproduces the old lowfx behaviour; v5 scene counts at Low are

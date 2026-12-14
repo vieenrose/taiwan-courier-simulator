@@ -442,7 +442,7 @@ tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,
 
 Verified: `npm run build` passes; `node scripts/verify-headless.mjs`
 reports **35/35 PASS, 0 page errors** at the Low preset (`?lowfx=1`), the
-same path as the old lowfx mode.
+same path as the old lowfx mode (re-run on the final committed tree).
 - v4 truck remodel round 2 (supersedes the v3 front/cab construction;
   dimensions, 6x4 layout, physics constants, hitch points and test
   hooks unchanged): cab shell rebuilt as a lofted rounded-rectangle
