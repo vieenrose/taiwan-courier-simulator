@@ -20,7 +20,8 @@ export interface PadState {
   handbrake: boolean;
   horn: boolean;
   // edge-triggered taps (true only on the frame the button goes down)
-  interact: boolean;  // A / Cross (button 0)
+  interact: boolean;  // A / Cross (button 0), edge-triggered tap
+  interactHeld: boolean; // A / Cross held down (for hold-to-service actions)
   camera: boolean;    // Y / Triangle (button 3)
   pause: boolean;     // Menu / Options (button 9)
   reset: boolean;     // Back / Share (button 8)
@@ -97,7 +98,7 @@ export class GamepadReader {
     const out: PadState = {
       connected: false, id: "", mapping: "", steer: 0,
       throttle: 0, brake: 0, handbrake: false, horn: false,
-      interact: false, camera: false, pause: false, reset: false,
+      interact: false, interactHeld: false, camera: false, pause: false, reset: false,
     };
 
     let axes: number[] = [0, 0, 0, 0];
@@ -158,6 +159,7 @@ export class GamepadReader {
       this.prevButtons[i] = now;
       return now && !was;
     };
+    out.interactHeld = btn(0).pressed;
     out.interact = edge(0);
     out.camera = edge(3);
     out.pause = edge(9);

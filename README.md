@@ -72,6 +72,58 @@ Xbox controllers and DualShock 4 / DualSense all report this mapping):
 - Touch controls (on-screen ◀ ▶ ▲ ▼ + handbrake) appear automatically on
   touch devices.
 
+## Settings, save profile & photo mode (Phase 0)
+
+Press `P`/`Esc` to pause — the pause panel is now a full **Settings**
+panel. Everything below is stored in `localStorage` under the versioned
+key **`tts-profile-v1`** (loaded defensively at boot: corrupt/partial data
+falls back to per-field defaults, so a bad save can never brick the game)
+and saved on delivery, purchases/repairs/refuels (Phase 1), settings
+changes, and when the tab is hidden/closed — not every frame.
+
+Profile contents:
+
+- **Money (NT$)** — deliveries credit NET pay (Phase 1 itemises this);
+  a fresh profile starts with NT$ 5,000. Reloading the page keeps your
+  balance. Fuel, repairs and tow fees are deducted at the point of use.
+- **Lifetime stats** — deliveries completed, total earnings, total
+  distance (km, shown-scale) — summarised at the top of the Settings panel.
+- **Settings** — volume slider + mute, default camera (chase/cab, applied
+  next boot and immediately), Low FX toggle (persisted; applies on reload,
+  or force it any boot with `?lowfx=1` — the panel notes when it differs
+  from the running mode), FPS counter on/off (small top-centre
+  current/avg readout — see the owner GPU baseline below).
+- **Keybinds** — click any binding in Settings, press a key to set it
+  (`Esc` cancels; `KeyboardEvent.code` values are stored). Defaults are
+  the original WASD layout, and the **arrow keys always work** for
+  throttle/brake/steering regardless of rebinding. Actions: throttle,
+  brake/reverse, steer left/right, handbrake, interact, camera, pause,
+  reset-to-road, horn, mute, photo mode. Gamepad mapping stays the fixed
+  standard mapping; the `__tts` test hooks are unaffected.
+- **Vehicle state** — fuel litres, truck damage %, fatigue % (Phase 1).
+- **Reset profile** — two-click confirm in Settings; restores all of the
+  above to defaults.
+
+**Photo mode:** press `F` (rebindable) or the Settings button to hide the
+HUD/minimap/prompts for a clean shot; the on-screen bar offers a
+**Snapshot PNG** download (canvas capture), `F`/`Esc` exits.
+
+### Owner real-GPU baseline (Phase-0 acceptance input — please fill in)
+
+Headless/SwiftShader FPS numbers cannot represent your machine. After
+playing a few minutes, enable the FPS counter in Settings and record:
+
+| Field | Your value |
+|---|---|
+| Device / CPU | |
+| GPU | |
+| Browser (+ version) | |
+| Window resolution | |
+| Low FX on/off | |
+| FPS in town (depot area) | |
+| FPS on open highway | |
+| Gamepad model (if any) | |
+
 ## The job loop (ETS2 core)
 
 1. You spawn parked in the pickup depot zone (花蓮貨運站). Stay stopped in

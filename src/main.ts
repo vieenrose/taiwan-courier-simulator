@@ -9,9 +9,13 @@ import { Truck, clamp, wrapAngle, type DriveInput } from "./truck";
 import { Jobs, DISTANCE_SCALE_KM } from "./jobs";
 import { Hud } from "./hud";
 import { GamepadReader, type PadState } from "./gamepad";
+import { ProfileStore, keyLabel, type Keybinds } from "./profile";
 
 const params = new URLSearchParams(location.search);
-const LOWFX = params.get("lowfx") === "1";
+const profile = new ProfileStore();
+// URL ?lowfx= overrides the persisted preference for this boot; otherwise
+// the persisted lowfx setting applies (toggled in Settings, reload to apply).
+const LOWFX = params.get("lowfx") !== null ? params.get("lowfx") === "1" : profile.data.settings.lowfx;
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true });
 const scene = new Scene(engine);
@@ -105,7 +109,8 @@ let started = false;
 let paused = false;
 let cameraMode: "chase" | "cab" = "chase";
 let autopilot = false;
-let muted = false;
+let muted = profile.data.settings.muted;
+let photoMode = false;
 let menuAngle = 0;
 let camYaw = 0;
 let camPos = new Vector3(0, 8, -20);
@@ -137,13 +142,87 @@ async function init() {
   const jobs = new Jobs(world, {
     onMessage: (m, kind) => hud.toast(m, kind === "warn" ? "warn" : kind === "good" ? "info" : "info"),
     onLoaded: () => { /* toast already shown */ },
-    onDelivered: (job) => { hud.showSummary(job, jobs.money); pad.rumble(420, 0.55, 0.75); },
+    onDelivered: (job) => {
+      // profile money is the single source of truth; jobs.money was credited
+      // with NET pay inside Jobs, mirror it + lifetime stats, then persist.
+      profile.data.money = jobs.money;
+      profile.data.lifetime.deliveries = job.deliveriesCompleted;
+      profile.data.lifetime.totalEarningsNT += job.lastPayment;
+      profile.data.lifetime.totalDistanceKm += job.distanceKmShown;
+      profile.save();
+      hud.refreshSettings(profile.data);
+      hud.showSummary(job, jobs.money); pad.rumble(420, 0.55, 0.75);
+    },
   });
+  jobs.money = profile.data.money;
+  jobs.state.deliveriesCompleted = profile.data.lifetime.deliveries;
   const pad = new GamepadReader();
   pad.onConnect = (id) => { hud.toast(`🎮 控制器已連接：${id.slice(0, 60)}`); hud.setPadStatus(`🎮 ${id.slice(0, 70)}`); };
   pad.onDisconnect = (id) => { hud.toast(`🎮 控制器已斷線：${id.slice(0, 50)}`, "warn"); hud.setPadStatus("🎮 控制器已斷線 — 按任意鍵盤或重新連接"); };
   let padState: PadState | null = null;
   let wasHit = false;
+
+  // ---------------------------------------------------------- settings / profile wiring
+  const binds = (): Keybinds => profile.data.keybinds;
+  function applyCameraMode(m: string) {
+    cameraMode = m === "cab" ? "cab" : "chase";
+    truck.setCabVisible(cameraMode !== "cab");
+    if (cameraMode === "chase") snapChaseCamera();
+  }
+  function toggleCameraMode() {
+    applyCameraMode(cameraMode === "chase" ? "cab" : "chase");
+    hud.toast(cameraMode === "cab" ? "駕駛艙鏡頭 CAB" : "追逐鏡頭 CHASE CAM");
+  }
+  function updateLowfxNote() {
+    hud.setLowfxNote(profile.data.settings.lowfx !== LOWFX
+      ? "⚠ Low FX 變更將在重新整理後套用（或網址加 ?lowfx=1）— takes effect on reload"
+      : "");
+  }
+  function togglePhotoMode(v?: boolean) {
+    if (!started && v !== false) return;
+    photoMode = v ?? !photoMode;
+    if (photoMode) { paused = false; hud.setPaused(false); hud.setCapturing(null); }
+    hud.setPhotoMode(photoMode);
+    hud.toast(photoMode ? "📸 照片模式 Photo mode — F / Esc 離開" : "照片模式結束 Photo mode off");
+  }
+  function snapshotPng() {
+    try {
+      scene.render();
+      canvas.toBlob((blob) => {
+        if (!blob) { hud.toast("截圖失敗 Snapshot failed", "warn"); return; }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = `tts-photo-${Date.now()}.png`; a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+        hud.toast("📸 已儲存截圖 Snapshot PNG saved");
+      }, "image/png");
+    } catch { hud.toast("截圖失敗 Snapshot failed", "warn"); }
+  }
+  function doResetProfile() {
+    profile.reset();
+    muted = profile.data.settings.muted;
+    jobs.money = profile.data.money;
+    jobs.state.deliveriesCompleted = 0;
+    hud.setCapturing(null);
+    applyCameraMode(profile.data.settings.defaultCamera);
+    hud.setFps(null);
+    hud.refreshSettings(profile.data);
+    updateLowfxNote();
+    hud.toast("檔案已重置 Profile reset — NT$ 5,000、滿油、無疲勞");
+  }
+  hud.handlers = {
+    onVolume: (v) => { profile.data.settings.volume = Math.max(0, Math.min(1, v)); profile.save(); },
+    onMuted: (m) => { muted = m; profile.data.settings.muted = m; profile.save(); hud.refreshSettings(profile.data); },
+    onDefaultCamera: (m) => { profile.data.settings.defaultCamera = m === "cab" ? "cab" : "chase"; profile.save(); applyCameraMode(m); },
+    onLowfx: (v) => { profile.data.settings.lowfx = v; profile.save(); updateLowfxNote(); },
+    onShowFps: (v) => { profile.data.settings.showFps = v; profile.save(); if (!v) hud.setFps(null); },
+    onResetProfile: () => doResetProfile(),
+    onPhoto: () => togglePhotoMode(),
+    onSnapshot: () => snapshotPng(),
+    onCaptureStart: () => { /* capture state lives in Hud; keydown handler reads it */ },
+  };
+  hud.refreshSettings(profile.data);
+  updateLowfxNote();
 
   hud.onNextJob = () => {
     if (jobs.getState().phase === "summary") {
@@ -166,28 +245,50 @@ async function init() {
 
   // -------------------------------------------------------------- input
   const keys = new Set<string>();
-  const gameKeys = ["KeyW","KeyA","KeyS","KeyD","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Space"];
   window.addEventListener("keydown", (e) => {
+    // keybind capture (from Settings) consumes the next key entirely:
+    // Esc cancels, any other code becomes the new binding (stored as
+    // KeyboardEvent.code). Test hooks / autopilot paths are unaffected.
+    const cap = hud.getCapturing();
+    if (cap) {
+      e.preventDefault();
+      if (e.code === "Escape") {
+        hud.setCapturing(null);
+        hud.toast("已取消改鍵 Binding cancelled");
+      } else if (!e.repeat) {
+        binds()[cap] = e.code;
+        profile.save();
+        hud.setCapturing(null);
+        hud.refreshSettings(profile.data);
+        hud.toast(`已綁定 ${cap} = ${keyLabel(e.code)} — Binding saved`);
+      }
+      return;
+    }
+    const b = binds();
+    const gameKeys = [b.throttle, b.brake, b.steerLeft, b.steerRight, b.handbrake, "KeyW","KeyA","KeyS","KeyD","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Space"];
     if (gameKeys.includes(e.code)) e.preventDefault();
     keys.add(e.code);
     if (e.repeat) return;
-    if (e.code === "KeyC" && started) {
-      cameraMode = cameraMode === "chase" ? "cab" : "chase";
-      truck.setCabVisible(cameraMode !== "cab");
-      hud.toast(cameraMode === "cab" ? "駕駛艙鏡頭 CAB" : "追逐鏡頭 CHASE CAM");
-      if (cameraMode === "chase") snapChaseCamera();
-    }
-    if ((e.code === "KeyP" || e.code === "Escape") && started && jobs.getState().phase !== "summary") {
+    // photo mode exit takes precedence over pause (Esc/F)
+    if (photoMode && (e.code === b.photo || e.code === "Escape")) { togglePhotoMode(false); return; }
+    if (e.code === b.photo && started) { togglePhotoMode(true); return; }
+    if (e.code === b.camera && started) toggleCameraMode();
+    if ((e.code === b.pause || e.code === "Escape") && started && jobs.getState().phase !== "summary") {
       paused = !paused;
+      if (paused) hud.refreshSettings(profile.data);
       hud.setPaused(paused);
     }
-    if (e.code === "KeyM") { muted = !muted; hud.toast(muted ? "引擎聲關閉" : "引擎聲開啟"); }
-    if (e.code === "Enter" || e.code === "KeyE") {
+    if (e.code === b.mute) {
+      muted = !muted; profile.data.settings.muted = muted; profile.save();
+      hud.refreshSettings(profile.data);
+      hud.toast(muted ? "引擎聲關閉" : "引擎聲開啟");
+    }
+    if (e.code === b.interact || e.code === "Enter") {
       if (!started) startGame();
       else if (jobs.getState().phase === "summary") hud.onNextJob?.();
       else jobs.interact(truck.x, truck.z, truck.speed);
     }
-    if (e.code === "KeyR" && started) resetTruckToRoad();
+    if (e.code === b.reset && started) resetTruckToRoad();
   });
   window.addEventListener("keyup", (e) => keys.delete(e.code));
   window.addEventListener("blur", () => keys.clear());
@@ -199,20 +300,27 @@ async function init() {
 
   function gatherInput(): DriveInput {
     if (autopilot) return autopilotInput();
+    const b = binds();
     const t = hud.touch;
-    const left = keys.has("KeyA") || keys.has("ArrowLeft") || t.left;
-    const right = keys.has("KeyD") || keys.has("ArrowRight") || t.right;
+    // bound primary keys + permanent arrow-key alternates (arrows always work)
+    const left = keys.has(b.steerLeft) || keys.has("ArrowLeft") || t.left;
+    const right = keys.has(b.steerRight) || keys.has("ArrowRight") || t.right;
     const kbSteer = (left ? 1 : 0) + (right ? -1 : 0);
-    const kbThrottle = (keys.has("KeyW") || keys.has("ArrowUp") || t.up) ? 1 : 0;
-    const kbBrake = (keys.has("KeyS") || keys.has("ArrowDown") || t.down) ? 1 : 0;
+    const kbThrottle = (keys.has(b.throttle) || keys.has("ArrowUp") || t.up) ? 1 : 0;
+    const kbBrake = (keys.has(b.brake) || keys.has("ArrowDown") || t.down) ? 1 : 0;
     const ps = padState;
     return {
       // keyboard works at the same time as the pad; take the stronger demand
       throttle: Math.max(kbThrottle, ps?.throttle ?? 0),
       brake: Math.max(kbBrake, ps?.brake ?? 0),
       steer: kbSteer !== 0 ? kbSteer : (ps?.steer ?? 0),
-      handbrake: keys.has("Space") || t.handbrake || (ps?.handbrake ?? false),
+      handbrake: keys.has(b.handbrake) || t.handbrake || (ps?.handbrake ?? false),
     };
+  }
+
+  /** Interact held down (bound key / Enter / pad A held) — hold-to-service. */
+  function interactHeldNow(): boolean {
+    return keys.has(binds().interact) || keys.has("Enter") || !!(padState?.interactHeld);
   }
 
   /** Edge-triggered pad/keyboard actions: camera, pause, reset, interact. */
@@ -226,16 +334,12 @@ async function init() {
         hud.toast(jobs.getState().phase === "toPickup" ? "裝貨中… Loading" : "卸貨中… Unloading");
       }
     };
-    const doCamera = () => {
-      if (!started) return;
-      cameraMode = cameraMode === "chase" ? "cab" : "chase";
-      truck.setCabVisible(cameraMode !== "cab");
-      hud.toast(cameraMode === "cab" ? "駕駛艙鏡頭 CAB" : "追逐鏡頭 CHASE CAM");
-      if (cameraMode === "chase") snapChaseCamera();
-    };
+    const doCamera = () => { if (started) toggleCameraMode(); };
     const doPause = () => {
       if (!started || jobs.getState().phase === "summary") return;
+      if (photoMode) { togglePhotoMode(false); return; }
       paused = !paused;
+      if (paused) hud.refreshSettings(profile.data);
       hud.setPaused(paused);
     };
     if (ps?.interact) doInteract();
@@ -321,8 +425,9 @@ async function init() {
     const f = 42 + (rpm / 2200) * 95;
     engineOsc.frequency.setTargetAtTime(f, audioCtx.currentTime, 0.08);
     engineOsc2?.frequency.setTargetAtTime(f / 2, audioCtx.currentTime, 0.08);
-    engineGain.gain.setTargetAtTime(muted || !started || paused ? 0 : 0.035 + throttle * 0.05, audioCtx.currentTime, 0.1);
-    if (hornGain && audioCtx) hornGain.gain.setTargetAtTime(horn && !muted && started ? 0.12 : 0, audioCtx.currentTime, 0.03);
+    const vol = profile.data.settings.volume;
+    engineGain.gain.setTargetAtTime(muted || !started || paused ? 0 : (0.035 + throttle * 0.05) * vol, audioCtx.currentTime, 0.1);
+    if (hornGain && audioCtx) hornGain.gain.setTargetAtTime(horn && !muted && started ? 0.12 * vol : 0, audioCtx.currentTime, 0.03);
   }
 
   // -------------------------------------------------------------- start
@@ -337,7 +442,8 @@ async function init() {
   hud.onStart = startGame;
   if (params.get("start") === "1" || params.get("autopilot") === "1") startGame();
   if (params.get("autopilot") === "1") autopilot = true;
-  if (params.get("cam") === "cab") { cameraMode = "cab"; truck.setCabVisible(false); }
+  if (params.get("cam")) { cameraMode = params.get("cam") === "cab" ? "cab" : "chase"; truck.setCabVisible(cameraMode !== "cab"); }
+  else if (profile.data.settings.defaultCamera === "cab") { cameraMode = "cab"; truck.setCabVisible(false); }
 
   const depotParam = params.get("depot");
   if (depotParam) teleportToDepot(depotParam);
@@ -362,6 +468,7 @@ async function init() {
   }
 
   // -------------------------------------------------------------- main loop
+  let fpsFrames = 0; let fpsTimer = 0; let fpsAvg = 0;
   engine.runRenderLoop(() => {
     const rawDt = Math.min(engine.getDeltaTime() / 1000, 0.05);
     const dt = paused ? 0 : rawDt;
@@ -405,11 +512,17 @@ async function init() {
       tele.wrongWay = wrongWay;
       if (tele.hitSomething && !wasHit) pad.rumble(260, 0.8, 0.4);
       wasHit = tele.hitSomething;
-      updateAudio(tele.rpm, input.throttle, !!(padState?.horn || keys.has("KeyH")));
+      updateAudio(tele.rpm, input.throttle, !!(padState?.horn || keys.has(binds().horn)));
     }
 
     updateCamera(dt);
     updateHud(tele);
+    // FPS counter (Settings toggle): current engine FPS + 0.5 s average
+    fpsFrames++; fpsTimer += rawDt;
+    if (fpsTimer >= 0.5) {
+      fpsAvg = Math.round(fpsFrames / fpsTimer); fpsFrames = 0; fpsTimer = 0;
+      hud.setFps(profile.data.settings.showFps ? `FPS ${Math.round(engine.getFps())} · avg ${fpsAvg}` : null);
+    }
     scene.render();
   });
 
@@ -488,6 +601,10 @@ async function init() {
   }
 
   window.addEventListener("resize", () => engine.resize());
+  // persist profile on tab hide / unload (settings & purchases save immediately;
+  // this catches money/state changes that happened since the last explicit save)
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") profile.save(); });
+  window.addEventListener("beforeunload", () => profile.save());
 
   // -------------------------------------------------------------- test hooks (documented in README)
   (window as any).__tts = {
@@ -513,13 +630,18 @@ async function init() {
     clearCamOverride: () => { camOverride = null; },
     simulatePad: (partial: any) => pad.simulate(partial ?? null),
     padState: () => padState,
-    setPaused: (v: boolean) => { paused = !!v; hud.setPaused(paused); },
+    setPaused: (v: boolean) => { paused = !!v; if (paused) hud.refreshSettings(profile.data); hud.setPaused(paused); },
+    snapshot: () => snapshotPng(),
+    togglePhotoMode: (v?: boolean) => togglePhotoMode(v),
+    isPhotoMode: () => photoMode,
+    resetProfile: () => doResetProfile(),
+    saveProfile: () => profile.save(),
     state: () => {
       const job = jobs.getState();
       const near = world.nearestIndex(truck.x, truck.z, truckRoadIndex);
       return {
         started, paused, cameraMode, autopilot, havokEnabled, havokError,
-        money: jobs.money,
+        money: profile.data.money,
         truck: { x: truck.x, z: truck.z, yaw: truck.yaw, speed: truck.speed, speedKmh: truck.speed * 3.6, trailerX: truck.trailerX, trailerZ: truck.trailerZ, trailerYaw: truck.trailerYaw, jackknife: Math.abs(wrapAngle(truck.yaw - truck.trailerYaw)) },
         road: { index: near.index, lateral: near.lateral, dist: near.dist, totalLength: world.totalLength },
         job: {
@@ -533,6 +655,8 @@ async function init() {
         conesKnocked: world.cones.filter((c) => c.knocked).length,
         pad: padState ? { connected: padState.connected, id: padState.id, mapping: padState.mapping, steer: padState.steer, throttle: padState.throttle, brake: padState.brake } : null,
         fps: Math.round(engine.getFps()),
+        photoMode,
+        profile: JSON.parse(JSON.stringify(profile.data)),
         meshes: scene.meshes.length,
         activeMeshes: scene.getActiveMeshes().length,
       };

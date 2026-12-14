@@ -1,5 +1,33 @@
 import type { World } from "./world";
 import type { JobState } from "./jobs";
+import { keyLabel, type ProfileData, type Keybinds } from "./profile";
+
+export interface HudSettingsHandlers {
+  onVolume(v: number): void;
+  onMuted(m: boolean): void;
+  onDefaultCamera(m: string): void;
+  onLowfx(v: boolean): void;
+  onShowFps(v: boolean): void;
+  onResetProfile(): void;
+  onPhoto(): void;
+  onSnapshot(): void;
+  onCaptureStart(action: keyof Keybinds | null): void;
+}
+
+export const BIND_ACTIONS: { id: keyof Keybinds; label: string }[] = [
+  { id: "throttle", label: "油門 Throttle" },
+  { id: "brake", label: "煞車 / 倒車 Brake · Reverse" },
+  { id: "steerLeft", label: "左轉 Steer left" },
+  { id: "steerRight", label: "右轉 Steer right" },
+  { id: "handbrake", label: "手煞車 Handbrake" },
+  { id: "interact", label: "確認 / 服務 Interact (hold for fuel/repair/rest)" },
+  { id: "camera", label: "鏡頭 Camera" },
+  { id: "pause", label: "暫停 Pause" },
+  { id: "reset", label: "重置到馬路 Reset to road" },
+  { id: "horn", label: "喇叭 Horn" },
+  { id: "mute", label: "引擎聲開關 Mute" },
+  { id: "photo", label: "照片模式 Photo mode" },
+];
 
 export interface TouchInput { left: boolean; right: boolean; up: boolean; down: boolean; handbrake: boolean }
 export interface HudSnapshot {
@@ -54,7 +82,30 @@ const CSS = `
 #summary{position:absolute;inset:0;display:none;align-items:center;justify-content:center;pointer-events:auto;background:rgba(4,12,8,.45)}
 #summaryCard{padding:26px 36px;text-align:center;background:rgba(9,26,18,.92);border:1px solid rgba(120,255,170,.45);border-radius:16px;min-width:320px}
 #summaryCard h2{margin:0 0 6px;color:#8fd6a0}
-#paused{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(4,10,16,.55);font-size:30px;font-weight:900;letter-spacing:.1em}
+#paused{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(4,10,16,.55);overflow-y:auto;padding:14px 0}
+#settingsCard{pointer-events:auto;padding:18px 24px;width:min(560px,94vw);max-height:94vh;overflow-y:auto;font-size:14px}
+#settingsCard h2{margin:0 0 4px;font-size:22px;text-align:center}
+#settingsCard h3{margin:14px 0 6px;font-size:14px;color:#8fd6a0;letter-spacing:.06em}
+.setRow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:7px 0}
+.setRow label{opacity:.95}
+.setRow input[type=range]{width:170px;accent-color:#57d68a}
+.setRow select{background:#12283a;color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:6px;padding:4px 8px}
+.setRow input[type=checkbox]{width:19px;height:19px;accent-color:#57d68a}
+#profileSummary{text-align:center;color:#ffd98a;font-weight:700;font-size:14px;margin:4px 0 2px}
+#lowfxNote{font-size:12px;color:#ffb347;min-height:16px;margin-top:2px}
+.bindGrid{display:grid;grid-template-columns:1fr auto;gap:5px 12px;align-items:center}
+.bindBtn{pointer-events:auto;background:#12283a;color:#ffd98a;border:1px solid rgba(255,255,255,.35);border-radius:7px;padding:5px 12px;font-family:ui-monospace,monospace;font-weight:800;cursor:pointer;min-width:96px}
+.bindBtn:hover{border-color:#57d68a}
+.bindBtn.capturing{background:#7a4a12;color:#fff;border-color:#ffb347;animation:bindPulse 1s infinite alternate}
+@keyframes bindPulse{from{opacity:.75}to{opacity:1}}
+.setBtn{pointer-events:auto;background:#1d8a4a;color:#fff;border:2px solid #57d68a;font-size:14px;font-weight:800;padding:8px 16px;border-radius:10px;cursor:pointer}
+.setBtn:hover{background:#27a856}
+.setBtn.danger{background:#8a2a1d;border-color:#ff8a75}
+.setBtnRow{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+#fpsCounter{position:absolute;top:10px;left:50%;transform:translateX(-50%);font-family:ui-monospace,monospace;font-size:12px;font-weight:700;background:rgba(8,14,20,.65);padding:3px 10px;border-radius:8px;display:none}
+#photoBar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:none;gap:10px;pointer-events:auto;background:rgba(10,22,32,.8);border:1px solid rgba(255,255,255,.25);border-radius:12px;padding:9px 14px;align-items:center;font-size:13px}
+#tts-ui.photo #photoBar{display:flex}
+#tts-ui.photo #jobPanel,#tts-ui.photo #moneyPanel,#tts-ui.photo #minimap,#tts-ui.photo #dash,#tts-ui.photo #prompt,#tts-ui.photo #toast,#tts-ui.photo #warn,#tts-ui.photo #centerMsg,#tts-ui.photo #loadWrap,#tts-ui.photo #touch,#tts-ui.photo #fpsCounter,#tts-ui.photo #paused{display:none !important}
 #touch{position:absolute;inset:auto 0 0 0;display:none;justify-content:space-between;padding:0 10px 84px;pointer-events:none}
 #tts-ui:not(.started) #jobPanel,#tts-ui:not(.started) #moneyPanel,#tts-ui:not(.started) #minimap,#tts-ui:not(.started) #dash,#tts-ui:not(.started) #touch{display:none !important}
 #touch .cluster{display:flex;gap:10px;pointer-events:none}
@@ -74,6 +125,12 @@ export class Hud {
   private lastPhase = "";
   onStart: (() => void) | null = null;
   onNextJob: (() => void) | null = null;
+  handlers: HudSettingsHandlers | null = null;
+  private capturing: keyof Keybinds | null = null;
+  private lastProfile: ProfileData | null = null;
+  private resetArmed = false;
+  private resetTimer = 0;
+  private photoMode = false;
 
   constructor(world: World) {
     const style = document.createElement("style");
@@ -98,6 +155,8 @@ export class Hud {
         <div id="rpmBarWrap"><div id="rpmBar"></div></div>
         <div id="camMode">追逐鏡頭 CHASE (C)</div>
       </div>
+      <div id="fpsCounter">— FPS</div>
+      <div id="photoBar"><span>📸 照片模式</span><button class="setBtn" id="snapshotBtn">⬇ 儲存截圖 Snapshot PNG</button><button class="setBtn" id="photoExitBtn">✕ 離開 (F / Esc)</button></div>
       <div id="centerMsg"></div>
       <div id="warn"></div>
       <div id="prompt" style="display:none"></div>
@@ -114,7 +173,20 @@ export class Hud {
         <div id="sumDetail" style="font-size:13px;opacity:.9"></div>
         <div style="margin-top:16px"><button class="bigBtn" id="nextJobBtn">下一份工作 (Enter)</button></div>
       </div></div>
-      <div id="paused">⏸ 已暫停 PAUSED<br><span style="font-size:14px;font-weight:600">按 P / Esc 繼續</span></div>
+      <div id="paused"><div id="settingsCard" class="panel">
+        <h2>⏸ 暫停 · 設定 PAUSED / SETTINGS</h2>
+        <div id="profileSummary">—</div>
+        <div class="setRow"><label>🔊 音量 Volume</label><input type="range" id="setVolume" min="0" max="1" step="0.01"></div>
+        <div class="setRow"><label>🔇 靜音 Mute</label><input type="checkbox" id="setMuted"></div>
+        <div class="setRow"><label>🎥 預設鏡頭 Default camera</label><select id="setCamera"><option value="chase">追逐鏡頭 Chase</option><option value="cab">駕駛艙 Cab</option></select></div>
+        <div class="setRow"><label>✨ 低特效 Low FX <span style="opacity:.7;font-size:12px">(套用於下次載入)</span></label><input type="checkbox" id="setLowfx"></div>
+        <div id="lowfxNote"></div>
+        <div class="setRow"><label>📊 FPS 顯示 FPS counter</label><input type="checkbox" id="setShowFps"></div>
+        <h3>⌨ 鍵位綁定 KEYBINDINGS <span style="font-weight:400;opacity:.8">— click, then press a key (Esc cancels). Arrow keys always work for driving.</span></h3>
+        <div class="bindGrid" id="bindList"></div>
+        <div class="setBtnRow"><button class="setBtn" id="photoBtn">📸 照片模式 Photo mode (F)</button><button class="setBtn danger" id="resetProfileBtn">🗑 重置檔案 Reset profile</button></div>
+        <div style="text-align:center;margin-top:10px;font-size:13px;opacity:.85">按 P / Esc 繼續 · Resume</div>
+      </div></div>
       <div id="startScreen"><div id="startCard">
         <h1>🚛 臺灣貨運模擬器</h1>
         <h2>Taiwan Truck Simulator · 東部海岸公路</h2>
@@ -131,7 +203,9 @@ export class Hud {
           <b>E / Enter</b><span>確認裝卸貨（停妥時）Interact / Confirm</span>
           <b>R</b><span>重置到馬路上 Reset truck to road</span>
           <b>H</b><span>喇叭 Horn</span>
+          <b>F</b><span>照片模式 Photo mode (snapshot in pause menu)</span>
         </div>
+        <p style="font-size:12.5px;opacity:.85;margin-top:2px">鍵位、音量、鏡頭偏好會存入本機檔案 (localStorage)；可在暫停選單的設定中改鍵 — Keys/volume/camera prefs persist locally and can be rebound in the pause settings.</p>
         <button class="bigBtn" id="startBtn">▶ 開始駕駛 START</button>
         <div id="padStatus" style="margin-top:10px;font-size:12.5px;color:#9fd8ff">🎮 控制器：鍵盤可直接遊玩 · Xbox / PlayStation 手把即插即用</div>
         <p style="font-size:12.5px;line-height:1.7;margin-top:6px">
@@ -145,7 +219,7 @@ export class Hud {
     document.body.appendChild(root);
     this.root = root;
     const $ = (id: string) => root.querySelector("#" + id) as HTMLElement;
-    for (const id of ["jobPhase","jobTitle","jobSub","jobDist","navArrow","money","speed","gear","rpm","rpmBar","camMode","centerMsg","warn","prompt","loadWrap","loadBar","toast","startScreen","summary","sumCargo","sumPay","sumDetail","paused","padStatus"]) {
+    for (const id of ["jobPhase","jobTitle","jobSub","jobDist","navArrow","money","speed","gear","rpm","rpmBar","camMode","centerMsg","warn","prompt","loadWrap","loadBar","toast","startScreen","summary","sumCargo","sumPay","sumDetail","paused","padStatus","fpsCounter","profileSummary","lowfxNote"]) {
       this.el[id] = $(id);
     }
     const mini = root.querySelector("#minimap") as HTMLCanvasElement;
@@ -154,6 +228,7 @@ export class Hud {
 
     (root.querySelector("#startBtn") as HTMLButtonElement).addEventListener("click", () => { this.onStart?.(); });
     (root.querySelector("#nextJobBtn") as HTMLButtonElement).addEventListener("click", () => { this.onNextJob?.(); });
+    this.wireSettings(root);
 
     // Optional synthesized start-screen key image (Carbon/Gemini delivery):
     // probed without blocking; applied under a readability gradient only
@@ -191,6 +266,76 @@ export class Hud {
   }
 
   private world!: World;
+
+  private wireSettings(root: HTMLDivElement) {
+    const q = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
+    const bindList = q<HTMLDivElement>("#bindList");
+    for (const a of BIND_ACTIONS) {
+      const lab = document.createElement("span"); lab.textContent = a.label; bindList.appendChild(lab);
+      const btn = document.createElement("button"); btn.className = "bindBtn"; btn.id = "bind-" + a.id; btn.type = "button";
+      btn.addEventListener("click", () => {
+        const next = this.capturing === a.id ? null : a.id;
+        this.setCapturing(next);
+        this.handlers?.onCaptureStart(next);
+      });
+      bindList.appendChild(btn);
+    }
+    q<HTMLInputElement>("#setVolume").addEventListener("input", (e) => this.handlers?.onVolume((e.target as HTMLInputElement).valueAsNumber));
+    q<HTMLInputElement>("#setMuted").addEventListener("change", (e) => this.handlers?.onMuted((e.target as HTMLInputElement).checked));
+    q<HTMLSelectElement>("#setCamera").addEventListener("change", (e) => this.handlers?.onDefaultCamera((e.target as HTMLSelectElement).value));
+    q<HTMLInputElement>("#setLowfx").addEventListener("change", (e) => this.handlers?.onLowfx((e.target as HTMLInputElement).checked));
+    q<HTMLInputElement>("#setShowFps").addEventListener("change", (e) => this.handlers?.onShowFps((e.target as HTMLInputElement).checked));
+    q<HTMLButtonElement>("#photoBtn").addEventListener("click", () => this.handlers?.onPhoto());
+    q<HTMLButtonElement>("#photoExitBtn").addEventListener("click", () => this.handlers?.onPhoto());
+    q<HTMLButtonElement>("#snapshotBtn").addEventListener("click", () => this.handlers?.onSnapshot());
+    const resetBtn = q<HTMLButtonElement>("#resetProfileBtn");
+    resetBtn.addEventListener("click", () => {
+      if (this.resetArmed) {
+        this.resetArmed = false; window.clearTimeout(this.resetTimer);
+        resetBtn.textContent = "🗑 重置檔案 Reset profile";
+        this.handlers?.onResetProfile();
+      } else {
+        this.resetArmed = true;
+        resetBtn.textContent = "⚠ 再按一次確定重置？Click again to confirm";
+        this.resetTimer = window.setTimeout(() => { this.resetArmed = false; resetBtn.textContent = "🗑 重置檔案 Reset profile"; }, 4000);
+      }
+    });
+  }
+
+  refreshSettings(p: ProfileData) {
+    this.lastProfile = p;
+    const q = <T extends HTMLElement>(sel: string) => this.root.querySelector(sel) as T;
+    (q<HTMLInputElement>("#setVolume")).value = String(p.settings.volume);
+    (q<HTMLInputElement>("#setMuted")).checked = p.settings.muted;
+    (q<HTMLSelectElement>("#setCamera")).value = p.settings.defaultCamera;
+    (q<HTMLInputElement>("#setLowfx")).checked = p.settings.lowfx;
+    (q<HTMLInputElement>("#setShowFps")).checked = p.settings.showFps;
+    this.el.profileSummary.textContent = `NT$ ${Math.round(p.money).toLocaleString()} · 送達 ${p.lifetime.deliveries} 趟 · 里程 ${p.lifetime.totalDistanceKm.toFixed(1)} km · 累計收入 NT$ ${Math.round(p.lifetime.totalEarningsNT).toLocaleString()}`;
+    for (const a of BIND_ACTIONS) {
+      const btn = this.root.querySelector("#bind-" + a.id) as HTMLButtonElement | null;
+      if (!btn) continue;
+      const isCap = this.capturing === a.id;
+      btn.classList.toggle("capturing", isCap);
+      btn.textContent = isCap ? "按任意鍵… (Esc 取消)" : keyLabel(p.keybinds[a.id]);
+    }
+  }
+
+  setCapturing(action: keyof Keybinds | null) {
+    this.capturing = action;
+    if (this.lastProfile) this.refreshSettings(this.lastProfile);
+  }
+  getCapturing() { return this.capturing; }
+  setLowfxNote(text: string) { if (this.el.lowfxNote) this.el.lowfxNote.textContent = text; }
+  setFps(text: string | null) {
+    const el = this.el.fpsCounter;
+    el.style.display = text ? "block" : "none";
+    if (text) el.textContent = text;
+  }
+  setPhotoMode(v: boolean) {
+    this.photoMode = v;
+    this.root.classList.toggle("photo", v);
+  }
+  isPhotoMode() { return this.photoMode; }
 
   hideStart() { this.el.startScreen.style.display = "none"; this.root.classList.add("started"); }
   setPadStatus(text: string) { if (this.el.padStatus) this.el.padStatus.textContent = text; }
