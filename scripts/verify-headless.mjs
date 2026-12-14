@@ -148,14 +148,21 @@ try {
     await ev(`window.__tts.teleportToDepot(window.__tts.state().job.from)`);
     await keyDown("KeyW", "w", 87);
     const t0 = Date.now();
+    // "accelerates" = speed climbs off standstill through the real keyboard
+    // path. Threshold/window are deliberately generous: under SwiftShader the
+    // sim advances ~0.15 s per wall second (dt is clamped), so a 30 s wall
+    // wait is only ~5 s of driving and the old >15 km/h / 30 s pair failed
+    // purely from CPU contention. 10 km/h in a standstill teleport can only
+    // happen if throttle reached the truck.
     let ok = false, kmh = 0;
-    while (Date.now() - t0 < 30000) {
+    const startKmh = Math.abs((await st()).truck.speedKmh);
+    while (Date.now() - t0 < 45000) {
       const s = await st(); kmh = Math.abs(s.truck.speedKmh);
-      if (kmh > 15) { ok = true; break; }
+      if (kmh > 10 && kmh > startKmh + 5) { ok = true; break; }
       await sleep(500);
     }
     await keyUp("KeyW", "w", 87);
-    check("keyboard W accelerates", ok, `speedKmh=${kmh.toFixed(1)}`);
+    check("keyboard W accelerates", ok, `speedKmh=${kmh.toFixed(1)} (from ${startKmh.toFixed(1)})`);
     await keyDown("KeyS", "s", 83); await sleep(1800); await keyUp("KeyS", "s", 83);
   }
 
