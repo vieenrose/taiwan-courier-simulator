@@ -58,14 +58,16 @@ each frame (stronger pedal demand / keyboard steering wins).
 
 **Steering direction is screen-relative.** `DriveInput.steer` is `+1` for
 player LEFT (A / ← / stick left / D-Pad left) and `-1` for player RIGHT,
-and `Truck.update` negates it into the front-wheel pivot angle: the wheel
-pivot/steering-wheel visuals use Babylon `rotation.y`/`rotation.z`, where
-positive means screen-**right** in the chase view (Babylon is left-handed,
-so increasing yaw rotates the nose toward camera-right). So a left key must
-give a **negative** `steerAngle` and a **decreasing** yaw. Reverse is not a
-special case: the wheel angle still follows the input, so backing up with
-left steer swings the nose right — that is real-vehicle behaviour, not the
-playtest inversion (fixed 2026-12-14; see Verification).
+and `Truck.update` negates it into the front-wheel pivot angle: the front
+wheel pivots use Babylon `rotation.y`, where positive points the wheels
+screen-**right** in the chase view (Babylon is left-handed, so increasing
+yaw rotates the nose toward camera-right); the steering-wheel rim applies
+`-steerAngle` to `rotation.z`, so the rim turns the same way as the road
+wheels. So a left key gives a **negative** `steerAngle` and a
+**decreasing** yaw. Reverse is not a special case: the wheel angle still
+follows the input, so backing up with left steer swings the nose right —
+that is real-vehicle behaviour, not the playtest inversion (fixed
+2026-12-14; see Verification).
 
 Gamepad details (W3C *standard* mapping, `navigator.getGamepads()` —
 Xbox controllers and DualShock 4 / DualSense all report this mapping):
@@ -330,9 +332,15 @@ docs/screenshots/   verification screenshots
     inverse by design), and a reverse case (left wheel angle, heading
     mirrors to screen-right = physical). Screenshots
     `docs/screenshots/fix-steer-start.jpg`, `fix-steer-pressing-left.jpg`,
-    `fix-steer-pressing-right.jpg` show the nose swinging the correct way
-    from the player's chase view. Autopilot was re-verified after the
-    fix: full clean delivery in-lane, NET == gross (NT$ 2,430).
+    `fix-steer-pressing-right.jpg` are captured from one fixed elevated
+    three-quarter camera (the default chase camera follows the truck's yaw,
+    which hides the cab behind the trailer): straight, mid-left-turn and
+    mid-right-turn show the nose swinging the correct way against an
+    unchanged lane. Every measured assertion above still uses the real
+    chase camera. Autopilot was re-verified after the fix: full clean
+    delivery NET == gross (NT$ 2,430), with `|road.lateral|` sampled on the
+    open-road leg at mean 1.97 m / max 2.03 m — well inside the 7 m paved
+    half-width, so the negated autopilot still tracks the lane.
 
 Debug/test hooks are exposed as `window.__tts` (used by the headless
 tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,

@@ -125,6 +125,12 @@ try {
     console.log("  screenshot:", name);
   }
 
+  // Shared deterministic road placement, used by the keyboard-acceleration
+  // check and the screen-relative steering cases: straightest road segment
+  // (minimal yaw change over 110 samples), right-lane offset 3.6 m, chase
+  // camera snapped behind, standstill, no autopilot/pad leftovers.
+  const placeOnStraightRoadExpr = `(() => { const t = window.__tts; const w = t.world; const wrapA = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }; let best = 0, bestScore = 1e9; const n = w.samples.length; for (let i = 10; i < n - 120; i++) { const a = w.sampleAtFloat(i), b = w.sampleAtFloat(i + 110); const sc = Math.abs(wrapA(b.yaw - a.yaw)); if (sc < bestScore) { bestScore = sc; best = i; } } const s = w.sampleAtFloat(best); t.setAutopilot(false); t.simulatePad(null); t.truck.setPose(s.pos.x - s.perp.x * 3.6, s.pos.z - s.perp.z * 3.6, s.yaw); t.truck.speed = 0; t.setCamera('chase'); try { t.snapCamera(); } catch (e) {} return { index: best, score: bestScore, yaw: s.yaw, tx: s.pos.x - s.perp.x * 3.6, tz: s.pos.z - s.perp.z * 3.6 }; })()`;
+
   const url = BASE + "?lowfx=1&start=1";
   console.log("navigating", url);
   await S("Page.navigate", { url });
@@ -145,24 +151,22 @@ try {
 
   // ---- keyboard drive ----------------------------------------------------
   {
-    await ev(`window.__tts.teleportToDepot(window.__tts.state().job.from)`);
+    // Deterministic on-road start (straightest segment, lane centre) instead
+    // of the depot spawn: that spawn sits 15 m off the centreline in the yard,
+    // where the off-road speed cap (9 m/s top speed + heavy drag) makes the
+    // original >15 km/h target unreachable and the result CPU-timing
+    // dependent. The assertion itself is unchanged: >15 km/h within 30 s.
+    await ev(placeOnStraightRoadExpr);
     await keyDown("KeyW", "w", 87);
     const t0 = Date.now();
-    // "accelerates" = speed climbs off standstill through the real keyboard
-    // path. Threshold/window are deliberately generous: under SwiftShader the
-    // sim advances ~0.15 s per wall second (dt is clamped), so a 30 s wall
-    // wait is only ~5 s of driving and the old >15 km/h / 30 s pair failed
-    // purely from CPU contention. 10 km/h in a standstill teleport can only
-    // happen if throttle reached the truck.
     let ok = false, kmh = 0;
-    const startKmh = Math.abs((await st()).truck.speedKmh);
-    while (Date.now() - t0 < 45000) {
+    while (Date.now() - t0 < 30000) {
       const s = await st(); kmh = Math.abs(s.truck.speedKmh);
-      if (kmh > 10 && kmh > startKmh + 5) { ok = true; break; }
+      if (kmh > 15) { ok = true; break; }
       await sleep(500);
     }
     await keyUp("KeyW", "w", 87);
-    check("keyboard W accelerates", ok, `speedKmh=${kmh.toFixed(1)} (from ${startKmh.toFixed(1)})`);
+    check("keyboard W accelerates", ok, `speedKmh=${kmh.toFixed(1)}`);
     await keyDown("KeyS", "s", 83); await sleep(1800); await keyUp("KeyS", "s", 83);
   }
 
@@ -204,10 +208,10 @@ try {
       const dotF = p1.fwd.x * p0.fwd.x + p1.fwd.z * p0.fwd.z;
       return { screenTurnAngle: Math.atan2(dotR, dotF), screenTurnSin: dotR, rawYawDelta: wrapAng(p1.yaw - p0.yaw) };
     };
-    const placeSteerExpr = `(() => { const t = window.__tts; const w = t.world; const wrapA = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }; let best = 0, bestScore = 1e9; const n = w.samples.length; for (let i = 10; i < n - 120; i++) { const a = w.sampleAtFloat(i), b = w.sampleAtFloat(i + 110); const sc = Math.abs(wrapA(b.yaw - a.yaw)); if (sc < bestScore) { bestScore = sc; best = i; } } const s = w.sampleAtFloat(best); t.setAutopilot(false); t.simulatePad(null); t.truck.setPose(s.pos.x - s.perp.x * 3.6, s.pos.z - s.perp.z * 3.6, s.yaw); t.truck.speed = 0; t.setCamera('chase'); try { t.snapCamera(); } catch (e) {} return { index: best, score: bestScore, yaw: s.yaw }; })()`;
+    // placement shared with the keyboard-acceleration check (defined above)
     async function steerCase(name, setup, teardown, expectScreenSign, opts = {}) {
       const expectWheelSign = opts.expectWheelSign ?? expectScreenSign; // -1 left wheel, +1 right wheel (Babylon pivot rotation.y)
-      await ev(placeSteerExpr);
+      await ev(placeOnStraightRoadExpr);
       await sleep(900);
       await ev(`window.__tts.debugSetSim({speedKmh:${opts.presetSpeedKmh ?? 25}, fuel:350, dmg:0, cargoDmg:0, fatigue:0})`);
       await sleep(500);
@@ -222,7 +226,7 @@ try {
         if (Math.abs(metric.screenTurnAngle) >= threshold) { p1 = pm; break; }
       }
       if (!p1) { p1 = await steerProbe(); metric = screenTurn(p0, p1); }
-      if (opts.shot) await shot(opts.shot); // keys still down: mid-turn frame
+      if (opts.shot) await fixShot(opts.shot); // keys still down: mid-turn frame
       await teardown();
       await sleep(300);
       const pass = !!p0.camRight && Math.sign(metric.screenTurnAngle) === expectScreenSign && Math.abs(metric.screenTurnAngle) >= 0.20
@@ -235,9 +239,28 @@ try {
       return steerResults[name];
     }
     const W = () => keyDown("KeyW", "w", 87);
-    // start frame (straight, chase camera)
-    await ev(placeSteerExpr); await sleep(900);
-    await shot("fix-steer-start.jpg");
+    // Documentation camera for the fix-steer-*.jpg frames: a FIXED world
+    // pose computed from the pre-steer placement (22 m behind, 4 m to the
+    // vehicle's screen-left, 20 m up — high enough to see the cab past the
+    // trailer — aimed 6 m ahead of the start pose), reused for all three
+    // frames. A fixed camera is what makes the nose swing visible — a camera
+    // that follows the truck's yaw keeps the truck in the same screen pose
+    // and only rotates the scenery. Documentation only — every measured
+    // check (screenTurnAngle, wheel/steering-wheel signs) uses the real
+    // chase camera, and no camera or minimap mirroring is involved.
+    let docPose = null;
+    const fixShot = async (name) => {
+      const p = docPose;
+      const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
+      await ev(`window.__tts.setCamOverride(${(p.tx - fx * 22 - rx * 4).toFixed(3)}, 20, ${(p.tz - fz * 22 - rz * 4).toFixed(3)}, ${(p.tx + fx * 6).toFixed(3)}, 1.5, ${(p.tz + fz * 6).toFixed(3)})`);
+      await sleep(260);
+      await shot(name);
+      await ev(`window.__tts.clearCamOverride()`);
+      await sleep(120);
+    };
+    // start frame (straight; fixed documentation camera)
+    docPose = await ev(placeOnStraightRoadExpr); await sleep(900);
+    await fixShot("fix-steer-start.jpg");
     await steerCase("steer screen-dir keyboard A (primary left) = screen-left", async () => { await W(); await keyDown("KeyA", "a", 65); }, async () => { await keyUp("KeyA", "a", 65); await keyUp("KeyW", "w", 87); }, -1, { shot: "fix-steer-pressing-left.jpg", threshold: 0.42 });
     await steerCase("steer screen-dir keyboard D (primary right) = screen-right", async () => { await W(); await keyDown("KeyD", "d", 68); }, async () => { await keyUp("KeyD", "d", 68); await keyUp("KeyW", "w", 87); }, 1, { shot: "fix-steer-pressing-right.jpg", threshold: 0.42 });
     await steerCase("steer screen-dir ArrowLeft = screen-left", async () => { await W(); await keyDown("ArrowLeft", "ArrowLeft", 37); }, async () => { await keyUp("ArrowLeft", "ArrowLeft", 37); await keyUp("KeyW", "w", 87); }, -1);
@@ -292,9 +315,23 @@ try {
     await ev(`window.__tts.setAutopilot(true); window.__tts.start()`);
     const t0 = Date.now();
     let s;
+    let latN = 0, latSum = 0, latMax = 0;
+    const latVals = [];
     while (Date.now() - t0 < 360000) {
       s = await st();
       if (s.job.phase === "summary") break;
+      // In-lane metric for the open-road leg only. Depot yards sit 15 m off
+      // the centreline by design (zoneCenter = roadPoint + outward*15) and the
+      // autopilot leaves the lane inside its 80 m approach, so skip samples
+      // within 150 m of ANY depot (pickup yard exit and delivery yard entry).
+      // |road.lateral| is the distance from the road centreline; the autopilot
+      // drives the 3.6 m lane offset and the paved half-width is 7 m, so an
+      // inverted steer would blow past this within seconds.
+      const nearDepot = s.depots.some((d) => Math.hypot(s.truck.x - d.x, s.truck.z - d.z) < 150);
+      if (!nearDepot) {
+        const l = Math.abs(s.road.lateral);
+        latN++; latSum += l; latMax = Math.max(latMax, l); latVals.push(l);
+      }
       await sleep(1200);
     }
     await ev(`window.__tts.setAutopilot(false)`);
@@ -305,6 +342,11 @@ try {
       && s.job.cargoPenaltyNT === 0 && s.job.fatiguePenaltyNT === 0 && s.job.finesNT === 0,
       JSON.stringify(cleanInfo));
     check("clean delivery credits profile money by NET", s.money === 5000 + s.job.netPay, `money=${s.money} net=${s.job.netPay}`);
+    latVals.sort((a, b) => a - b);
+    const latMean = latN ? latSum / latN : 0;
+    const latP95 = latVals.length ? latVals[Math.min(latVals.length - 1, Math.floor(latVals.length * 0.95))] : 0;
+    check("autopilot stays in lane on the open-road leg", latN >= 20 && latMean <= 6 && latMax <= 12,
+      `mean|road.lateral|=${latMean.toFixed(2)} m p95=${latP95.toFixed(2)} m max=${latMax.toFixed(2)} m over ${latN} samples (lane centre 3.6 m, paved half-width 7 m)`);
     await sleep(600);
     await shot("p1-summary-clean.jpg");
     await ev(`window.__tts.nextJob()`);
