@@ -632,7 +632,10 @@ async function init() {
     }
     const desiredYaw = Math.atan2(tx - truck.x, tz - truck.z);
     const diff = wrapAngle(desiredYaw - truck.yaw);
-    const steer = clamp(diff / 0.42, -1, 1);
+    // Autopilot works in yaw space (diff>0 = need yaw increase), but the
+    // truck layer maps DriveInput.steer +1 (player left) to a yaw DECREASE
+    // (Babylon LH: yaw+ is screen-right — see Truck.update), so negate.
+    const steer = clamp(-diff / 0.42, -1, 1);
     let throttle = 0, brake = 0;
     if (truck.speed < desiredSpeed - 0.4) throttle = 1;
     else if (truck.speed > desiredSpeed + 1.2) brake = 1;

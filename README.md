@@ -56,6 +56,17 @@ each frame (stronger pedal demand / keyboard steering wins).
 | Photo mode (clean HUD + snapshot in pause menu) | `F` | — | — |
 | Hold to refuel / repair / rest at a service zone | hold `E` / `Enter` | hold **A** / Cross | hold **Cross** |
 
+**Steering direction is screen-relative.** `DriveInput.steer` is `+1` for
+player LEFT (A / ← / stick left / D-Pad left) and `-1` for player RIGHT,
+and `Truck.update` negates it into the front-wheel pivot angle: the wheel
+pivot/steering-wheel visuals use Babylon `rotation.y`/`rotation.z`, where
+positive means screen-**right** in the chase view (Babylon is left-handed,
+so increasing yaw rotates the nose toward camera-right). So a left key must
+give a **negative** `steerAngle` and a **decreasing** yaw. Reverse is not a
+special case: the wheel angle still follows the input, so backing up with
+left steer swings the nose right — that is real-vehicle behaviour, not the
+playtest inversion (fixed 2026-12-14; see Verification).
+
 Gamepad details (W3C *standard* mapping, `navigator.getGamepads()` —
 Xbox controllers and DualShock 4 / DualSense all report this mapping):
 
@@ -299,6 +310,29 @@ docs/screenshots/   verification screenshots
     keyboard, simulatePad RT + steering, autopilot delivery
     NT$ 2,430) reported **zero** page errors, so the two Babylon
     synthetic-pad errors from v1 did not reproduce.
+  - **Steering direction (screen-relative) — regression suite**, added
+    with the 2026-12-14 bugfix (owner playtest: A turned the truck
+    right, D left; the pre-fix headless check only compared raw yaw
+    deltas, which have the opposite sign convention in Babylon's
+    left-handed space, so it passed while the player saw reversed
+    steering). The harness now places the truck on the straightest road
+    segment, chase camera snapped behind it, presets 25 km/h via
+    `debugSetSim` and steers through the **real** input paths while
+    logging `screenTurnAngle = atan2(F1·R0, F1·F0)` — angle from the
+    pre-steer forward `F0` to the new forward `F1`, measured against the
+    initial chase-camera right vector `R0 = camera.getDirection(Right())`
+    (horizontal). Positive = nose swung toward **screen-right**,
+    negative = screen-left. Asserted (all pass): keyboard A = left,
+    D = right, ← = left, → = right, pad stick left/right, D-Pad
+    left/right, rebound steer keys J/L = left/right, plus wheel-pivot and
+    steering-wheel sign agreement with each (`steerAngle`,
+    `frontWheelPivots[0].rotation.y`; `steeringSpin.rotation.z` is the
+    inverse by design), and a reverse case (left wheel angle, heading
+    mirrors to screen-right = physical). Screenshots
+    `docs/screenshots/fix-steer-start.jpg`, `fix-steer-pressing-left.jpg`,
+    `fix-steer-pressing-right.jpg` show the nose swinging the correct way
+    from the player's chase view. Autopilot was re-verified after the
+    fix: full clean delivery in-lane, NET == gross (NT$ 2,430).
 
 Debug/test hooks are exposed as `window.__tts` (used by the headless
 tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,

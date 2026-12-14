@@ -7,7 +7,9 @@
 // test-only __tts.debugSetSim hook where a test says so.
 //
 // Usage: npm run build && node scripts/verify-headless.mjs
-// Screenshots land in docs/screenshots/p0-*.jpg / p1-*.jpg.
+// Screenshots land in docs/screenshots/p0-*.jpg / p1-*.jpg / fix-steer-*.jpg
+// (fix-steer-*: steering-direction regression — start / pressing-left /
+// pressing-right mid-turn, captured in the screen-relative steer section).
 
 import { spawn } from "node:child_process";
 import { writeFileSync, mkdirSync } from "node:fs";
@@ -169,6 +171,99 @@ try {
     await ev(`window.__tts.simulatePad(null)`);
     check("simulatePad RT throttle + stick steer", thr > 0.5 && Math.abs(ps2.pad?.steer ?? 0) > 0.1,
       `throttle=${thr} steer=${ps2.pad?.steer}`);
+  }
+
+  // ---- steering direction: SCREEN-relative sign (regression) -------------
+  // Metric: screenTurnAngle = atan2(F1·R0, F1·F0), where F0/F1 are the truck's
+  // unit forward (sin yaw, cos yaw) before/after steering and R0 is the
+  // INITIAL chase-camera right vector (camera.getDirection(Vector3.Right()),
+  // horizontal component). Positive = nose rotated toward camera-right =
+  // screen-right; negative = screen-left. This is deliberately NOT raw yaw
+  // delta: Babylon is left-handed, so camera-right happens to align with
+  // increasing yaw, which is exactly how the original bug (steerLeft turning
+  // screen-right) hid from yaw-only checks. Validated visually against the
+  // Fugang road sign (placed on the road-outward side, seen screen-right).
+  // Speed is preset via the documented debug hook (25 km/h) so the yaw rate
+  // is useful immediately at SwiftShader frame rates; steering/throttle
+  // themselves always go through the real keyboard/pad input paths.
+  const steerResults = {};
+  {
+    const wrapAng = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+    const steerProbe = () => ev(`(() => { const t = window.__tts; const cam = t.camera; const truck = t.truck; const V = cam.position.constructor; let right = null; try { right = cam.getDirection(V.Right()); } catch (e) {} const s = t.state(); return { yaw: truck.yaw, steerAngle: truck.steerAngle, speedKmh: truck.speed * 3.6, fwd: { x: Math.sin(truck.yaw), z: Math.cos(truck.yaw) }, camRight: right ? { x: right.x, y: right.y, z: right.z } : null, wheelPivotY: truck.frontWheelPivots?.[0]?.rotation?.y ?? null, steeringSpinZ: truck.steeringSpin?.rotation?.z ?? null, padSteer: s.pad?.steer ?? null, cameraMode: s.cameraMode }; })()`);
+    const screenTurn = (p0, p1) => {
+      const R = p0.camRight; const rl = Math.hypot(R.x, R.z);
+      const rx = R.x / rl, rz = R.z / rl;
+      const dotR = p1.fwd.x * rx + p1.fwd.z * rz;
+      const dotF = p1.fwd.x * p0.fwd.x + p1.fwd.z * p0.fwd.z;
+      return { screenTurnAngle: Math.atan2(dotR, dotF), screenTurnSin: dotR, rawYawDelta: wrapAng(p1.yaw - p0.yaw) };
+    };
+    const placeSteerExpr = `(() => { const t = window.__tts; const w = t.world; const wrapA = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }; let best = 0, bestScore = 1e9; const n = w.samples.length; for (let i = 10; i < n - 120; i++) { const a = w.sampleAtFloat(i), b = w.sampleAtFloat(i + 110); const sc = Math.abs(wrapA(b.yaw - a.yaw)); if (sc < bestScore) { bestScore = sc; best = i; } } const s = w.sampleAtFloat(best); t.setAutopilot(false); t.simulatePad(null); t.truck.setPose(s.pos.x - s.perp.x * 3.6, s.pos.z - s.perp.z * 3.6, s.yaw); t.truck.speed = 0; t.setCamera('chase'); try { t.snapCamera(); } catch (e) {} return { index: best, score: bestScore, yaw: s.yaw }; })()`;
+    async function steerCase(name, setup, teardown, expectScreenSign, opts = {}) {
+      const expectWheelSign = opts.expectWheelSign ?? expectScreenSign; // -1 left wheel, +1 right wheel (Babylon pivot rotation.y)
+      await ev(placeSteerExpr);
+      await sleep(900);
+      await ev(`window.__tts.debugSetSim({speedKmh:${opts.presetSpeedKmh ?? 25}, fuel:350, dmg:0, cargoDmg:0, fatigue:0})`);
+      await sleep(500);
+      const p0 = await steerProbe();
+      await setup();
+      const threshold = opts.threshold ?? 0.30;
+      const t0 = Date.now(); let p1 = null, metric = null;
+      while (Date.now() - t0 < 30000) {
+        await sleep(350);
+        const pm = await steerProbe();
+        metric = screenTurn(p0, pm);
+        if (Math.abs(metric.screenTurnAngle) >= threshold) { p1 = pm; break; }
+      }
+      if (!p1) { p1 = await steerProbe(); metric = screenTurn(p0, p1); }
+      if (opts.shot) await shot(opts.shot); // keys still down: mid-turn frame
+      await teardown();
+      await sleep(300);
+      const pass = !!p0.camRight && Math.sign(metric.screenTurnAngle) === expectScreenSign && Math.abs(metric.screenTurnAngle) >= 0.20
+        && Math.sign(p1.steerAngle) === expectWheelSign && Math.sign(p1.wheelPivotY) === expectWheelSign
+        && Math.sign(p1.steeringSpinZ) === -expectWheelSign
+        && (opts.padSteerSign === undefined || Math.sign(p1.padSteer) === opts.padSteerSign);
+      steerResults[name] = { ...metric, steerAngle: p1.steerAngle, wheelPivotY: p1.wheelPivotY, steeringSpinZ: p1.steeringSpinZ, padSteer: p1.padSteer };
+      check(name, pass,
+        `screenTurnAngle=${metric.screenTurnAngle.toFixed(3)} screenTurnSin=${metric.screenTurnSin.toFixed(3)} rawYawDelta=${metric.rawYawDelta.toFixed(3)} steerAngle=${p1.steerAngle.toFixed(3)} wheelPivotY=${p1.wheelPivotY.toFixed(3)} steeringSpinZ=${p1.steeringSpinZ.toFixed(3)} padSteer=${p1.padSteer} speedKmh=${p1.speedKmh.toFixed(1)}`);
+      return steerResults[name];
+    }
+    const W = () => keyDown("KeyW", "w", 87);
+    // start frame (straight, chase camera)
+    await ev(placeSteerExpr); await sleep(900);
+    await shot("fix-steer-start.jpg");
+    await steerCase("steer screen-dir keyboard A (primary left) = screen-left", async () => { await W(); await keyDown("KeyA", "a", 65); }, async () => { await keyUp("KeyA", "a", 65); await keyUp("KeyW", "w", 87); }, -1, { shot: "fix-steer-pressing-left.jpg", threshold: 0.42 });
+    await steerCase("steer screen-dir keyboard D (primary right) = screen-right", async () => { await W(); await keyDown("KeyD", "d", 68); }, async () => { await keyUp("KeyD", "d", 68); await keyUp("KeyW", "w", 87); }, 1, { shot: "fix-steer-pressing-right.jpg", threshold: 0.42 });
+    await steerCase("steer screen-dir ArrowLeft = screen-left", async () => { await W(); await keyDown("ArrowLeft", "ArrowLeft", 37); }, async () => { await keyUp("ArrowLeft", "ArrowLeft", 37); await keyUp("KeyW", "w", 87); }, -1);
+    await steerCase("steer screen-dir ArrowRight = screen-right", async () => { await W(); await keyDown("ArrowRight", "ArrowRight", 39); }, async () => { await keyUp("ArrowRight", "ArrowRight", 39); await keyUp("KeyW", "w", 87); }, 1);
+    await steerCase("steer screen-dir pad stick left = screen-left", async () => { await ev(`window.__tts.simulatePad({axes:[-0.8,0,0,0],buttons:{7:0.7}})`); }, async () => { await ev(`window.__tts.simulatePad(null)`); }, -1, { padSteerSign: 1 });
+    await steerCase("steer screen-dir pad stick right = screen-right", async () => { await ev(`window.__tts.simulatePad({axes:[0.8,0,0,0],buttons:{7:0.7}})`); }, async () => { await ev(`window.__tts.simulatePad(null)`); }, 1, { padSteerSign: -1 });
+    await steerCase("steer screen-dir pad D-Pad left = screen-left", async () => { await ev(`window.__tts.simulatePad({axes:[0,0,0,0],buttons:{7:0.7,14:1}})`); }, async () => { await ev(`window.__tts.simulatePad(null)`); }, -1, { padSteerSign: 1 });
+    await steerCase("steer screen-dir pad D-Pad right = screen-right", async () => { await ev(`window.__tts.simulatePad({axes:[0,0,0,0],buttons:{7:0.7,15:1}})`); }, async () => { await ev(`window.__tts.simulatePad(null)`); }, 1, { padSteerSign: -1 });
+    // rebound steering keys (Phase 0 path): steerLeft -> KeyJ, steerRight -> KeyL, via the real Settings capture
+    {
+      await ev(`window.__tts.setPaused(true); document.querySelector('#bind-steerLeft').click()`);
+      await keyDown("KeyJ", "j", 74); await keyUp("KeyJ", "j", 74); await sleep(250);
+      await ev(`document.querySelector('#bind-steerRight').click()`);
+      await keyDown("KeyL", "l", 76); await keyUp("KeyL", "l", 76); await sleep(250);
+      await ev(`window.__tts.setPaused(false)`);
+      const rb = await ev(`window.__tts.state().profile.keybinds.steerLeft + '/' + window.__tts.state().profile.keybinds.steerRight`);
+      check("rebound steer binds capture KeyJ/KeyL", rb === "KeyJ/KeyL", rb);
+    }
+    await steerCase("steer screen-dir rebound KeyJ (steerLeft) = screen-left", async () => { await W(); await keyDown("KeyJ", "j", 74); }, async () => { await keyUp("KeyJ", "j", 74); await keyUp("KeyW", "w", 87); }, -1);
+    await steerCase("steer screen-dir rebound KeyL (steerRight) = screen-right", async () => { await W(); await keyDown("KeyL", "l", 76); }, async () => { await keyUp("KeyL", "l", 76); await keyUp("KeyW", "w", 87); }, 1);
+    {
+      await ev(`window.__tts.setPaused(true); document.querySelector('#bind-steerLeft').click()`);
+      await keyDown("KeyA", "a", 65); await keyUp("KeyA", "a", 65); await sleep(250);
+      await ev(`document.querySelector('#bind-steerRight').click()`);
+      await keyDown("KeyD", "d", 68); await keyUp("KeyD", "d", 68); await sleep(250);
+      await ev(`window.__tts.setPaused(false)`); await sleep(300);
+      const rb = await ev(`window.__tts.state().profile.keybinds.steerLeft + '/' + window.__tts.state().profile.keybinds.steerRight`);
+      check("steer binds restored to KeyA/KeyD", rb === "KeyA/KeyD", rb);
+    }
+    // reverse is physical: left wheel angle, but heading mirrors (screen-right while reversing)
+    await steerCase("steer reverse: A wheel-left but heading mirrors screen-right (physical)", async () => { await keyDown("KeyS", "s", 83); await keyDown("KeyA", "a", 65); }, async () => { await keyUp("KeyA", "a", 65); await keyUp("KeyS", "s", 83); }, 1, { expectWheelSign: -1, presetSpeedKmh: -18, threshold: 0.25 });
+    await ev(`window.__tts.simulatePad(null); window.__tts.setCamera('chase'); window.__tts.debugSetSim({speedKmh:0})`);
+    console.log("steer screenTurnAngles:", JSON.stringify(steerResults));
   }
 
   // ---- cab camera ----------------------------------------------------------

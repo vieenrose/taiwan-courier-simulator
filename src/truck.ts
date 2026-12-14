@@ -8,7 +8,8 @@ import type { Collider, ConeProp } from "./world";
 export interface DriveInput {
   throttle: number; // 0..1
   brake: number;    // 0..1 (brake, or reverse when stopped)
-  steer: number;    // -1 (right/D) .. +1 (left/A)
+  steer: number;    // -1 (player RIGHT / D) .. +1 (player LEFT / A), screen-relative.
+                    // Truck.update negates it into steerAngle (Babylon rotation.y+ = screen-right).
   handbrake: boolean;
 }
 
@@ -17,7 +18,7 @@ export interface TruckTelemetry {
   speedKmh: number;
   rpm: number;
   gear: string;
-  steeringAngle: number;  // rad, visual front wheel
+  steeringAngle: number;  // rad, visual front wheel pivot rotation.y (+ = wheel pointing screen-right)
   heading: number;        // yaw tractor
   trailerHeading: number;
   x: number; z: number;
@@ -992,7 +993,16 @@ export class Truck {
     // --- speed-sensitive steering ---
     const absSpeed = Math.abs(this.speed);
     const maxSteer = 0.62 / (1 + absSpeed * 0.09); // rad at front wheels (less at speed)
-    const steerTarget = input.steer * maxSteer;
+    // SIGN (steering-direction fix): DriveInput.steer is +1 = player LEFT,
+    // but this steerAngle is the front-wheel pivot's Babylon rotation.y, and
+    // in Babylon's left-handed view rotation.y+ / yaw+ rotates the nose
+    // toward the RIGHT of the chase camera (camera local +X; the same side
+    // as the road signs placed along road "outward" = d(forward)/dyaw).
+    // So a left input must produce a NEGATIVE pivot angle: the wheels then
+    // visually point screen-left and yawRate (below, from steerAngle)
+    // decreases yaw — the nose swings screen-left. In reverse the same
+    // wheel angle naturally mirrors the heading change (real vehicle).
+    const steerTarget = -input.steer * maxSteer;
     // steering moves faster than it returns for a heavy-truck feel
     const rate = input.steer !== 0 ? 2.6 : 3.6;
     this.steerAngle += clamp(steerTarget - this.steerAngle, -rate * dt, rate * dt);
