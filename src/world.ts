@@ -4,7 +4,7 @@ import {
   Texture, VertexBuffer,
 } from "@babylonjs/core";
 import {
-  asphaltMaterial, grassMaterial, buildingMaterial, signMaterial, shopSignMaterial, solidMaterial,
+  asphaltMaterial, grassMaterial, buildingMaterial, signMaterial, shopSignMaterial, solidMaterial, paddyMaterial, wetSandMaterial,
   sandMaterial, concreteMaterial, rockMaterial, corrugatedMaterial, rollerDoorMaterial, gravelMaterial, oceanMaterial,
   foamMaterial, metalMaterial, plateMaterial,
 } from "./textures";
@@ -83,7 +83,6 @@ export class World {
     this.buildKmPostsAndWarnings();
     this.buildSpeedCameras();
     this.buildTrafficAndCones();
-    this.buildClouds();
     this.buildGuardrailsPolesBridgeStore();
     buildSceneryDetail(this);
   }
@@ -213,24 +212,40 @@ export class World {
     }
     const oceanMat = oceanMaterial(scene);
     this.oceanTex = (((oceanMat as any).diffuseTexture ?? (oceanMat as any).albedoTexture) as Texture) ?? null;
-    const ocean = MeshBuilder.CreateGround("ocean", { width: 600, height: 1200 }, scene);
-    ocean.position.set(565, 0.05, 0); ocean.material = oceanMat;
+    // Sea surface sits 8 mm above the beach so the waterline is a clean
+    // intersection at x ~= 264.5, not a 14 cm cliff of sand/water.
+    const ocean = MeshBuilder.CreateGround("ocean", { width: 602, height: 1200 }, scene);
+    ocean.position.set(565, 0.168, 0); ocean.material = oceanMat;
     const sand = MeshBuilder.CreateBox("shore", { width: 18, height: 0.18, depth: 800 }, scene);
     sand.position.set(256, 0.07, 0); sand.material = sandMaterial(scene); sand.receiveShadows = true;
-    // dark wet-sand band right where the wash meets the beach
-    const wet = MeshBuilder.CreateBox("shoreWet", { width: 5.5, height: 0.02, depth: 800 }, scene);
-    wet.position.set(261.2, 0.175, 0);
-    wet.material = solidMaterial(scene, "wetSandMat", "#8c7b5c");
-    // v5: animated foam wash ribbons (alpha-tested texture, two offset bands)
+    // Wet-sand band: alpha gradient over the last 8 m of beach, dark and
+    // specular at the wash, transparent towards the dry sand.
+    const wet = MeshBuilder.CreatePlane("shoreWet", { width: 9.0, height: 800 }, scene);
+    wet.rotation.x = Math.PI / 2;
+    wet.position.set(260.5, 0.166, 0);
+    wet.material = wetSandMaterial(scene, "shoreWet");
+    wet.isPickable = false;
+    // Alpha-blended foam ribbons, straddling the waterline. The texture's
+    // vertical bands map to continuous foam lines parallel to the shore.
     const foamMat = foamMaterial(scene, "shoreFoam");
     this.foamTex = foamMat.diffuseTexture as Texture;
-    for (const [fx, fw, fa] of [[262.6, 4.6, 0.85], [266.4, 2.6, 0.55], [259.6, 1.7, 0.42]] as [number, number, number][]) {
-      const foam = MeshBuilder.CreateBox("shoreFoam", { width: fw, height: 0.05, depth: 800 }, scene);
-      foam.position.set(fx, 0.155, 0);
+    for (const [fx, fw, fa, y] of [[263.6, 2.0, 0.45, 0.176], [265.7, 1.4, 0.22, 0.174], [264.0, 0.35, 0.55, 0.178]] as [number, number, number, number][]) {
+      const foam = MeshBuilder.CreatePlane("shoreFoam", { width: fw, height: 800 }, scene);
+      foam.rotation.x = Math.PI / 2;
+      foam.position.set(fx, y, 0);
+      // StandardMaterial.clone() clones the DynamicTexture on this Babylon
+      // build; a cloned DynamicTexture has an empty canvas (measured: 0
+      // non-transparent pixels), so the v6 foam was invisible. Share the
+      // original texture explicitly and only vary the per-band alpha.
       const fm = foamMat.clone("shoreFoamMat" + fx) as StandardMaterial;
+      const foamTexShared = foamMat.diffuseTexture;
+      fm.diffuseTexture = foamTexShared;
+      fm.opacityTexture = foamTexShared;
+      fm.useAlphaFromDiffuseTexture = true;
       fm.alpha = fa;
       foam.material = fm;
       foam.isPickable = false;
+      foam.receiveShadows = false;
     }
     // concrete seawall segments along the coast (gaps at the depot frontages),
     // merged into a single mesh
@@ -586,8 +601,8 @@ export class World {
         const idx = this.wrapIdx(baseIdx + Math.floor((rnd() - 0.5) * 100));
         const s = this.sampleAtFloat(idx);
         const side = rnd() < 0.62 ? 1 : -1;
-        const distOut = 19 + rnd() * 34;
-        const along = (rnd() - 0.5) * 36;
+        const distOut = 13 + rnd() * 15;
+        const along = (rnd() - 0.5) * 30;
         const pos = s.pos.clone()
           .addInPlace(s.perp.multiplyByFloats(side * distOut, 0, side * distOut))
           .addInPlace(s.tangent.multiplyByFloats(along, 0, along));
@@ -622,17 +637,45 @@ export class World {
         }
         if (i % 3 === 0) {
           const [txt, bg] = shopTexts[shopIdx % shopTexts.length]; shopIdx++;
-          const sm = MeshBuilder.CreatePlane("shopSign", { width: 6, height: 2.2 }, scene);
+          // Sign sits above the shop awning, never across it. Its height is
+          // capped so a low 6 m building still has a clean storefront band.
+          const signH = Math.min(2.2, Math.max(1.5, hgt * 0.26));
+          // Mount on the actual flat facade (snapped to its local axis) and
+          // keep the board inside the face width. v5 used the diagonal
+          // building-to-road vector, which put the board across the corner
+          // where the side wall clipped it.
+          // Use the same nearest-road face as the facade-window pass in
+          // scenery.ts. The building placement sample can be displaced along
+          // the road (the "along" jitter), and on a curve its axis choice can
+          // differ from the nearest sample to the finished building, which
+          // put the v6 sign around the corner from its windows.
+          const roadNear = this.nearestIndex(pos.x, pos.z);
+          const roadS = this.sampleAtFloat(roadNear.index);
+          const toRoad = roadS.pos.subtract(pos); toRoad.y = 0; toRoad.normalize();
+          // The building is yaw-rotated, so use its LOCAL axes exactly like
+          // the facade recess pass (scenery.ts). Snapping the sign to world
+          // X/Z put it around the corner from the windows.
+          const brot = b.rotation.y;
+          const bax = new Vector3(Math.cos(brot), 0, -Math.sin(brot));
+          const baz = new Vector3(Math.sin(brot), 0, Math.cos(brot));
+          const faceIsX = Math.abs(toRoad.dot(bax)) >= Math.abs(toRoad.dot(baz));
+          const faceSign = (faceIsX ? toRoad.dot(bax) : toRoad.dot(baz)) >= 0 ? 1 : -1;
+          const normal = (faceIsX ? bax : baz).scale(faceSign);
+          const halfFace = faceIsX ? wdt / 2 : dep / 2;
+          const faceWidth = faceIsX ? dep : wdt;
+          const signW = Math.min(signH * 2.6, Math.max(2.2, faceWidth * 0.72));
+          const signY = Math.min(hgt - signH / 2 - 0.9, 4.8);
+          const off = halfFace + 0.35;
+          const sm = MeshBuilder.CreatePlane("shopSign", { width: signW, height: signH }, scene);
           sm.material = shopSignMaterial(scene, "shop_" + shopIdx, txt, bg);
-          const toRoad = s.pos.subtract(pos); toRoad.y = 0; toRoad.normalize();
-          const off = Math.max(wdt, dep) / 2 + 0.35;
-          sm.position.set(pos.x + toRoad.x * off, hgt * 0.55, pos.z + toRoad.z * off);
-          sm.rotation.y = Math.atan2(-toRoad.x, -toRoad.z);
-          // striped shop awning below the sign
-          const awn = MeshBuilder.CreateBox("shopAwning", { width: 6.4, height: 0.12, depth: 2.2 }, scene);
-          awn.material = solidMaterial(scene, "awningMat" + shopIdx, bg);
-          awn.position.set(pos.x + toRoad.x * (off + 0.8), hgt * 0.42, pos.z + toRoad.z * (off + 0.8));
-          awn.rotation.y = Math.atan2(toRoad.x, toRoad.z); awn.rotation.x = -0.42;
+          sm.metadata = { text: txt, bg, shopIdx };
+          sm.position.set(pos.x + normal.x * off, signY, pos.z + normal.z * off);
+          sm.rotation.y = Math.atan2(-normal.x, -normal.z);
+          // dark backing panel so the sign is a mounted board, not a floating plane
+          const backing = MeshBuilder.CreateBox("shopSignBack", { width: signW + 0.16, height: signH + 0.16, depth: 0.10 }, scene);
+          backing.material = solidMaterial(scene, "shopSignBackMat", "#33332e");
+          backing.position.set(pos.x + normal.x * (off - 0.07), signY, pos.z + normal.z * (off - 0.07));
+          backing.rotation.y = Math.atan2(-normal.x, -normal.z);
         }
       }
     }
@@ -672,7 +715,7 @@ export class World {
       const stoneMat = solidMaterial(scene, "templeStoneMat", "#9a958a");
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
         const eave = MeshBuilder.CreateBox("templeEaveTip", { width: 1.6, height: 0.22, depth: 1.6 }, scene);
-        eave.material = gold; eave.position.set(sx * 8.2, 8.6, sz * 5.4); eave.rotation.set(sz * 0.35, 0, -sx * 0.35); eave.parent = root;
+        eave.material = gold; eave.position.set(sx * 7.4, 6.85, sz * 4.75); eave.rotation.set(sz * 0.35, 0, -sx * 0.35); eave.parent = root;
       }
       for (const sx of [-1, 1]) {
         const orb = MeshBuilder.CreateSphere("templeRidgeOrb", { diameter: 1.1, segments: 8 }, scene);
@@ -696,6 +739,21 @@ export class World {
         slBox.material = stoneMat; slBox.position.set(sx * 4.6, 1.95, 7.6); slBox.parent = root;
         const slTop = MeshBuilder.CreateCylinder("stoneLanternTop", { diameterTop: 0.15, diameterBottom: 1.15, height: 0.55, tessellation: 6 }, scene);
         slTop.material = stoneMat; slTop.position.set(sx * 4.6, 2.55, 7.6); slTop.parent = root;
+      }
+      // paired stone guardian lions flanking the steps
+      for (const sx of [-1, 1]) {
+        const lion = MeshBuilder.CreateBox("templeLionBody", { width: 0.75, height: 0.9, depth: 1.15 }, scene);
+        lion.material = stoneMat; lion.position.set(sx * 3.25, 0.45, 7.15); lion.rotation.y = sx * 0.12; lion.parent = root;
+        const head = MeshBuilder.CreateSphere("templeLionHead", { diameter: 0.72, segments: 8 }, scene);
+        head.material = stoneMat; head.position.set(sx * 3.25, 1.12, 6.9); head.scaling.set(1, 0.92, 0.9); head.parent = root;
+        const mane = MeshBuilder.CreateSphere("templeLionMane", { diameter: 0.9, segments: 7 }, scene);
+        mane.material = stoneMat; mane.position.set(sx * 3.25, 1.08, 6.78); mane.scaling.set(1, 0.8, 0.55); mane.parent = root;
+        for (const lx of [-0.22, 0.22]) {
+          const leg = MeshBuilder.CreateBox("templeLionLeg", { width: 0.17, height: 0.42, depth: 0.2 }, scene);
+          leg.material = stoneMat; leg.position.set(sx * 3.25 + lx, 0.21, 7.58); leg.parent = root;
+        }
+        const plinth = MeshBuilder.CreateBox("templeLionPlinth", { width: 0.95, height: 0.28, depth: 1.3 }, scene);
+        plinth.material = stoneMat; plinth.position.set(sx * 3.25, 0.14, 7.15); plinth.parent = root;
       }
       const burner = MeshBuilder.CreateCylinder("incenseBurner", { diameter: 1.5, height: 1.1, tessellation: 10 }, scene);
       burner.material = solidMaterial(scene, "burnerMat", "#5c4a34"); burner.position.set(0, 1.05, 7.4); burner.parent = root;
@@ -756,10 +814,10 @@ export class World {
   private buildRiceAndHills() {
     const scene = this.scene; const rnd = mulberry32(777);
     const riceMats = [
-      solidMaterial(scene, "riceA", "#6ea344"),
-      solidMaterial(scene, "riceB", "#8fbf4d"),
-      solidMaterial(scene, "riceC", "#c9b95c"),
-      solidMaterial(scene, "riceD", "#5d9c6e"),
+      paddyMaterial(scene, "riceA", "#9fbf7a"),
+      paddyMaterial(scene, "riceB", "#b3c98a"),
+      paddyMaterial(scene, "riceC", "#c9c18a"),
+      paddyMaterial(scene, "riceD", "#8fb58a"),
     ];
     // paddies inside the loop (keep well away from the road ring)
     const spots: [number, number, number, number][] = [
@@ -769,24 +827,28 @@ export class World {
     ];
     for (let i = 0; i < spots.length; i++) {
       const [x, z, w, d] = spots[i];
-      const field = MeshBuilder.CreateBox("riceField", { width: w, height: 0.22, depth: d }, scene);
+      const field = MeshBuilder.CreateBox("riceField", { width: w, height: 0.10, depth: d }, scene);
       field.material = riceMats[i % riceMats.length];
-      field.position.set(x, 0.11, z); field.rotation.y = (rnd() - 0.5) * 0.6;
+      field.position.set(x, 0.05, z); field.rotation.y = (rnd() - 0.5) * 0.6;
       field.receiveShadows = true;
+      // low earth bund around the paddy so it is a field, not a floating slab
+      const bundMat = solidMaterial(scene, "paddyBund", "#6e5a3d");
+      for (const [bx, bz, bw, bd] of [[0, d / 2, w + 0.8, 0.5], [0, -d / 2, w + 0.8, 0.5], [w / 2, 0, 0.5, d], [-w / 2, 0, 0.5, d]] as [number, number, number, number][]) {
+        const bund = MeshBuilder.CreateBox("riceBund", { width: bw, height: 0.22, depth: bd }, scene);
+        bund.material = bundMat;
+        bund.position.set(x + bx, 0.11, z + bz);
+        bund.rotation.y = field.rotation.y;
+        bund.receiveShadows = true;
+      }
       // water strips
       const water = solidMaterial(scene, "riceWater" + i, "#7fb2b8", { alpha: 0.55 });
       for (let k = -1; k <= 1; k++) {
         const strip = MeshBuilder.CreateBox("riceStrip", { width: w * 0.94, height: 0.06, depth: 2.2 }, scene);
-        strip.material = water; strip.position.set(x, 0.24, z + k * d * 0.26); strip.rotation.y = field.rotation.y;
+        strip.material = water; strip.position.set(x, 0.115, z + k * d * 0.26); strip.rotation.y = field.rotation.y;
       }
     }
-    // eastern coastal paddies between road and shore
-    for (let i = 0; i < 4; i++) {
-      const field = MeshBuilder.CreateBox("riceCoast", { width: 20, height: 0.22, depth: 42 }, scene);
-      field.material = riceMats[(i + 1) % riceMats.length];
-      field.position.set(248, 0.11, -140 + i * 95);
-      field.receiveShadows = true;
-    }
+    // No paddies on the seaward beach: v5's four riceCoast boxes sat on the
+    // sand between road and surf and read as neon-green floating planes.
     // mountains west / north-west: noise-displaced domes with strata rock texture
     // (instead of v1's flat green cones), some with a secondary shoulder peak
     const rockMat = rockMaterial(scene, "mountainRock");
@@ -980,7 +1042,7 @@ export class World {
       const rock = MeshBuilder.CreateSphere("shoreRock", { diameter: 2, segments: 8 }, scene);
       rock.material = rockMat;
       const rs = coastal ? 0.7 + rnd() * 1.9 : 1 + rnd() * 2.6;
-      let rx = coastal ? 248 + rnd() * 26 : -420 + rnd() * 380;
+      let rx = coastal ? 248 + rnd() * 11 : -420 + rnd() * 380;
       let rz = coastal ? -350 + rnd() * 700 : -380 + rnd() * 760;
       if (!coastal) {
         // keep inland rocks off the road corridor and out of the depots
@@ -1079,19 +1141,32 @@ export class World {
     {
       const startI = Math.floor(0.03 * this.samples.length);
       const endI = Math.floor(0.55 * this.samples.length);
-      const positions: number[] = [], normals: number[] = [], indices: number[] = [];
       const railMat = solidMaterial(scene, "guardrailMat", "#a7b0b6");
       railMat.specularColor = new Color3(0.6, 0.65, 0.7);
       railMat.backFaceCulling = false;
-      let v = 0;
-      for (let i = startI; i <= endI; i += 1) {
-        const smp = this.sampleAtFloat(i);
-        const out = smp.perp.multiplyByFloats(-1, 0, -1);
-        const x = smp.pos.x + out.x * 8.4, z = smp.pos.z + out.z * 8.4;
-        positions.push(x, 0.5, z, x, 0.98, z);
-        normals.push(out.x, 0, out.z, out.x, 0, out.z);
-        if (v >= 2) { const a = v - 2; indices.push(a, v, a + 1, v, v + 1, a + 1); }
-        v += 2;
+      // no rail across depot driveways/aprons (the yard entrance must be open)
+      const nearEntry = (i: number) => {
+        const s = this.sampleAtFloat(i);
+        for (const d of this.depots) {
+          const dx = s.pos.x - d.roadPoint.x, dz = s.pos.z - d.roadPoint.z;
+          if (dx * dx + dz * dz < 22 * 22) return true;
+          const zx = s.pos.x - d.zoneCenter.x, zz = s.pos.z - d.zoneCenter.z;
+          if (zx * zx + zz * zz < 28 * 28) return true;
+        }
+        return false;
+      };
+      const positions: number[] = [], normals: number[] = [], indices: number[] = [];
+      for (let i = startI; i < endI; i++) {
+        if (nearEntry(i) || nearEntry(i + 1)) continue;
+        const s0 = this.sampleAtFloat(i), s1 = this.sampleAtFloat(i + 1);
+        const o0 = s0.perp.multiplyByFloats(-1, 0, -1);
+        const o1 = s1.perp.multiplyByFloats(-1, 0, -1);
+        const x0 = s0.pos.x + o0.x * 8.4, z0 = s0.pos.z + o0.z * 8.4;
+        const x1 = s1.pos.x + o1.x * 8.4, z1 = s1.pos.z + o1.z * 8.4;
+        const base = positions.length / 3;
+        positions.push(x0, 0.5, z0, x0, 0.98, z0, x1, 0.5, z1, x1, 0.98, z1);
+        normals.push(o0.x, 0, o0.z, o0.x, 0, o0.z, o1.x, 0, o1.z, o1.x, 0, o1.z);
+        indices.push(base, base + 2, base + 1, base + 2, base + 3, base + 1);
       }
       const rail = new Mesh("guardrail", scene);
       const vd = new VertexData();
@@ -1099,9 +1174,11 @@ export class World {
       vd.applyToMesh(rail);
       rail.material = railMat;
       const postMat = solidMaterial(scene, "guardPostMat", "#6f777e");
-      // posts at ~4 m spacing (realistic), merged into a single mesh
+      // posts at ~4 m spacing (realistic), merged into a single mesh, also
+      // skipped at depot driveways
       const guardPosts: Mesh[] = [];
       for (let i = startI; i <= endI; i += 2) {
+        if (nearEntry(i) || nearEntry(i + 1) || nearEntry(i - 1)) continue;
         const smp = this.sampleAtFloat(i);
         const out = smp.perp.multiplyByFloats(-1, 0, -1);
         const post = MeshBuilder.CreateBox("guardPost", { width: 0.16, height: 0.95, depth: 0.16 }, scene);
@@ -1611,24 +1688,6 @@ export class World {
           body.applyImpulse(new Vector3((cone.x - fromX) * 2.2, 2.2, (cone.z - fromZ) * 2.2), new Vector3(cone.x, 0.6, cone.z));
         }
       } catch (e) { /* fallback animation below still runs via fallAmt */ }
-    }
-  }
-
-  private buildClouds() {
-    const scene = this.scene;
-    const cloudMat = solidMaterial(scene, "cloudMat", "#ffffff", { alpha: 0.85 });
-    cloudMat.disableLighting = true;
-    cloudMat.emissiveColor = new Color3(0.92, 0.95, 1.0);
-    const rnd = mulberry32(99);
-    for (let i = 0; i < 10; i++) {
-      const root = new TransformNode("cloud" + i, scene);
-      root.position.set(-420 + rnd() * 900, 95 + rnd() * 40, -420 + rnd() * 840);
-      for (let j = 0; j < 4; j++) {
-        const puff = MeshBuilder.CreateSphere("cloudPuff", { diameter: 22 + rnd() * 20, segments: 8 }, scene);
-        puff.material = cloudMat; puff.scaling.y = 0.32;
-        puff.position.set((j - 1.5) * 16, (rnd() - 0.5) * 3, (rnd() - 0.5) * 10);
-        puff.parent = root; puff.isPickable = false;
-      }
     }
   }
 
