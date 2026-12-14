@@ -1,6 +1,6 @@
 import {
   Scene, Vector3, MeshBuilder, StandardMaterial, Color3, TransformNode,
-  Color4, DynamicTexture, Mesh, VertexData, Quaternion, Plane, Texture,
+  Color4, DynamicTexture, Mesh, VertexData, Quaternion, Plane, Texture, Constants,
 } from "@babylonjs/core";
 import {
   solidMaterial, trailerSideMaterial, shopSignMaterial, plateMaterial,
@@ -167,6 +167,8 @@ export class Truck {
   private cabInterior!: TransformNode;
   private steeringSpin!: TransformNode;
   private brakeLightMats: { mat: any; base: Color3 }[] = [];
+  private brakeGlowMeshes: Mesh[] = [];
+  private brakeGlowMat: StandardMaterial | null = null;
   private indicatorMats: { mat: any; base: Color3 }[] = [];
   private indicatorOn = false;
   private blinkT = 0;
@@ -313,20 +315,21 @@ export class Truck {
       // black frit border
       c.strokeStyle = "#14181d"; c.lineWidth = 26; c.strokeRect(0, 0, 1024, 512);
       tex.update();
-      if (USE_PBR) {
-        const m = pbrFromCanvas(scene, "windshieldHint", tex, {
-          metallic: 0.02, roughness: 0.035, normalStrength: 0.7, bumpLevel: 0.2,
-          envIntensity: 2.1, alpha: 0.82,
-        });
-        m.name = "windshieldHintMat";
-        m.emissiveTexture = tex;
-        m.emissiveColor = new Color3(0.46, 0.5, 0.55);
-        m.backFaceCulling = false;
-        return m;
-      }
+      // IMPORTANT (v6): this is an unlit painted windscreen impostor, not a
+      // PBR glass surface. The canvas already contains the interior hint and
+      // the sky reflection; as a PBRMaterial the custom arc panel rendered
+      // pure black in every backlit angle (measured: albedo/emissive texture
+      // pixels are light, material still black), which is why v5/v6 cab
+      // fronts read as a black hole. An unlit StandardMaterial samples the
+      // same canvas identically on all presets and lighting angles.
       const m = new StandardMaterial("windshieldHintMat", scene);
-      m.diffuseTexture = tex; m.specularColor = new Color3(0.72, 0.85, 0.95);
-      m.emissiveColor = new Color3(0.09, 0.11, 0.13); m.backFaceCulling = false;
+      m.diffuseTexture = tex;
+      m.emissiveTexture = tex;
+      m.emissiveColor = new Color3(1, 1, 1);
+      m.disableLighting = true;
+      m.specularColor = new Color3(0, 0, 0);
+      m.alpha = 1;
+      m.backFaceCulling = false;
       return m;
     })();
     const smokedMat: SurfaceMaterial = USE_PBR
@@ -636,6 +639,19 @@ export class Truck {
         const a = (aDeg * Math.PI) / 180;
         B("archTrim", 0.07, 0.14, 0.44, trimMat, sx * 1.26, 0.92 + Math.sin(a) * 0.62, 3.9 + Math.cos(a) * 0.62, cab, a - Math.PI / 2);
       }
+      // v6: pressed-steel bevel strips on the cab's vertical front corner
+      // and a bright lip around the steer fender (catch-light at chase range)
+      for (const aDeg of [22, 45, 68]) {
+        const a = (aDeg * Math.PI) / 180;
+        const r = 0.38;
+        B("cabCornerBevel", 0.035, 2.02, 0.035, aluMatT,
+          sx * (1.25 - r + Math.cos(a) * r), 2.06, 4.80 - r + Math.sin(a) * r, cab, 0, sx > 0 ? -a : a, 0);
+      }
+      for (const aDeg of [25, 55, 90, 125, 155]) {
+        const a = (aDeg * Math.PI) / 180;
+        B("steerFenderLip", 0.05, 0.06, 0.33, aluMatT, sx * 1.262,
+          0.92 + Math.sin(a) * 0.68, 3.9 + Math.cos(a) * 0.68, cab, a - Math.PI / 2);
+      }
       // subtle grime low on the cab sides (two stepped alpha bands),
       // kept clear of the arch opening
       B("cabGrimeLow", 0.03, 0.3, 1.2, grimeMat, sx * 1.27, 1.0, 2.68, cab);
@@ -854,10 +870,18 @@ export class Truck {
     interior.setEnabled(false); // enabled by setCabVisible(false) in cab cam
     this.cabInterior = interior;
     const dashMat = solidMaterial(scene, "dashMat", "#31353b");
+    dashMat.emissiveColor = new Color3(0.07, 0.078, 0.088);
     const seatMat = solidMaterial(scene, "seatMat", "#3d4a63");
+    seatMat.emissiveColor = new Color3(0.10, 0.12, 0.155);
     B("dashPanel", 2.3, 0.52, 0.45, dashMat, 0, 2.6, 4.36, interior);
     B("dashCluster", 0.62, 0.3, 0.08, trimMat, 0.62, 2.72, 4.2, interior, -0.35);
     B("dashCentre", 0.7, 0.34, 0.06, trimMat, 0.05, 2.64, 4.16, interior, -0.2);
+    // low warm dome light + a pale dash top so the cab reads through the glass
+    const cabDomeMat = solidMaterial(scene, "cabDomeMat", "#ffe6b8", { emissive: "#ffd9a0" });
+    B("cabDome", 0.34, 0.05, 0.5, cabDomeMat, 0, 3.08, 2.5, interior);
+    const dashTopMat = solidMaterial(scene, "dashTopMat", "#6b6f75");
+    dashTopMat.emissiveColor = new Color3(0.12, 0.13, 0.14);
+    B("dashTop", 2.24, 0.03, 0.34, dashTopMat, 0, 2.87, 4.22, interior, -0.18);
     for (const sx of [0.62, -0.62]) {
       B("seatBase", 0.62, 0.22, 0.6, seatMat, sx, 1.93, 3.08, interior);
       B("seatBack", 0.62, 1.05, 0.18, seatMat, sx, 2.52, 2.78, interior, -0.12);
@@ -1064,6 +1088,36 @@ export class Truck {
       TB("trailerTail", 0.22, 0.16, 0.05, redMat, sx * 1.02 - 0.13, 1.22, -12.13);
       TB("trailerTailAmber", 0.14, 0.16, 0.05, amberTMat, sx * 1.02 + 0.06, 1.22, -12.13);
       TB("trailerTailClear", 0.1, 0.16, 0.05, plainMat, sx * 1.02 + 0.19, 1.22, -12.13);
+    }
+    // additive brake-light halos (enabled by setBrakeGlow) so the lamps read
+    // in staged/documentation rear shots as well as at night
+    {
+      const glowTex = new DynamicTexture("brakeGlowTex", { width: 128, height: 128 }, scene, false);
+      const gctx = glowTex.getContext() as CanvasRenderingContext2D;
+      gctx.clearRect(0, 0, 128, 128);
+      const grd = gctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+      grd.addColorStop(0, "rgba(255,245,230,1)");
+      grd.addColorStop(0.16, "rgba(255,110,70,0.98)");
+      grd.addColorStop(0.48, "rgba(225,34,20,0.62)");
+      grd.addColorStop(1, "rgba(110,0,0,0)");
+      gctx.fillStyle = grd; gctx.fillRect(0, 0, 128, 128);
+      glowTex.hasAlpha = true; glowTex.update();
+      const gm = new StandardMaterial("brakeGlowMat", scene);
+      gm.diffuseTexture = glowTex; gm.emissiveTexture = glowTex; gm.opacityTexture = glowTex;
+      gm.useAlphaFromDiffuseTexture = true;
+      gm.emissiveColor = new Color3(1, 0.28, 0.18);
+      gm.diffuseColor = new Color3(1, 0.28, 0.18);
+      gm.disableLighting = true;
+      gm.alphaMode = Constants.ALPHA_ADD;
+      gm.backFaceCulling = false;
+      gm.alpha = 0.92;
+      this.brakeGlowMat = gm;
+      for (const sx of [-1, 1]) {
+        const glow = MeshBuilder.CreatePlane("trailerBrakeGlow", { width: 1.05, height: 0.62 }, scene);
+        glow.material = gm; glow.position.set(sx * 1.02, 1.22, -12.2);
+        glow.rotation.y = Math.PI; glow.parent = root; glow.isPickable = false;
+        glow.setEnabled(false); this.brakeGlowMeshes.push(glow);
+      }
     }
     TB("rearDoorSeam", 0.05, 2.55, 0.05, darkMat, 0, 2.48, -12.08);
     // small fleet name high on the rear doors (was a big red sign)
@@ -1367,7 +1421,13 @@ export class Truck {
   setBrakeGlow(k: number) {
     const amt = Math.max(0, Math.min(1, k));
     for (const b of this.brakeLightMats) {
-      b.mat.emissiveColor = b.base.add(new Color3(0.75, 0.06, 0.03).scale(amt));
+      b.mat.emissiveColor = b.base.add(new Color3(2.0, 0.16, 0.06).scale(amt));
+    }
+    if (this.brakeGlowMat) this.brakeGlowMat.alpha = amt > 0.04 ? 0.72 + 0.22 * amt : 0;
+    for (const g of this.brakeGlowMeshes) {
+      g.setEnabled(amt > 0.04);
+      const sc = 0.82 + 0.26 * amt;
+      g.scaling.set(sc, sc, sc);
     }
   }
 

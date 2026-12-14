@@ -4,7 +4,7 @@ import {
 } from "@babylonjs/core";
 
 /** Direction the golden-hour sun light travels (matches main.ts DirectionalLight). */
-export const SUN_TRAVEL = new Vector3(-0.85, -0.42, 0.25).normalize();
+export const SUN_TRAVEL = new Vector3(-0.904, -0.336, 0.267).normalize();
 /** Direction from the world toward the sun (used for the sky disc + env glare). */
 export const SUN_POS = SUN_TRAVEL.scale(-1);
 
@@ -116,6 +116,32 @@ export function buildSky(scene: Scene): Mesh {
   // a few higher, brighter cirrus curls
   for (let i = 0; i < 8; i++) {
     wisp(r() * W, H * (0.58 + r() * 0.35), 90 + r() * 240, 2 + r() * 6, 0.05 + r() * 0.07);
+  }
+  // soft mottled cirrus: many broad low-alpha puffs give the sky a
+  // non-flat, cloud-streaked structure (no oval cloud meshes in the scene)
+  for (let i = 0; i < 90; i++) {
+    const cx = r() * W;
+    const cy = H * (0.54 + r() * 0.42);
+    const rx = 40 + r() * 260;
+    const ry = 5 + r() * 26;
+    const alpha = 0.012 + r() * 0.05;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx);
+    g.addColorStop(0, `rgba(255,252,246,${alpha})`);
+    g.addColorStop(0.55, `rgba(255,250,240,${alpha * 0.6})`);
+    g.addColorStop(1, "rgba(255,250,240,0)");
+    ctx.save();
+    ctx.translate(cx, cy); ctx.scale(1, ry / rx); ctx.translate(-cx, -cy);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(cx, cy, rx, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+  // a few denser high wisps for depth
+  for (let i = 0; i < 10; i++) {
+    wisp(r() * W, H * (0.62 + r() * 0.3), 130 + r() * 300, 3 + r() * 9, 0.06 + r() * 0.08);
+  }
+    // low cirrus band visible just above the horizon in normal driving views
+  for (let i = 0; i < 26; i++) {
+    wisp(r() * W, H * (0.515 + r() * 0.1), 220 + r() * 520, 2 + r() * 8, 0.045 + r() * 0.06);
   }
 
   // seam is blended after all cirrus is drawn; WRAP sampling then has no
@@ -250,6 +276,6 @@ export function buildEnvironment(scene: Scene): RawCubeTexture {
   cube.name = "skyEnvCube";
   cube.gammaSpace = true;
   scene.environmentTexture = cube;
-  scene.environmentIntensity = 0.5;
+  scene.environmentIntensity = 0.22;
   return cube;
 }

@@ -56,15 +56,18 @@ camera.maxZ = 2500;
 camera.inputs.clear();
 
 const hemi = new HemisphericLight("hemi", new Vector3(0.12, 1, 0.06), scene);
-hemi.intensity = IS_LOW ? 0.85 : 0.64;
-hemi.diffuse = new Color3(0.62, 0.72, 0.88);
-hemi.groundColor = new Color3(0.42, 0.4, 0.3);
+// v6: the v5 ambient stack (hemi .42 + env .32 + two fills) was as bright as
+// the sun on horizontal surfaces, so the cast shadow map was there but
+// invisible. The sun is now the dominant source and ambient is a real fill.
+hemi.intensity = IS_LOW ? 0.85 : 0.30;
+hemi.diffuse = new Color3(0.66, 0.72, 0.82);
+hemi.groundColor = new Color3(0.5, 0.42, 0.3);
 
 // golden-hour sun, low in the east (ocean side) so vehicle/depot shadows rake westward
-const sun = new DirectionalLight("sun", new Vector3(-0.85, -0.42, 0.25), scene);
-sun.diffuse = new Color3(1.0, 0.8, 0.55);
-sun.specular = new Color3(1.0, 0.87, 0.66);
-sun.intensity = IS_LOW ? 2.3 : 2.7;
+const sun = new DirectionalLight("sun", IS_LOW ? new Vector3(-0.85, -0.42, 0.25) : new Vector3(-0.904, -0.336, 0.267), scene);
+sun.diffuse = IS_LOW ? new Color3(1.0, 0.83, 0.6) : new Color3(1.0, 0.8, 0.54);
+sun.specular = IS_LOW ? new Color3(1.0, 0.9, 0.75) : new Color3(1.0, 0.86, 0.64);
+sun.intensity = IS_LOW ? 2.3 : 4.0;
 sun.position.set(190, 95, -55);
 sun.orthoLeft = -78; sun.orthoRight = 78; sun.orthoTop = 78; sun.orthoBottom = -78;
 sun.shadowMinZ = 10; sun.shadowMaxZ = 600;
@@ -72,13 +75,13 @@ sun.shadowMinZ = 10; sun.shadowMaxZ = 600;
 // the truck, foliage and sign backs readable without washing out the key.
 if (!IS_LOW) {
   const fillA = new DirectionalLight("fillA", new Vector3(0.38, -0.42, -0.82), scene);
-  fillA.intensity = 0.52;
-  fillA.diffuse = new Color3(0.68, 0.67, 0.64);
-  fillA.specular = new Color3(0.08, 0.1, 0.14);
+  fillA.intensity = 0.18;
+  fillA.diffuse = new Color3(0.7, 0.68, 0.64);
+  fillA.specular = new Color3(0.05, 0.06, 0.08);
   const fillB = new DirectionalLight("fillB", new Vector3(-0.65, -0.3, 0.7), scene);
-  fillB.intensity = 0.34;
-  fillB.diffuse = new Color3(0.8, 0.68, 0.52);
-  fillB.specular = new Color3(0.04, 0.04, 0.03);
+  fillB.intensity = 0.10;
+  fillB.diffuse = new Color3(0.82, 0.68, 0.5);
+  fillB.specular = new Color3(0.03, 0.03, 0.02);
 }
 const shadowGen: ShadowGenerator | null = USE_SHADOWS ? new ShadowGenerator(SHADOW_MAP_SIZE, sun) : null;
 if (shadowGen) {
@@ -88,22 +91,23 @@ if (shadowGen) {
   // truck, so a 156 m box is all we need.
   sun.autoUpdateExtends = false;
   sun.autoCalcShadowZBounds = false;
-  shadowGen.bias = 0.0008;
-  shadowGen.normalBias = 0.02;
+  shadowGen.bias = 0.0012;
+  shadowGen.normalBias = 0.03;
   shadowGen.setTransparencyShadow(true);
   if (IS_HIGH) {
     // High: 4096 PCF (soft contact) + a small blur; stable at the golden-hour
     // raking angle and more predictable than close-ESM on thin truck panels.
     shadowGen.usePercentageCloserFiltering = true;
     shadowGen.filteringQuality = ShadowGenerator.QUALITY_HIGH;
-    shadowGen.darkness = 0.5;
+    shadowGen.darkness = 0.07;
   } else {
     shadowGen.usePercentageCloserFiltering = true;
     shadowGen.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-    shadowGen.darkness = 0.55;
+    shadowGen.darkness = 0.11;
   }
 }
 
+let ssaoPipeline: SSAO2RenderingPipeline | null = null;
 // --- post-processing (Medium/High; Low stays direct as the old lowfx path) ---
 // ACES tonemapping + exposure/contrast + vignette + FXAA via the default
 // pipeline. SSAO2 is added on High only (radius/intensity tuned for the
@@ -114,26 +118,28 @@ if (!LOWFX) {
   const ip = pipeline.imageProcessing;
   ip.toneMappingEnabled = true;
   ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-  ip.exposure = 1.12;
-  ip.contrast = 1.1;
+  ip.exposure = 1.10;
+  ip.contrast = 1.14;
   ip.vignetteEnabled = true;
-  ip.vignetteWeight = 0.48;
+  ip.vignetteWeight = 0.42;
   ip.vignetteStretch = 0.85;
   if (USE_SSAO) {
-    const ssao = new SSAO2RenderingPipeline("ssao2", scene, { ssaoRatio: 0.5, blurRatio: 1 }, [camera], false);
-    ssao.radius = 2.6;
-    ssao.totalStrength = 1.05;
-    ssao.samples = 16;
-    ssao.maxZ = 260;
-    ssao.minZAspect = 0.2;
+    const ssao = new SSAO2RenderingPipeline("ssao2", scene, { ssaoRatio: 0.9, blurRatio: 1 }, [camera], false);
+    ssaoPipeline = ssao;
+    ssao.radius = 3.6;
+    ssao.totalStrength = 2.4;
+    ssao.samples = 24;
+    ssao.maxZ = 200;
+    ssao.minZAspect = 0.15;
     ssao.expensiveBlur = true;
-    ssao.bilateralSamples = 12;
-    ssao.bilateralSoften = 0.5;
-    ssao.bilateralTolerance = 0.08;
+    ssao.bilateralSamples = 16;
+    ssao.bilateralSoften = 0.6;
+    ssao.bilateralTolerance = 0.05;
   }
 }
 
 let started = false;
+const lastInputSnapshot: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 let paused = false;
 let cameraMode: "chase" | "cab" = "chase";
 let autopilot = false;
@@ -159,6 +165,9 @@ async function init() {
   const world = new World(scene, havokEnabled);
   const hud = new Hud(world);
   const truck = new Truck(scene);
+  // v6: the cabin is lit through emissive interior materials and the
+  // windshield hint canvas instead of a fifth scene light (materials cap at
+  // four simultaneous lights, so a cab point light was silently dropped).
 
   // spawn at the Hualien depot zone (first pickup)
   const spawnDepot = world.depots[0];
@@ -796,6 +805,10 @@ async function init() {
       let input = gatherInput();
       if (!started || jobPhase === "summary") input = { throttle: 0, brake: 1, steer: 0, handbrake: started };
       if (started && fuelLitres <= 0) input = { ...input, throttle: 0 }; // empty tank: no acceleration
+      lastInputSnapshot.throttle = input.throttle;
+      lastInputSnapshot.brake = input.brake;
+      lastInputSnapshot.steer = input.steer;
+      lastInputSnapshot.handbrake = input.handbrake;
       if (started) {
         const colliders = [...world.colliders];
         for (const car of world.traffic) colliders.push({ x: car.pos.x, z: car.pos.z, r: 2.7, label: "traffic" });
@@ -879,7 +892,7 @@ async function init() {
   // sun shadow frustum follows the truck for crisp local shadows (low golden-hour angle)
   let teleRef = truck.telemetry();
   scene.onBeforeRenderObservable.add(() => {
-    sun.position.set(truck.x + 190, 95, truck.z - 55);
+    sun.position.set(truck.x + (IS_LOW ? 190 : 210), IS_LOW ? 95 : 78, truck.z + (IS_LOW ? -55 : -62));
     sun.setDirectionToTarget(new Vector3(truck.x, 0, truck.z));
   });
 
@@ -957,6 +970,15 @@ async function init() {
     },
     nextJob: () => hud.onNextJob?.(),
     resetTruckToRoad: () => resetTruckToRoad(),
+    /** Documentation/verification hook: toggle the High-preset SSAO pipeline. */
+    setSSAO: (v: boolean) => {
+      if (!ssaoPipeline) return false;
+      if (v) scene.postProcessRenderPipelineManager.attachCamerasToRenderPipeline("ssao2", camera);
+      else scene.postProcessRenderPipelineManager.detachCamerasFromRenderPipeline("ssao2", camera);
+      return true;
+    },
+    /** Documentation/verification hook: drive the brake-light glow without a key. */
+    setBrakeGlow: (k: number) => truck.setBrakeGlow(k),
     snapCamera: () => snapChaseCamera(),
     setCamOverride: (px: number, py: number, pz: number, tx: number, ty: number, tz: number) => {
       camOverride = { pos: new Vector3(px, py, pz), tgt: new Vector3(tx, ty, tz) };
@@ -977,6 +999,7 @@ async function init() {
         started, paused, cameraMode, autopilot, havokEnabled, havokError,
         money: profile.data.money,
         truck: { x: truck.x, z: truck.z, yaw: truck.yaw, speed: truck.speed, speedKmh: truck.speed * 3.6, trailerX: truck.trailerX, trailerZ: truck.trailerZ, trailerYaw: truck.trailerYaw, jackknife: Math.abs(wrapAngle(truck.yaw - truck.trailerYaw)) },
+        input: { throttle: lastInputSnapshot.throttle, brake: lastInputSnapshot.brake, steer: lastInputSnapshot.steer, handbrake: lastInputSnapshot.handbrake },
         road: { index: near.index, lateral: near.lateral, dist: near.dist, totalLength: world.totalLength },
         job: {
           phase: job.phase, cargoZh: job.cargoZh, cargoEn: job.cargoEn,
