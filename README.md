@@ -173,6 +173,17 @@ sets sim values directly; `__tts.state()` reports `fuelLitres`,
 `__tts.teleportToService(id)` / `__tts.teleportToSpeedCamera(id)` place
 the truck at those points for testing.
 
+Phase 0+1 screenshots (headless SwiftShader, `?lowfx=1` — not a real GPU):
+
+![Settings panel with profile summary and keybindings](docs/screenshots/p0-settings.jpg)
+![HUD fuel and fatigue bars, damage line, service prompt](docs/screenshots/p1-hud-fuel-fatigue.jpg)
+![Roadside fuel station zone with hold-to-refuel prompt](docs/screenshots/p1-fuel-station.jpg)
+![Itemised delivery summary: gross, cargo/fine/fatigue penalties, NET](docs/screenshots/p1-summary-itemised.jpg)
+![Photo mode: clean HUD](docs/screenshots/p1-photo-mode.jpg)
+
+Headless verification harness: `scripts/verify-headless.mjs` (system
+Chrome via CDP against a 4173 preview; see Verification below).
+
 ## The world
 
 A closed-loop circuit based on the 台11線 east-coast highway sequence
