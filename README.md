@@ -3,8 +3,9 @@
 An original, ETS2-*style* 3D truck-driving game set on a Taiwan-inspired
 east-coast highway (台11線 style: 花蓮 → 豐濱 → 成功 → 臺東), built with
 **Babylon.js + TypeScript + Vite**. All content is procedural (meshes and
-canvas textures generated in code) — no external assets, no real truck
-brands, no real logistics-company logos, no ETS2 assets. Invented livery:
+canvas textures generated in code) plus a small synthesized Carbon texture
+set under `public/textures/generated/` — no external art assets, no real
+truck brands, no real logistics-company logos, no ETS2 assets. Invented livery:
 **榮聯貨運 RONGLIAN FREIGHT · 東海岸冷鏈運輸**.
 
 ![Start screen](docs/screenshots/01-start-screen.jpg)
@@ -30,7 +31,8 @@ Optional URL parameters:
 
 | Parameter | Effect |
 |---|---|
-| `?lowfx=1` | Low-effects mode: no shadow map, lower render resolution. For weak/software GPUs. |
+| `?quality=low / medium / high` | Graphics preset for this boot (overrides the persisted setting). Medium is the default: PBR materials + environment + 2048 shadows. High adds SSAO2 + 4096 shadows. |
+| `?lowfx=1` | Legacy alias for `?quality=low` (the old lowfx path: no shadows/post/PBR, 2.2× render scale). The headless suite runs at this preset. |
 | `?autopilot=1` | Starts the game and enables the debug autopilot (drives the current job). |
 | `?cam=cab` | Start in cab camera. |
 | `?start=1` | Skip the start screen. |
@@ -104,10 +106,12 @@ Profile contents:
 - **Lifetime stats** — deliveries completed, total earnings, total
   distance (km, shown-scale) — summarised at the top of the Settings panel.
 - **Settings** — volume slider + mute, default camera (chase/cab, applied
-  next boot and immediately), Low FX toggle (persisted; applies on reload,
-  or force it any boot with `?lowfx=1` — the panel notes when it differs
-  from the running mode), FPS counter on/off (small top-centre
-  current/avg readout — see the owner GPU baseline below).
+  next boot and immediately), **Graphics quality Low / Medium / High**
+  (persisted; applies on reload, and the panel notes when it differs from
+  the running preset). The legacy Low FX checkbox is kept and maps onto
+  the same preset (Low = the old lowfx path); `?quality=` / `?lowfx=1`
+  override the persisted value for one boot. Default is **Medium**.
+  FPS counter on/off (small top-centre current/avg readout).
 - **Keybinds** — click any binding in Settings, press a key to set it
   (`Esc` cancels; `KeyboardEvent.code` values are stored). Defaults are
   the original WASD layout, and the **arrow keys always work** for
@@ -197,6 +201,40 @@ Phase 0+1 screenshots (headless SwiftShader, `?lowfx=1` — not a real GPU):
 Headless verification harness: `scripts/verify-headless.mjs` (system
 Chrome via CDP against a 4173 preview; see Verification below).
 
+## v5 graphics pass (current)
+
+The v5 pass targets a visible quality jump at the same camera angles while
+keeping the Low preset identical to the old lowfx path (the headless suite
+still runs there). Highlights: a procedural PBR pipeline (Sobel luminance →
+normal map, luminance/mask → ORM roughness) on the major surfaces, generated
+Carbon albedos integrated with downsizing/seam blending and procedural
+fallbacks, ~3× denser roadside scenery via thin instances, real shadow maps
+(the missing Babylon `ShadowGeneratorSceneComponent` import was the reason
+v1–v4 rendered none), a procedural sky + sun disc + cube environment, SSAO2
+on High, and PBR truck paint/glass/chrome/tyres with a closed cab front,
+shut-line/grime decals and a visible cabin interior. See the Verification
+section for counts, FPS and the 35-check suite result.
+
+Same-angle comparisons (left: v4, right: v5):
+
+![v4 vs v5 cab front](docs/screenshots/v5-compare-front.jpg)
+![v4 vs v5 front 3/4](docs/screenshots/v5-compare-front34.jpg)
+![v4 vs v5 side profile](docs/screenshots/v5-compare-side.jpg)
+![v4 vs v5 rear 3/4](docs/screenshots/v5-compare-rear34.jpg)
+
+v5 scenery (High, real-GPU headless Chrome, HUD/traffic hidden):
+
+![Coastal road with density, guardrails and sea](docs/screenshots/v5-05-coastal-road.jpg)
+![Chenggong depot with facade detail and yard](docs/screenshots/v5-06-depot.jpg)
+![Village storefront: window recesses, awnings, shop sign](docs/screenshots/v5-07-village.jpg)
+![Low-sun mood: sun disc, water reflection and shore](docs/screenshots/v5-08-low-sun.jpg)
+
+Truck beauty angles: `docs/screenshots/v5-01-cabfront.jpg`,
+`v5-02-front34.jpg`, `v5-03-side.jpg`, `v5-04-rear34.jpg`. The capture
+script is `scripts/capture-v5.mjs` (real-GPU headless Chrome on port
+4185/9388, HUD hidden, traffic and gameplay zone beacons disabled). It is
+documentation only and does not affect gameplay.
+
 ## The world
 
 A closed-loop circuit based on the 台11線 east-coast highway sequence
@@ -213,7 +251,12 @@ rice paddies, green coastal mountains, trees and coastal rocks, town
 buildings with Traditional-Chinese shop signs （麵店， 書店， 雜貨， 藥局…),
 a convenience store （便利商店， generic), a red-and-gold temple （媽祖廟）
 with lanterns, a generic fuel stop （加油站）, and a 三仙台-style multi-arch
-bridge landmark over the water. Four freight depots （花蓮 / 豐濱 / 成功 /
+bridge landmark over the water. The v5 pass adds thin-instanced broadleaf /
+acacia / betel-palm species, roadside grass and dry-weed tufts, coastal
+boulders, white delineator posts with red reflectors, lane reflector studs,
+two bus shelters, a betel-nut stand, vending machines, produce stalls,
+harbour quays/boats/crates/nets/buoys near 成功 and 富岡, and window
+recesses/AC units/awnings/water tanks on the town facades. Four freight depots （花蓮 / 豐濱 / 成功 /
 臺東貨運站） each have a warehouse with roller door and name sign, concrete
 apron, weighbridge （地磅）, loading zone, pallets, crates, barrels,
 containers, and (at the fishing depots) a forklift.
@@ -361,16 +404,45 @@ tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,
 - Physics: see "Physics" above — Havok for world/props, custom arcade
   constraint for the vehicle. Collisions with buildings/vehicles/props
   are circle-based approximations.
-- Performance: ~1,460 meshes after the v2 graphics pass (detailed hero
-  tractor/trailer, chunked-merged vegetation, traffic trucks), up from
-  ~1,160 in v1. Headless SwiftShader (software renderer, measured
-  2026-12-13, machine load varying): v1 ≈25 fps `?lowfx=1` at 854×480
-  and ≈3 fps full-effects at 1280×720; v2 ≈5–11 fps lowfx and ≈1–2 fps
-  full in the same tests (roughly 2× slower lowfx under identical
-  conditions — the detailed truck alone is ~430 meshes vs ~130 in v1).
-  No real-GPU measurement was available in the test environment; a real
-  GPU should handle ~530 active draws easily, but use `?lowfx=1` on
-  weak devices (disables shadows/post-processing/sky dome).
+- Performance: scene content was 1,872 meshes / 411 materials in the v4
+  baseline (Low or full; the truck dominates). v5 Low keeps 1,877 meshes
+  / 416 materials (the extra foam bands, closed cab front and contact
+  shadows); v5 Medium/High add 90 meshes and 4,067 thin instances in 8
+  draw-call families for the scenery density, for 1,967 meshes / 499
+  materials (56 PBR materials on Medium/High). Measured at 1280×720 on
+  this machine's Intel Arc iGPU (headless Chrome, ANGLE/GL) over a 6 s
+  steady-state sample: v4 Low 59.7 fps / 978 draws-per-frame; v4 full
+  35.5 fps / 2,755 draws (v4 “full” had no working shadow map — see the v5
+  changelog); v5 Low 59.2 fps / 978 draws; v5 Medium 30.7 fps
+  / 2,884 draws; v5 High 25.8 fps / 2,890 draws (draws include the shadow
+  map pass; High also runs SSAO2 at half resolution). **Headless
+  SwiftShader/software WebGL is not representative**: the same poses
+  measure ≈4 fps (Low), ≈1 fps (Medium) and <1 fps (High) at 1280×720,
+  which is why the automated suite runs Low. Use Low on weak/software
+  GPUs; Medium is the default for real GPUs, High for a discrete GPU.
+- v5 graphics pass (owner-prioritised visible quality jump; gameplay,
+  physics, controls, the `__tts` hooks and the 35-check suite preserved):
+  procedural PBR normal/ORM pipeline on the major surfaces (asphalt,
+  shoulder/terrain, gravel, sand, rock/cliff, concrete/seawall, facades,
+  containers, roller doors, corrugated metal, trailer sides, water, truck
+  paint/glass/chrome/tyres), generated texture integration with seam
+  blending + fallback; dense three-species vegetation, 3,200 grass/weed
+  tufts, boulders, delineators, reflector studs, bus shelters, a
+  betel-nut stand, vending machines, produce stalls, harbour props and
+  temple detailing (thin instances/merges); new sky + sun disc + cube
+  environment, two fill lights, fixed shadow maps (2048/4096, PCF),
+  SSAO2 on High, ACES retained; water fresnel + animated shore foam;
+  truck front panel closed, clearcoat paint, tinted reflective glass with
+  visible cabin, shut-line/grime decals, readable plate, brake/indicator
+  glow, contact/arch shadows. Persisted Graphics Quality setting
+  (Low/Medium/High, default Medium; Low = old lowfx). Screenshots
+  `docs/screenshots/v5-01..08` + `v5-compare-*`; capture script
+  `scripts/capture-v5.mjs`. Mesh/material/FPS counts and the suite result
+  are in Verification/Performance below.
+
+Verified: `npm run build` passes; `node scripts/verify-headless.mjs`
+reports **35/35 PASS, 0 page errors** at the Low preset (`?lowfx=1`), the
+same path as the old lowfx mode.
 - v4 truck remodel round 2 (supersedes the v3 front/cab construction;
   dimensions, 6x4 layout, physics constants, hitch points and test
   hooks unchanged): cab shell rebuilt as a lofted rounded-rectangle

@@ -30,7 +30,9 @@ export interface ProfileData {
     volume: number; // 0..1
     muted: boolean;
     defaultCamera: CameraModePref;
-    lowfx: boolean; // applied at boot (URL ?lowfx=1 overrides)
+    lowfx: boolean; // legacy Phase-0 flag, kept for old saves/docs
+    /** v5 graphics preset, applied at boot (URL ?quality / ?lowfx overrides). */
+    quality: "low" | "medium" | "high";
     showFps: boolean;
   };
   keybinds: Keybinds;
@@ -42,7 +44,7 @@ export function defaultProfile(): ProfileData {
     version: PROFILE_VERSION,
     money: 5000, // starting float so a new driver can pay for fuel/repairs
     lifetime: { deliveries: 0, totalEarningsNT: 0, totalDistanceKm: 0 },
-    settings: { volume: 0.8, muted: false, defaultCamera: "chase", lowfx: false, showFps: false },
+    settings: { volume: 0.8, muted: false, defaultCamera: "chase", lowfx: false, quality: "medium", showFps: false },
     keybinds: { ...DEFAULT_KEYBINDS },
     vehicle: { fuelLitres: TANK_CAPACITY_LITRES, truckDamagePct: 0, fatiguePct: 0 },
   };
@@ -76,6 +78,9 @@ export function sanitizeProfile(raw: unknown): ProfileData {
   d.settings.muted = bool(set.muted, d.settings.muted);
   d.settings.defaultCamera = set.defaultCamera === "cab" ? "cab" : "chase";
   d.settings.lowfx = bool(set.lowfx, d.settings.lowfx);
+  d.settings.quality = set.quality === "low" || set.quality === "high" || set.quality === "medium"
+    ? set.quality
+    : (d.settings.lowfx ? "low" : "medium");
   d.settings.showFps = bool(set.showFps, d.settings.showFps);
   (Object.keys(DEFAULT_KEYBINDS) as (keyof Keybinds)[]).forEach((k) => {
     d.keybinds[k] = code(binds[k], DEFAULT_KEYBINDS[k]);

@@ -7,6 +7,7 @@ export interface HudSettingsHandlers {
   onMuted(m: boolean): void;
   onDefaultCamera(m: string): void;
   onLowfx(v: boolean): void;
+  onQuality(q: "low" | "medium" | "high"): void;
   onShowFps(v: boolean): void;
   onResetProfile(): void;
   onPhoto(): void;
@@ -193,7 +194,8 @@ export class Hud {
         <div class="setRow"><label>🔊 音量 Volume</label><input type="range" id="setVolume" min="0" max="1" step="0.01"></div>
         <div class="setRow"><label>🔇 靜音 Mute</label><input type="checkbox" id="setMuted"></div>
         <div class="setRow"><label>🎥 預設鏡頭 Default camera</label><select id="setCamera"><option value="chase">追逐鏡頭 Chase</option><option value="cab">駕駛艙 Cab</option></select></div>
-        <div class="setRow"><label>✨ 低特效 Low FX <span style="opacity:.7;font-size:12px">(套用於下次載入)</span></label><input type="checkbox" id="setLowfx"></div>
+        <div class="setRow"><label>✨ 低特效 Low FX <span style="opacity:.7;font-size:12px">(legacy path)</span></label><input type="checkbox" id="setLowfx"></div>
+        <div class="setRow"><label>🖼 畫質 Graphics quality <span style="opacity:.7;font-size:12px">(套用於下次載入)</span></label><select id="setQuality"><option value="low">低 Low (old lowfx)</option><option value="medium">中 Medium (PBR)</option><option value="high">高 High (+SSAO)</option></select></div>
         <div id="lowfxNote"></div>
         <div class="setRow"><label>📊 FPS 顯示 FPS counter</label><input type="checkbox" id="setShowFps"></div>
         <h3>⌨ 鍵位綁定 KEYBINDINGS <span style="font-weight:400;opacity:.8">— click, then press a key (Esc cancels). Arrow keys always work for driving.</span></h3>
@@ -298,6 +300,7 @@ export class Hud {
     q<HTMLInputElement>("#setMuted").addEventListener("change", (e) => this.handlers?.onMuted((e.target as HTMLInputElement).checked));
     q<HTMLSelectElement>("#setCamera").addEventListener("change", (e) => this.handlers?.onDefaultCamera((e.target as HTMLSelectElement).value));
     q<HTMLInputElement>("#setLowfx").addEventListener("change", (e) => this.handlers?.onLowfx((e.target as HTMLInputElement).checked));
+    q<HTMLSelectElement>("#setQuality").addEventListener("change", (e) => this.handlers?.onQuality((e.target as HTMLSelectElement).value as "low" | "medium" | "high"));
     q<HTMLInputElement>("#setShowFps").addEventListener("change", (e) => this.handlers?.onShowFps((e.target as HTMLInputElement).checked));
     q<HTMLButtonElement>("#photoBtn").addEventListener("click", () => this.handlers?.onPhoto());
     q<HTMLButtonElement>("#photoExitBtn").addEventListener("click", () => this.handlers?.onPhoto());
@@ -323,6 +326,7 @@ export class Hud {
     (q<HTMLInputElement>("#setMuted")).checked = p.settings.muted;
     (q<HTMLSelectElement>("#setCamera")).value = p.settings.defaultCamera;
     (q<HTMLInputElement>("#setLowfx")).checked = p.settings.lowfx;
+    (q<HTMLSelectElement>("#setQuality")).value = p.settings.quality;
     (q<HTMLInputElement>("#setShowFps")).checked = p.settings.showFps;
     this.el.profileSummary.textContent = `NT$ ${Math.round(p.money).toLocaleString()} · 送達 ${p.lifetime.deliveries} 趟 · 里程 ${p.lifetime.totalDistanceKm.toFixed(1)} km · 累計收入 NT$ ${Math.round(p.lifetime.totalEarningsNT).toLocaleString()}`;
     for (const a of BIND_ACTIONS) {

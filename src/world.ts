@@ -6,7 +6,9 @@ import {
 import {
   asphaltMaterial, grassMaterial, buildingMaterial, signMaterial, shopSignMaterial, solidMaterial,
   sandMaterial, concreteMaterial, rockMaterial, corrugatedMaterial, rollerDoorMaterial, gravelMaterial, oceanMaterial,
+  foamMaterial, metalMaterial, plateMaterial,
 } from "./textures";
+import { buildSceneryDetail } from "./scenery";
 
 export interface DepotDef {
   id: string; nameZh: string; nameEn: string;
@@ -60,6 +62,7 @@ export class World {
   traffic: TrafficCar[] = [];
   cones: ConeProp[] = [];
   private oceanTex: Texture | null = null;
+  private foamTex: Texture | null = null;
   private zoneMats = new Map<string, StandardMaterial>();
   private beacons = new Map<string, TransformNode>();
   private beaconArrows = new Map<string, any>();
@@ -82,6 +85,7 @@ export class World {
     this.buildTrafficAndCones();
     this.buildClouds();
     this.buildGuardrailsPolesBridgeStore();
+    buildSceneryDetail(this);
   }
 
   private buildRoadData() {
@@ -208,15 +212,26 @@ export class World {
       } catch (e) { console.warn("[TTS] ground physics body failed", e); }
     }
     const oceanMat = oceanMaterial(scene);
-    this.oceanTex = (oceanMat.diffuseTexture as Texture) ?? null;
+    this.oceanTex = (((oceanMat as any).diffuseTexture ?? (oceanMat as any).albedoTexture) as Texture) ?? null;
     const ocean = MeshBuilder.CreateGround("ocean", { width: 600, height: 1200 }, scene);
     ocean.position.set(565, 0.05, 0); ocean.material = oceanMat;
     const sand = MeshBuilder.CreateBox("shore", { width: 18, height: 0.18, depth: 800 }, scene);
     sand.position.set(256, 0.07, 0); sand.material = sandMaterial(scene); sand.receiveShadows = true;
-    // foam line where beach meets water (ocean plane starts at x=265)
-    const foamMat = solidMaterial(scene, "foamMat", "#eef6f4", { alpha: 0.65 });
-    const foam = MeshBuilder.CreateBox("shoreFoam", { width: 2.4, height: 0.06, depth: 800 }, scene);
-    foam.position.set(264.5, 0.12, 0); foam.material = foamMat;
+    // dark wet-sand band right where the wash meets the beach
+    const wet = MeshBuilder.CreateBox("shoreWet", { width: 5.5, height: 0.02, depth: 800 }, scene);
+    wet.position.set(261.2, 0.175, 0);
+    wet.material = solidMaterial(scene, "wetSandMat", "#8c7b5c");
+    // v5: animated foam wash ribbons (alpha-tested texture, two offset bands)
+    const foamMat = foamMaterial(scene, "shoreFoam");
+    this.foamTex = foamMat.diffuseTexture as Texture;
+    for (const [fx, fw, fa] of [[262.6, 4.6, 0.85], [266.4, 2.6, 0.55], [259.6, 1.7, 0.42]] as [number, number, number][]) {
+      const foam = MeshBuilder.CreateBox("shoreFoam", { width: fw, height: 0.05, depth: 800 }, scene);
+      foam.position.set(fx, 0.155, 0);
+      const fm = foamMat.clone("shoreFoamMat" + fx) as StandardMaterial;
+      fm.alpha = fa;
+      foam.material = fm;
+      foam.isPickable = false;
+    }
     // concrete seawall segments along the coast (gaps at the depot frontages),
     // merged into a single mesh
     {
@@ -1649,6 +1664,10 @@ export class World {
     if (this.oceanTex) {
       this.oceanTex.uOffset = (this.time * 0.006) % 1;
       this.oceanTex.vOffset = (this.time * 0.0035) % 1;
+    }
+    if (this.foamTex) {
+      this.foamTex.uOffset = (this.time * 0.012) % 1;
+      this.foamTex.vOffset = (this.time * 0.006) % 1;
     }
     // knocked cones fall over (visual fallback; Havok may also move the cone mesh)
     for (const cone of this.cones) {

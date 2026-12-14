@@ -1,9 +1,13 @@
 import {
   Engine, Scene, Vector3, Color3, Color4, FreeCamera, HemisphericLight, DirectionalLight,
   ShadowGenerator, DefaultRenderingPipeline, ImageProcessingConfiguration, DynamicTexture,
-  MeshBuilder, StandardMaterial,
+  MeshBuilder, StandardMaterial, SSAO2RenderingPipeline,
 } from "@babylonjs/core";
 import { initHavok } from "./havok";
+// Side-effect import required by Babylon's ES module build: without it the
+// ShadowGenerator class exists but its scene component (which registers the
+// shadow-map render target) is stubbed out, so shadows silently never render.
+import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent";
 import { World } from "./world";
 import { Truck, clamp, wrapAngle, type DriveInput } from "./truck";
 import { Jobs, DISTANCE_SCALE_KM } from "./jobs";
@@ -13,53 +17,37 @@ import { ProfileStore, keyLabel, type Keybinds } from "./profile";
 import {
   SIM_CONFIG, clampPct, fuelLitresPerSec, damageFromImpact, SpeedTrapTracker,
 } from "./sim";
+import {
+  QUALITY, IS_LOW, IS_HIGH, USE_SHADOWS, SHADOW_MAP_SIZE, USE_SSAO, USE_ENV,
+  HARDWARE_SCALING, qualityLabel, type Quality,
+} from "./quality";
+import { buildSky, buildEnvironment } from "./sky";
 
 const params = new URLSearchParams(location.search);
 const profile = new ProfileStore();
-// URL ?lowfx= overrides the persisted preference for this boot; otherwise
-// the persisted lowfx setting applies (toggled in Settings, reload to apply).
-const LOWFX = params.get("lowfx") !== null ? params.get("lowfx") === "1" : profile.data.settings.lowfx;
+// v5 Graphics Quality preset (Low/Medium/High) resolved once in quality.ts
+// from ?quality=, the legacy ?lowfx= switch, or the persisted profile. Low is
+// the old lowfx path; the headless suite boots with ?lowfx=1.
+const LOWFX = IS_LOW;
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true });
 const scene = new Scene(engine);
 scene.clearColor = new Color4(0.55, 0.68, 0.8, 1);
 scene.fogMode = Scene.FOGMODE_EXP2;
-scene.fogDensity = 0.00045;
-scene.fogColor = new Color3(0.82, 0.78, 0.66);
+scene.fogDensity = IS_LOW ? 0.00045 : 0.00042;
+scene.fogColor = new Color3(0.86, 0.8, 0.66);
+if (HARDWARE_SCALING !== 1) engine.setHardwareScalingLevel(HARDWARE_SCALING);
 
-// --- sky dome: vertical canvas gradient (zenith -> warm golden horizon) ---
-{
-  const skyTex = new DynamicTexture("skyGradient", { width: 1024, height: 512 }, scene, true);
-  const sx = skyTex.getContext() as CanvasRenderingContext2D;
-  // canvas y is flipped when uploaded (sphere v runs bottom-to-top in texture space)
-  const grad = sx.createLinearGradient(0, 512, 0, 0);
-  grad.addColorStop(0, "#2e5f8a");
-  grad.addColorStop(0.42, "#6fa3c8");
-  grad.addColorStop(0.68, "#b9cdd3");
-  grad.addColorStop(0.84, "#f2c98d");
-  grad.addColorStop(0.92, "#e8a96b");
-  grad.addColorStop(1, "#7d8b84");
-  sx.fillStyle = grad;
-  sx.fillRect(0, 0, 1024, 512);
-  // soft warm glow patch low on the horizon (east)
-  const glow = sx.createRadialGradient(760, 452, 8, 760, 452, 260);
-  glow.addColorStop(0, "rgba(255,214,150,0.85)");
-  glow.addColorStop(1, "rgba(255,214,150,0)");
-  sx.fillStyle = glow;
-  sx.fillRect(0, 0, 1024, 512);
-  skyTex.update();
-  const skyMat = new StandardMaterial("skyMat", scene);
-  skyMat.diffuseTexture = skyTex;
-  skyMat.emissiveColor = new Color3(1, 1, 1);
-  skyMat.disableLighting = true;
-  skyMat.backFaceCulling = false;
-  skyMat.fogEnabled = false;
-  const sky = MeshBuilder.CreateSphere("skyDome", { diameter: 2400, segments: 24 }, scene);
-  sky.material = skyMat;
-  sky.isPickable = false;
-  if (LOWFX) sky.isVisible = false; // clearColor + fog carry the lowfx sky
-  sky.alwaysSelectAsActiveMesh = true;
+// --- sky dome: procedural equirect sky (gradient + sun disc + cirrus) ---
+// Low keeps the old lowfx look: clearColor + fog only, no dome.
+if (!IS_LOW) {
+  buildSky(scene);
+  scene.clearColor = new Color4(0.62, 0.72, 0.82, 1);
 }
+
+// Procedural cube environment for PBR reflections (sky/sun/warm ground).
+// PBR is gated to Medium/High, so Low never pays for it.
+if (USE_ENV) buildEnvironment(scene);
 
 const camera = new FreeCamera("camera", new Vector3(0, 30, 40), scene);
 camera.fov = 0.95;
@@ -68,44 +56,81 @@ camera.maxZ = 2500;
 camera.inputs.clear();
 
 const hemi = new HemisphericLight("hemi", new Vector3(0.12, 1, 0.06), scene);
-hemi.intensity = 0.85;
+hemi.intensity = IS_LOW ? 0.85 : 0.64;
 hemi.diffuse = new Color3(0.62, 0.72, 0.88);
 hemi.groundColor = new Color3(0.42, 0.4, 0.3);
 
 // golden-hour sun, low in the east (ocean side) so vehicle/depot shadows rake westward
 const sun = new DirectionalLight("sun", new Vector3(-0.85, -0.42, 0.25), scene);
-sun.diffuse = new Color3(1.0, 0.83, 0.6);
-sun.specular = new Color3(1.0, 0.9, 0.75);
-sun.intensity = 2.35;
+sun.diffuse = new Color3(1.0, 0.8, 0.55);
+sun.specular = new Color3(1.0, 0.87, 0.66);
+sun.intensity = IS_LOW ? 2.3 : 2.7;
 sun.position.set(190, 95, -55);
 sun.orthoLeft = -78; sun.orthoRight = 78; sun.orthoTop = 78; sun.orthoBottom = -78;
 sun.shadowMinZ = 10; sun.shadowMaxZ = 600;
-const shadowGen: ShadowGenerator | null = LOWFX ? null : new ShadowGenerator(2048, sun);
-if (shadowGen) {
-  shadowGen.useBlurExponentialShadowMap = true;
-  shadowGen.blurKernel = 16;
-  shadowGen.setTransparencyShadow(true);
-  shadowGen.bias = 0.001;
-  shadowGen.normalBias = 1.0;
+// Two shadowless fill lights (Medium/High only) keep the shadow side of
+// the truck, foliage and sign backs readable without washing out the key.
+if (!IS_LOW) {
+  const fillA = new DirectionalLight("fillA", new Vector3(0.38, -0.42, -0.82), scene);
+  fillA.intensity = 0.52;
+  fillA.diffuse = new Color3(0.68, 0.67, 0.64);
+  fillA.specular = new Color3(0.08, 0.1, 0.14);
+  const fillB = new DirectionalLight("fillB", new Vector3(-0.65, -0.3, 0.7), scene);
+  fillB.intensity = 0.34;
+  fillB.diffuse = new Color3(0.8, 0.68, 0.52);
+  fillB.specular = new Color3(0.04, 0.04, 0.03);
 }
-if (LOWFX) { engine.setHardwareScalingLevel(2.2); sun.intensity = 2.3; }
+const shadowGen: ShadowGenerator | null = USE_SHADOWS ? new ShadowGenerator(SHADOW_MAP_SIZE, sun) : null;
+if (shadowGen) {
+  // Keep the light's own tight ortho box: auto-extends grows the frustum to
+  // every caster on the map (measured 1.2 km wide here), which turns a 4096
+  // map into 0.3 m/texel and makes local shadows vanish. The sun follows the
+  // truck, so a 156 m box is all we need.
+  sun.autoUpdateExtends = false;
+  sun.autoCalcShadowZBounds = false;
+  shadowGen.bias = 0.0008;
+  shadowGen.normalBias = 0.02;
+  shadowGen.setTransparencyShadow(true);
+  if (IS_HIGH) {
+    // High: 4096 PCF (soft contact) + a small blur; stable at the golden-hour
+    // raking angle and more predictable than close-ESM on thin truck panels.
+    shadowGen.usePercentageCloserFiltering = true;
+    shadowGen.filteringQuality = ShadowGenerator.QUALITY_HIGH;
+    shadowGen.darkness = 0.5;
+  } else {
+    shadowGen.usePercentageCloserFiltering = true;
+    shadowGen.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+    shadowGen.darkness = 0.55;
+  }
+}
 
-// --- post-processing (full mode only; lowfx headless path stays direct) ---
+// --- post-processing (Medium/High; Low stays direct as the old lowfx path) ---
 // ACES tonemapping + exposure/contrast + vignette + FXAA via the default
-// pipeline. SSAO is intentionally not enabled: at this scene scale it was
-// not performant enough in SwiftShader/typical integrated GPUs, and the
-// task gates it behind the lowfx path anyway.
+// pipeline. SSAO2 is added on High only (radius/intensity tuned for the
+// scale of this scene, ratio halved for performance).
 if (!LOWFX) {
   const pipeline = new DefaultRenderingPipeline("defaultPipeline", true, scene, [camera]);
   pipeline.fxaaEnabled = true;
   const ip = pipeline.imageProcessing;
   ip.toneMappingEnabled = true;
   ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-  ip.exposure = 1.34;
-  ip.contrast = 1.07;
+  ip.exposure = 1.12;
+  ip.contrast = 1.1;
   ip.vignetteEnabled = true;
-  ip.vignetteWeight = 0.42;
+  ip.vignetteWeight = 0.48;
   ip.vignetteStretch = 0.85;
+  if (USE_SSAO) {
+    const ssao = new SSAO2RenderingPipeline("ssao2", scene, { ssaoRatio: 0.5, blurRatio: 1 }, [camera], false);
+    ssao.radius = 2.6;
+    ssao.totalStrength = 1.05;
+    ssao.samples = 16;
+    ssao.maxZ = 260;
+    ssao.minZAspect = 0.2;
+    ssao.expensiveBlur = true;
+    ssao.bilateralSamples = 12;
+    ssao.bilateralSoften = 0.5;
+    ssao.bilateralTolerance = 0.08;
+  }
 }
 
 let started = false;
@@ -416,9 +441,11 @@ async function init() {
     hud.toast(cameraMode === "cab" ? "駕駛艙鏡頭 CAB" : "追逐鏡頭 CHASE CAM");
   }
   function updateLowfxNote() {
-    hud.setLowfxNote(profile.data.settings.lowfx !== LOWFX
-      ? "⚠ Low FX 變更將在重新整理後套用（或網址加 ?lowfx=1）— takes effect on reload"
-      : "");
+    const boot = QUALITY;
+    const sel = profile.data.settings.quality;
+    hud.setLowfxNote(sel !== boot
+      ? `⚠ 畫質變更將在重新整理後套用（目前 ${qualityLabel(boot)} → 下次 ${qualityLabel(sel)}）— takes effect on reload`
+      : `目前畫質 Preset: ${qualityLabel(boot)}${boot === "low" ? " (old lowfx path)" : boot === "high" ? " (PBR + SSAO + 4096 shadows)" : " (PBR + environment)"}.`);
   }
   function togglePhotoMode(v?: boolean) {
     if (!started && v !== false) return;
@@ -457,7 +484,18 @@ async function init() {
     onVolume: (v) => { profile.data.settings.volume = Math.max(0, Math.min(1, v)); profile.save(); },
     onMuted: (m) => { muted = m; profile.data.settings.muted = m; profile.save(); hud.refreshSettings(profile.data); },
     onDefaultCamera: (m) => { profile.data.settings.defaultCamera = m === "cab" ? "cab" : "chase"; profile.save(); applyCameraMode(m); },
-    onLowfx: (v) => { profile.data.settings.lowfx = v; profile.save(); updateLowfxNote(); },
+    onLowfx: (v) => {
+      // legacy checkbox maps onto the new preset (Low = old lowfx path)
+      profile.data.settings.lowfx = v;
+      profile.data.settings.quality = v ? "low" : (profile.data.settings.quality === "low" ? "medium" : profile.data.settings.quality);
+      profile.save(); updateLowfxNote(); hud.refreshSettings(profile.data);
+    },
+    onQuality: (q: Quality) => {
+      profile.data.settings.quality = q;
+      profile.data.settings.lowfx = q === "low";
+      profile.save(); updateLowfxNote(); hud.refreshSettings(profile.data);
+      hud.toast(`🖼 畫質設為 ${qualityLabel(q)} — 重新整理後套用 (reload to apply)`);
+    },
     onShowFps: (v) => { profile.data.settings.showFps = v; profile.save(); if (!v) hud.setFps(null); },
     onResetProfile: () => doResetProfile(),
     onPhoto: () => togglePhotoMode(),
@@ -478,7 +516,7 @@ async function init() {
 
   // shadows: cast for most meshes except ground/road/ocean/zones/beacons/clouds/sky bits
   const noCast = (name: string) =>
-    /ground|roadMesh|ocean|zone|beacon|cloudPuff|shore|road$|pad$|riceStrip|riceWater|skyDome|powerWires/i.test(name);
+    /ground|roadMesh|ocean|zone|beacon|cloudPuff|shore|road$|pad$|riceStrip|riceWater|skyDome|sunDisc|contactShadow|archShadow|PanelDecal|powerWires/i.test(name);
   for (const m of scene.meshes) {
     m.receiveShadows = true;
     if (!noCast(m.name) && m.isVisible) {
@@ -733,6 +771,7 @@ async function init() {
 
   // -------------------------------------------------------------- main loop
   let fpsFrames = 0; let fpsTimer = 0; let fpsAvg = 0;
+  let lastDrawCalls = 0;
   engine.runRenderLoop(() => {
     const rawDt = Math.min(engine.getDeltaTime() / 1000, 0.05);
     const dt = paused ? 0 : rawDt;
@@ -770,6 +809,8 @@ async function init() {
         }
         const delivered = jobs.update(dt, truck.x, truck.z, truck.speed, simSnapshotForJob());
         void delivered;
+        truck.setBrakeGlow(input.brake);
+        truck.setIndicator(input.steer);
         stepSim(dt, input, truck.telemetry());
       }
       world.update(dt, new Vector3(truck.x, 0, truck.z), truck.speed, truck.yaw);
@@ -789,7 +830,9 @@ async function init() {
       fpsAvg = Math.round(fpsFrames / fpsTimer); fpsFrames = 0; fpsTimer = 0;
       hud.setFps(profile.data.settings.showFps ? `FPS ${Math.round(engine.getFps())} · avg ${fpsAvg}` : null);
     }
+    (engine as any)._drawCalls?.fetchNewFrame?.();
     scene.render();
+    lastDrawCalls = Math.round((engine as any)._drawCalls?.current ?? 0);
   });
 
   function updateCamera(dt: number) {
@@ -961,6 +1004,10 @@ async function init() {
         speedCameras: world.speedCameras.map((c) => ({ id: c.id, labelZh: c.labelZh, x: c.x, z: c.z, limitKmh: c.limitKmh, radiusM: c.radiusM, sampleIndex: c.sampleIndex })),
         meshes: scene.meshes.length,
         activeMeshes: scene.getActiveMeshes().length,
+        materials: scene.materials.length,
+        drawCalls: lastDrawCalls,
+        quality: QUALITY,
+        environment: USE_ENV,
       };
     },
     truck, jobs, world, scene, engine, camera,

@@ -1,8 +1,12 @@
 import {
   Scene, Vector3, MeshBuilder, StandardMaterial, Color3, TransformNode,
-  Color4, DynamicTexture, Mesh, VertexData, Quaternion,
+  Color4, DynamicTexture, Mesh, VertexData, Quaternion, Plane, Texture,
 } from "@babylonjs/core";
-import { solidMaterial, trailerSideMaterial, shopSignMaterial } from "./textures";
+import {
+  solidMaterial, trailerSideMaterial, shopSignMaterial, plateMaterial,
+  pbrFromCanvas, pbrSolid, pbrGlass, type SurfaceMaterial,
+} from "./textures";
+import { USE_PBR, USE_SURFACE_DETAIL } from "./quality";
 import type { Collider, ConeProp } from "./world";
 
 export interface DriveInput {
@@ -53,15 +57,20 @@ function wheelMaterials(scene: Scene, prefix: string) {
     c.fillStyle = "rgba(255,255,255,0.05)"; c.fillRect(0, 28, 256, 7);
     tyreTex.uScale = 7; tyreTex.wrapU = 1; tyreTex.update();
   }
-  const tyreMat = new StandardMaterial(prefix + "TyreMat", scene);
-  tyreMat.diffuseTexture = tyreTex; tyreMat.specularColor = new Color3(0.06, 0.06, 0.06);
+  const tyreMat = USE_PBR
+    ? pbrFromCanvas(scene, prefix + "Tyre", tyreTex, {
+      metallic: 0, roughness: 0.9, roughContrast: 0.16, normalStrength: 3.4, bumpLevel: 1.0,
+      envIntensity: 0.55, uScale: 7, vScale: 1,
+    })
+    : (() => { const m = new StandardMaterial(prefix + "TyreMat", scene); m.diffuseTexture = tyreTex; m.specularColor = new Color3(0.06, 0.06, 0.06); return m; })();
+  if (tyreMat.name.endsWith("TyreMat")) tyreMat.name = prefix + "TyreMat";
+  else tyreMat.name = prefix + "TyreMat";
   const rimTex = new DynamicTexture(prefix + "RimFace", { width: 256, height: 256 }, scene, true);
   {
     const c = rimTex.getContext() as CanvasRenderingContext2D;
     c.fillStyle = "#8f969d"; c.fillRect(0, 0, 256, 256);
     const circ = (r: number, style: string) => { c.fillStyle = style; c.beginPath(); c.arc(128, 128, r, 0, Math.PI * 2); c.fill(); };
     circ(127, "#c9ced3"); circ(114, "#a3aab0"); circ(96, "#878e95"); circ(64, "#9ba2a8"); circ(58, "#a8aeb4");
-    // dish shading: darker lower arc, light catch upper-left
     const grad = c.createLinearGradient(0, 20, 0, 236);
     grad.addColorStop(0, "rgba(255,255,255,0.10)"); grad.addColorStop(0.55, "rgba(0,0,0,0)"); grad.addColorStop(1, "rgba(0,0,0,0.16)");
     c.fillStyle = grad; c.beginPath(); c.arc(128, 128, 96, 0, Math.PI * 2); c.fill();
@@ -74,13 +83,22 @@ function wheelMaterials(scene: Scene, prefix: string) {
     circ(44, "#6d747a"); circ(30, "#7d848b"); circ(19, "#4c5257");
     rimTex.update();
   }
-  const rimFaceMat = new StandardMaterial(prefix + "RimFaceMat", scene);
-  rimFaceMat.diffuseTexture = rimTex; rimFaceMat.specularColor = new Color3(0.4, 0.42, 0.44);
-  const rimMat = solidMaterial(scene, prefix + "RimMat", "#939aa0");
-  rimMat.specularColor = new Color3(0.35, 0.37, 0.38);
-  const hubMat = solidMaterial(scene, prefix + "HubMat", "#6d747a");
-  const lugMat = solidMaterial(scene, prefix + "LugMat", "#33383d");
-  const sidewallMat = solidMaterial(scene, prefix + "SidewallMat", "#1f2124");
+  const rimFaceMat: SurfaceMaterial = USE_PBR
+    ? pbrFromCanvas(scene, prefix + "RimFace", rimTex, { metallic: 0.75, roughness: 0.34, roughContrast: 0.2, normalStrength: 1.6, bumpLevel: 0.7, envIntensity: 1.3 })
+    : (() => { const m = new StandardMaterial(prefix + "RimFaceMat", scene); m.diffuseTexture = rimTex; m.specularColor = new Color3(0.4, 0.42, 0.44); return m; })();
+  rimFaceMat.name = prefix + "RimFaceMat";
+  const rimMat = USE_PBR
+    ? pbrSolid(scene, prefix + "RimMat", "#939aa0", { metallic: 0.8, roughness: 0.3, envIntensity: 1.2 })
+    : (() => { const m = solidMaterial(scene, prefix + "RimMat", "#939aa0"); m.specularColor = new Color3(0.35, 0.37, 0.38); return m; })();
+  const hubMat: SurfaceMaterial = USE_PBR
+    ? pbrSolid(scene, prefix + "HubMat", "#6d747a", { metallic: 0.72, roughness: 0.38 })
+    : solidMaterial(scene, prefix + "HubMat", "#6d747a");
+  const lugMat: SurfaceMaterial = USE_PBR
+    ? pbrSolid(scene, prefix + "LugMat", "#33383d", { metallic: 0.8, roughness: 0.32 })
+    : solidMaterial(scene, prefix + "LugMat", "#33383d");
+  const sidewallMat: SurfaceMaterial = USE_PBR
+    ? pbrSolid(scene, prefix + "SidewallMat", "#1f2124", { metallic: 0, roughness: 0.82 })
+    : solidMaterial(scene, prefix + "SidewallMat", "#1f2124");
   return { tyreMat, rimFaceMat, rimMat, hubMat, lugMat, sidewallMat };
 }
 type WheelMats = ReturnType<typeof wheelMaterials>;
@@ -148,6 +166,11 @@ export class Truck {
   private steeringPivot!: TransformNode;
   private cabInterior!: TransformNode;
   private steeringSpin!: TransformNode;
+  private brakeLightMats: { mat: any; base: Color3 }[] = [];
+  private indicatorMats: { mat: any; base: Color3 }[] = [];
+  private indicatorOn = false;
+  private blinkT = 0;
+  private contactShadowMat!: StandardMaterial;
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -199,25 +222,49 @@ export class Truck {
       c.strokeStyle = "rgba(105,112,110,0.10)"; c.lineWidth = 2; // faint panel falls
       for (const x of [128, 256, 384]) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, 512); c.stroke(); }
       tex.wrapU = 1; tex.wrapV = 1; tex.update();
+      if (USE_PBR) {
+        const m = pbrFromCanvas(scene, "cabPaint", tex, {
+          metallic: 0.06, roughness: 0.34, roughContrast: 0.1, normalStrength: 1.15,
+          bumpLevel: 0.4, envIntensity: 1.15, clearCoat: true, clearCoatRoughness: 0.08,
+        });
+        m.name = "cabPaint";
+        return m;
+      }
       const m = new StandardMaterial("cabPaint", scene);
       m.diffuseTexture = tex; m.bumpTexture = tex;
       m.specularColor = new Color3(0.34, 0.34, 0.33);
       return m;
     })();
-    const greenMat = solidMaterial(scene, "cabGreen", "#0b6b3a");
-    greenMat.specularColor = new Color3(0.3, 0.34, 0.3);
-    const steelMat = solidMaterial(scene, "bumperSteel", "#767e86");
-    steelMat.specularColor = new Color3(0.6, 0.63, 0.65);
+    const greenMat: SurfaceMaterial = USE_PBR
+      ? pbrSolid(scene, "cabGreen", "#0b6b3a", { metallic: 0.08, roughness: 0.36, clearCoat: true, clearCoatRoughness: 0.12, envIntensity: 1.0 })
+      : solidMaterial(scene, "cabGreen", "#0b6b3a");
+    if (!USE_PBR) (greenMat as StandardMaterial).specularColor = new Color3(0.3, 0.34, 0.3);
+    const steelMat: SurfaceMaterial = USE_PBR
+      ? pbrSolid(scene, "bumperSteel", "#767e86", { metallic: 0.92, roughness: 0.28, envIntensity: 1.3 })
+      : solidMaterial(scene, "bumperSteel", "#767e86");
+    if (!USE_PBR) (steelMat as StandardMaterial).specularColor = new Color3(0.6, 0.63, 0.65);
     const darkMat = solidMaterial(scene, "chassisMat", "#2b2e33");
-    const chromeMat = solidMaterial(scene, "chromeMat", "#bcc3c9");
-    chromeMat.specularColor = new Color3(0.7, 0.7, 0.7);
-    const aluMatT = solidMaterial(scene, "cabAluMat", "#aab2b8");
-    aluMatT.specularColor = new Color3(0.5, 0.52, 0.55);
-    const shieldMat = solidMaterial(scene, "heatShieldMat", "#8b9297");
-    const glassMat = solidMaterial(scene, "cabGlass", "#2e3e4f");
-    glassMat.specularColor = new Color3(0.16, 0.2, 0.25);
-    glassMat.emissiveColor = new Color3(0.02, 0.03, 0.04); // faint sky-lift so tinted glass reads in shade
-    glassMat.backFaceCulling = false; // door-glass quads are single-sided sheets
+    const chromeMat: SurfaceMaterial = USE_PBR
+      ? pbrSolid(scene, "chromeMat", "#cdd4da", { metallic: 1.0, roughness: 0.08, envIntensity: 1.7 })
+      : solidMaterial(scene, "chromeMat", "#bcc3c9");
+    if (!USE_PBR) (chromeMat as StandardMaterial).specularColor = new Color3(0.7, 0.7, 0.7);
+    const aluMatT: SurfaceMaterial = USE_PBR
+      ? pbrSolid(scene, "cabAluMat", "#b6bec4", { metallic: 0.88, roughness: 0.24, envIntensity: 1.4 })
+      : solidMaterial(scene, "cabAluMat", "#aab2b8");
+    if (!USE_PBR) (aluMatT as StandardMaterial).specularColor = new Color3(0.5, 0.52, 0.55);
+    const shieldMat: SurfaceMaterial = USE_PBR
+      ? pbrSolid(scene, "heatShieldMat", "#a3aab0", { metallic: 0.7, roughness: 0.42 })
+      : solidMaterial(scene, "heatShieldMat", "#8b9297");
+    const glassMat: SurfaceMaterial = USE_PBR
+      ? pbrGlass(scene, "cabGlass", "#3b4c5e", 0.5)
+      : solidMaterial(scene, "cabGlass", "#2e3e4f");
+    if (USE_PBR) {
+      (glassMat as any).emissiveColor = new Color3(0.012, 0.018, 0.028);
+    } else {
+      (glassMat as StandardMaterial).specularColor = new Color3(0.16, 0.2, 0.25);
+      (glassMat as StandardMaterial).emissiveColor = new Color3(0.02, 0.03, 0.04);
+      (glassMat as StandardMaterial).backFaceCulling = false;
+    }
     // Windshield canvas: semi-reflective blue-grey glass with an interior
     // hint painted in (dark dash band at the base, seat headrests, the
     // left-seat steering-wheel silhouette, pale rear-window light patch)
@@ -226,26 +273,26 @@ export class Truck {
       const tex = new DynamicTexture("windshieldHint", { width: 1024, height: 512 }, scene, true);
       const c = tex.getContext() as CanvasRenderingContext2D;
       const g = c.createLinearGradient(0, 0, 0, 512);
-      g.addColorStop(0, "#9db4bf"); g.addColorStop(0.45, "#7d97a5"); g.addColorStop(1, "#5d7684");
+      g.addColorStop(0, "#cfe4ee"); g.addColorStop(0.45, "#adc7d4"); g.addColorStop(1, "#809eac");
       c.fillStyle = g; c.fillRect(0, 0, 1024, 512);
       // soft sky reflection streaks
-      c.globalAlpha = 0.10; c.fillStyle = "#ffffff";
+      c.globalAlpha = 0.16; c.fillStyle = "#ffffff";
       for (const [x, w] of [[150, 90], [430, 60], [720, 110]] as const) { c.beginPath(); c.ellipse(x, 150, w, 210, 0.25, 0, Math.PI * 2); c.fill(); }
       c.globalAlpha = 1;
       // pale rear-window light patch between the headrests (ref cue)
       c.fillStyle = "rgba(196,212,216,0.55)";
       c.beginPath(); c.roundRect(390, 108, 250, 150, 26); c.fill();
       // seat headrests + backrests (dark silhouettes through the tint)
-      c.fillStyle = "rgba(38,48,58,0.82)";
+      c.fillStyle = "rgba(38,48,58,0.48)";
       for (const hx of [212, 694]) {
         c.beginPath(); c.roundRect(hx, 150, 122, 96, 26); c.fill();
         c.beginPath(); c.roundRect(hx - 20, 238, 162, 190, 30); c.fill();
       }
-      c.fillStyle = "rgba(30,40,50,0.85)"; // centre console hump between seats
+      c.fillStyle = "rgba(30,40,50,0.5)"; // centre console hump between seats
       c.beginPath(); c.roundRect(452, 300, 126, 110, 24); c.fill();
       // steering wheel silhouette, vehicle-left seat (u ~0.71 = +X side,
       // which appears on the viewer's right in a straight front view)
-      c.strokeStyle = "rgba(24,30,38,0.9)"; c.lineWidth = 15;
+      c.strokeStyle = "rgba(24,30,38,0.7)"; c.lineWidth = 15;
       c.beginPath(); c.ellipse(726, 318, 74, 58, 0, Math.PI * 0.08, Math.PI * 0.92); c.stroke();
       c.lineWidth = 11; c.beginPath(); c.moveTo(726, 350); c.lineTo(726, 396); c.stroke();
       // dark dash band across the glass base
@@ -253,16 +300,40 @@ export class Truck {
       dg.addColorStop(0, "rgba(26,31,38,0)"); dg.addColorStop(0.35, "rgba(26,31,38,0.88)"); dg.addColorStop(1, "#161a1f");
       c.fillStyle = dg; c.fillRect(0, 392, 1024, 120);
       c.fillStyle = "rgba(140,160,170,0.35)"; c.fillRect(0, 400, 1024, 4); // dash top edge catch-light
+      // broad diagonal sky reflection across the upper-right glass
+      c.save();
+      c.globalAlpha = 0.16;
+      c.fillStyle = "#ffffff";
+      c.beginPath();
+      c.moveTo(430, 0); c.lineTo(760, 0); c.lineTo(470, 512); c.lineTo(250, 512); c.closePath(); c.fill();
+      c.globalAlpha = 0.08;
+      c.beginPath();
+      c.moveTo(790, 0); c.lineTo(890, 0); c.lineTo(620, 512); c.lineTo(540, 512); c.closePath(); c.fill();
+      c.restore();
       // black frit border
       c.strokeStyle = "#14181d"; c.lineWidth = 26; c.strokeRect(0, 0, 1024, 512);
       tex.update();
+      if (USE_PBR) {
+        const m = pbrFromCanvas(scene, "windshieldHint", tex, {
+          metallic: 0.02, roughness: 0.035, normalStrength: 0.7, bumpLevel: 0.2,
+          envIntensity: 2.1, alpha: 0.82,
+        });
+        m.name = "windshieldHintMat";
+        m.emissiveTexture = tex;
+        m.emissiveColor = new Color3(0.46, 0.5, 0.55);
+        m.backFaceCulling = false;
+        return m;
+      }
       const m = new StandardMaterial("windshieldHintMat", scene);
       m.diffuseTexture = tex; m.specularColor = new Color3(0.72, 0.85, 0.95);
       m.emissiveColor = new Color3(0.09, 0.11, 0.13); m.backFaceCulling = false;
       return m;
     })();
-    const smokedMat = solidMaterial(scene, "visorSmokedMat", "#262d34");
-    smokedMat.specularColor = new Color3(0.55, 0.62, 0.68); smokedMat.backFaceCulling = false;
+    const smokedMat: SurfaceMaterial = USE_PBR
+      ? pbrSolid(scene, "visorSmokedMat", "#262d34", { metallic: 0.35, roughness: 0.2, envIntensity: 1.2 })
+      : solidMaterial(scene, "visorSmokedMat", "#262d34");
+    if (!USE_PBR) (smokedMat as StandardMaterial).specularColor = new Color3(0.55, 0.62, 0.68);
+    smokedMat.backFaceCulling = false;
     const frameDarkMat = solidMaterial(scene, "glassFrameDarkMat", "#1d2126");
     frameDarkMat.backFaceCulling = false;
     const grilleDarkMat = solidMaterial(scene, "grilleDarkMat", "#2e343c");
@@ -271,7 +342,9 @@ export class Truck {
     const wheelMats = wheelMaterials(scene, "tw");
     const trimMat = solidMaterial(scene, "cabTrimMat", "#1e2126");
     const amberMat = solidMaterial(scene, "amberMat", "#e08a1e", { emissive: "#6b3a04" });
+    this.indicatorMats.push({ mat: amberMat, base: (amberMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
     const redLightMat = solidMaterial(scene, "redLightMat", "#c0392b", { emissive: "#5c0d06" });
+    this.brakeLightMats.push({ mat: redLightMat, base: (redLightMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
     const headMat = solidMaterial(scene, "headlightMat", "#fff6d8", { emissive: "#c39a3f" });
     const drlMat = solidMaterial(scene, "drlMat", "#f4f8ff", { emissive: "#cfe0f4" });
     const fogMat = solidMaterial(scene, "fogLightMat", "#ffe9b0", { emissive: "#8a6d1e" });
@@ -279,7 +352,7 @@ export class Truck {
     const grimeMat = solidMaterial(scene, "cabGrimeMat", "#4a4238", { alpha: 0.3 });
     const grimeMat2 = solidMaterial(scene, "cabGrimeMat2", "#4a4238", { alpha: 0.15 });
     const mudMat = solidMaterial(scene, "mudguardMat", "#33363a");
-    const plateMat = shopSignMaterial(scene, "truckPlateMat", "AW·2688", "#eef0ea", "#1c2430");
+    const plateMat = plateMaterial(scene, "AW·2688");
     // (wheel tyre/rim materials now come from wheelMaterials() above)
     // mudflap lettering (fictional fleet name only, shared by all flaps)
     const flapLogoMat = (() => {
@@ -311,6 +384,74 @@ export class Truck {
       tex.update();
       const m = new StandardMaterial("doorLogoMat", scene);
       m.diffuseTexture = tex; m.specularColor = new Color3(0.25, 0.25, 0.25);
+      return m;
+    })();
+    // v5 surface detail: shut-line / rub-rail / lower-grime decal sheet on
+    // each cab side (transparent except the lines + bottom dirt gradient)
+    const panelDecalMat = (() => {
+      const tex = new DynamicTexture("cabPanelDecal", { width: 1024, height: 512 }, scene, true);
+      const c = tex.getContext() as CanvasRenderingContext2D;
+      c.clearRect(0, 0, 1024, 512);
+      c.strokeStyle = "rgba(32,38,44,0.55)";
+      c.lineWidth = 3;
+      // door shut lines (front/rear/top/bottom)
+      for (const x of [250, 770]) { c.beginPath(); c.moveTo(x, 44); c.lineTo(x, 470); c.stroke(); }
+      for (const y of [44, 470]) { c.beginPath(); c.moveTo(250, y); c.lineTo(770, y); c.stroke(); }
+      // horizontal body seam / rub rail below the glass
+      c.strokeStyle = "rgba(52,58,62,0.34)";
+      c.lineWidth = 2;
+      c.beginPath(); c.moveTo(0, 300); c.lineTo(1024, 300); c.stroke();
+      c.beginPath(); c.moveTo(0, 214); c.lineTo(1024, 214); c.stroke();
+      // sleeper panel seam at the rear
+      c.beginPath(); c.moveTo(880, 60); c.lineTo(880, 300); c.stroke();
+      // fastener dots
+      c.fillStyle = "rgba(44,50,56,0.32)";
+      for (const [x, y] of [[268, 62], [752, 62], [268, 452], [752, 452]]) { c.beginPath(); c.arc(x, y, 3, 0, Math.PI * 2); c.fill(); }
+      // low grime gradient + speckle spray from the steer tyre
+      const gr = c.createLinearGradient(0, 512, 0, 300);
+      gr.addColorStop(0, "rgba(56,48,36,0.46)");
+      gr.addColorStop(0.45, "rgba(56,48,36,0.18)");
+      gr.addColorStop(1, "rgba(56,48,36,0)");
+      c.fillStyle = gr;
+      c.fillRect(0, 300, 1024, 212);
+      let s = 4242;
+      const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) | 0; return ((s >>> 0) / 4294967296); };
+      for (let i = 0; i < 700; i++) {
+        c.fillStyle = `rgba(50,44,34,${0.05 + rnd() * 0.12})`;
+        c.fillRect(rnd() * 1024, 330 + rnd() * 180, 2 + rnd() * 5, 2);
+      }
+      tex.hasAlpha = true;
+      tex.update();
+      const m = new StandardMaterial("cabPanelDecalMat", scene);
+      m.diffuseTexture = tex;
+      m.useAlphaFromDiffuseTexture = true;
+      m.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+      m.backFaceCulling = false;
+      m.specularColor = new Color3(0.12, 0.12, 0.12);
+      m.disableLighting = true;
+      m.emissiveColor = new Color3(0.55, 0.55, 0.55);
+      return m;
+    })();
+    // soft contact shadow under the tractor (PBR shadows are crisp at
+    // contact; this grounds the wheels at chase distance)
+    this.contactShadowMat = (() => {
+      const tex = new DynamicTexture("contactShadow", { width: 128, height: 128 }, scene, true);
+      const c = tex.getContext() as CanvasRenderingContext2D;
+      const g = c.createRadialGradient(64, 64, 6, 64, 64, 62);
+      g.addColorStop(0, "rgba(0,0,0,0.62)");
+      g.addColorStop(0.55, "rgba(0,0,0,0.28)");
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      c.fillStyle = g;
+      c.fillRect(0, 0, 128, 128);
+      tex.hasAlpha = true; tex.update();
+      const m = new StandardMaterial("contactShadowMat", scene);
+      m.diffuseColor = new Color3(0, 0, 0);
+      m.opacityTexture = tex;
+      m.useAlphaFromDiffuseTexture = true;
+      m.disableLighting = true;
+      m.emissiveColor = new Color3(0, 0, 0);
+      m.specularColor = new Color3(0, 0, 0);
+      m.alpha = 0.55;
       return m;
     })();
     const B = (name: string, w: number, h: number, d: number, mat: any, x: number, y: number, z: number, parent: TransformNode, rx = 0, ry = 0, rz = 0) => {
@@ -468,6 +609,16 @@ export class Truck {
       { y: 3.14, hw: 1.24, zF: 4.64, zB: 2.05, rF: 0.42, rB: 0.12 },
       { y: 3.28, hw: 1.22, zF: 4.58, zB: 2.06, rF: 0.40, rB: 0.14 },
     ]);
+    // v5 fix: the loft's front quads are inward-wound in the v4 shell, so
+    // the whole face below the windshield was an open hole (in v4 the hidden
+    // interior + white rear wall masked it; with the v5 chase-view interior
+    // it read as a cut-away). A solid body-colour backing panel closes
+    // y1.02..2.02 behind the grille/headlights/bumper.
+    const frontBacking = MeshBuilder.CreateBox("cabFrontPanel", { width: 2.34, height: 1.02, depth: 0.09 }, scene);
+    frontBacking.material = cabPaint;
+    frontBacking.position.set(0, 1.52, 4.745);
+    frontBacking.parent = cab;
+    frontBacking.receiveShadows = true;
     // thin green lower band (y1.10..1.34) + pinstripe — green is now
     // only this low band/stripe and the small door fleet name.
     for (const sx of [-1, 1]) {
@@ -537,6 +688,22 @@ export class Truck {
       logo.position.set(sx * 1.315, 1.50, 3.42);
       logo.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
       logo.parent = cab;
+      // v5 shut-line/grime decal sheet (transparent except seams + dirt)
+      if (USE_SURFACE_DETAIL) {
+        const decal = MeshBuilder.CreatePlane("cabPanelDecal", { width: 2.7, height: 2.06 }, scene);
+        decal.material = panelDecalMat;
+        decal.position.set(sx * 1.2815, 2.11, 3.42);
+        decal.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
+        decal.parent = cab;
+        decal.isPickable = false;
+        // soft arch shadow behind the steer tyre (seen around the tyre)
+        const arch = MeshBuilder.CreatePlane("wheelArchShadow", { width: 1.5, height: 1.28 }, scene);
+        arch.material = this.contactShadowMat;
+        arch.position.set(sx * 0.798, 0.92, 3.9);
+        arch.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
+        arch.parent = cab;
+        arch.isPickable = false;
+      }
       // two-part door glass (ref layout): upper window follows the
       // slanted A-pillar (front-top corner cut back), thin black seals;
       // lower small window with slanted front edge + black surround.
@@ -804,6 +971,14 @@ export class Truck {
     makeWheel(0.95, 0.75, false);
     makeWheel(-0.95, -0.62, false);
     makeWheel(0.95, -0.62, false);
+    // soft contact shadow under the tractor (PBR shadows alone leave the
+    // lowest contact unreadable at chase distance)
+    const contact = MeshBuilder.CreatePlane("tractorContactShadow", { width: 3.9, height: 7.4 }, scene);
+    contact.material = this.contactShadowMat;
+    contact.rotation.x = Math.PI / 2;
+    contact.position.set(0, -0.108, 1.55);
+    contact.parent = root;
+    contact.isPickable = false;
   }
 
 
@@ -815,7 +990,9 @@ export class Truck {
     const plainMat = solidMaterial(scene, "trailerPlain", "#f0ede6");
     const darkMat = solidMaterial(scene, "trailerDark", "#2b2e33");
     const redMat = solidMaterial(scene, "trailerRed", "#c0392b", { emissive: "#4d0d06" });
+    this.brakeLightMats.push({ mat: redMat, base: (redMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
     const amberTMat = solidMaterial(scene, "trailerAmberMat", "#e08a1e", { emissive: "#6b3a04" });
+    this.indicatorMats.push({ mat: amberTMat, base: (amberTMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
     const aluMat = solidMaterial(scene, "trailerAluMat", "#b9bfc4");
     aluMat.specularColor = new Color3(0.5, 0.5, 0.5);
     const postMat = solidMaterial(scene, "trailerPostMat", "#dcd6ca"); // matches rendered panel tone: subtle seams, not bright bars
@@ -959,6 +1136,12 @@ export class Truck {
     makeWheel(-1.05, -6.1); makeWheel(1.05, -6.1);
     makeWheel(-1.05, -7.4); makeWheel(1.05, -7.4);
     makeWheel(-1.05, -8.7); makeWheel(1.05, -8.7);
+    const contactT = MeshBuilder.CreatePlane("trailerContactShadow", { width: 3.7, height: 13.6 }, scene);
+    contactT.material = this.contactShadowMat;
+    contactT.rotation.x = Math.PI / 2;
+    contactT.position.set(0, -0.108, -5.6);
+    contactT.parent = root;
+    contactT.isPickable = false;
   }
 
 
@@ -1174,8 +1357,28 @@ export class Truck {
 
   setCabVisible(v: boolean) {
     this.cabGroup.setEnabled(v);
-    // interior only matters (and only costs draw calls) in cab camera
-    this.cabInterior?.setEnabled(!v);
+    // v5: on Medium/High the simplified interior stays enabled in chase view
+    // so the tinted/semi-transparent glass shows a real cabin behind it;
+    // in cab view the shell is hidden and the interior becomes the view.
+    this.cabInterior?.setEnabled(!v || USE_SURFACE_DETAIL);
+  }
+
+  /** Brake-light glow driven by the real brake input (0..1). */
+  setBrakeGlow(k: number) {
+    const amt = Math.max(0, Math.min(1, k));
+    for (const b of this.brakeLightMats) {
+      b.mat.emissiveColor = b.base.add(new Color3(0.75, 0.06, 0.03).scale(amt));
+    }
+  }
+
+  /** Indicator blink while steering hard (amber lamps on cab + trailer). */
+  setIndicator(steer: number) {
+    this.blinkT += 1 / 60;
+    if (this.blinkT > 0.34) { this.blinkT = 0; this.indicatorOn = !this.indicatorOn; }
+    const active = Math.abs(steer) > 0.35 && this.indicatorOn;
+    for (const b of this.indicatorMats) {
+      b.mat.emissiveColor = active ? b.base.add(new Color3(0.55, 0.28, 0.02)) : b.base;
+    }
   }
 
   telemetry(): TruckTelemetry {
