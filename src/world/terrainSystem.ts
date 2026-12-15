@@ -550,9 +550,9 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
               vec3 mainN = ttsTriplanarNormal(uRockNormalSampler, vPositionW, normalW, 0.085);
               vec3 detN = ttsTriplanarNormal(uRockDetailNormalSampler, vPositionW + vec3(13.7, 3.1, -7.9), normalW, 0.55);
               if (dot(detN, mainN) < 0.0) detN = -detN;
-              vec3 rockN = normalize(mix(mainN, detN, 0.38 * exp(-camDistN * 0.012)));
+              vec3 rockN = normalize(mix(mainN, detN, 0.25 * exp(-camDistN * 0.012)));
               if (dot(rockN, normalW) < 0.0) rockN = -rockN;
-              normalW = normalize(mix(normalW, rockN, 0.58 * nFade));
+              normalW = normalize(mix(normalW, rockN, 0.40 * nFade));
             }
           }
         #endif

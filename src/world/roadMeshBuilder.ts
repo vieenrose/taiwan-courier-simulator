@@ -432,19 +432,9 @@ export function getBridgeArchRedMaterial(scene: Scene): StandardMaterial | PBRMa
       ctx.ellipse(r() * S, r() * S, 20 + r() * 60, 10 + r() * 30, r() * 3, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Rain streaks running down the paint
-    for (let i = 0; i < 46; i++) {
-      const sx = r() * S;
-      const len = 30 + r() * 150;
-      const g = ctx.createLinearGradient(0, 0, 0, len);
-      g.addColorStop(0, `rgba(52,16,12,${0.04 + r() * 0.07})`);
-      g.addColorStop(1, "rgba(52,16,12,0)");
-      ctx.fillStyle = g;
-      ctx.save();
-      ctx.translate(sx, r() * S * 0.4);
-      ctx.fillRect(-1 - r() * 2, 0, 2 + r() * 3, len);
-      ctx.restore();
-    }
+    // (Rain streaks removed in p5c round-3: on the rib boxes the canvas V
+    // axis runs along the rib length, so vertical streaks stretched into
+    // wood-grain lines. Streaking now lives only in the joint rust weeps.)
     // Two soft plate joints (horizontal) with rust weep staining below each
     for (const jy of [S * 0.33, S * 0.72]) {
       ctx.fillStyle = "rgba(46,13,9,0.5)";
@@ -803,18 +793,12 @@ export function buildRoadEdgeSlice(
         const prof = [...profBase];
         // Gravel fade shoulder
         prof.push([shW + 0.55, -0.16, 1.05, 0.95, 0.95, 0.90]);
-        // Outer skirt vertex: follow terrain height, lifted +0.22 m and kept
-        // short so it rides over the coarse chunk triangulation instead of
-        // saw-toothing through it (p5c round-1 valley defect). Colour stays
-        // a gentle soil fade, never a black strip.
-        const skX = s.x + nxDir * (hw + shW + 1.7);
-        const skZ = s.z + nzDir * (hw + shW + 1.7);
-        let skY = s.y - 0.5 + bankDy;
-        if (field) {
-          const ty = field.getTerrainHeight(skX, skZ);
-          skY = Math.min(s.y - 0.12 + bankDy, Math.max(s.y - 1.0 + bankDy, ty + 0.22));
-        }
-        prof.push([shW + 1.7, skY - s.y - bankDy, 1.45, 0.78, 0.80, 0.72]);
+        // Outer skirt vertex BURIED below the graded terrain (fixed -0.85 m):
+        // the strip dives under the ground plane right at the ditch line so
+        // no floating/sawtooth triangles ever show above the surface
+        // (terrain-following variants teeth-crossed the 15 m chunk grid).
+        void field;
+        prof.push([shW + 2.4, -0.85, 1.55, 0.82, 0.84, 0.76]);
         for (const [latOff, dy, uC, tr, tg, tb] of prof) {
           const lat = hw + latOff;
           pos.push(s.x + nxDir * lat, s.y + dy + bankDy, s.z + nzDir * lat);

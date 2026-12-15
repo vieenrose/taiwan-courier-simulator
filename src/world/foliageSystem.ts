@@ -350,7 +350,7 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
       mat.albedoTexture = tex;
       mat.useAlphaFromAlbedoTexture = true;
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-      mat.alphaCutOff = 0.44;
+      mat.alphaCutOff = 0.55; // thinner at mip distance: feathery, not solid discs
       // Alpha-to-coverage style edge smoothing where the engine supports it
       (mat as unknown as { alphaToCoverage?: boolean }).alphaToCoverage = true;
       mat.backFaceCulling = false;
@@ -448,13 +448,16 @@ function createDistantBillboardMaterial(scene: Scene): Material {
       mat.backFaceCulling = false;
       mat.metallic = 0.0;
       mat.roughness = 0.84;
-      mat.albedoColor = new Color3(0.72, 0.78, 0.72); // deepen fog-washed distant canopies
+      mat.albedoColor = new Color3(0.62, 0.68, 0.60); // deepen fog-washed distant canopies
       mat.environmentIntensity = 0.25;
+      mat.fogEnabled = false; // distant forest stays green instead of pale fog blobs
       return mat;
     }
     const mat = new StandardMaterial("eastTaiwanBillboardStdMat", scene);
     mat.diffuseTexture = tex;
     mat.useAlphaFromDiffuseTexture = true;
+    mat.diffuseColor = new Color3(0.62, 0.68, 0.60);
+    mat.fogEnabled = false;
     mat.alphaCutOff = 0.40;
     mat.backFaceCulling = false;
     mat.specularColor = new Color3(0.04, 0.05, 0.04);

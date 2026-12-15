@@ -1463,9 +1463,9 @@ export class Truck {
         // Phase-5c cavity lift: enough env + a whisper of emissive so the
         // steering wheel/dash never crush to pure black in shade or tunnel,
         // while still reading as occluded interior plastic.
-        clone.environmentIntensity = 0.45;
+        clone.environmentIntensity = 0.55;
         clone.roughness = 0.9;
-        clone.emissiveColor = new Color3(0.045, 0.048, 0.052);
+        clone.emissiveColor = new Color3(0.075, 0.08, 0.085);
       } else if (src.name.includes("TruckMetallic")) {
         clone.environmentIntensity = 0.6;
       } else if (src.name.includes("TruckClearcoatPaint")) {
