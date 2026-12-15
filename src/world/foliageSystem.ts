@@ -31,7 +31,9 @@ export interface FoliageInstance {
   readonly tintB: number;
 }
 
-/** Dense roadside/hillside grass-tuft & undergrowth instance (Phase-5b). */
+/** Dense roadside/hillside grass-tuft & undergrowth instance (Phase-5b).
+ * Phase-5c adds `kind: "scrub"` (taro/fern/screwpine-blade roadside scrub
+ * master, rendered in its own thin-instance pool with distance scale-fade). */
 export interface GrassTuftInstance {
   readonly x: number;
   readonly y: number;
@@ -41,6 +43,7 @@ export interface GrassTuftInstance {
   readonly tintR: number;
   readonly tintG: number;
   readonly tintB: number;
+  readonly kind?: "tuft" | "scrub";
 }
 
 const TAU = Math.PI * 2;
@@ -203,7 +206,7 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
       ctx.stroke();
 
       const frondCols = ["#26512a", "#2f6229", "#386e2e", "#21451f", "#467a34"];
-      const pairs = 28;
+      const pairs = 34;
       for (let i = 0; i < pairs; i++) {
         const t = i / (pairs - 1);
         const py = yBot - 22 - t * (yBot - yTop - 32);
@@ -213,11 +216,26 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
           const ex = bx + side * span;
           const ey = py - span * 0.28 + side * 0;
           ctx.strokeStyle = frondCols[Math.floor(r() * frondCols.length)];
-          ctx.lineWidth = 7.5 - t * 2.6;
+          ctx.lineWidth = 10.5 - t * 3.6;
           ctx.beginPath();
           ctx.moveTo(bx, py);
           ctx.quadraticCurveTo(bx + side * span * 0.55, py - span * 0.34, ex, ey + span * droop * 0.28);
           ctx.stroke();
+          // Feathered leaflet ticks along each frond (Phase-5c: breaks the
+          // hard alpha-test strokes into feathery palmlets that survive
+          // alpha-to-coverage/mip filtering instead of spiky sticks)
+          ctx.strokeStyle = frondCols[Math.floor(r() * frondCols.length)];
+          ctx.lineWidth = 2.6;
+          for (let lf = 0; lf < 7; lf++) {
+            const lt = 0.18 + (lf / 7) * 0.72;
+            const lx2 = bx + side * span * lt;
+            const ly2 = py - span * 0.34 * Math.sin(lt * Math.PI * 0.5) + span * droop * 0.28 * lt * lt;
+            const llen = 16 + span * 0.13 * (1 - lt * 0.5);
+            ctx.beginPath();
+            ctx.moveTo(lx2, ly2);
+            ctx.lineTo(lx2 + side * llen * 0.35, ly2 + llen * 0.55);
+            ctx.stroke();
+          }
           // Fine leaflet sheen edge
           ctx.strokeStyle = "rgba(104,146,66,0.4)";
           ctx.lineWidth = 2.0;
@@ -332,7 +350,7 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
       mat.albedoTexture = tex;
       mat.useAlphaFromAlbedoTexture = true;
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-      mat.alphaCutOff = 0.50;
+      mat.alphaCutOff = 0.44;
       // Alpha-to-coverage style edge smoothing where the engine supports it
       (mat as unknown as { alphaToCoverage?: boolean }).alphaToCoverage = true;
       mat.backFaceCulling = false;
@@ -776,6 +794,27 @@ function buildBambooClumpMesh(scene: Scene, mat: Material, lod: 0 | 1): Mesh {
  * miscanthus atlas quadrant scaled to a ~1 m roadside shoot cluster. One
  * thin-instanced draw call fills shoulders and hillside understory.
  */
+/**
+ * Phase-5c roadside scrub master: crossed broad screwpine-blade cards
+ * (taro/fern-like rosette silhouette) over a miscanthus core — one extra
+ * thin-instanced draw for dense shoulder ribbons of taro, ferns and scrub.
+ */
+function buildScrubMesh(scene: Scene, mat: Material): Mesh {
+  const b = new FoliageGeoBuilder();
+  const crown = new Vector3(0, 0.15, 0);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI + i * 0.41;
+    const right = new Vector3(Math.cos(a), 0, -Math.sin(a));
+    b.addFoliageCard(new Vector3(0, 0.48, 0), right, new Vector3(0, 1, 0), 0.66, 0.52, UV_SCREWPINE, crown);
+  }
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI + 0.5 + i * 0.29;
+    const right = new Vector3(Math.cos(a), 0, -Math.sin(a));
+    b.addFoliageCard(new Vector3(0, 0.44, 0), right, new Vector3(0, 1, 0), 0.48, 0.46, UV_BAMBOO, crown);
+  }
+  return b.toMesh(scene, "roadsideScrubMaster", mat, false);
+}
+
 function buildGrassTuftMesh(scene: Scene, mat: Material): Mesh {
   const b = new FoliageGeoBuilder();
   const crown = new Vector3(0, 0.12, 0);
@@ -818,6 +857,7 @@ export class EastTaiwanFoliageSystem {
   private readonly lod1: Record<FoliageSpeciesId, ThinPool>;
   private readonly lod2: ThinPool;
   private readonly tuftPool: ThinPool;
+  private readonly scrubPool: ThinPool;
 
   private lastUpdateX = Number.NaN;
   private lastUpdateZ = Number.NaN;
@@ -831,6 +871,7 @@ export class EastTaiwanFoliageSystem {
   private readonly lod1DistSq = (IS_LOW ? 175 : 265) ** 2;
   private readonly lod2DistSq = (IS_LOW ? 520 : 780) ** 2;
   private readonly tuftDistSq = (IS_LOW ? 62 : 102) ** 2;
+  private readonly scrubDistSq = (IS_LOW ? 80 : 150) ** 2;
 
   constructor(scene: Scene) {
     const atlasMat = createFoliageAtlasMaterial(scene);
@@ -854,6 +895,7 @@ export class EastTaiwanFoliageSystem {
     };
     this.lod2 = makePool(buildDistantBillboardMaster(scene, billMat));
     this.tuftPool = makePool(buildGrassTuftMesh(scene, atlasMat));
+    this.scrubPool = makePool(buildScrubMesh(scene, atlasMat));
   }
 
   /** Return ONLY LOD0 near-field trees for CSM shadow casting (5 thin-instanced draw calls!). */
@@ -868,6 +910,7 @@ export class EastTaiwanFoliageSystem {
       ...SPECIES_LIST.map((sp) => this.lod1[sp].mesh),
       this.lod2.mesh,
       this.tuftPool.mesh,
+      this.scrubPool.mesh,
     ];
   }
 
@@ -905,6 +948,8 @@ export class EastTaiwanFoliageSystem {
     this.lod2.cols.length = 0;
     this.tuftPool.mats.length = 0;
     this.tuftPool.cols.length = 0;
+    this.scrubPool.mats.length = 0;
+    this.scrubPool.cols.length = 0;
 
     const tmpPos = new Vector3();
     const tmpScale = new Vector3();
@@ -949,14 +994,24 @@ export class EastTaiwanFoliageSystem {
           const inst = list[i];
           const dx = inst.x - viewerX;
           const dz = inst.z - viewerZ;
-          if (dx * dx + dz * dz > this.tuftDistSq) continue;
+          const dSq = dx * dx + dz * dz;
+          const isScrub = inst.kind === "scrub";
+          if (dSq > (isScrub ? this.scrubDistSq : this.tuftDistSq)) continue;
+          // Phase-5c distance fade-by-scale: distant scrub ribbons shrink
+          // smoothly instead of popping out at the cull radius.
+          let sc = inst.s;
+          if (isScrub && dSq > 40 * 40) {
+            const d = Math.sqrt(dSq);
+            sc *= Math.max(0.5, 1 - ((d - 40) / 110) * 0.5);
+          }
+          const pool = isScrub ? this.scrubPool : this.tuftPool;
           tmpPos.set(inst.x, inst.y, inst.z);
-          tmpScale.set(inst.s, inst.s, inst.s);
+          tmpScale.set(sc, sc, sc);
           Quaternion.RotationYawPitchRollToRef(inst.ry, 0, 0, tmpRot);
           Matrix.ComposeToRef(tmpScale, tmpRot, tmpPos, tmpMat);
           const arr = tmpMat.m;
-          for (let k = 0; k < 16; k++) this.tuftPool.mats.push(arr[k]);
-          this.tuftPool.cols.push(inst.tintR, inst.tintG, inst.tintB, 1.0);
+          for (let k = 0; k < 16; k++) pool.mats.push(arr[k]);
+          pool.cols.push(inst.tintR, inst.tintG, inst.tintB, 1.0);
         }
       }
     }
@@ -977,6 +1032,7 @@ export class EastTaiwanFoliageSystem {
     }
     flush(this.lod2);
     flush(this.tuftPool);
+    flush(this.scrubPool);
   }
 
   getStats(): { lod0Count: number; lod1Count: number; lod2Count: number; totalInstances: number; speciesCount: number; tuftCount: number } {
@@ -987,7 +1043,7 @@ export class EastTaiwanFoliageSystem {
       lod1Count += this.lod1[sp].mats.length / 16;
     }
     const lod2Count = this.lod2.mats.length / 16;
-    const tuftCount = this.tuftPool.mats.length / 16;
+    const tuftCount = this.tuftPool.mats.length / 16 + this.scrubPool.mats.length / 16;
     return {
       lod0Count,
       lod1Count,

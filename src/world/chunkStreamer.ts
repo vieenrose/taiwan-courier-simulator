@@ -95,6 +95,25 @@ function hashSeed(cx: number, cz: number, salt: number): number {
   return s;
 }
 
+/** Deterministic low-frequency value noise [0,1] for clustered vegetation (Phase-5c). */
+function vegNoise2(x: number, z: number): number {
+  const xi = Math.floor(x), zi = Math.floor(z);
+  const xf = x - xi, zf = z - zi;
+  const sx = xf * xf * (3 - 2 * xf), sz = zf * zf * (3 - 2 * zf);
+  const h = (i: number, j: number) => {
+    let n = (Math.imul(i, 374761393) ^ Math.imul(j, 668265263)) | 0;
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  };
+  const a = h(xi, zi), b = h(xi + 1, zi), c = h(xi, zi + 1), d = h(xi + 1, zi + 1);
+  return a + (b - a) * sx + (c - a) * sz + (a - b - c + d) * sx * sz;
+}
+
+/** Two-octave cluster field: broad grove districts + fine clumping. */
+function vegClusterField(x: number, z: number): number {
+  return vegNoise2(x * 0.0045, z * 0.0045) * 0.68 + vegNoise2(x * 0.028 + 13.7, z * 0.028 - 7.1) * 0.32;
+}
+
 function mulberry32(seed: number) {
   return () => {
     seed |= 0;
@@ -1591,9 +1610,10 @@ export class ChunkStreamer {
       scBase: number,
       stretchY = 1.0,
     ) => {
-      // Subtle organic per-instance tint variation kills any clone look!
-      const shade = 0.80 + r() * 0.36;
-      const warm = (r() - 0.5) * 0.14;
+      // Phase-5c per-instance hue/value tint (+/-15% value, warm/cool hue drift)
+      // kills any clone look across thin-instanced trees!
+      const shade = 0.85 + r() * 0.30;
+      const warm = (r() - 0.5) * 0.20;
       outFoliage.push({
         species,
         x: tx,
@@ -1609,11 +1629,15 @@ export class ChunkStreamer {
       });
     };
 
-    const pushTuft = (tx: number, ty: number, tz: number, sc: number) => {
-      const shade = 0.78 + r() * 0.4;
+    const pushTuft = (tx: number, ty: number, tz: number, sc: number, kind: "tuft" | "scrub" = "tuft") => {
+      const shade = 0.85 + r() * 0.30;
+      const warm = (r() - 0.5) * 0.18;
       outTufts.push({
         x: tx, y: ty - 0.06, z: tz, ry: r() * Math.PI * 2, s: sc,
-        tintR: Math.max(0.55, shade - 0.04), tintG: Math.min(1.15, shade + 0.05), tintB: Math.max(0.5, shade - 0.1),
+        tintR: Math.max(0.6, Math.min(1.18, shade - 0.03 + warm)),
+        tintG: Math.max(0.68, Math.min(1.18, shade + 0.04)),
+        tintB: Math.max(0.55, Math.min(1.15, shade - 0.09 - warm * 0.6)),
+        kind,
       });
     };
 
@@ -1646,6 +1670,18 @@ export class ChunkStreamer {
           const ty = this.field.getTerrainHeight(tx, tz);
           if (ty < 2.2) continue;
 
+          // Phase-5c clustered placement: low-frequency noise districts and
+          // concave gullies grow dense groves; open faces stay sparse meadow
+          // instead of the evenly-spaced orchard rows of p5b.
+          {
+            const cluster = vegClusterField(tx, tz);
+            const gully = (
+              this.field.getTerrainHeight(tx + 9, tz) + this.field.getTerrainHeight(tx - 9, tz) +
+              this.field.getTerrainHeight(tx, tz + 9) + this.field.getTerrainHeight(tx, tz - 9)) * 0.25 - ty;
+            const acceptP = 0.18 + cluster * 0.72 + (gully > 0.5 ? 0.28 : 0);
+            if (r() > acceptP) continue;
+          }
+
           if (isOceanSide) {
             // Coastal screwpine (林投) & wind-sheared low banyans along ocean bluff (never blocking ocean vista!)
             pushTree(r() < 0.72 ? "screwpine" : "bamboo", tx, ty, tz, 0.85 + r() * 0.55);
@@ -1677,41 +1713,58 @@ export class ChunkStreamer {
       }
     }
 
-    // 1b) Phase-5b dense clustered grass tufts & undergrowth right on the shoulder
-    // edge (closer and denser than the trees, filling the bare verge bands!)
+    // 1b) Phase-5c dense roadside scrub & grass ribbons: a continuous
+    // miscanthus/taro/fern scrub ribbon hugging the shoulder (0.4-3.5 m),
+    // a patchier mid band (3.5-14 m) and a sparse far band out to ~40 m,
+    // all broken up by the low-frequency cluster noise field. Scrub
+    // instances fade by scale with viewer distance in the foliage system.
     for (const sl of meta.roadSlices) {
       if (sl.edge.style === "bridge" || sl.edge.style === "tunnel") continue;
-      const tStep = IS_LOW ? 13 : 6.5;
+      const tStep = IS_LOW ? 11 : 5;
       for (let s = sl.sStart + 3; s < sl.sEnd - 3; s += tStep) {
         const samp = this.map.graph.sampleEdgeAtS(sl.edge, s);
         if (Math.floor(samp.x / CHUNK_SIZE_M) !== meta.cx || Math.floor(samp.z / CHUNK_SIZE_M) !== meta.cz) continue;
         for (const side of [-1, 1] as const) {
-          if (r() < 0.12) continue;
-          const cluster = IS_LOW ? 1 : 2;
-          for (let k = 0; k < cluster; k++) {
-            const lat = sl.edge.asphaltHalfWidth + sl.edge.shoulderWidth + 0.45 + r() * 1.9 + k * 0.55;
-            const nx = side === 1 ? samp.lx : samp.rx;
-            const nz = side === 1 ? samp.lz : samp.rz;
-            const alongJit = (r() - 0.5) * 3.2;
+          if (r() < 0.08) continue;
+          const nx = side === 1 ? samp.lx : samp.rx;
+          const nz = side === 1 ? samp.lz : samp.rz;
+          const baseLat = sl.edge.asphaltHalfWidth + sl.edge.shoulderWidth;
+          const place = (lat: number, sc: number, kind: "tuft" | "scrub") => {
+            const alongJit = (r() - 0.5) * 4.2;
             const tx = samp.x + nx * lat + samp.tx * alongJit;
             const tz = samp.z + nz * lat + samp.tz * alongJit;
-            if (this.field.queryDepotOrServicePad(tx, tz)) continue;
-            if (this.field.isInTunnelPortalCutout(tx, tz)) continue;
-            let nearPortal = false;
+            if (this.field.queryDepotOrServicePad(tx, tz)) return;
+            if (this.field.isInTunnelPortalCutout(tx, tz)) return;
             for (const tp of this.map.tunnelPortals) {
-              if (Math.hypot(tx - tp.x, tz - tp.z) < 24) { nearPortal = true; break; }
+              if (Math.hypot(tx - tp.x, tz - tp.z) < 24) return;
             }
-            if (nearPortal) continue;
             const ty = this.field.getTerrainHeight(tx, tz);
-            if (ty < 1.1) continue;
-            pushTuft(tx, ty, tz, 0.75 + r() * 0.7);
+            if (ty < 1.1) return;
+            pushTuft(tx, ty, tz, sc, kind);
+          };
+          // Near ribbon: continuous scrub (taro/fern/screwpine blades) + tufts
+          const nearN = IS_LOW ? 1 : 3;
+          for (let k = 0; k < nearN; k++) {
+            const lat = baseLat + 0.4 + r() * 3.0 + k * 0.5;
+            if (r() < 0.55) place(lat, 0.95 + r() * 0.75, "scrub");
+            else place(lat, 0.75 + r() * 0.65, "tuft");
+          }
+          // Mid + far bands gated by cluster noise (groves follow the field)
+          const cf = vegClusterField(samp.x + nx * 8, samp.z + nz * 8);
+          if (r() < 0.25 + cf * 0.65) {
+            place(baseLat + 3.5 + r() * 10, 0.8 + r() * 0.7, r() < 0.4 ? "scrub" : "tuft");
+          }
+          if (r() < cf * 0.38) {
+            place(baseLat + 13 + r() * 24, 0.75 + r() * 0.6, r() < 0.3 ? "scrub" : "tuft");
           }
         }
       }
     }
 
     // 2) Dense clustered hillside & mountain jungle canopy (broader lush groves, fast GPU overdraw!)
-    const groveCount = IS_LOW ? 12 : USE_DENSE_SCENERY ? 32 : 19;
+    // Phase-5c: more grove attempts, gated by the low-frequency cluster field
+    // so forests mass in gullies/ridges and leave open faces between districts.
+    const groveCount = IS_LOW ? 16 : USE_DENSE_SCENERY ? 46 : 28;
     const treesPerGrove = IS_LOW ? 4 : USE_DENSE_SCENERY ? 7 : 5;
 
     for (let g = 0; g < groveCount; g++) {
@@ -1722,6 +1775,7 @@ export class ChunkStreamer {
 
       const gy = this.field.getTerrainHeight(gx, gz);
       if (gy < 2.8) continue;
+      if (!(gx > -2460 && gx < -1560) && vegClusterField(gx, gz) < 0.34) continue;
       const gn = this.field.getTerrainNormal(gx, gz, 8);
       if (gn.slopeDeg > 43) continue;
 
