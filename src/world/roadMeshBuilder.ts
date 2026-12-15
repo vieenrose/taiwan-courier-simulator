@@ -679,6 +679,7 @@ export function buildRoadEdgeSlice(
   sStartRaw: number,
   sEndRaw: number,
   namePrefix: string,
+  field?: TerrainField,
 ): { meshes: Mesh[]; shadowCasters: Mesh[] } {
   const sStart = Math.max(edge.trimStart, sStartRaw);
   const sEnd = Math.min(edge.length - edge.trimEnd, sEndRaw);
@@ -757,14 +758,24 @@ export function buildRoadEdgeSlice(
     meshes.push(roadMesh);
   }
 
-  // 2) Paved/Gravel Road Shoulders (omitted on bridges & inside tunnels)
+  // 2) Paved/Gravel Road Shoulders with Phase-5c ditch skirt: ~1.5 m concrete
+  // gutter band (light vertex tint), gravel fade band, and an outer skirt that
+  // hugs the sampled terrain height so the road edge melts into the ground
+  // instead of ending in a hard floating/clipped line (omitted on bridges/tunnels).
   if (edge.style !== "bridge" && edge.style !== "tunnel") {
     const n = sliceSamples.length;
     const pos: number[] = [];
     const norm: number[] = [];
     const uv: number[] = [];
+    const cols: number[] = [];
     const idx: number[] = [];
     let vOff = 0;
+    // [latOffsetFromAsphaltEdge, dy, uCoord, tintR, tintG, tintB]
+    const profBase: [number, number, number, number, number, number][] = [
+      [-0.08, 0.015, 0.0, 1.00, 1.00, 0.97],
+      [1.5, 0.005, 0.55, 1.32, 1.32, 1.28], // concrete gutter outer lip
+    ];
+    const P = 4;
 
     for (const side of [-1, 1] as const) {
       for (let i = 0; i < n; i++) {
@@ -772,31 +783,37 @@ export function buildRoadEdgeSlice(
         const nxDir = side === 1 ? s.lx : s.rx;
         const nzDir = side === 1 ? s.lz : s.rz;
         const bankDy = (side === 1 ? 1 : -1) * Math.sin(s.bankAngle) * hw;
-
-        const ix = s.x + nxDir * (hw - 0.08);
-        const iy = s.y + 0.015 + bankDy;
-        const iz = s.z + nzDir * (hw - 0.08);
-
-        const ox = s.x + nxDir * (hw + shW + 0.6);
-        const oy = s.y - 0.34 + bankDy;
-        const oz = s.z + nzDir * (hw + shW + 0.6);
-
-        pos.push(ix, iy, iz, ox, oy, oz);
-        norm.push(0, 1, 0, 0, 1, 0);
         const vCoord = s.s / 10;
-        uv.push(0, vCoord, 1, vCoord);
-
+        const prof = [...profBase];
+        // Gravel fade shoulder
+        prof.push([shW + 0.55, -0.16, 1.05, 0.88, 0.88, 0.84]);
+        // Outer skirt vertex: follow terrain height (capped relative to road)
+        const skX = s.x + nxDir * (hw + shW + 2.7);
+        const skZ = s.z + nzDir * (hw + shW + 2.7);
+        let skY = s.y - 0.55 + bankDy;
+        if (field) {
+          const ty = field.getTerrainHeight(skX, skZ);
+          skY = Math.min(s.y - 0.18 + bankDy, Math.max(s.y - 1.6 + bankDy, ty + 0.06));
+        }
+        prof.push([shW + 2.7, skY - s.y - bankDy, 1.6, 0.52, 0.56, 0.46]);
+        for (const [latOff, dy, uC, tr, tg, tb] of prof) {
+          const lat = hw + latOff;
+          pos.push(s.x + nxDir * lat, s.y + dy + bankDy, s.z + nzDir * lat);
+          norm.push(0, 1, 0);
+          uv.push(uC, vCoord);
+          cols.push(tr, tg, tb, 1);
+        }
         if (i < n - 1) {
-          const a0 = vOff + i * 2;
-          const a1 = a0 + 1;
-          const b0 = a0 + 2;
-          const b1 = a0 + 3;
-          // Babylon LH upward-facing CCW winding
-          if (side === 1) idx.push(a0, b1, a1, a0, b0, b1);
-          else idx.push(a0, a1, b1, a0, b1, b0);
+          const a0 = vOff + i * P;
+          for (let p = 0; p < P - 1; p++) {
+            const a = a0 + p, b = a0 + P;
+            // Babylon LH upward-facing winding (matches previous shoulder)
+            if (side === 1) idx.push(a, b + 1, a + 1, a, b, b + 1);
+            else idx.push(a, a + 1, b + 1, a, b + 1, b);
+          }
         }
       }
-      vOff += n * 2;
+      vOff += n * P;
     }
 
     const shMesh = new Mesh(`${namePrefix}_roadShoulder`, scene);
@@ -804,8 +821,10 @@ export function buildRoadEdgeSlice(
     vd.positions = pos;
     vd.normals = norm;
     vd.uvs = uv;
+    vd.colors = cols;
     vd.indices = idx;
     vd.applyToMesh(shMesh, false);
+    shMesh.useVertexColors = true;
     shMesh.material = getShoulderMaterial(scene);
     shMesh.receiveShadows = true;
     shMesh.isPickable = false;

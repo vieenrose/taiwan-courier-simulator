@@ -41,6 +41,7 @@ import {
   getRoadAsphaltMaterial,
   getGuardrailMaterial,
   getBridgeConcreteMaterial,
+  getShotcreteRetainingMaterial,
 } from "./roadMeshBuilder";
 import {
   EastTaiwanFoliageSystem,
@@ -1033,6 +1034,7 @@ export class ChunkStreamer {
         sl.sStart,
         sl.sEnd,
         `rd_${cx}_${cz}_${i}`,
+        this.field,
       );
       rawMergeable.push(...built.meshes);
       shadowCasters.push(...built.shadowCasters);
@@ -1119,7 +1121,7 @@ export class ChunkStreamer {
 
     // 4. Authentic Taiwanese Industrial Depots (鐵皮屋 warehouse, guardhouse, fence, canopies, pallets, forklift)
     for (const dep of meta.depots) {
-      const db = this.buildDepotStructures(dep, lampGlowMats);
+      const db = this.buildDepotStructures(dep, lampGlowMats, grassTufts);
       meshes.push(...db.standaloneMeshes);
       rawMergeable.push(...db.mergeableMeshes);
       shadowCasters.push(...db.shadowCasters);
@@ -1177,7 +1179,7 @@ export class ChunkStreamer {
    *  - Industrial clutter: stacked wooden pallets, crates, steel drums, parked yellow forklift, yard floodlights
    *  - Weathered concrete apron with restrained painted bay markings (ZERO neon glow overload!)
    */
-  private buildDepotStructures(dep: DepotPlacement, lampGlowMats: number[]): {
+  private buildDepotStructures(dep: DepotPlacement, lampGlowMats: number[], outTufts?: GrassTuftInstance[]): {
     standaloneMeshes: Mesh[];
     mergeableMeshes: Mesh[];
     shadowCasters: Mesh[];
@@ -1231,6 +1233,33 @@ export class ChunkStreamer {
     pad.receiveShadows = true;
     pad.isPickable = false;
     mergeableMeshes.push(pad);
+
+    // 2b) Phase-5c shotcrete retaining wall on the highway cut edge of the
+    // pad (lattice slope protection) with embankment weed scrub at its toe.
+    {
+      const roadSideY = this.field.getTerrainHeight(place(0, -16, 0).x, place(0, -16, 0).z);
+      const wallH = Math.max(1.1, Math.min(4.2, roadSideY - y + 1.4));
+      const retWall = MeshBuilder.CreateBox(`depotRetainingWall_${dep.id}`, { width: 0.55, height: wallH, depth: 50 }, scene);
+      retWall.position.copyFrom(place(0, -11.9, wallH * 0.5 - 0.45));
+      retWall.rotation.y = dep.yaw;
+      retWall.material = getShotcreteRetainingMaterial(scene);
+      retWall.receiveShadows = true;
+      retWall.isPickable = false;
+      mergeableMeshes.push(retWall);
+      shadowCasters.push(retWall);
+      if (outTufts && !IS_LOW) {
+        const wr = mulberry32(hashSeed(dep.zoneCenter.x | 0, dep.zoneCenter.z | 0, 777001));
+        for (let f = -23; f <= 23; f += 3.5 + wr() * 3) {
+          const p = place(f + (wr() - 0.5) * 2, -12.7 - wr() * 1.2, 0);
+          const ty = this.field.getTerrainHeight(p.x, p.z);
+          outTufts.push({
+            x: p.x, y: ty - 0.05, z: p.z, ry: wr() * Math.PI * 2, s: 0.8 + wr() * 0.7,
+            tintR: 0.85 + wr() * 0.25, tintG: 0.95 + wr() * 0.2, tintB: 0.75 + wr() * 0.2,
+            kind: wr() < 0.5 ? "scrub" : "tuft",
+          });
+        }
+      }
+    }
 
     // 3) Weighbridge weathered steel deck plate + subtle yellow safety curbs
     const wbDeck = MeshBuilder.CreateBox(`depotWeighbridge_${dep.id}_pad`, { width: 4.2, height: 0.06, depth: 15.5 }, scene);
