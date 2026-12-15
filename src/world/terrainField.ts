@@ -1,0 +1,461 @@
+import { clamp } from "../engine/coords";
+import type { EastTaiwanMapData } from "./eastTaiwanMap";
+import type { RoadGraphQuery } from "./roadGraph";
+
+export interface SplatWeights {
+  /** Channel 0 (R): Lush emerald subtropical mountain forest canopy. */
+  readonly forest: number;
+  /** Channel 1 (G): Stratified cliff rock (ONLY on steep slopes >35° & cuttings). */
+  readonly rock: number;
+  /** Channel 2 (B): Fertile Rift Valley rice paddies & lowland grass. */
+  readonly valley: number;
+  /** Channel 3 (A): Coastal beach sand & river gravel. */
+  readonly beach: number;
+}
+
+function hash2(ix: number, iz: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function fade(t: number): number {
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+function valueNoise2(x: number, z: number): number {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = fade(x - ix);
+  const fz = fade(z - iz);
+  const a = hash2(ix, iz);
+  const b = hash2(ix + 1, iz);
+  const c = hash2(ix, iz + 1);
+  const d = hash2(ix + 1, iz + 1);
+  return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
+}
+
+/** 4-octave smooth fBM in [0, 1]. */
+export function fbm2(x: number, z: number, octaves = 4): number {
+  let sum = 0;
+  let amp = 0.5;
+  let freq = 1;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += valueNoise2(x * freq, z * freq) * amp;
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.03;
+  }
+  return sum / norm;
+}
+
+/** Ridged multifractal noise in [0, 1] for crisp East Taiwan mountain ridges. */
+export function ridgedFbm2(x: number, z: number, octaves = 4): number {
+  let sum = 0;
+  let amp = 0.52;
+  let freq = 1;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    const n = valueNoise2(x * freq, z * freq);
+    const ridge = 1 - Math.abs(n * 2 - 1);
+    sum += ridge * ridge * amp;
+    norm += amp;
+    amp *= 0.48;
+    freq *= 2.07;
+  }
+  return sum / norm;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Deterministic continuous East Taiwan heightfield & biome splat evaluator.
+ *
+ * Pure TypeScript (no WebGL/Babylon dependency) so terrain height, depot flatness,
+ * tunnel portal clearances, bridge river gorges, and ocean-left coastline checks
+ * are 100% unit-testable in Node AND shared cleanly across terrain, ocean, road,
+ * vegetation, and vehicle elevation queries.
+ */
+export class TerrainField {
+  readonly map: EastTaiwanMapData;
+
+  constructor(map: EastTaiwanMapData) {
+    this.map = map;
+  }
+
+  /**
+   * Unmodified natural East Taiwan macro relief before road/depot grading:
+   *  - East (+X > coastX): Pacific Ocean seabed sloping cleanly to -24 m
+   *  - Coastal terrace & beach: gentle coastal shelf
+   *  - Coastal Range (海岸山脈, -1450 < X < +950): lush 180-340 m emerald ridges
+   *    (rising high OVER 玉長隧道 at z=-960, tapering at Hualien & Taitung ends)
+   *  - Rift Valley (花東縱谷, -2600 < X < -1500): flat fertile rice-paddy plain (18-26 m)
+   *  - Central Mountain Range (中央山脈, X < -2500): towering 440-760 m misty peaks
+   *  - Carved river gorges under 東河橋 (z ≈ -2930) and 秀姑巒溪橋 (z ≈ +320)
+   */
+  rawHeight(x: number, z: number): number {
+    const coastX = this.map.coastXAtZ(z);
+    const inlandDist = coastX - x; // >0 inland, <0 out at sea
+
+    // --- Offshore Pacific seabed & Sanxiantai rocky islet ---
+    if (inlandDist <= 0) {
+      const seaDist = -inlandDist;
+      let seabed = -Math.min(26, seaDist * 0.14 + Math.pow(seaDist * 0.025, 1.35));
+      // Subtle seabed shoals near shore
+      seabed += (fbm2(x * 0.008, z * 0.008, 2) - 0.5) * 1.4;
+
+      // Iconic Sanxiantai (三仙台) offshore islet east of Chenggong (z ≈ -1960)
+      const isletX = coastX + 185;
+      const isletZ = -1960;
+      const dIslet = Math.hypot((x - isletX) * 0.9, (z - isletZ) * 0.65);
+      if (dIslet < 115) {
+        const hump = Math.pow(Math.cos((dIslet / 115) * (Math.PI * 0.5)), 1.6);
+        const crag = 0.72 + 0.45 * ridgedFbm2(x * 0.015, z * 0.015, 3);
+        seabed = Math.max(seabed, -2 + hump * 28 * crag);
+      }
+      return seabed;
+    }
+
+    // --- Base coastal shelf rising from sea level ---
+    let h = smoothstep(0, 68, inlandDist) * 13.5 + smoothstep(68, 180, inlandDist) * 5.0;
+
+    // --- Coastal Range (海岸山脈): X in [-1600, coastX - 35], Z in [-3950, +3950] ---
+    const zRangeFade =
+      smoothstep(-4150, -3500, z) * (1 - smoothstep(3550, 4150, z));
+    // Bell-shaped envelope across Coastal Range width, peaking near X = -250
+    const crEast = smoothstep(45, 290, inlandDist);
+    const crWest = smoothstep(-1680, -1080, x);
+    const crMask = crEast * crWest * zRangeFade;
+
+    if (crMask > 0.001) {
+      const ridgeBig = ridgedFbm2(x * 0.00115 + 3.1, z * 0.00095 + 1.7, 4);
+      const ridgeMed = ridgedFbm2(x * 0.0028 - 4.2, z * 0.0024 + 5.1, 3);
+      const detail = fbm2(x * 0.0065, z * 0.0065, 3) - 0.5;
+      // Dramatic 185-330 m coastal mountains
+      let crHeight = (125 + ridgeBig * 175 + ridgeMed * 58 + detail * 24) * crMask;
+
+      // Extra mountain crest massif right over 玉長隧道 (x ∈ [-540..+80], z ≈ -960)
+      const dTunnelSpine = Math.hypot((x - -230) / 480, (z - -960) / 560);
+      if (dTunnelSpine < 1) {
+        const massif = Math.pow(Math.cos(dTunnelSpine * Math.PI * 0.5), 1.5);
+        crHeight += massif * 95;
+      }
+
+      // Natural saddle relief along 台11甲 光豐公路 corridor (keeps flanking peaks dramatic while pass cuts cleanly)
+      const dPass = Math.abs(z - 1680);
+      if (dPass < 380 && x > -1750 && x < 1000) {
+        const saddle = 1 - 0.28 * Math.pow(Math.cos((dPass / 380) * Math.PI * 0.5), 2);
+        crHeight *= saddle;
+      }
+
+      h += crHeight;
+    }
+
+    // --- Hualien-Taitung Rift Valley (花東縱谷): X in [-2580, -1520] ---
+    const valleyMask = smoothstep(-2750, -2380, x) * (1 - smoothstep(-1720, -1350, x));
+    if (valleyMask > 0.001) {
+      // Gentle fertile plain (~19-25 m, subtly sloping south & north toward Hualien/Taitung coasts)
+      const valleyFloor =
+        21.5 +
+        Math.cos(z * 0.00065) * 2.5 +
+        (fbm2(x * 0.003, z * 0.003, 2) - 0.5) * 2.2;
+      h = h * (1 - valleyMask) + valleyFloor * valleyMask;
+    }
+
+    // --- Central Mountain Range (中央山脈): towering emerald-misty wall West of X = -2450 ---
+    const centralMask = smoothstep(-2380, -3200, x);
+    if (centralMask > 0.001) {
+      const cRidge1 = ridgedFbm2(x * 0.00075 - 8.4, z * 0.00072 + 2.3, 4);
+      const cRidge2 = ridgedFbm2(x * 0.0021 + 1.9, z * 0.0019 - 6.1, 3);
+      const foothills = smoothstep(-2380, -2780, x) * 140;
+      const highPeaks = smoothstep(-2700, -4200, x) * (240 + cRidge1 * 380 + cRidge2 * 95);
+      h += foothills * (0.65 + 0.55 * cRidge1) + highPeaks;
+    }
+
+    // --- River Gorge 1: 馬武窟溪 (Mawuku River mouth under 東河橋, z ≈ -2930) ---
+    if (x > 400 && x < coastX + 40) {
+      const riverCenterZ = -2930 + Math.sin((x - 1220) * 0.005) * 35;
+      const dzRiver = Math.abs(z - riverCenterZ);
+      const riverHalfW = x > 1050 ? 115 : 85;
+      if (dzRiver < riverHalfW) {
+        const carve = Math.pow(Math.cos((dzRiver / riverHalfW) * Math.PI * 0.5), 1.6);
+        const channelY = x > 980 ? -2.6 : -2.6 + (980 - x) * 0.014;
+        h = h * (1 - carve) + channelY * carve;
+      }
+    }
+
+    // --- River Gorge 2: 秀姑巒溪 (Xiuguluan River under 秀姑巒溪橋 near 瑞穗, z ≈ +320) ---
+    if (x > -2750 && x < -1100) {
+      const riverCenterZ = 320 + Math.sin((x + 2045) * 0.004) * 30;
+      const dzRiver = Math.abs(z - riverCenterZ);
+      const riverHalfW = 108;
+      if (dzRiver < riverHalfW) {
+        const carve = Math.pow(Math.cos((dzRiver / riverHalfW) * Math.PI * 0.5), 1.5);
+        const bedY = 6.2 + (fbm2(x * 0.02, z * 0.02, 2) - 0.5) * 1.4;
+        h = h * (1 - carve) + bedY * carve;
+      }
+    }
+
+    // Gentle lowland micro-undulation away from steep mountains
+    h += (fbm2(x * 0.011, z * 0.011, 2) - 0.5) * 1.6 * (1 - valleyMask * 0.6);
+
+    return h;
+  }
+
+  /**
+   * Returns true if `(x, z)` sits strictly inside one of the tunnel portal aperture
+   * cutout boxes (omitted from the heightfield mesh so mountain triangles NEVER clip
+   * across the tunnel entrance/exit!).
+   */
+  isInTunnelPortalCutout(x: number, z: number): boolean {
+    for (const p of this.map.tunnelPortals) {
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const along = dx * p.dirX + dz * p.dirZ; // >0 = inside tunnel
+      const perp = Math.abs(-dx * p.dirZ + dz * p.dirX);
+      if (along >= -2 && along <= p.cutoutDepth && perp <= p.halfWidth) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Check whether `(x, z)` lies within any depot terrace pad or driveway flare.
+   * Returns `{ blend: 0..1, elevation }` where `blend = 1` means strictly on the flat pad.
+   */
+  queryDepotOrServicePad(x: number, z: number): { blend: number; elevation: number; onSurface: boolean } | null {
+    let bestBlend = 0;
+    let bestElev = 0;
+    let onSurface = false;
+
+    for (const d of this.map.depots) {
+      const dx = x - d.zoneCenter.x;
+      const dz = z - d.zoneCenter.z;
+      if (Math.abs(dx) > 65 || Math.abs(dz) > 65) continue;
+      // Local coordinates relative to depot center: along highway (u) and outward from highway (v)
+      const u = dx * d.tangent.x + dz * d.tangent.z;
+      const v = dx * d.outward.x + dz * d.outward.z;
+      // Flat rectangle covers highway seam (-offsetM + 4) all the way behind warehouse (+24 m)
+      const halfU = d.padWidthM * 0.5;
+      const minV = -d.offsetM + 3.5;
+      const maxV = d.padDepthM * 0.5 + 8;
+
+      const overU = Math.max(0, Math.abs(u) - halfU);
+      const overV = v < minV ? minV - v : v > maxV ? v - maxV : 0;
+      const distOut = Math.hypot(overU, overV);
+      if (distOut <= 0.001) {
+        return { blend: 1, elevation: d.elevation, onSurface: true };
+      }
+      if (distOut < 16) {
+        const b = 1 - smoothstep(0, 16, distOut);
+        if (b > bestBlend) {
+          bestBlend = b;
+          bestElev = d.elevation;
+        }
+      }
+    }
+
+    for (const fs of this.map.fuelStations) {
+      const dx = x - fs.x;
+      const dz = z - fs.z;
+      if (Math.abs(dx) > 40 || Math.abs(dz) > 40) continue;
+      const d = Math.hypot(dx, dz);
+      if (d <= 15) {
+        return { blend: 1, elevation: fs.y, onSurface: true };
+      }
+      if (d < 28) {
+        const b = 1 - smoothstep(15, 28, d);
+        if (b > bestBlend) {
+          bestBlend = b;
+          bestElev = fs.y;
+          onSurface = false;
+        }
+      }
+    }
+
+    return bestBlend > 0 ? { blend: bestBlend, elevation: bestElev, onSurface } : null;
+  }
+
+  /**
+   * Graded terrain mesh elevation `y = getTerrainHeight(x, z)`.
+   * Smoothly grades terrain just beneath roads (`roadY - 0.11 m`), flattens depot & junction
+   * terraces, carves river valleys under bridges, and preserves the towering mountain over
+   * `玉長隧道` while opening crisp approach cuttings right to both tunnel portals!
+   */
+  getTerrainHeight(x: number, z: number, precomputedRoad?: RoadGraphQuery | null): number {
+    let h = this.rawHeight(x, z);
+
+    // 1. Check nearby road grading (within 46 m max influence radius)
+    const rq = precomputedRoad !== undefined ? precomputedRoad : this.map.graph.queryNearestRoad(x, z, 46);
+    if (rq) {
+      const bedHalf = rq.asphaltHalfWidth + rq.edge.shoulderWidth + 1.5;
+
+      if (rq.style === "tunnel") {
+        // Keep the towering mountain OVER the tunnel core; only carve the short portal mouth apron
+        // outside the portal cutout so approach road meets the tunnel portal cleanly.
+        const distFromWest = rq.s;
+        const distFromEast = rq.edge.length - rq.s;
+        const portalProximity = Math.min(distFromWest, distFromEast);
+        if (portalProximity < 14) {
+          const portalFade = 1 - smoothstep(4, 14, portalProximity);
+          const latFade = 1 - smoothstep(bedHalf, bedHalf + 11, rq.distance);
+          const w = portalFade * latFade;
+          if (w > 0.001) {
+            h = h * (1 - w) + (rq.point.y - 0.12) * w;
+          }
+        }
+      } else if (rq.style === "bridge") {
+        // Only grade up to the bridge abutments at both ends (s < 20 m or > length - 20 m)
+        const distFromEnd = Math.min(rq.s, rq.edge.length - rq.s);
+        if (distFromEnd < 24) {
+          const endFade = 1 - smoothstep(6, 24, distFromEnd);
+          const latFade = 1 - smoothstep(bedHalf, bedHalf + 14, rq.distance);
+          const w = endFade * latFade;
+          if (w > 0.001) {
+            h = h * (1 - w) + (rq.point.y - 0.12) * w;
+          }
+        }
+      } else {
+        // Normal highway / mountain pass / town / coastal road grading
+        const blendSpan = rq.style === "mountain_pass" ? 24 : 18;
+        if (rq.distance <= bedHalf) {
+          h = rq.point.y - 0.12;
+        } else if (rq.distance < bedHalf + blendSpan) {
+          const w = 1 - smoothstep(bedHalf, bedHalf + blendSpan, rq.distance);
+          h = h * (1 - w) + (rq.point.y - 0.12) * w;
+        }
+      }
+
+      // Junction apron flat terrace
+      if (rq.nearJunctionNode) {
+        const jn = rq.nearJunctionNode;
+        const jd = Math.hypot(x - jn.position.x, z - jn.position.z);
+        const flatR = jn.junctionRadius + 4;
+        if (jd <= flatR) {
+          h = jn.elevation - 0.12;
+        } else if (jd < flatR + 16) {
+          const w = 1 - smoothstep(flatR, flatR + 16, jd);
+          h = h * (1 - w) + (jn.elevation - 0.12) * w;
+        }
+      }
+    }
+
+    // 2. Depot & roadside fuel station flat terraces
+    const pad = this.queryDepotOrServicePad(x, z);
+    if (pad) {
+      h = h * (1 - pad.blend) + (pad.elevation - 0.08) * pad.blend;
+    }
+
+    return h;
+  }
+
+  /**
+   * Drivable ground elevation `getGroundHeight(x, z)` used by truck, trailer, traffic & camera.
+   * Returns exact road/bridge/tunnel deck height when on the carriageway, exact depot pad height
+   * inside depots, and graded terrain height off-road.
+   */
+  getGroundHeight(x: number, z: number): number {
+    const rq = this.map.graph.queryNearestRoad(x, z, 24);
+    if (rq) {
+      // Junction apron exact flat deck
+      if (rq.nearJunctionNode) {
+        const jn = rq.nearJunctionNode;
+        const jd = Math.hypot(x - jn.position.x, z - jn.position.z);
+        if (jd <= jn.junctionRadius + 1.5) {
+          return jn.elevation + 0.03;
+        }
+      }
+      // On bridge or inside tunnel: always track the exact road deck elevation
+      if ((rq.style === "bridge" || rq.style === "tunnel") && rq.distance <= rq.asphaltHalfWidth + 2.6) {
+        return rq.point.y + 0.03;
+      }
+      // On normal paved road + shoulder: follow exact spline surface + subtle curve bank
+      if (rq.distance <= rq.asphaltHalfWidth + 0.8) {
+        return rq.point.y + 0.03;
+      }
+      if (rq.distance <= rq.asphaltHalfWidth + rq.edge.shoulderWidth + 0.8) {
+        const t = smoothstep(rq.asphaltHalfWidth + 0.8, rq.asphaltHalfWidth + rq.edge.shoulderWidth + 0.8, rq.distance);
+        return (rq.point.y + 0.03) * (1 - t) + this.getTerrainHeight(x, z, rq) * t;
+      }
+    }
+
+    const pad = this.queryDepotOrServicePad(x, z);
+    if (pad && pad.onSurface) {
+      return pad.elevation + 0.02;
+    }
+
+    return this.getTerrainHeight(x, z, rq);
+  }
+
+  /** Estimate terrain surface normal via central differences. */
+  getTerrainNormal(x: number, z: number, step = 4): { nx: number; ny: number; nz: number; slopeDeg: number } {
+    const hL = this.getTerrainHeight(x - step, z);
+    const hR = this.getTerrainHeight(x + step, z);
+    const hD = this.getTerrainHeight(x, z - step);
+    const hU = this.getTerrainHeight(x, z + step);
+    const dx = (hR - hL) / (2 * step);
+    const dz = (hU - hD) / (2 * step);
+    const len = Math.hypot(dx, 1, dz) || 1;
+    const ny = 1 / len;
+    const slopeDeg = (Math.acos(clamp(ny, 0, 1)) * 180) / Math.PI;
+    return { nx: -dx / len, ny, nz: -dz / len, slopeDeg };
+  }
+
+  /**
+   * Compute normalized 4-channel lush East Taiwan splatmap weights:
+   *  - R (forest): lush emerald subtropical forest canopy on hills & mountains (<38° slope)
+   *  - G (rock):   stratified cliff rock ONLY on steep slopes >35° & rock cuttings
+   *  - B (valley): fertile Rift Valley rice paddies & coastal lowland grass
+   *  - A (beach):  coastal sand / pebble beach & river gravel bars
+   */
+  getSplatWeights(x: number, y: number, z: number, slopeDeg: number): SplatWeights {
+    const coastX = this.map.coastXAtZ(z);
+    const inlandDist = coastX - x;
+
+    // 1. Beach sand / river gravel (low elevation near ocean or river beds)
+    let beach = 0;
+    if (inlandDist < 95 && y < 7.5) {
+      beach = (1 - smoothstep(1.2, 7.0, y)) * (1 - smoothstep(35, 95, inlandDist));
+    }
+    // River gravel bars in Xiuguluan valley gorge (z ≈ 320, x < -1200)
+    if (x < -1200 && Math.abs(z - 320) < 110 && y < 12) {
+      beach = Math.max(beach, 1 - smoothstep(7, 12, y));
+    }
+
+    // 2. Steep cliff rock — ONLY on steep slopes (>34°) so mountains stay lush emerald green!
+    const rockNoise = (fbm2(x * 0.015, z * 0.015, 2) - 0.5) * 6;
+    let rock = smoothstep(33, 47, slopeDeg + rockNoise);
+    // Coastal sea-cliff rock exposure immediately above beach when steep (>26°)
+    if (inlandDist > -10 && inlandDist < 120 && y > 3) {
+      rock = Math.max(rock, smoothstep(26, 39, slopeDeg) * 0.85);
+    }
+
+    // 3. Rift Valley rice paddies & lowland grass (flat-to-gentle slopes in valley & coastal plains)
+    const inValley = smoothstep(-2650, -2300, x) * (1 - smoothstep(-1680, -1350, x));
+    const flatMask = 1 - smoothstep(8, 19, slopeDeg);
+    const lowElevationMask = 1 - smoothstep(22, 42, y);
+    let valley = Math.max(inValley * flatMask * 0.96, lowElevationMask * flatMask * 0.72);
+    valley *= 1 - beach;
+    valley *= 1 - rock;
+
+    // 4. Lush emerald subtropical forest canopy (dominant across Coastal Range & Central Mountains!)
+    let forest = Math.max(0, 1 - beach - rock - valley);
+    // Ensure moderate mountain slopes always have rich green subtropical canopy
+    if (y > 28 && slopeDeg < 38) {
+      forest = Math.max(forest, 0.55 * (1 - rock));
+    }
+
+    const sum = forest + rock + valley + beach || 1;
+    return {
+      forest: forest / sum,
+      rock: rock / sum,
+      valley: valley / sum,
+      beach: beach / sum,
+    };
+  }
+}
