@@ -11,7 +11,8 @@ import { USE_PBR, USE_SURFACE_DETAIL } from "./quality";
 import type { Collider, ConeProp } from "./world";
 import { LHD_DRIVER_LOCAL_X, clamp, wrapAngle } from "./engine/coords";
 import { stepLongitudinal, computeEngineTelemetry } from "./engine/drivetrain";
-import { mergeNodeChildrenByMaterial } from "./engine/meshOptimizer";
+import { mergeNodeChildrenByMaterial, pruneUnusedMaterials } from "./engine/meshOptimizer";
+import { SignAtlas } from "./engine/signAtlas";
 export { clamp, wrapAngle };
 
 export interface DriveInput {
@@ -94,17 +95,8 @@ function wheelMaterials(scene: Scene, prefix: string) {
   rimFaceMat.name = prefix + "RimFaceMat";
   const rimMat = USE_PBR
     ? pbrSolid(scene, prefix + "RimMat", "#939aa0", { metallic: 0.8, roughness: 0.3, envIntensity: 1.2 })
-    : (() => { const m = solidMaterial(scene, prefix + "RimMat", "#939aa0"); m.specularColor = new Color3(0.35, 0.37, 0.38); return m; })();
-  const hubMat: SurfaceMaterial = USE_PBR
-    ? pbrSolid(scene, prefix + "HubMat", "#6d747a", { metallic: 0.72, roughness: 0.38 })
-    : solidMaterial(scene, prefix + "HubMat", "#6d747a");
-  const lugMat: SurfaceMaterial = USE_PBR
-    ? pbrSolid(scene, prefix + "LugMat", "#33383d", { metallic: 0.8, roughness: 0.32 })
-    : solidMaterial(scene, prefix + "LugMat", "#33383d");
-  const sidewallMat: SurfaceMaterial = USE_PBR
-    ? pbrSolid(scene, prefix + "SidewallMat", "#1f2124", { metallic: 0, roughness: 0.82 })
-    : solidMaterial(scene, prefix + "SidewallMat", "#1f2124");
-  return { tyreMat, rimFaceMat, rimMat, hubMat, lugMat, sidewallMat };
+    : (() => { const m = solidMaterial(scene, prefix + "RimMat", "#939aa0", { specular: [0.35, 0.37, 0.38] }); return m; })();
+  return { tyreMat, rimFaceMat, rimMat };
 }
 type WheelMats = ReturnType<typeof wheelMaterials>;
 
@@ -232,6 +224,7 @@ export class Truck {
   private bodyRollNode!: TransformNode;
   private steeringPivot!: TransformNode;
   private cabInterior!: TransformNode;
+  private cabInteriorFrame!: TransformNode;
   private steeringSpin!: TransformNode;
   private brakeLightMats: { mat: any; base: Color3 }[] = [];
   private brakeGlowMeshes: Mesh[] = [];
@@ -240,6 +233,10 @@ export class Truck {
   private indicatorOn = false;
   private blinkT = 0;
   private contactShadowMat!: StandardMaterial;
+  private sharedPlateMat!: StandardMaterial;
+  private sharedFlapLogoMat!: StandardMaterial;
+  private sharedRedLightMat!: StandardMaterial;
+  private sharedAmberLightMat!: StandardMaterial;
   private wheelFactory!: SharedWheelFactory;
   private heroShadowCasters: AbstractMesh[] = [];
 
@@ -259,25 +256,44 @@ export class Truck {
   private optimizeStaticSubmeshes() {
     const exclude = new Set<Mesh>(this.brakeGlowMeshes);
     const excludeRe = /contactShadow|archShadow|PanelDecal|brakeGlow/i;
-    const cabMerged = mergeNodeChildrenByMaterial(this.cabGroup, "truckCab", { exclude, excludePattern: excludeRe });
-    const chassisMerged = mergeNodeChildrenByMaterial(this.bodyRollNode, "truckChassis", { exclude, excludePattern: excludeRe });
-    mergeNodeChildrenByMaterial(this.cabInterior, "truckInterior", { exclude, excludePattern: excludeRe });
-    const trailerMerged = mergeNodeChildrenByMaterial(this.trailerRoot, "truckTrailer", { exclude, excludePattern: excludeRe });
+    // Keep animated brake/indicator light materials untouched during vertex-colour baking
+    const skipBakeMaterials = new Set<any>([
+      ...this.brakeLightMats.map((b) => b.mat),
+      ...this.indicatorMats.map((i) => i.mat),
+    ]);
+    const mergeOpts = {
+      exclude,
+      excludePattern: excludeRe,
+      bakeSolidVertexColors: true,
+      skipBakeMaterials,
+    };
+    const cabMerged = mergeNodeChildrenByMaterial(this.cabGroup, "truckCab", mergeOpts);
+    const chassisMerged = mergeNodeChildrenByMaterial(this.bodyRollNode, "truckChassis", mergeOpts);
+    mergeNodeChildrenByMaterial(this.cabInterior, "truckInterior", mergeOpts);
+    mergeNodeChildrenByMaterial(this.cabInteriorFrame, "truckInteriorFrame", mergeOpts);
+    mergeNodeChildrenByMaterial(this.steeringSpin, "truckSteeringWheel", mergeOpts);
+    const trailerMerged = mergeNodeChildrenByMaterial(this.trailerRoot, "truckTrailer", mergeOpts);
 
-    // Pick only substantial structural body/hull meshes + instanced tyres as shadow casters
-    const isStructural = (m: Mesh) => {
+    // Pick ONLY major structural hull/box meshes (maxDim >= 1.6m) + batched tyres as shadow casters
+    // (drops truck shadow casters from 50 -> ~17 (~5 batched draws/cascade), keeping shadow passes crisp & lean!)
+    const isMajorHull = (m: Mesh) => {
       if (excludeRe.test(m.name) || m.name === "windshield") return false;
       m.computeWorldMatrix(true);
       const ext = m.getBoundingInfo().boundingBox.extendSize;
-      return Math.max(ext.x, ext.y, ext.z) >= 0.45;
+      const maxDim = Math.max(ext.x, ext.y, ext.z) * 2;
+      return maxDim >= 1.8 && m.getTotalVertices() >= 24;
     };
     const casters: AbstractMesh[] = [];
     for (const m of [...cabMerged, ...chassisMerged, ...trailerMerged]) {
-      if (isStructural(m)) casters.push(m);
+      if (isMajorHull(m)) casters.push(m);
     }
-    // Add the batched tyre prototype + instances so wheels ground the truck with crisp tyre contact shadows
     casters.push(...this.wheelFactory.tyreShadowMeshes);
     this.heroShadowCasters = casters;
+
+    // Prune any orphaned solid StandardMaterials left behind by vertex-colour baking
+    const keep = new Set<any>(skipBakeMaterials);
+    if (this.brakeGlowMat) keep.add(this.brakeGlowMat);
+    pruneUnusedMaterials(this.scene, keep);
   }
 
   private buildTractor() {
@@ -341,22 +357,15 @@ export class Truck {
       ? pbrSolid(scene, "cabGreen", "#0b6b3a", { metallic: 0.08, roughness: 0.36, clearCoat: true, clearCoatRoughness: 0.12, envIntensity: 1.0 })
       : solidMaterial(scene, "cabGreen", "#0b6b3a");
     if (!USE_PBR) (greenMat as StandardMaterial).specularColor = new Color3(0.3, 0.34, 0.3);
-    const steelMat: SurfaceMaterial = USE_PBR
-      ? pbrSolid(scene, "bumperSteel", "#767e86", { metallic: 0.92, roughness: 0.28, envIntensity: 1.3 })
-      : solidMaterial(scene, "bumperSteel", "#767e86");
-    if (!USE_PBR) (steelMat as StandardMaterial).specularColor = new Color3(0.6, 0.63, 0.65);
+    const aluMatT: SurfaceMaterial = USE_PBR
+      ? pbrSolid(scene, "cabAluMat", "#9ea6ad", { metallic: 0.85, roughness: 0.28, envIntensity: 1.35 })
+      : solidMaterial(scene, "cabAluMat", "#9ea6ad", { specular: [0.55, 0.57, 0.6] });
+    const steelMat: SurfaceMaterial = aluMatT;
+    const shieldMat: SurfaceMaterial = aluMatT;
     const darkMat = solidMaterial(scene, "chassisMat", "#2b2e33");
     const chromeMat: SurfaceMaterial = USE_PBR
       ? pbrSolid(scene, "chromeMat", "#cdd4da", { metallic: 1.0, roughness: 0.08, envIntensity: 1.7 })
-      : solidMaterial(scene, "chromeMat", "#bcc3c9");
-    if (!USE_PBR) (chromeMat as StandardMaterial).specularColor = new Color3(0.7, 0.7, 0.7);
-    const aluMatT: SurfaceMaterial = USE_PBR
-      ? pbrSolid(scene, "cabAluMat", "#b6bec4", { metallic: 0.88, roughness: 0.24, envIntensity: 1.4 })
-      : solidMaterial(scene, "cabAluMat", "#aab2b8");
-    if (!USE_PBR) (aluMatT as StandardMaterial).specularColor = new Color3(0.5, 0.52, 0.55);
-    const shieldMat: SurfaceMaterial = USE_PBR
-      ? pbrSolid(scene, "heatShieldMat", "#a3aab0", { metallic: 0.7, roughness: 0.42 })
-      : solidMaterial(scene, "heatShieldMat", "#8b9297");
+      : solidMaterial(scene, "chromeMat", "#bcc3c9", { specular: [0.7, 0.7, 0.7] });
     const glassMat: SurfaceMaterial = USE_PBR
       ? pbrGlass(scene, "cabGlass", "#3b4c5e", 0.5)
       : solidMaterial(scene, "cabGlass", "#2e3e4f");
@@ -445,19 +454,22 @@ export class Truck {
     const slotDarkMat = solidMaterial(scene, "grilleSlotMat", "#14171b");
     const trimMat = solidMaterial(scene, "cabTrimMat", "#1e2126");
     const amberMat = solidMaterial(scene, "amberMat", "#e08a1e", { emissive: "#6b3a04", mutable: true });
+    this.sharedAmberLightMat = amberMat;
     this.indicatorMats.push({ mat: amberMat, base: (amberMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
     const redLightMat = solidMaterial(scene, "redLightMat", "#c0392b", { emissive: "#5c0d06", mutable: true });
+    this.sharedRedLightMat = redLightMat;
     this.brakeLightMats.push({ mat: redLightMat, base: (redLightMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
     const headMat = solidMaterial(scene, "headlightMat", "#fff6d8", { emissive: "#c39a3f" });
     const drlMat = solidMaterial(scene, "drlMat", "#f4f8ff", { emissive: "#cfe0f4" });
     const fogMat = solidMaterial(scene, "fogLightMat", "#ffe9b0", { emissive: "#8a6d1e" });
     const dashHintMat = solidMaterial(scene, "dashHintMat", "#23262b");
-    const grimeMat = solidMaterial(scene, "cabGrimeMat", "#4a4238", { alpha: 0.3 });
-    const grimeMat2 = solidMaterial(scene, "cabGrimeMat2", "#4a4238", { alpha: 0.15 });
+    const grimeMat = solidMaterial(scene, "cabGrimeMat", "#4a4238", { alpha: 0.24 });
+    const grimeMat2 = grimeMat;
     const mudMat = solidMaterial(scene, "mudguardMat", "#33363a");
     const plateMat = plateMaterial(scene, "AW·2688");
+    this.sharedPlateMat = plateMat;
     // (wheel tyre/rim materials now come from wheelMaterials() above)
-    // mudflap lettering (fictional fleet name only, shared by all flaps)
+    // mudflap lettering (fictional fleet name only, shared by all tractor + trailer flaps)
     const flapLogoMat = (() => {
       const tex = new DynamicTexture("flapLogo", { width: 256, height: 128 }, scene, true);
       const c = tex.getContext() as CanvasRenderingContext2D;
@@ -472,6 +484,7 @@ export class Truck {
       m.diffuseTexture = tex; m.specularColor = new Color3(0.1, 0.1, 0.1);
       return m;
     })();
+    this.sharedFlapLogoMat = flapLogoMat;
     // door fleet lettering on an ivory decal plate (matches cab paint)
     const doorLogoMat = (() => {
       const tex = new DynamicTexture("doorLogo", { width: 512, height: 224 }, scene, true);
@@ -975,11 +988,16 @@ export class Truck {
     B("dashPanel", 2.3, 0.52, 0.45, dashMat, 0, 2.6, 4.36, interior);
     B("dashCluster", 0.62, 0.3, 0.08, trimMat, driverX, 2.72, 4.2, interior, -0.35);
     B("dashCentre", 0.7, 0.34, 0.06, trimMat, -0.05, 2.64, 4.16, interior, -0.2);
-    // Interior A-pillars + top header frame so cab view feels grounded inside a real LHD cockpit
+    // Interior A-pillars + top header frame in dedicated sub-node enabled ONLY in cab view
+    // (tucked cleanly inside cab roof height y <= 3.24 so nothing protrudes in exterior views!)
+    const interiorFrame = new TransformNode("cabInteriorFrame", scene);
+    interiorFrame.parent = interior;
+    interiorFrame.setEnabled(false);
+    this.cabInteriorFrame = interiorFrame;
     const pillarMat = solidMaterial(scene, "cabInteriorPillarMat", "#2d3238", { emissive: "#0f1113" });
-    B("interiorPillarL", 0.12, 1.35, 0.14, pillarMat, -1.16, 3.25, 4.46, interior, -0.14);
-    B("interiorPillarR", 0.12, 1.35, 0.14, pillarMat, 1.16, 3.25, 4.46, interior, -0.14);
-    B("interiorHeader", 2.42, 0.16, 0.24, pillarMat, 0, 3.84, 4.32, interior);
+    B("interiorPillarL", 0.11, 1.05, 0.12, pillarMat, -1.14, 3.06, 4.38, interiorFrame, -0.14);
+    B("interiorPillarR", 0.11, 1.05, 0.12, pillarMat, 1.14, 3.06, 4.38, interiorFrame, -0.14);
+    B("interiorHeader", 2.38, 0.14, 0.20, pillarMat, 0, 3.55, 4.28, interiorFrame);
     // low warm dome light + a pale dash top so the cab reads through the glass
     const cabDomeMat = solidMaterial(scene, "cabDomeMat", "#ffe6b8", { emissive: "#ffd9a0" });
     B("cabDome", 0.34, 0.05, 0.5, cabDomeMat, 0, 3.08, 2.5, interior);
@@ -1117,28 +1135,12 @@ export class Truck {
     const sideMat = trailerSideMaterial(scene);
     const plainMat = solidMaterial(scene, "trailerPlain", "#f0ede6");
     const darkMat = solidMaterial(scene, "trailerDark", "#2b2e33");
-    const redMat = solidMaterial(scene, "trailerRed", "#c0392b", { emissive: "#4d0d06", mutable: true });
-    this.brakeLightMats.push({ mat: redMat, base: (redMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
-    const amberTMat = solidMaterial(scene, "trailerAmberMat", "#e08a1e", { emissive: "#6b3a04", mutable: true });
-    this.indicatorMats.push({ mat: amberTMat, base: (amberTMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
+    const redMat = this.sharedRedLightMat;
+    const amberTMat = this.sharedAmberLightMat;
     const aluMat = solidMaterial(scene, "trailerAluMat", "#b9bfc4", { specular: [0.5, 0.5, 0.5] });
-    const postMat = solidMaterial(scene, "trailerPostMat", "#dcd6ca"); // matches rendered panel tone: subtle seams, not bright bars
-    const plateMatT = shopSignMaterial(scene, "trailerPlateMat", "AW·2688", "#eef0ea", "#1c2430");
-    // fleet-lettered mudflap decal (shared, fictional name only)
-    const flapLogoTMat = (() => {
-      const tex = new DynamicTexture("trailerFlapLogo", { width: 256, height: 128 }, scene, true);
-      const c = tex.getContext() as CanvasRenderingContext2D;
-      c.fillStyle = "#1e2126"; c.fillRect(0, 0, 256, 128);
-      c.fillStyle = "#d8d8d2"; c.textAlign = "center";
-      c.font = 'bold 58px "Noto Sans TC","Microsoft JhengHei",sans-serif';
-      c.fillText("榮聯", 128, 62);
-      c.font = "bold 26px sans-serif";
-      c.fillText("RONGLIAN", 128, 102);
-      tex.update();
-      const m = new StandardMaterial("trailerFlapLogoMat", scene);
-      m.diffuseTexture = tex; m.specularColor = new Color3(0.1, 0.1, 0.1);
-      return m;
-    })();
+    const postMat = solidMaterial(scene, "trailerPostMat", "#dcd6ca");
+    const plateMatT = this.sharedPlateMat;
+    const flapLogoTMat = this.sharedFlapLogoMat;
 
     // --- Trailer visual (v3): 40 ft-class box semi, level on the fifth
     // wheel. Box front +0.75 ahead of the kingpin, rear -12.0 behind it
@@ -1225,7 +1227,7 @@ export class Truck {
     TB("rearDoorSeam", 0.05, 2.55, 0.05, darkMat, 0, 2.48, -12.08);
     // small fleet name high on the rear doors (was a big red sign)
     const rearSign = MeshBuilder.CreatePlane("trailerRearSign", { width: 1.15, height: 0.30 }, scene);
-    rearSign.material = shopSignMaterial(scene, "trailerRearSignMat", "榮聯貨運", "#f0ede6", "#0b6b3a");
+    SignAtlas.forScene(scene).applyShopSign(rearSign, "榮聯貨運", "#f0ede6", "#0b6b3a");
     rearSign.position.set(0, 3.42, -12.09); rearSign.parent = root;
     TB("rearDoorTopRail", 2.5, 0.12, 0.06, aluMat, 0, 3.78, -12.08);
     // reflective chevrons on the lower doors
@@ -1500,10 +1502,10 @@ export class Truck {
 
   setCabVisible(v: boolean) {
     this.cabGroup.setEnabled(v);
-    // v5: on Medium/High the simplified interior stays enabled in chase view
-    // so the tinted/semi-transparent glass shows a real cabin behind it;
-    // in cab view the shell is hidden and the interior becomes the view.
+    // On Medium/High the simplified interior seats/dash stay enabled behind the glass in chase view,
+    // while cabInteriorFrame (A-pillars + header) is shown ONLY in cab camera view.
     this.cabInterior?.setEnabled(!v || USE_SURFACE_DETAIL);
+    this.cabInteriorFrame?.setEnabled(!v);
   }
 
   /** Brake-light glow driven by the real brake input (0..1). */

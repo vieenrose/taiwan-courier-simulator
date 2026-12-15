@@ -78,23 +78,43 @@ function roughTex(scene: Scene, name: string, seed: number, base = 205, amp = 60
 }
 
 // ---------------------------------------------------------------- generated assets
+/** Manifest of committed files in public/textures/generated/ — prevents speculative 404s on static hosts. */
+const GENERATED_TEXTURE_MANIFEST: Record<string, string> = {
+  "asphalt-seamless": "asphalt-seamless.jpg",
+  "coastal-terrain-seamless": "coastal-terrain-seamless.jpg",
+  "concrete-seawall-seamless": "concrete-seawall-seamless.jpg",
+  "container-blue": "container-blue.jpg",
+  "container-corrugated": "container-corrugated.jpg",
+  "container-green": "container-green.jpg",
+  "container-ochre": "container-ochre.jpg",
+  "container-rust": "container-rust.jpg",
+  "grass-field": "grass-field.jpg",
+  "gravel-dirt": "gravel-dirt.jpg",
+  "key-art-taiwan-coast": "key-art-taiwan-coast.jpg",
+  "rock-cliff": "rock-cliff.jpg",
+  "warehouse-roller-door": "warehouse-roller-door.jpg",
+};
+
 const genProbeCache = new Map<string, Promise<string | null>>();
 
-/** Returns an image URL for the first existing extension, or null. Cached. */
+/** Returns a BASE_URL-safe image URL for a known generated texture, or null (zero speculative 404s). */
 function probeGenerated(base: string): Promise<string | null> {
   const cached = genProbeCache.get(base);
   if (cached) return cached;
+  const file = GENERATED_TEXTURE_MANIFEST[base];
+  if (!file) {
+    const miss = Promise.resolve(null);
+    genProbeCache.set(base, miss);
+    return miss;
+  }
   const p = (async () => {
-    for (const ext of ["jpg", "png", "webp"]) {
-      const url = resolveAssetUrl(`textures/generated/${base}.${ext}`);
-      try {
-        const res = await fetch(url, { method: "GET" });
-        const ct = res.headers.get("content-type") ?? "";
-        if (!res.ok || !ct.startsWith("image/")) continue;
-        return url;
-      } catch { /* keep probing / procedural fallback */ }
-    }
-    return null;
+    const url = resolveAssetUrl(`textures/generated/${file}`);
+    try {
+      const res = await fetch(url, { method: "GET" });
+      const ct = res.headers.get("content-type") ?? "";
+      if (!res.ok || !ct.startsWith("image/")) return null;
+      return url;
+    } catch { return null; }
   })();
   genProbeCache.set(base, p);
   return p;
@@ -1064,10 +1084,10 @@ export function oceanMaterial(scene: Scene): SurfaceMaterial {
     mat.backFaceCulling = false;
     return mat;
   }
-  // PBR water: low roughness + environment gives a real grazing-angle
-  // fresnel sky reflection; the normal map supplies small wave relief.
+  // PBR water: deep East-Taiwan Pacific turquoise-blue with subtle wave specular
+  // (calibrated for HDR IBL so grazing angles stay vivid Pacific blue, not blown-out silver).
   const mat = pbrFromCanvas(scene, "ocean", tex, {
-    metallic: 0.04, roughness: 0.1, roughContrast: 0.12, normalStrength: 2.4, bumpLevel: 0.5, envIntensity: 1.5,
+    metallic: 0.02, roughness: 0.34, roughContrast: 0.14, normalStrength: 2.6, bumpLevel: 0.55, envIntensity: 0.42,
   });
   mat.name = "oceanMat";
   mat.backFaceCulling = false;
@@ -1088,7 +1108,11 @@ export interface BuildingMaterialOpts {
 
 export function buildingMaterial(scene: Scene, name: string, base: string, floors = 4, cols = 5, opts: BuildingMaterialOpts = {}): SurfaceMaterial {
   const printed = opts.printed ?? true;
-  const r = rng(13101 + floors * 17 + cols * 31 + name.length * 101 + (printed ? 733 : 191));
+  // Quantize into 3 shared Taiwan architectural facade palettes in MaterialRegistry
+  const slot = Math.abs(base.charCodeAt(1) + floors) % 3;
+  const key = `bld:${slot}:${printed ? "p" : "b"}:${USE_PBR ? "pbr" : "std"}`;
+  return MaterialRegistry.forScene(scene).getOrCreate(key, () => {
+    const r = rng(13101 + slot * 97 + (printed ? 733 : 191));
   const tex = canvasTexture(scene, name, 512, 512, (ctx, w, h) => {
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, w, h);
@@ -1212,6 +1236,7 @@ export function buildingMaterial(scene: Scene, name: string, base: string, floor
   // blank road face and the printed side faces at once), so there is
   // deliberately no generated-albedo probe here.
   return mat;
+  });
 }
 
 /**
@@ -1954,7 +1979,9 @@ export { pbrFromCanvas };
  * reflection. Replaces the v5 flat green boxes that read as floating planes.
  */
 export function paddyMaterial(scene: Scene, name: string, tint = "#6e9a3e"): SurfaceMaterial {
-  const r = rng(8811);
+  const slot = Math.abs(tint.charCodeAt(2) + name.length) % 2;
+  return MaterialRegistry.forScene(scene).getOrCreate(`paddy:${slot}`, () => {
+    const r = rng(8811 + slot * 31);
   const tex = canvasTexture(scene, name, 256, 256, (ctx, w, h) => {
     ctx.fillStyle = "#4f5b35"; ctx.fillRect(0, 0, w, h);
     // flooded mud with a green algae cast
@@ -1991,6 +2018,7 @@ export function paddyMaterial(scene: Scene, name: string, tint = "#6e9a3e"): Sur
   mat.specularColor = new Color3(0.16, 0.19, 0.14);
   mat.emissiveColor = new Color3(0.02, 0.025, 0.012);
   return mat;
+  });
 }
 
 /**

@@ -1,0 +1,147 @@
+import {
+  Scene, DynamicTexture, StandardMaterial, Color3, Mesh, VertexBuffer,
+} from "@babylonjs/core";
+
+const ATLAS_BY_SCENE = new WeakMap<Scene, SignAtlas>();
+
+/**
+ * Single-texture UV Sign Atlas packing all highway signs, depot headers,
+ * shop signs, warning boards, speed limits, and km markers into ONE
+ * 2048x1024 DynamicTexture + ONE shared StandardMaterial.
+ *
+ * Collapses ~42 separate sign materials & textures into 1 material and
+ * enables merging static signs per spatial chunk!
+ */
+export class SignAtlas {
+  readonly material: StandardMaterial;
+  readonly texture: DynamicTexture;
+  private readonly cols = 8;
+  private readonly rows = 8;
+  private readonly texW = 2048;
+  private readonly texH = 1024;
+  private readonly cellW = 256;
+  private readonly cellH = 128;
+  private readonly slots = new Map<string, number>();
+  private nextSlot = 0;
+
+  constructor(scene: Scene) {
+    this.texture = new DynamicTexture("signAtlasTex", { width: this.texW, height: this.texH }, scene, true);
+    this.texture.anisotropicFilteringLevel = 8;
+    const ctx = this.texture.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = "#0b6b3a";
+    ctx.fillRect(0, 0, this.texW, this.texH);
+    this.texture.update();
+
+    const mat = new StandardMaterial("signAtlasMat", scene);
+    mat.diffuseTexture = this.texture;
+    mat.emissiveTexture = this.texture;
+    mat.emissiveColor = new Color3(0.24, 0.24, 0.24);
+    mat.specularColor = new Color3(0.04, 0.04, 0.04);
+    // Single-sided front face: galvanized metal backing plate shows cleanly from behind
+    mat.backFaceCulling = true;
+    this.material = mat;
+  }
+
+  static forScene(scene: Scene): SignAtlas {
+    let atlas = ATLAS_BY_SCENE.get(scene);
+    if (!atlas) {
+      atlas = new SignAtlas(scene);
+      ATLAS_BY_SCENE.set(scene, atlas);
+    }
+    return atlas;
+  }
+
+  private getOrDrawSlot(
+    key: string,
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  ): number {
+    const existing = this.slots.get(key);
+    if (existing !== undefined) return existing;
+
+    const slot = this.nextSlot < this.cols * this.rows ? this.nextSlot++ : this.cols * this.rows - 1;
+    this.slots.set(key, slot);
+
+    const col = slot % this.cols;
+    const row = Math.floor(slot / this.cols);
+    const ox = col * this.cellW;
+    const oy = row * this.cellH;
+    const ctx = this.texture.getContext() as CanvasRenderingContext2D;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox, oy, this.cellW, this.cellH);
+    ctx.clip();
+    ctx.translate(ox, oy);
+    draw(ctx, this.cellW, this.cellH);
+    ctx.restore();
+    this.texture.update();
+    return slot;
+  }
+
+  /** Assign the shared atlas material to `mesh` and remap its UVs to the allocated slot. */
+  applySlot(
+    mesh: Mesh,
+    key: string,
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  ): void {
+    const slot = this.getOrDrawSlot(key, draw);
+    const col = slot % this.cols;
+    const row = Math.floor(slot / this.cols);
+    // Inset 2 px to prevent linear/mipmap bleeding across neighbouring tiles
+    const pad = 2;
+    const u0 = (col * this.cellW + pad) / this.texW;
+    const u1 = ((col + 1) * this.cellW - pad) / this.texW;
+    // DynamicTexture has invertY=true: canvas y=0 maps to v=1, y=texH maps to v=0
+    const v1 = 1 - (row * this.cellH + pad) / this.texH;
+    const v0 = 1 - ((row + 1) * this.cellH - pad) / this.texH;
+
+    const uv = mesh.getVerticesData(VertexBuffer.UVKind);
+    if (uv) {
+      const remapped = new Float32Array(uv.length);
+      for (let i = 0; i < uv.length; i += 2) {
+        remapped[i] = u0 + uv[i] * (u1 - u0);
+        remapped[i + 1] = v0 + uv[i + 1] * (v1 - v0);
+      }
+      mesh.setVerticesData(VertexBuffer.UVKind, remapped);
+    }
+    mesh.material = this.material;
+  }
+
+  /** Draw a green Taiwan highway/depot sign (white border + bilingual text) onto `mesh`. */
+  applyHighwaySign(mesh: Mesh, lines: string[], sub?: string): void {
+    const key = `hwy:${lines.join("|")}|${sub ?? ""}`;
+    this.applySlot(mesh, key, (ctx, w, h) => {
+      ctx.fillStyle = "#0b6b3a";
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 5;
+      ctx.strokeRect(5, 5, w - 10, h - 10);
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const startY = sub ? h * 0.35 : h * 0.5;
+      ctx.font = `bold ${lines.length > 1 ? 28 : 36}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+      lines.forEach((line, i) => ctx.fillText(line, w / 2, startY + i * 32));
+      if (sub) {
+        ctx.font = "bold 21px sans-serif";
+        ctx.fillText(sub, w / 2, h * 0.75);
+      }
+    });
+  }
+
+  /** Draw a Taiwan shop / warning / km sign onto `mesh`. */
+  applyShopSign(mesh: Mesh, text: string, bg: string, fg = "#ffffff"): void {
+    const key = `shop:${text}|${bg.toLowerCase()}|${fg.toLowerCase()}`;
+    this.applySlot(mesh, key, (ctx, w, h) => {
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = "rgba(255,255,255,0.82)";
+      ctx.lineWidth = 5;
+      ctx.strokeRect(5, 5, w - 10, h - 10);
+      ctx.fillStyle = fg;
+      ctx.font = 'bold 54px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, w / 2, h / 2 + 3);
+    });
+  }
+}

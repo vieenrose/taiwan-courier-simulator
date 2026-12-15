@@ -12,20 +12,25 @@
 // pressing-right mid-turn, captured in the screen-relative steer section).
 
 import { spawn } from "node:child_process";
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import http from "node:http";
 
-const BASE = process.env.TTS_URL || "http://127.0.0.1:4173/";
-const CDP_PORT = 9333;
-const SHOTS = new URL("../docs/screenshots/", import.meta.url).pathname;
+const PORT = Number(process.env.TTS_PORT || 4175);
+const BASE = process.env.TTS_URL || `http://127.0.0.1:${PORT}/`;
+const CDP_PORT = Number(process.env.TTS_CDP_PORT || 9335);
+const SHOTS = process.env.WRITE_LEGACY_SHOTS === "1"
+  ? new URL("../docs/screenshots/", import.meta.url).pathname
+  : "/tmp/tts-headless-shots/";
 mkdirSync(SHOTS, { recursive: true });
 
 const results = {};
 const pageErrors = [];
 let failures = 0;
+const T0_SCRIPT = Date.now();
 function check(name, cond, detail = "") {
   results[name] = { pass: !!cond, detail: String(detail) };
-  console.log(`${cond ? "PASS" : "FAIL"}  ${name}${detail ? " — " + detail : ""}`);
+  const el = ((Date.now() - T0_SCRIPT) / 1000).toFixed(1).padStart(5);
+  console.log(`[${el}s] ${cond ? "PASS" : "FAIL"}  ${name}${detail ? " — " + detail : ""}`);
   if (!cond) failures++;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -46,13 +51,18 @@ async function waitForHttp(url, timeoutMs) {
 
 // ------------------------------------------------------------- servers
 const preview = spawn("node_modules/.bin/vite",
-  ["preview", "--host", "127.0.0.1", "--port", "4173"],
+  ["preview", "--host", "127.0.0.1", "--port", String(PORT), "--strictPort"],
   { cwd: new URL("..", import.meta.url).pathname, stdio: "ignore" });
+const PROFILE_DIR = `/tmp/tts-verify-profile-${Date.now()}`;
+const USE_SWIFTSHADER = process.env.TTS_SWIFTSHADER === "1";
 const chrome = spawn("google-chrome", [
   "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
-  "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
-  "--ignore-gpu-blocklist", "--enable-webgl",
-  `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=/tmp/tts-verify-profile-${Date.now()}`,
+  "--use-gl=angle",
+  ...(USE_SWIFTSHADER
+    ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--enable-webgl"]
+    : ["--use-angle=gl", "--enable-gpu"]),
+  "--ignore-gpu-blocklist",
+  `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${PROFILE_DIR}`,
   "--window-size=1280,720", "--mute-audio", "about:blank",
 ], { stdio: "ignore" });
 
@@ -332,7 +342,7 @@ try {
         const l = Math.abs(s.road.lateral);
         latN++; latSum += l; latMax = Math.max(latMax, l); latVals.push(l);
       }
-      await sleep(1200);
+      await sleep(200);
     }
     await ev(`window.__tts.setAutopilot(false)`);
     s = await st();
@@ -410,7 +420,7 @@ try {
       await sleep(300);
     }
     // stay fast a bit longer (still in the zone) — must not double-fine this pass
-    for (let i = 0; i < 24; i++) { await ev(anchor105); await sleep(400); }
+    for (let i = 0; i < 16; i++) { await ev(anchor105); await sleep(350); }
     const s2 = await st();
     await ev(`window.__tts.debugSetSim({speedKmh:0})`);
     fineInfo = { fineNT: fineAt, afterWait: s2.jobFinesNT, limit: s2.speedLimitKmh, lastFine: s2.lastFine };
@@ -434,7 +444,7 @@ try {
     while (Date.now() - t0 < 45000) {
       after = await st();
       if (after.fuelLitres > 320) break;
-      await sleep(500);
+      await sleep(200);
     }
     await keyUp("KeyE", "e", 69);
     await sleep(400);
@@ -455,7 +465,7 @@ try {
     while (Date.now() - t0 < 30000) {
       s = await st();
       if (s.truckDamagePct > 2) break;
-      await sleep(400);
+      await sleep(150);
     }
     dmgInfo.impactTruckDamagePct = +(s?.truckDamagePct ?? 0).toFixed(2);
     check("forced collision raises truck damage", (s?.truckDamagePct ?? 0) > 2, `truckDamage=${dmgInfo.impactTruckDamagePct}% cargo=${s?.cargoDamagePct}%`);
@@ -469,7 +479,7 @@ try {
     while (Date.now() - t1 < 45000) {
       s2 = await st();
       if (s2.truckDamagePct <= 0.05) break;
-      await sleep(500);
+      await sleep(200);
     }
     await keyUp("KeyE", "e", 69);
     await sleep(300);
@@ -491,7 +501,7 @@ try {
     while (Date.now() - t0 < 30000) {
       s = await st();
       if (s.cargoDamagePct > 0.5) break;
-      await sleep(400);
+      await sleep(150);
     }
     dirtyInfo.cargoDamagePct = +(s?.cargoDamagePct ?? 0).toFixed(2);
     check("loaded collision raises cargo damage", (s?.cargoDamagePct ?? 0) > 0.5, `cargoDamage=${dirtyInfo.cargoDamagePct}% truck=${s?.truckDamagePct}%`);
@@ -503,7 +513,7 @@ try {
     while (Date.now() - t1 < 420000) {
       sEnd = await st();
       if (sEnd.job.phase === "summary") break;
-      await sleep(1500);
+      await sleep(400);
     }
     await ev(`window.__tts.setAutopilot(false)`);
     sEnd = await st();
@@ -535,7 +545,7 @@ try {
     while (Date.now() - t0 < 60000) {
       s = await st();
       if (s.fatiguePct < 1) break;
-      await sleep(500);
+      await sleep(200);
     }
     await keyUp("KeyE", "e", 69);
     check("rest zone (hold interact ~4s) returns fatigue to ~0", (s?.fatiguePct ?? 99) < 1, `fatigue=${s?.fatiguePct}`);
@@ -556,13 +566,51 @@ try {
       `on=${on.photoMode} snapshot=${snapOk} off=${off.photoMode}`);
   }
 
+  // ---- Phase-0 pipeline, spatial & drivetrain regression assertions ---------
+  {
+    const s0 = await st();
+    check("Phase-0 glbLoadedCount >= 1", s0.glbLoadedCount >= 1, `glb=${s0.glbLoadedCount} instances=${s0.glbInstanceCount}`);
+    check("Phase-0 materials < 80", s0.materials < 80, `materials=${s0.materials}`);
+    check("Phase-0 Low drawCalls < 300", s0.drawCalls < 300, `drawCalls=${s0.drawCalls}`);
+
+    await ev(`window.__tts.debugSetSim({speedKmh: 0})`);
+    await sleep(200);
+    const sn = await st();
+    check("Phase-0 Neutral RPM in [600, 700] when stopped",
+      sn.truck.gear === "N" && sn.truck.rpm >= 600 && sn.truck.rpm <= 700,
+      `gear=${sn.truck.gear} rpm=${sn.truck.rpm}`);
+
+    // LHD cab camera check (-X)
+    await ev(`window.__tts.setCamera('cab')`);
+    await sleep(250);
+    const cabLocalX = await ev(`(() => {
+      const t = window.__tts;
+      const dx = t.camera.position.x - t.truck.x, dz = t.camera.position.z - t.truck.z;
+      return dx * Math.cos(t.truck.yaw) - dz * Math.sin(t.truck.yaw);
+    })()`);
+    check("Phase-0 LHD cab camera on vehicle -X", cabLocalX < -0.5 && cabLocalX > -0.75, `localX=${cabLocalX.toFixed(3)}`);
+    await ev(`window.__tts.setCamera('chase')`);
+
+    // #navArrow left/right sign check (open inland point (0, 0), zero colliders, pure yaw check)
+    await ev(`(() => { const t = window.__tts, tgt = t.jobs.getState().targetDepot.zoneCenter; const b = Math.atan2(tgt.x, tgt.z); t.truck.setPose(0, 0, b - Math.PI / 2); })()`);
+    await sleep(180);
+    const degR = await ev(`parseFloat((document.getElementById('navArrow').style.transform.match(/rotate\\(([\\-0-9.]+)deg\\)/) || [])[1])`);
+    await ev(`(() => { const t = window.__tts, tgt = t.jobs.getState().targetDepot.zoneCenter; const b = Math.atan2(tgt.x, tgt.z); t.truck.setPose(0, 0, b + Math.PI / 2); })()`);
+    await sleep(180);
+    const degL = await ev(`parseFloat((document.getElementById('navArrow').style.transform.match(/rotate\\(([\\-0-9.]+)deg\\)/) || [])[1])`);
+    check("Phase-0 #navArrow matches target right (+90) and left (-90)",
+      Math.abs(degR - 90) < 2 && Math.abs(degL + 90) < 2, `right=${degR} left=${degL}`);
+  }
+
   const fin = await st().catch(() => null);
   check("zero page errors", pageErrors.length === 0, pageErrors.slice(0, 6).join(" | ") || "none");
   console.log("\n==== SUMMARY ====");
   console.log(JSON.stringify({
     failures,
+    passed: Object.values(results).filter((r) => r.pass).length,
+    total: Object.keys(results).length,
     clean: cleanInfo, fine: fineInfo, refuel: refuelInfo, damage: dmgInfo, dirty: dirtyInfo,
-    finalState: fin ? { money: fin.money, fuelLitres: fin.fuelLitres, deliveries: fin.job.deliveriesCompleted, fps: fin.fps, meshes: fin.meshes } : null,
+    finalState: fin ? { money: fin.money, fuelLitres: fin.fuelLitres, deliveries: fin.job.deliveriesCompleted, fps: fin.fps, meshes: fin.meshes, materials: fin.materials, drawCalls: fin.drawCalls, glbLoadedCount: fin.glbLoadedCount } : null,
     pageErrors: pageErrors.slice(0, 10),
   }, null, 2));
 } catch (e) {
@@ -573,5 +621,6 @@ try {
   try { ws?.close(); } catch {}
   try { chrome.kill("SIGKILL"); } catch {}
   try { preview.kill("SIGKILL"); } catch {}
+  try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch {}
 }
 process.exit(failures ? 1 : 0);

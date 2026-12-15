@@ -5,9 +5,11 @@ import {
 import type { World } from "./world";
 import { USE_DENSE_SCENERY } from "./quality";
 import {
-  grassTuftMaterial, rockMaterial, solidMaterial, metalMaterial, shopSignMaterial,
+  grassTuftMaterial, rockMaterial, solidMaterial, metalMaterial,
   concreteMaterial, windowGlassMaterial, foliageCardMaterial,
 } from "./textures";
+import { SignAtlas } from "./engine/signAtlas";
+import { MaterialRegistry } from "./engine/materialRegistry";
 
 /**
  * v5 scenery density pass. Everything here is Medium/High only (Low keeps the
@@ -58,10 +60,13 @@ export function buildSceneryDetail(world: World) {
   const mat4 = (x: number, y: number, z: number, ry: number, sx: number, sy: number, sz: number) =>
     Matrix.Compose(new Vector3(sx, sy, sz), Quaternion.RotationAxis(Vector3.Up(), ry), new Vector3(x, y, z));
 
-  const forestMat = new StandardMaterial("forestVertexMat", scene);
-  forestMat.diffuseColor = Color3.White();
-  forestMat.specularColor = new Color3(0.03, 0.04, 0.03);
-  forestMat.emissiveColor = new Color3(0.035, 0.045, 0.025);
+  const forestMat = MaterialRegistry.forScene(scene).getOrCreate("worldSolidVertexMat", () => {
+    const m = new StandardMaterial("worldSolidVertexMat", scene);
+    m.diffuseColor = Color3.White();
+    m.specularColor = new Color3(0.14, 0.14, 0.14);
+    m.emissiveColor = new Color3(0.025, 0.025, 0.025);
+    return m;
+  });
 
   // ---------------------------------------------------- vegetation species
   // Alpha-tested foliage cards on tapered trunks + branches. Trunks and
@@ -474,7 +479,7 @@ export function buildSceneryDetail(world: World) {
     const benchBack = MeshBuilder.CreateBox("shelterBenchBack", { width: 3.2, height: 0.5, depth: 0.08 }, scene);
     benchBack.position.set(0, 0.85, 0.76); benchBack.parent = root; shelterStruct.push(benchBack);
     const board = MeshBuilder.CreatePlane("shelterSign", { width: 1.5, height: 0.55 }, scene);
-    board.material = shopSignMaterial(scene, "shelterSignMat" + si, "公車站", "#2e5a88");
+    SignAtlas.forScene(scene).applyShopSign(board, "公車站", "#2e5a88");
     board.position.set(0, 2.2, -1.02); board.rotation.y = 0; board.parent = root;
     // bin beside the shelter
     const bin = MeshBuilder.CreateCylinder("roadBin", { diameter: 0.5, height: 0.85, tessellation: 10 }, scene);
@@ -503,7 +508,7 @@ export function buildSceneryDetail(world: World) {
     const counter = MeshBuilder.CreateBox("betelCounter", { width: 3.2, height: 0.12, depth: 0.5 }, scene);
     counter.position.set(0, 1.1, -1.05); counter.parent = root; parts.push(counter);
     const sign = MeshBuilder.CreatePlane("betelSign", { width: 2.6, height: 0.8 }, scene);
-    sign.material = shopSignMaterial(scene, "betelSignMat", "檳榔", "#d81b60", "#ffffff");
+    SignAtlas.forScene(scene).applyShopSign(sign, "檳榔", "#d81b60", "#ffffff");
     sign.position.set(0, 2.15, -1.03); sign.rotation.y = 0; sign.parent = root;
     // warm interior glow plane
     const glow = MeshBuilder.CreatePlane("betelGlow", { width: 1.7, height: 1.0 }, scene);
@@ -663,9 +668,9 @@ export function buildSceneryDetail(world: World) {
     // raised pier deck above the sand/waterline
     root.position.set(cx, 0.25, cz); root.rotation.y = yaw;
     const crates: Mesh[] = [], cratesBlue: Mesh[] = [], ropes: Mesh[] = [], boatHullParts: Mesh[] = [], boatTopParts: Mesh[] = [], boatDarkParts: Mesh[] = [];
-    // quay slab
+    // quay slab (reuse shared depotConcrete material)
     const quay = MeshBuilder.CreateBox("quaySlab", { width: 20, height: 0.4, depth: 16 }, scene);
-    quay.material = concreteMaterial(scene, "quayConcrete" + seed, "#9a9a92");
+    quay.material = concreteMaterial(scene, "depotConcrete", "#a3a39b");
     quay.position.set(0, 0.15, 0); quay.parent = root; quay.receiveShadows = true;
     // quay edge: curb, painted line, bollards and hanging tyres so the pier
     // reads as a working wharf rather than an empty concrete slab
@@ -673,7 +678,7 @@ export function buildSceneryDetail(world: World) {
     {
       const curb = MeshBuilder.CreateBox("harbourCurb", { width: 0.55, height: 0.26, depth: 16 }, scene);
       curb.position.set(9.6, 0.48, 0);
-      curb.material = concreteMaterial(scene, "harbourCurbMat" + seed, "#8f918a");
+      curb.material = concreteMaterial(scene, "depotConcrete", "#a3a39b");
       curb.parent = root;
       const line = MeshBuilder.CreateBox("harbourEdgeLine", { width: 0.16, height: 0.012, depth: 15.6 }, scene);
       line.position.set(9.15, 0.362, 0);

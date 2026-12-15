@@ -2,6 +2,7 @@ import type { World } from "./world";
 import type { JobState } from "./jobs";
 import { keyLabel, type ProfileData, type Keybinds } from "./profile";
 import { relativeBearingRad } from "./engine/coords";
+import { resolveAssetUrl } from "./engine/assetManager";
 
 export interface HudSettingsHandlers {
   onVolume(v: number): void;
@@ -57,7 +58,7 @@ const CSS = `
 #jobSub{font-size:13px;opacity:.92;line-height:1.45}
 #jobDist{font-size:13px;color:#ffd98a;font-weight:700;margin-top:2px}
 #arrowWrap{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:22px}
-#navArrow{display:inline-block;color:#ffb347;transition:transform .08s linear;text-shadow:0 0 8px rgba(255,160,40,.8)}
+#navArrow{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;color:#ffb347;transition:transform .08s linear;filter:drop-shadow(0 0 6px rgba(255,160,40,.85))}
 #moneyPanel{position:absolute;top:14px;right:14px;padding:8px 12px;text-align:right}
 #money{font-size:21px;font-weight:800;color:#ffd98a}
 #minimap{position:absolute;top:74px;right:14px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:rgba(8,30,20,.78)}
@@ -157,7 +158,7 @@ export class Hud {
         <div id="jobTitle">—</div>
         <div id="jobSub">—</div>
         <div id="jobDist">—</div>
-        <div id="arrowWrap"><span id="navArrow">▲</span><span id="navLabel" style="font-size:12px;opacity:.85">目的地方向</span></div>
+        <div id="arrowWrap"><span id="navArrow"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2L20 21L12 16.5L4 21L12 2Z"/></svg></span><span id="navLabel" style="font-size:12px;opacity:.85">目的地方向</span></div>
       </div>
       <div id="moneyPanel" class="panel"><div style="font-size:11px;opacity:.8">總收入 EARNINGS</div><div id="money">NT$ 0</div></div>
       <canvas id="minimap" width="190" height="170"></canvas>
@@ -247,27 +248,14 @@ export class Hud {
     (root.querySelector("#nextJobBtn") as HTMLButtonElement).addEventListener("click", () => { this.onNextJob?.(); });
     this.wireSettings(root);
 
-    // Optional synthesized start-screen key image (Carbon/Gemini delivery):
-    // probed without blocking; applied under a readability gradient only
-    // when a real image exists under textures/generated/.
-    void (async () => {
-      for (const base of ["key-art-taiwan-coast", "key-image", "start-screen", "hero", "start-key"]) {
-        for (const ext of ["jpg", "png", "webp"]) {
-          const url = `textures/generated/${base}.${ext}`;
-          try {
-            const res = await fetch(url);
-            const ct = res.headers.get("content-type") ?? "";
-            if (!res.ok || !ct.startsWith("image/")) continue;
-            const screen = this.el.startScreen;
-            screen.style.backgroundImage = `linear-gradient(180deg, rgba(6,18,28,.42), rgba(6,18,28,.8)), url("${url}")`;
-            screen.style.backgroundSize = "cover";
-            screen.style.backgroundPosition = "center";
-            console.log(`[TTS] generated key image integrated: ${url}`);
-            return;
-          } catch { /* procedural gradient stays */ }
-        }
-      }
-    })();
+    // Start-screen key art under public/textures/generated/ (relative BASE_URL safe)
+    {
+      const url = resolveAssetUrl("textures/generated/key-art-taiwan-coast.jpg");
+      const screen = this.el.startScreen;
+      screen.style.backgroundImage = `linear-gradient(180deg, rgba(6,18,28,.42), rgba(6,18,28,.8)), url("${url}")`;
+      screen.style.backgroundSize = "cover";
+      screen.style.backgroundPosition = "center";
+    }
 
     if ("ontouchstart" in window) document.body.classList.add("tts-touch");
     root.querySelectorAll(".tbtn").forEach((btn) => {

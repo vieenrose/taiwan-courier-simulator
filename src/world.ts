@@ -13,6 +13,7 @@ import { worldLeftFromYaw, worldRightFromYaw } from "./engine/coords";
 import type { AssetManager, SpawnGlbTransform } from "./engine/assetManager";
 import { MaterialRegistry } from "./engine/materialRegistry";
 import { mergeNodeChildrenByMaterial, optimizeStaticWorldMeshes } from "./engine/meshOptimizer";
+import { SignAtlas } from "./engine/signAtlas";
 
 export interface DepotDef {
   id: string; nameZh: string; nameEn: string;
@@ -71,7 +72,9 @@ export class World {
   cones: ConeProp[] = [];
   private oceanTex: Texture | null = null;
   private foamTex: Texture | null = null;
-  private zoneMats = new Map<string, StandardMaterial>();
+  private zoneDiscs = new Map<string, Mesh>();
+  private zoneMatActive!: StandardMaterial;
+  private zoneMatInactive!: StandardMaterial;
   private beacons = new Map<string, TransformNode>();
   private beaconArrows = new Map<string, any>();
   /** Meshes spawned from real binary .glb assets via AssetManager (exposed for ShadowCasterManager & QA). */
@@ -85,8 +88,8 @@ export class World {
     this.buildGroundAndOcean();
     this.buildRoadMesh();
     this.buildDepots();
-    this.buildTowns();
     this.buildTempleAndGasStation();
+    this.buildTowns();
     this.buildRiceAndHills();
     this.buildTreesAndRocks();
     this.buildSigns();
@@ -242,27 +245,24 @@ export class World {
     wet.position.set(260.5, 0.166, 0);
     wet.material = wetSandMaterial(scene, "shoreWet");
     wet.isPickable = false;
-    // Alpha-blended foam ribbons, straddling the waterline. The texture's
-    // vertical bands map to continuous foam lines parallel to the shore.
+    // Alpha-blended foam ribbons sharing ONE single foam material & merged into one mesh
     const foamMat = foamMaterial(scene, "shoreFoam");
+    foamMat.alpha = 0.44;
     this.foamTex = foamMat.diffuseTexture as Texture;
-    for (const [fx, fw, fa, y] of [[263.6, 2.0, 0.45, 0.176], [265.7, 1.4, 0.22, 0.174], [264.0, 0.35, 0.55, 0.178]] as [number, number, number, number][]) {
+    const foamParts: Mesh[] = [];
+    for (const [fx, fw, y] of [[263.6, 2.0, 0.176], [265.7, 1.4, 0.174], [264.0, 0.35, 0.178]] as [number, number, number][]) {
       const foam = MeshBuilder.CreatePlane("shoreFoam", { width: fw, height: 800 }, scene);
       foam.rotation.x = Math.PI / 2;
       foam.position.set(fx, y, 0);
-      // StandardMaterial.clone() clones the DynamicTexture on this Babylon
-      // build; a cloned DynamicTexture has an empty canvas (measured: 0
-      // non-transparent pixels), so the v6 foam was invisible. Share the
-      // original texture explicitly and only vary the per-band alpha.
-      const fm = foamMat.clone("shoreFoamMat" + fx) as StandardMaterial;
-      const foamTexShared = foamMat.diffuseTexture;
-      fm.diffuseTexture = foamTexShared;
-      fm.opacityTexture = foamTexShared;
-      fm.useAlphaFromDiffuseTexture = true;
-      fm.alpha = fa;
-      foam.material = fm;
-      foam.isPickable = false;
-      foam.receiveShadows = false;
+      foam.material = foamMat;
+      foamParts.push(foam);
+    }
+    const mergedFoam = Mesh.MergeMeshes(foamParts, true, true);
+    if (mergedFoam) {
+      mergedFoam.name = "shoreFoam";
+      mergedFoam.material = foamMat;
+      mergedFoam.isPickable = false;
+      mergedFoam.receiveShadows = false;
     }
     // concrete seawall segments along the coast (gaps at the depot frontages),
     // merged into a single mesh
@@ -364,7 +364,7 @@ export class World {
       const vent = MeshBuilder.CreateCylinder("whVent", { diameter: 0.7, height: 1.6, tessellation: 10 }, scene);
       vent.material = trimMat; vent.position.set(31, 9.3, -6); vent.parent = root;
       const sign = MeshBuilder.CreatePlane("depotSign", { width: 11, height: 3.4 }, scene);
-      sign.material = signMaterial(scene, "depotSign_" + def.id, [`${def.zh}貨運站`], def.en.toUpperCase());
+      SignAtlas.forScene(scene).applyHighwaySign(sign, [`${def.zh}貨運站`], def.en.toUpperCase());
       sign.position.set(24.25, 6.6, 0); sign.rotation.y = Math.PI / 2; sign.parent = root;
 
       const rotQ = Quaternion.RotationAxis(new Vector3(0, 1, 0), yaw);
@@ -395,10 +395,10 @@ export class World {
         edge.material = solidMaterial(scene, "weighEdgeMat", "#d9a400", { emissive: "#5c4300" });
         edge.position.set(11.1, 0.17, ez); edge.parent = root;
       }
-      // pallet stacks with cardboard boxes
+      // pallet stacks with cardboard boxes (neatly placed on the opposite bay side, clear of the GLB container stack)
       const palletMat = solidMaterial(scene, "palletMat", "#9a7a52");
       const cardMat = solidMaterial(scene, "cardboardMat", "#b89a6e");
-      for (const [px, pz] of [[22, -19], [24.2, -17.2], [22, 19.5]] as [number, number][]) {
+      for (const [px, pz] of [[21.5, -10.5], [23.8, -11.2], [22, 19.5]] as [number, number][]) {
         const wp0 = toWorld(px, pz);
         const pal = MeshBuilder.CreateBox("pallet", { width: 1.8, height: 0.16, depth: 1.8 }, scene);
         pal.material = palletMat; pal.position.set(wp0.x, 0.2, wp0.z); pal.rotation.y = yaw;
@@ -416,16 +416,7 @@ export class World {
         }
         this.colliders.push({ x: wp0.x, z: wp0.z, r: 1.7, label: "pallets" });
       }
-      // container yard (fictional colours, no logos)
-      const contColors = ["#a84a32", "#2e6da4", "#3a7a4a", "#b07a2e"];
-      const contMat = corrugatedMaterial(scene, "container_" + def.id, contColors[di % contColors.length], "榮聯貨運");
-      for (const [cx, cy] of [[26.5, 1.45], [26.5, 4.15], [23.4, 1.45]] as [number, number][]) {
-        const cont = MeshBuilder.CreateBox("container", { width: 2.6, height: 2.6, depth: 12 }, scene);
-        cont.material = contMat;
-        const cp = toWorld(cx, -19.5);
-        cont.position.set(cp.x, cy, cp.z); cont.rotation.y = yaw + Math.PI / 2;
-        cont.receiveShadows = true;
-      }
+      // Container yard collider footprint (populated by real GLB taiwan-freight-container.glb via loadGlbProps!)
       const contC = toWorld(25.4, -19.5);
       this.colliders.push({ x: contC.x, z: contC.z, r: 6.5, label: "containers" });
       // forklift at the two fishing-harbour depots
@@ -484,10 +475,18 @@ export class World {
         }
       }
 
-      const zoneMat = new StandardMaterial("zoneMat_" + def.id, scene);
-      zoneMat.diffuseColor = new Color3(0.08, 0.4, 0.16);
-      zoneMat.emissiveColor = new Color3(0.01, 0.06, 0.015);
-      zoneMat.alpha = 0.5; zoneMat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+      if (!this.zoneMatActive) {
+        this.zoneMatActive = new StandardMaterial("zoneMatActive", scene);
+        this.zoneMatActive.diffuseColor = new Color3(0.08, 0.42, 0.16);
+        this.zoneMatActive.emissiveColor = new Color3(0.06, 0.5, 0.16);
+        this.zoneMatActive.alpha = 0.65;
+        this.zoneMatActive.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+        this.zoneMatInactive = new StandardMaterial("zoneMatInactive", scene);
+        this.zoneMatInactive.diffuseColor = new Color3(0.08, 0.36, 0.15);
+        this.zoneMatInactive.emissiveColor = new Color3(0.02, 0.16, 0.04);
+        this.zoneMatInactive.alpha = 0.35;
+        this.zoneMatInactive.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+      }
       // --- Phase-1 service point (fuel/repair/rest): a marked pad offset
       // 18 m along the depot tangent from the job-zone centre, so its
       // centre is outside the 12.5 m loading zone (no interact clash).
@@ -506,7 +505,7 @@ export class World {
       const svcPump = MeshBuilder.CreateBox("svcPump", { width: 1.1, height: 1.7, depth: 0.8 }, scene);
       svcPump.material = pumpMatS; svcPump.position.set(21.5, 0.95, 18); svcPump.parent = root; svcPump.receiveShadows = true;
       const svcSign = MeshBuilder.CreatePlane("svcSign", { width: 8.5, height: 2.4 }, scene);
-      svcSign.material = signMaterial(scene, "svcSignMat_" + def.id, ["加油・維修・休息"], "FUEL · REPAIR · REST");
+      SignAtlas.forScene(scene).applyHighwaySign(svcSign, ["加油・維修・休息"], "FUEL · REPAIR · REST");
       svcSign.position.set(22.2, 3.4, 18); svcSign.rotation.y = Math.PI / 2; svcSign.parent = root;
       for (const sx of [15.8, 18.2]) { // slim sign posts for the service sign
         const postS = MeshBuilder.CreateCylinder("svcSignPost", { diameter: 0.16, height: 3.4, tessellation: 8 }, scene);
@@ -516,8 +515,8 @@ export class World {
       this.colliders.push({ x: svcPumpWorld.x, z: svcPumpWorld.z, r: 1.1, label: "service pump" });
 
       const disc = MeshBuilder.CreateCylinder("zone_" + def.id, { diameter: 23, height: 0.1, tessellation: 28 }, scene);
-      disc.material = zoneMat; disc.position.set(zoneCenter.x, 0.2, zoneCenter.z); disc.receiveShadows = true;
-      this.zoneMats.set(def.id, zoneMat);
+      disc.material = this.zoneMatInactive; disc.position.set(zoneCenter.x, 0.2, zoneCenter.z); disc.receiveShadows = true;
+      this.zoneDiscs.set(def.id, disc);
 
       // (previously a solid white/green disc under the zone: read as a
       // helipad. The tinted zone disc on the concrete pad is enough.)
@@ -544,12 +543,36 @@ export class World {
   }
 
   setActiveDepot(id: string | null) {
-    for (const [did, mat] of this.zoneMats) {
+    for (const [did, disc] of this.zoneDiscs) {
       const active = did === id;
-      mat.emissiveColor = active ? new Color3(0.06, 0.5, 0.16) : new Color3(0.02, 0.16, 0.04);
-      mat.alpha = active ? 0.65 : 0.35;
+      disc.material = active ? this.zoneMatActive : this.zoneMatInactive;
       const b = this.beacons.get(did); if (b) b.setEnabled(active);
     }
+  }
+
+  private isInDepotApproach(x: number, z: number, radius: number): boolean {
+    const distToSeg = (px: number, pz: number, ax: number, az: number, bx: number, bz: number): number => {
+      const vx = bx - ax, vz = bz - az;
+      const len2 = vx * vx + vz * vz || 1;
+      const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / len2));
+      return Math.hypot(px - (ax + vx * t), pz - (az + vz * t));
+    };
+    for (const d of this.depots) {
+      if (Math.hypot(x - d.zoneCenter.x, z - d.zoneCenter.z) < 30 + radius) return true;
+      const sIn = this.sampleAtFloat(d.sampleIndex - 42);
+      const inX = sIn.pos.x - sIn.perp.x * 3.6, inZ = sIn.pos.z - sIn.perp.z * 3.6;
+      if (distToSeg(x, z, inX, inZ, d.zoneCenter.x, d.zoneCenter.z) < radius + 8.5) return true;
+      const sOut = this.sampleAtFloat(d.sampleIndex + 26);
+      const outX = sOut.pos.x - sOut.perp.x * 3.6, outZ = sOut.pos.z - sOut.perp.z * 3.6;
+      if (distToSeg(x, z, d.zoneCenter.x, d.zoneCenter.z, outX, outZ) < radius + 8.5) return true;
+    }
+    for (const sp of this.servicePoints) {
+      if (Math.hypot(x - sp.x, z - sp.z) < 22 + radius) return true;
+    }
+    for (const c of this.colliders) {
+      if (c.label === "temple" && Math.hypot(x - c.x, z - c.z) < c.r + radius + 6) return true;
+    }
+    return false;
   }
 
   private buildTowns() {
@@ -573,18 +596,20 @@ export class World {
       for (let i = 0; i < cl.count; i++) {
         const idx = this.wrapIdx(baseIdx + Math.floor((rnd() - 0.5) * 100));
         const s = this.sampleAtFloat(idx);
-        const side = rnd() < 0.62 ? 1 : -1;
-        const distOut = 13 + rnd() * 15;
+        const side = rnd() < 0.62 ? -1 : 1; // bias inland (-perp = mountain side along 台11線)
+        const wdt = 8 + rnd() * 10, dep = 8 + rnd() * 10, hgt = 6 + rnd() * 16;
+        const bRadius = Math.max(wdt, dep) * 0.62;
+        const minClear = this.roadHalfWidth + bRadius + 4.5;
+        const distOut = Math.max(13 + rnd() * 15, minClear);
         const along = (rnd() - 0.5) * 30;
         const pos = s.pos.clone()
           .addInPlace(s.perp.multiplyByFloats(side * distOut, 0, side * distOut))
           .addInPlace(s.tangent.multiplyByFloats(along, 0, along));
-        if (pos.x > 232) continue;
-        // keep clear of depot zones / pads
-        let blocked = false;
-        for (const d of this.depots) { const dx = pos.x - d.zoneCenter.x, dz = pos.z - d.zoneCenter.z; if (dx * dx + dz * dz < 30 * 30) { blocked = true; break; } }
-        if (blocked) continue;
-        const wdt = 8 + rnd() * 10, dep = 8 + rnd() * 10, hgt = 6 + rnd() * 16;
+        if (pos.x > 226) continue;
+        // Verify full building footprint + collider radius stays completely off the highway curve
+        if (this.nearestIndex(pos.x, pos.z).dist < this.roadHalfWidth + bRadius + 3.5) continue;
+        // keep clear of depot zones, pads, service points, and 85m driveway entry/exit corridors
+        if (this.isInDepotApproach(pos.x, pos.z, bRadius)) continue;
         const b = MeshBuilder.CreateBox("townBld", { width: wdt, height: hgt, depth: dep }, scene);
         b.material = buildingMats[Math.floor(rnd() * buildingMats.length)];
         b.position.set(pos.x, hgt / 2, pos.z);
@@ -640,7 +665,7 @@ export class World {
           const signY = Math.min(hgt - signH / 2 - 0.9, 4.8);
           const off = halfFace + 0.35;
           const sm = MeshBuilder.CreatePlane("shopSign", { width: signW, height: signH }, scene);
-          sm.material = shopSignMaterial(scene, "shop_" + shopIdx, txt, bg);
+          SignAtlas.forScene(scene).applyShopSign(sm, txt, bg);
           sm.metadata = { text: txt, bg, shopIdx };
           sm.position.set(pos.x + normal.x * off, signY, pos.z + normal.z * off);
           sm.rotation.y = Math.atan2(-normal.x, -normal.z);
@@ -681,7 +706,7 @@ export class World {
       const lintel = MeshBuilder.CreateBox("templeLintel", { width: 13, height: 1.1, depth: 0.7 }, scene);
       lintel.material = gold; lintel.position.set(0, 6, 5.2); lintel.parent = root;
       const tsign = MeshBuilder.CreatePlane("templeSign", { width: 7, height: 1.8 }, scene);
-      tsign.material = shopSignMaterial(scene, "templeSignMat", "媽祖廟", "#a83226");
+      SignAtlas.forScene(scene).applyShopSign(tsign, "媽祖廟", "#a83226");
       // face toward the road: local +Z after yaw+PI points back roughly toward road
       tsign.position.set(0, 6, 5.65); tsign.rotation.y = Math.PI; tsign.parent = root;
       // upturned eave corners, ridge ornaments, doors/lattice, steps, stone lanterns, incense burner
@@ -768,14 +793,17 @@ export class World {
         pump.material = pumpMat; pump.position.set(px, 0.8, 0); pump.parent = root;
       }
       const gsign = MeshBuilder.CreatePlane("gasSign", { width: 9, height: 2.6 }, scene);
-      gsign.material = signMaterial(scene, "gasSignMat", ["加油站"], "FUEL");
+      SignAtlas.forScene(scene).applyHighwaySign(gsign, ["加油站"], "FUEL");
       gsign.position.set(0, 6.4, 0); gsign.parent = root;
       // Phase-1 roadside fuel point (the existing fictional station pad)
       this.servicePoints.push({ id: "fuel-roadside", labelZh: "加油站", kind: "fuel", x: pos.x, z: pos.z, radiusM: 9, yaw: s.yaw });
-      const fuelDiscMat = new StandardMaterial("fuelZoneMat", scene);
-      fuelDiscMat.diffuseColor = new Color3(0.05, 0.35, 0.5);
-      fuelDiscMat.emissiveColor = new Color3(0.01, 0.08, 0.12);
-      fuelDiscMat.alpha = 0.4; fuelDiscMat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+      const fuelDiscMat = MaterialRegistry.forScene(scene).getOrCreate("svcZoneMat_shared", () => {
+        const m = new StandardMaterial("svcZoneMat", scene);
+        m.diffuseColor = new Color3(0.05, 0.35, 0.5);
+        m.emissiveColor = new Color3(0.01, 0.08, 0.12);
+        m.alpha = 0.45; m.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+        return m;
+      });
       const fuelDisc = MeshBuilder.CreateCylinder("fuelZone", { diameter: 18, height: 0.08, tessellation: 24 }, scene);
       fuelDisc.material = fuelDiscMat; fuelDisc.position.set(0, 0.16, 0); fuelDisc.parent = root; fuelDisc.receiveShadows = true;
       // pad
@@ -788,9 +816,6 @@ export class World {
     const scene = this.scene; const rnd = mulberry32(777);
     const riceMats = [
       paddyMaterial(scene, "riceA", "#9fbf7a"),
-      paddyMaterial(scene, "riceB", "#b3c98a"),
-      paddyMaterial(scene, "riceC", "#c9c18a"),
-      paddyMaterial(scene, "riceD", "#8fb58a"),
     ];
     // paddies inside the loop (keep well away from the road ring)
     const spots: [number, number, number, number][] = [
@@ -885,7 +910,7 @@ export class World {
     const mergedInto = (list: Mesh[], name: string, mat: any) => {
       const cells = new Map<string, Mesh[]>();
       for (const m of list) {
-        const key = `${Math.floor(m.position.x / 160)}_${Math.floor(m.position.z / 160)}`;
+        const key = `${Math.floor(m.position.x / 280)}_${Math.floor(m.position.z / 280)}`;
         const arr = cells.get(key) ?? [];
         arr.push(m); cells.set(key, arr);
       }
@@ -1033,8 +1058,8 @@ export class World {
     }
     mergedInto(rockList, "rocks", rockMat);
 
-    // concrete tetrapods on the shore near Chenggong and two other coves (merged)
-    const tetraMat = concreteMaterial(scene, "tetrapodConcrete", "#a8a8a2");
+    // concrete tetrapods on the shore near Chenggong and two other coves (merged; shares depotConcrete material)
+    const tetraMat = concreteMaterial(scene, "depotConcrete", "#a3a39b");
     const tetraList: Mesh[] = [];
     const chenggongSample = this.samples[Math.floor(0.52 * this.samples.length)];
     const clusterCenters: [number, number][] = [
@@ -1092,7 +1117,7 @@ export class World {
         post.material = postMat; post.position.set(px, 2.3, 0); post.parent = root;
       }
       const board = MeshBuilder.CreatePlane("signBoard", { width: 7.2, height: 3 }, scene);
-      board.material = signMaterial(scene, "roadSignMat" + i, def.lines, def.sub);
+      SignAtlas.forScene(scene).applyHighwaySign(board, def.lines, def.sub);
       // Babylon plane front faces local -Z; with no extra rotation front = -tangent (toward approaching drivers)
       board.rotation.y = 0;
       board.position.set(0, 4.4, -0.16); board.parent = root;
@@ -1104,7 +1129,7 @@ export class World {
     const outward0 = s0.perp.multiplyByFloats(-1, 0, -1);
     const pos0 = s0.pos.clone().addInPlace(outward0.multiplyByFloats(11, 0, 11));
     const board = MeshBuilder.CreatePlane("welcomeSign", { width: 10, height: 4 }, scene);
-    board.material = signMaterial(scene, "welcomeSignMat", ["東部海岸公路"], "EAST COAST HIGHWAY");
+    SignAtlas.forScene(scene).applyHighwaySign(board, ["東部海岸公路"], "EAST COAST HIGHWAY");
     board.position.set(pos0.x, 4.6, pos0.z);
     board.rotation.y = s0.yaw;
     const welcomeBack = MeshBuilder.CreateBox("welcomeSignBack", { width: 10.1, height: 4.1, depth: 0.12 }, scene);
@@ -1252,12 +1277,12 @@ export class World {
       const mh = Mesh.MergeMeshes(lampHeads, true, true);
       if (mh) { mh.name = "streetlightHeads"; mh.material = lampHeadMat; }
     }
-    // ---- 三仙台 eight-arch bridge landmark spanning EAST (+perp) over the Pacific Ocean ----
+    // ---- 三仙台 eight-arch bridge landmark spanning EAST (+perp) gracefully offshore over the Pacific ----
     {
-      const idx = this.wrapIdx(Math.floor(0.16 * this.samples.length));
+      const idx = this.wrapIdx(Math.floor(0.185 * this.samples.length));
       const smp = this.sampleAtFloat(idx);
       const seaDir = smp.perp.clone(); // +perp points East into the Pacific Ocean
-      const center = smp.pos.clone().addInPlace(seaDir.multiplyByFloats(72, 0, 72));
+      const center = smp.pos.clone().addInPlace(seaDir.multiplyByFloats(96, 0, 96));
       const yaw = Math.atan2(seaDir.x, seaDir.z);
       const root = new TransformNode("sanxiantaiBridge", scene);
       root.position.set(center.x, 0, center.z); root.rotation.y = yaw;
@@ -1314,7 +1339,7 @@ export class World {
       const stripe2 = MeshBuilder.CreateBox("storeStripe2", { width: 13.2, height: 0.35, depth: 9.2 }, scene);
       stripe2.material = solidMaterial(scene, "storeStripe2Mat", "#e8641e"); stripe2.position.y = 3.95; stripe2.parent = root;
       const sign = MeshBuilder.CreatePlane("storeSign", { width: 8, height: 1.8 }, scene);
-      sign.material = shopSignMaterial(scene, "storeSignMat", "便利商店", "#1d8a4a");
+      SignAtlas.forScene(scene).applyShopSign(sign, "便利商店", "#1d8a4a");
       sign.position.set(0, 4.0, 4.75); sign.rotation.y = Math.PI; sign.parent = root;
       this.colliders.push({ x: pos.x, z: pos.z, r: 7.5, label: "convenience store" });
       const scooterSpots = [new Vector3(5.5, 0, 6.5), new Vector3(7.2, 0, 6.2)];
@@ -1366,7 +1391,7 @@ export class World {
       const post = MeshBuilder.CreateBox("kmPost", { width: 0.55, height: 1.25, depth: 0.35 }, scene);
       post.material = postWhite; post.position.set(pos.x, 0.62, pos.z); post.rotation.y = smp.yaw;
       const face = MeshBuilder.CreatePlane("kmFace", { width: 0.52, height: 0.42 }, scene);
-      face.material = shopSignMaterial(scene, "kmFaceMat" + i, `台11 ${km}K`, "#20242a");
+      SignAtlas.forScene(scene).applyShopSign(face, `台11 ${km}K`, "#20242a");
       face.position.set(pos.x - smp.tangent.x * 0.22, 0.98, pos.z - smp.tangent.z * 0.22);
       face.rotation.y = smp.yaw;
     });
@@ -1388,7 +1413,8 @@ export class World {
         post.position.set(pos.x + smp.perp.x * off, 1.7, pos.z + smp.perp.z * off);
       }
       const board = MeshBuilder.CreatePlane("warnBoard", { width: 3.8, height: 1.7 }, scene);
-      board.material = shopSignMaterial(scene, "warnMat" + i, w.text, "#e3a008", "#17130a");
+      SignAtlas.forScene(scene).applyShopSign(board, w.text, "#e3a008", "#17130a");
+      void i;
       board.position.set(pos.x, 3.6, pos.z);
       board.rotation.y = smp.yaw;
       const back = MeshBuilder.CreateBox("warnBack", { width: 3.85, height: 1.75, depth: 0.08 }, scene);
@@ -1419,15 +1445,15 @@ export class World {
       const smp = this.sampleAtFloat(def.sampleIndex);
       const centre = smp.pos.clone();
       this.speedCameras.push({ id: def.id, labelZh: def.labelZh, x: centre.x, z: centre.z, limitKmh: def.limitKmh, radiusM: def.radiusM, sampleIndex: def.sampleIndex });
-      // Place speed camera & signs on driver's RIGHT shoulder (-perp) so they sit safely inland
-      const sidePos = centre.clone().addInPlace(smp.perp.multiplyByFloats(-10.4, 0, -10.4));
+      // Place speed camera & warning signs on outer shoulder (+perp * 10.4) so they never obstruct depot driveway approaches on -perp
+      const sidePos = centre.clone().addInPlace(smp.perp.multiplyByFloats(10.4, 0, 10.4));
       // camera pole + housing aimed back at the road
       const pole = MeshBuilder.CreateCylinder("speedCamPole_" + def.id, { diameter: 0.22, height: 5.4, tessellation: 8 }, scene);
       pole.material = poleMat; pole.position.set(sidePos.x, 2.7, sidePos.z);
       const housing = MeshBuilder.CreateBox("speedCamBox_" + def.id, { width: 0.55, height: 0.4, depth: 1.1 }, scene);
       housing.material = camBoxMat;
-      housing.position.set(sidePos.x + smp.perp.x * 0.5, 5.25, sidePos.z + smp.perp.z * 0.5);
-      housing.rotation.y = Math.atan2(smp.perp.x, smp.perp.z);
+      housing.position.set(sidePos.x - smp.perp.x * 0.5, 5.25, sidePos.z - smp.perp.z * 0.5);
+      housing.rotation.y = Math.atan2(-smp.perp.x, -smp.perp.z);
       this.colliders.push({ x: sidePos.x, z: sidePos.z, r: 0.55, label: "speed camera pole" });
       // 測速照相 warning board (faces oncoming +index traffic, like other signs)
       for (const off of [-1.4, 1.4]) {
@@ -1436,7 +1462,7 @@ export class World {
         post.position.set(sidePos.x + smp.perp.x * off, 2.2, sidePos.z + smp.perp.z * off);
       }
       const board = MeshBuilder.CreatePlane("speedWarnBoard_" + def.id, { width: 4.0, height: 1.8 }, scene);
-      board.material = shopSignMaterial(scene, "speedWarnMat_" + ci, "測速照相", "#e3a008", "#17130a");
+      SignAtlas.forScene(scene).applyShopSign(board, "測速照相", "#e3a008", "#17130a");
       board.position.set(sidePos.x, 3.9, sidePos.z); board.rotation.y = smp.yaw;
       const back = MeshBuilder.CreateBox("speedWarnBack_" + def.id, { width: 4.1, height: 1.9, depth: 0.08 }, scene);
       back.material = signBackMat;
@@ -1444,7 +1470,8 @@ export class World {
       // limit board just ahead of the warning board
       const limPos = sidePos.clone().addInPlace(smp.tangent.multiplyByFloats(3.2, 0, 3.2));
       const limBoard = MeshBuilder.CreatePlane("speedLimitBoard_" + def.id, { width: 3.2, height: 1.6 }, scene);
-      limBoard.material = signMaterial(scene, "speedLimitMat_" + ci, [`速限 ${def.limitKmh}`], "SPEED LIMIT");
+      SignAtlas.forScene(scene).applyHighwaySign(limBoard, [`速限 ${def.limitKmh}`], "SPEED LIMIT");
+      void ci;
       limBoard.position.set(limPos.x, 2.9, limPos.z); limBoard.rotation.y = smp.yaw;
       const limBack = MeshBuilder.CreateBox("speedLimitBack_" + def.id, { width: 3.3, height: 1.7, depth: 0.08 }, scene);
       limBack.material = signBackMat;
@@ -1500,7 +1527,7 @@ export class World {
       const hl = MeshBuilder.CreateBox(name + "Headlight", { width: 0.34, height: 0.18, depth: 0.08 }, scene);
       hl.material = lightMat; hl.position.set(lx, 0.75 * hgt, len / 2 + 0.02); hl.parent = root;
     }
-    mergeNodeChildrenByMaterial(root, name);
+    mergeNodeChildrenByMaterial(root, name, { bakeSolidVertexColors: true });
     return root;
   }
 
@@ -1583,7 +1610,7 @@ export class World {
       hubc.material = capMatT; hubc.rotation.z = Math.PI / 2;
       hubc.position.set(wx, 0.51, wz); hubc.parent = root;
     }
-    mergeNodeChildrenByMaterial(root, name);
+    mergeNodeChildrenByMaterial(root, name, { bakeSolidVertexColors: true });
     return root;
   }
 
@@ -1722,21 +1749,20 @@ export class World {
   async loadGlbProps(assetManager: AssetManager): Promise<Mesh[]> {
     const spawned: Mesh[] = [];
 
-    // 1. 20-ft corrugated Taiwanese freight containers placed neatly in every depot yard
-    //    and at coastal staging areas (clear of the loading zone & active lanes).
+    // 1. 20-ft corrugated Taiwanese freight containers stacked neatly in every depot yard
+    //    (replacing old procedural boxes — clearly visible in depot & cab-front shots!)
     const containerTransforms: SpawnGlbTransform[] = [];
     for (const d of this.depots) {
       const rotQ = Quaternion.RotationAxis(new Vector3(0, 1, 0), d.yaw);
       const localToWorld = (lx: number, lz: number) =>
         d.roadPoint.clone().addInPlace(new Vector3(lx, 0, lz).applyRotationQuaternion(rotQ));
 
-      const pA = localToWorld(27.0, -18.5);
-      containerTransforms.push({ x: pA.x, y: 0.12, z: pA.z, ry: d.yaw + 0.04 });
-      this.colliders.push({ x: pA.x, z: pA.z, r: 2.6, label: "freight container" });
-
-      const pB = localToWorld(29.8, -18.2);
-      containerTransforms.push({ x: pB.x, y: 0.12, z: pB.z, ry: d.yaw - 0.03 });
-      this.colliders.push({ x: pB.x, z: pB.z, r: 2.6, label: "freight container" });
+      const pA = localToWorld(23.5, -18.5);
+      containerTransforms.push({ x: pA.x, y: 0.12, z: pA.z, ry: d.yaw + Math.PI / 2 });
+      const pB = localToWorld(26.4, -18.5);
+      containerTransforms.push({ x: pB.x, y: 0.12, z: pB.z, ry: d.yaw + Math.PI / 2 });
+      // Stacked second-tier container on the outer pad
+      containerTransforms.push({ x: pB.x, y: 2.71, z: pB.z, ry: d.yaw + Math.PI / 2 + 0.02 });
     }
     // One stacked coastal harbour staging container on the inland overlook along 台11線
     {
@@ -1798,15 +1824,20 @@ export class World {
       }
       return false;
     };
+    // Keep only dynamic/special/metadata meshes unmerged; allow buildings, depot props,
+    // signs, sign backs, posts, kiosks, boats, and parked cars to merge cleanly per 260 m cell!
     const keepSeparateRe =
-      /^(ground|roadMesh|roadShoulder|ocean|shore|zone_|serviceZone_|fuelZone|beacon|skyDome|sunDisc|powerWires|cone|traffic|shopSign|signBoard|welcomeSign|depotSign|svcSign|gasSign|templeSign|storeSign|warnBoard|speedWarnBoard|speedLimitBoard|kmFace|guardrail|utilityPoles|utilityPoleArms|streetlight|seawall|treeTrunks|treeCanopies|palmFronds|roadsideBushes|rocks|tetrapods|mountain|ridge|headland)/i;
+      /^(ground|roadMesh|roadShoulder|ocean|shore|zone_|serviceZone_|fuelZone|beacon|skyDome|sunDisc|powerWires|cone|traffic|guardrail|utilityPoles|utilityPoleArms|streetlight|seawall|treeTrunks|treeCanopies|palmFronds|roadsideBushes|rocks|tetrapods|mountain|ridge|headland)/i;
 
     optimizeStaticWorldMeshes(this.scene, {
-      cellSize: 160,
+      cellSize: 260,
       excludeMesh: (m) =>
         isUnderDynamic(m) ||
         Boolean(m.metadata?.text) ||
         keepSeparateRe.test(m.name),
+      bakeAlso: (m) =>
+        !isUnderDynamic(m) &&
+        /^(treeTrunks|treeCanopies|palmFronds|roadsideBushes|utilityPoles|utilityPoleArms|streetlight|guardrail|species.*Trunk|delineator|reflectorStud|quayBuoy)/i.test(m.name),
       skipFreeze: (m) =>
         isUnderDynamic(m) ||
         /^(skyDome|sunDisc|beacon|cone|traffic)/i.test(m.name),
