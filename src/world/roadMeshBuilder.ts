@@ -286,10 +286,11 @@ export function getShoulderMaterial(scene: Scene): StandardMaterial {
     t.anisotropicFilteringLevel = IS_LOW ? 2 : 4;
     t.update();
     m.diffuseTexture = t;
-    m.diffuseColor = new Color3(1.15, 1.13, 1.08);
-    m.specularColor = new Color3(0.05, 0.05, 0.05);
-    m.bumpTexture = t;
-    m.bumpTexture.level = 0.35;
+    m.diffuseColor = new Color3(1.5, 1.47, 1.4);
+    m.specularColor = new Color3(0.04, 0.04, 0.04);
+    // No bump map: the strip's long thin triangles + huge v coordinates made
+    // derivative bump normals collapse to black in the valley (p5c diag).
+    m.ambientColor = new Color3(0.32, 0.32, 0.32);
     m.maxSimultaneousLights = 6;
     return m;
   });
@@ -838,8 +839,8 @@ export function buildRoadEdgeSlice(
         // Gravel fade shoulder (conformed, never above road-0.05)
         const fadeDy = chunkDyAt(shW + 0.55, 0.03);
         prof.push([shW + 0.55, fadeDy !== null ? Math.max(-0.55, Math.min(-0.05, fadeDy)) : -0.16, 1.05, 0.92, 0.94, 0.84]);
-        const skDy = chunkDyAt(shW + 1.9, 0.05);
-        prof.push([shW + 1.9, skDy !== null ? skDy : -0.62, 1.5, 0.66, 0.68, 0.58]);
+        const skDy = chunkDyAt(shW + 1.1, 0.05);
+        prof.push([shW + 1.1, skDy !== null ? skDy : -0.5, 1.3, 0.72, 0.74, 0.64]);
         for (const [latOff, dy, uC, tr, tg, tb] of prof) {
           const lat = hw + latOff;
           pos.push(s.x + nxDir * lat, s.y + dy + bankDy, s.z + nzDir * lat);
@@ -870,7 +871,7 @@ export function buildRoadEdgeSlice(
     vd.applyToMesh(shMesh, false);
     shMesh.useVertexColors = true;
     shMesh.material = getShoulderMaterial(scene);
-    shMesh.receiveShadows = true;
+    shMesh.receiveShadows = false; // flat ground strip: CSM acne on the skirt read as black band
     shMesh.isPickable = false;
     shMesh.computeWorldMatrix(true);
     shMesh.freezeWorldMatrix();
