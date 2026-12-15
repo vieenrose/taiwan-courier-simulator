@@ -202,10 +202,14 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
 
   getUniforms() {
     return {
-      ubo: [{ name: "uHazeColor", size: 3, type: "vec3" }],
+      ubo: [
+        { name: "uHazeColor", size: 3, type: "vec3" },
+        { name: "uTime", size: 1, type: "float" },
+      ],
       fragment: `
         #ifdef TAIWAN_TERRAIN_SPLAT
           uniform vec3 uHazeColor;
+          uniform float uTime;
         #endif
       `,
     };
@@ -214,6 +218,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
   bindForSubMesh(uniformBuffer: UniformBuffer): void {
     const fc = this.sceneRef.fogColor ?? new Color3(0.68, 0.78, 0.86);
     uniformBuffer.updateColor3("uHazeColor", fc);
+    uniformBuffer.updateFloat("uTime", performance.now() / 1000);
     const eff = this._material.getEffect();
     if (eff) {
       eff.setTexture("uGrassSampler", this.grassTex);
@@ -282,16 +287,20 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           vec2 wXZ = vPositionW.xz;
           float slopeDeg = degrees(acos(clamp(wN.y, 0.0, 1.0)));
 
-          // 3-octave world-space macro variation kills any visible grid or tiling repetition
+          // 4-octave world-space macro variation: very-low-frequency hue drift
+          // (warm sunlit slopes vs cool shaded valleys) kills any visible grid
+          // or tiling repetition across triplanar textures.
+          float macroVLo = ttsNoise2(wXZ * 0.00055 + vec2(-7.3, 5.1));
           float macroLo = ttsNoise2(wXZ * 0.0024 + vec2(2.1, -3.7));
           float macroMd = ttsNoise2(wXZ * 0.0085 + vec2(11.3, 4.9));
           float macroHi = ttsNoise2(wXZ * 0.0320 - vec2(6.4, 8.2));
           float macroMix = macroLo * 0.52 + macroMd * 0.32 + macroHi * 0.16;
+          vec3 hueDrift = mix(vec3(1.07, 1.0, 0.82), vec3(0.82, 1.02, 0.98), macroVLo);
 
           // 1) Subtropical humid grass & velvety East Taiwan mountain jungle canopy
           vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.055, 0.013, macroMix);
           vec3 bioTint = mix(vec3(0.76, 0.94, 0.68), vec3(0.50, 0.78, 0.52), macroLo);
-          colGrass *= bioTint * (0.82 + 0.34 * macroMd);
+          colGrass *= bioTint * hueDrift * (0.80 + 0.38 * macroMd);
           // Rich multi-toned tropical canopy clumping on mountain hillsides (> 35 m) so ridges read forested!
           float hillCanopy = smoothstep(28.0, 120.0, vPositionW.y);
           float canopyPatch = ttsNoise2(wXZ * 0.022 + vec2(4.7, -9.1));
@@ -314,6 +323,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           // Subtle noise-broken geological fracture tone (no uniform horizontal stripes!)
           float rockVar = 0.88 + 0.20 * macroHi + 0.06 * sin(vPositionW.y * 0.18 + vPositionW.x * 0.04 + macroLo * 14.0);
           colRock = mix(vec3(rockLuma), colRock, 0.34) * vec3(0.78, 0.82, 0.84) * rockVar;
+          colRock *= mix(vec3(0.92, 0.98, 1.07), vec3(1.06, 0.98, 0.87), macroVLo);
           // Humid subtropical moss & ferns clinging to fractured cliff ledges
           float mossW = smoothstep(0.38, 0.78, macroMd) * (1.0 - smoothstep(46.0, 66.0, slopeDeg));
           colRock = mix(colRock, vec3(0.16, 0.30, 0.14), mossW * 0.52);
@@ -330,38 +340,69 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float paddyWaterSheen = 0.0;
           if (inRift > 0.02) {
             mat2 farmRot = mat2(0.981, -0.191, 0.191, 0.981);
-            vec2 fUV = farmRot * wXZ;
+            vec2 fUV0 = farmRot * wXZ;
+            // Noise-wobbled parcel coordinates: bunds follow the land instead
+            // of razor-straight grid lines (real Chishang/Yuli field shapes).
+            vec2 wob = vec2(ttsNoise2(fUV0 * 0.045 + vec2(3.1, 8.7)), ttsNoise2(fUV0 * 0.045 + vec2(-5.2, 1.4))) - 0.5;
+            vec2 fUV = fUV0 + wob * 5.5;
             vec2 cellSz = vec2(74.0, 48.0);
             vec2 parcelId = floor(fUV / cellSz);
             vec2 pLoc = fract(fUV / cellSz);
             float pRnd = ttsHash21(parcelId);
             float pRnd2 = ttsHash21(parcelId + vec2(37.2, -19.4));
+            // Secondary sub-parcels split some fields into paired crop strips
+            vec2 subId = parcelId * 7.0 + floor(pLoc * vec2(2.0, 1.0));
+            float subRnd = ttsHash21(subId + vec2(11.7, 4.3));
 
-            // Authentic Chishang / Yuli patchwork: lush emerald-chartreuse rice + selective mirror-flooded parcels
-            vec3 cFlood  = vec3(0.19, 0.31, 0.25);
-            vec3 cYoung  = vec3(0.28, 0.56, 0.21);
-            vec3 cMature = vec3(0.22, 0.47, 0.19);
-            vec3 cGolden = vec3(0.50, 0.54, 0.22);
-            vec3 paddyCol = pRnd < 0.24
-              ? mix(cFlood, cYoung, pRnd / 0.24)
-              : pRnd < 0.78
-                ? mix(cYoung, cMature, (pRnd - 0.24) / 0.54)
-                : mix(cMature, cGolden, (pRnd - 0.78) / 0.22);
+            // Authentic Chishang / Yuli patchwork: flooded / young-shoot /
+            // mature / golden parcels, each with its own crop state.
+            vec3 cFlood  = vec3(0.17, 0.30, 0.26);
+            vec3 cYoung  = vec3(0.30, 0.58, 0.22);
+            vec3 cMature = vec3(0.21, 0.47, 0.19);
+            vec3 cGolden = vec3(0.52, 0.54, 0.22);
+            float stateRnd = mix(pRnd, subRnd, step(0.5, pRnd2) * 0.55);
+            vec3 paddyCol = stateRnd < 0.26
+              ? mix(cFlood, cYoung, stateRnd / 0.26)
+              : stateRnd < 0.78
+                ? mix(cYoung, cMature, (stateRnd - 0.26) / 0.52)
+                : mix(cMature, cGolden, (stateRnd - 0.78) / 0.22);
+            float isFloodedRaw = 1.0 - smoothstep(0.0, 0.27, stateRnd);
+
+            // Young-shoot rows: wavy planting stripes along the parcel's long
+            // axis, broken by noise so they read as seedlings, not texture.
+            float shootRow = fract(pLoc.y * 11.0 + ttsNoise2(fUV * 0.35) * 0.35);
+            float shootMask = smoothstep(0.18, 0.42, shootRow) * smoothstep(0.85, 0.6, shootRow);
+            float shootAmt = (1.0 - isFloodedRaw) * (stateRnd > 0.26 && stateRnd < 0.62 ? 1.0 : 0.35);
+            paddyCol *= 1.0 - shootAmt * shootMask * 0.30;
+            paddyCol += vec3(0.03, 0.06, 0.015) * shootAmt * shootMask;
 
             float bx = min(pLoc.x, 1.0 - pLoc.x);
             float by = min(pLoc.y, 1.0 - pLoc.y);
-            float bund = smoothstep(0.015, 0.042, bx) * smoothstep(0.018, 0.048, by);
-            vec3 bundCol = mix(vec3(0.25, 0.30, 0.17), vec3(0.32, 0.26, 0.18), pRnd2);
+            float bundWob = (ttsNoise2(fUV * 0.12) - 0.5) * 0.012;
+            float bund = smoothstep(0.015 + bundWob, 0.045 + bundWob, bx) * smoothstep(0.018 + bundWob, 0.05 + bundWob, by);
+            vec3 bundCol = mix(vec3(0.22, 0.30, 0.16), vec3(0.34, 0.27, 0.18), pRnd2) * (0.82 + 0.3 * macroHi);
+            // Damp inner bund shadow line just inside the field edge
+            float bundShadow = smoothstep(0.045, 0.10, bx) * smoothstep(0.05, 0.11, by);
+            paddyCol *= mix(0.78, 1.0, bundShadow);
             paddyCol = mix(bundCol, paddyCol * (0.86 + 0.26 * macroHi), bund);
 
-            // Selective flooded mirror rice paddies reflecting humid Pacific sky!
-            float isFlooded = (1.0 - smoothstep(0.0, 0.26, pRnd)) * bund;
+            // Flooded mirror parcels: animated ripple sheen over deep centre
+            // water, fresnel sky reflection synced to the live horizon colour.
+            float isFlooded = isFloodedRaw * bund;
             if (isFlooded > 0.01) {
+              vec2 cellC = (pLoc - 0.5) * vec2(2.0, 2.0);
+              float centreDepth = 1.0 - clamp(dot(cellC, cellC), 0.0, 1.0);
+              float ripple = sin(pLoc.x * 46.0 - uTime * 1.4 + ttsNoise2(fUV * 0.16) * 9.0)
+                           * sin(pLoc.y * 34.0 + uTime * 0.9);
+              vec3 floodCol = mix(vec3(0.20, 0.34, 0.34), vec3(0.10, 0.22, 0.24), centreDepth * 0.7);
+              floodCol *= 0.92 + 0.10 * ripple;
+              // Sparse young shoots poking through the floodwater
+              floodCol = mix(floodCol, cYoung * 1.15, shootMask * 0.35);
               vec3 viewDir = normalize(vEyePosition.xyz - vPositionW);
               float fres = pow(1.0 - max(dot(wN, viewDir), 0.0), 3.0);
-              paddyWaterSheen = isFlooded * (0.24 + 0.65 * fres);
-              vec3 skyWater = mix(vec3(0.24, 0.40, 0.42), uHazeColor * 1.08, 0.48 + 0.48 * fres);
-              paddyCol = mix(paddyCol, skyWater, paddyWaterSheen * 0.72);
+              paddyWaterSheen = isFlooded * (0.26 + 0.62 * fres + 0.06 * sin(uTime * 0.8 + pRnd * 20.0));
+              vec3 skyWater = mix(floodCol, uHazeColor * 1.08, 0.42 + 0.5 * fres);
+              paddyCol = mix(paddyCol, skyWater, clamp(paddyWaterSheen, 0.0, 1.0) * 0.78);
             }
 
             colValley = mix(colValley, paddyCol, inRift * 0.86);
