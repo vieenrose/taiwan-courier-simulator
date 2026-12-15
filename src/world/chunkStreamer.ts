@@ -381,7 +381,7 @@ function createTetrapodMaster(scene: Scene): Mesh {
  * vertex-displaced icosahedron with deterministic per-direction hash so
  * shared corners stay welded. Scattered along the waterline coast edge. */
 function createRiprapMaster(scene: Scene): Mesh {
-  const rock = MeshBuilder.CreateIcosahedron("riprapRock", { radius: 0.62, subdivisions: 1 }, scene);
+  const rock = MeshBuilder.CreateIcoSphere("riprapRock", { radius: 0.62, subdivisions: 1 }, scene);
   const pos = rock.getVerticesData(VertexBuffer.PositionKind);
   if (pos) {
     const r = mulberry32(424243);
