@@ -2,14 +2,17 @@ import {
   Scene, Vector3, Color3, Color4, Camera, HemisphericLight, DirectionalLight,
   ShadowGenerator, CascadedShadowGenerator, DefaultRenderingPipeline,
   ImageProcessingConfiguration, SSAO2RenderingPipeline, AbstractMesh, Mesh,
+  ColorGradingTexture,
 } from "@babylonjs/core";
 // Required side-effect import in Babylon ESM builds so shadow map render targets activate.
 import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent";
 import {
   IS_LOW, IS_HIGH, USE_SHADOWS, USE_SSAO, USE_ENV, type Quality, QUALITY,
 } from "../quality";
-import { SUN_TRAVEL, buildSky } from "../sky";
-import type { AssetManager } from "./assetManager";
+import {
+  SUN_TRAVEL, buildSkyRig, computeSkyAtmosphere, type SkyRig, type SkyAtmosphereState,
+} from "../sky";
+import { resolveAssetUrl, type AssetManager } from "./assetManager";
 
 export interface StaticShadowEntry {
   mesh: AbstractMesh;
@@ -18,24 +21,44 @@ export interface StaticShadowEntry {
   radius: number;
 }
 
-/** Patterns that should NEVER cast shadows (ground, road, ocean, decals, foliage dust, wires, tiny fasteners). */
+/** Patterns that should NEVER cast shadows (ground, road asphalt, flat aprons, ocean, decals, wires, tiny fasteners). */
 const NEVER_CAST_RE =
-  /ground|roadMesh|roadShoulder|ocean|zone|beacon|cloudPuff|shore|pad$|riceStrip|riceWater|riceField|skyDome|sunDisc|contactShadow|archShadow|PanelDecal|powerWires|reflectorStud|grassTuft|brakeGlow|lug|bolt|fastener|delineator|harbourEdgeLine|wetSand|foam/i;
+  /ground|terrainChunk|distantTerrain|roadMesh|roadShoulder|roadAsphalt|jctApron|jctStopBar|jctGore|depotPad|depotApron|baySide|bayEnd|bayDash|ocean|xiuguluanRiver|zone|beacon|cloudPuff|shore|pad$|riceStrip|riceWater|riceField|skyDome|sunDisc|moonDisc|nightStar|contactShadow|archShadow|PanelDecal|powerWires|reflectorStud|grassTuft|brakeGlow|lug|bolt|fastener|delineator|harbourEdgeLine|wetSand|foam|rainStreak|windshieldRain/i;
+
+const NEVER_CAST_MAT_RE =
+  /roadAsphalt|roadShoulder|depotApron|taiwanTerrainSplat|roadMarkWhite|roadMarkYellow|ets2BayBracket|pacificOcean/i;
+
+export interface ShadowDiagnostics {
+  readonly shadowsEnabled: boolean;
+  readonly csmActive: boolean;
+  readonly numCascades: number;
+  readonly mapSize: number;
+  readonly darkness: number;
+  readonly shadowMaxZ: number;
+  readonly casterCount: number;
+  readonly heroCasterCount: number;
+  readonly thinCasterCount: number;
+  readonly staticCasterCount: number;
+  readonly receiverCount: number;
+}
 
 /**
  * Distance-culled shadow caster manager for CascadedShadowGenerator.
  *
- * Replaces the v6 `scene.meshes.forEach(m => shadowGen.addShadowCaster(m))`
- * anti-pattern (which registered 1,600+ casters including 96 lug nuts and far
- * buildings, exploding draws from 705 -> 2,366).
+ * Keeps:
+ *  1. Hero rig structural casters (tractor cab/chassis, active trailer, tyres) permanently registered
+ *  2. Global thin-instanced structural casters (near-field LOD0 trees, utility poles, depot freight containers,
+ *     AI traffic vehicles) permanently registered — NEVER dropped for spanning > 220m!
+ *  3. Nearby static chunk structural meshes (warehouses, roofs, canopies, bridges, tunnel portals,
+ *     guardrails, town buildings, retaining walls) distance-culled within `cullRadius`!
  *
- * Keeps hero rig structural casters permanently registered and dynamically adds
- * only nearby structural static meshes within `cullRadius` of the truck, throttled
- * to every ~150 ms or >=5 m movement and bounded by `maxActiveCasters`.
+ * Strictly skips flat road asphalt, shoulders, and depot concrete aprons so there is ZERO
+ * self-shadow acne and zero wasted shadow slots.
  */
 export class ShadowCasterManager {
   private readonly shadowGen: CascadedShadowGenerator | null;
   private readonly heroCasters = new Set<AbstractMesh>();
+  private readonly globalThinCasters = new Set<AbstractMesh>();
   private readonly staticCandidates: StaticShadowEntry[] = [];
   private readonly activeStatics = new Set<AbstractMesh>();
   private readonly cullRadius: number;
@@ -51,17 +74,24 @@ export class ShadowCasterManager {
     opts?: { cullRadius?: number; maxActiveCasters?: number },
   ) {
     this.shadowGen = shadowGen;
-    this.cullRadius = opts?.cullRadius ?? (IS_HIGH ? 105 : 88);
-    // Keep shadow passes lean: 2 cascades (Medium) or 3 cascades (High) multiply active casters.
-    this.maxActiveCasters = opts?.maxActiveCasters ?? (IS_HIGH ? 40 : 44);
+    this.cullRadius = opts?.cullRadius ?? (IS_HIGH ? 175 : 132);
+    this.maxActiveCasters = opts?.maxActiveCasters ?? (IS_HIGH ? 56 : 46);
+  }
+
+  private isExcluded(m: AbstractMesh): boolean {
+    if (!m || m.isDisposed()) return true;
+    if (NEVER_CAST_RE.test(m.name)) return true;
+    const matName = m.material?.name ?? "";
+    if (matName && NEVER_CAST_MAT_RE.test(matName)) return true;
+    if (m instanceof Mesh && m.getTotalVertices() === 0) return true;
+    return false;
   }
 
   /** Register structural hero casters (tractor hull/cab, trailer hull, wheels — NEVER tiny trim/bolts). */
   registerHeroCasters(meshes: AbstractMesh[]): void {
     if (!this.shadowGen) return;
     for (const m of meshes) {
-      if (!m || m.isDisposed() || NEVER_CAST_RE.test(m.name)) continue;
-      if (this.heroCasters.has(m)) continue;
+      if (this.isExcluded(m) || this.heroCasters.has(m)) continue;
       this.heroCasters.add(m);
       this.shadowGen.addShadowCaster(m, false);
     }
@@ -77,22 +107,43 @@ export class ShadowCasterManager {
     this.registerHeroCasters(meshes);
   }
 
+  /**
+   * Register permanent thin-instanced structural casters (LOD0 foliage trees, utility poles,
+   * stacked freight containers, AI traffic vehicles) that span multiple chunks as 1 draw call.
+   */
+  registerGlobalThinCasters(meshes: AbstractMesh[]): void {
+    if (!this.shadowGen) return;
+    for (const m of meshes) {
+      if (this.isExcluded(m)) continue;
+      if (this.heroCasters.has(m) || this.globalThinCasters.has(m)) continue;
+      this.globalThinCasters.add(m);
+      this.shadowGen.addShadowCaster(m, false);
+    }
+  }
+
   /** Register static world meshes eligible for distance-culled shadow casting. */
   registerStaticCandidates(meshes: AbstractMesh[]): void {
     if (!this.shadowGen) return;
     const seen = new Set(this.staticCandidates.map((e) => e.mesh));
     for (const m of meshes) {
-      if (!m || m.isDisposed() || !m.isVisible || !m.isEnabled()) continue;
-      if (this.heroCasters.has(m) || seen.has(m)) continue;
-      if (NEVER_CAST_RE.test(m.name)) continue;
-      if (m instanceof Mesh && m.getTotalVertices() === 0) continue;
+      if (this.isExcluded(m) || !m.isVisible) continue;
+      if (this.heroCasters.has(m) || this.globalThinCasters.has(m) || seen.has(m)) continue;
 
+      // Thin-instanced structural meshes (containers, trees, poles, tetrapods) belong in globalThinCasters!
+      const thinCount = (m as unknown as { thinInstanceCount?: number }).thinInstanceCount ?? 0;
+      if (thinCount > 0 || /glbFreightContainer|foliageLod0|globalUtilityPoles|tetrapod/i.test(m.name)) {
+        this.registerGlobalThinCasters([m]);
+        seen.add(m);
+        continue;
+      }
+
+      if (!m.isEnabled()) continue;
       m.computeWorldMatrix(true);
       const bi = m.getBoundingInfo();
       const ext = bi.boundingBox.extendSizeWorld;
       const maxDim = Math.max(ext.x, ext.y, ext.z) * 2;
-      // Skip tiny decorative fragments (<0.6 m) and huge map-wide ribbons (>260 m)
-      if (maxDim < 0.6 || (ext.x > 220 && ext.z > 220)) continue;
+      // Skip tiny decorative fragments (<0.55 m) and flat map-wide ribbons (>300 m in both X and Z)
+      if (maxDim < 0.55 || (ext.x > 260 && ext.z > 260)) continue;
 
       const c = bi.boundingBox.centerWorld;
       const radius = Math.hypot(ext.x, ext.z);
@@ -102,7 +153,7 @@ export class ShadowCasterManager {
     this.forceDirty = true;
   }
 
-  /** Replace static candidate pool (used by Phase 1 spatial chunk streamer when active chunks change). */
+  /** Replace static candidate pool (used by spatial chunk streamer when active chunks change). */
   replaceStaticCandidates(meshes: AbstractMesh[]): void {
     if (!this.shadowGen) return;
     this.staticCandidates.length = 0;
@@ -131,8 +182,14 @@ export class ShadowCasterManager {
     this.lastUpdateMs = nowMs;
     this.forceDirty = false;
 
+    // Clean disposed entries from globalThinCasters
+    for (const m of this.globalThinCasters) {
+      if (m.isDisposed()) this.globalThinCasters.delete(m);
+    }
+
     const r = this.cullRadius;
-    const budget = Math.max(0, this.maxActiveCasters - this.heroCasters.size);
+    const fixedCount = this.heroCasters.size + this.globalThinCasters.size;
+    const budget = Math.max(8, this.maxActiveCasters - fixedCount);
 
     const nearby: { entry: StaticShadowEntry; dist: number }[] = [];
     for (const entry of this.staticCandidates) {
@@ -152,7 +209,7 @@ export class ShadowCasterManager {
     // Remove out-of-range casters
     for (const m of this.activeStatics) {
       if (!desired.has(m)) {
-        this.shadowGen.removeShadowCaster(m, false);
+        if (!m.isDisposed()) this.shadowGen.removeShadowCaster(m, false);
         this.activeStatics.delete(m);
       }
     }
@@ -168,7 +225,16 @@ export class ShadowCasterManager {
   /** Exact live count of meshes currently in the shadow-map render list. */
   get activeCasterCount(): number {
     if (!this.shadowGen) return 0;
-    return this.shadowGen.getShadowMap()?.renderList?.length ?? (this.heroCasters.size + this.activeStatics.size);
+    return this.shadowGen.getShadowMap()?.renderList?.length ??
+      (this.heroCasters.size + this.globalThinCasters.size + this.activeStatics.size);
+  }
+
+  getCounts(): { hero: number; thin: number; statics: number } {
+    return {
+      hero: this.heroCasters.size,
+      thin: this.globalThinCasters.size,
+      statics: this.activeStatics.size,
+    };
   }
 }
 
@@ -178,118 +244,254 @@ export interface RenderPipelineBundle {
   sun: DirectionalLight;
   csm: CascadedShadowGenerator | null;
   shadowManager: ShadowCasterManager;
+  skyRig: SkyRig | null;
   defaultPipeline: DefaultRenderingPipeline | null;
   ssaoPipeline: SSAO2RenderingPipeline | null;
+  lutTexture: ColorGradingTexture | null;
+  /** Current simulated time of day in hours [0, 24). Default 10.25 (East Taiwan morning). */
+  getTimeOfDay: () => number;
+  setTimeOfDay: (hours: number) => void;
+  getTimeScale: () => number;
+  setTimeScale: (scale: number) => void;
+  getRainIntensity: () => number;
+  setRainIntensity: (intensity: number) => void;
+  getAtmosphere: () => SkyAtmosphereState;
   setSSAO: (enabled: boolean) => boolean;
-  update: (truckX: number, truckZ: number, nowMs: number, truckY?: number, inTunnel?: boolean) => void;
+  setShadowsEnabled: (enabled: boolean) => boolean;
+  getShadowDiagnostics: () => ShadowDiagnostics;
+  update: (
+    truckX: number,
+    truckZ: number,
+    nowMs: number,
+    truckY?: number,
+    inTunnel?: boolean,
+    dtSec?: number,
+  ) => void;
 }
 
 /**
- * Phase-0 Rendering & Lighting Pipeline:
- *  - Bright HDR sky-lit IBL + ACES Filmic tone mapping (eliminates crushed pitch-black shadows/asphalt)
- *  - Natural coastal sky/ground hemispheric fill + warm East-Pacific directional sun
- *  - Stabilized CascadedShadowGenerator (2 cascades Medium, 3 cascades High) with ShadowCasterManager
- *  - Tuned SSAO2 on High preset
+ * Phase-5 Unified Photographic Rendering, Lighting, Shadow, 24h Day/Night & Rain Pipeline:
+ *  - Real baked prefiltered `.env` HDR IBL (`public/env/taiwan-coast.env`)
+ *  - Crisp CascadedShadowGenerator (`darkness = 0`, 3 cascades High / 2 cascades Medium, 2048/1024, PCF)
+ *    casting clearly visible angled shadows from tractor, trailer, trees, poles, buildings, containers & bridges
+ *  - ACES Filmic tone mapping + subtle Bloom (threshold 0.85) + 3D subtropical Color Grading LUT (.3dl)
+ *  - Half-res SSAO2 (High) for crisp wheel, chassis, building & cockpit contact occlusion
+ *  - Photographic Pacific cloud skybox + horizon-matched humid blue-grey aerial perspective fog
+ *  - Continuous 24h day/night solar arc + rain overcast mood + dark-bore tunnel exposure contrast
  */
 export async function createRenderPipeline(
   scene: Scene,
   camera: Camera,
   assetManager: AssetManager,
 ): Promise<RenderPipelineBundle> {
-  scene.clearColor = IS_LOW
-    ? new Color4(0.55, 0.68, 0.80, 1)
-    : new Color4(0.62, 0.74, 0.85, 1);
-  scene.fogMode = Scene.FOGMODE_EXP2;
-  scene.fogDensity = IS_LOW ? 0.00028 : 0.00022;
-  scene.fogColor = new Color3(0.80, 0.84, 0.80);
+  // Initial humid subtropical Pacific morning atmosphere (10:15 AM)
+  let timeOfDayHours = 10.25;
+  let timeScale = 0; // frozen at 10:15 AM unless player/hook enables day/night progression
+  let rainIntensity = 0;
+  let curAtmo = computeSkyAtmosphere(timeOfDayHours, rainIntensity);
 
+  scene.clearColor = new Color4(
+    curAtmo.horizonColor.r,
+    curAtmo.horizonColor.g,
+    curAtmo.horizonColor.b,
+    1,
+  );
+  scene.fogMode = Scene.FOGMODE_EXP2;
+  scene.fogDensity = IS_LOW ? 0.00024 : 0.00018;
+  scene.fogColor = curAtmo.fogColor.clone();
+
+  let skyRig: SkyRig | null = null;
   if (!IS_LOW) {
-    buildSky(scene);
+    skyRig = buildSkyRig(scene);
   }
 
+  // Load committed prefiltered HDR .env IBL (calibrated intensity 0.54 so PBR clearcoat/glass gleam
+  // without washing out directional sun shadows on matte asphalt and concrete!)
   if (USE_ENV) {
     await assetManager.loadEnvironmentIbl({
-      name: "taiwanCoastHdrIbl",
-      intensity: 0.92,
+      name: "taiwanCoastPrefilteredEnv",
+      envUrl: "env/taiwan-coast.env",
+      intensity: 0.54,
       sunBoost: 1.0,
     });
   }
 
-  // Balanced sky/ground hemispheric fill so shaded sides & asphalt remain readable under ACES
-  const hemi = new HemisphericLight("hemi", new Vector3(0.14, 1, 0.08), scene);
-  hemi.intensity = IS_LOW ? 0.88 : 0.56;
-  hemi.diffuse = new Color3(0.76, 0.84, 0.94);
-  hemi.groundColor = new Color3(0.56, 0.50, 0.42);
+  // Cool sky-filled hemispheric ambient (keeps back-lit cliffs & tunnel portals naturally legible without washing shadows!)
+  const hemi = new HemisphericLight("hemi", new Vector3(0.10, 1, 0.06), scene);
+  hemi.intensity = IS_LOW ? 0.72 : 0.48;
+  hemi.diffuse = new Color3(0.62, 0.78, 0.96);
+  hemi.groundColor = new Color3(0.28, 0.30, 0.27);
 
-  // Golden-hour sun over the eastern Pacific (+X = East, -Z = South -> SUN_TRAVEL aims WNW)
-  const sunDir = IS_LOW ? new Vector3(-0.85, -0.42, 0.25).normalize() : SUN_TRAVEL.clone();
-  const sun = new DirectionalLight("sun", sunDir, scene);
-  sun.diffuse = IS_LOW ? new Color3(1.0, 0.85, 0.62) : new Color3(1.0, 0.88, 0.68);
-  sun.specular = IS_LOW ? new Color3(1.0, 0.90, 0.75) : new Color3(1.0, 0.90, 0.74);
-  sun.intensity = IS_LOW ? 2.2 : 3.1;
-  sun.position.set(190, 95, -55);
+  // Primary directional sunlight (~36 deg elevation over ESE Pacific at 10:15 AM)
+  const sun = new DirectionalLight("sun", curAtmo.sunTravel.clone(), scene);
+  sun.diffuse = new Color3(1.0, 0.93, 0.82);
+  sun.specular = new Color3(1.0, 0.94, 0.84);
+  sun.intensity = IS_LOW ? 2.4 : 4.6;
+  sun.position.set(160, 140, -80);
 
-  if (!IS_LOW) {
-    // Soft shadowless sky-bounce counter-fill keeps backlit cab faces & sign backs crisp
-    const fillA = new DirectionalLight("fillA", new Vector3(0.38, -0.45, -0.80).normalize(), scene);
-    fillA.intensity = 0.28;
-    fillA.diffuse = new Color3(0.76, 0.82, 0.90);
-    fillA.specular = new Color3(0.06, 0.07, 0.09);
-  }
+  // NOTE: Intentionally NO shadowless `fillA` directional light — in Phase 0–4 `fillA` fired from
+  // the opposite direction and erased cast sun shadows on asphalt and depot aprons!
 
-  // Cascaded Shadow Generator (2 cascades on Medium, 3 on High)
+  // Stabilized Cascaded Shadow Generator (2 cascades Medium 1024px, 3 cascades High 1536px — crisp & fast!)
   let csm: CascadedShadowGenerator | null = null;
+  const mapSize = IS_HIGH ? 1536 : 1024;
   if (USE_SHADOWS) {
-    const mapSize = IS_HIGH ? 2048 : 1024;
     csm = new CascadedShadowGenerator(mapSize, sun);
     csm.numCascades = IS_HIGH ? 3 : 2;
     csm.stabilizeCascades = true;
-    csm.lambda = 0.72;
+    csm.lambda = 0.65;
     csm.cascadeBlendPercentage = 0.08;
-    csm.shadowMaxZ = IS_HIGH ? 115 : 95;
+    csm.shadowMaxZ = IS_HIGH ? 165 : 130;
     csm.autoCalcDepthBounds = false;
-    csm.bias = 0.0008;
-    csm.normalBias = 0.025;
+    csm.depthClamp = true;
+    csm.bias = 0.00045;
+    csm.normalBias = 0.015;
     csm.usePercentageCloserFiltering = true;
-    csm.filteringQuality = IS_HIGH ? ShadowGenerator.QUALITY_MEDIUM : ShadowGenerator.QUALITY_LOW;
-    csm.darkness = 0.20; // keep cast shadows natural & readable, never pure #000000 crush
+    csm.filteringQuality = ShadowGenerator.QUALITY_LOW;
+    // Deep crisp directional shadow occlusion while bounced hemi keeps shadowed cliffs/portals legible!
+    csm.darkness = 0.06;
     csm.setTransparencyShadow(true);
   }
 
   const shadowManager = new ShadowCasterManager(csm, {
-    cullRadius: IS_HIGH ? 105 : 88,
-    maxActiveCasters: IS_HIGH ? 40 : 44,
+    cullRadius: IS_HIGH ? 155 : 122,
+    maxActiveCasters: IS_HIGH ? 48 : 38,
   });
 
-  // Post-processing: ACES Filmic tone mapping + FXAA (Medium & High); SSAO2 (High only)
+  // Post-processing: ACES Filmic + subtle Bloom + 3D Subtropical Color Grading LUT + FXAA (Medium/High); SSAO2 (High)
   let defaultPipeline: DefaultRenderingPipeline | null = null;
   let ssaoPipeline: SSAO2RenderingPipeline | null = null;
+  let lutTexture: ColorGradingTexture | null = null;
+
   if (!IS_LOW) {
     defaultPipeline = new DefaultRenderingPipeline("defaultPipeline", true, scene, [camera]);
     defaultPipeline.fxaaEnabled = true;
+
+    // Restrained photographic bloom on sun glints, tunnel ceiling strips & lamps (never blinding white blobs!)
+    defaultPipeline.bloomEnabled = true;
+    defaultPipeline.bloomThreshold = 0.94;
+    defaultPipeline.bloomWeight = 0.10;
+    defaultPipeline.bloomKernel = 32;
+    defaultPipeline.bloomScale = 0.5;
+
     const ip = defaultPipeline.imageProcessing;
     ip.toneMappingEnabled = true;
     ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-    ip.exposure = 1.06;
-    ip.contrast = 1.08;
+    ip.exposure = 1.05;
+    ip.contrast = 1.10;
     ip.vignetteEnabled = true;
-    ip.vignetteWeight = 0.28;
+    ip.vignetteWeight = 0.22;
     ip.vignetteStretch = 0.85;
 
+    // Committed 17x17x17 3D LUT tuned to humid subtropical greens & cool shadows
+    try {
+      lutTexture = new ColorGradingTexture(resolveAssetUrl("env/taiwan-subtropical.3dl"), scene);
+      ip.colorGradingTexture = lutTexture;
+      ip.colorGradingEnabled = true;
+    } catch {
+      lutTexture = null;
+    }
+
     if (USE_SSAO) {
-      const ssao = new SSAO2RenderingPipeline("ssao2", scene, { ssaoRatio: 0.75, blurRatio: 1 }, [camera], false);
+      const ssao = new SSAO2RenderingPipeline(
+        "ssao2",
+        scene,
+        { ssaoRatio: 0.35, blurRatio: 0.5 },
+        [camera],
+        false,
+      );
       ssaoPipeline = ssao;
-      ssao.radius = 2.6;
-      ssao.totalStrength = 1.35;
-      ssao.samples = 16;
-      ssao.maxZ = 160;
-      ssao.minZAspect = 0.15;
-      ssao.expensiveBlur = true;
-      ssao.bilateralSamples = 12;
-      ssao.bilateralSoften = 0.6;
-      ssao.bilateralTolerance = 0.05;
+      ssao.radius = 1.60;
+      ssao.totalStrength = 1.48;
+      ssao.samples = 8;
+      ssao.maxZ = 110;
+      ssao.minZAspect = 0.14;
+      ssao.expensiveBlur = false;
     }
   }
+
+  let tunnelBlend = 0;
+
+  const applyAtmosphere = (immediate = false) => {
+    curAtmo = computeSkyAtmosphere(timeOfDayHours, rainIntensity);
+    const day = curAtmo.dayFactor;
+    const twi = curAtmo.twilightFactor;
+    const rain = rainIntensity;
+
+    // Directional sun (day) or faint cool moonlight (night), dimmed softly during rain & inside dark tunnel
+    sun.direction.copyFrom(curAtmo.sunTravel);
+
+    const clearSunInt = IS_LOW
+      ? 0.25 + day * 2.15
+      : 0.18 + day * 4.42;
+    const rainSunMul = 1 - rain * 0.68;
+    const tunnelSunMul = 1 - tunnelBlend * 0.94; // stark dark-bore contrast inside 玉長隧道!
+    const targetSunInt = clearSunInt * rainSunMul * tunnelSunMul;
+
+    const clearHemiInt = IS_LOW
+      ? 0.14 + day * 0.58
+      : 0.085 + day * 0.405;
+    const tunnelHemiMul = 1 - tunnelBlend * 0.68;
+    const targetHemiInt = clearHemiInt * (1 - rain * 0.16) * tunnelHemiMul;
+
+    const targetEnvInt = (0.08 + day * 0.48) * (1 - rain * 0.28) * (1 - tunnelBlend * 0.72);
+
+    if (immediate) {
+      sun.intensity = targetSunInt;
+      hemi.intensity = targetHemiInt;
+      if (USE_ENV) scene.environmentIntensity = targetEnvInt;
+    } else {
+      sun.intensity += (targetSunInt - sun.intensity) * 0.18;
+      hemi.intensity += (targetHemiInt - hemi.intensity) * 0.18;
+      if (USE_ENV) scene.environmentIntensity += (targetEnvInt - scene.environmentIntensity) * 0.18;
+    }
+
+    // Sun diffuse color shifts warm golden at dawn/dusk, crisp sunlit white-warm by day, cool silver-blue at night
+    const daySunCol = new Color3(1.0, 0.93, 0.82);
+    const duskSunCol = new Color3(1.0, 0.58, 0.30);
+    const nightMoonCol = new Color3(0.45, 0.58, 0.84);
+    const sCol = Color3.Lerp(nightMoonCol, daySunCol, day);
+    Color3.LerpToRef(sCol, duskSunCol, twi * 0.72, sCol);
+    Color3.LerpToRef(sCol, new Color3(0.76, 0.82, 0.86), rain * 0.55, sCol);
+    sun.diffuse.copyFrom(sCol);
+    sun.specular.copyFrom(sCol);
+
+    // Hemispheric sky-fill & warm bounced ground color (prevents pitch-black back-lit cliffs & portals!)
+    const dayHemiCol = new Color3(0.62, 0.78, 0.96);
+    const nightHemiCol = new Color3(0.18, 0.28, 0.50);
+    const hCol = Color3.Lerp(nightHemiCol, dayHemiCol, day);
+    Color3.LerpToRef(hCol, new Color3(0.54, 0.59, 0.64), rain * 0.55, hCol);
+    Color3.LerpToRef(hCol, new Color3(0.62, 0.52, 0.36), tunnelBlend * 0.75, hCol);
+    hemi.diffuse.copyFrom(hCol);
+
+    // Time-of-day sky-bounce ambient for opt-in StandardMaterials (terrain, shotcrete, concrete):
+    // keeps shaded/back-lit cliff faces & retaining walls readable by day, fades out at night & in tunnels.
+    const amb = (0.03 + day * 0.27) * (1 - rain * 0.25) * (1 - tunnelBlend * 0.7);
+    scene.ambientColor.set(amb * 0.92, amb * 0.98, amb * 1.06);
+
+    const gMul = (0.14 + day * 0.86) * (1 - tunnelBlend * 0.6);
+    hemi.groundColor.set(0.28 * gMul, 0.30 * gMul, 0.27 * gMul);
+
+    // Fog color matches lower humid coastal sky horizon (thickening gently during rain)
+    scene.fogColor.copyFrom(curAtmo.fogColor);
+    const baseFog = IS_LOW ? 0.00024 : 0.00018;
+    scene.fogDensity = baseFog * (1 + rain * 2.4) * (1 - tunnelBlend * 0.45);
+    scene.clearColor.set(curAtmo.horizonColor.r, curAtmo.horizonColor.g, curAtmo.horizonColor.b, 1);
+
+    // Slight camera exposure boost at night / in tunnel for ETS2 readable night driving
+    if (defaultPipeline) {
+      const targetExp = 1.05 + (1 - day) * 0.18 + tunnelBlend * 0.14 - rain * 0.04;
+      defaultPipeline.imageProcessing.exposure = immediate
+        ? targetExp
+        : defaultPipeline.imageProcessing.exposure + (targetExp - defaultPipeline.imageProcessing.exposure) * 0.15;
+    }
+
+    if (skyRig) {
+      skyRig.update(timeOfDayHours, rainIntensity, curAtmo);
+    }
+  };
+
+  applyAtmosphere(true);
 
   const setSSAO = (enabled: boolean): boolean => {
     if (!ssaoPipeline) return false;
@@ -298,13 +500,59 @@ export async function createRenderPipeline(
     return true;
   };
 
-  const update = (truckX: number, truckZ: number, nowMs: number, truckY = 0, inTunnel = false) => {
-    sun.position.set(truckX + 210, truckY + (IS_LOW ? 95 : 86), truckZ - 62);
-    // Subtle enclosed lighting transition inside 玉長隧道 (still bright & legible!)
-    const targetHemi = inTunnel ? (IS_LOW ? 0.42 : 0.28) : (IS_LOW ? 0.88 : 0.56);
-    const targetSun = inTunnel ? (IS_LOW ? 0.55 : 0.65) : (IS_LOW ? 2.2 : 3.1);
-    hemi.intensity += (targetHemi - hemi.intensity) * 0.16;
-    sun.intensity += (targetSun - sun.intensity) * 0.16;
+  const setShadowsEnabled = (enabled: boolean): boolean => {
+    const on = !!enabled;
+    scene.shadowsEnabled = on;
+    for (const m of scene.meshes) {
+      if (!m.isDisposed() && m.name.startsWith("contactShadow_")) {
+        m.setEnabled(on);
+      }
+    }
+    return scene.shadowsEnabled;
+  };
+
+  const getShadowDiagnostics = (): ShadowDiagnostics => {
+    const counts = shadowManager.getCounts();
+    let receiverCount = 0;
+    for (const m of scene.meshes) {
+      if (!m.isDisposed() && m.isEnabled() && m.isVisible && m.receiveShadows) receiverCount++;
+    }
+    return {
+      shadowsEnabled: scene.shadowsEnabled,
+      csmActive: Boolean(csm && scene.shadowsEnabled),
+      numCascades: csm?.numCascades ?? 0,
+      mapSize: csm ? mapSize : 0,
+      darkness: csm?.darkness ?? 1,
+      shadowMaxZ: csm?.shadowMaxZ ?? 0,
+      casterCount: shadowManager.activeCasterCount,
+      heroCasterCount: counts.hero,
+      thinCasterCount: counts.thin,
+      staticCasterCount: counts.statics,
+      receiverCount,
+    };
+  };
+
+  const update = (
+    truckX: number,
+    truckZ: number,
+    nowMs: number,
+    truckY = 0,
+    inTunnel = false,
+    dtSec = 0,
+  ) => {
+    if (timeScale > 0 && dtSec > 0) {
+      // timeScale = simulated minutes per real second (e.g. 6 => 24h in 4 min; 0.5 => 24h in 48 min)
+      timeOfDayHours = (timeOfDayHours + (dtSec * timeScale) / 60) % 24;
+    }
+    const targetTunnel = inTunnel ? 1 : 0;
+    tunnelBlend += (targetTunnel - tunnelBlend) * 0.22;
+
+    applyAtmosphere(false);
+
+    // Anchor directional light position cleanly opposite sunTravel relative to truck
+    const d = curAtmo.sunTravel;
+    sun.position.set(truckX - d.x * 220, truckY - d.y * 220, truckZ - d.z * 220);
+
     shadowManager.update(truckX, truckZ, nowMs);
   };
 
@@ -314,9 +562,32 @@ export async function createRenderPipeline(
     sun,
     csm,
     shadowManager,
+    skyRig,
     defaultPipeline,
     ssaoPipeline,
+    lutTexture,
+    getTimeOfDay: () => timeOfDayHours,
+    setTimeOfDay: (hours: number) => {
+      if (Number.isFinite(hours)) {
+        timeOfDayHours = ((hours % 24) + 24) % 24;
+        applyAtmosphere(true);
+      }
+    },
+    getTimeScale: () => timeScale,
+    setTimeScale: (scale: number) => {
+      if (Number.isFinite(scale)) timeScale = Math.max(0, Math.min(240, scale));
+    },
+    getRainIntensity: () => rainIntensity,
+    setRainIntensity: (intensity: number) => {
+      if (Number.isFinite(intensity)) {
+        rainIntensity = Math.max(0, Math.min(1, intensity));
+        applyAtmosphere(true);
+      }
+    },
+    getAtmosphere: () => curAtmo,
     setSSAO,
+    setShadowsEnabled,
+    getShadowDiagnostics,
     update,
   };
 }

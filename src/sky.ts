@@ -1,12 +1,16 @@
 import {
-  Scene, MeshBuilder, StandardMaterial, DynamicTexture, Color3, Texture,
-  RawCubeTexture, Constants, Mesh, Vector3,
+  Scene, MeshBuilder, StandardMaterial, PBRMaterial, DynamicTexture, Color3, Texture,
+  RawCubeTexture, Constants, Mesh, Vector3, VertexData,
 } from "@babylonjs/core";
 
-/** Direction the golden-hour sun light travels (matches main.ts DirectionalLight). */
-export const SUN_TRAVEL = new Vector3(-0.904, -0.336, 0.267).normalize();
-/** Direction from the world toward the sun (used for the sky disc + env glare). */
-export const SUN_POS = SUN_TRAVEL.scale(-1);
+/**
+ * Default East Taiwan morning coastal sun (~10:15 AM, ~36 deg elevation over ESE Pacific).
+ * High enough that truck, trailer, bridge arch, building, and tree shadows land squarely
+ * across highway asphalt, bridge decks, and depot aprons rather than stretching off-screen!
+ */
+export const SUN_POS = new Vector3(0.72, 0.59, -0.365).normalize();
+/** Direction the sun light travels (from sun toward world). */
+export const SUN_TRAVEL = SUN_POS.scale(-1);
 
 const TAU = Math.PI * 2;
 
@@ -18,204 +22,482 @@ function rng(seed: number) {
   };
 }
 
-/** Make the equirect tile wrap with no colour jump: blend the opposing
- *  edge bands so the first and last columns are identical, fading the blend
- *  out over `band` pixels. */
-function blendSkySeam(ctx: CanvasRenderingContext2D, w: number, h: number, band = 96) {
-  const left = ctx.getImageData(0, 0, band, h);
-  const right = ctx.getImageData(w - band, 0, band, h);
-  const l = left.data, r = right.data;
-  for (let y = 0; y < h; y++) {
-    const row = y * band * 4;
-    for (let i = 0; i < band; i++) {
-      const t = band > 1 ? i / (band - 1) : 1;
-      const blend = 0.5 * (1 - t);
-      const li = row + i * 4;
-      const ri = row + (band - 1 - i) * 4;
-      for (let c = 0; c < 4; c++) {
-        const L = l[li + c], R = r[ri + c];
-        l[li + c] = Math.round(L * (1 - blend) + R * blend);
-        r[ri + c] = Math.round(R * (1 - blend) + L * blend);
-      }
-    }
-  }
-  ctx.putImageData(left, 0, 0);
-  ctx.putImageData(right, w - band, 0);
+function hash2(ix: number, iy: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263);
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function vnoise(x: number, y: number): number {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = x - ix, fy = y - iy;
+  const u = fx * fx * (3 - 2 * fx);
+  const v = fy * fy * (3 - 2 * fy);
+  const a = hash2(ix, iy);
+  const b = hash2(ix + 1, iy);
+  const c = hash2(ix, iy + 1);
+  const d = hash2(ix + 1, iy + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+function fbmWrapX(u: number, v: number, freqX: number, freqY: number): number {
+  // Seam-free periodic value noise along X (azimuthal wrap) via sin/cos embedding
+  const ang = u * TAU;
+  const px = Math.cos(ang) * freqX * 0.42;
+  const py = Math.sin(ang) * freqX * 0.42;
+  const pz = v * freqY;
+  const n1 = vnoise(px + pz * 0.35 + 11.3, py - pz * 0.65 + 4.7);
+  const n2 = vnoise(px * 2.1 - pz * 0.72 + 23.1, py * 2.1 + pz * 1.15 - 8.4);
+  const n3 = vnoise(px * 4.3 + pz * 1.6 - 5.2, py * 4.3 - pz * 2.2 + 19.8);
+  const n4 = vnoise(px * 8.5 - pz * 3.1 + 3.1, py * 8.5 + pz * 3.8 - 14.2);
+  return n1 * 0.50 + n2 * 0.27 + n3 * 0.15 + n4 * 0.08;
+}
+
+export interface SkyAtmosphereState {
+  sunDirToSky: Vector3;
+  sunTravel: Vector3;
+  sunElevationDeg: number;
+  dayFactor: number;       // 0 at deep night, 1 at full daytime
+  twilightFactor: number;  // peaks near dawn/dusk
+  horizonColor: Color3;
+  fogColor: Color3;
+  skyTint: Color3;
 }
 
 /**
- * v5 sky: equirectangular canvas with a 5-stop gradient, a warm haze band on
- * the horizon and procedural cirrus streaks. The sun is a separate billboard
- * (see below) so the texture has no sun/glow discontinuity at the u seam.
- * Low quality keeps the previous behaviour (dome hidden, flat clearColor +
- * fog) because main.ts only calls this when the preset allows it.
+ * Compute continuous 24h East Taiwan solar arc and humid coastal atmospheric colors.
+ * `hours` in [0, 24):
+ *  - 06:00 sunrise over the Pacific (+X East)
+ *  - 10:15 default crisp coastal daylight (~36 deg elevation)
+ *  - 12:30 midday high sun (~66 deg elevation)
+ *  - 18:15 golden sunset behind Central Mountain Range (-X West)
+ *  - 21:00..04:30 moonlit starry Pacific night
  */
-export function buildSky(scene: Scene): Mesh {
-  const W = 2048, H = 1024;
-  const tex = new DynamicTexture("skyV5", { width: W, height: H }, scene, true);
+export function computeSkyAtmosphere(hours: number, rainIntensity = 0): SkyAtmosphereState {
+  const h = ((hours % 24) + 24) % 24;
+  const rain = Math.max(0, Math.min(1, rainIntensity));
+
+  // Solar hour angle: 0 at 06:00 (East horizon), PI/2 at 12:00 (Zenith-South), PI at 18:00 (West horizon)
+  const dayPhase = ((h - 6.0) / 12.0) * Math.PI;
+  const sinElev = Math.sin(dayPhase);
+  const cosAz = Math.cos(dayPhase);
+
+  // Tilt East Taiwan subtropical solar arc slightly southward (-Z) so midday sits at ~64 deg
+  const sunX = cosAz * 0.92;
+  const sunY = sinElev * 0.88;
+  const sunZ = -0.34 - Math.max(0, sinElev) * 0.12;
+  const rawSunToSky = new Vector3(sunX, sunY, sunZ).normalize();
+  const sunElevationDeg = (Math.asin(Math.max(-1, Math.min(1, rawSunToSky.y))) * 180) / Math.PI;
+
+  // Smooth daylight & golden twilight envelopes
+  const dayFactor = Math.max(0, Math.min(1, (sunElevationDeg + 4) / 22));
+  const twilightFactor = Math.max(0, 1 - Math.abs(sunElevationDeg - 3) / 14) * (1 - rain * 0.72);
+
+  // Keep directional shadow caster above a safe minimum angle when lighting sun/moon
+  const activeToSky = rawSunToSky.y > 0.10
+    ? rawSunToSky.clone()
+    : new Vector3(-rawSunToSky.x * 0.7, Math.max(0.32, Math.abs(rawSunToSky.y) + 0.25), -rawSunToSky.z * 0.7).normalize();
+
+  // Humid subtropical Pacific coastal blue-grey horizon (NEVER muddy brown!)
+  const dayHorizon = new Color3(0.71, 0.81, 0.88);
+  const duskHorizon = new Color3(0.86, 0.62, 0.44);
+  const nightHorizon = new Color3(0.055, 0.085, 0.145);
+  const rainHorizon = new Color3(0.46, 0.52, 0.57);
+
+  const horizonColor = Color3.Lerp(nightHorizon, dayHorizon, dayFactor);
+  Color3.LerpToRef(horizonColor, duskHorizon, twilightFactor * 0.62, horizonColor);
+  Color3.LerpToRef(horizonColor, rainHorizon, rain * (0.28 + 0.56 * dayFactor), horizonColor);
+
+  // Fog samples the lower humid coastal horizon directly for seamless aerial perspective
+  const fogColor = horizonColor.clone();
+  if (dayFactor > 0.2) {
+    fogColor.r = fogColor.r * 0.96;
+    fogColor.g = fogColor.g * 0.99;
+    fogColor.b = Math.min(1, fogColor.b * 1.02);
+  }
+
+  // Sky dome linear albedo multiplier smoothly transitions day -> golden dusk -> starry night -> stormy rain
+  // (Applied to unlit PBRMaterial albedoColor, which multiplies albedoTexture in linear space!)
+  const dayTint = new Color3(1.0, 1.0, 1.0);
+  const duskTint = new Color3(1.0, 0.56, 0.34);
+  const nightTint = new Color3(0.008, 0.017, 0.044);
+  const rainTint = new Color3(0.26, 0.30, 0.34);
+
+  const skyTint = Color3.Lerp(nightTint, dayTint, Math.pow(dayFactor, 1.15));
+  Color3.LerpToRef(skyTint, duskTint, twilightFactor * 0.58, skyTint);
+  Color3.LerpToRef(skyTint, rainTint, rain * (0.45 + 0.45 * dayFactor), skyTint);
+
+  return {
+    sunDirToSky: rawSunToSky,
+    sunTravel: activeToSky.scale(-1).normalize(),
+    sunElevationDeg,
+    dayFactor,
+    twilightFactor,
+    horizonColor,
+    fogColor,
+    skyTint,
+  };
+}
+
+export interface SkyRig {
+  readonly dome: Mesh;
+  readonly sunDisc: Mesh;
+  readonly moonDisc: Mesh;
+  readonly starDome: Mesh;
+  readonly material: PBRMaterial;
+  update(hours: number, rainIntensity: number, atmo?: SkyAtmosphereState): void;
+}
+
+/**
+ * Paint a 2048x1024 seamless Pacific coastal cloud skybox:
+ *  - Crisp humid subtropical azure zenith -> clean misty blue-grey coastal horizon (zero muddy brown!)
+ *  - Multi-layered sunlit Pacific cumulus towers with soft silver-blue undersides
+ *  - Mountain-hugging low coastal stratus / ridge cloud banks
+ *  - High feathery subtropical cirrus streaks
+ */
+function buildCloudSkyTexture(scene: Scene): DynamicTexture {
+  const W = 2048;
+  const H = 1024;
+  const tex = new DynamicTexture("skyPacificCloudTex", { width: W, height: H }, scene, true);
   const ctx = tex.getContext() as CanvasRenderingContext2D;
-  // Sphere v maps 0..1 bottom-pole..top-pole, so the visible horizon is at
-  // the vertical middle of the equirect canvas (y = H/2), not y = 0. The
-  // lower half is warm haze below the horizon (hidden by the ground), the
-  // upper half carries the sky gradient.
   const horizonY = H * 0.5;
-  const ground = ctx.createLinearGradient(0, 0, 0, horizonY);
-  ground.addColorStop(0, "#6f7d74");
-  ground.addColorStop(0.72, "#c8c3ae");
-  ground.addColorStop(1, "#f0dcb8");
-  ctx.fillStyle = ground;
+
+  // Note on Babylon CreateSphere UV with DynamicTexture(invertY=true):
+  //   canvas y = 0..H/2 -> below horizon
+  //   canvas y = H/2    -> horizon (0 deg)
+  //   canvas y = H      -> zenith (+90 deg)
+  const belowGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+  belowGrad.addColorStop(0.0, "#354b58");
+  belowGrad.addColorStop(0.68, "#6e8897");
+  belowGrad.addColorStop(1.0, "#b4cad8");
+  ctx.fillStyle = belowGrad;
   ctx.fillRect(0, 0, W, horizonY);
-  const g = ctx.createLinearGradient(0, horizonY, 0, H);
-  g.addColorStop(0.0, "#f4d9ae");   // warm golden horizon
-  g.addColorStop(0.05, "#e2d6bd");
-  g.addColorStop(0.14, "#b9cfd5");
-  g.addColorStop(0.34, "#7fb0cd");
-  g.addColorStop(0.62, "#4a86b8");
-  g.addColorStop(0.86, "#2d649d");
-  g.addColorStop(1.0, "#205690");   // zenith
-  ctx.fillStyle = g;
+
+  const skyGrad = ctx.createLinearGradient(0, horizonY, 0, H);
+  skyGrad.addColorStop(0.00, "#b6ccd9"); // clean humid blue-grey coastal horizon
+  skyGrad.addColorStop(0.06, "#9fc0d7");
+  skyGrad.addColorStop(0.16, "#7aaad0");
+  skyGrad.addColorStop(0.36, "#4d89be");
+  skyGrad.addColorStop(0.65, "#2b67a5");
+  skyGrad.addColorStop(1.00, "#194a85"); // deep subtropical Pacific zenith
+  ctx.fillStyle = skyGrad;
   ctx.fillRect(0, horizonY, W, H - horizonY);
 
-  // warm sun-side haze ramp along the horizon (broad and u-uniform enough to
-  // survive the seam blend)
-  const haze = ctx.createLinearGradient(0, horizonY, 0, horizonY + H * 0.09);
-  haze.addColorStop(0, "rgba(252,229,190,0.95)");
-  haze.addColorStop(0.45, "rgba(246,224,194,0.42)");
-  haze.addColorStop(1, "rgba(238,228,204,0)");
-  ctx.fillStyle = haze;
-  ctx.fillRect(0, horizonY, W, H * 0.09);
+  // Pixel-accurate volumetric-feeling procedural cloud layer (cumulus banks + ridge clouds + high cirrus)
+  const img = ctx.getImageData(0, horizonY, W, H - horizonY);
+  const d = img.data;
+  const skyH = H - horizonY;
 
-  // cirrus: thin, mostly horizontal wisps with soft edges (seeded, repeat-safe
-  // in u because strokes near the seam are drawn twice)
-  const r = rng(90210);
-  const wisp = (cx: number, cy: number, len: number, thick: number, alpha: number) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate((r() - 0.5) * 0.16);
-    const lg = ctx.createLinearGradient(-len / 2, 0, len / 2, 0);
-    lg.addColorStop(0, "rgba(255,255,255,0)");
-    lg.addColorStop(0.25, `rgba(255,252,246,${alpha})`);
-    lg.addColorStop(0.65, `rgba(255,250,242,${alpha * 0.8})`);
-    lg.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = lg;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, len / 2, thick, 0, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-  };
-  for (let i = 0; i < 26; i++) {
+  for (let row = 0; row < skyH; row++) {
+    const v = row / (skyH - 1); // 0 = horizon, 1 = zenith
+    const elevAngle = v * (Math.PI * 0.5);
+    const sinE = Math.sin(elevAngle);
+    const cosE = Math.cos(elevAngle);
+
+    // Horizon aerial mist fade so clouds blend smoothly into humid Pacific distance
+    const horizonMist = Math.exp(-v * 11.5);
+    // Low mountain-hugging coastal ridge cloud band (elev ~ 4..18 deg)
+    const ridgeBand = Math.exp(-Math.pow((v - 0.13) / 0.085, 2));
+    // Mid-altitude Pacific cumulus deck (elev ~ 12..58 deg)
+    const cumulusBand = Math.exp(-Math.pow((v - 0.34) / 0.22, 2));
+    // High cirrus veil (elev ~ 32..82 deg)
+    const cirrusBand = Math.exp(-Math.pow((v - 0.58) / 0.26, 2));
+
+    for (let x = 0; x < W; x++) {
+      const u = x / W;
+      const az = u * TAU;
+      const dx = Math.cos(az) * cosE;
+      const dz = Math.sin(az) * cosE;
+      const dy = sinE;
+
+      // Sun lighting alignment for cloud tops & silver lining
+      const sunDot = Math.max(0, dx * SUN_POS.x + dy * SUN_POS.y + dz * SUN_POS.z);
+
+      // 1) Cumulus towers: billowy fBM with directional self-shadow offset toward the sun
+      const cRaw = fbmWrapX(u, v * 1.55, 6.2, 5.2);
+      const cSampleSun = fbmWrapX(u + 0.008, v * 1.55 + 0.018, 6.2, 5.2);
+      const cMask = Math.max(0, Math.min(1, (cRaw - 0.485) * 4.4)) * cumulusBand;
+      // Bright sunlit billow tops vs cool humid slate-blue cloud undersides
+      const cShadow = Math.max(0, Math.min(1, 0.56 + (cRaw - cSampleSun) * 4.2 + (v - 0.16) * 0.65 + sunDot * 0.28));
+
+      // 2) Low coastal & mountain ridge cloud banks (soft horizontal stratus puffs hugging East Taiwan ranges)
+      const rRaw = fbmWrapX(u + 0.23, v * 2.8, 9.0, 9.5);
+      const rMask = Math.max(0, Math.min(1, (rRaw - 0.45) * 3.4)) * ridgeBand * 0.72;
+
+      // 3) High delicate subtropical cirrus streaks
+      const ciRaw = fbmWrapX(u * 1.0 + 0.51, v * 4.2, 4.5, 11.0);
+      const ciMask = Math.max(0, Math.min(1, (ciRaw - 0.54) * 3.8)) * cirrusBand * 0.34;
+
+      const idx = (row * W + x) * 4;
+      let r = d[idx];
+      let g = d[idx + 1];
+      let b = d[idx + 2];
+
+      // Subtle atmospheric scattering halo around the sun
+      const halo = Math.pow(sunDot, 10) * 26 + Math.pow(sunDot, 48) * 34;
+      r = Math.min(255, r + halo * 1.05);
+      g = Math.min(255, g + halo * 0.96);
+      b = Math.min(255, b + halo * 0.76);
+
+      // Composite high cirrus
+      if (ciMask > 0.002) {
+        const cr = 236 + sunDot * 16;
+        const cg = 241 + sunDot * 12;
+        const cb = 248 + sunDot * 6;
+        r = r * (1 - ciMask) + cr * ciMask;
+        g = g * (1 - ciMask) + cg * ciMask;
+        b = b * (1 - ciMask) + cb * ciMask;
+      }
+
+      // Composite ridge clouds
+      if (rMask > 0.002) {
+        const rr = 204 + sunDot * 28;
+        const rg = 216 + sunDot * 22;
+        const rb = 228 + sunDot * 14;
+        r = r * (1 - rMask) + rr * rMask;
+        g = g * (1 - rMask) + rg * rMask;
+        b = b * (1 - rMask) + rb * rMask;
+      }
+
+      // Composite layered Pacific cumulus
+      if (cMask > 0.002) {
+        const baseR = 152 + cShadow * 96 + Math.pow(sunDot, 4) * 14;
+        const baseG = 166 + cShadow * 84 + Math.pow(sunDot, 4) * 10;
+        const baseB = 186 + cShadow * 66 + Math.pow(sunDot, 4) * 4;
+        const a = Math.min(0.95, cMask * 1.12);
+        r = r * (1 - a) + Math.min(255, baseR) * a;
+        g = g * (1 - a) + Math.min(255, baseG) * a;
+        b = b * (1 - a) + Math.min(255, baseB) * a;
+      }
+
+      // Soft humid coastal blue-grey horizon haze blending seamlessly into scene.fogColor
+      if (horizonMist > 0.003) {
+        const m = horizonMist * 0.78;
+        r = r * (1 - m) + 182 * m;
+        g = g * (1 - m) + 206 * m;
+        b = b * (1 - m) + 224 * m;
+      }
+
+      d[idx] = Math.max(0, Math.min(255, Math.round(r)));
+      d[idx + 1] = Math.max(0, Math.min(255, Math.round(g)));
+      d[idx + 2] = Math.max(0, Math.min(255, Math.round(b)));
+    }
+  }
+  ctx.putImageData(img, 0, horizonY);
+
+  // Add subtle painter-soft bright cumulus crest accents (periodic in X so zero seam)
+  const r = rng(55109);
+  for (let i = 0; i < 42; i++) {
     const cx = r() * W;
-    const cy = H * (0.53 + r() * 0.42);
-    const len = 150 + r() * 520;
-    const thick = 3 + r() * 13;
-    const alpha = 0.045 + r() * 0.09;
-    wisp(cx, cy, len, thick, alpha);
-    if (cx - len / 2 < 0) wisp(cx + W, cy, len, thick, alpha);
-    if (cx + len / 2 > W) wisp(cx - W, cy, len, thick, alpha);
-  }
-  // a few higher, brighter cirrus curls
-  for (let i = 0; i < 8; i++) {
-    wisp(r() * W, H * (0.58 + r() * 0.35), 90 + r() * 240, 2 + r() * 6, 0.05 + r() * 0.07);
-  }
-  // soft mottled cirrus: many broad low-alpha puffs give the sky a
-  // non-flat, cloud-streaked structure (no oval cloud meshes in the scene)
-  for (let i = 0; i < 90; i++) {
-    const cx = r() * W;
-    const cy = H * (0.54 + r() * 0.42);
-    const rx = 40 + r() * 260;
-    const ry = 5 + r() * 26;
-    const alpha = 0.012 + r() * 0.05;
-    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx);
-    g.addColorStop(0, `rgba(255,252,246,${alpha})`);
-    g.addColorStop(0.55, `rgba(255,250,240,${alpha * 0.6})`);
-    g.addColorStop(1, "rgba(255,250,240,0)");
-    ctx.save();
-    ctx.translate(cx, cy); ctx.scale(1, ry / rx); ctx.translate(-cx, -cy);
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(cx, cy, rx, 0, TAU); ctx.fill();
-    ctx.restore();
-  }
-  // a few denser high wisps for depth
-  for (let i = 0; i < 10; i++) {
-    wisp(r() * W, H * (0.62 + r() * 0.3), 130 + r() * 300, 3 + r() * 9, 0.06 + r() * 0.08);
-  }
-    // low cirrus band visible just above the horizon in normal driving views
-  for (let i = 0; i < 26; i++) {
-    wisp(r() * W, H * (0.515 + r() * 0.1), 220 + r() * 520, 2 + r() * 8, 0.045 + r() * 0.06);
+    const cy = horizonY + skyH * (0.10 + r() * 0.38);
+    const rx = 55 + r() * 140;
+    const ry = 14 + r() * 34;
+    const drawPuff = (px: number) => {
+      const grad = ctx.createRadialGradient(px, cy + ry * 0.28, ry * 0.12, px, cy, rx);
+      grad.addColorStop(0.0, "rgba(255,254,250,0.22)");
+      grad.addColorStop(0.55, "rgba(232,240,248,0.10)");
+      grad.addColorStop(1.0, "rgba(210,224,238,0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(px, cy, rx, ry, 0, 0, TAU);
+      ctx.fill();
+    };
+    drawPuff(cx);
+    if (cx - rx < 0) drawPuff(cx + W);
+    if (cx + rx > W) drawPuff(cx - W);
   }
 
-  // seam is blended after all cirrus is drawn; WRAP sampling then has no
-  // visible vertical line at any azimuth
-  blendSkySeam(ctx, W, H, 96);
   tex.wrapU = Texture.WRAP_ADDRESSMODE;
-  tex.update();
+  tex.wrapV = Texture.CLAMP_ADDRESSMODE;
   tex.anisotropicFilteringLevel = 4;
+  tex.update();
+  return tex;
+}
 
-  const mat = new StandardMaterial("skyV5Mat", scene);
-  mat.diffuseTexture = tex;
-  mat.emissiveTexture = tex;
-  mat.emissiveColor = new Color3(0.95, 0.95, 0.95);
+/** Build subtle upper-hemisphere starfield mesh (1 draw call, visible only at twilight/night). */
+function buildStarDome(scene: Scene): { mesh: Mesh; mat: StandardMaterial } {
+  const r = rng(88421);
+  const count = 420;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const R = 1120;
+
+  for (let i = 0; i < count; i++) {
+    const theta = r() * TAU;
+    const elev = 0.08 + Math.pow(r(), 0.7) * (Math.PI * 0.42);
+    const cosE = Math.cos(elev);
+    const sx = Math.cos(theta) * cosE * R;
+    const sy = Math.sin(elev) * R;
+    const sz = Math.sin(theta) * cosE * R;
+    const szStar = 1.6 + r() * 2.4;
+
+    // Tangent basis facing origin
+    const len = Math.hypot(sx, sy, sz) || 1;
+    const nx = -sx / len, ny = -sy / len, nz = -sz / len;
+    const ux = -nz, uz = nx;
+    const uLen = Math.hypot(ux, uz) || 1;
+    const tx = (ux / uLen) * szStar, tz = (uz / uLen) * szStar;
+    const bx = (-ny * uz / uLen) * szStar, by = ((nx * ux + nz * uz) / uLen) * szStar, bz = (ny * ux / uLen) * szStar;
+
+    const br = 0.65 + r() * 0.35;
+    const warm = r() > 0.7 ? 1.0 : 0.88;
+    const cool = r() > 0.7 ? 0.86 : 1.0;
+
+    const base = pos.length / 3;
+    pos.push(
+      sx - tx - bx, sy - by, sz - tz - bz,
+      sx + tx - bx, sy - by, sz + tz - bz,
+      sx + tx + bx, sy + by, sz + tz + bz,
+      sx - tx + bx, sy + by, sz - tz + bz,
+    );
+    for (let k = 0; k < 4; k++) col.push(br * warm, br * 0.96, br * cool, 1);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+
+  const mesh = new Mesh("nightStarDome", scene);
+  const vd = new VertexData();
+  vd.positions = pos;
+  vd.colors = col;
+  vd.indices = idx;
+  vd.applyToMesh(mesh, false);
+
+  const mat = new StandardMaterial("nightStarMat", scene);
+  mat.emissiveColor = new Color3(1, 1, 1);
   mat.diffuseColor = new Color3(0, 0, 0);
   mat.specularColor = new Color3(0, 0, 0);
   mat.disableLighting = true;
   mat.backFaceCulling = false;
   mat.fogEnabled = false;
-  const sky = MeshBuilder.CreateSphere("skyDome", { diameter: 2400, segments: 32 }, scene);
-  sky.material = mat;
-  sky.isPickable = false;
-  sky.infiniteDistance = true;
-  sky.alwaysSelectAsActiveMesh = true;
-  sky.applyFog = false;
-  sky.receiveShadows = false;
-  (sky as any).__skyDome = true;
+  mat.alpha = 0;
 
-  // --- sun billboard: additive glow + disc, always facing the camera ---
-  const sunTex = new DynamicTexture("sunDiscTex", { width: 256, height: 256 }, scene, true);
-  {
-    const c = sunTex.getContext() as CanvasRenderingContext2D;
-    c.clearRect(0, 0, 256, 256);
-    const g = c.createRadialGradient(128, 128, 4, 128, 128, 126);
-    g.addColorStop(0, "rgba(255,255,250,1)");
-    g.addColorStop(0.09, "rgba(255,250,224,1)");
-    g.addColorStop(0.18, "rgba(255,238,190,0.92)");
-    g.addColorStop(0.42, "rgba(255,218,150,0.28)");
-    g.addColorStop(1, "rgba(255,208,140,0)");
-    c.fillStyle = g;
-    c.fillRect(0, 0, 256, 256);
-    sunTex.hasAlpha = true;
-    sunTex.update();
-  }
-  const sunMat = new StandardMaterial("sunDiscMat", scene);
-  sunMat.diffuseTexture = sunTex;
-  sunMat.opacityTexture = sunTex;
-  sunMat.emissiveTexture = sunTex;
-  sunMat.emissiveColor = new Color3(1, 1, 1);
-  sunMat.diffuseColor = new Color3(0, 0, 0);
-  sunMat.specularColor = new Color3(0, 0, 0);
-  sunMat.disableLighting = true;
-  sunMat.backFaceCulling = false;
-  sunMat.fogEnabled = false;
-  sunMat.alphaMode = Constants.ALPHA_ADD;
-  const sunDisc = MeshBuilder.CreatePlane("sunDisc", { size: 170 }, scene);
-  sunDisc.material = sunMat;
-  sunDisc.position.copyFrom(SUN_POS.scale(1050));
-  sunDisc.infiniteDistance = true;
-  sunDisc.billboardMode = Mesh.BILLBOARDMODE_ALL;
-  sunDisc.isPickable = false;
-  sunDisc.applyFog = false;
-  sunDisc.receiveShadows = false;
-  sunDisc.alwaysSelectAsActiveMesh = true;
-  return sky;
+  mesh.material = mat;
+  mesh.useVertexColors = true;
+  mesh.infiniteDistance = true;
+  mesh.isPickable = false;
+  mesh.applyFog = false;
+  mesh.receiveShadows = false;
+  mesh.alwaysSelectAsActiveMesh = true;
+  mesh.setEnabled(false);
+  return { mesh, mat };
+}
+
+function buildOrbBillboard(scene: Scene, name: string, size: number, innerHex: string, midHex: string, outerRgba: string): { mesh: Mesh; mat: StandardMaterial } {
+  const tex = new DynamicTexture(`${name}Tex`, { width: 256, height: 256 }, scene, true);
+  const c = tex.getContext() as CanvasRenderingContext2D;
+  c.clearRect(0, 0, 256, 256);
+  const g = c.createRadialGradient(128, 128, 3, 128, 128, 126);
+  g.addColorStop(0.00, innerHex);
+  g.addColorStop(0.11, midHex);
+  g.addColorStop(0.26, outerRgba);
+  g.addColorStop(1.00, "rgba(255,255,255,0)");
+  c.fillStyle = g;
+  c.fillRect(0, 0, 256, 256);
+  tex.hasAlpha = true;
+  tex.update();
+
+  const mat = new StandardMaterial(`${name}Mat`, scene);
+  mat.diffuseTexture = tex;
+  mat.opacityTexture = tex;
+  mat.emissiveTexture = tex;
+  mat.emissiveColor = new Color3(1, 1, 1);
+  mat.diffuseColor = new Color3(0, 0, 0);
+  mat.specularColor = new Color3(0, 0, 0);
+  mat.disableLighting = true;
+  mat.backFaceCulling = false;
+  mat.fogEnabled = false;
+  mat.alphaMode = Constants.ALPHA_ADD;
+
+  const mesh = MeshBuilder.CreatePlane(name, { size }, scene);
+  mesh.material = mat;
+  mesh.infiniteDistance = true;
+  mesh.billboardMode = Mesh.BILLBOARDMODE_ALL;
+  mesh.isPickable = false;
+  mesh.applyFog = false;
+  mesh.receiveShadows = false;
+  mesh.alwaysSelectAsActiveMesh = true;
+  return { mesh, mat };
 }
 
 /**
- * Small procedural cube environment (64px faces) used as scene.environmentTexture
- * so PBR glass/chrome/paint/water pick up the sky, sun and warm ground without
- * shipping an HDR. Faces are generated synchronously (no blocking download).
+ * Build the Phase-5 Pacific Cloud Sky Dome + dynamic Sun, Moon, and Night Starfield rig.
+ */
+export function buildSkyRig(scene: Scene): SkyRig {
+  const tex = buildCloudSkyTexture(scene);
+  // Use unlit PBRMaterial so albedoColor truly MULTIPLIES albedoTexture (StandardMaterial adds emissiveColor!)
+  const mat = new PBRMaterial("skyPacificMat", scene);
+  mat.unlit = true;
+  mat.albedoTexture = tex;
+  mat.albedoColor = new Color3(1.0, 1.0, 1.0);
+  mat.backFaceCulling = false;
+  mat.fogEnabled = false;
+  mat.disableLighting = true;
+
+  const dome = MeshBuilder.CreateSphere("skyDome", { diameter: 2400, segments: 32 }, scene);
+  dome.material = mat;
+  dome.isPickable = false;
+  dome.infiniteDistance = true;
+  dome.alwaysSelectAsActiveMesh = true;
+  dome.applyFog = false;
+  dome.receiveShadows = false;
+  (dome as unknown as { __skyDome: boolean }).__skyDome = true;
+
+  const sun = buildOrbBillboard(scene, "sunDisc", 185, "rgba(255,255,252,1)", "rgba(255,248,224,0.96)", "rgba(255,232,178,0.34)");
+  sun.mesh.position.copyFrom(SUN_POS.scale(1050));
+
+  const moon = buildOrbBillboard(scene, "moonDisc", 92, "rgba(232,242,255,0.92)", "rgba(188,210,242,0.68)", "rgba(130,162,210,0.12)");
+  moon.mesh.position.copyFrom(SUN_POS.scale(-1050));
+  moon.mesh.setEnabled(false);
+
+  const stars = buildStarDome(scene);
+
+  const update = (hours: number, rainIntensity: number, precomputed?: SkyAtmosphereState) => {
+    const atmo = precomputed ?? computeSkyAtmosphere(hours, rainIntensity);
+    const rain = Math.max(0, Math.min(1, rainIntensity));
+
+    mat.albedoColor.copyFrom(atmo.skyTint);
+
+    // Sun orb visibility & warm sunset color shift
+    const sunVis = Math.max(0, Math.min(1, (atmo.sunElevationDeg + 2) / 10)) * (1 - rain * 0.85);
+    sun.mesh.setEnabled(sunVis > 0.01);
+    if (sunVis > 0.01) {
+      sun.mesh.position.copyFrom(atmo.sunDirToSky.scale(1050));
+      sun.mat.alpha = sunVis;
+      sun.mat.emissiveColor.set(
+        1.0,
+        0.95 - atmo.twilightFactor * 0.25,
+        0.84 - atmo.twilightFactor * 0.44,
+      );
+    }
+
+    // Moon orb + starfield at night (dimmed by overcast rain)
+    const nightVis = Math.max(0, 1 - atmo.dayFactor * 1.45) * (1 - rain * 0.82);
+    moon.mesh.setEnabled(nightVis > 0.02);
+    if (nightVis > 0.02) {
+      const moonDir = new Vector3(-atmo.sunDirToSky.x * 0.75, Math.max(0.28, -atmo.sunDirToSky.y * 0.85 + 0.15), -atmo.sunDirToSky.z * 0.75).normalize();
+      moon.mesh.position.copyFrom(moonDir.scale(1050));
+      moon.mat.alpha = nightVis * 0.92;
+    }
+
+    stars.mesh.setEnabled(nightVis > 0.04);
+    stars.mat.alpha = nightVis * 0.88;
+  };
+
+  update(10.25, 0);
+
+  return { dome, sunDisc: sun.mesh, moonDisc: moon.mesh, starDome: stars.mesh, material: mat, update };
+}
+
+/** Backwards-compatible helper returning the sky dome mesh. */
+export function buildSky(scene: Scene): Mesh {
+  return buildSkyRig(scene).dome;
+}
+
+/**
+ * Small procedural cube environment fallback (64px faces) kept for compatibility.
  */
 export function buildEnvironment(scene: Scene): RawCubeTexture {
   const S = 64;
-  // order: +X, -X, +Y, -Y, +Z, -Z; row 0 = top
   const dirFor = (face: number, u: number, v: number): [number, number, number] => {
     switch (face) {
       case 0: return [1, -v, -u];
@@ -239,24 +521,19 @@ export function buildEnvironment(scene: Scene): RawCubeTexture {
         let r: number, g: number, b: number;
         if (dy >= 0) {
           const t = Math.pow(dy, 0.65);
-          r = 0.78 + (0.24 - 0.78) * t;
-          g = 0.72 + (0.43 - 0.72) * t;
-          b = 0.60 + (0.72 - 0.60) * t;
+          r = 0.72 + (0.18 - 0.72) * t;
+          g = 0.82 + (0.40 - 0.82) * t;
+          b = 0.88 + (0.76 - 0.88) * t;
           const sd = Math.max(0, dx * SUN_POS.x + dy * SUN_POS.y + dz * SUN_POS.z);
-          const glow = Math.pow(sd, 9) * 0.55 + Math.pow(sd, 220) * 2.2;
-          r = Math.min(1, r + glow * (1.0 - 0.15 * t));
-          g = Math.min(1, g + glow * 0.88);
-          b = Math.min(1, b + glow * 0.58);
+          const glow = Math.pow(sd, 10) * 0.45 + Math.pow(sd, 180) * 1.9;
+          r = Math.min(1, r + glow);
+          g = Math.min(1, g + glow * 0.92);
+          b = Math.min(1, b + glow * 0.72);
         } else {
           const t = Math.pow(-dy, 0.5);
-          r = 0.72 + (0.34 - 0.72) * t;
-          g = 0.64 + (0.30 - 0.64) * t;
-          b = 0.50 + (0.24 - 0.50) * t;
-          // warm bounce near the horizon line
-          const hz = Math.max(0, 1 - Math.abs(dy) * 7);
-          r = Math.min(1, r + hz * 0.14);
-          g = Math.min(1, g + hz * 0.11);
-          b = Math.min(1, b + hz * 0.06);
+          r = 0.40 + (0.16 - 0.40) * t;
+          g = 0.44 + (0.18 - 0.44) * t;
+          b = 0.42 + (0.18 - 0.42) * t;
         }
         const o = (y * S + x) * 4;
         buf[o] = Math.round(Math.max(0, Math.min(1, r)) * 255);
@@ -276,6 +553,6 @@ export function buildEnvironment(scene: Scene): RawCubeTexture {
   cube.name = "skyEnvCube";
   cube.gammaSpace = true;
   scene.environmentTexture = cube;
-  scene.environmentIntensity = 0.22;
+  scene.environmentIntensity = 0.52;
   return cube;
 }
