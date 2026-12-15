@@ -158,6 +158,84 @@ function createCoastalCobbleTexture(scene: Scene): DynamicTexture {
 }
 
 /**
+ * Phase-5c seamless rock normal maps (main strata/fracture relief + fine
+ * aggregate detail) derived from wrapped procedural height canvases. Sampled
+ * triplanar in the splat shader so cliffs get real facet shading instead of
+ * flat smooth normals, at zero extra draw calls.
+ */
+function createRockNormalTexture(scene: Scene, name: string, seed: number, strata: boolean, strength: number): DynamicTexture {
+  const S = 512;
+  const r = mulberry32(seed);
+  const hCanvas = document.createElement("canvas");
+  hCanvas.width = S; hCanvas.height = S;
+  const hctx = hCanvas.getContext("2d", { willReadFrequently: true })!;
+  hctx.fillStyle = "#808080";
+  hctx.fillRect(0, 0, S, S);
+  const wrapped = (fn: (x: number, y: number) => void) => {
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) fn(ox, oy);
+  };
+  if (strata) {
+    // Sedimentary bedding: soft horizontal strata steps (tile-safe in Y by
+    // using an integer number of sine periods across the tile).
+    for (let y = 0; y < S; y++) {
+      const band = 0.5 + 0.5 * Math.sin((y / S) * Math.PI * 2 * 9 + Math.sin(y * 0.11) * 0.7);
+      const v = 96 + Math.round(band * 64);
+      hctx.fillStyle = `rgb(${v},${v},${v})`;
+      hctx.fillRect(0, y, S, 1);
+    }
+  }
+  // Fractured facets / aggregate blotches, drawn wrapped so the tile seams.
+  const blotches = strata ? 420 : 2600;
+  for (let i = 0; i < blotches; i++) {
+    const cx = r() * S, cy = r() * S;
+    const rad = strata ? 6 + r() * 30 : 1.5 + r() * 5;
+    const v = 70 + Math.round(r() * 115);
+    hctx.fillStyle = `rgba(${v},${v},${v},${strata ? 0.30 : 0.55})`;
+    wrapped((ox, oy) => {
+      hctx.beginPath();
+      hctx.ellipse(cx + ox, cy + oy, rad, rad * (0.45 + r() * 0.5), r() * Math.PI, 0, Math.PI * 2);
+      hctx.fill();
+    });
+  }
+  if (strata) { // dark fracture cracks
+    hctx.strokeStyle = "rgba(38,38,38,0.55)";
+    hctx.lineWidth = 1.6;
+    for (let i = 0; i < 90; i++) {
+      let x = r() * S, y = r() * S;
+      hctx.beginPath(); hctx.moveTo(x, y);
+      for (let k = 0; k < 4; k++) { x += (r() - 0.5) * 60; y += (r() - 0.5) * 34; hctx.lineTo(x, y); }
+      hctx.stroke();
+    }
+  }
+  const img = hctx.getImageData(0, 0, S, S).data;
+  const lum = new Float32Array(S * S);
+  for (let i = 0; i < S * S; i++) lum[i] = img[i * 4] / 255;
+  const out = new Uint8ClampedArray(S * S * 4);
+  for (let y = 0; y < S; y++) {
+    const ym = ((y - 1 + S) % S) * S, y0 = y * S, yp = ((y + 1) % S) * S;
+    for (let x = 0; x < S; x++) {
+      const xm = (x - 1 + S) % S, xp = (x + 1) % S;
+      const dx = (lum[y0 + xp] - lum[y0 + xm]) * strength;
+      const dy = (lum[yp + x] - lum[ym + x]) * strength;
+      const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+      const o = (y0 + x) * 4;
+      out[o] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
+      out[o + 1] = Math.round((dy * inv * 0.5 + 0.5) * 255);
+      out[o + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      out[o + 3] = 255;
+    }
+  }
+  const tex = new DynamicTexture(name, { width: S, height: S }, scene, true);
+  tex.getContext()!.putImageData(new ImageData(out, S, S), 0, 0);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.gammaSpace = false;
+  tex.anisotropicFilteringLevel = IS_LOW ? 2 : 8;
+  tex.update();
+  return tex;
+}
+
+/**
  * Phase-5 Slope-Based Triplanar Terrain Splatmap MaterialPlugin on StandardMaterial:
  *  - True 3-axis triplanar world-space rock projection on steep slopes > ~36° (ZERO cliff/tunnel UV stretching!)
  *  - 4 East Taiwan biomes: subtropical forest/grass, red-brown laterite soil (22°–38°),
@@ -171,19 +249,23 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
   private readonly grassTex: Texture;
   private readonly soilTex: Texture;
   private readonly rockTex: Texture;
+  private readonly rockNormalTex: Texture;
+  private readonly rockDetailNormalTex: Texture;
   private readonly cobbleTex: Texture;
   private readonly sceneRef: Scene;
 
   constructor(
     scene: Scene,
     material: StandardMaterial,
-    textures: { grass: Texture; soil: Texture; rock: Texture; cobble: Texture },
+    textures: { grass: Texture; soil: Texture; rock: Texture; rockNormal: Texture; rockDetailNormal: Texture; cobble: Texture },
   ) {
     super(material, "TaiwanTerrainTriplanarSplat", 200, { TAIWAN_TERRAIN_SPLAT: true });
     this.sceneRef = scene;
     this.grassTex = textures.grass;
     this.soilTex = textures.soil;
     this.rockTex = textures.rock;
+    this.rockNormalTex = textures.rockNormal;
+    this.rockDetailNormalTex = textures.rockDetailNormal;
     this.cobbleTex = textures.cobble;
     this._enable(true);
   }
@@ -197,7 +279,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
   }
 
   getSamplers(samplers: string[]): void {
-    samplers.push("uGrassSampler", "uSoilSampler", "uRockSampler", "uCobbleSampler");
+    samplers.push("uGrassSampler", "uSoilSampler", "uRockSampler", "uRockNormalSampler", "uRockDetailNormalSampler", "uCobbleSampler");
   }
 
   getUniforms() {
@@ -224,6 +306,8 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
       eff.setTexture("uGrassSampler", this.grassTex);
       eff.setTexture("uSoilSampler", this.soilTex);
       eff.setTexture("uRockSampler", this.rockTex);
+      eff.setTexture("uRockNormalSampler", this.rockNormalTex);
+      eff.setTexture("uRockDetailNormalSampler", this.rockDetailNormalTex);
       eff.setTexture("uCobbleSampler", this.cobbleTex);
     }
   }
@@ -236,6 +320,8 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           uniform sampler2D uGrassSampler;
           uniform sampler2D uSoilSampler;
           uniform sampler2D uRockSampler;
+          uniform sampler2D uRockNormalSampler;
+          uniform sampler2D uRockDetailNormalSampler;
           uniform sampler2D uCobbleSampler;
 
           float ttsHash21(vec2 p) {
@@ -263,6 +349,24 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
             vec3 cy = texture2D(samp, wPos.xz * scale).rgb;
             vec3 cz = texture2D(samp, wPos.xy * scale).rgb;
             return cx * bw.x + cy * bw.y + cz * bw.z;
+          }
+
+          // Triplanar world-space normal reconstruction (Phase-5c): swizzle each
+          // plane's tangent-space normal into world space, sign-align to the
+          // geometric normal, and blend with pow-4.5 weights (whiteout-flavoured).
+          vec3 ttsTriplanarNormal(sampler2D samp, vec3 wPos, vec3 wNorm, float scale) {
+            vec3 bw = pow(abs(wNorm), vec3(4.5));
+            bw /= max(bw.x + bw.y + bw.z, 0.0001);
+            vec3 nx = texture2D(samp, wPos.zy * scale).xyz * 2.0 - 1.0;
+            vec3 ny = texture2D(samp, wPos.xz * scale).xyz * 2.0 - 1.0;
+            vec3 nz = texture2D(samp, wPos.xy * scale).xyz * 2.0 - 1.0;
+            vec3 ax = vec3(nx.z, nx.y, nx.x); // X plane: T=+Z B=+Y N=+X
+            vec3 ay = vec3(ny.x, ny.z, ny.y); // Y plane: T=+X B=+Z N=+Y
+            vec3 az = vec3(nz.x, nz.y, nz.z); // Z plane: T=+X B=+Y N=+Z
+            if (dot(ax, wNorm) < 0.0) ax = -ax;
+            if (dot(ay, wNorm) < 0.0) ay = -ay;
+            if (dot(az, wNorm) < 0.0) az = -az;
+            return normalize(ax * bw.x + ay * bw.y + az * bw.z);
           }
 
           // Anti-tiling dual-scale rotated planar sample
@@ -315,7 +419,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float soilSlopeW = smoothstep(24.0, 35.0, slopeDeg) * (1.0 - smoothstep(40.0, 50.0, slopeDeg));
           soilSlopeW *= (0.38 + 0.52 * macroMd);
 
-          // 3) Fractured grey Taiwanese slate/schist rock (TRUE TRIPLANAR above ~41° slope — ZERO zebra banding!)
+          // 3) Fractured grey Taiwanese slate/schist rock (TRUE TRIPLANAR above ~35° slope — ZERO zebra banding!)
           vec3 rockClose = ttsTriplanar(uRockSampler, vPositionW, wN, 0.085);
           vec3 rockMacro = ttsTriplanar(uRockSampler, vPositionW + vec3(19.0, 7.0, -13.0), wN, 0.014);
           vec3 colRock = mix(rockClose, rockMacro, 0.30);
@@ -328,6 +432,13 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           // Humid subtropical moss & ferns clinging to fractured cliff ledges
           float mossW = smoothstep(0.38, 0.78, macroMd) * (1.0 - smoothstep(46.0, 66.0, slopeDeg));
           colRock = mix(colRock, vec3(0.16, 0.30, 0.14), mossW * 0.52);
+          // Phase-5c fern/moss mats specifically on near-horizontal ledges and
+          // fracture benches (35-52 deg): brighter yellow-green high-frequency
+          // speckle that reads as fern growth from the road, not camo blobs.
+          float ledgeFern = smoothstep(30.0, 40.0, slopeDeg) * (1.0 - smoothstep(50.0, 64.0, slopeDeg))
+                          * smoothstep(0.42, 0.75, ttsNoise2(wXZ * 0.14 + vec2(-3.3, 9.4)));
+          float fernSpeckle = ttsNoise2(vPositionW.xz * 0.9 + vPositionW.yy * 0.7);
+          colRock = mix(colRock, vec3(0.20, 0.38, 0.15) * (0.75 + 0.5 * fernSpeckle), ledgeFern * 0.42);
 
           // 4) Dark grey coastal cobble & river gravel bars
           vec3 colCobble = ttsNoTilePlanar(uCobbleSampler, wXZ, 0.085, 0.022, macroHi);
@@ -410,7 +521,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           }
 
           // Combine base biome weights + physical slope rock/soil overrides (cliffs rock out smoothly above ~41°)
-          float autoRockW = max(splatW.g * 0.85, smoothstep(41.5, 55.0, slopeDeg + (macroMd - 0.5) * 6.0));
+          float autoRockW = max(splatW.g * 0.85, smoothstep(35.0, 48.0, slopeDeg + (macroMd - 0.5) * 6.0));
           vec3 vegCol = mix(colGrass, colValley, clamp(splatW.b / max(splatW.r + splatW.b, 0.001), 0.0, 1.0));
           vegCol = mix(vegCol, colSoil, soilSlopeW * 0.68);
           vec3 landCol = mix(vegCol, colRock, clamp(autoRockW, 0.0, 1.0));
@@ -418,6 +529,32 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           // Final blend with dark grey coastal cobble shoreline & river gravel bars
           float cobbleW = clamp(splatW.a * (1.0 - autoRockW * 0.5), 0.0, 1.0);
           baseColor.rgb = mix(landCol, colCobble, cobbleW);
+          // Phase-5c wet-rock darkening just above sea level (splash/tide zone):
+          // rock & cobble within ~2.5 m of the waterline darken & saturate.
+          float wetRockW = (1.0 - smoothstep(0.15, 2.6, vPositionW.y)) * clamp(autoRockW + cobbleW, 0.0, 1.0);
+          baseColor.rgb *= mix(1.0, 0.52, wetRockW);
+          baseColor.rgb = mix(baseColor.rgb, baseColor.rgb * vec3(0.82, 0.95, 0.98), wetRockW * 0.6);
+        #endif
+      `,
+      CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
+        #ifdef TAIWAN_TERRAIN_SPLAT
+          // Phase-5c triplanar rock normals: main strata/facet relief at the
+          // diffuse tile scale plus a fine aggregate detail normal, blended
+          // UDN-style and faded with distance to avoid shimmer. autoRockW was
+          // computed in UPDATE_DIFFUSE (same main scope).
+          {
+            float rockNW = clamp(autoRockW, 0.0, 1.0);
+            if (rockNW > 0.01) {
+              float camDistN = length(vPositionW - vEyePosition.xyz);
+              float nFade = rockNW * clamp(0.30 + 0.70 * exp(-camDistN * 0.0035), 0.0, 1.0);
+              vec3 mainN = ttsTriplanarNormal(uRockNormalSampler, vPositionW, normalW, 0.085);
+              vec3 detN = ttsTriplanarNormal(uRockDetailNormalSampler, vPositionW + vec3(13.7, 3.1, -7.9), normalW, 0.55);
+              if (dot(detN, mainN) < 0.0) detN = -detN;
+              vec3 rockN = normalize(mix(mainN, detN, 0.5 * exp(-camDistN * 0.012)));
+              if (dot(rockN, normalW) < 0.0) rockN = -rockN;
+              normalW = normalize(mix(normalW, rockN, 0.72 * nFade));
+            }
+          }
         #endif
       `,
       CUSTOM_FRAGMENT_BEFORE_FOG: `
@@ -466,9 +603,11 @@ export function getTerrainSplatMaterial(scene: Scene): StandardMaterial {
     const grass = createSubtropicalGrassTexture(scene);
     const soil = createLateriteSoilTexture(scene);
     const rock = loadTiled("textures/generated/rock-cliff.jpg");
+    const rockNormal = createRockNormalTexture(scene, "terrainRockNormalTex", 8103, true, 3.2);
+    const rockDetailNormal = createRockNormalTexture(scene, "terrainRockDetailNormalTex", 8104, false, 1.6);
     const cobble = createCoastalCobbleTexture(scene);
 
-    new TaiwanTerrainSplatPlugin(scene, mat, { grass, soil, rock, cobble });
+    new TaiwanTerrainSplatPlugin(scene, mat, { grass, soil, rock, rockNormal, rockDetailNormal, cobble });
     return mat;
   });
 }

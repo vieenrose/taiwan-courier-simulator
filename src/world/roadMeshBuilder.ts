@@ -17,6 +17,7 @@ import { MaterialRegistry } from "../engine/materialRegistry";
 import { SignAtlas } from "../engine/signAtlas";
 import { resolveAssetUrl } from "../engine/assetManager";
 import { worldRightFromYaw } from "../engine/coords";
+import { rockMaterial } from "../textures";
 import type { RoadEdge, RoadNode, RoadSample, RoadGraph } from "./roadGraph";
 import type { EastTaiwanMapData } from "./eastTaiwanMap";
 import type { TerrainField } from "./terrainField";
@@ -1813,6 +1814,46 @@ export function buildTunnelBundle(
       mergedPortal.freezeWorldMatrix();
       meshes.push(mergedPortal);
       shadowCasters.push(mergedPortal);
+    }
+
+    // Phase-5c brow skirt: sloped rock apron from the lintel top back into the
+    // hillside, sealing the jagged triangulation/shadow seam where the graded
+    // terrain brow meets the concrete headwall (visible sawtooth in p5b).
+    {
+      const prof: [number, number, number][] = [ // [distAlongOutFwd, yOff, halfWidth]
+        [2.6, 16.9, (innerHW + 8.8)],
+        [-2.0, 19.2, (innerHW + 9.6)],
+        [-7.0, 22.0, (innerHW + 10.2)],
+        [-13.0, 26.0, (innerHW + 10.8)],
+        [-20.0, 31.0, (innerHW + 11.4)],
+      ];
+      const spos: number[] = [], snorm: number[] = [], suv: number[] = [], sidx: number[] = [];
+      const nLen = Math.hypot(0.55, 1);
+      for (let i = 0; i < prof.length; i++) {
+        const [dOut, yOff, hw2] = prof[i];
+        for (const side2 of [-1, 1] as const) {
+          spos.push(
+            s.x + r.x * hw2 * side2 + outFwdX * dOut,
+            s.y + yOff,
+            s.z + r.z * hw2 * side2 + outFwdZ * dOut,
+          );
+          snorm.push((-outFwdX * 0.55) / nLen, 1 / nLen, (-outFwdZ * 0.55) / nLen);
+          suv.push(side2 * 0.5 + 0.5, -dOut * 0.08);
+        }
+        if (i < prof.length - 1) {
+          const a = i * 2;
+          sidx.push(a, a + 1, a + 3, a, a + 3, a + 2);
+        }
+      }
+      const skirt = new Mesh(`tunnelBrowSkirt_${ep.label}`, scene);
+      const svd = new VertexData();
+      svd.positions = spos; svd.normals = snorm; svd.uvs = suv; svd.indices = sidx;
+      svd.applyToMesh(skirt, false);
+      skirt.material = rockMaterial(scene, "portalBrowRock");
+      skirt.receiveShadows = true;
+      skirt.isPickable = false;
+      skirt.freezeWorldMatrix();
+      meshes.push(skirt);
     }
 
     // Yellow-and-black hazard chevron approach panels flanking both portal jambs + approach rumble strips!
