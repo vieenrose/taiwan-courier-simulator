@@ -74,16 +74,20 @@ export class CockpitDisplays {
     this.clusterCtx = this.clusterTex.getContext() as CanvasRenderingContext2D;
     const clusterMat = new StandardMaterial("cockpitClusterMat", scene);
     clusterMat.emissiveTexture = this.clusterTex;
-    clusterMat.emissiveColor = new Color3(0, 0, 0);
-    clusterMat.diffuseColor = new Color3(0, 0, 0);
+    clusterMat.diffuseTexture = this.clusterTex;
+    // Phase-5b: properly lit backlit screen (emissive + diffuse paths) so the
+    // recessed cluster reads at a glance in day and night cab lighting.
+    clusterMat.emissiveColor = new Color3(0.92, 0.98, 1.05);
+    clusterMat.diffuseColor = new Color3(0.5, 0.53, 0.56);
     clusterMat.specularColor = new Color3(0, 0, 0);
     clusterMat.disableLighting = true;
 
-    const clusterPlane = MeshBuilder.CreatePlane("cockpitClusterScreen", { width: 0.56, height: 0.22 }, scene);
+    const clusterPlane = MeshBuilder.CreatePlane("cockpitClusterScreen", { width: 0.66, height: 0.27 }, scene);
     clusterPlane.material = clusterMat;
-    // Positioned cleanly inside the instrument hood right behind upper steering wheel rim!
-    clusterPlane.position.set(-0.62, 2.075, 4.46);
-    clusterPlane.rotation.set(0.20, 0, 0);
+    // Recessed inside the bevelled binnacle hood, larger and tilted up toward
+    // the driver eye so both analog dials frame the wheel properly.
+    clusterPlane.position.set(-0.62, 2.09, 4.45);
+    clusterPlane.rotation.set(0.28, 0, 0);
     clusterPlane.parent = cabAirRideParent;
     clusterPlane.isPickable = false;
     this.clusterMesh = clusterPlane;
@@ -93,15 +97,17 @@ export class CockpitDisplays {
     this.gpsCtx = this.gpsTex.getContext() as CanvasRenderingContext2D;
     const gpsMat = new StandardMaterial("cockpitGpsMat", scene);
     gpsMat.emissiveTexture = this.gpsTex;
-    gpsMat.emissiveColor = new Color3(0, 0, 0);
-    gpsMat.diffuseColor = new Color3(0, 0, 0);
+    gpsMat.diffuseTexture = this.gpsTex;
+    gpsMat.emissiveColor = new Color3(0.95, 1.0, 1.05);
+    gpsMat.diffuseColor = new Color3(0.5, 0.53, 0.56);
     gpsMat.specularColor = new Color3(0, 0, 0);
     gpsMat.disableLighting = true;
 
-    const gpsPlane = MeshBuilder.CreatePlane("cockpitGpsScreen", { width: 0.41, height: 0.235 }, scene);
+    const gpsPlane = MeshBuilder.CreatePlane("cockpitGpsScreen", { width: 0.40, height: 0.245 }, scene);
     gpsPlane.material = gpsMat;
-    // Proud in front of metallic bezel (+0.00, 2.21, 4.32) — 100% unobstructed above HUD!
-    gpsPlane.position.set(-0.02, 2.215, 4.265);
+    // Seated flush in the metallic bezel (+0.00, 2.21, 4.32) instead of floating
+    // proud of it like a loose tablet.
+    gpsPlane.position.set(-0.02, 2.20, 4.295);
     gpsPlane.rotation.set(0.05, -0.32, 0);
     gpsPlane.parent = cabAirRideParent;
     gpsPlane.isPickable = false;

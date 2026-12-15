@@ -565,6 +565,10 @@ export class Truck {
     // Live animated backlit cockpit gauges + embedded in-dash GPS satnav (2 draw calls)
     this.cockpitDisplays = new CockpitDisplays(scene, this.cabAirRideNode);
 
+    // Phase-5b procedural cockpit dash detail (bevelled binnacle, vents,
+    // switches, stalks, glovebox seams) merged into just 2 draw calls.
+    this.buildCockpitDashDetail();
+
     // Tractor 6 wheel stations (exact VehiclePhysics stations: steer @ z=3.90, bogies @ 0.75, -0.62)
     const tractorStations: [number, number, boolean][] = [
       [-1.02, this.wheelbase, true],
@@ -610,6 +614,138 @@ export class Truck {
 
   private headlightSpots: SpotLight[] = [];
   private headlightNightBoost = 0;
+
+  /**
+   * Phase-5b procedural cockpit dash detail (~45 parts merged into 2 draw
+   * calls): bevelled/recessed gauge binnacle hood, angled centre faceplate
+   * with louvered vents, toggle switches & knobs, extended column stalks,
+   * glovebox seams/handle and passenger grab rail. Pebble-grain bump via the
+   * shared micro-grain normal; matte IBL slashed for dash occlusion.
+   * Coordinates are cabAirRide local space matching coe-cab-interior.glb.
+   */
+  private buildCockpitDashDetail(): void {
+    const scene = this.scene;
+    const grain = createMicroGrainNormal(scene);
+    grain.level = 0.9;
+
+    let matteMat: Material;
+    let metalMat: Material;
+    if (USE_PBR) {
+      const mp = new PBRMaterial("cockpitDashPebbleMat", scene);
+      mp.albedoColor = new Color3(0.135, 0.15, 0.165);
+      mp.bumpTexture = grain;
+      mp.metallic = 0.0;
+      mp.roughness = 0.93;
+      mp.environmentIntensity = 0.18;
+      mp.maxSimultaneousLights = 6;
+      matteMat = mp;
+      const mt = new PBRMaterial("cockpitDashMetalMat", scene);
+      mt.albedoColor = new Color3(0.5, 0.54, 0.58);
+      mt.metallic = 0.85;
+      mt.roughness = 0.42;
+      mt.environmentIntensity = 0.5;
+      mt.maxSimultaneousLights = 6;
+      metalMat = mt;
+    } else {
+      const ms = new StandardMaterial("cockpitDashPebbleMat", scene);
+      ms.diffuseColor = new Color3(0.13, 0.145, 0.16);
+      ms.bumpTexture = grain;
+      ms.specularColor = new Color3(0.03, 0.03, 0.035);
+      matteMat = ms;
+      const mt2 = new StandardMaterial("cockpitDashMetalMat", scene);
+      mt2.diffuseColor = new Color3(0.42, 0.46, 0.5);
+      mt2.specularColor = new Color3(0.5, 0.52, 0.55);
+      metalMat = mt2;
+    }
+
+    const matteParts: Mesh[] = [];
+    const metalParts: Mesh[] = [];
+    const box = (
+      list: Mesh[], tag: string, w: number, h: number, d: number,
+      x: number, y: number, z: number, rx = 0, ry = 0, rz = 0,
+    ) => {
+      const m = MeshBuilder.CreateBox(tag, { width: w, height: h, depth: d }, scene);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      list.push(m);
+    };
+    const cyl = (
+      list: Mesh[], tag: string, dia: number, h: number,
+      x: number, y: number, z: number, rx = 0, ry = 0, rz = 0,
+    ) => {
+      const m = MeshBuilder.CreateCylinder(tag, { diameter: dia, height: h, tessellation: 14 }, scene);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      list.push(m);
+    };
+
+    // --- Recessed gauge binnacle: brow, cheeks, ledge, dark back panel ---
+    box(matteParts, "dashBrow", 0.74, 0.05, 0.32, -0.62, 2.25, 4.42, 0.38);
+    box(matteParts, "dashCheekL", 0.05, 0.28, 0.28, -0.98, 2.11, 4.43);
+    box(matteParts, "dashCheekR", 0.05, 0.28, 0.28, -0.26, 2.11, 4.43);
+    box(matteParts, "dashLedge", 0.72, 0.035, 0.20, -0.62, 1.95, 4.40, -0.25);
+    box(matteParts, "dashClusterBack", 0.70, 0.30, 0.02, -0.62, 2.09, 4.49);
+    box(metalParts, "dashBrowTrim", 0.70, 0.018, 0.02, -0.62, 2.195, 4.295, 0.38);
+
+    // --- Angled centre faceplate under the GPS + shelf ---
+    box(matteParts, "dashFaceplate", 0.52, 0.34, 0.035, 0.02, 1.97, 4.31, -0.12, -0.32);
+    box(matteParts, "dashShelf", 0.50, 0.04, 0.16, 0.0, 1.79, 4.28, 0, -0.32);
+    box(metalParts, "dashFaceTrim", 0.46, 0.02, 0.018, 0.02, 1.99, 4.285, -0.12, -0.32);
+    // Toggle switches + rotary knobs + hazard button on the faceplate
+    for (let i = 0; i < 6; i++) {
+      cyl(metalParts, `dashToggle${i}`, 0.022, 0.035, -0.16 + i * 0.072, 1.845, 4.265, Math.PI / 2);
+    }
+    cyl(metalParts, "dashKnobL", 0.06, 0.028, -0.09, 1.905, 4.275, Math.PI / 2);
+    cyl(metalParts, "dashKnobR", 0.06, 0.028, 0.13, 1.905, 4.275, Math.PI / 2);
+    box(metalParts, "dashHazardBtn", 0.042, 0.032, 0.02, 0.23, 1.935, 4.27, 0, -0.32);
+
+    // --- Louvered air vents (directly over the GLB vent rings) ---
+    for (const vx of [-1.04, -0.22, 0.96]) {
+      box(matteParts, "dashVentTop", 0.145, 0.018, 0.02, vx, 2.012, 4.175);
+      box(matteParts, "dashVentBot", 0.145, 0.018, 0.02, vx, 1.888, 4.175);
+      for (const dy of [-0.032, 0, 0.032]) {
+        box(matteParts, "dashVentSlat", 0.115, 0.015, 0.018, vx, 1.95 + dy, 4.168, 0.5);
+      }
+    }
+
+    // --- Steering column stalks, extended past the wheel rim ---
+    box(matteParts, "dashStalkL", 0.28, 0.02, 0.02, -0.80, 2.00, 4.04, 0, 0, 0.16);
+    box(matteParts, "dashStalkR", 0.28, 0.02, 0.02, -0.44, 2.00, 4.04, 0, 0, -0.16);
+    cyl(metalParts, "dashStalkTipL", 0.034, 0.035, -0.93, 2.022, 4.04, 0, 0, Math.PI / 2);
+    cyl(metalParts, "dashStalkTipR", 0.034, 0.035, -0.31, 2.022, 4.04, 0, 0, Math.PI / 2);
+    cyl(metalParts, "dashColumnCollar", 0.17, 0.05, -0.62, 1.93, 4.06, Math.PI / 2 - 0.5);
+
+    // --- Glovebox lid, seams, handle & passenger grab rail ---
+    box(matteParts, "dashGloveLid", 0.68, 0.24, 0.03, 0.72, 1.83, 4.215);
+    box(matteParts, "dashGloveSeamT", 0.68, 0.014, 0.015, 0.72, 1.945, 4.205);
+    box(matteParts, "dashGloveSeamB", 0.68, 0.014, 0.015, 0.72, 1.718, 4.205);
+    box(metalParts, "dashGloveHandle", 0.16, 0.022, 0.02, 0.58, 1.90, 4.195);
+    cyl(metalParts, "dashGrabRail", 0.028, 0.34, 0.92, 2.03, 4.22, 0, 0, Math.PI / 2);
+    box(metalParts, "dashGrabMountL", 0.03, 0.03, 0.05, 0.76, 2.03, 4.24);
+    box(metalParts, "dashGrabMountR", 0.03, 0.03, 0.05, 1.08, 2.03, 4.24);
+
+    // --- Long dash seams following the GLB tier front faces ---
+    box(matteParts, "dashSeamTop", 2.16, 0.016, 0.022, 0, 2.065, 4.125);
+    box(matteParts, "dashSeamLow", 2.14, 0.014, 0.02, 0, 1.70, 4.17);
+    box(metalParts, "dashPassTrim", 0.9, 0.02, 0.018, 0.62, 2.0, 4.19);
+
+    const mergedMatte = Mesh.MergeMeshes(matteParts, true, true, undefined, false, false);
+    if (mergedMatte) {
+      mergedMatte.name = "cockpitDashDetailMatte";
+      mergedMatte.material = matteMat;
+      mergedMatte.parent = this.cabAirRideNode;
+      mergedMatte.isPickable = false;
+      mergedMatte.receiveShadows = false;
+    }
+    const mergedMetal = Mesh.MergeMeshes(metalParts, true, true, undefined, false, false);
+    if (mergedMetal) {
+      mergedMetal.name = "cockpitDashDetailMetal";
+      mergedMetal.material = metalMat;
+      mergedMetal.parent = this.cabAirRideNode;
+      mergedMetal.isPickable = false;
+      mergedMetal.receiveShadows = false;
+    }
+  }
 
   /** Build real forward-projecting SpotLight headlight cones for night & tunnel driving! */
   private buildHeadlightSpotCones(): void {
@@ -804,9 +940,9 @@ export class Truck {
         srcMat.environmentIntensity = 1.72;
       } else if (key === "TruckMatte") {
         srcMat.bumpTexture = createMicroGrainNormal(this.scene);
-        srcMat.bumpTexture.level = 0.42;
-        srcMat.roughness = 0.88;
-        srcMat.environmentIntensity = 0.36;
+        srcMat.bumpTexture.level = 0.85;
+        srcMat.roughness = 0.9;
+        srcMat.environmentIntensity = 0.3;
       }
     }
 
@@ -1136,7 +1272,7 @@ export class Truck {
       this.cabInteriorMeshes.push(m);
     }
     for (const m of this.extractNodeMeshes(inst.rootNodes, "SteeringWheel")) {
-      m.material = this.resolveSharedHeroMaterial(m.material);
+      m.material = this.interiorOccludedMaterial(this.resolveSharedHeroMaterial(m.material));
       m.parent = wheelWrap;
       m.isPickable = false;
       this.cabInteriorMeshes.push(m);
