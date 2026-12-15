@@ -686,6 +686,7 @@ export function buildRoadEdgeSlice(
   sEndRaw: number,
   namePrefix: string,
   field?: TerrainField,
+  terrainGrid?: { minX: number; minZ: number; cell: number },
 ): { meshes: Mesh[]; shadowCasters: Mesh[] } {
   const sStart = Math.max(edge.trimStart, sStartRaw);
   const sEnd = Math.min(edge.length - edge.trimEnd, sEndRaw);
@@ -793,11 +794,32 @@ export function buildRoadEdgeSlice(
         const prof = [...profBase];
         // Gravel fade shoulder
         prof.push([shW + 0.55, -0.16, 1.05, 0.92, 0.94, 0.84]);
-        // Outer skirt vertex buried below grade, tinted olive-soil so the
-        // strip crossing the embankment reads as a muddy ditch edge (the
-        // dark gravel tint teeth-read as black triangles against grass).
-        void field;
-        prof.push([shW + 1.5, -0.62, 1.4, 0.50, 0.66, 0.42]);
+        // Outer skirt vertex conformed to the terrain CHUNK triangulation
+        // (same grid + diagonal split as buildTerrainPatchMesh), tucked
+        // 5 cm below the surface: the strip dives under the exact chunk
+        // triangles it crosses, so no saw-tooth teeth can show (analytic
+        // heights differ from the coarse 15 m grid by up to ~0.5 m).
+        let skDy = -0.62;
+        if (field && terrainGrid) {
+          const skX = s.x + nxDir * (hw + shW + 1.9);
+          const skZ = s.z + nzDir * (hw + shW + 1.9);
+          const cell = terrainGrid.cell;
+          const fx = (skX - terrainGrid.minX) / cell;
+          const fz = (skZ - terrainGrid.minZ) / cell;
+          const c0 = Math.floor(fx), r0 = Math.floor(fz);
+          const tx2 = fx - c0, tz2 = fz - r0;
+          const gx = terrainGrid.minX + c0 * cell;
+          const gz = terrainGrid.minZ + r0 * cell;
+          const h00 = field.getTerrainHeight(gx, gz);
+          const h10 = field.getTerrainHeight(gx + cell, gz);
+          const h01 = field.getTerrainHeight(gx, gz + cell);
+          const h11 = field.getTerrainHeight(gx + cell, gz + cell);
+          const chunkH = tx2 >= tz2
+            ? h00 + tx2 * (h10 - h00) + tz2 * (h11 - h10)
+            : h00 + tx2 * (h11 - h01) + tz2 * (h01 - h00);
+          skDy = chunkH - 0.05 - s.y - bankDy;
+        }
+        prof.push([shW + 1.9, skDy, 1.5, 0.66, 0.68, 0.58]);
         for (const [latOff, dy, uC, tr, tg, tb] of prof) {
           const lat = hw + latOff;
           pos.push(s.x + nxDir * lat, s.y + dy + bankDy, s.z + nzDir * lat);

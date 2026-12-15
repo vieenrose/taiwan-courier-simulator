@@ -1035,6 +1035,7 @@ export class ChunkStreamer {
         sl.sEnd,
         `rd_${cx}_${cz}_${i}`,
         this.field,
+        { minX: meta.minX, minZ: meta.minZ, cell: CHUNK_SIZE_M / (meta.hasTunnelPortal ? 36 : IS_LOW ? 16 : 24) },
       );
       rawMergeable.push(...built.meshes);
       shadowCasters.push(...built.shadowCasters);
