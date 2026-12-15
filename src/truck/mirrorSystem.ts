@@ -159,33 +159,33 @@ export class MirrorSystem {
         id: "leftMain",
         width: this.config.mainWidth,
         height: this.config.mainHeight,
-        fov: 0.78, // ~45 deg vFOV on 1:2 portrait => ~24 deg hFOV showing left trailer flank + left lane & ocean!
-        camLocal: [-1.52, 2.38, 4.52],
-        tgtLocal: [-2.65, 1.88, -12.0],
+        fov: 0.78, // angled slightly inboard so inner edge authentically frames cab door flank + trailer side + road!
+        camLocal: [-1.52, 2.38, 4.54],
+        tgtLocal: [-1.62, 1.92, -12.0],
       },
       {
         id: "rightMain",
         width: this.config.mainWidth,
         height: this.config.mainHeight,
-        fov: 0.82, // ~47 deg vFOV => ~25.5 deg hFOV showing right trailer flank + right shoulder & trees!
+        fov: 0.82,
         camLocal: [1.44, 2.38, 4.96],
-        tgtLocal: [2.60, 1.84, -12.0],
+        tgtLocal: [1.58, 1.88, -12.0],
       },
       {
         id: "leftWide",
         width: this.config.wideSize,
         height: this.config.wideSize,
-        fov: 1.06, // ~61 deg wide convex blind-spot mirror showing trailer axles & left flank!
-        camLocal: [-1.52, 2.00, 4.52],
-        tgtLocal: [-3.95, 1.12, -9.2],
+        fov: 1.18, // wide convex blind-spot mirror capturing cab step, trailer axles & adjacent lane!
+        camLocal: [-1.52, 2.00, 4.54],
+        tgtLocal: [-2.85, 1.05, -9.0],
       },
       {
         id: "rightWide",
         width: this.config.wideSize,
         height: this.config.wideSize,
-        fov: 1.10, // ~63 deg wide kerb/convex mirror showing right curb & rear wheels!
+        fov: 1.22,
         camLocal: [1.44, 2.00, 4.96],
-        tgtLocal: [3.95, 1.10, -9.2],
+        tgtLocal: [2.85, 1.02, -9.0],
       },
     ];
 

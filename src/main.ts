@@ -101,7 +101,7 @@ async function init(): Promise<void> {
       b.throttle, b.brake, b.steerLeft, b.steerRight, b.handbrake,
       b.hudMirrors, b.seatAdjust, b.freightMarket, b.garage, b.routeAdvisorMode, b.routeAdvisorTab,
       "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-      "Space", "PageUp", "PageDown", "Tab", "F2", "F3", "F4", "F5",
+      "Space", "PageUp", "PageDown", "Tab", "F2", "F3", "F4", "F5", "F6",
     ];
     if (gameKeys.includes(e.code)) e.preventDefault();
     keys.add(e.code);
@@ -199,6 +199,12 @@ async function init(): Promise<void> {
       if (e.code === b.lights) session.toggleLights();
       if (e.code === b.wipers) session.cycleWipers();
       if (e.code === b.lookCenter) session.centerLook();
+      if (e.code === "KeyH") {
+        const shown = hud.toggleCabHudOverlay();
+        hud.toast(shown ? "顯示完整 HUD" : "精簡駕駛艙 HUD（按 H 恢復）");
+      }
+      if (e.code === "KeyN") session.cycleTimeOfDayPreset();
+      if (e.code === "F6") session.toggleRain();
     }
     if (e.code === b.reset && session.started) session.resetTruckToRoad();
   });
@@ -340,6 +346,15 @@ async function init(): Promise<void> {
     setRouteAdvisorTab: (t: RouteAdvisorTab) => hud.setRouteAdvisorTab(t),
     setSignalPhase: (nodeId: string, group: 0 | 1 | null) => world.trafficLights.controller.setPhaseOverride(nodeId, group),
     reseedTraffic: (x = truck.x, z = truck.z) => world.reseedTrafficAround(x, z),
+    // Phase-5 Lighting, Shadows, 24h Day/Night, Rain & Clean Cab HUD hooks
+    setTimeOfDay: (hours: number) => session.setTimeOfDay(hours),
+    setTimeScale: (scale: number) => session.setTimeScale(scale),
+    setRainIntensity: (v: number) => session.setRainIntensity(v),
+    toggleRain: () => session.toggleRain(),
+    setShadowsEnabled: (v: boolean) => renderPipeline.setShadowsEnabled(v),
+    getShadowDiagnostics: () => renderPipeline.getShadowDiagnostics(),
+    toggleCabHud: (v?: boolean) => hud.toggleCabHudOverlay(v),
+    toggleLegacyDash: (v?: boolean) => hud.toggleLegacyDash(v),
     state: () => session.getDebugState(),
     truck, jobs: session.jobs, world, scene, engine,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,

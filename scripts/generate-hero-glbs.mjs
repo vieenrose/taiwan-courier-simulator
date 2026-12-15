@@ -54,27 +54,35 @@ const C = {
   EMERALD:      srgb(0.04, 0.37, 0.21, 1.0),
   GOLD:         srgb(0.90, 0.70, 0.18, 1.0),
   RED_ACCENT:   srgb(0.80, 0.12, 0.10, 1.0),
-  CONTAINER:    srgb(0.05, 0.39, 0.31, 1.0),
-  STRAP_ORANGE: srgb(0.97, 0.42, 0.04, 1.0),
-  CHROME:       srgb(0.90, 0.93, 0.96, 1.0),
+  CONTAINER:    srgb(0.05, 0.38, 0.30, 1.0),
+  CONTAINER_DK: srgb(0.03, 0.26, 0.20, 1.0),
+  GRIME_DARK:   srgb(0.20, 0.19, 0.17, 1.0),
+  STRAP_ORANGE: srgb(0.96, 0.40, 0.04, 1.0),
+  CHROME:       srgb(0.92, 0.94, 0.97, 1.0),
   ALUMINIUM:    srgb(0.76, 0.79, 0.82, 1.0),
   TIPPER_STEEL: srgb(0.56, 0.60, 0.65, 1.0),
   CHASSIS_DARK: srgb(0.18, 0.195, 0.22, 1.0),
-  TRIM_DARK:    srgb(0.13, 0.14, 0.16, 1.0),
-  RUBBER:       srgb(0.11, 0.115, 0.125, 1.0),
-  DASH:         srgb(0.17, 0.185, 0.21, 1.0),
-  DASH_MID:     srgb(0.24, 0.26, 0.29, 1.0),
+  TRIM_DARK:    srgb(0.11, 0.12, 0.135, 1.0),
+  FRIT_BLACK:   srgb(0.04, 0.045, 0.05, 1.0),
+  RUBBER:       srgb(0.15, 0.155, 0.165, 1.0),
+  DASH:         srgb(0.18, 0.195, 0.22, 1.0),
+  DASH_MID:     srgb(0.25, 0.27, 0.30, 1.0),
   CLOTH:        srgb(0.32, 0.35, 0.39, 1.0),
   HEADLINER:    srgb(0.68, 0.67, 0.63, 1.0),
-  WOOD:         srgb(0.62, 0.43, 0.24, 1.0),
-  LUMBER:       srgb(0.74, 0.56, 0.34, 1.0),
+  WOOD:         srgb(0.54, 0.38, 0.22, 1.0),
+  WOOD_DK:      srgb(0.36, 0.25, 0.15, 1.0),
+  LUMBER:       srgb(0.70, 0.53, 0.32, 1.0),
+  TARP_GREEN:   srgb(0.08, 0.34, 0.22, 1.0),
   GRAVEL:       srgb(0.56, 0.54, 0.50, 1.0),
-  GLASS_CLEAR:  srgb(0.68, 0.84, 0.92, 0.20),
-  GLASS_TINT:   srgb(0.12, 0.20, 0.26, 0.66),
+  GLASS_CLEAR:  srgb(0.46, 0.64, 0.76, 0.26),
+  GLASS_TINT:   srgb(0.09, 0.16, 0.22, 0.74),
   LAMP_WHITE:   srgb(0.99, 0.98, 0.92, 1.0),
   LAMP_AMBER:   srgb(0.98, 0.58, 0.08, 1.0),
   LAMP_RED:     srgb(0.92, 0.14, 0.09, 1.0),
 };
+function aoCol(rgba, ao) {
+  return [rgba[0] * ao, rgba[1] * ao, rgba[2] * ao, rgba[3]];
+}
 
 // ---------------------------------------------------------------------------
 // Smooth Automotive PrimBuilder with per-vertex linear COLOR_0
@@ -722,16 +730,16 @@ function generateCoeTractor() {
     );
     metal.col(C.CHROME).addFilletedBox(sx * 1.255, 1.66, 3.60, 0.035, 0.18, 0.06, 0.012, 2);
 
-    // Wheel-arch flare + 3-step aluminium cab boarding treads
+    // Wheel-arch flare + recessed 2-step cab boarding pocket cleanly BEHIND front steer axle (z = 3.16)!
     const archPts = [];
     for (let k = 0; k <= 12; k++) {
       const a = Math.PI * 0.08 + (Math.PI * 0.84) * (k / 12);
       archPts.push([sx * 1.24, 0.525 + Math.sin(a) * 0.62, 3.90 + Math.cos(a) * 0.64]);
     }
     matte.col(C.TRIM_DARK).addTube(archPts, 0.055, 0.045, 8, false, true);
-    matte.col(C.TRIM_DARK).addFilletedBox(sx * 1.10, 0.78, 3.90, 0.24, 0.54, 0.54, 0.03, 2);
-    for (const sy of [0.58, 0.80, 1.02]) {
-      metal.col(C.ALUMINIUM).addBox(sx * 1.17, sy, 3.90, 0.16, 0.03, 0.48);
+    matte.col(C.TRIM_DARK).addFilletedBox(sx * 1.12, 0.78, 3.16, 0.22, 0.54, 0.46, 0.03, 2);
+    for (const sy of [0.58, 0.82]) {
+      metal.col(C.ALUMINIUM).addBox(sx * 1.17, sy, 3.16, 0.14, 0.032, 0.42);
     }
   }
 
@@ -787,23 +795,27 @@ function generateCoeTractor() {
     paint.col(C.EMERALD).addFilletedBox(sx * 1.21, 1.32, 2.36, 0.06, 0.52, 0.56, 0.02, 2);
   }
 
-  // 1e. REAL TRANSPARENT CURVED PANORAMIC WINDSHIELD & SIDE DOOR GLASS
+  // 1e. REAL TRANSPARENT CURVED PANORAMIC WINDSHIELD (Hino 700 / Fuso Super Great) + BLACK CERAMIC FRIT BORDER!
   const wsGrid = [];
-  for (let r = 0; r <= 5; r++) {
-    const v = r / 5;
-    const y = 2.06 + v * 0.96;
-    const zBase = 4.815 - v * 0.255;
-    const halfW = 1.14 - v * 0.045;
+  for (let r = 0; r <= 6; r++) {
+    const v = r / 6;
+    const y = 2.04 + v * 0.99;
+    const zBase = 4.825 - v * 0.275;
+    const halfW = 1.15 - v * 0.048;
     const row = [];
-    for (let c = 0; c <= 12; c++) {
-      const u = (c / 12) * 2 - 1;
-      row.push([u * halfW, y, zBase + (1 - u * u) * (0.068 - v * 0.015)]);
+    for (let c = 0; c <= 14; c++) {
+      const u = (c / 14) * 2 - 1;
+      row.push([u * halfW, y, zBase + (1 - u * u) * (0.092 - v * 0.020)]);
     }
     wsGrid.push(row);
   }
   glass.col(C.GLASS_CLEAR).addSmoothGrid(wsGrid, { outwardHint: [0, 0.25, 1] });
-  matte.col(C.RUBBER).addTube(wsGrid[0], 0.020, 0.020, 6, false, false);
-  matte.col(C.RUBBER).addTube(wsGrid[wsGrid.length - 1], 0.020, 0.020, 6, false, false);
+  matte.col(C.FRIT_BLACK).addTube(wsGrid[0], 0.042, 0.022, 6, false, false);
+  matte.col(C.FRIT_BLACK).addTube(wsGrid[wsGrid.length - 1], 0.046, 0.022, 6, false, false);
+  matte.col(C.FRIT_BLACK).addTube(wsGrid.map((row) => row[0]), 0.040, 0.020, 6, false, false);
+  matte.col(C.FRIT_BLACK).addTube(wsGrid.map((row) => row[row.length - 1]), 0.040, 0.020, 6, false, false);
+  matte.col(C.TRIM_DARK).addFilletedBox(0, 1.99, 4.865, 2.04, 0.12, 0.075, 0.02, 2);
+  for (const gx of [-0.54, 0.54]) matte.col(C.FRIT_BLACK).addBox(gx, 1.99, 4.906, 0.62, 0.065, 0.014);
 
   for (const sx of [-1, 1]) {
     const doorGlass = [];
@@ -814,7 +826,7 @@ function generateCoeTractor() {
         const u = c / 4;
         const zFront = 4.70 - v * 0.19;
         const z = 3.50 + u * (zFront - 3.50);
-        const yBot = 2.06 - Math.max(0, u - 0.55) * 0.16;
+        const yBot = 2.06 - Math.max(0, u - 0.55) * 0.18;
         row.push([sx * (1.215 - v * 0.04 + Math.sin(v * Math.PI) * 0.012), yBot + v * (3.00 - yBot), z]);
       }
       doorGlass.push(row);
@@ -822,62 +834,79 @@ function generateCoeTractor() {
     glass.col(C.GLASS_CLEAR).addSmoothGrid(doorGlass, { outwardHint: [sx, 0, 0] });
   }
 
-  // 1f. Front Grille, Sculpted Bumper, Fictional Crest & Recessed LED Projector Headlamps
-  // Positioned cleanly flush ahead of the curved nose (z = 4.925) so cab shell never pokes through!
-  matte.col(C.TRIM_DARK).addFilletedBox(0, 1.56, 4.915, 1.78, 0.80, 0.08, 0.025, 2);
+  // 1f. Hino 700 / Fuso Super Great V-Stepped Chrome Grille, Corner Aero Deflectors & Deep Recessed Bumper Headlamps!
+  matte.col(C.FRIT_BLACK).addFilletedBox(0, 1.54, 4.905, 1.76, 0.78, 0.09, 0.03, 2);
   metal.col(C.CHROME).addTube(
-    [[-0.90, 1.94, 4.94], [0, 1.96, 4.968], [0.90, 1.94, 4.94], [0.82, 1.18, 4.94], [0, 1.16, 4.968], [-0.82, 1.18, 4.94]],
-    0.022, 0.022, 8, true, false,
+    [[-0.90, 1.92, 4.93], [0, 1.94, 4.978], [0.90, 1.92, 4.93], [0.76, 1.16, 4.93], [0, 1.14, 4.972], [-0.76, 1.16, 4.93]],
+    0.028, 0.026, 8, true, false,
   );
-  for (let gi = 0; gi < 4; gi++) {
-    const gy = 1.28 + gi * 0.195;
-    const hw = 0.78 + gi * 0.024;
+  for (let gi = 0; gi < 3; gi++) {
+    const gy = 1.29 + gi * 0.235;
+    const hw = 0.72 + gi * 0.055;
     const pts = [];
-    for (let c = 0; c <= 8; c++) {
-      const u = (c / 8) * 2 - 1;
-      pts.push([u * hw, gy, 4.952 + (1 - u * u) * 0.024]);
+    for (let c = 0; c <= 10; c++) {
+      const u = (c / 10) * 2 - 1;
+      pts.push([u * hw, gy, 4.958 + (1 - u * u) * 0.036]);
     }
-    metal.col(C.CHROME).addTube(pts, 0.018, 0.032, 8, false, true);
+    metal.col(C.CHROME).addTube(pts, 0.022, 0.038, 8, false, true);
+    matte.col(C.TRIM_DARK).addBox(0, gy - 0.06, 4.948, hw * 1.85, 0.035, 0.028);
   }
-  metal.col(C.CHROME).addFilletedBox(0, 1.99, 4.952, 0.42, 0.082, 0.04, 0.018, 2);
-  paint.col(C.GOLD).addFilletedBox(0, 1.99, 4.972, 0.24, 0.046, 0.02, 0.01, 2);
+  for (const sx of [-1, 1]) {
+    paint.col(C.WHITE).addFilletedBox(sx * 1.15, 1.66, 4.78, 0.16, 0.56, 0.24, 0.04, 2, [0, sx * -0.35, 0]);
+    matte.col(C.FRIT_BLACK).addBox(sx * 1.13, 1.66, 4.86, 0.055, 0.44, 0.09);
+  }
+  metal.col(C.CHROME).addFilletedBox(0, 1.96, 4.968, 0.46, 0.088, 0.04, 0.018, 2);
+  paint.col(C.GOLD).addFilletedBox(0, 1.96, 4.988, 0.22, 0.046, 0.02, 0.01, 2);
 
-  paint.col(C.WHITE).addFilletedBox(0, 0.80, 4.86, 2.48, 0.44, 0.30, 0.09, 3);
-  matte.col(C.TRIM_DARK).addFilletedBox(0, 0.80, 4.99, 1.14, 0.26, 0.05, 0.02, 2);
-  matte.col(C.TRIM_DARK).addFilletedBox(0, 0.50, 4.86, 2.26, 0.16, 0.14, 0.04, 2);
-  metal.col(C.ALUMINIUM).addFilletedBox(0, 0.38, 4.90, 2.18, 0.08, 0.08, 0.02, 2);
+  paint.col(C.WHITE).addFilletedBox(0, 0.79, 4.87, 2.48, 0.46, 0.34, 0.095, 3);
+  // Lower bumper air-intake panel cleanly proud of bumper face (no z-fighting!)
+  matte.col(C.TRIM_DARK).addFilletedBox(0, 0.80, 5.026, 1.08, 0.24, 0.05, 0.018, 2);
+  metal.col(C.ALUMINIUM).addBox(0, 0.69, 5.042, 0.84, 0.025, 0.07);
+  matte.col(C.TRIM_DARK).addFilletedBox(0, 0.49, 4.88, 2.28, 0.16, 0.15, 0.04, 2);
+  metal.col(C.ALUMINIUM).addFilletedBox(0, 0.37, 4.91, 2.18, 0.08, 0.08, 0.02, 2);
 
   for (const sx of [-1, 1]) {
-    matte.col(C.TRIM_DARK).addFilletedBox(sx * 0.94, 1.03, 4.88, 0.48, 0.035, 0.18, 0.01, 2);
-    matte.col(C.TRIM_DARK).addFilletedBox(sx * 0.95, 0.82, 4.985, 0.44, 0.28, 0.07, 0.025, 2);
-    metal.col(C.CHROME).addFilletedBox(sx * 0.95, 0.82, 4.995, 0.46, 0.30, 0.04, 0.03, 2);
-    lampW.col(C.LAMP_WHITE).addLathe([[0, 0.01], [0.025, 0.068], [0.04, 0.056]], "z", sx * 0.87, 0.86, 4.99, 14);
-    lampW.col(C.LAMP_WHITE).addLathe([[0, 0.01], [0.025, 0.056], [0.04, 0.044]], "z", sx * 1.03, 0.86, 4.99, 14);
-    lampW.col(C.LAMP_WHITE).addBox(sx * 0.95, 0.935, 5.018, 0.38, 0.024, 0.018);
-    lampA.col(C.LAMP_AMBER).addFilletedBox(sx * 0.95, 0.725, 5.012, 0.38, 0.062, 0.028, 0.012, 2);
-    glass.col(C.GLASS_CLEAR).addFilletedBox(sx * 0.95, 0.82, 5.028, 0.44, 0.28, 0.018, 0.02, 2);
-    lampW.col(C.LAMP_WHITE).addLathe([[0, 0.01], [0.02, 0.046], [0.03, 0.038]], "z", sx * 0.82, 0.50, 4.92, 12);
+    matte.col(C.FRIT_BLACK).addFilletedBox(sx * 0.94, 1.03, 4.90, 0.48, 0.04, 0.18, 0.01, 2);
+    matte.col(C.FRIT_BLACK).addFilletedBox(sx * 0.94, 0.81, 4.995, 0.48, 0.30, 0.09, 0.03, 2);
+    metal.col(C.CHROME).addFilletedBox(sx * 0.94, 0.81, 5.010, 0.44, 0.26, 0.045, 0.025, 2);
+    lampW.col(C.LAMP_WHITE).addLathe([[0, 0.01], [0.03, 0.072], [0.048, 0.058]], "z", sx * 0.85, 0.85, 5.005, 16);
+    lampW.col(C.LAMP_WHITE).addLathe([[0, 0.01], [0.03, 0.058], [0.045, 0.046]], "z", sx * 1.02, 0.85, 5.005, 16);
+    lampW.col(C.LAMP_WHITE).addBox(sx * 0.94, 0.935, 5.035, 0.40, 0.026, 0.018);
+    lampA.col(C.LAMP_AMBER).addFilletedBox(sx * 0.94, 0.715, 5.028, 0.40, 0.066, 0.03, 0.012, 2);
+    glass.col(C.GLASS_CLEAR).addFilletedBox(sx * 0.94, 0.81, 5.046, 0.48, 0.30, 0.018, 0.025, 2);
+    matte.col(C.FRIT_BLACK).addFilletedBox(sx * 0.84, 0.49, 4.93, 0.18, 0.12, 0.05, 0.015, 2);
+    lampW.col(C.LAMP_WHITE).addLathe([[0, 0.01], [0.022, 0.046], [0.032, 0.038]], "z", sx * 0.84, 0.49, 4.94, 12);
     lampA.col(C.LAMP_AMBER).addFilletedBox(sx * 1.255, 1.46, 4.52, 0.035, 0.07, 0.14, 0.012, 2);
   }
 
-  // 1g. External Side Mirror Housings & Japanese COE Loop-Arm Brackets
-  // Left (Driver, -X): Main @ (-1.42, 2.40, 4.66), Wide @ (-1.42, 2.02, 4.66)
-  matte.col(C.TRIM_DARK).addTube([[-1.20, 2.86, 4.54], [-1.42, 2.84, 4.64], [-1.42, 2.60, 4.66]], 0.016, 0.016, 8, false, true);
-  matte.col(C.TRIM_DARK).addTube([[-1.22, 1.96, 4.66], [-1.42, 1.90, 4.66], [-1.42, 2.02, 4.66]], 0.016, 0.016, 8, false, true);
-  matte.col(C.TRIM_DARK).addTube([[-1.42, 1.94, 4.67], [-1.42, 2.74, 4.67]], 0.015, 0.015, 8, false, true);
+  // 1g. External Side Mirror Housings, Japanese COE Loop Arms + Mandatory Taiwanese Blind-Spot Mirrors (照地鏡)!
+  matte.col(C.TRIM_DARK).addTube([[-1.20, 2.88, 4.54], [-1.42, 2.86, 4.64], [-1.42, 2.60, 4.66]], 0.018, 0.018, 8, false, true);
+  matte.col(C.TRIM_DARK).addTube([[-1.22, 1.96, 4.66], [-1.42, 1.90, 4.66], [-1.42, 2.02, 4.66]], 0.018, 0.018, 8, false, true);
+  matte.col(C.TRIM_DARK).addTube([[-1.42, 1.94, 4.67], [-1.42, 2.76, 4.67]], 0.016, 0.016, 8, false, true);
   matte.col(C.TRIM_DARK).addFilletedBox(-1.42, 2.40, 4.695, 0.23, 0.46, 0.075, 0.028, 2, [0, 0.22, 0]);
   matte.col(C.TRIM_DARK).addFilletedBox(-1.42, 2.02, 4.695, 0.22, 0.22, 0.070, 0.026, 2, [0, 0.22, 0]);
 
-  // Right (Passenger, +X) forward-swept Japanese COE arm: Main @ (+1.30, 2.40, 5.02), Wide @ (+1.30, 2.02, 5.02)
-  // Positioned so BOTH Left & Right 3D RTT mirrors sit cleanly inside default 72° LHD Cab View!
-  matte.col(C.TRIM_DARK).addTube([[1.18, 2.94, 4.50], [1.28, 2.92, 4.92], [1.30, 2.66, 5.02]], 0.016, 0.016, 8, false, true);
-  matte.col(C.TRIM_DARK).addTube([[1.22, 2.00, 4.72], [1.30, 1.94, 5.00], [1.30, 2.02, 5.02]], 0.016, 0.016, 8, false, true);
-  matte.col(C.TRIM_DARK).addTube([[1.30, 1.96, 5.03], [1.30, 2.74, 5.03]], 0.015, 0.015, 8, false, true);
+  matte.col(C.TRIM_DARK).addTube([[1.18, 2.94, 4.50], [1.28, 2.92, 4.92], [1.30, 2.66, 5.02]], 0.018, 0.018, 8, false, true);
+  matte.col(C.TRIM_DARK).addTube([[1.22, 2.00, 4.72], [1.30, 1.94, 5.00], [1.30, 2.02, 5.02]], 0.018, 0.018, 8, false, true);
+  matte.col(C.TRIM_DARK).addTube([[1.30, 1.96, 5.03], [1.30, 2.76, 5.03]], 0.016, 0.016, 8, false, true);
   matte.col(C.TRIM_DARK).addFilletedBox(1.30, 2.40, 5.055, 0.23, 0.46, 0.075, 0.028, 2, [0, -0.36, 0]);
   matte.col(C.TRIM_DARK).addFilletedBox(1.30, 2.02, 5.055, 0.22, 0.22, 0.070, 0.026, 2, [0, -0.36, 0]);
-  // Front kerb proximity mirror hood over right windshield corner
-  matte.col(C.TRIM_DARK).addTube([[1.08, 3.06, 4.54], [1.18, 3.08, 5.00]], 0.014, 0.014, 8, false, true);
-  matte.col(C.TRIM_DARK).addFilletedBox(1.18, 3.03, 5.02, 0.18, 0.16, 0.07, 0.03, 2, [0.42, -0.45, 0]);
+
+  // Mandatory Taiwanese/Japanese FRONT convex blind-spot mirror (車前照地鏡) on curved gooseneck arm over windshield!
+  metal.col(C.CHROME).addTube(
+    [[0.78, 3.04, 4.56], [0.84, 3.12, 4.86], [0.64, 3.08, 5.14], [0.56, 2.98, 5.18]],
+    0.015, 0.014, 8, false, true,
+  );
+  matte.col(C.TRIM_DARK).addLathe([[0, 0.01], [0.04, 0.115], [0.06, 0.125], [0.07, 0.115]], "y", 0.56, 2.92, 5.18, 16);
+  metal.col(C.CHROME).addLathe([[0, 0.005], [0.015, 0.105]], "y", 0.56, 2.91, 5.18, 16);
+
+  // Mandatory Taiwanese/Japanese PASSENGER-SIDE kerb under-mirror (車側照地鏡) angled down over right front wheel!
+  metal.col(C.CHROME).addTube(
+    [[1.18, 2.98, 4.24], [1.44, 2.98, 4.26], [1.48, 2.86, 4.28]],
+    0.014, 0.013, 8, false, true,
+  );
+  matte.col(C.TRIM_DARK).addFilletedBox(1.48, 2.82, 4.28, 0.22, 0.08, 0.26, 0.03, 2, [0.32, 0, -0.45]);
+  metal.col(C.CHROME).addBox(1.47, 2.78, 4.28, 0.18, 0.02, 0.22);
 
   // ---------------- NODE 2: TractorChassis (3 primitives total!) ----------------
   const ch = makeBucketMap(idx);
@@ -946,14 +975,24 @@ function generateCoeTractor() {
     return [{ builder: b, materialIndex: idx.TruckMatte }];
   };
 
-  // ---------------- NODES 5 & 6: Universal 22.5" Deep-Dished Wheel Prototypes (2 draw calls for ALL 18 wheels!) ----------------
-  // Thin-instanced 18x for tyres (2 steer + 8 drive duals + 8/6 trailer) & 12x for rims = ONLY 2 DRAW CALLS!
+  // ---------------- NODES 5 & 6: Universal 22.5" Deep-Dished Wheel Prototypes (Clean Highway Profile + Subtle Shoulder Sipes!) ----------------
   const wheelTire = new PrimBuilder();
   wheelTire.col(C.RUBBER).addLathe([
-    [-0.142, 0.290], [-0.148, 0.368], [-0.142, 0.450], [-0.118, 0.506],
-    [-0.082, 0.523], [0.0, 0.525], [0.082, 0.523],
-    [0.118, 0.506], [0.142, 0.450], [0.148, 0.368], [0.142, 0.290],
-  ], "x", 0, 0, 0, 28);
+    [-0.144, 0.290], [-0.152, 0.355], [-0.150, 0.435], [-0.130, 0.495],
+    [-0.106, 0.522], [-0.078, 0.525], [-0.068, 0.514], [-0.056, 0.525],
+    [-0.012, 0.525], [ 0.000, 0.514], [ 0.012, 0.525],
+    [ 0.056, 0.525], [ 0.068, 0.514], [ 0.078, 0.525], [ 0.106, 0.522],
+    [ 0.130, 0.495], [ 0.150, 0.435], [ 0.152, 0.355], [ 0.144, 0.290],
+  ], "x", 0, 0, 0, 36);
+  // Subtle flush shoulder rib accents seated INSIDE the 0.525 highway tyre contour (never cogwheel spikes!)
+  for (let ti = 0; ti < 24; ti++) {
+    const a = (ti / 24) * Math.PI * 2;
+    const cy = Math.cos(a) * 0.488;
+    const cz = Math.sin(a) * 0.488;
+    for (const sx of [-0.126, 0.126]) {
+      wheelTire.col(aoCol(C.RUBBER, 0.78)).addBox(sx, cy, cz, 0.018, 0.022, 0.028);
+    }
+  }
 
   const wheelRim = new PrimBuilder();
   wheelRim.col(C.CHROME).addLathe([
@@ -995,61 +1034,71 @@ function generateCabInterior() {
   const matte = st.get("TruckMatte");
   const metal = st.get("TruckMetallic");
 
-  // Wrap-around multi-tier dark charcoal dashboard
-  matte.col(C.DASH).addFilletedBox(0, 1.98, 4.44, 2.24, 0.14, 0.62, 0.045, 2);
-  matte.col(C.DASH).addFilletedBox(0, 1.72, 4.40, 2.22, 0.42, 0.48, 0.04, 2);
-  // Sleek low-profile Hooded Instrument Cluster Binnacle ahead of LHD driver (-0.62)
-  matte.col(C.DASH_MID).addFilletedBox(-0.62, 2.20, 4.45, 0.64, 0.036, 0.26, 0.016, 2);
-  matte.col(C.DASH_MID).addFilletedBox(-0.92, 2.08, 4.45, 0.042, 0.24, 0.26, 0.016, 2);
-  matte.col(C.DASH_MID).addFilletedBox(-0.32, 2.08, 4.45, 0.042, 0.24, 0.26, 0.016, 2);
-  matte.col(C.TRIM_DARK).addBox(-0.62, 2.07, 4.50, 0.60, 0.24, 0.04);
+  // Wrap-around bevelled multi-tier Japanese COE dashboard with baked interior Ambient Occlusion!
+  matte.col(aoCol(C.DASH_MID, 0.96)).addFilletedBox(0, 1.99, 4.45, 2.24, 0.13, 0.64, 0.055, 3);
+  matte.col(aoCol(C.DASH, 0.72)).addFilletedBox(0, 1.83, 4.41, 2.22, 0.24, 0.50, 0.045, 3);
+  matte.col(aoCol(C.DASH, 0.40)).addFilletedBox(0, 1.59, 4.38, 2.20, 0.28, 0.44, 0.04, 2);
+  metal.col(aoCol(C.ALUMINIUM, 0.85)).addFilletedBox(0.55, 1.94, 4.14, 0.92, 0.024, 0.028, 0.01, 2);
 
-  // Elevated Angled Center Satnav Console framing the Live Embedded In-Dash GPS (recessed cleanly behind screen!)
-  matte.col(C.DASH_MID).addFilletedBox(0.02, 2.04, 4.44, 0.52, 0.44, 0.24, 0.03, 2, [0, -0.32, 0]);
-  metal.col(C.ALUMINIUM).addFilletedBox(0.00, 2.21, 4.32, 0.45, 0.27, 0.025, 0.012, 2, [0, -0.32, 0]);
-  for (const vx of [-0.08, 0.04, 0.16]) metal.col(C.ALUMINIUM).addLathe([[0, 0.022], [0.025, 0.020]], "z", vx, 1.90, 4.28, 12);
+  // Sculpted rounded Instrument Cluster Binnacle hood (deep AO inside gauge recess!)
+  matte.col(aoCol(C.DASH_MID, 0.94)).addFilletedBox(-0.62, 2.21, 4.44, 0.66, 0.046, 0.28, 0.022, 3);
+  matte.col(aoCol(C.DASH, 0.72)).addFilletedBox(-0.93, 2.09, 4.44, 0.050, 0.24, 0.28, 0.022, 3);
+  matte.col(aoCol(C.DASH, 0.72)).addFilletedBox(-0.31, 2.09, 4.44, 0.050, 0.24, 0.28, 0.022, 3);
+  matte.col(aoCol(C.TRIM_DARK, 0.34)).addBox(-0.62, 2.07, 4.50, 0.60, 0.24, 0.04);
+
+  // Elevated Angled Center Satnav Console framing the Live Embedded In-Dash GPS (kept flush at exact (0.00, 2.21, 4.32)!)
+  matte.col(aoCol(C.DASH_MID, 0.76)).addFilletedBox(0.02, 2.04, 4.44, 0.52, 0.44, 0.24, 0.035, 3, [0, -0.32, 0]);
+  metal.col(aoCol(C.ALUMINIUM, 0.84)).addFilletedBox(0.00, 2.21, 4.32, 0.45, 0.27, 0.025, 0.014, 2, [0, -0.32, 0]);
+  for (const vx of [-0.08, 0.04, 0.16]) metal.col(aoCol(C.CHROME, 0.80)).addLathe([[0, 0.022], [0.025, 0.020]], "z", vx, 1.90, 4.28, 12);
   matte.col(C.RED_ACCENT).addFilletedBox(0.24, 1.92, 4.29, 0.042, 0.036, 0.024, 0.008, 1);
 
-  // Passenger dash glovebox + HVAC air-vent trim rings + floor mat + pedals
-  matte.col(C.DASH).addFilletedBox(0.70, 1.84, 4.34, 0.68, 0.26, 0.22, 0.03, 2);
+  // Passenger dash glovebox + louvered AC air-vent trim rings + dark recessed vent cores
+  matte.col(aoCol(C.DASH, 0.62)).addFilletedBox(0.70, 1.84, 4.34, 0.68, 0.26, 0.22, 0.035, 2);
   metal.col(C.CHROME).addBox(0.58, 1.90, 4.22, 0.14, 0.024, 0.02);
-  for (const vx of [-1.04, -0.22, 0.96]) metal.col(C.ALUMINIUM).addFilletedBox(vx, 1.95, 4.22, 0.12, 0.11, 0.04, 0.015, 2);
+  for (const vx of [-1.04, -0.22, 0.96]) {
+    metal.col(aoCol(C.ALUMINIUM, 0.78)).addFilletedBox(vx, 1.95, 4.22, 0.13, 0.11, 0.04, 0.015, 2);
+    matte.col(aoCol(C.FRIT_BLACK, 0.40)).addBox(vx, 1.95, 4.205, 0.10, 0.08, 0.022);
+  }
 
-  // Center doghouse console & pneumatic parking/trailer air-brake valves
-  matte.col(C.DASH).addFilletedBox(0, 1.44, 3.68, 0.48, 0.34, 1.08, 0.05, 2);
+  // Center doghouse console & pneumatic parking/trailer air-brake valves (deep floor AO!)
+  matte.col(aoCol(C.DASH, 0.42)).addFilletedBox(0, 1.44, 3.68, 0.48, 0.34, 1.08, 0.05, 2);
   matte.col(C.RED_ACCENT).addLathe([[0, 0.026], [0.04, 0.024]], "y", -0.14, 1.62, 3.96, 10);
   metal.col(C.GOLD).addLathe([[0, 0.026], [0.04, 0.024]], "y", -0.04, 1.62, 3.96, 10);
 
-  // Footwell & pedals + steering column + turn/retarder stalks
-  matte.col(C.TRIM_DARK).addBox(0, 1.24, 3.74, 2.22, 0.05, 1.88);
-  metal.col(C.ALUMINIUM).addFilletedBox(-0.46, 1.38, 4.44, 0.065, 0.18, 0.03, 0.01, 1, [-0.55, 0, 0]);
-  metal.col(C.ALUMINIUM).addFilletedBox(-0.62, 1.42, 4.42, 0.11, 0.13, 0.03, 0.01, 1, [-0.50, 0, 0]);
-  matte.col(C.TRIM_DARK).addLathe([[0, 0.052], [0.44, 0.062]], "z", -0.62, 1.90, 4.04, 12);
-  matte.col(C.TRIM_DARK).addTube([[-0.64, 1.92, 4.10], [-0.82, 1.97, 4.10]], 0.010, 0.010, 6, false, true);
-  matte.col(C.TRIM_DARK).addTube([[-0.60, 1.92, 4.10], [-0.42, 1.97, 4.10]], 0.010, 0.010, 6, false, true);
+  // Deeply shadowed Footwell (AO 0.26!) + pedals + sculpted steering column + chunky dual stalks!
+  matte.col(aoCol(C.TRIM_DARK, 0.26)).addBox(0, 1.24, 3.74, 2.22, 0.05, 1.88);
+  metal.col(aoCol(C.ALUMINIUM, 0.44)).addFilletedBox(-0.46, 1.38, 4.44, 0.065, 0.18, 0.03, 0.01, 1, [-0.55, 0, 0]);
+  metal.col(aoCol(C.ALUMINIUM, 0.44)).addFilletedBox(-0.62, 1.42, 4.42, 0.11, 0.13, 0.03, 0.01, 1, [-0.50, 0, 0]);
+  matte.col(aoCol(C.TRIM_DARK, 0.56)).addLathe([[0, 0.058], [0.46, 0.072]], "z", -0.62, 1.90, 4.02, 14);
+  // Left indicator/headlight stalk + Right wiper/exhaust-brake retarder stalk with chrome collar tips!
+  matte.col(C.TRIM_DARK).addTube([[-0.65, 1.94, 4.06], [-0.84, 2.00, 4.04], [-0.89, 2.01, 4.03]], 0.013, 0.016, 8, false, true);
+  metal.col(C.CHROME).addLathe([[0, 0.017], [0.018, 0.017]], "x", -0.84, 2.00, 4.04, 10);
+  matte.col(C.TRIM_DARK).addTube([[-0.59, 1.94, 4.06], [-0.40, 2.00, 4.04], [-0.35, 2.01, 4.03]], 0.013, 0.016, 8, false, true);
+  metal.col(C.CHROME).addLathe([[0, 0.017], [0.018, 0.017]], "x", -0.40, 2.00, 4.04, 10);
 
-  // Interior A-pillar grab handles, door panels, armrests, sun visors, headliner, overhead cubbies
+  // Interior A-pillar grab handles, vertical-AO door panels, armrests, sun visors, headliner
   for (const sx of [-1, 1]) {
-    metal.col(C.ALUMINIUM).addTube(
+    metal.col(aoCol(C.ALUMINIUM, 0.82)).addTube(
       [[sx * 1.12, 2.20, 4.62], [sx * 1.07, 2.24, 4.58], [sx * 1.06, 2.66, 4.49], [sx * 1.11, 2.70, 4.53]],
       0.016, 0.016, 8, false, true,
     );
-    matte.col(C.DASH).addFilletedBox(sx * 1.15, 1.66, 3.96, 0.08, 0.78, 1.24, 0.025, 2);
-    matte.col(C.CLOTH).addFilletedBox(sx * 1.10, 1.78, 3.92, 0.09, 0.10, 0.72, 0.025, 2);
+    matte.col(aoCol(C.DASH, 0.42)).addFilletedBox(sx * 1.15, 1.56, 3.96, 0.08, 0.56, 1.24, 0.025, 2);
+    matte.col(aoCol(C.DASH_MID, 0.78)).addFilletedBox(sx * 1.15, 1.94, 3.96, 0.08, 0.24, 1.24, 0.025, 2);
+    matte.col(aoCol(C.CLOTH, 0.72)).addFilletedBox(sx * 1.10, 1.78, 3.92, 0.09, 0.10, 0.72, 0.025, 2);
     metal.col(C.CHROME).addBox(sx * 1.11, 1.92, 4.24, 0.025, 0.035, 0.14);
-    matte.col(C.HEADLINER).addFilletedBox(sx * 0.56, 2.94, 4.44, 0.76, 0.14, 0.03, 0.015, 2, [0.35, 0, 0]);
+    matte.col(aoCol(C.HEADLINER, 0.76)).addFilletedBox(sx * 0.56, 2.94, 4.44, 0.76, 0.14, 0.03, 0.015, 2, [0.35, 0, 0]);
   }
-  matte.col(C.HEADLINER).addFilletedBox(0, 3.06, 3.64, 2.18, 0.06, 1.84, 0.03, 2);
-  matte.col(C.DASH_MID).addFilletedBox(0, 2.96, 4.18, 2.02, 0.18, 0.44, 0.03, 2);
-  matte.col(C.CLOTH).addFilletedBox(0, 2.14, 2.80, 2.22, 1.76, 0.08, 0.03, 2);
+  matte.col(aoCol(C.HEADLINER, 0.72)).addFilletedBox(0, 3.06, 3.64, 2.18, 0.06, 1.84, 0.03, 2);
+  matte.col(aoCol(C.DASH_MID, 0.52)).addFilletedBox(0, 2.96, 4.18, 2.02, 0.18, 0.44, 0.03, 2);
+  matte.col(aoCol(C.CLOTH, 0.56)).addFilletedBox(0, 2.14, 2.80, 2.22, 1.76, 0.08, 0.03, 2);
 
-  // Sculpted Air-Ride LHD Driver & Passenger Seats (backrest at z = 3.14, cleanly behind eye z = 3.54!)
+  // Sculpted Air-Ride LHD Driver & Passenger Seats (shaded lower pedestal AO!)
   for (const sx of [-0.62, 0.62]) {
-    matte.col(C.TRIM_DARK).addFilletedBox(sx, 1.44, 3.44, 0.42, 0.38, 0.44, 0.04, 2);
-    matte.col(C.CLOTH).addFilletedBox(sx, 1.70, 3.48, 0.54, 0.14, 0.52, 0.05, 2);
-    matte.col(C.CLOTH).addFilletedBox(sx, 2.16, 3.16, 0.52, 0.78, 0.15, 0.055, 2, [-0.14, 0, 0]);
-    for (const bx of [-0.24, 0.24]) matte.col(C.DASH).addFilletedBox(sx + bx, 2.14, 3.21, 0.09, 0.62, 0.12, 0.035, 2, [-0.14, 0, 0]);
-    matte.col(C.CLOTH).addFilletedBox(sx, 2.66, 3.09, 0.28, 0.24, 0.12, 0.05, 2, [-0.10, 0, 0]);
+    matte.col(aoCol(C.TRIM_DARK, 0.34)).addFilletedBox(sx, 1.44, 3.44, 0.42, 0.38, 0.44, 0.04, 2);
+    matte.col(aoCol(C.CLOTH, 0.66)).addFilletedBox(sx, 1.70, 3.48, 0.54, 0.14, 0.52, 0.05, 2);
+    matte.col(aoCol(C.CLOTH, 0.80)).addFilletedBox(sx, 2.16, 3.16, 0.52, 0.78, 0.15, 0.055, 2, [-0.14, 0, 0]);
+    for (const bx of [-0.24, 0.24]) matte.col(aoCol(C.DASH, 0.72)).addFilletedBox(sx + bx, 2.14, 3.21, 0.09, 0.62, 0.12, 0.035, 2, [-0.14, 0, 0]);
+    matte.col(aoCol(C.CLOTH, 0.86)).addFilletedBox(sx, 2.66, 3.09, 0.28, 0.24, 0.12, 0.05, 2, [-0.10, 0, 0]);
   }
 
   // ---------------- NODE 2: SteeringWheel (1 primitive!) ----------------
@@ -1199,28 +1248,40 @@ function generateTrailerContainer() {
 
   const zFront = 0.42, zRear = -11.77, yBot = 1.36, yTop = 4.00;
   const zMid = (zFront + zRear) * 0.5, yMid = (yBot + yTop) * 0.5;
-  paint.col(C.CONTAINER).addBox(0, yMid, zMid, 2.34, yTop - yBot - 0.08, zFront - zRear - 0.08);
-  for (let i = 0; i < 36; i++) {
-    const rz = zRear + 0.34 + i * ((zFront - zRear - 0.68) / 35);
-    for (const sx of [-1, 1]) paint.col(C.CONTAINER).addBox(sx * 1.195, yMid, rz, 0.055, 2.34, 0.15);
-  }
-  for (let i = 0; i < 24; i++) {
-    const rz = zRear + 0.4 + i * ((zFront - zRear - 0.8) / 23);
-    paint.col(C.CONTAINER).addBox(0, yTop - 0.015, rz, 2.22, 0.04, 0.20);
-  }
-  for (const sx of [-1.14, 1.14]) {
-    metal.col(C.CHASSIS_DARK).addBox(sx, yBot + 0.07, zMid, 0.16, 0.15, zFront - zRear);
-    metal.col(C.CHASSIS_DARK).addBox(sx, yTop - 0.07, zMid, 0.16, 0.15, zFront - zRear);
-    for (const sz of [zFront - 0.08, zRear + 0.08]) {
-      metal.col(C.CHASSIS_DARK).addBox(sx, yMid, sz, 0.18, yTop - yBot, 0.18);
-      metal.col(C.CHASSIS_DARK).addFilletedBox(sx * 1.02, yBot + 0.08, sz, 0.22, 0.18, 0.22, 0.02, 1);
-      metal.col(C.CHASSIS_DARK).addFilletedBox(sx * 1.02, yTop - 0.08, sz, 0.22, 0.18, 0.22, 0.02, 1);
+  paint.col(C.CONTAINER_DK).addBox(0, yMid, zMid, 2.30, yTop - yBot - 0.10, zFront - zRear - 0.10);
+  for (let i = 0; i < 44; i++) {
+    const rz = zRear + 0.30 + i * ((zFront - zRear - 0.60) / 43);
+    for (const sx of [-1, 1]) {
+      paint.col(C.CONTAINER).addBox(sx * 1.195, yMid + 0.08, rz, 0.075, 2.18, 0.13);
+      paint.col(C.GRIME_DARK).addBox(sx * 1.196, yBot + 0.22, rz, 0.076, 0.22, 0.13);
     }
   }
-  for (const sx of [-1, 1]) paint.col(C.IVORY).addBox(sx * 1.226, 2.92, zMid, 0.014, 0.34, 9.60);
-  for (const lx of [-0.62, -0.22, 0.22, 0.62]) {
-    metal.col(C.CHROME).addLathe([[0, 0.018], [2.38, 0.018]], "y", lx, yBot + 0.14, zRear - 0.04, 8);
-    metal.col(C.CHROME).addBox(lx + 0.05, 2.15, zRear - 0.06, 0.15, 0.04, 0.03);
+  for (let i = 0; i < 28; i++) {
+    const rz = zRear + 0.38 + i * ((zFront - zRear - 0.76) / 27);
+    paint.col(C.CONTAINER).addBox(0, yTop - 0.015, rz, 2.22, 0.045, 0.18);
+  }
+  for (const sx of [-1.14, 1.14]) {
+    metal.col(C.CHASSIS_DARK).addBox(sx, yBot + 0.07, zMid, 0.17, 0.16, zFront - zRear);
+    metal.col(C.CHASSIS_DARK).addBox(sx, yTop - 0.07, zMid, 0.17, 0.16, zFront - zRear);
+    for (const sz of [zFront - 0.08, zRear + 0.08]) {
+      metal.col(C.CHASSIS_DARK).addBox(sx, yMid, sz, 0.20, yTop - yBot, 0.20);
+      metal.col(C.ALUMINIUM).addFilletedBox(sx * 1.03, yBot + 0.09, sz, 0.24, 0.20, 0.24, 0.02, 1);
+      metal.col(C.ALUMINIUM).addFilletedBox(sx * 1.03, yTop - 0.09, sz, 0.24, 0.20, 0.24, 0.02, 1);
+      b.get("TruckMatte").col(C.FRIT_BLACK).addBox(sx * 1.14, yBot + 0.09, sz, 0.04, 0.08, 0.11);
+      b.get("TruckMatte").col(C.FRIT_BLACK).addBox(sx * 1.14, yTop - 0.09, sz, 0.04, 0.08, 0.11);
+    }
+  }
+  b.get("TruckMatte").col(C.FRIT_BLACK).addBox(0, yMid, zRear - 0.02, 0.04, 2.42, 0.03);
+  for (const lx of [-0.66, -0.24, 0.24, 0.66]) {
+    metal.col(C.CHROME).addLathe([[0, 0.020], [2.42, 0.020]], "y", lx, yBot + 0.12, zRear - 0.055, 8);
+    metal.col(C.CHROME).addBox(lx + 0.06, 2.15, zRear - 0.075, 0.18, 0.045, 0.035);
+    metal.col(C.CHASSIS_DARK).addBox(lx, yTop - 0.16, zRear - 0.04, 0.09, 0.11, 0.06);
+    metal.col(C.CHASSIS_DARK).addBox(lx, yBot + 0.16, zRear - 0.04, 0.09, 0.11, 0.06);
+  }
+  for (const sx of [-1.12, 1.12]) {
+    for (const hy of [1.65, 2.28, 2.95, 3.62]) {
+      metal.col(C.CHASSIS_DARK).addFilletedBox(sx, hy, zRear - 0.03, 0.14, 0.09, 0.07, 0.01, 1);
+    }
   }
 
   const res = buildMultiNodeGlb("TrailerContainer40ft", materials, [
@@ -1251,37 +1312,96 @@ function generateTrailerFlatbed() {
     metal.col(C.ALUMINIUM).addBox(sx * 1.28, 1.33, -5.65, 0.05, 0.12, 12.60);
     for (let pz = 0.2; pz >= -11.4; pz -= 1.15) metal.col(C.CHASSIS_DARK).addBox(sx * 1.26, 1.33, pz, 0.08, 0.13, 0.09);
   }
-  // Hardwood timber deck + front headache rack
-  matte.col(C.WOOD).addBox(0, 1.40, -5.65, 2.38, 0.05, 12.46);
+  // Weathered multi-plank hardwood timber deck (10 individual weathered boards + dark seam grooves!)
+  matte.col(C.TRIM_DARK).addBox(0, 1.385, -5.65, 2.40, 0.04, 12.48);
+  for (let pi = 0; pi < 10; pi++) {
+    const px = -1.08 + pi * 0.24;
+    const tone = 0.78 + ((pi * 37) % 11) * 0.035;
+    matte.col(aoCol(pi % 2 === 0 ? C.WOOD : C.WOOD_DK, tone)).addBox(px, 1.41, -5.65, 0.224, 0.032, 12.44);
+  }
   metal.col(C.ALUMINIUM).addFilletedBox(0, 2.46, 0.62, 2.46, 2.08, 0.12, 0.03, 2);
   metal.col(C.CHASSIS_DARK).addBox(0, 2.98, 0.62, 1.42, 0.66, 0.14);
   for (let gx = -0.58; gx <= 0.58; gx += 0.19) metal.col(C.ALUMINIUM).addBox(gx, 2.98, 0.62, 0.03, 0.62, 0.16);
 
-  // Stacked lumber packs + structural steel I-beams + emerald tarped heavy machinery
-  for (const lz of [-0.8, -2.5, -4.2, -5.8, -7.8, -9.8]) matte.col(C.TRIM_DARK).addBox(0, 1.46, lz, 2.18, 0.08, 0.12);
-  matte.col(C.LUMBER).addFilletedBox(-0.56, 1.98, -2.50, 0.98, 0.94, 4.45, 0.03, 2);
-  matte.col(C.LUMBER).addFilletedBox(0.56, 1.98, -2.50, 0.98, 0.94, 4.45, 0.03, 2);
-  matte.col(C.WOOD).addFilletedBox(0, 2.74, -2.50, 1.62, 0.58, 4.30, 0.03, 2);
+  // Wooden pallets + dunnage timbers + realistic layered lumber stacks + steel I-beams!
+  for (const lz of [-0.6, -1.7, -2.8, -3.9, -5.0, -6.4, -7.8, -9.2, -10.4]) {
+    matte.col(C.WOOD_DK).addBox(0, 1.47, lz, 2.18, 0.09, 0.13);
+    for (const px of [-0.92, 0, 0.92]) matte.col(C.TRIM_DARK).addBox(px, 1.44, lz, 0.14, 0.06, 0.15);
+  }
+  for (const tierY of [1.72, 2.04, 2.34]) {
+    matte.col(aoCol(C.LUMBER, 0.88 + (tierY - 1.72) * 0.18)).addFilletedBox(-0.56, tierY, -2.50, 0.98, 0.28, 4.45, 0.02, 2);
+    matte.col(aoCol(C.LUMBER, 0.84 + (tierY - 1.72) * 0.20)).addFilletedBox(0.56, tierY, -2.50, 0.98, 0.28, 4.45, 0.02, 2);
+  }
+  matte.col(C.WOOD).addFilletedBox(0, 2.74, -2.50, 1.62, 0.52, 4.30, 0.03, 2);
   for (const bx of [-0.86, -0.56, -0.26]) {
     metal.col(C.ALUMINIUM).addBox(bx, 1.72, -8.30, 0.22, 0.42, 5.50);
     metal.col(C.CHASSIS_DARK).addBox(bx, 1.72, -8.30, 0.06, 0.34, 5.52);
   }
-  paint.col(C.EMERALD).addFilletedBox(0.46, 2.12, -7.85, 1.18, 1.24, 3.60, 0.08, 2);
+
+  // Draped folded green canvas tarp over heavy machinery (sculpted smooth multi-crease vertex grid!)
+  {
+    const tarpGrid = [];
+    const tRows = 12, tCols = 11;
+    for (let r = 0; r < tRows; r++) {
+      const v = r / (tRows - 1);
+      const z = -6.05 - v * 3.55;
+      const row = [];
+      for (let c = 0; c < tCols; c++) {
+        const u = c / (tCols - 1);
+        const fold = Math.sin(v * Math.PI * 5.0 + u * 3.2) * 0.032 + Math.cos(v * Math.PI * 9.0 - u * 4.0) * 0.018;
+        let lx, ly;
+        if (u < 0.24) {
+          const t = u / 0.24;
+          lx = -0.14 + fold * 0.7;
+          ly = 1.50 + t * 1.24;
+        } else if (u <= 0.76) {
+          const t = (u - 0.24) / 0.52;
+          lx = -0.14 + t * 1.20;
+          ly = 2.74 + Math.sin(t * Math.PI) * 0.07 + fold * 0.8;
+        } else {
+          const t = (u - 0.76) / 0.24;
+          lx = 1.06 + fold * 0.7;
+          ly = 2.74 - t * 1.24;
+        }
+        row.push([lx, ly, z]);
+      }
+      tarpGrid.push(row);
+    }
+    matte.col(C.TARP_GREEN).addSmoothGrid(tarpGrid, {
+      outwardHint: [0.2, 1, 0],
+      colorFn: (r, c) => {
+        const shade = 0.76 + 0.30 * Math.sin(r * 1.7 + c * 0.9) * 0.5 + 0.14;
+        return aoCol(C.TARP_GREEN, Math.max(0.55, Math.min(1.12, shade)));
+      },
+    });
+    matte.col(aoCol(C.TARP_GREEN, 0.82)).addFilletedBox(0.46, 2.12, -7.82, 1.14, 1.20, 3.48, 0.06, 2);
+  }
   metal.col(C.ALUMINIUM).addFilletedBox(0.46, 1.92, -10.55, 1.06, 0.84, 1.35, 0.04, 2);
 
-  // 7 High-Vis Safety-Orange Ratchet Straps wrapping tightly over cargo!
+  // 7 High-Vis Safety-Orange Ratchet Straps + Corner Edge Protectors + Side-Rail Steel Ratchet Winches!
+  const addWinchAndProtectors = (sz, leftX, rightX, topY) => {
+    for (const sx of [-1.24, 1.24]) {
+      metal.col(C.CHASSIS_DARK).addFilletedBox(sx, 1.23, sz, 0.12, 0.12, 0.14, 0.015, 1);
+      metal.col(C.CHROME).addLathe([[-0.06, 0.032], [0.06, 0.032]], "z", sx, 1.23, sz, 8);
+    }
+    for (const px of [leftX, rightX]) {
+      matte.col(C.FRIT_BLACK).addFilletedBox(px, topY + 0.01, sz, 0.14, 0.11, 0.16, 0.02, 1);
+    }
+  };
   for (const sz of [-0.95, -2.50, -4.05]) {
     paint.col(C.STRAP_ORANGE).addTube(
-      [[-1.26, 1.32, sz], [-1.08, 2.48, sz], [-0.82, 3.05, sz], [0.82, 3.05, sz], [1.08, 2.48, sz], [1.26, 1.32, sz]],
+      [[-1.25, 1.24, sz], [-1.08, 2.48, sz], [-0.82, 3.04, sz], [0.82, 3.04, sz], [1.08, 2.48, sz], [1.25, 1.24, sz]],
       0.024, 0.013, 6, false, true,
     );
+    addWinchAndProtectors(sz, -0.82, 0.82, 3.01);
   }
   for (const sz of [-6.10, -7.45, -8.85, -10.50]) {
-    const topY = sz < -9.7 ? 2.38 : 2.76;
+    const topY = sz < -9.7 ? 2.38 : 2.78;
     paint.col(C.STRAP_ORANGE).addTube(
-      [[-1.26, 1.32, sz], [-1.02, 1.98, sz], [-0.12, topY, sz], [1.06, topY, sz], [1.26, 1.32, sz]],
+      [[-1.25, 1.24, sz], [-1.02, 1.98, sz], [-0.12, topY, sz], [1.06, topY, sz], [1.25, 1.24, sz]],
       0.024, 0.013, 6, false, true,
     );
+    addWinchAndProtectors(sz, -0.12, 1.06, topY - 0.02);
   }
 
   const res = buildMultiNodeGlb("TrailerFlatbed40ft", materials, [

@@ -17,6 +17,7 @@ import type { CameraRig, CameraMode, CabSeatConfig } from "../engine/cameraRig";
 import type { IAudioEngine, VehicleCameraAnchor } from "./interfaces";
 import type { AssetManager } from "../engine/assetManager";
 import type { RenderPipelineBundle } from "../engine/renderPipeline";
+import { WeatherRainSystem } from "../engine/weatherSystem";
 import type { MirrorSystem, HudMirrorMode } from "../truck/mirrorSystem";
 import {
   TRAILER_VARIANT_SPECS,
@@ -87,6 +88,7 @@ export interface NextTurnHint {
 export class SimSession {
   readonly deps: SimSessionDeps;
   readonly jobs: Jobs;
+  readonly weatherRain: WeatherRainSystem;
 
   started = false;
   paused = false;
@@ -144,6 +146,7 @@ export class SimSession {
     this.truckDamagePct = profile.data.vehicle.truckDamagePct;
     this.fatiguePct = profile.data.vehicle.fatiguePct;
     this.exploredEdgeSet = new Set<string>(profile.data.exploredEdges);
+    this.weatherRain = new WeatherRainSystem(deps.scene, truck.cabGroup);
 
     // Apply persisted Phase-2, Phase-3 & Phase-4 Garage upgrades (Engine, Gearbox, Paint, 3D Accessories)
     truck.setTransmissionMode(profile.data.settings.transmissionMode);
@@ -1261,8 +1264,64 @@ export class SimSession {
       nowMs,
     });
 
-    renderPipeline.update(truck.x, truck.z, nowMs, truck.y, this.inTunnelNow);
+    renderPipeline.update(truck.x, truck.z, nowMs, truck.y, this.inTunnelNow, dt);
+    const atmo = renderPipeline.getAtmosphere();
+    const rainAmt = renderPipeline.getRainIntensity();
+    world.setAtmosphereAndWeather(atmo, rainAmt);
+    truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow);
+    truck.physics.setWetGripFactor(this.weatherRain.getWetGripFactor());
+    this.weatherRain.update(
+      dt,
+      cameraRig.camera.position,
+      cameraRig.getMode() === "cab",
+      this.inTunnelNow,
+      truck.wiperMode,
+      truck.wiperLeftPivot.rotation.z,
+      truck.wiperRightPivot.rotation.z,
+      truck.speed,
+    );
     this.updateHud(tele);
+  }
+
+  /** Phase-5 24h Day/Night & Dynamic Weather controls. */
+  setTimeOfDay(hours: number): number {
+    this.deps.renderPipeline.setTimeOfDay(hours);
+    const atmo = this.deps.renderPipeline.getAtmosphere();
+    const rainAmt = this.deps.renderPipeline.getRainIntensity();
+    this.deps.world.setAtmosphereAndWeather(atmo, rainAmt);
+    this.deps.truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow);
+    return this.deps.renderPipeline.getTimeOfDay();
+  }
+
+  setTimeScale(scale: number): number {
+    this.deps.renderPipeline.setTimeScale(scale);
+    return this.deps.renderPipeline.getTimeScale();
+  }
+
+  cycleTimeOfDayPreset(): number {
+    const cur = this.deps.renderPipeline.getTimeOfDay();
+    const presets = [10.25, 17.6, 22.0, 6.2];
+    const next = presets.find((p) => p > cur + 0.5) ?? presets[0];
+    this.setTimeOfDay(next);
+    const label = next >= 20 || next < 5 ? "🌙 深夜 Night (22:00)" : next >= 16.5 ? "🌅 黃昏 Dusk (17:36)" : next < 8 ? "🌄 清晨 Dawn (06:12)" : "☀ 白晝 Day (10:15)";
+    this.deps.hud.toast(`時間切換：${label}`);
+    return next;
+  }
+
+  setRainIntensity(intensity: number): number {
+    const v = clamp(intensity, 0, 1);
+    this.deps.renderPipeline.setRainIntensity(v);
+    this.weatherRain.setRainIntensity(v);
+    this.deps.world.setAtmosphereAndWeather(this.deps.renderPipeline.getAtmosphere(), v);
+    this.deps.truck.physics.setWetGripFactor(this.weatherRain.getWetGripFactor());
+    return v;
+  }
+
+  toggleRain(): number {
+    const next = this.deps.renderPipeline.getRainIntensity() > 0.1 ? 0 : 0.85;
+    this.setRainIntensity(next);
+    this.deps.hud.toast(next > 0 ? "🌧 東台灣豪雨 Rain ON（按 U 開啟雨刷）" : "☀ 天氣放晴 Clear sky");
+    return next;
   }
 
   getDebugState() {
@@ -1428,6 +1487,11 @@ export class SimSession {
       drawCalls: this.lastDrawCalls,
       heroRigDrawCalls: truck.getHeroRigDrawCallCount(),
       shadowCasters: renderPipeline.shadowManager.activeCasterCount,
+      shadows: renderPipeline.getShadowDiagnostics(),
+      timeOfDayHours: +renderPipeline.getTimeOfDay().toFixed(2),
+      timeScale: renderPipeline.getTimeScale(),
+      weather: this.weatherRain.getStats(),
+      foliage: world.getFoliageStats(),
       glbLoadedCount: assetManager.glbLoadedCount,
       glbInstanceCount: assetManager.glbInstanceCount,
       quality: QUALITY,
@@ -1720,6 +1784,30 @@ export class SimSession {
         }
       } else if (bumperGap < 18 && lat < 1.85) {
         desiredSpeed = Math.min(desiredSpeed, 4.0);
+      }
+    }
+
+    // Depot yard turn-in / pull-out: the rig sweeps across BOTH lanes, so yield to any MOVING AI vehicle
+    // closing on us. AI that already stopped for the rig (speed ~0) is ignored, so the two never deadlock.
+    let nearDepotYard = false;
+    for (const d of this.deps.world.depots) {
+      if (Math.hypot(d.zoneCenter.x - truck.x, d.zoneCenter.z - truck.z) < 75) { nearDepotYard = true; break; }
+    }
+    if (nearDepotYard && distZone > 12) {
+      for (const v of this.deps.world.traffic) {
+        if (v.speed < 0.8) continue;
+        const rx = truck.x - v.pos.x;
+        const rz = truck.z - v.pos.z;
+        const dist = Math.hypot(rx, rz);
+        if (dist > 34) continue;
+        const vfX = Math.sin(v.yaw);
+        const vfZ = Math.cos(v.yaw);
+        const aheadOfAi = rx * vfX + rz * vfZ;
+        const latFromAiPath = Math.abs(rx * vfZ - rz * vfX);
+        if (aheadOfAi > -2 && latFromAiPath < 7.5) {
+          desiredSpeed = 0;
+          break;
+        }
       }
     }
 
@@ -2116,6 +2204,8 @@ export class SimSession {
       exploredEdges: this.exploredEdgeSet,
       exploration: this.getExplorationStats(),
       marketContracts: this.jobs.market,
+      timeOfDayHours: this.deps.renderPipeline.getTimeOfDay(),
+      rainIntensity: this.deps.renderPipeline.getRainIntensity(),
     });
   }
 }

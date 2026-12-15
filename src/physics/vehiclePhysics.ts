@@ -236,6 +236,16 @@ export class VehiclePhysics {
   yawRate = 0;
   steerAngle = 0; // rad, visual front wheel pivot rotation.y (+ = screen-right)
   private kbSteerAxis = 0;
+  private wetGripFactor = 1.0;
+
+  /** Scale road traction/braking grip (1.0 = dry asphalt, ~0.80 = heavy rain wet road). */
+  setWetGripFactor(factor: number): void {
+    this.wetGripFactor = clamp(Number.isFinite(factor) ? factor : 1.0, 0.55, 1.0);
+  }
+
+  getWetGripFactor(): number {
+    return this.wetGripFactor;
+  }
 
   // Suspension spring-damper dynamics (chassis relative to ground plane)
   private groundPlaneY = 0;
@@ -690,13 +700,13 @@ export class VehiclePhysics {
     if (this.drivetrain.airHissEvent) this.frameAirHiss = true;
     if (this.drivetrain.shiftEvent) this.frameShift = true;
 
-    // 4) Longitudinal Velocity Integration (F = m * a)
+    // 4) Longitudinal Velocity Integration (F = m * a; rain slightly reduces wet-road traction/braking grip!)
     this.prevSpeed = this.speed;
     if (dtRes.holdZero) {
       this.speed = 0;
       this.lastAccel = 0;
     } else {
-      const accel = dtRes.netLongitudinalForceN / totalMassKg;
+      const accel = (dtRes.netLongitudinalForceN * this.wetGripFactor) / totalMassKg;
       this.speed += accel * dt;
       // Prevent brake-hold latch or handbrake from crossing zero into reverse
       if (this.drivetrain.brakeHoldLatched && this.prevSpeed >= 0 && this.speed < 0) {

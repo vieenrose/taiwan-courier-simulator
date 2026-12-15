@@ -139,6 +139,9 @@ export interface HudSnapshot {
   exploredEdges?: ReadonlySet<string>;
   exploration?: RoadExplorationStats;
   marketContracts?: readonly FreightContract[];
+  // Phase-5 Time of Day & Rain telemetry
+  timeOfDayHours?: number;
+  rainIntensity?: number;
 }
 
 interface WorldMapDepotHit {
@@ -293,6 +296,10 @@ export class Hud {
 
   routeAdvisorMode: RouteAdvisorMode = "full";
   routeAdvisorTab: RouteAdvisorTab = "gps";
+  /** In Cab View, duplicate HUD panels hide automatically unless toggled back on (`H`). */
+  cabHudOverride = false;
+  /** Optional legacy bottom-left `#dash` card (off by default in compact ETS2 mode). */
+  legacyDashVisible = false;
 
   private el: Record<string, HTMLElement> = {};
   private miniCtx: CanvasRenderingContext2D | null = null;
@@ -343,8 +350,13 @@ export class Hud {
         <div id="camMode">2 追逐鏡頭 CHASE (1-6 / C)</div>
       </div>
 
-      <!-- Compact Collapsible Bottom-Right ETS2 Route Advisor (F3 / Tab) -->
+      <!-- Compact ETS2 Bottom-Right Route Advisor Bar (F3 / Tab; auto-hides in Cab View, H to toggle) -->
+      <button id="cabHudRestoreBtn" type="button" title="顯示 / 隱藏 HUD 儀表 (H)">HUD [H]</button>
       <div id="routeAdvisor" class="mode-full">
+        <div id="raMiniTelemetry">
+          <div style="display:flex;align-items:baseline;gap:5px"><span id="raTelSpeed">0</span><span style="font-size:9.5px;opacity:.75">km/h</span><span id="raTelGear">N</span></div>
+          <div id="raTelMeta"><span id="raTelFuel">⛽ 350L</span><span id="raTelClock">10:15 ☀</span></div>
+        </div>
         <div id="raTopBar">
           <div id="raTabs">
             <button class="raTab active" data-tab="gps" type="button">GPS</button>
@@ -371,15 +383,15 @@ export class Hud {
                 <span id="raSpeedLimit">80</span>
                 <div>
                   <div id="gpsRoadBadge" style="font-weight:800;color:#e6f6ff">台11線</div>
-                  <div id="gpsGradeText" style="font-size:10.5px;color:#b4d6e8">海拔 12m · 坡度 0.0%</div>
+                  <div id="gpsGradeText" style="font-size:10px;color:#b4d6e8">海拔 12m · 坡度 0.0%</div>
                 </div>
               </div>
               <div style="display:flex;align-items:center;gap:5px">
-                <span id="navArrow"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2L20 21L12 16.5L4 21L12 2Z"/></svg></span>
+                <span id="navArrow"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2L20 21L12 16.5L4 21L12 2Z"/></svg></span>
                 <span id="raExploreTag">探索 0.0%</span>
               </div>
             </div>
-            <div id="minimapWrap" title="按 M 開啟完整花東公路地圖"><canvas id="minimap" width="248" height="148"></canvas><span id="mapHintPill">M 地圖</span></div>
+            <div id="minimapWrap" title="按 M 開啟完整花東公路地圖"><canvas id="minimap" width="228" height="114"></canvas><span id="mapHintPill">M 地圖</span></div>
             <div id="gpsTurn" style="display:none"><span id="gpsTurnIcon">↑</span><span id="gpsTurnText">—</span></div>
             <div id="raEtaRow"><span id="raRemKm">距離 0.0 km</span><span id="raEtaTxt">ETA --:--</span></div>
           </div>
@@ -559,8 +571,10 @@ export class Hud {
       "coupleBadge", "cargoMassText", "valSteerNL", "valPadDZ",
       "valCabFov", "valCabSeatZ", "valCabSeatY",
       "seatAdjustModal", "f4ValX", "f4ValY", "f4ValZ", "f4ValFov",
+      "raTelSpeed", "raTelGear", "raTelFuel", "raTelClock", "cabHudRestoreBtn",
     ];
     for (const id of ids) this.el[id] = root.querySelector("#" + id) as HTMLElement;
+    this.el.cabHudRestoreBtn?.addEventListener("click", () => this.toggleCabHudOverlay());
     this.miniCtx = (root.querySelector("#minimap") as HTMLCanvasElement).getContext("2d");
     this.worldMapCanvas = root.querySelector("#worldMapCanvas") as HTMLCanvasElement;
     this.worldMapCtx = this.worldMapCanvas.getContext("2d");
@@ -637,6 +651,22 @@ export class Hud {
       btn.addEventListener("pointerleave", off);
       btn.addEventListener("pointercancel", off);
     });
+  }
+
+  toggleCabHudOverlay(v?: boolean): boolean {
+    const next = v !== undefined ? Boolean(v) : !this.cabHudOverride;
+    this.cabHudOverride = next;
+    if (this.lastSnapshot) {
+      const cleanCab = this.lastSnapshot.cameraMode === "cab" && !this.cabHudOverride;
+      this.root.classList.toggle("cab-clean", cleanCab);
+    }
+    return this.cabHudOverride;
+  }
+
+  toggleLegacyDash(v?: boolean): boolean {
+    this.legacyDashVisible = v !== undefined ? Boolean(v) : !this.legacyDashVisible;
+    this.root.classList.toggle("show-legacy-dash", this.legacyDashVisible);
+    return this.legacyDashVisible;
   }
 
   setRouteAdvisorMode(mode: RouteAdvisorMode): RouteAdvisorMode {
@@ -903,13 +933,30 @@ export class Hud {
 
   update(s: HudSnapshot) {
     this.lastSnapshot = s;
-    this.el.speed.textContent = String(Math.round(Math.abs(s.speedKmh)));
+    const speedRounded = String(Math.round(Math.abs(s.speedKmh)));
+    this.el.speed.textContent = speedRounded;
     this.el.gear.textContent = s.gear;
     this.el.rpm.textContent = String(s.rpm);
     this.el.rpmBar.style.width = `${Math.max(4, Math.min(100, ((s.rpm - 550) / 1700) * 100))}%`;
     const moneyText = `NT$ ${Math.round(s.money).toLocaleString()}`;
     this.el.money.textContent = moneyText;
     this.el.raMinMoney.textContent = moneyText;
+
+    // Compact ETS2 bottom-right micro-telemetry ribbon + auto-hide duplicate HUD panels in Cab View!
+    const cleanCab = s.cameraMode === "cab" && !this.cabHudOverride;
+    this.root.classList.toggle("cab-clean", cleanCab);
+    if (this.el.raTelSpeed) this.el.raTelSpeed.textContent = speedRounded;
+    if (this.el.raTelGear) this.el.raTelGear.textContent = s.gear;
+    if (this.el.raTelFuel && s.fuelLitres !== undefined) {
+      this.el.raTelFuel.textContent = `⛽ ${Math.round(s.fuelLitres)}L`;
+    }
+    if (this.el.raTelClock && s.timeOfDayHours !== undefined) {
+      const h = ((s.timeOfDayHours % 24) + 24) % 24;
+      const hh = String(Math.floor(h)).padStart(2, "0");
+      const mm = String(Math.floor((h % 1) * 60)).padStart(2, "0");
+      const icon = (s.rainIntensity ?? 0) > 0.25 ? "🌧" : (h >= 6 && h < 18.5) ? "☀" : "🌙";
+      this.el.raTelClock.textContent = `${hh}:${mm} ${icon}`;
+    }
 
     const camLabels: Record<string, string> = {
       cab: "1 駕駛艙 CAB · LHD (1-6 / C)",

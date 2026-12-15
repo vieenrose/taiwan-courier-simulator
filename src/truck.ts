@@ -7,6 +7,8 @@ import {
   Color3,
   TransformNode,
   DynamicTexture,
+  Texture,
+  SpotLight,
   Mesh,
   Quaternion,
   Matrix,
@@ -132,20 +134,142 @@ const WHEEL_MAT_R_IN = GLTF_ROOT_MATRIX.multiply(Matrix.Translation(-0.155, 0, 0
 const WHEEL_MAT_L_OUT = WHEEL_MAT_L_0.multiply(Matrix.Translation(-0.155, 0, 0));
 const WHEEL_MAT_L_IN = WHEEL_MAT_L_0.multiply(Matrix.Translation(0.155, 0, 0));
 
-/** Create a clean high-resolution fleet livery panel material for reefer/container flanks. */
+/** Procedural micro-grain leather/plastic normal map for cockpit dashboard, door trims & seats. */
+function createMicroGrainNormal(scene: Scene): DynamicTexture {
+  const S = 128;
+  const tex = new DynamicTexture("heroMicroGrainNormal", { width: S, height: S }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  let s = 51337;
+  const rand = () => { s = (Math.imul(s, 1664525) + 1013904223) | 0; return ((s >>> 0) / 4294967296); };
+  const h = new Float32Array(S * S);
+  for (let i = 0; i < h.length; i++) h[i] = rand();
+  const out = new Uint8ClampedArray(S * S * 4);
+  for (let y = 0; y < S; y++) {
+    const ym = ((y - 1 + S) % S) * S, y0 = y * S, yp = ((y + 1) % S) * S;
+    for (let x = 0; x < S; x++) {
+      const xm = (x - 1 + S) % S, xp = (x + 1) % S;
+      const dx = (h[y0 + xp] - h[y0 + xm]) * 1.4;
+      const dy = (h[yp + x] - h[ym + x]) * 1.4;
+      const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+      const o = (y0 + x) * 4;
+      out[o] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
+      out[o + 1] = Math.round((dy * inv * 0.5 + 0.5) * 255);
+      out[o + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      out[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(new ImageData(out, S, S), 0, 0);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 14;
+  tex.vScale = 14;
+  tex.gammaSpace = false;
+  tex.update();
+  return tex;
+}
+
+/** Procedural high-relief vertical steel corrugation normal map for shipping containers. */
+function createCorrugationNormal(scene: Scene): DynamicTexture {
+  const W = 512, H = 64;
+  const tex = new DynamicTexture("containerCorrugNormal", { width: W, height: H }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  const out = new Uint8ClampedArray(W * H * 4);
+  const ribs = 38;
+  for (let x = 0; x < W; x++) {
+    const phase = (x / W) * ribs * Math.PI * 2;
+    // Trapezoidal ribbed steel derivative -> strong left/right specular bevels!
+    const slope = Math.cos(phase) * 2.4;
+    const inv = 1 / Math.sqrt(slope * slope + 1);
+    const nx = Math.round((-slope * inv * 0.5 + 0.5) * 255);
+    const nz = Math.round((inv * 0.5 + 0.5) * 255);
+    for (let y = 0; y < H; y++) {
+      const o = (y * W + x) * 4;
+      out[o] = nx;
+      out[o + 1] = 128;
+      out[o + 2] = nz;
+      out[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(new ImageData(out, W, H), 0, 0);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.gammaSpace = false;
+  tex.update();
+  return tex;
+}
+
+/** Procedural vulcanized commercial truck tyre rubber PBR material (tread relief + sidewall rings!). */
+function createTireRubberMaterial(scene: Scene): Material {
+  const S = 256;
+  const alb = new DynamicTexture("tireRubberAlbedo", { width: S, height: S }, scene, true);
+  const ctx = alb.getContext() as CanvasRenderingContext2D;
+  ctx.fillStyle = "#292c30"; // vulcanized dark charcoal rubber (never crushed pitch black!)
+  ctx.fillRect(0, 0, S, S);
+  // Subtle rubber grain & road dust across tread & sidewall
+  let s = 9091;
+  const rand = () => { s = (Math.imul(s, 1664525) + 1013904223) | 0; return ((s >>> 0) / 4294967296); };
+  for (let i = 0; i < 4200; i++) {
+    const v = 32 + Math.floor(rand() * 28);
+    ctx.fillStyle = `rgba(${v},${v + 1},${v + 2},0.42)`;
+    ctx.fillRect(rand() * S, rand() * S, 2, 2);
+  }
+  // Circumferential highway tread grooves + shoulder sipes + subtle pale grey sidewall markings band
+  ctx.fillStyle = "rgba(14,16,18,0.68)";
+  for (const gx of [46, 96, 158, 208]) ctx.fillRect(gx, 0, 9, S);
+  for (let y = 0; y < S; y += 14) {
+    ctx.fillStyle = "rgba(18,20,22,0.52)";
+    ctx.fillRect(0, y, S, 3);
+    ctx.fillStyle = "rgba(76,80,84,0.22)";
+    ctx.fillRect(0, y + 3, S, 2);
+  }
+  // Subtle dusty grey rubber shoulder sidewall stencil ring
+  ctx.fillStyle = "rgba(142,146,150,0.34)";
+  ctx.font = "700 13px ui-monospace, monospace";
+  for (let y = 24; y < S; y += 64) {
+    ctx.fillText("295/80R22.5  HEAVY DUTY RADIAL", 14, y);
+  }
+  alb.wrapU = Texture.WRAP_ADDRESSMODE;
+  alb.wrapV = Texture.WRAP_ADDRESSMODE;
+  alb.update();
+
+  if (!USE_PBR) {
+    const m = new StandardMaterial("hero_TireRubberStd", scene);
+    m.diffuseTexture = alb;
+    m.specularColor = new Color3(0.14, 0.14, 0.15);
+    m.specularPower = 22;
+    return m;
+  }
+  const m = new PBRMaterial("hero_TireRubberPbr", scene);
+  m.albedoTexture = alb;
+  m.albedoColor = Color3.White();
+  m.bumpTexture = createMicroGrainNormal(scene);
+  m.bumpTexture.level = 0.72;
+  m.metallic = 0.02;
+  m.roughness = 0.76;
+  m.environmentIntensity = 0.62;
+  return m;
+}
+
+/** Create a clean high-resolution fleet livery panel material with corrugation relief & lower road grime! */
 function buildVariantLiveryMat(scene: Scene, variant: TrailerVariant): SurfaceMaterial {
   const spec = TRAILER_VARIANT_SPECS[variant];
   const tex = new DynamicTexture(`liveryTex_${variant}`, { width: 1024, height: 256 }, scene, true);
   const c = tex.getContext() as CanvasRenderingContext2D;
 
   if (variant === "reefer") {
-    c.fillStyle = "#f2f4f2";
+    c.fillStyle = "#eef1ef";
     c.fillRect(0, 0, 1024, 256);
+    // Subtle vertical riveted aluminium panel joints (never thick black stripes!)
+    for (let x = 0; x < 1024; x += 96) {
+      c.fillStyle = "rgba(120,130,126,0.18)";
+      c.fillRect(x, 0, 2, 256);
+      c.fillStyle = "rgba(255,255,255,0.22)";
+      c.fillRect(x + 2, 0, 1, 256);
+    }
     c.fillStyle = "#0b5e36";
     c.fillRect(0, 198, 1024, 58);
     c.fillStyle = "#dfa92c";
     c.fillRect(0, 188, 1024, 10);
-    // Clean Taiwanese cold-chain emblem stripe
     c.fillStyle = "#0b5e36";
     c.beginPath();
     c.moveTo(46, 52); c.lineTo(106, 52); c.lineTo(86, 152); c.lineTo(26, 152); c.closePath();
@@ -163,33 +287,77 @@ function buildVariantLiveryMat(scene: Scene, variant: TrailerVariant): SurfaceMa
     c.fillStyle = "#eef6f0";
     c.font = "700 24px ui-monospace, monospace";
     c.fillText("RONG-LIAN EAST TAIWAN EXPRESS · HW-11 / HW-9", 48, 234);
+    // Subtle road spray grime along lower rail
+    const grime = c.createLinearGradient(0, 212, 0, 256);
+    grime.addColorStop(0, "rgba(48,46,40,0)");
+    grime.addColorStop(1, "rgba(48,46,40,0.34)");
+    c.fillStyle = grime;
+    c.fillRect(0, 212, 1024, 44);
   } else {
-    // 40 ft Intermodal Container maritime branding
-    c.fillStyle = "#0d5b49";
+    // 40 ft Corrugated Intermodal Maritime Container with deep vertical ribs, salt rust & clean non-clipped stencils!
+    c.fillStyle = "#0e5a47";
     c.fillRect(0, 0, 1024, 256);
-    c.fillStyle = "#f2f0e8";
-    c.fillRect(0, 196, 1024, 24);
-    c.fillStyle = "#f4f6f2";
-    c.font = "900 82px 'Noto Sans TC','Microsoft JhengHei',sans-serif";
-    c.fillText(spec.liveryTitleZh, 72, 118);
-    c.fillStyle = "#d9eee5";
-    c.font = "800 38px system-ui, sans-serif";
-    c.fillText(spec.liverySubZh, 76, 172);
-    c.fillStyle = "#b8ddd0";
-    c.font = "700 24px ui-monospace, monospace";
-    c.fillText("TWEC 408821 [45G1]  MAX GROSS 32,500 KG", 530, 74);
+
+    // 38 deep vertical trapezoidal steel corrugation ribs baked into albedo + matched normal map!
+    const ribW = 1024 / 38;
+    for (let i = 0; i < 38; i++) {
+      const rx = i * ribW;
+      // Dark shadowed valley trough
+      c.fillStyle = "rgba(4,22,16,0.44)";
+      c.fillRect(rx, 0, ribW * 0.24, 256);
+      // Lit right bevel face
+      c.fillStyle = "rgba(180,230,210,0.16)";
+      c.fillRect(rx + ribW * 0.24, 0, ribW * 0.16, 256);
+      // Shaded return bevel
+      c.fillStyle = "rgba(6,28,20,0.28)";
+      c.fillRect(rx + ribW * 0.72, 0, ribW * 0.16, 256);
+    }
+
+    // Maritime stripe + clean properly-framed stencil typography (ZERO edge clipping!)
+    c.fillStyle = "rgba(242,240,232,0.88)";
+    c.fillRect(0, 198, 1024, 18);
+    c.fillStyle = "rgba(244,246,242,0.92)";
+    c.font = "900 78px 'Noto Sans TC','Microsoft JhengHei',sans-serif";
+    c.fillText(spec.liveryTitleZh, 62, 118);
+    c.fillStyle = "rgba(217,238,229,0.88)";
+    c.font = "800 34px system-ui, sans-serif";
+    c.fillText(spec.liverySubZh, 66, 170);
+    c.fillStyle = "rgba(220,240,232,0.88)";
+    c.font = "700 20px ui-monospace, monospace";
+    c.fillText("TWEC 408821 [45G1]", 610, 74);
+    c.fillText("MAX GROSS 32,500 KG", 610, 104);
+    c.fillText("TARE       3,820 KG", 610, 134);
+
+    // Coastal salt-air rust streaks + lower chassis road grime
+    let rs = 4291;
+    const rr = () => { rs = (Math.imul(rs, 1664525) + 1013904223) | 0; return ((rs >>> 0) / 4294967296); };
+    for (let i = 0; i < 65; i++) {
+      c.fillStyle = `rgba(128,68,36,${0.12 + rr() * 0.22})`;
+      c.fillRect(rr() * 1024, rr() * 190, 2 + rr() * 5, 22 + rr() * 68);
+    }
+    const grime = c.createLinearGradient(0, 186, 0, 256);
+    grime.addColorStop(0, "rgba(42,38,32,0)");
+    grime.addColorStop(1, "rgba(38,34,28,0.52)");
+    c.fillStyle = grime;
+    c.fillRect(0, 186, 1024, 70);
   }
   tex.update();
 
   if (USE_PBR) {
     const m = new PBRMaterial(`liveryMat_${variant}`, scene);
     m.albedoTexture = tex;
-    m.metallic = 0.08;
-    m.roughness = 0.34;
-    m.clearCoat.isEnabled = true;
-    m.clearCoat.intensity = 0.65;
-    m.clearCoat.roughness = 0.14;
-    m.environmentIntensity = 0.95;
+    m.metallic = variant === "container" ? 0.34 : 0.10;
+    m.roughness = variant === "container" ? 0.56 : 0.34;
+    if (variant === "container") {
+      m.bumpTexture = createCorrugationNormal(scene);
+      m.bumpTexture.level = 1.65;
+    } else {
+      m.clearCoat.isEnabled = true;
+      m.clearCoat.intensity = 0.58;
+      m.clearCoat.roughness = 0.14;
+    }
+    m.environmentIntensity = 0.85;
+    m.maxSimultaneousLights = 6;
     return m;
   }
   const m = new StandardMaterial(`liveryMat_${variant}`, scene);
@@ -416,8 +584,88 @@ export class Truck {
       this.trailerSpinners.push(spin);
     });
 
-    // Build shared additive blinker & brake glow overlays + Taiwan license plates
+    // Build shared additive blinker & brake glow overlays + Taiwan license plates + contact shadows + night headlights
     this.buildLightGlowsAndPlates();
+    this.buildChassisContactShadows();
+    this.buildHeadlightSpotCones();
+  }
+
+  private headlightSpots: SpotLight[] = [];
+  private headlightNightBoost = 0;
+
+  /** Build real forward-projecting SpotLight headlight cones for night & tunnel driving! */
+  private buildHeadlightSpotCones(): void {
+    const scene = this.scene;
+    for (const sx of [-0.94, 0.94]) {
+      const spot = new SpotLight(
+        `truckHeadlightSpot_${sx < 0 ? "L" : "R"}`,
+        new Vector3(sx, 1.12, 5.10),
+        new Vector3(sx * 0.05, -0.10, 1.0).normalize(),
+        1.18,
+        0.95,
+        scene,
+      );
+      spot.diffuse = new Color3(1.0, 0.96, 0.86);
+      // Keep headlight specular restrained so wet/dry asphalt illuminates cleanly without blooming into a white blob!
+      spot.specular = new Color3(0.12, 0.11, 0.10);
+      spot.range = 145;
+      spot.intensity = 0;
+      spot.parent = this.cabGroup;
+      this.headlightSpots.push(spot);
+    }
+  }
+
+  /** Update real headlight beam intensity dynamically for night & dark tunnel driving. */
+  setHeadlightEnvironment(nightFactor: number, inTunnel: boolean): void {
+    this.headlightNightBoost = Math.max(nightFactor, inTunnel ? 0.92 : 0);
+    const active = this.physics.lightsOn && this.headlightNightBoost > 0.04;
+    const targetInt = active ? (IS_LOW ? 36 : 46) * Math.min(1, this.headlightNightBoost * 1.15) : 0;
+    for (const s of this.headlightSpots) {
+      s.intensity = targetInt;
+    }
+  }
+
+  /** Build soft radial under-chassis & tyre contact AO shadow planes so tractor & trailer NEVER float! */
+  private buildChassisContactShadows(): void {
+    const scene = this.scene;
+    const S = 128;
+    const tex = new DynamicTexture("chassisContactAoTex", { width: S, height: S }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, S, S);
+    const grd = ctx.createRadialGradient(S * 0.5, S * 0.5, S * 0.14, S * 0.5, S * 0.5, S * 0.48);
+    grd.addColorStop(0.00, "rgba(6,8,11,0.82)");
+    grd.addColorStop(0.58, "rgba(8,10,14,0.62)");
+    grd.addColorStop(0.84, "rgba(10,12,16,0.22)");
+    grd.addColorStop(1.00, "rgba(10,12,16,0)");
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, S, S);
+    tex.hasAlpha = true;
+    tex.update();
+
+    const mat = new StandardMaterial("chassisContactAoMat", scene);
+    mat.diffuseTexture = tex;
+    mat.opacityTexture = tex;
+    mat.useAlphaFromDiffuseTexture = true;
+    mat.diffuseColor = new Color3(0, 0, 0);
+    mat.emissiveColor = new Color3(0, 0, 0);
+    mat.specularColor = new Color3(0, 0, 0);
+    mat.disableLighting = true;
+    mat.disableDepthWrite = true;
+    mat.alpha = 0.88;
+
+    const trShadow = MeshBuilder.CreateGround("contactShadow_tractor", { width: 3.15, height: 7.4 }, scene);
+    trShadow.position.set(0, 0.032, 1.48);
+    trShadow.material = mat;
+    trShadow.parent = this.tractorRoot;
+    trShadow.isPickable = false;
+    trShadow.receiveShadows = false;
+
+    const tlShadow = MeshBuilder.CreateGround("contactShadow_trailer", { width: 3.25, height: 13.2 }, scene);
+    tlShadow.position.set(0, 0.032, -5.65);
+    tlShadow.material = mat;
+    tlShadow.parent = this.trailerRoot;
+    tlShadow.isPickable = false;
+    tlShadow.receiveShadows = false;
   }
 
   /**
@@ -507,24 +755,32 @@ export class Truck {
       finalMat = std;
     } else if (srcMat instanceof PBRMaterial) {
       srcMat.name = `hero_${key}`;
+      srcMat.maxSimultaneousLights = 6;
       if (key === "TruckClearcoatPaint") {
+        srcMat.metallic = 0.16;
+        srcMat.roughness = 0.20;
         srcMat.clearCoat.isEnabled = true;
-        srcMat.clearCoat.intensity = 0.92;
-        srcMat.clearCoat.roughness = 0.08;
-        srcMat.environmentIntensity = 1.18;
+        srcMat.clearCoat.intensity = 1.0;
+        srcMat.clearCoat.roughness = 0.05;
+        srcMat.environmentIntensity = 1.32;
       } else if (key === "TruckMetallic") {
-        srcMat.environmentIntensity = 1.38;
+        srcMat.environmentIntensity = 1.45;
       } else if (key === "TruckGlassClear") {
         srcMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
         srcMat.alphaMode = Constants.ALPHA_COMBINE;
         srcMat.backFaceCulling = false;
-        srcMat.disableDepthWrite = true; // never occlude interior cockpit or external mirrors!
+        srcMat.disableDepthWrite = true;
+        srcMat.roughness = 0.03;
+        srcMat.indexOfRefraction = 1.54;
         srcMat.clearCoat.isEnabled = true;
         srcMat.clearCoat.intensity = 1.0;
-        srcMat.clearCoat.roughness = 0.04;
-        srcMat.environmentIntensity = 1.45;
+        srcMat.clearCoat.roughness = 0.025;
+        srcMat.environmentIntensity = 1.72;
       } else if (key === "TruckMatte") {
-        srcMat.environmentIntensity = 0.72;
+        srcMat.bumpTexture = createMicroGrainNormal(this.scene);
+        srcMat.bumpTexture.level = 0.42;
+        srcMat.roughness = 0.88;
+        srcMat.environmentIntensity = 0.36;
       }
     }
 
@@ -594,11 +850,11 @@ export class Truck {
       this.wiperMeshes.push(m);
     }
 
-    // Universal 22.5" Thin-Instanced Wheel Masters (22 tyres + 12 deep-dished rims = 2 draw calls!)
+    // Universal 22.5" Thin-Instanced Wheel Masters (vulcanized rubber tread/sidewall PBR + chrome rims!)
     const tireMesh = this.extractNodeMeshes(inst.rootNodes, "WheelTire")[0] ?? null;
     const rimMesh = this.extractNodeMeshes(inst.rootNodes, "WheelRim")[0] ?? null;
     if (tireMesh) {
-      tireMesh.material = this.resolveSharedHeroMaterial(tireMesh.material);
+      tireMesh.material = createTireRubberMaterial(scene);
       tireMesh.parent = null;
       tireMesh.position.set(0, 0, 0);
       tireMesh.rotationQuaternion = null;
@@ -912,7 +1168,7 @@ export class Truck {
 
     const frontPlate = MeshBuilder.CreatePlane("frontPlate", { width: 0.56, height: 0.20 }, scene);
     frontPlate.material = plateMat;
-    frontPlate.position.set(0, 0.80, 5.022);
+    frontPlate.position.set(0, 0.80, 5.068);
     frontPlate.rotation.y = Math.PI;
     frontPlate.parent = this.cabGroup;
     frontPlate.isPickable = false;
@@ -1088,6 +1344,10 @@ export class Truck {
    */
   getMirrorReflectableMeshes(): AbstractMesh[] {
     const list: AbstractMesh[] = [];
+    // Include outer cab paint/metal shell (skipping transparent glass) so RTT side mirrors show the cab flank!
+    for (const m of this.tractorCabMeshes) {
+      if (m.isEnabled() && !(m.material?.name ?? "").includes("Glass")) list.push(m);
+    }
     for (const m of this.tractorChassisMeshes) if (m.isEnabled()) list.push(m);
     const activeBundle = this.trailerBundles.get(this.activeTrailerVariant);
     if (activeBundle) {
@@ -1490,10 +1750,11 @@ export class Truck {
     }
 
     if (this.headLightMat) {
-      const em = p.lightsOn ? new Color3(1.65, 1.54, 1.20) : new Color3(0.62, 0.58, 0.46);
+      const em = p.lightsOn ? new Color3(2.2, 2.05, 1.60) : new Color3(0.42, 0.40, 0.34);
       if (this.headLightMat instanceof PBRMaterial) this.headLightMat.emissiveColor = em;
       else if (this.headLightMat instanceof StandardMaterial) this.headLightMat.emissiveColor = em;
     }
+    this.setHeadlightEnvironment(this.headlightNightBoost, false);
 
     if (brakeAmt >= 0) this.setBrakeGlow(brakeAmt);
   }
