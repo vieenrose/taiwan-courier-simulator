@@ -26,7 +26,8 @@ import type {
   RouteResult,
   RoadRouteCode,
 } from "./world/roadGraph";
-import { isGuardrailGapped } from "./world/roadMeshBuilder";
+import { isGuardrailGapped, setRoadSurfaceWetness } from "./world/roadMeshBuilder";
+import type { SkyAtmosphereState } from "./sky";
 import { TerrainField } from "./world/terrainField";
 import { buildOceanSystem, type OceanSystem } from "./world/oceanSystem";
 import { ChunkStreamer } from "./world/chunkStreamer";
@@ -814,6 +815,19 @@ export class World implements IWorldMap {
     }
   }
 
+  private lastAtmosphere?: SkyAtmosphereState;
+
+  setAtmosphereAndWeather(atmo: SkyAtmosphereState, rainIntensity: number): void {
+    this.lastAtmosphere = atmo;
+    const night01 = Math.max(0, Math.min(1, 1 - atmo.dayFactor * 1.25));
+    this.chunkStreamer.setNightFactor(night01);
+    setRoadSurfaceWetness(this.scene, rainIntensity);
+  }
+
+  getFoliageStats() {
+    return this.chunkStreamer.getStats().foliage;
+  }
+
   update(
     dt: number,
     vehicleXOrPos: number | Vector3,
@@ -842,7 +856,7 @@ export class World implements IWorldMap {
     this.chunkStreamer.animateZones(this.time);
 
     const cam = cameraPos ?? this.scene.activeCamera?.position ?? new Vector3(vx, 20, vz);
-    this.ocean.update(this.time, cam);
+    this.ocean.update(this.time, cam, this.lastAtmosphere);
     this.trafficLights.update(dt);
     this.trafficSystem.update(dt, vx, vz, vYaw, playerInfo ?? { x: vx, z: vz, yaw: vYaw, speedMps: vSpeed });
 

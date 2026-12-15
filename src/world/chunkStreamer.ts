@@ -6,12 +6,16 @@ import {
   Quaternion,
   Vector3,
   StandardMaterial,
+  PBRMaterial,
+  DynamicTexture,
+  Texture,
   Color3,
   TransformNode,
   AbstractMesh,
   VertexBuffer,
+  VertexData,
 } from "@babylonjs/core";
-import { IS_LOW, USE_DENSE_SCENERY } from "../quality";
+import { IS_LOW, USE_DENSE_SCENERY, USE_PBR } from "../quality";
 import { MaterialRegistry } from "../engine/materialRegistry";
 import { SignAtlas } from "../engine/signAtlas";
 import { bakeHexToVertex, bakeSolidColorToVertex } from "../engine/meshOptimizer";
@@ -34,7 +38,13 @@ import {
   buildSanxiantaiBridge,
   getRoadAsphaltMaterial,
   getGuardrailMaterial,
+  getBridgeConcreteMaterial,
 } from "./roadMeshBuilder";
+import {
+  EastTaiwanFoliageSystem,
+  type FoliageInstance,
+  type FoliageSpeciesId,
+} from "./foliageSystem";
 
 export const CHUNK_SIZE_M = 360;
 
@@ -67,15 +77,18 @@ interface BuiltChunk {
   readonly meta: ChunkMeta;
   readonly meshes: Mesh[];
   readonly shadowCasters: Mesh[];
-  readonly broadleafMats: number[];
-  readonly palmMats: number[];
+  readonly foliageInstances: FoliageInstance[];
   readonly poleMats: number[];
+  readonly poleXfmrMats: number[];
+  readonly lampGlowMats: number[];
+  readonly tetrapodMats: number[];
+  readonly barnMats: number[];
   active: boolean;
   lastUsedSeq: number;
 }
 
 function hashSeed(cx: number, cz: number, salt: number): number {
-  let s = (Math.imul(cx, 374761393) ^ Math.imul(cz, 668265263) ^ Math.imul(salt, 2246822519)) | 0;
+  const s = (Math.imul(cx, 374761393) ^ Math.imul(cz, 668265263) ^ Math.imul(salt, 2246822519)) | 0;
   return s;
 }
 
@@ -89,10 +102,10 @@ function mulberry32(seed: number) {
   };
 }
 
-function pushMatrix(out: number[], x: number, y: number, z: number, ry: number, sx: number, sy: number, sz: number) {
+function pushMatrix(out: number[], x: number, y: number, z: number, ry: number, sx: number, sy: number, sz: number, rx = 0, rz = 0) {
   const m = Matrix.Compose(
     new Vector3(sx, sy, sz),
-    Quaternion.RotationYawPitchRoll(ry, 0, 0),
+    Quaternion.RotationYawPitchRoll(ry, rx, rz),
     new Vector3(x, y, z),
   );
   const arr = m.m;
@@ -141,7 +154,10 @@ function mergeByMaterial(scene: Scene, meshes: Mesh[], prefix: string): Mesh[] {
     }
     const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
     if (merged) {
-      merged.name = `${prefix}_m${gi++}`;
+      // Tag merged mesh name so ShadowCasterManager can exclude flat road/apron surfaces accurately
+      const matName = mat.name || "";
+      const isFlatRoad = /roadAsphalt|roadShoulder|depotApron|roadMark/i.test(matName);
+      merged.name = `${prefix}_${isFlatRoad ? "roadMesh" : "struct"}_m${gi++}`;
       merged.material = mat;
       merged.receiveShadows = true;
       merged.isPickable = false;
@@ -154,36 +170,148 @@ function mergeByMaterial(scene: Scene, meshes: Mesh[], prefix: string): Mesh[] {
   return passthrough;
 }
 
-/** Build the reusable lush subtropical broadleaf tree master mesh (1 draw call via ThinInstances!). */
-function createBroadleafTreeMaster(scene: Scene): Mesh {
-  const reg = MaterialRegistry.forScene(scene);
-  const trunkMat = reg.getSolid("treeTrunkBrown", "#5a422b");
-  const canopyDark = reg.getSolid("treeCanopyDeep", "#245728");
-  const canopyMid = reg.getSolid("treeCanopyMid", "#357834");
-  const canopySun = reg.getSolid("treeCanopySun", "#4e963d");
+/** Shared ribbed corrugated sheet-metal siding material for authentic Taiwanese 鐵皮屋 warehouses! */
+function getCorrugatedWarehouseMaterial(scene: Scene): StandardMaterial | PBRMaterial {
+  return MaterialRegistry.forScene(scene).getOrCreate(`taiwanCorrugatedMetal:${USE_PBR ? "pbr" : "std"}`, () => {
+    const W = 512, H = 512;
+    const tex = new DynamicTexture("taiwanSheetMetalTex", { width: W, height: H }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const r = mulberry32(60412);
 
+    // Classic Taiwanese industrial pale blue-grey / zinc corrugated steel siding (鐵皮屋浪板)
+    ctx.fillStyle = "#b8c0c4";
+    ctx.fillRect(0, 0, W, H);
+    // Vertical trapezoidal ribs
+    for (let x = 0; x < W; x += 10) {
+      ctx.fillStyle = "rgba(42,48,54,0.34)";
+      ctx.fillRect(x, 0, 3, H);
+      ctx.fillStyle = "rgba(246,250,252,0.32)";
+      ctx.fillRect(x + 3, 0, 3, H);
+    }
+    // Horizontal sheet overlap seams + subtle screw heads
+    for (let y = 128; y < H; y += 128) {
+      ctx.fillStyle = "rgba(38,44,48,0.42)";
+      ctx.fillRect(0, y, W, 3);
+    }
+    // Lower weathered concrete plinth + coastal salt-air rust/grime streaks
+    ctx.fillStyle = "#7c807c";
+    ctx.fillRect(0, H - 86, W, 86);
+    ctx.fillStyle = "rgba(34,36,36,0.45)";
+    ctx.fillRect(0, H - 88, W, 4);
+    for (let i = 0; i < 48; i++) {
+      const rx = r() * W;
+      ctx.fillStyle = `rgba(116,74,48,${0.08 + r() * 0.16})`;
+      ctx.fillRect(rx, H * (0.2 + r() * 0.5), 2 + r() * 4, 40 + r() * 140);
+    }
+    // Clerestory translucent polycarbonate skylight strip near eaves
+    ctx.fillStyle = "#485966";
+    ctx.fillRect(0, 26, W, 38);
+    for (let x = 0; x < W; x += 48) {
+      ctx.fillStyle = "rgba(180,205,220,0.32)";
+      ctx.fillRect(x + 4, 30, 38, 30);
+    }
+
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    tex.uScale = 2.5;
+    tex.anisotropicFilteringLevel = IS_LOW ? 2 : 8;
+    tex.update();
+
+    if (USE_PBR) {
+      const m = new PBRMaterial("taiwanSheetMetalPbr", scene);
+      m.albedoTexture = tex;
+      m.albedoColor = Color3.White();
+      m.metallic = 0.42;
+      m.roughness = 0.48;
+      m.environmentIntensity = 0.72;
+      m.maxSimultaneousLights = 6;
+      return m;
+    }
+    const m = new StandardMaterial("taiwanSheetMetalStd", scene);
+    m.diffuseTexture = tex;
+    m.specularColor = new Color3(0.28, 0.30, 0.32);
+    m.maxSimultaneousLights = 6;
+    return m;
+  });
+}
+
+/**
+ * Build authentic Taiwanese Taipower concrete utility pole master (1 draw call via ThinInstances!):
+ *  - Tapered concrete mast with yellow-and-black diagonal warning band near base
+ *  - Twin galvanized steel crossarms + diagonal struts
+ *  - White ceramic pin insulators
+ *  - Optional pole-mounted cylindrical transformer drum (`withTransformer = true`)
+ */
+function createUtilityPoleMaster(scene: Scene, withTransformer: boolean): Mesh {
   const parts: Mesh[] = [];
-  const trunk = MeshBuilder.CreateCylinder("tTr", { diameterTop: 0.34, diameterBottom: 0.62, height: 3.4, tessellation: 6 }, scene);
-  trunk.position.y = 1.7;
-  trunk.material = trunkMat;
-  parts.push(trunk);
 
-  const crowns: [number, number, number, number, StandardMaterial][] = [
-    [0, 4.4, 0, 4.4, canopyDark],
-    [-1.1, 4.9, 0.7, 3.2, canopyMid],
-    [1.2, 4.6, -0.6, 3.3, canopyMid],
-    [0.2, 6.2, 0.2, 3.1, canopySun],
-  ];
-  for (const [x, y, z, d, mat] of crowns) {
-    const s = MeshBuilder.CreateIcoSphere("tCr", { radius: d * 0.5, subdivisions: 1 }, scene);
-    s.position.set(x, y, z);
-    s.scaling.set(1.08, 0.78, 1.05);
-    s.material = mat;
-    parts.push(s);
+  // Tapered concrete pole shaft
+  const shaft = MeshBuilder.CreateCylinder("uPole", { diameterTop: 0.21, diameterBottom: 0.35, height: 9.0, tessellation: 7 }, scene);
+  shaft.position.y = 4.5;
+  bakeHexToVertex(shaft, "#9c9f9a", scene);
+  parts.push(shaft);
+
+  // Iconic Taiwanese yellow-black base hazard warning bands (y = 0.8..2.2 m)
+  for (let k = 0; k < 5; k++) {
+    const band = MeshBuilder.CreateCylinder("uBand", { diameter: 0.345 - k * 0.008, height: 0.24, tessellation: 7 }, scene);
+    band.position.y = 0.95 + k * 0.26;
+    bakeHexToVertex(band, k % 2 === 0 ? "#e6be2c" : "#1c1f22", scene);
+    parts.push(band);
   }
-  for (const p of parts) bakeSolidColorToVertex(p, scene);
+
+  // Twin galvanized steel crossarms + diagonal angle braces
+  for (const armY of [8.45, 7.65]) {
+    const arm = MeshBuilder.CreateBox("uArm", { width: 2.35, height: 0.13, depth: 0.13 }, scene);
+    arm.position.set(0, armY, 0);
+    bakeHexToVertex(arm, "#6c7378", scene);
+    parts.push(arm);
+
+    // 3 white ceramic pin insulators on top crossarm (2 on lower arm)
+    const insXs = armY > 8.0 ? [-0.98, 0.0, 0.98] : [-0.72, 0.72];
+    for (const ix of insXs) {
+      const ins = MeshBuilder.CreateCylinder("uIns", { diameterTop: 0.12, diameterBottom: 0.16, height: 0.24, tessellation: 6 }, scene);
+      ins.position.set(ix, armY + 0.17, 0);
+      bakeHexToVertex(ins, "#dce2e6", scene);
+      parts.push(ins);
+    }
+  }
+  for (const side of [-1, 1]) {
+    const strut = MeshBuilder.CreateBox("uStrut", { width: 0.85, height: 0.055, depth: 0.055 }, scene);
+    strut.position.set(side * 0.42, 8.15, 0);
+    strut.rotation.z = side * 0.62;
+    bakeHexToVertex(strut, "#6c7378", scene);
+    parts.push(strut);
+  }
+
+  // Curved steel streetlamp cantilever arm (facing road -X local) + housing hood
+  const lampArm = MeshBuilder.CreateBox("uLampArm", { width: 1.65, height: 0.07, depth: 0.07 }, scene);
+  lampArm.position.set(-0.82, 6.75, 0);
+  lampArm.rotation.z = -0.18;
+  bakeHexToVertex(lampArm, "#747c82", scene);
+  parts.push(lampArm);
+
+  const hood = MeshBuilder.CreateBox("uLampHood", { width: 0.58, height: 0.12, depth: 0.28 }, scene);
+  hood.position.set(-1.58, 6.86, 0);
+  bakeHexToVertex(hood, "#586066", scene);
+  parts.push(hood);
+
+  // Cylindrical pole-mounted Taipower transformer drum + HV bushings on transformer variant
+  if (withTransformer) {
+    const drum = MeshBuilder.CreateCylinder("uXfmr", { diameter: 0.66, height: 1.18, tessellation: 8 }, scene);
+    drum.position.set(0.42, 6.45, 0.16);
+    bakeHexToVertex(drum, "#666e72", scene);
+    parts.push(drum);
+
+    for (const bx of [0.28, 0.56]) {
+      const bush = MeshBuilder.CreateCylinder("uBush", { diameter: 0.09, height: 0.34, tessellation: 6 }, scene);
+      bush.position.set(bx, 7.18, 0.16);
+      bakeHexToVertex(bush, "#8b5438", scene);
+      parts.push(bush);
+    }
+  }
+
   const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
-  merged.name = "globalBroadleafTrees";
+  merged.name = withTransformer ? "globalUtilityPolesXfmr" : "globalUtilityPoles";
   merged.useVertexColors = true;
   merged.isPickable = false;
   merged.receiveShadows = true;
@@ -192,45 +320,75 @@ function createBroadleafTreeMaster(scene: Scene): Mesh {
   return merged;
 }
 
-/** Build the reusable drooping East Taiwan coastal palm master mesh (1 draw call via ThinInstances!). */
-function createCoastalPalmMaster(scene: Scene): Mesh {
-  const reg = MaterialRegistry.forScene(scene);
-  const trunkMat = reg.getSolid("palmTrunk", "#7a6750");
-  const frondMat = reg.getSolid("palmFrond", "#3f8236", { backFaceCulling: false });
-
+/** Build authentic 4-legged interlocking concrete coastal tetrapod (消波塊) master (1 draw call!). */
+function createTetrapodMaster(scene: Scene): Mesh {
+  const concMat = getBridgeConcreteMaterial(scene);
   const parts: Mesh[] = [];
-  // Gently curved 3-segment palm trunk
-  const segs: [number, number, number, number, number][] = [
-    [0, 1.6, 0, 0.42, 0.04],
-    [0.18, 4.6, 0, 0.34, 0.08],
-    [0.45, 7.2, 0, 0.26, 0.06],
+  // True tetrahedral 4-leg wave-breaker geometry (center hub + 4 radiating tapered concrete legs)
+  const legDirs = [
+    new Vector3(0, 1, 0),
+    new Vector3(0.943, -0.333, 0),
+    new Vector3(-0.471, -0.333, 0.816),
+    new Vector3(-0.471, -0.333, -0.816),
   ];
-  for (const [x, y, z, dia, tilt] of segs) {
-    const t = MeshBuilder.CreateCylinder("pTr", { diameterTop: dia * 0.85, diameterBottom: dia, height: 3.1, tessellation: 6 }, scene);
-    t.position.set(x, y, z);
-    t.rotation.z = -tilt;
-    t.material = trunkMat;
-    parts.push(t);
-  }
-  // 7 radiating arched palm fronds
-  for (let i = 0; i < 7; i++) {
-    const ang = (i / 7) * Math.PI * 2;
-    const f1 = MeshBuilder.CreateBox("pFr1", { width: 0.72, height: 0.08, depth: 2.6 }, scene);
-    f1.position.set(0.55 + Math.sin(ang) * 1.15, 8.65, Math.cos(ang) * 1.15);
-    f1.rotation.set(0.18, ang, 0);
-    f1.material = frondMat;
-    parts.push(f1);
-
-    const f2 = MeshBuilder.CreateBox("pFr2", { width: 0.56, height: 0.07, depth: 2.2 }, scene);
-    f2.position.set(0.55 + Math.sin(ang) * 2.9, 7.85, Math.cos(ang) * 2.9);
-    f2.rotation.set(0.58, ang, 0);
-    f2.material = frondMat;
-    parts.push(f2);
+  for (const d of legDirs) {
+    const leg = MeshBuilder.CreateCylinder("tpLeg", { diameterTop: 0.68, diameterBottom: 1.08, height: 1.56, tessellation: 6 }, scene);
+    const axis = Vector3.Cross(Vector3.Up(), d);
+    const ang = Math.acos(Math.max(-1, Math.min(1, Vector3.Dot(Vector3.Up(), d))));
+    if (axis.lengthSquared() > 1e-4) {
+      leg.rotationQuaternion = Quaternion.RotationAxis(axis.normalize(), ang);
+    }
+    leg.position.copyFrom(d.scale(0.62));
+    leg.material = concMat;
+    parts.push(leg);
   }
 
-  for (const p of parts) bakeSolidColorToVertex(p, scene);
   const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
-  merged.name = "globalCoastalPalms";
+  merged.name = "globalCoastalTetrapods";
+  merged.material = concMat;
+  merged.isPickable = false;
+  merged.receiveShadows = true;
+  merged.alwaysSelectAsActiveMesh = true;
+  merged.setEnabled(false);
+  return merged;
+}
+
+/** Build authentic Rift Valley Taiwanese corrugated sheet-metal farmstead barn (鐵皮農舍, 1 draw call!). */
+function createFarmBarnMaster(scene: Scene): Mesh {
+  const parts: Mesh[] = [];
+  // Lower concrete block base + upper ribbed pale tin walls
+  const baseWall = MeshBuilder.CreateBox("fbBase", { width: 9.2, height: 1.35, depth: 13.4 }, scene);
+  baseWall.position.set(0, 0.675, 0);
+  bakeHexToVertex(baseWall, "#8d908a", scene);
+  parts.push(baseWall);
+
+  const upperWall = MeshBuilder.CreateBox("fbWall", { width: 9.1, height: 3.1, depth: 13.3 }, scene);
+  upperWall.position.set(0, 2.9, 0);
+  bakeHexToVertex(upperWall, "#bfc6c9", scene);
+  parts.push(upperWall);
+
+  // Pitched Taiwanese dark green corrugated steel gable roof (two sloped roof slabs)
+  for (const side of [-1, 1]) {
+    const roofSlope = MeshBuilder.CreateBox("fbRoof", { width: 5.5, height: 0.22, depth: 14.3 }, scene);
+    roofSlope.position.set(side * 2.45, 5.02, 0);
+    roofSlope.rotation.z = -side * 0.26;
+    bakeHexToVertex(roofSlope, "#245940", scene);
+    parts.push(roofSlope);
+  }
+  // Sliding dark steel barn door + side lean-to porch roof
+  const door = MeshBuilder.CreateBox("fbDoor", { width: 0.16, height: 3.1, depth: 3.8 }, scene);
+  door.position.set(-4.58, 1.55, 0);
+  bakeHexToVertex(door, "#495258", scene);
+  parts.push(door);
+
+  const canopy = MeshBuilder.CreateBox("fbCanopy", { width: 2.6, height: 0.14, depth: 10.5 }, scene);
+  canopy.position.set(-5.7, 3.35, 0);
+  canopy.rotation.z = 0.18;
+  bakeHexToVertex(canopy, "#2c6148", scene);
+  parts.push(canopy);
+
+  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+  merged.name = "globalRiftFarmBarns";
   merged.useVertexColors = true;
   merged.isPickable = false;
   merged.receiveShadows = true;
@@ -239,48 +397,85 @@ function createCoastalPalmMaster(scene: Scene): Mesh {
   return merged;
 }
 
-/** Build the reusable Taiwan concrete utility pole master mesh (1 draw call via ThinInstances!). */
-function createUtilityPoleMaster(scene: Scene): Mesh {
-  const reg = MaterialRegistry.forScene(scene);
-  const poleMat = reg.getSolid("utilPoleConcrete", "#9da09a");
-  const armMat = reg.getSolid("utilPoleArm", "#6e7377");
+/** Build sagging catenary power wire ribbon mesh connecting consecutive utility poles (1 mesh per chunk!). */
+function buildPowerWiresMesh(
+  scene: Scene,
+  name: string,
+  poleChains: readonly (readonly Vector3[])[],
+): Mesh | null {
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const idx: number[] = [];
+  const wireOffsets: [number, number][] = [
+    [-0.95, 8.65],
+    [0.0, 8.65],
+    [0.95, 8.65],
+  ];
+  const halfW = 0.032;
+  const segs = 5;
 
-  const parts: Mesh[] = [];
-  const p = MeshBuilder.CreateCylinder("uPole", { diameterTop: 0.22, diameterBottom: 0.34, height: 8.6, tessellation: 6 }, scene);
-  p.position.y = 4.3;
-  p.material = poleMat;
-  parts.push(p);
+  for (const chain of poleChains) {
+    if (chain.length < 2) continue;
+    for (let i = 0; i < chain.length - 1; i++) {
+      const a = chain[i];
+      const b = chain[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 8 || dist > 110) continue;
+      const rx = -dz / dist;
+      const rz = dx / dist;
+      const sagMax = Math.min(1.65, dist * 0.022);
 
-  const arm = MeshBuilder.CreateBox("uArm", { width: 2.1, height: 0.14, depth: 0.16 }, scene);
-  arm.position.y = 8.1;
-  arm.material = armMat;
-  parts.push(arm);
+      for (const [lat, hOff] of wireOffsets) {
+        const base = pos.length / 3;
+        for (let k = 0; k <= segs; k++) {
+          const t = k / segs;
+          const sag = 4 * t * (1 - t) * sagMax;
+          const wx = a.x + dx * t + rx * lat;
+          const wy = a.y + (b.y - a.y) * t + hOff - sag;
+          const wz = a.z + dz * t + rz * lat;
+          pos.push(wx, wy - halfW, wz, wx, wy + halfW, wz);
+          norm.push(rx, 0.2, rz, rx, 0.2, rz);
+          if (k < segs) {
+            const v0 = base + k * 2;
+            idx.push(v0, v0 + 1, v0 + 3, v0, v0 + 3, v0 + 2);
+          }
+        }
+      }
+    }
+  }
+  if (idx.length === 0) return null;
 
-  for (const m of parts) bakeSolidColorToVertex(m, scene);
-  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
-  merged.name = "globalUtilityPoles";
-  merged.useVertexColors = true;
-  merged.isPickable = false;
-  merged.receiveShadows = false;
-  merged.alwaysSelectAsActiveMesh = true;
-  merged.setEnabled(false);
-  return merged;
+  const mesh = new Mesh(name, scene);
+  const vd = new VertexData();
+  vd.positions = pos;
+  vd.normals = norm;
+  vd.indices = idx;
+  vd.applyToMesh(mesh, false);
+  const mat = MaterialRegistry.forScene(scene).getSolid("powerWireDark", "#25292e", { backFaceCulling: false });
+  mesh.material = mat;
+  mesh.isPickable = false;
+  mesh.receiveShadows = false;
+  mesh.computeWorldMatrix(true);
+  mesh.freezeWorldMatrix();
+  return mesh;
 }
 
 /**
  * Spatial Chunk Streaming Engine for the 30 km East Taiwan world:
- *  - Streams 360 m × 360 m terrain + road + junction + depot + town + vegetation chunks
- *    within active radius (~1,180 m Med/High, ~820 m Low) with LRU caching & clean disposal.
- *  - Keeps distant 1,440 m mountain backdrop super-chunks visible for majestic 4+ km
- *    Coastal Range & Central Mountain Range silhouettes.
- *  - Batches ALL active trees, coastal palms, and utility poles into 3 global ThinInstance
- *    draw calls, keeping total scene draw calls well under 350 on Medium & High!
+ *  - Streams 360 m × 360 m terrain + road + junction + depot + town + vegetation + roadside kit chunks
+ *  - 5-species alpha-tested East Taiwan FoliageSystem (2 LODs + distant billboards — ZERO sphere trees!)
+ *  - Authentic Taipower utility poles + transformers + sagging catenary wires + night streetlamps
+ *  - Coastal concrete tetrapods (消波塊) + Rift Valley corrugated sheet-metal farmsteads (鐵皮農舍)
+ *  - Authentic Taiwanese ribbed sheet-metal depots (鐵皮屋) with guardhouse, fences, canopies, pallets & forklifts!
  */
 export class ChunkStreamer {
   readonly scene: Scene;
   readonly map: EastTaiwanMapData;
   readonly field: TerrainField;
   readonly activeRadiusM: number;
+  readonly foliageSystem: EastTaiwanFoliageSystem;
 
   private readonly terrainMat: StandardMaterial;
   private readonly chunkMetaMap = new Map<string, ChunkMeta>();
@@ -289,21 +484,26 @@ export class ChunkStreamer {
   private readonly heroStructMeshes: Mesh[] = [];
   private readonly heroStructShadowCasters: Mesh[] = [];
 
-  // 3 global ThinInstance masters for all active vegetation + utility poles (3 draw calls total!)
-  private readonly broadleafMaster: Mesh;
-  private readonly palmMaster: Mesh;
+  // Global ThinInstance masters (few draw calls for thousands of props!)
   private readonly poleMaster: Mesh;
+  private readonly poleXfmrMaster: Mesh;
+  private readonly streetlampGlowMaster: Mesh;
+  private readonly streetlampGlowMat: StandardMaterial;
+  private readonly tetrapodMaster: Mesh;
+  private readonly farmBarnMaster: Mesh;
 
-  // Phase-4 ETS2 low-profile glowing corner chevron bay indicator (1 draw call, 1 material — ZERO arcade discs/pillars!)
+  // Low-profile painted ETS2 corner bay indicator (toned down so bays read as clean painted lines!)
   private readonly activeBayRoot: TransformNode;
   private readonly activeBayMesh: Mesh;
   private readonly activeBayMat: StandardMaterial;
   private activeDepotId: string | null = null;
   private explicitDockBay: DockingBayPose | null = null;
-  private activeBayColorHex = "#eef5ff";
+  private activeBayColorHex = "#dce6ef";
 
   private lastCenterCx = Number.NaN;
   private lastCenterCz = Number.NaN;
+  private lastViewerX = 1050;
+  private lastViewerZ = 3950;
   private seq = 0;
   private activeSetDirty = true;
   private cachedShadowCasters: AbstractMesh[] = [];
@@ -323,9 +523,10 @@ export class ChunkStreamer {
     this.terrainMat = getTerrainSplatMaterial(scene);
 
     const reg = MaterialRegistry.forScene(scene);
-    this.activeBayMat = reg.getSolid("ets2BayBracket", "#eef5ff", {
-      emissive: "#eef5ff",
-      alpha: 0.90,
+    // Subtle weathered-paint bay chevron indicator (never garish neon!)
+    this.activeBayMat = reg.getSolid("ets2BayBracket", "#dce6ef", {
+      emissive: "#9bb2c6",
+      alpha: 0.62,
       backFaceCulling: false,
       mutableKey: "ets2BayBracket",
     });
@@ -335,13 +536,37 @@ export class ChunkStreamer {
     this.activeBayMesh.parent = this.activeBayRoot;
     this.activeBayRoot.setEnabled(false);
 
-    this.broadleafMaster = createBroadleafTreeMaster(scene);
-    this.palmMaster = createCoastalPalmMaster(scene);
-    this.poleMaster = createUtilityPoleMaster(scene);
+    // 5-species alpha-tested foliage system (replaces ALL icosphere lollipop trees!)
+    this.foliageSystem = new EastTaiwanFoliageSystem(scene);
+    this.poleMaster = createUtilityPoleMaster(scene, false);
+    this.poleXfmrMaster = createUtilityPoleMaster(scene, true);
+    this.tetrapodMaster = createTetrapodMaster(scene);
+    this.farmBarnMaster = createFarmBarnMaster(scene);
+
+    // Warm sodium/LED night streetlamp lens master (dims by day, glows warmly at dusk/night!)
+    this.streetlampGlowMat = reg.getSolid("streetlampNightGlow", "#ffd88a", {
+      emissive: "#ffbd52",
+      mutableKey: "streetlampNightGlow",
+    });
+    this.streetlampGlowMat.disableLighting = true;
+    this.streetlampGlowMaster = MeshBuilder.CreateBox("globalStreetlampBulbs", { width: 0.44, height: 0.08, depth: 0.22 }, scene);
+    this.streetlampGlowMaster.material = this.streetlampGlowMat;
+    this.streetlampGlowMaster.isPickable = false;
+    this.streetlampGlowMaster.receiveShadows = false;
+    this.streetlampGlowMaster.alwaysSelectAsActiveMesh = true;
+    this.streetlampGlowMaster.setEnabled(false);
 
     this.indexWorldIntoChunks();
     this.buildDistantMountainBackdrop();
     this.buildGlobalHeroStructures();
+  }
+
+  /** Adjust roadside & depot streetlamp glow brightness for 24h day/night cycle. */
+  setNightFactor(night01: number): void {
+    const n = Math.max(0, Math.min(1, night01));
+    this.streetlampGlowMaster.setEnabled(n > 0.12 && (this.streetlampGlowMaster.thinInstanceCount ?? 0) > 0);
+    // Warm amber sodium glow (calibrated below bloom white-out threshold!)
+    this.streetlampGlowMat.emissiveColor.set(0.96 * n, 0.70 * n, 0.30 * n);
   }
 
   private chunkKey(cx: number, cz: number): string {
@@ -378,7 +603,6 @@ export class ChunkStreamer {
   }
 
   private indexWorldIntoChunks(): void {
-    // 1. Slice every RoadEdge cleanly into contiguous per-chunk arc-length spans
     for (const edge of this.map.graph.edges) {
       const samples = edge.samples;
       let curCx = Math.floor(samples[0].x / CHUNK_SIZE_M);
@@ -390,7 +614,6 @@ export class ChunkStreamer {
         const cx = Math.floor(s.x / CHUNK_SIZE_M);
         const cz = Math.floor(s.z / CHUNK_SIZE_M);
         if (cx !== curCx || cz !== curCz) {
-          // Overlap 6 m into boundary so zero hairline seam appears between road chunks
           const meta = this.getOrCreateMeta(curCx, curCz);
           meta.roadSlices.push({
             edge,
@@ -410,7 +633,6 @@ export class ChunkStreamer {
       });
     }
 
-    // 2. Index junctions, depots, fuel stations, towns, tunnel portals & Sanxiantai
     for (const jn of this.map.graph.getJunctionNodes()) {
       const cx = Math.floor(jn.position.x / CHUNK_SIZE_M);
       const cz = Math.floor(jn.position.z / CHUNK_SIZE_M);
@@ -435,7 +657,6 @@ export class ChunkStreamer {
       const cx = Math.floor(tp.x / CHUNK_SIZE_M);
       const cz = Math.floor(tp.z / CHUNK_SIZE_M);
       (this.getOrCreateMeta(cx, cz) as { hasTunnelPortal: boolean }).hasTunnelPortal = true;
-      // Also flag adjacent chunk on portal interior side
       const cx2 = Math.floor((tp.x + tp.dirX * tp.cutoutDepth) / CHUNK_SIZE_M);
       const cz2 = Math.floor((tp.z + tp.dirZ * tp.cutoutDepth) / CHUNK_SIZE_M);
       (this.getOrCreateMeta(cx2, cz2) as { hasTunnelPortal: boolean }).hasTunnelPortal = true;
@@ -448,14 +669,8 @@ export class ChunkStreamer {
     }
   }
 
-  /**
-   * Build 720 m (2x2 detail chunks) distant mountain backdrop super-chunks spanning
-   * Central Mountain Range (中央山脈) & Coastal Range (海岸山脈).
-   * Mutually exclusive with active 360 m detail chunks -> ZERO coarse triangles ever
-   * overlap roads, depots, junctions, bridges, or tunnel portals!
-   */
   private buildDistantMountainBackdrop(): void {
-    const superSize = CHUNK_SIZE_M * 2; // 720 m = exact 2x2 detail chunks
+    const superSize = CHUNK_SIZE_M * 2;
     const minScx = Math.floor(-4680 / superSize);
     const maxScx = Math.floor(1800 / superSize);
     const minScz = Math.floor(-5400 / superSize);
@@ -489,13 +704,6 @@ export class ChunkStreamer {
     }
   }
 
-  /**
-   * Build the 3 hero civil-engineering structures ONCE (always frustum-culled by Babylon):
-   *  - 東河橋 (iconic twin red arch bridge over 馬武窟溪)
-   *  - 秀姑巒溪橋 (valley bridge near 瑞穗)
-   *  - 玉長隧道 (620 m lighted vaulted mountain tunnel + twin concrete portals)
-   *  - 三仙台 (8-arch offshore footbridge near 成功漁港)
-   */
   private buildGlobalHeroStructures(): void {
     const donghe = this.map.graph.getEdge("e_ta11_donghe_bridge");
     if (donghe) {
@@ -526,42 +734,34 @@ export class ChunkStreamer {
     }
   }
 
-  /**
-   * Build 1 single merged low-profile ETS2 corner L-chevron bracket mesh
-   * (4 corners + subtle rear stop bar, height 0.52 m — ZERO sky pillars or arcade discs!).
-   */
   private buildCornerChevronBracketMesh(): Mesh {
     const scene = this.scene;
     const parts: Mesh[] = [];
-    const hw = 2.05; // half bay width (unit-scaled around 4.1 m)
-    const hl = 7.25; // half bay length (unit-scaled around 14.5 m)
-    const armX = 1.15;
-    const armZ = 1.65;
-    const thick = 0.14;
-    const h = 0.44;
+    const hw = 2.05;
+    const hl = 7.25;
+    const armX = 1.05;
+    const armZ = 1.55;
+    const thick = 0.12;
+    const h = 0.34;
 
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        // Low glowing ground border arm along X
-        const bx = MeshBuilder.CreateBox("cbx", { width: armX, height: 0.08, depth: thick }, scene);
-        bx.position.set(sx * (hw - armX * 0.5), 0.10, sz * hl);
+        const bx = MeshBuilder.CreateBox("cbx", { width: armX, height: 0.05, depth: thick }, scene);
+        bx.position.set(sx * (hw - armX * 0.5), 0.07, sz * hl);
         parts.push(bx);
 
-        // Low glowing ground border arm along Z
-        const bz = MeshBuilder.CreateBox("cbz", { width: thick, height: 0.08, depth: armZ }, scene);
-        bz.position.set(sx * hw, 0.10, sz * (hl - armZ * 0.5));
+        const bz = MeshBuilder.CreateBox("cbz", { width: thick, height: 0.05, depth: armZ }, scene);
+        bz.position.set(sx * hw, 0.07, sz * (hl - armZ * 0.5));
         parts.push(bz);
 
-        // Crisp upright corner L-post (only 0.48 m tall, authentic ETS2 ground-hugging chevron!)
-        const post = MeshBuilder.CreateBox("cbp", { width: 0.14, height: h, depth: 0.14 }, scene);
-        post.position.set(sx * hw, h * 0.5 + 0.08, sz * hl);
+        const post = MeshBuilder.CreateBox("cbp", { width: 0.10, height: h, depth: 0.10 }, scene);
+        post.position.set(sx * hw, h * 0.5 + 0.05, sz * hl);
         parts.push(post);
       }
     }
 
-    // Rear bumper alignment bar (at -hl, where trailer rear doors back up!)
-    const rearBar = MeshBuilder.CreateBox("cbrear", { width: hw * 1.55, height: 0.10, depth: 0.16 }, scene);
-    rearBar.position.set(0, 0.11, -hl);
+    const rearBar = MeshBuilder.CreateBox("cbrear", { width: hw * 1.45, height: 0.06, depth: 0.14 }, scene);
+    rearBar.position.set(0, 0.07, -hl);
     parts.push(rearBar);
 
     const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
@@ -588,47 +788,50 @@ export class ChunkStreamer {
 
     const col = Color3.FromHexString(this.activeBayColorHex);
     this.activeBayMat.diffuseColor.copyFrom(col);
-    this.activeBayMat.emissiveColor.copyFrom(col);
+    this.activeBayMat.emissiveColor.set(col.r * 0.72, col.g * 0.72, col.b * 0.72);
   }
 
   setActiveDepot(depotId: string | null): void {
     this.activeDepotId = depotId;
     if (!this.explicitDockBay) {
-      this.activeBayColorHex = "#eef5ff";
+      this.activeBayColorHex = "#dce6ef";
       this.applyActiveBayTransform();
     }
   }
 
-  /** Set explicit ETS2 pickup/delivery docking bay & dynamic alignment color (White -> Amber -> Bright Green). */
-  setActiveDockingBay(bay: DockingBayPose | null, colorHex = "#eef5ff"): void {
+  setActiveDockingBay(bay: DockingBayPose | null, colorHex = "#dce6ef"): void {
     this.explicitDockBay = bay;
     this.activeBayColorHex = colorHex;
     this.applyActiveBayTransform();
   }
 
-  /** Subtle breathing glow on the active low-profile ETS2 bay corner chevrons. */
   animateZones(timeSec: number): void {
     if (!this.activeBayRoot.isEnabled()) return;
-    const pulse = 0.78 + 0.22 * Math.sin(timeSec * 3.6);
-    this.activeBayMat.alpha = pulse;
+    // Subtle restrained pulse so bay markers read as painted industrial markings unless actively docking
+    const base = this.explicitDockBay ? 0.68 : 0.44;
+    this.activeBayMat.alpha = base + 0.14 * Math.sin(timeSec * 3.0);
   }
 
-  /** Ensure all chunks around `(x, z)` are built synchronously (used on boot & teleport!). */
   ensureAroundImmediate(x: number, z: number): void {
     this.updateStreaming(x, z, true);
   }
 
-  /** Update active spatial chunks around `(x, z)` aligned to exact 720 m (2x2) super-cells. */
   updateStreaming(x: number, z: number, immediate = false): void {
+    this.lastViewerX = x;
+    this.lastViewerZ = z;
     const superSize = CHUNK_SIZE_M * 2;
     const pscx = Math.floor(x / superSize);
     const pscz = Math.floor(z / superSize);
-    if (!immediate && pscx === this.lastCenterCx && pscz === this.lastCenterCz && !this.activeSetDirty) {
+    const cellUnchanged = !immediate && pscx === this.lastCenterCx && pscz === this.lastCenterCz && !this.activeSetDirty;
+    if (cellUnchanged) {
+      // Still keep LOD0/LOD1/LOD2 foliage buckets fresh as the truck drives through a chunk!
+      const activeFoliage: (readonly FoliageInstance[])[] = [];
+      for (const [, ch] of this.builtChunks) if (ch.active) activeFoliage.push(ch.foliageInstances);
+      this.foliageSystem.rebuildForPosition(x, z, activeFoliage, false);
       return;
     }
 
     this.seq++;
-    // 3x3 super-cells (6x6 = 36 detail 360 m chunks -> 720..1,440 m full detail around truck!)
     const superRad = 1;
     const desiredKeys = new Set<string>();
     const missingToBuild: { cx: number; cz: number; distSq: number }[] = [];
@@ -643,7 +846,6 @@ export class ChunkStreamer {
             const cz = scz * 2 + subZ;
             const centerX = (cx + 0.5) * CHUNK_SIZE_M;
             const centerZ = (cz + 0.5) * CHUNK_SIZE_M;
-            // Skip pure deep-ocean chunks far east of coastline
             if (centerX > 2050) continue;
             if (centerX < -4600 || centerZ < -5400 || centerZ > 5400) continue;
 
@@ -665,7 +867,6 @@ export class ChunkStreamer {
       }
     }
 
-    // Build nearest missing chunks (all if immediate, up to 4/frame while driving so zero hitch!)
     missingToBuild.sort((a, b) => a.distSq - b.distSq);
     const maxBuildThisFrame = immediate ? missingToBuild.length : 4;
     for (let i = 0; i < Math.min(maxBuildThisFrame, missingToBuild.length); i++) {
@@ -676,7 +877,6 @@ export class ChunkStreamer {
       this.activeSetDirty = true;
     }
 
-    // Deactivate detail chunks outside the active 3x3 super-cell block
     for (const [, chunk] of this.builtChunks) {
       if (!desiredKeys.has(chunk.meta.key) && chunk.active) {
         this.setChunkActive(chunk, false);
@@ -684,23 +884,18 @@ export class ChunkStreamer {
       }
     }
 
-    // Toggle distant 720 m super-chunks: strictly OFF whenever covered by active detail block,
-    // ON strictly outside up to 4,600 m so majestic mountain ranges fill the horizon with ZERO overlap!
-    const distantMaxDistSq = (IS_LOW ? 2800 : 4600) ** 2;
+    const distantMaxDistSq = (IS_LOW ? 3000 : 5200) ** 2;
     for (const dc of this.distantChunks) {
       const inDetailBlock =
         Math.abs(dc.scx - pscx) <= superRad && Math.abs(dc.scz - pscz) <= superRad;
       if (inDetailBlock) {
-        // Hide coarse distant tile as soon as its child detail chunks exist
         const k00 = this.chunkKey(dc.scx * 2, dc.scz * 2);
         const k10 = this.chunkKey(dc.scx * 2 + 1, dc.scz * 2);
         const k01 = this.chunkKey(dc.scx * 2, dc.scz * 2 + 1);
         const k11 = this.chunkKey(dc.scx * 2 + 1, dc.scz * 2 + 1);
         const anyBuilt =
-          this.builtChunks.has(k00) ||
-          this.builtChunks.has(k10) ||
-          this.builtChunks.has(k01) ||
-          this.builtChunks.has(k11);
+          this.builtChunks.has(k00) || this.builtChunks.has(k10) ||
+          this.builtChunks.has(k01) || this.builtChunks.has(k11);
         dc.mesh.setEnabled(!anyBuilt);
       } else {
         const dSq = (dc.cx - x) * (dc.cx - x) + (dc.cz - z) * (dc.cz - z);
@@ -708,14 +903,14 @@ export class ChunkStreamer {
       }
     }
 
-    // Evict stale inactive chunks when cache exceeds 85 entries to cap memory
-    if (this.builtChunks.size > 85) {
-      const inactive = Array.from(this.builtChunks.values())
+    if (this.builtChunks.size > 72) {
+      const inactive = [...this.builtChunks.values()]
         .filter((c) => !c.active)
         .sort((a, b) => a.lastUsedSeq - b.lastUsedSeq);
-      const toEvict = this.builtChunks.size - 72;
-      for (let i = 0; i < Math.min(toEvict, inactive.length); i++) {
-        this.disposeChunk(inactive[i]);
+      while (this.builtChunks.size > 60 && inactive.length > 0) {
+        const drop = inactive.shift()!;
+        for (const m of drop.meshes) if (!m.isDisposed()) m.dispose(false, false);
+        this.builtChunks.delete(drop.meta.key);
       }
     }
 
@@ -726,7 +921,8 @@ export class ChunkStreamer {
 
     if (this.activeSetDirty) {
       this.activeSetDirty = false;
-      this.rebuildGlobalInstancedBuffers();
+      this.foliageSystem.markDirty();
+      this.rebuildGlobalInstancedBuffers(x, z);
       this.refreshActiveShadowCasters();
     }
   }
@@ -738,26 +934,21 @@ export class ChunkStreamer {
     }
   }
 
-  private disposeChunk(chunk: BuiltChunk): void {
-    for (const m of chunk.meshes) {
-      if (!m.isDisposed()) m.dispose(false, false);
-    }
-    this.builtChunks.delete(chunk.meta.key);
-  }
-
   private buildChunk(cx: number, cz: number): BuiltChunk {
     const meta = this.getOrCreateMeta(cx, cz);
     const meshes: Mesh[] = [];
     const shadowCasters: Mesh[] = [];
     const rawMergeable: Mesh[] = [];
-    const broadleafMats: number[] = [];
-    const palmMats: number[] = [];
+    const foliageInstances: FoliageInstance[] = [];
     const poleMats: number[] = [];
+    const poleXfmrMats: number[] = [];
+    const lampGlowMats: number[] = [];
+    const tetrapodMats: number[] = [];
+    const barnMats: number[] = [];
+    const poleChains: Vector3[][] = [];
 
-    // 1. Heightmapped 4-channel splatmap terrain patch
-    // Uniform edge subdivision (24 on Med/High, 16 on Low; 36 only on tunnel portal chunks) prevents T-junction cracks!
+    // 1. Heightmapped 4-channel triplanar splatmap terrain patch
     const subs = meta.hasTunnelPortal ? 36 : IS_LOW ? 16 : 24;
-
     const terrainPatch = buildTerrainPatchMesh(this.scene, this.field, {
       name: `terrainChunk_${cx}_${cz}`,
       minX: meta.minX,
@@ -772,7 +963,7 @@ export class ChunkStreamer {
     });
     meshes.push(terrainPatch);
 
-    // 2. Road ribbons, shoulders & guardrails inside this chunk
+    // 2. Road ribbons, shoulders, concrete U-ditches, W-beam guardrails, seawalls, retaining walls, poles & catenary wires
     for (let i = 0; i < meta.roadSlices.length; i++) {
       const sl = meta.roadSlices[i];
       const built = buildRoadEdgeSlice(
@@ -786,22 +977,58 @@ export class ChunkStreamer {
       rawMergeable.push(...built.meshes);
       shadowCasters.push(...built.shadowCasters);
 
-      // Roadside utility poles along non-bridge, non-tunnel stretches
+      // Authentic Taiwanese utility poles + transformers + night streetlamps + sagging catenary wires!
       if (sl.edge.style !== "bridge" && sl.edge.style !== "tunnel") {
-        const step = IS_LOW ? 90 : 65;
-        for (let s = Math.max(sl.edge.trimStart + 25, sl.sStart); s < Math.min(sl.edge.length - sl.edge.trimEnd - 25, sl.sEnd); s += step) {
+        const step = IS_LOW ? 84 : 52;
+        const chain: Vector3[] = [];
+        let poleIdx = 0;
+        for (let s = Math.max(sl.edge.trimStart + 20, sl.sStart); s < Math.min(sl.edge.length - sl.edge.trimEnd - 20, sl.sEnd); s += step) {
           const samp = this.map.graph.sampleEdgeAtS(sl.edge, s);
           if (Math.floor(samp.x / CHUNK_SIZE_M) !== cx || Math.floor(samp.z / CHUNK_SIZE_M) !== cz) continue;
-          // Place poles on inland side (-1 = right side heading south)
-          const px = samp.x + samp.rx * (sl.edge.asphaltHalfWidth + sl.edge.shoulderWidth + 2.4);
-          const pz = samp.z + samp.rz * (sl.edge.asphaltHalfWidth + sl.edge.shoulderWidth + 2.4);
+          const px = samp.x + samp.rx * (sl.edge.asphaltHalfWidth + sl.edge.shoulderWidth + 2.3);
+          const pz = samp.z + samp.rz * (sl.edge.asphaltHalfWidth + sl.edge.shoulderWidth + 2.3);
           if (this.field.queryDepotOrServicePad(px, pz)) continue;
           const py = this.field.getTerrainHeight(px, pz);
-          if (py > 2) {
-            pushMatrix(poleMats, px, py - 0.1, pz, samp.yaw, 1, 1, 1);
+          if (py > 1.8) {
+            const hasXfmr = (poleIdx % 3) === 1;
+            pushMatrix(hasXfmr ? poleXfmrMats : poleMats, px, py - 0.12, pz, samp.yaw, 1, 1, 1);
+            // Warm glowing streetlamp bulb position (-1.58 local X -> toward road!)
+            const lx = px - Math.cos(samp.yaw) * 1.58;
+            const lz = pz + Math.sin(samp.yaw) * 1.58;
+            pushMatrix(lampGlowMats, lx, py + 6.72, lz, samp.yaw, 1, 1, 1);
+            chain.push(new Vector3(px, py - 0.12, pz));
+            poleIdx++;
+          }
+        }
+        if (chain.length >= 2) poleChains.push(chain);
+      }
+
+      // Coastal concrete tetrapods (消波塊) stacked along 台11線 ocean embankments & seawalls!
+      if (sl.edge.style === "coastal" && !IS_LOW) {
+        const pr = mulberry32(hashSeed(cx, cz, 8821 + i * 31));
+        for (let s = sl.sStart + 6; s < sl.sEnd - 6; s += 14) {
+          const samp = this.map.graph.sampleEdgeAtS(sl.edge, s);
+          if (Math.floor(samp.x / CHUNK_SIZE_M) !== cx || Math.floor(samp.z / CHUNK_SIZE_M) !== cz) continue;
+          const coastX = this.map.coastXAtZ(samp.z);
+          // Place clusters along rocky seawall toe / shoreline east of 台11線
+          if (coastX - samp.x > 130) continue;
+          for (let k = 0; k < 2; k++) {
+            const tx = coastX - 2 + (pr() - 0.5) * 14;
+            const tz = samp.z + (pr() - 0.5) * 10;
+            const ty = this.field.getTerrainHeight(tx, tz);
+            if (ty > -1.4 && ty < 4.5) {
+              const sc = 0.85 + pr() * 0.45;
+              pushMatrix(tetrapodMats, tx, ty + 0.55 * sc, tz, pr() * Math.PI * 2, sc, sc, sc, (pr() - 0.5) * 0.6, (pr() - 0.5) * 0.6);
+            }
           }
         }
       }
+    }
+
+    // Sagging catenary power lines between utility poles (1 merged mesh per chunk!)
+    if (!IS_LOW && poleChains.length > 0) {
+      const wires = buildPowerWiresMesh(this.scene, `chunk_${cx}_${cz}_powerWires`, poleChains);
+      if (wires) meshes.push(wires);
     }
 
     // 3. Clean intersections & bilingual direction gantries
@@ -811,9 +1038,9 @@ export class ChunkStreamer {
       shadowCasters.push(...jb.shadowCasters);
     }
 
-    // 4. Graded Depots (concrete terrace, driveway flare, warehouse, weighbridge, service bay, zone disc)
+    // 4. Authentic Taiwanese Industrial Depots (鐵皮屋 warehouse, guardhouse, fence, canopies, pallets, forklift)
     for (const dep of meta.depots) {
-      const db = this.buildDepotStructures(dep);
+      const db = this.buildDepotStructures(dep, lampGlowMats);
       meshes.push(...db.standaloneMeshes);
       rawMergeable.push(...db.mergeableMeshes);
       shadowCasters.push(...db.shadowCasters);
@@ -833,32 +1060,43 @@ export class ChunkStreamer {
       shadowCasters.push(...tb.shadowCasters);
     }
 
-    // Merge static road/junction/building/sign meshes inside this chunk by material (huge draw-call win!)
+    // Merge static road/junction/building/sign meshes inside this chunk by material
     const mergedStatics = mergeByMaterial(this.scene, rawMergeable, `chunk_${cx}_${cz}`);
     meshes.push(...mergedStatics);
-    // Keep structural merged meshes as chunk shadow casters (skipping asphalt/shoulders/lines via NEVER_CAST_RE)
     for (const m of mergedStatics) {
-      if (!/roadMesh|roadShoulder|jctStopBar|jctGore/i.test(m.name)) {
+      if (!/roadMesh|roadShoulder|jctStopBar|jctGore|depotPad/i.test(m.name)) {
         shadowCasters.push(m);
       }
     }
 
-    // 7. Instanced Subtropical Vegetation (broadleaf canopy trees + drooping coastal palms)
-    this.populateChunkVegetation(meta, broadleafMats, palmMats);
+    // 7. Dense 5-Species East Taiwan Foliage + Rift Valley Corrugated Farmsteads!
+    this.populateChunkVegetationAndBarns(meta, foliageInstances, barnMats);
 
     return {
       meta,
       meshes,
       shadowCasters,
-      broadleafMats,
-      palmMats,
+      foliageInstances,
       poleMats,
+      poleXfmrMats,
+      lampGlowMats,
+      tetrapodMats,
+      barnMats,
       active: true,
       lastUsedSeq: this.seq,
     };
   }
 
-  private buildDepotStructures(dep: DepotPlacement): {
+  /**
+   * Build authentic Taiwanese industrial freight depot:
+   *  - Corrugated ribbed sheet-metal warehouse (鐵皮屋) with pitched gable roof & cantilevered loading canopy
+   *  - Twin roll-up dock doors + concrete loading dock + rubber dock bumpers
+   *  - Perimeter concrete low wall & steel fence posts enclosing the yard
+   *  - Entrance guardhouse (警衛室) with striped boom gate
+   *  - Industrial clutter: stacked wooden pallets, crates, steel drums, parked yellow forklift, yard floodlights
+   *  - Weathered concrete apron with restrained painted bay markings (ZERO neon glow overload!)
+   */
+  private buildDepotStructures(dep: DepotPlacement, lampGlowMats: number[]): {
     standaloneMeshes: Mesh[];
     mergeableMeshes: Mesh[];
     shadowCasters: Mesh[];
@@ -870,6 +1108,7 @@ export class ChunkStreamer {
     const y = dep.elevation;
     const fwdX = dep.tangent.x, fwdZ = dep.tangent.z;
     const outX = dep.outward.x, outZ = dep.outward.z;
+    const faceYaw = Math.atan2(outX, outZ);
 
     const place = (localFwd: number, localOut: number, localY: number) =>
       new Vector3(
@@ -878,16 +1117,16 @@ export class ChunkStreamer {
         dep.zoneCenter.z + fwdZ * localFwd + outZ * localOut,
       );
 
-    // 1) Paved asphalt driveway flare bridging cleanly from road edge (not overlapping asphalt!) to concrete yard
-    const roadEdgeOut = -dep.offsetM + 5.2; // starts just outside road asphalt edge -> zero coplanar z-fighting!
-    const flareDepth = dep.offsetM - 13.5;
-    if (flareDepth > 2) {
-      const flare = MeshBuilder.CreateBox(
-        `depotFlare_${dep.id}_roadMesh`,
-        { width: flareDepth, height: 0.04, depth: 34 },
-        scene,
-      );
-      flare.position.copyFrom(place(0, roadEdgeOut + flareDepth * 0.5, 0.015));
+    // 1) Paved asphalt driveway flare bridging cleanly from road edge
+    const edge = this.map.graph.getEdge(dep.edgeId);
+    const roadHalfW = edge ? edge.asphaltHalfWidth : 6.6;
+    const apronEdgeOut = 4.5 - 16.0;
+    const roadEdgeOut = -dep.offsetM + roadHalfW - 0.25;
+    const gapW = Math.max(2.0, apronEdgeOut - roadEdgeOut + 1.2);
+    const gapCenterOut = (roadEdgeOut + apronEdgeOut) * 0.5;
+    {
+      const flare = MeshBuilder.CreateBox(`depotDriveway_${dep.id}_roadMesh`, { width: gapW, height: 0.05, depth: 36 }, scene);
+      flare.position.copyFrom(place(0, gapCenterOut, 0.008));
       flare.rotation.y = dep.yaw;
       flare.material = getRoadAsphaltMaterial(scene, "plain");
       flare.receiveShadows = true;
@@ -895,12 +1134,14 @@ export class ChunkStreamer {
       mergeableMeshes.push(flare);
     }
 
-    // 2) Flat concrete depot terrace pad (strictly off active traffic lanes!)
+    // 2) Weathered concrete depot yard apron (tire tracks, oil stains, expansion joints!)
     const reg = MaterialRegistry.forScene(scene);
     const sharedApronMat = reg.getOrCreate("chunkDepotApronMat", () => depotApronMaterial(scene, "depotApronShared"));
-    const sharedWhMat = reg.getOrCreate("chunkDepotWhMat", () => buildingMaterial(scene, "depotWhMat", "#d9d4c7", 2, 6));
-    const sharedRoofMat = reg.getOrCreate("chunkDepotRoofMat", () => roofMaterial(scene, "depotRoofShared", "#6e747a"));
+    const sheetMetalMat = getCorrugatedWarehouseMaterial(scene);
+    const sharedRoofMat = reg.getOrCreate("chunkDepotRoofMat", () => roofMaterial(scene, "depotRoofShared", "#3f534c"));
     const sharedDoorMat = reg.getOrCreate("chunkDepotDoorMat", () => rollerDoorMaterial(scene, "depotRollerDoorShared"));
+    const concMat = getBridgeConcreteMaterial(scene);
+    const steelMat = getGuardrailMaterial(scene);
 
     const pad = MeshBuilder.CreateBox(`depotPad_${dep.id}_pad`, { width: 32, height: 0.06, depth: 54 }, scene);
     pad.position.copyFrom(place(0, 4.5, 0.01));
@@ -910,49 +1151,217 @@ export class ChunkStreamer {
     pad.isPickable = false;
     mergeableMeshes.push(pad);
 
-    // 3) Weighbridge deck plate strictly inside the yard (off active highway lanes!)
-    const wbDeck = MeshBuilder.CreateBox(`depotWeighbridge_${dep.id}`, { width: 4.2, height: 0.06, depth: 15.5 }, scene);
-    wbDeck.position.copyFrom(place(-1.5, -1.2, 0.05));
+    // 3) Weighbridge weathered steel deck plate + subtle yellow safety curbs
+    const wbDeck = MeshBuilder.CreateBox(`depotWeighbridge_${dep.id}_pad`, { width: 4.2, height: 0.06, depth: 15.5 }, scene);
+    wbDeck.position.copyFrom(place(-1.5, -1.2, 0.045));
     wbDeck.rotation.y = dep.yaw;
-    wbDeck.material = reg.getSolid("weighbridgeGreen", "#1c6b42");
+    bakeHexToVertex(wbDeck, "#5c6266", scene);
     wbDeck.receiveShadows = true;
     mergeableMeshes.push(wbDeck);
 
-    // 4) Main Taiwan Freight Warehouse building (positioned along +outward behind zoneCenter -> matches collision geometry!)
-    const wh = MeshBuilder.CreateBox(`depotWarehouse_${dep.id}`, { width: 13.5, height: 8.6, depth: 26 }, scene);
-    wh.position.copyFrom(place(2, 13.5, 4.3));
+    // 4) Taiwanese Ribbed Sheet-Metal Warehouse (鐵皮屋) + Pitched Gable Roof + Loading Canopy!
+    const wh = MeshBuilder.CreateBox(`depotWarehouse_${dep.id}`, { width: 13.5, height: 8.2, depth: 26 }, scene);
+    wh.position.copyFrom(place(2, 13.5, 4.1));
     wh.rotation.y = dep.yaw;
-    wh.material = sharedWhMat;
+    wh.material = sheetMetalMat;
     wh.receiveShadows = true;
     mergeableMeshes.push(wh);
     shadowCasters.push(wh);
 
-    const roof = MeshBuilder.CreateBox(`depotRoof_${dep.id}`, { width: 14.3, height: 0.7, depth: 26.8 }, scene);
-    roof.position.copyFrom(place(2, 13.5, 8.95));
-    roof.rotation.y = dep.yaw;
-    roof.material = sharedRoofMat;
-    mergeableMeshes.push(roof);
+    // Pitched two-slope corrugated steel gable roof overhanging eaves
+    for (const side of [-1, 1]) {
+      const slope = MeshBuilder.CreateBox(`depotRoofSlope_${dep.id}_${side}`, { width: 8.2, height: 0.32, depth: 27.4 }, scene);
+      slope.position.copyFrom(place(2, 13.5 + side * 3.65, 9.05));
+      slope.rotation.set(0, dep.yaw, -side * 0.22);
+      slope.material = sharedRoofMat;
+      slope.receiveShadows = true;
+      mergeableMeshes.push(slope);
+      shadowCasters.push(slope);
+    }
 
-    // Loading bay roller door facing the yard (-outward)
-    const faceYaw = Math.atan2(outX, outZ);
-    const door = MeshBuilder.CreateBox(`depotDoor_${dep.id}`, { width: 6.4, height: 5.0, depth: 0.2 }, scene);
-    door.position.copyFrom(place(2, 6.72, 2.5));
-    door.rotation.y = faceYaw;
-    door.material = sharedDoorMat;
-    mergeableMeshes.push(door);
+    // Cantilevered steel loading bay rain canopy projecting out over roll-up dock doors!
+    const canopy = MeshBuilder.CreateBox(`depotCanopy_${dep.id}`, { width: 4.6, height: 0.24, depth: 22.0 }, scene);
+    canopy.position.copyFrom(place(2, 4.65, 5.75));
+    canopy.rotation.set(0, dep.yaw, 0.14);
+    canopy.material = sharedRoofMat;
+    canopy.receiveShadows = true;
+    mergeableMeshes.push(canopy);
+    shadowCasters.push(canopy);
 
-    // Bilingual Green Depot Header Sign mounted above roller door (via SignAtlas)
+    // Steel canopy support struts
+    for (const df of [-8.0, 2.0, 12.0]) {
+      const strut = MeshBuilder.CreateBox(`depotStrut_${dep.id}_${df}`, { width: 3.4, height: 0.14, depth: 0.14 }, scene);
+      strut.position.copyFrom(place(df, 5.2, 6.25));
+      strut.rotation.set(0, dep.yaw, -0.35);
+      strut.material = steelMat;
+      mergeableMeshes.push(strut);
+    }
+
+    // Twin roll-up warehouse dock doors facing the yard (-outward)
+    for (const df of [-3.2, 6.8]) {
+      const door = MeshBuilder.CreateBox(`depotDoor_${dep.id}_${df}`, { width: 5.2, height: 4.8, depth: 0.22 }, scene);
+      door.position.copyFrom(place(df, 6.70, 2.4));
+      door.rotation.y = faceYaw;
+      door.material = sharedDoorMat;
+      mergeableMeshes.push(door);
+    }
+
+    // Bilingual Green Depot Header Sign mounted cleanly ABOVE the cantilevered loading canopy!
     const signAtlas = SignAtlas.forScene(scene);
-    const header = MeshBuilder.CreatePlane(`depotSign_${dep.id}`, { width: 9.2, height: 2.1 }, scene);
-    header.position.copyFrom(place(2, 6.62, 6.8));
+    const header = MeshBuilder.CreatePlane(`depotSign_${dep.id}`, { width: 9.6, height: 2.0 }, scene);
+    header.position.copyFrom(place(2, 6.56, 7.72));
     header.rotation.y = faceYaw;
     signAtlas.applyHighwaySign(header, [`${dep.nameZh}貨運站`], dep.nameEn.toUpperCase());
     mergeableMeshes.push(header);
 
+    // 5) Perimeter Concrete Low Wall & Industrial Fence Posts (enclosing back & both ends cleanly!)
+    {
+      // North & South end perimeter concrete walls (localFwd = ±26.5 m)
+      for (const endF of [-26.5, 26.5]) {
+        const wall = MeshBuilder.CreateBox(`depotWallEnd_${dep.id}_${endF}`, { width: 31.0, height: 1.55, depth: 0.32 }, scene);
+        wall.position.copyFrom(place(endF, 4.5, 0.78));
+        wall.rotation.y = dep.yaw;
+        wall.material = concMat;
+        wall.receiveShadows = true;
+        mergeableMeshes.push(wall);
+        shadowCasters.push(wall);
+
+        // Chain-link top fence posts & horizontal top rail above low concrete wall
+        const topRail = MeshBuilder.CreateBox(`depotFenceTop_${dep.id}_${endF}`, { width: 31.0, height: 0.08, depth: 0.08 }, scene);
+        topRail.position.copyFrom(place(endF, 4.5, 2.55));
+        topRail.rotation.y = dep.yaw;
+        topRail.material = steelMat;
+        mergeableMeshes.push(topRail);
+
+        for (let lo = -10.5; lo <= 19.5; lo += 5.0) {
+          const post = MeshBuilder.CreateBox(`depotFPost_${dep.id}`, { width: 0.09, height: 1.15, depth: 0.09 }, scene);
+          post.position.copyFrom(place(endF, lo, 2.02));
+          post.rotation.y = dep.yaw;
+          post.material = steelMat;
+          mergeableMeshes.push(post);
+        }
+      }
+      // Front highway-side short wing walls flanking the wide 26 m entrance gate!
+      for (const sEnd of [-1, 1]) {
+        const fWall = MeshBuilder.CreateBox(`depotFrontWall_${dep.id}_${sEnd}`, { width: 0.34, height: 1.55, depth: 12.5 }, scene);
+        fWall.position.copyFrom(place(sEnd * 20.2, -11.2, 0.78));
+        fWall.rotation.y = dep.yaw;
+        fWall.material = concMat;
+        fWall.receiveShadows = true;
+        mergeableMeshes.push(fWall);
+        shadowCasters.push(fWall);
+      }
+    }
+
+    // 6) Taiwanese Entrance Guardhouse (警衛室) + Boom Barrier Gate at entrance corner (localFwd = -17.5, localOut = -8.6)!
+    {
+      const ghBody = MeshBuilder.CreateBox(`depotGuard_${dep.id}`, { width: 2.8, height: 2.65, depth: 3.4 }, scene);
+      ghBody.position.copyFrom(place(-17.8, -8.5, 1.32));
+      ghBody.rotation.y = dep.yaw;
+      bakeHexToVertex(ghBody, "#d2d4cc", scene);
+      ghBody.receiveShadows = true;
+      mergeableMeshes.push(ghBody);
+      shadowCasters.push(ghBody);
+
+      const ghWin = MeshBuilder.CreateBox(`depotGuardWin_${dep.id}`, { width: 2.92, height: 0.95, depth: 2.6 }, scene);
+      ghWin.position.copyFrom(place(-17.8, -8.5, 1.72));
+      ghWin.rotation.y = dep.yaw;
+      bakeHexToVertex(ghWin, "#2b3d4a", scene);
+      mergeableMeshes.push(ghWin);
+
+      const ghRoof = MeshBuilder.CreateBox(`depotGuardRoof_${dep.id}`, { width: 3.5, height: 0.28, depth: 4.1 }, scene);
+      ghRoof.position.copyFrom(place(-17.8, -8.5, 2.76));
+      ghRoof.rotation.y = dep.yaw;
+      bakeHexToVertex(ghRoof, "#275b44", scene);
+      mergeableMeshes.push(ghRoof);
+
+      // Raised boom barrier post + upright red/white gate arm
+      const gatePost = MeshBuilder.CreateBox(`depotGatePost_${dep.id}`, { width: 0.35, height: 1.15, depth: 0.35 }, scene);
+      gatePost.position.copyFrom(place(-15.5, -8.6, 0.58));
+      gatePost.rotation.y = dep.yaw;
+      bakeHexToVertex(gatePost, "#d6a424", scene);
+      mergeableMeshes.push(gatePost);
+
+      const gateArm = MeshBuilder.CreateBox(`depotGateArm_${dep.id}`, { width: 0.10, height: 4.2, depth: 0.12 }, scene);
+      gateArm.position.copyFrom(place(-15.5, -8.6, 2.85));
+      gateArm.rotation.set(0.18, dep.yaw, 0);
+      bakeHexToVertex(gateArm, "#d8382c", scene);
+      mergeableMeshes.push(gateArm);
+    }
+
+    // 7) Industrial Yard Clutter: Parked Yellow Forklift, Stacked Wooden Pallets & Steel Drums, Yard Floodlight Poles!
+    {
+      // Parked Yellow Industrial Forklift near loading dock (localFwd = -8.5, localOut = 4.6)
+      const fkBody = MeshBuilder.CreateBox(`depotForkBody_${dep.id}`, { width: 1.35, height: 1.15, depth: 2.35 }, scene);
+      fkBody.position.copyFrom(place(-8.5, 4.6, 0.72));
+      fkBody.rotation.y = dep.yaw + 0.32;
+      bakeHexToVertex(fkBody, "#df9c1e", scene);
+      mergeableMeshes.push(fkBody);
+      shadowCasters.push(fkBody);
+
+      const fkCage = MeshBuilder.CreateBox(`depotForkCage_${dep.id}`, { width: 1.18, height: 1.15, depth: 1.25 }, scene);
+      fkCage.position.copyFrom(place(-8.5, 4.6, 1.78));
+      fkCage.rotation.y = dep.yaw + 0.32;
+      bakeHexToVertex(fkCage, "#25292e", scene);
+      mergeableMeshes.push(fkCage);
+
+      const fkMast = MeshBuilder.CreateBox(`depotForkMast_${dep.id}`, { width: 0.92, height: 2.65, depth: 0.24 }, scene);
+      fkMast.position.copyFrom(place(-7.3, 4.25, 1.35));
+      fkMast.rotation.y = dep.yaw + 0.32;
+      bakeHexToVertex(fkMast, "#2b3036", scene);
+      mergeableMeshes.push(fkMast);
+
+      // Stacked Wooden Pallets & Wrapped Freight Crates near warehouse wall (clear of Bay A & Bay B!)
+      const palletSpots: [number, number, number][] = [
+        [-11.8, 5.2, 0.1],
+        [-11.8, 6.7, -0.05],
+        [-13.4, 5.6, 0.22],
+        [10.2, 5.4, -0.1],
+      ];
+      for (let pi = 0; pi < palletSpots.length; pi++) {
+        const [pf, po, dYaw] = palletSpots[pi];
+        const pal = MeshBuilder.CreateBox(`depotPallet_${dep.id}_${pi}`, { width: 1.2, height: 0.16, depth: 1.2 }, scene);
+        pal.position.copyFrom(place(pf, po, 0.10));
+        pal.rotation.y = dep.yaw + dYaw;
+        bakeHexToVertex(pal, "#9a764c", scene);
+        mergeableMeshes.push(pal);
+
+        if (pi < 3) {
+          const crate = MeshBuilder.CreateBox(`depotCrate_${dep.id}_${pi}`, { width: 1.05, height: 0.95 + (pi % 2) * 0.35, depth: 1.05 }, scene);
+          crate.position.copyFrom(place(pf, po, 0.65 + (pi % 2) * 0.17));
+          crate.rotation.y = dep.yaw + dYaw;
+          bakeHexToVertex(crate, pi === 1 ? "#c6b99c" : "#8e6b44", scene);
+          mergeableMeshes.push(crate);
+          shadowCasters.push(crate);
+        }
+      }
+
+      // Blue steel chemical/oil drums beside service bay
+      for (const df of [-19.2, -19.9, -19.5]) {
+        const drum = MeshBuilder.CreateCylinder(`depotDrum_${dep.id}`, { diameter: 0.60, height: 0.92, tessellation: 8 }, scene);
+        drum.position.copyFrom(place(df, 5.8 + (df === -19.5 ? 0.62 : 0), 0.48));
+        bakeHexToVertex(drum, df === -19.5 ? "#8b3124" : "#22537a", scene);
+        mergeableMeshes.push(drum);
+      }
+
+      // Twin tall yard floodlight poles illuminating depot apron at night!
+      for (const lf of [-23.5, 23.5]) {
+        const lPole = MeshBuilder.CreateCylinder(`depotLightPole_${dep.id}`, { diameterTop: 0.18, diameterBottom: 0.28, height: 9.2, tessellation: 6 }, scene);
+        const lp = place(lf, -7.2, 4.6);
+        lPole.position.copyFrom(lp);
+        lPole.material = steelMat;
+        mergeableMeshes.push(lPole);
+        shadowCasters.push(lPole);
+
+        const bulbPos = place(lf, -6.5, 9.15);
+        pushMatrix(lampGlowMats, bulbPos.x, bulbPos.y, bulbPos.z, dep.yaw, 1.8, 1.4, 1.8);
+      }
+    }
+
     // Service bay canopy sign (`加油 · 維修 · 休息`)
     const svcPost = MeshBuilder.CreateCylinder(`depotSvcPost_${dep.id}`, { diameter: 0.16, height: 3.4, tessellation: 6 }, scene);
     svcPost.position.copyFrom(place(-17, 2.5, 1.7));
-    svcPost.material = getGuardrailMaterial(scene);
+    svcPost.material = steelMat;
     mergeableMeshes.push(svcPost);
 
     const svcBoard = MeshBuilder.CreatePlane(`depotSvcSign_${dep.id}`, { width: 3.6, height: 1.2 }, scene);
@@ -961,48 +1370,42 @@ export class ChunkStreamer {
     signAtlas.applyShopSign(svcBoard, "加油·維修·休息", "#125c3a", "#ffffff");
     mergeableMeshes.push(svcBoard);
 
-    // 5) Phase-4 Authentic Taiwan Industrial Depot Markings (ZERO arcade neon discs, pillars, or extra materials!)
-    //    - Crisp painted yellow/white Pickup & Pull-Through Bay (Bay A)
-    //    - Skilled Reverse-Bay Warehouse Loading Dock (Bay B) + concrete dock deck, rubber bumpers & wheel stops
-    //    - Subtle painted Service Bay decals (Fuel / Repair / Rest)
+    // 8) Weathered Painted Depot Bay Markings (subtle painted concrete stripes — ZERO neon overlays!)
     const addPaintedBay = (tag: string, cf: number, co: number, bayW: number, bayL: number, lineHex: string) => {
       const hw = bayW * 0.5;
       const hl = bayL * 0.5;
-      const stripeW = 0.16;
-      const sy = 0.055;
+      const stripeW = 0.14;
+      const sy = 0.052;
       for (const s of [-1, 1]) {
-        const side = MeshBuilder.CreateBox(`baySide_${dep.id}_${tag}_${s}`, { width: stripeW, height: 0.015, depth: bayL }, scene);
+        const side = MeshBuilder.CreateBox(`baySide_${dep.id}_${tag}_${s}`, { width: stripeW, height: 0.012, depth: bayL }, scene);
         side.position.copyFrom(place(cf, co + s * hw, sy));
         side.rotation.y = dep.yaw;
         bakeHexToVertex(side, lineHex, scene);
         mergeableMeshes.push(side);
 
-        const end = MeshBuilder.CreateBox(`bayEnd_${dep.id}_${tag}_${s}`, { width: bayW + stripeW, height: 0.015, depth: stripeW }, scene);
+        const end = MeshBuilder.CreateBox(`bayEnd_${dep.id}_${tag}_${s}`, { width: bayW + stripeW, height: 0.012, depth: stripeW }, scene);
         end.position.copyFrom(place(cf + s * hl, co, sy));
         end.rotation.y = dep.yaw;
         bakeHexToVertex(end, lineHex, scene);
         mergeableMeshes.push(end);
       }
       for (const df of [-hl * 0.55, 0, hl * 0.55]) {
-        const dash = MeshBuilder.CreateBox(`bayDash_${dep.id}_${tag}_${df}`, { width: 0.12, height: 0.014, depth: 2.0 }, scene);
+        const dash = MeshBuilder.CreateBox(`bayDash_${dep.id}_${tag}_${df}`, { width: 0.10, height: 0.011, depth: 1.9 }, scene);
         dash.position.copyFrom(place(cf + df, co, sy));
         dash.rotation.y = dep.yaw;
-        bakeHexToVertex(dash, "#e6ebf0", scene);
+        bakeHexToVertex(dash, "#cfd5d8", scene);
         mergeableMeshes.push(dash);
       }
     };
 
-    // Bay A: Apron Pickup / Easy Pull-Through Bay (localFwd = +1.5, localOut = -1.8)
-    addPaintedBay("apron", 1.5, -1.8, 3.8, 14.2, "#e6ebf0");
-
-    // Bay B: Skilled Reverse-Bay Warehouse Loading Dock (localFwd = +15.6, localOut = +2.9)
-    addPaintedBay("dock", 15.6, 2.9, 3.9, 14.2, "#e5b82e");
+    addPaintedBay("apron", 1.5, -1.8, 3.8, 14.2, "#cfd5d8");
+    addPaintedBay("dock", 15.6, 2.9, 3.9, 14.2, "#c6a234");
 
     // Raised concrete loading dock platform & rubber dock bumpers right at rear of Bay B
     const dockPlat = MeshBuilder.CreateBox(`dockPlat_${dep.id}`, { width: 4.8, height: 1.25, depth: 2.2 }, scene);
     dockPlat.position.copyFrom(place(23.9, 2.9, 0.62));
     dockPlat.rotation.y = dep.yaw;
-    bakeHexToVertex(dockPlat, "#8b9094", scene);
+    bakeHexToVertex(dockPlat, "#84898d", scene);
     dockPlat.receiveShadows = true;
     mergeableMeshes.push(dockPlat);
     shadowCasters.push(dockPlat);
@@ -1010,7 +1413,7 @@ export class ChunkStreamer {
     const dockLip = MeshBuilder.CreateBox(`dockLip_${dep.id}`, { width: 4.84, height: 0.16, depth: 0.14 }, scene);
     dockLip.position.copyFrom(place(22.78, 2.9, 1.18));
     dockLip.rotation.y = dep.yaw;
-    bakeHexToVertex(dockLip, "#e5b82e", scene);
+    bakeHexToVertex(dockLip, "#c6a234", scene);
     mergeableMeshes.push(dockLip);
 
     for (const doff of [-1.05, 1.05]) {
@@ -1023,12 +1426,11 @@ export class ChunkStreamer {
       const stop = MeshBuilder.CreateBox(`wheelStop_${dep.id}_${doff}`, { width: 1.15, height: 0.16, depth: 0.26 }, scene);
       stop.position.copyFrom(place(22.15, 2.9 + doff, 0.11));
       stop.rotation.y = dep.yaw;
-      bakeHexToVertex(stop, "#e5b82e", scene);
+      bakeHexToVertex(stop, "#c6a234", scene);
       mergeableMeshes.push(stop);
     }
 
-    // Subtle ground decal frame for Fuel / Repair / Rest Service Bay (localFwd = -13, localOut = 0)
-    addPaintedBay("svc", -13.0, 0.0, 4.2, 10.0, "#2c7ab8");
+    addPaintedBay("svc", -13.0, 0.0, 4.2, 10.0, "#4e7c9e");
 
     return { standaloneMeshes, mergeableMeshes, shadowCasters };
   }
@@ -1048,7 +1450,6 @@ export class ChunkStreamer {
     pad.receiveShadows = true;
     meshes.push(pad);
 
-    // CPC-inspired crisp blue-white-red station canopy
     const canopy = MeshBuilder.CreateBox(`fuelCanopy_${fs.id}`, { width: 11.5, height: 1.0, depth: 15.5 }, scene);
     canopy.position.set(fs.x, y + 5.7, fs.z);
     canopy.rotation.y = fs.yaw;
@@ -1075,7 +1476,6 @@ export class ChunkStreamer {
       }
     }
 
-    // Fuel pump island
     const pump = MeshBuilder.CreateBox(`fuelPump_${fs.id}`, { width: 0.9, height: 1.7, depth: 2.2 }, scene);
     pump.position.set(fs.x + rx * 3.2, y + 0.85, fs.z + rz * 3.2);
     pump.rotation.y = fs.yaw;
@@ -1103,7 +1503,7 @@ export class ChunkStreamer {
     const bldgMats = bldgPalette.map((hex, idx) =>
       reg.getOrCreate(`chunkTownBldgMat_${idx}`, () => buildingMaterial(scene, `townShophouseMat_${idx}`, hex, 3, 4)),
     );
-    const rMat = reg.getOrCreate("chunkDepotRoofMat", () => roofMaterial(scene, "depotRoofShared", "#6e747a"));
+    const rMat = reg.getOrCreate("chunkDepotRoofMat", () => roofMaterial(scene, "depotRoofShared", "#3f534c"));
 
     for (let i = 0; i < count; i++) {
       const ang = r() * Math.PI * 2;
@@ -1111,10 +1511,8 @@ export class ChunkStreamer {
       const bx = town.x + Math.cos(ang) * rad;
       const bz = town.z + Math.sin(ang) * rad;
 
-      // Stay strictly inside this chunk and inland of the coastal bluff
       if (Math.floor(bx / CHUNK_SIZE_M) !== cx || Math.floor(bz / CHUNK_SIZE_M) !== cz) continue;
       if (bx > this.map.coastXAtZ(bz) - 55) continue;
-      // Never overlap roads, depots, fuel stations, beaches, or steep hills!
       const rq = this.map.graph.queryNearestRoad(bx, bz, 28);
       if (rq && rq.distance < rq.asphaltHalfWidth + rq.edge.shoulderWidth + 11) continue;
       if (this.field.queryDepotOrServicePad(bx, bz)) continue;
@@ -1147,87 +1545,242 @@ export class ChunkStreamer {
     return { meshes, shadowCasters };
   }
 
-  private populateChunkVegetation(meta: ChunkMeta, broadleafMats: number[], palmMats: number[]): void {
+  /**
+   * Populate dense, overlapping, uneven East Taiwan subtropical jungle canopy (5 species!)
+   * right up to road shoulders/guardrails + betel-nut palm orchards + Rift Valley farmstead barns!
+   */
+  private populateChunkVegetationAndBarns(
+    meta: ChunkMeta,
+    outFoliage: FoliageInstance[],
+    outBarns: number[],
+  ): void {
     const r = mulberry32(hashSeed(meta.cx, meta.cz, 5519));
-    // Rich lush subtropical canopy on hills & palm-lined coast (ZERO extra draw calls — 2 ThinInstance buffers!)
-    const attempts = IS_LOW ? 56 : USE_DENSE_SCENERY ? 165 : 110;
 
-    for (let i = 0; i < attempts; i++) {
-      const tx = meta.minX + r() * CHUNK_SIZE_M;
-      const tz = meta.minZ + r() * CHUNK_SIZE_M;
+    const pushTree = (
+      species: FoliageSpeciesId,
+      tx: number,
+      ty: number,
+      tz: number,
+      scBase: number,
+      stretchY = 1.0,
+    ) => {
+      // Subtle organic per-instance tint variation kills any clone look!
+      const shade = 0.80 + r() * 0.36;
+      const warm = (r() - 0.5) * 0.14;
+      outFoliage.push({
+        species,
+        x: tx,
+        y: ty - 0.25,
+        z: tz,
+        ry: r() * Math.PI * 2,
+        sx: scBase * (0.90 + r() * 0.22),
+        sy: scBase * stretchY * (0.86 + r() * 0.30),
+        sz: scBase * (0.90 + r() * 0.22),
+        tintR: Math.max(0.55, Math.min(1.18, shade + warm)),
+        tintG: Math.max(0.60, Math.min(1.18, shade + 0.02)),
+        tintB: Math.max(0.50, Math.min(1.12, shade - warm * 0.6)),
+      });
+    };
 
-      // Skip ocean & beach
-      const coastX = this.map.coastXAtZ(tz);
-      if (tx > coastX - 18) continue;
+    // 1) Dense roadside bamboo/miscanthus thickets, screwpine & overhanging banyans hugging road shoulders!
+    for (const sl of meta.roadSlices) {
+      if (sl.edge.style === "bridge" || sl.edge.style === "tunnel") continue;
+      const step = IS_LOW ? 24 : sl.edge.style === "mountain_pass" ? 8.5 : 13;
+      for (let s = sl.sStart + 5; s < sl.sEnd - 5; s += step) {
+        const samp = this.map.graph.sampleEdgeAtS(sl.edge, s);
+        if (Math.floor(samp.x / CHUNK_SIZE_M) !== meta.cx || Math.floor(samp.z / CHUNK_SIZE_M) !== meta.cz) continue;
+        for (const side of [-1, 1] as const) {
+          if (r() < 0.16) continue;
+          const isOceanSide = sl.edge.style === "coastal" && side === 1;
+          const latMin = sl.edge.asphaltHalfWidth + sl.edge.shoulderWidth + (sl.edge.style === "mountain_pass" ? 2.4 : 2.8);
+          const lat = latMin + r() * (isOceanSide ? 5.5 : 14.0);
+          const nx = side === 1 ? samp.lx : samp.rx;
+          const nz = side === 1 ? samp.lz : samp.rz;
+          const tx = samp.x + nx * lat;
+          const tz = samp.z + nz * lat;
+          if (this.field.queryDepotOrServicePad(tx, tz)) continue;
+          if (this.field.isInTunnelPortalCutout(tx, tz)) continue;
+          let nearPortal = false;
+          for (const tp of this.map.tunnelPortals) {
+            if (Math.hypot(tx - tp.x, tz - tp.z) < 28) { nearPortal = true; break; }
+          }
+          if (nearPortal) continue;
+          const rqCheck = this.map.graph.queryNearestRoad(tx, tz, 20);
+          if (rqCheck && (rqCheck.nearJunctionNode || rqCheck.distance < rqCheck.asphaltHalfWidth + rqCheck.edge.shoulderWidth + 2.0)) continue;
 
-      // Never place trees inside or directly above tunnel portal openings!
-      if (this.field.isInTunnelPortalCutout(tx, tz)) continue;
-      let nearPortal = false;
-      for (const tp of this.map.tunnelPortals) {
-        if (Math.hypot(tx - tp.x, tz - tp.z) < 42) { nearPortal = true; break; }
+          const ty = this.field.getTerrainHeight(tx, tz);
+          if (ty < 2.2) continue;
+
+          if (isOceanSide) {
+            // Coastal screwpine (林投) & wind-sheared low banyans along ocean bluff (never blocking ocean vista!)
+            pushTree(r() < 0.72 ? "screwpine" : "bamboo", tx, ty, tz, 0.85 + r() * 0.55);
+          } else if (sl.edge.style === "mountain_pass") {
+            // Dense wall of roadside bamboo/miscanthus right against guardrail + overhanging banyans/acacias behind!
+            const roll = r();
+            if (lat < latMin + 3.2 || roll < 0.42) {
+              pushTree("bamboo", tx, ty, tz, 0.95 + r() * 0.65);
+            } else if (roll < 0.75) {
+              pushTree("banyan", tx, ty, tz, 1.05 + r() * 0.65);
+            } else {
+              pushTree("acacia", tx, ty, tz, 1.05 + r() * 0.65);
+            }
+          } else if (sl.edge.routeCode === "台9線") {
+            // Rift Valley roadside betel-nut palms, bamboo clumps & windbreak acacias
+            const roll = r();
+            if (roll < 0.36) pushTree("betelPalm", tx, ty, tz, 0.92 + r() * 0.38);
+            else if (roll < 0.66) pushTree("bamboo", tx, ty, tz, 0.88 + r() * 0.52);
+            else pushTree(r() < 0.5 ? "acacia" : "banyan", tx, ty, tz, 0.95 + r() * 0.55);
+          } else {
+            // 台11線 inland slope: dense screwpine, bamboo, banyan & acacia!
+            const roll = r();
+            if (lat < latMin + 3.5 && roll < 0.55) pushTree(r() < 0.5 ? "bamboo" : "screwpine", tx, ty, tz, 0.90 + r() * 0.55);
+            else if (roll < 0.72) pushTree("banyan", tx, ty, tz, 1.0 + r() * 0.72);
+            else if (roll < 0.90) pushTree("acacia", tx, ty, tz, 1.0 + r() * 0.65);
+            else pushTree("betelPalm", tx, ty, tz, 0.90 + r() * 0.42);
+          }
+        }
       }
-      if (nearPortal) continue;
+    }
 
-      const ty = this.field.getTerrainHeight(tx, tz);
-      if (ty < 4.0) continue;
+    // 2) Dense clustered hillside & mountain jungle canopy (broader lush groves, fast GPU overdraw!)
+    const groveCount = IS_LOW ? 12 : USE_DENSE_SCENERY ? 32 : 19;
+    const treesPerGrove = IS_LOW ? 4 : USE_DENSE_SCENERY ? 7 : 5;
 
-      // Skip sheer rock cliffs
-      const n = this.field.getTerrainNormal(tx, tz, 6);
-      if (n.slopeDeg > 40) continue;
+    for (let g = 0; g < groveCount; g++) {
+      const gx = meta.minX + r() * CHUNK_SIZE_M;
+      const gz = meta.minZ + r() * CHUNK_SIZE_M;
+      const coastX = this.map.coastXAtZ(gz);
+      if (gx > coastX - 10) continue;
 
-      // Strictly exclude all road corridors, bridges, tunnels, junctions, depots & fuel pads!
-      const rq = this.map.graph.queryNearestRoad(tx, tz, 28);
-      if (rq) {
-        if (rq.nearJunctionNode) continue;
-        const clearDist = rq.asphaltHalfWidth + rq.edge.shoulderWidth + 8.5;
-        if (rq.distance < clearDist) continue;
+      const gy = this.field.getTerrainHeight(gx, gz);
+      if (gy < 2.8) continue;
+      const gn = this.field.getTerrainNormal(gx, gz, 8);
+      if (gn.slopeDeg > 43) continue;
+
+      const inRiftFloor = gx > -2460 && gx < -1560 && gn.slopeDeg < 6.5;
+      // Keep rice paddies open, placing occasional betel-nut palm orchards & corrugated farmstead barns!
+      if (inRiftFloor) {
+        if (r() < 0.58) continue;
+        // Occasional Rift Valley corrugated sheet-metal farmstead barn (鐵皮農舍)!
+        if (r() < 0.24 && !this.field.queryDepotOrServicePad(gx, gz)) {
+          const rqBarn = this.map.graph.queryNearestRoad(gx, gz, 38);
+          if (!rqBarn || rqBarn.distance > 26) {
+            const sc = 0.85 + r() * 0.35;
+            pushMatrix(outBarns, gx, gy - 0.15, gz, (r() > 0.5 ? 0 : Math.PI * 0.5) + 0.19, sc, sc, sc);
+            // Cluster 3–5 windbreak betel palms / banyans around the farmstead
+            for (let k = 0; k < 4; k++) {
+              const bx = gx + (r() - 0.5) * 26;
+              const bz = gz + (r() - 0.5) * 26;
+              const by = this.field.getTerrainHeight(bx, bz);
+              pushTree(k < 2 ? "betelPalm" : "banyan", bx, by, bz, 0.92 + r() * 0.42);
+            }
+            continue;
+          }
+        }
+        // Compact betel-nut palm orchard grove (6–10 closely spaced slender palms)
+        for (let t = 0; t < 7; t++) {
+          const px = gx + (t % 3 - 1) * 7.5 + (r() - 0.5) * 2.5;
+          const pz = gz + (Math.floor(t / 3) - 1) * 7.5 + (r() - 0.5) * 2.5;
+          const rq = this.map.graph.queryNearestRoad(px, pz, 22);
+          if (rq && rq.distance < rq.asphaltHalfWidth + rq.edge.shoulderWidth + 5.5) continue;
+          if (this.field.queryDepotOrServicePad(px, pz)) continue;
+          const py = this.field.getTerrainHeight(px, pz);
+          pushTree("betelPalm", px, py, pz, 0.88 + r() * 0.36);
+        }
+        continue;
       }
-      if (this.field.queryDepotOrServicePad(tx, tz)) continue;
 
-      // Keep Rift Valley rice paddies largely open with lush windbreak tree clusters along edges
-      const inRiftFloor = tx > -2450 && tx < -1580 && n.slopeDeg < 6;
-      if (inRiftFloor && r() < 0.78) continue;
+      // Coastal or mountain jungle grove: dense overlapping cluster of varied heights & species!
+      const nearCoast = coastX - gx < 145 && gy < 46;
+      const groveRad = 14 + r() * 24;
+      for (let t = 0; t < treesPerGrove; t++) {
+        const ang = r() * Math.PI * 2;
+        const rad = Math.pow(r(), 0.72) * groveRad;
+        const tx = gx + Math.cos(ang) * rad;
+        const tz = gz + Math.sin(ang) * rad;
+        if (tx < meta.minX || tx > meta.maxX || tz < meta.minZ || tz > meta.maxZ) continue;
+        if (tx > this.map.coastXAtZ(tz) - 8) continue;
+        if (this.field.isInTunnelPortalCutout(tx, tz)) continue;
 
-      const ry = r() * Math.PI * 2;
-      const nearCoast = coastX - tx < 180 && ty < 52;
-      if (nearCoast && r() < 0.45) {
-        const sc = 0.88 + r() * 0.52;
-        pushMatrix(palmMats, tx, ty - 0.3, tz, ry, sc, sc, sc);
-      } else {
-        const sc = 1.05 + r() * 1.15;
-        pushMatrix(broadleafMats, tx, ty - 0.4, tz, ry, sc, sc * (0.92 + r() * 0.3), sc);
+        let nearPortal = false;
+        for (const tp of this.map.tunnelPortals) {
+          if (Math.hypot(tx - tp.x, tz - tp.z) < 32) { nearPortal = true; break; }
+        }
+        if (nearPortal) continue;
+
+        const rq = this.map.graph.queryNearestRoad(tx, tz, 24);
+        if (rq) {
+          if (rq.nearJunctionNode) continue;
+          if (rq.distance < rq.asphaltHalfWidth + rq.edge.shoulderWidth + 3.8) continue;
+        }
+        if (this.field.queryDepotOrServicePad(tx, tz)) continue;
+
+        const ty = this.field.getTerrainHeight(tx, tz);
+        if (ty < 2.2) continue;
+        const tn = this.field.getTerrainNormal(tx, tz, 6);
+        if (tn.slopeDeg > 43) continue;
+
+        const roll = r();
+        if (nearCoast && ty < 22 && roll < 0.38) {
+          pushTree("screwpine", tx, ty, tz, 0.92 + r() * 0.58);
+        } else if (nearCoast && roll < 0.58) {
+          pushTree("betelPalm", tx, ty, tz, 0.92 + r() * 0.45);
+        } else if (roll < 0.48) {
+          pushTree("banyan", tx, ty, tz, 1.22 + r() * 1.05);
+        } else if (roll < 0.82) {
+          pushTree("acacia", tx, ty, tz, 1.22 + r() * 1.00);
+        } else {
+          pushTree("bamboo", tx, ty, tz, 1.02 + r() * 0.78);
+        }
       }
     }
   }
 
-  private rebuildGlobalInstancedBuffers(): void {
-    const bAll: number[] = [];
+  private rebuildGlobalInstancedBuffers(viewerX = this.lastViewerX, viewerZ = this.lastViewerZ): void {
+    const activeFoliage: (readonly FoliageInstance[])[] = [];
     const pAll: number[] = [];
-    const uAll: number[] = [];
+    const pxAll: number[] = [];
+    const lampAll: number[] = [];
+    const tetraAll: number[] = [];
+    const barnAll: number[] = [];
 
     for (const [, ch] of this.builtChunks) {
       if (!ch.active) continue;
-      for (let i = 0; i < ch.broadleafMats.length; i++) bAll.push(ch.broadleafMats[i]);
-      for (let i = 0; i < ch.palmMats.length; i++) pAll.push(ch.palmMats[i]);
-      for (let i = 0; i < ch.poleMats.length; i++) uAll.push(ch.poleMats[i]);
+      activeFoliage.push(ch.foliageInstances);
+      for (let i = 0; i < ch.poleMats.length; i++) pAll.push(ch.poleMats[i]);
+      for (let i = 0; i < ch.poleXfmrMats.length; i++) pxAll.push(ch.poleXfmrMats[i]);
+      for (let i = 0; i < ch.lampGlowMats.length; i++) lampAll.push(ch.lampGlowMats[i]);
+      for (let i = 0; i < ch.tetrapodMats.length; i++) tetraAll.push(ch.tetrapodMats[i]);
+      for (let i = 0; i < ch.barnMats.length; i++) barnAll.push(ch.barnMats[i]);
     }
 
-    const applyBuf = (mesh: Mesh, data: number[]) => {
+    this.foliageSystem.rebuildForPosition(viewerX, viewerZ, activeFoliage, true);
+
+    const applyBuf = (mesh: Mesh, data: number[], enableNow = true) => {
       if (data.length === 0) {
         mesh.setEnabled(false);
         return;
       }
-      mesh.setEnabled(true);
+      mesh.setEnabled(enableNow);
       mesh.thinInstanceSetBuffer("matrix", new Float32Array(data), 16, false);
     };
 
-    applyBuf(this.broadleafMaster, bAll);
-    applyBuf(this.palmMaster, pAll);
-    applyBuf(this.poleMaster, uAll);
+    applyBuf(this.poleMaster, pAll, true);
+    applyBuf(this.poleXfmrMaster, pxAll, true);
+    applyBuf(this.tetrapodMaster, tetraAll, true);
+    applyBuf(this.farmBarnMaster, barnAll, true);
+    applyBuf(this.streetlampGlowMaster, lampAll, this.streetlampGlowMaster.isEnabled());
   }
 
   private refreshActiveShadowCasters(): void {
-    const casters: AbstractMesh[] = [...this.heroStructShadowCasters];
+    const casters: AbstractMesh[] = [
+      ...this.heroStructShadowCasters,
+      ...this.foliageSystem.getShadowCasterMeshes(),
+      this.poleMaster,
+      this.poleXfmrMaster,
+      this.tetrapodMaster,
+      this.farmBarnMaster,
+    ];
     for (const [, ch] of this.builtChunks) {
       if (!ch.active) continue;
       for (const c of ch.shadowCasters) {
@@ -1242,11 +1795,6 @@ export class ChunkStreamer {
     return this.cachedShadowCasters;
   }
 
-  /**
-   * Lightweight subset of active nearby terrain, road, depot, bridge & tunnel meshes
-   * for Phase-3 RTT rear-view mirrors (strictly excludes foliage cards, distant super-chunks
-   * and tiny decorative props so each mirror pass stays ~25-40 draw calls!).
-   */
   getMirrorMeshesAround(x: number, z: number, radiusM = 380): AbstractMesh[] {
     const out: AbstractMesh[] = [];
     const maxDist = radiusM + CHUNK_SIZE_M * 0.72;
@@ -1258,7 +1806,7 @@ export class ChunkStreamer {
       if (dx * dx + dz * dz > maxDistSq) continue;
       for (const m of ch.meshes) {
         if (!m || m.isDisposed() || !m.isEnabled() || !m.isVisible) continue;
-        if (/zone|beacon|sign/i.test(m.name)) continue;
+        if (/zone|beacon|sign|powerWires/i.test(m.name)) continue;
         out.push(m);
       }
     }
@@ -1274,7 +1822,12 @@ export class ChunkStreamer {
     return out;
   }
 
-  getStats(): { activeChunks: number; cachedChunks: number; distantChunks: number } {
+  getStats(): {
+    activeChunks: number;
+    cachedChunks: number;
+    distantChunks: number;
+    foliage: ReturnType<EastTaiwanFoliageSystem["getStats"]>;
+  } {
     let activeChunks = 0;
     for (const [, ch] of this.builtChunks) {
       if (ch.active) activeChunks++;
@@ -1283,6 +1836,7 @@ export class ChunkStreamer {
       activeChunks,
       cachedChunks: this.builtChunks.size,
       distantChunks: this.distantChunks.length,
+      foliage: this.foliageSystem.getStats(),
     };
   }
 }

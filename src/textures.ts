@@ -1333,15 +1333,15 @@ export function depotApronMaterial(scene: Scene, name = "depotApronA"): SurfaceM
       ctx.ellipse(r() * w, r() * h, 26 + r() * 110, 18 + r() * 70, r() * 3, 0, Math.PI * 2);
       ctx.fill();
     }
-    // oil spots: dark soft ellipses with a darker core
-    for (let i = 0; i < 16; i++) {
-      const x = r() * w, y = r() * h, rad = 12 + r() * 42;
-      const g = ctx.createRadialGradient(x, y, 2, x, y, rad);
-      g.addColorStop(0, "rgba(18,18,20,0.5)");
-      g.addColorStop(0.6, "rgba(24,24,26,0.28)");
-      g.addColorStop(1, "rgba(24,24,26,0)");
+    // subtle weathered oil drips (irregular low-opacity patches, never giant blurry discs)
+    for (let i = 0; i < 18; i++) {
+      const x = r() * w, y = r() * h, rad = 8 + r() * 18;
+      const g = ctx.createRadialGradient(x, y, 1, x, y, rad);
+      g.addColorStop(0, "rgba(22,22,24,0.26)");
+      g.addColorStop(0.55, "rgba(28,28,30,0.14)");
+      g.addColorStop(1, "rgba(28,28,30,0)");
       ctx.fillStyle = g;
-      ctx.beginPath(); ctx.ellipse(x, y, rad, rad * (0.5 + r() * 0.5), r() * 3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(x, y, rad, rad * (0.45 + r() * 0.45), r() * 3, 0, Math.PI * 2); ctx.fill();
     }
     // tire arcs (slow-speed yard manoeuvring marks)
     ctx.lineCap = "round";

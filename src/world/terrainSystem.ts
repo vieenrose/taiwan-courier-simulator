@@ -7,7 +7,6 @@ import {
   Texture,
   DynamicTexture,
   Color3,
-  Vector3,
   UniformBuffer,
   MaterialDefines,
   VertexBuffer,
@@ -27,18 +26,17 @@ function mulberry32(seed: number) {
   };
 }
 
-/** Generate a rich seamless emerald subtropical forest canopy texture (512x512). */
-function createForestCanopyTexture(scene: Scene): DynamicTexture {
+/** Generate seamless humid subtropical undergrowth / forest floor texture (512x512). */
+function createSubtropicalGrassTexture(scene: Scene): DynamicTexture {
   const S = 512;
-  const tex = new DynamicTexture("terrainForestCanopyTex", { width: S, height: S }, scene, true);
+  const tex = new DynamicTexture("terrainSubtropicalGrassTex", { width: S, height: S }, scene, true);
   const ctx = tex.getContext() as CanvasRenderingContext2D;
   const r = mulberry32(42119);
 
-  // Deep subtropical base emerald-olive
-  ctx.fillStyle = "#26512c";
+  // Humid desaturated East Taiwan jungle foliage & undergrowth base (never neon lawn!)
+  ctx.fillStyle = "#2d4528";
   ctx.fillRect(0, 0, S, S);
 
-  // Layered tree-crown clusters (wrapped seamlessly across borders)
   const drawWrappedDisc = (cx: number, cy: number, rad: number, color: string) => {
     ctx.fillStyle = color;
     for (const ox of [-S, 0, S]) {
@@ -53,24 +51,26 @@ function createForestCanopyTexture(scene: Scene): DynamicTexture {
     }
   };
 
-  // Shadow hollows under dense canopy
-  for (let i = 0; i < 240; i++) {
-    drawWrappedDisc(r() * S, r() * S, 10 + r() * 20, "rgba(18, 42, 22, 0.45)");
+  // Shaded humus & fern hollows
+  for (let i = 0; i < 260; i++) {
+    drawWrappedDisc(r() * S, r() * S, 8 + r() * 20, "rgba(22, 34, 19, 0.42)");
   }
-  // Mid-tone broadleaf emerald crowns
-  const greens = [
-    "rgba(42, 92, 46, 0.62)",
-    "rgba(52, 108, 50, 0.56)",
-    "rgba(36, 82, 42, 0.58)",
-    "rgba(64, 118, 52, 0.46)",
-    "rgba(32, 74, 38, 0.55)",
+  // Varied humid subtropical vegetation tones (deep olive, fern, moss, dry leaf litter)
+  const palette = [
+    "rgba(44, 72, 36, 0.56)",
+    "rgba(56, 84, 42, 0.50)",
+    "rgba(36, 60, 32, 0.54)",
+    "rgba(72, 92, 46, 0.36)",
+    "rgba(78, 66, 44, 0.24)",
   ];
-  for (let i = 0; i < 620; i++) {
-    drawWrappedDisc(r() * S, r() * S, 6 + r() * 16, greens[Math.floor(r() * greens.length)]);
+  for (let i = 0; i < 820; i++) {
+    drawWrappedDisc(r() * S, r() * S, 4 + r() * 14, palette[Math.floor(r() * palette.length)]);
   }
-  // Sunlit subtropical crown tips (warm jade/fern highlights)
-  for (let i = 0; i < 360; i++) {
-    drawWrappedDisc(r() * S, r() * S, 3 + r() * 7, "rgba(92, 146, 62, 0.34)");
+  // Fine blade & litter speckle
+  for (let i = 0; i < 4200; i++) {
+    const x = r() * S, y = r() * S;
+    ctx.fillStyle = r() > 0.45 ? "rgba(86, 114, 54, 0.26)" : "rgba(26, 36, 20, 0.28)";
+    ctx.fillRect(x, y, 2, 2);
   }
 
   tex.wrapU = Texture.WRAP_ADDRESSMODE;
@@ -80,57 +80,111 @@ function createForestCanopyTexture(scene: Scene): DynamicTexture {
   return tex;
 }
 
-/** Generate a warm coastal East Taiwan pebble/sand beach texture (256x256). */
-function createBeachSandTexture(scene: Scene): DynamicTexture {
-  const S = 256;
-  const tex = new DynamicTexture("terrainBeachSandTex", { width: S, height: S }, scene, true);
+/** Generate seamless red-brown Taiwanese laterite soil & weathered roadside earth (512x512). */
+function createLateriteSoilTexture(scene: Scene): DynamicTexture {
+  const S = 512;
+  const tex = new DynamicTexture("terrainLateriteSoilTex", { width: S, height: S }, scene, true);
   const ctx = tex.getContext() as CanvasRenderingContext2D;
-  const r = mulberry32(99103);
+  const r = mulberry32(61543);
 
-  ctx.fillStyle = "#b8a684";
+  ctx.fillStyle = "#6c523c";
   ctx.fillRect(0, 0, S, S);
-  for (let i = 0; i < 1600; i++) {
-    const x = r() * S;
-    const y = r() * S;
-    const rad = 1 + r() * 3.5;
-    ctx.fillStyle = r() > 0.5 ? "rgba(148,136,112,0.42)" : "rgba(210,196,166,0.38)";
-    ctx.beginPath();
-    ctx.arc(x, y, rad, 0, Math.PI * 2);
-    ctx.fill();
+  for (let i = 0; i < 360; i++) {
+    const x = r() * S, y = r() * S, rad = 6 + r() * 24;
+    ctx.fillStyle = r() > 0.5 ? "rgba(86, 58, 38, 0.32)" : "rgba(128, 98, 70, 0.28)";
+    ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
+  }
+  // Pebbles, roots, eroded clay grit
+  for (let i = 0; i < 5400; i++) {
+    const x = r() * S, y = r() * S;
+    const rad = 1 + r() * 2.8;
+    ctx.fillStyle = r() > 0.65 ? "rgba(148,138,124,0.34)" : "rgba(44,32,22,0.36)";
+    ctx.fillRect(x, y, rad, rad);
   }
   tex.wrapU = Texture.WRAP_ADDRESSMODE;
   tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  tex.anisotropicFilteringLevel = IS_LOW ? 2 : 4;
+  tex.anisotropicFilteringLevel = IS_LOW ? 2 : 8;
+  tex.update();
+  return tex;
+}
+
+/** Generate authentic dark grey East Taiwan coastal cobble & river gravel texture (512x512). */
+function createCoastalCobbleTexture(scene: Scene): DynamicTexture {
+  const S = 512;
+  const tex = new DynamicTexture("terrainCoastalCobbleTex", { width: S, height: S }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  const r = mulberry32(99103);
+
+  // Dark basaltic Pacific sand & grey slate silt base (authentic Qixingtan / Shitiping / Donghe beaches!)
+  ctx.fillStyle = "#4d5154";
+  ctx.fillRect(0, 0, S, S);
+
+  // Rounded dark grey, slate, and occasional pale quartz river/ocean cobbles
+  const cobbleCols = ["#3a3e42", "#595e62", "#686c6e", "#45494d", "#7a7d7b", "#2f3337"];
+  const drawWrapped = (cx: number, cy: number, rx: number, ry: number, ang: number, col: string) => {
+    ctx.fillStyle = col;
+    for (const ox of [-S, 0, S]) {
+      for (const oy of [-S, 0, S]) {
+        const px = cx + ox, py = cy + oy;
+        if (px + rx < 0 || px - rx > S || py + ry < 0 || py - ry > S) continue;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(ang);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  };
+  for (let i = 0; i < 2400; i++) {
+    const cx = r() * S, cy = r() * S;
+    const rx = 2.2 + r() * 6.5;
+    const ry = rx * (0.55 + r() * 0.42);
+    const col = cobbleCols[Math.floor(r() * cobbleCols.length)];
+    drawWrapped(cx, cy, rx, ry, r() * Math.PI, col);
+  }
+  // Fine wet-pebble glint highlights
+  for (let i = 0; i < 1600; i++) {
+    ctx.fillStyle = "rgba(195,202,208,0.22)";
+    ctx.fillRect(r() * S, r() * S, 2, 2);
+  }
+
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.anisotropicFilteringLevel = IS_LOW ? 2 : 8;
   tex.update();
   return tex;
 }
 
 /**
- * Custom Babylon MaterialPlugin on StandardMaterial implementing a 4-channel
- * lush subtropical East Taiwan splatmap shader with:
- *  - World-space multi-scale tiling (zero UV seams across spatial chunks!)
- *  - Channel R: Lush emerald subtropical forest canopy (Coastal Range & Central Range)
- *  - Channel G: Stratified cliff rock (`rock-cliff.jpg`, steep >34° cliffs only)
- *  - Channel B: Fertile Rift Valley rice paddies & lowland grass (`grass-field.jpg` + subtle paddy grid)
- *  - Channel A: Coastal sand & pebble beach
- *  - Atmospheric aerial perspective (soft misty blue-emerald haze on distant mountains)
- *  - 100% native CascadedShadowGenerator shadow reception, SSAO2, ACES & Babylon Fog!
+ * Phase-5 Slope-Based Triplanar Terrain Splatmap MaterialPlugin on StandardMaterial:
+ *  - True 3-axis triplanar world-space rock projection on steep slopes > ~36° (ZERO cliff/tunnel UV stretching!)
+ *  - 4 East Taiwan biomes: subtropical forest/grass, red-brown laterite soil (22°–38°),
+ *    fractured grey Taiwanese slate rock (>38°), dark grey coastal cobble & river gravel
+ *  - Multi-scale rotated macro-noise eliminates ALL visible rectangular grid tiling
+ *  - Flooded & terraced Huadong Rift Valley rice paddies with organic rotated parcels + live sky-reflection water sheen
+ *  - Height-attenuated humid blue-grey exponential aerial perspective dynamically synced to scene.fogColor
+ *  - 100% native CascadedShadowGenerator shadow reception, SSAO2, ACES, LUT, and Night Headlights!
  */
 class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
-  private readonly forestTex: Texture;
-  private readonly rockTex: Texture;
   private readonly grassTex: Texture;
-  private readonly sandTex: Texture;
+  private readonly soilTex: Texture;
+  private readonly rockTex: Texture;
+  private readonly cobbleTex: Texture;
+  private readonly sceneRef: Scene;
 
   constructor(
+    scene: Scene,
     material: StandardMaterial,
-    textures: { forest: Texture; rock: Texture; grass: Texture; sand: Texture },
+    textures: { grass: Texture; soil: Texture; rock: Texture; cobble: Texture },
   ) {
-    super(material, "TaiwanTerrainSplat", 200, { TAIWAN_TERRAIN_SPLAT: true });
-    this.forestTex = textures.forest;
-    this.rockTex = textures.rock;
+    super(material, "TaiwanTerrainTriplanarSplat", 200, { TAIWAN_TERRAIN_SPLAT: true });
+    this.sceneRef = scene;
     this.grassTex = textures.grass;
-    this.sandTex = textures.sand;
+    this.soilTex = textures.soil;
+    this.rockTex = textures.rock;
+    this.cobbleTex = textures.cobble;
     this._enable(true);
   }
 
@@ -143,7 +197,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
   }
 
   getSamplers(samplers: string[]): void {
-    samplers.push("uForestSampler", "uRockSampler", "uGrassSampler", "uSandSampler");
+    samplers.push("uGrassSampler", "uSoilSampler", "uRockSampler", "uCobbleSampler");
   }
 
   getUniforms() {
@@ -158,13 +212,14 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
   }
 
   bindForSubMesh(uniformBuffer: UniformBuffer): void {
-    uniformBuffer.updateColor3("uHazeColor", new Color3(0.64, 0.76, 0.80));
+    const fc = this.sceneRef.fogColor ?? new Color3(0.68, 0.78, 0.86);
+    uniformBuffer.updateColor3("uHazeColor", fc);
     const eff = this._material.getEffect();
     if (eff) {
-      eff.setTexture("uForestSampler", this.forestTex);
-      eff.setTexture("uRockSampler", this.rockTex);
       eff.setTexture("uGrassSampler", this.grassTex);
-      eff.setTexture("uSandSampler", this.sandTex);
+      eff.setTexture("uSoilSampler", this.soilTex);
+      eff.setTexture("uRockSampler", this.rockTex);
+      eff.setTexture("uCobbleSampler", this.cobbleTex);
     }
   }
 
@@ -173,10 +228,10 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: `
         #ifdef TAIWAN_TERRAIN_SPLAT
-          uniform sampler2D uForestSampler;
-          uniform sampler2D uRockSampler;
           uniform sampler2D uGrassSampler;
-          uniform sampler2D uSandSampler;
+          uniform sampler2D uSoilSampler;
+          uniform sampler2D uRockSampler;
+          uniform sampler2D uCobbleSampler;
 
           float ttsHash21(vec2 p) {
             p = fract(p * vec2(123.34, 456.21));
@@ -194,6 +249,24 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
             float d = ttsHash21(i + vec2(1.0, 1.0));
             return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
           }
+
+          // True 3-axis triplanar sampling (kills ALL vertical cliff & tunnel-wall UV stretching!)
+          vec3 ttsTriplanar(sampler2D samp, vec3 wPos, vec3 wNorm, float scale) {
+            vec3 bw = pow(abs(wNorm), vec3(4.5));
+            bw /= max(bw.x + bw.y + bw.z, 0.0001);
+            vec3 cx = texture2D(samp, wPos.zy * scale).rgb;
+            vec3 cy = texture2D(samp, wPos.xz * scale).rgb;
+            vec3 cz = texture2D(samp, wPos.xy * scale).rgb;
+            return cx * bw.x + cy * bw.y + cz * bw.z;
+          }
+
+          // Anti-tiling dual-scale rotated planar sample
+          vec3 ttsNoTilePlanar(sampler2D samp, vec2 xz, float sNear, float sFar, float macroMix) {
+            mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+            vec3 a = texture2D(samp, xz * sNear).rgb;
+            vec3 b = texture2D(samp, (rot * xz) * sFar + vec2(0.37, 0.19)).rgb;
+            return mix(a, b, 0.36 + 0.28 * macroMix);
+          }
         #endif
       `,
       CUSTOM_FRAGMENT_UPDATE_DIFFUSE: `
@@ -205,77 +278,116 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float wSum = max(splatW.r + splatW.g + splatW.b + splatW.a, 0.001);
           splatW /= wSum;
 
+          vec3 wN = normalize(normalW);
           vec2 wXZ = vPositionW.xz;
-          // Macro biome variation breaks up any tiling over kilometres of mountains
-          float macroA = ttsNoise2(wXZ * 0.0042);
-          float macroB = ttsNoise2(wXZ * 0.0155 + vec2(7.3, -4.1));
-          float macroMix = macroA * 0.65 + macroB * 0.35;
+          float slopeDeg = degrees(acos(clamp(wN.y, 0.0, 1.0)));
 
-          // 1) Lush emerald subtropical forest canopy (rich deep Taiwan rainforest greens!)
-          vec3 forestClose = texture2D(uForestSampler, wXZ * 0.024).rgb;
-          vec3 forestFar = texture2D(uForestSampler, wXZ * 0.0055 + vec2(0.31, 0.17)).rgb;
-          vec3 colForest = mix(forestClose, forestFar, 0.45);
-          // Deep lush emerald / jade / cedar greens counteracting warm golden sun so mountains NEVER read tan/olive
-          vec3 jadeTint = mix(vec3(0.46, 0.96, 0.52), vec3(0.28, 0.76, 0.44), macroMix);
-          colForest *= jadeTint;
-          // Higher mountain ridges pick up cooler deep cypress/teal-emerald tone
-          float altTint = smoothstep(80.0, 310.0, vPositionW.y);
-          colForest = mix(colForest, colForest * vec3(0.72, 0.94, 0.92), altTint * 0.52);
+          // 3-octave world-space macro variation kills any visible grid or tiling repetition
+          float macroLo = ttsNoise2(wXZ * 0.0024 + vec2(2.1, -3.7));
+          float macroMd = ttsNoise2(wXZ * 0.0085 + vec2(11.3, 4.9));
+          float macroHi = ttsNoise2(wXZ * 0.0320 - vec2(6.4, 8.2));
+          float macroMix = macroLo * 0.52 + macroMd * 0.32 + macroHi * 0.16;
 
-          // 2) Stratified cliff rock (reusing Carbon rock-cliff.jpg ONLY on sheer cliffs >44deg)
-          vec2 rockUV = vec2(wXZ.x + wXZ.y, vPositionW.y * 1.45) * 0.028;
-          vec3 colRockA = texture2D(uRockSampler, rockUV).rgb;
-          vec3 colRockB = texture2D(uRockSampler, wXZ * 0.018).rgb;
-          vec3 colRock = mix(colRockB, colRockA, 0.62) * vec3(0.76, 0.80, 0.75);
-          // Subtropical moss & fern cling on damp cliff ledges
-          colRock = mix(colRock, vec3(0.14, 0.42, 0.20), smoothstep(0.42, 0.82, macroB) * 0.42);
+          // 1) Subtropical humid grass & velvety East Taiwan mountain jungle canopy
+          vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.055, 0.013, macroMix);
+          vec3 bioTint = mix(vec3(0.76, 0.94, 0.68), vec3(0.50, 0.78, 0.52), macroLo);
+          colGrass *= bioTint * (0.82 + 0.34 * macroMd);
+          // Rich multi-toned tropical canopy clumping on mountain hillsides (> 35 m) so ridges read forested!
+          float hillCanopy = smoothstep(28.0, 120.0, vPositionW.y);
+          float canopyPatch = ttsNoise2(wXZ * 0.022 + vec2(4.7, -9.1));
+          vec3 deepJungle = mix(vec3(0.11, 0.24, 0.11), vec3(0.22, 0.37, 0.16), canopyPatch);
+          colGrass = mix(colGrass, deepJungle * (0.86 + 0.30 * macroHi), hillCanopy * 0.54);
+          // High-altitude alpine ridges (>260 m) cool into deep cypress blue-green
+          float altTint = smoothstep(220.0, 720.0, vPositionW.y);
+          colGrass = mix(colGrass, colGrass * vec3(0.72, 0.88, 0.90), altTint * 0.52);
 
-          // 3) Rift Valley rice paddies & lush lowland grass (reusing Carbon grass-field.jpg + crisp emerald paddy patchwork)
-          vec3 grassClose = texture2D(uGrassSampler, wXZ * 0.028).rgb;
-          vec3 grassFar = texture2D(uGrassSampler, wXZ * 0.007).rgb;
-          vec3 colValley = mix(grassClose, grassFar, 0.42) * vec3(0.62, 1.02, 0.56);
-          // Huadong Rift Valley checkerboard rice-paddy parcels (X in [-2550..-1480])
-          float inRift = smoothstep(-2550.0, -2250.0, wXZ.x) * (1.0 - smoothstep(-1680.0, -1420.0, wXZ.x));
+          // 2) Red-brown Taiwanese laterite soil / weathered cut-slope clay (24°–40° transition)
+          vec3 colSoil = ttsTriplanar(uSoilSampler, vPositionW, wN, 0.068) * (0.84 + 0.28 * macroHi);
+          float soilSlopeW = smoothstep(24.0, 35.0, slopeDeg) * (1.0 - smoothstep(40.0, 50.0, slopeDeg));
+          soilSlopeW *= (0.38 + 0.52 * macroMd);
+
+          // 3) Fractured grey Taiwanese slate/schist rock (TRUE TRIPLANAR above ~41° slope — ZERO zebra banding!)
+          vec3 rockClose = ttsTriplanar(uRockSampler, vPositionW, wN, 0.048);
+          vec3 rockMacro = ttsTriplanar(uRockSampler, vPositionW + vec3(19.0, 7.0, -13.0), wN, 0.014);
+          vec3 colRock = mix(rockClose, rockMacro, 0.42);
+          float rockLuma = dot(colRock, vec3(0.299, 0.587, 0.114));
+          // Subtle noise-broken geological fracture tone (no uniform horizontal stripes!)
+          float rockVar = 0.88 + 0.20 * macroHi + 0.06 * sin(vPositionW.y * 0.18 + vPositionW.x * 0.04 + macroLo * 14.0);
+          colRock = mix(vec3(rockLuma), colRock, 0.34) * vec3(0.78, 0.82, 0.84) * rockVar;
+          // Humid subtropical moss & ferns clinging to fractured cliff ledges
+          float mossW = smoothstep(0.38, 0.78, macroMd) * (1.0 - smoothstep(46.0, 66.0, slopeDeg));
+          colRock = mix(colRock, vec3(0.16, 0.30, 0.14), mossW * 0.52);
+
+          // 4) Dark grey coastal cobble & river gravel bars
+          vec3 colCobble = ttsNoTilePlanar(uCobbleSampler, wXZ, 0.085, 0.022, macroHi);
+          float wetBand = 1.0 - smoothstep(0.0, 2.0, vPositionW.y);
+          colCobble *= mix(0.95, 0.54, wetBand);
+
+          // 5) Huadong Rift Valley flooded & terraced rice paddies (X in [-2560..-1460], gentle slopes!)
+          vec3 colValley = colGrass * vec3(0.96, 1.04, 0.88);
+          float inRift = smoothstep(-2580.0, -2260.0, wXZ.x) * (1.0 - smoothstep(-1680.0, -1420.0, wXZ.x))
+                       * (1.0 - smoothstep(5.0, 14.0, slopeDeg));
+          float paddyWaterSheen = 0.0;
           if (inRift > 0.02) {
-            vec2 parcelId = floor(wXZ / vec2(92.0, 66.0));
-            vec2 parcelLocal = fract(wXZ / vec2(92.0, 66.0));
+            mat2 farmRot = mat2(0.981, -0.191, 0.191, 0.981);
+            vec2 fUV = farmRot * wXZ;
+            vec2 cellSz = vec2(74.0, 48.0);
+            vec2 parcelId = floor(fUV / cellSz);
+            vec2 pLoc = fract(fUV / cellSz);
             float pRnd = ttsHash21(parcelId);
-            // Vibrant East Taiwan Chishang rice palette: young emerald, fresh lime-green, golden-emerald harvest
-            vec3 paddyCol = mix(
-              vec3(0.18, 0.56, 0.22),
-              mix(vec3(0.32, 0.68, 0.24), vec3(0.56, 0.68, 0.24), smoothstep(0.65, 1.0, pRnd)),
-              pRnd
-            );
-            // Crisp narrow raised grass/earth bunds between rice paddies
-            float bund = smoothstep(0.012, 0.032, parcelLocal.x) * smoothstep(0.012, 0.032, 1.0 - parcelLocal.x)
-                       * smoothstep(0.016, 0.038, parcelLocal.y) * smoothstep(0.016, 0.038, 1.0 - parcelLocal.y);
-            paddyCol = mix(vec3(0.28, 0.36, 0.22), paddyCol, bund);
-            // Subtle sunlit water reflection inside freshly planted paddies
-            float wetPatch = smoothstep(0.82, 0.98, pRnd) * bund;
-            paddyCol = mix(paddyCol, vec3(0.28, 0.54, 0.50), wetPatch * 0.32);
-            colValley = mix(colValley, paddyCol * (0.86 + 0.26 * grassClose.g), inRift * 0.76);
+            float pRnd2 = ttsHash21(parcelId + vec2(37.2, -19.4));
+
+            // Authentic Chishang / Yuli patchwork: lush emerald-chartreuse rice + selective mirror-flooded parcels
+            vec3 cFlood  = vec3(0.19, 0.31, 0.25);
+            vec3 cYoung  = vec3(0.28, 0.56, 0.21);
+            vec3 cMature = vec3(0.22, 0.47, 0.19);
+            vec3 cGolden = vec3(0.50, 0.54, 0.22);
+            vec3 paddyCol = pRnd < 0.24
+              ? mix(cFlood, cYoung, pRnd / 0.24)
+              : pRnd < 0.78
+                ? mix(cYoung, cMature, (pRnd - 0.24) / 0.54)
+                : mix(cMature, cGolden, (pRnd - 0.78) / 0.22);
+
+            float bx = min(pLoc.x, 1.0 - pLoc.x);
+            float by = min(pLoc.y, 1.0 - pLoc.y);
+            float bund = smoothstep(0.015, 0.042, bx) * smoothstep(0.018, 0.048, by);
+            vec3 bundCol = mix(vec3(0.25, 0.30, 0.17), vec3(0.32, 0.26, 0.18), pRnd2);
+            paddyCol = mix(bundCol, paddyCol * (0.86 + 0.26 * macroHi), bund);
+
+            // Selective flooded mirror rice paddies reflecting humid Pacific sky!
+            float isFlooded = (1.0 - smoothstep(0.0, 0.26, pRnd)) * bund;
+            if (isFlooded > 0.01) {
+              vec3 viewDir = normalize(vEyePosition.xyz - vPositionW);
+              float fres = pow(1.0 - max(dot(wN, viewDir), 0.0), 3.0);
+              paddyWaterSheen = isFlooded * (0.24 + 0.65 * fres);
+              vec3 skyWater = mix(vec3(0.24, 0.40, 0.42), uHazeColor * 1.08, 0.48 + 0.48 * fres);
+              paddyCol = mix(paddyCol, skyWater, paddyWaterSheen * 0.72);
+            }
+
+            colValley = mix(colValley, paddyCol, inRift * 0.86);
           }
 
-          // 4) Coastal sand / pebble beach
-          vec3 colBeach = texture2D(uSandSampler, wXZ * 0.032).rgb * vec3(0.95, 0.93, 0.86);
-          // Darker wet shoreline band near y = 0..1.3 m
-          float wetBand = 1.0 - smoothstep(-0.2, 1.6, vPositionW.y);
-          colBeach *= mix(1.0, 0.66, wetBand);
+          // Combine base biome weights + physical slope rock/soil overrides (cliffs rock out smoothly above ~41°)
+          float autoRockW = max(splatW.g * 0.85, smoothstep(41.5, 55.0, slopeDeg + (macroMd - 0.5) * 6.0));
+          vec3 vegCol = mix(colGrass, colValley, clamp(splatW.b / max(splatW.r + splatW.b, 0.001), 0.0, 1.0));
+          vegCol = mix(vegCol, colSoil, soilSlopeW * 0.68);
+          vec3 landCol = mix(vegCol, colRock, clamp(autoRockW, 0.0, 1.0));
 
-          baseColor.rgb = colForest * splatW.r
-                        + colRock   * splatW.g
-                        + colValley * splatW.b
-                        + colBeach  * splatW.a;
+          // Final blend with dark grey coastal cobble shoreline & river gravel bars
+          float cobbleW = clamp(splatW.a * (1.0 - autoRockW * 0.5), 0.0, 1.0);
+          baseColor.rgb = mix(landCol, colCobble, cobbleW);
         #endif
       `,
       CUSTOM_FRAGMENT_BEFORE_FOG: `
         #ifdef TAIWAN_TERRAIN_SPLAT
-          // Gentle ETS2-style subtropical aerial perspective on distant mountain ranges
+          // Height-attenuated humid subtropical aerial perspective sampling live horizon sky color
           float distCam = length(vPositionW - vEyePosition.xyz);
-          float altBoost = smoothstep(35.0, 420.0, vPositionW.y);
-          float hazeAmt = clamp((distCam - 420.0) / 2900.0, 0.0, 0.58) * (0.55 + 0.45 * altBoost);
-          vec3 mountainMist = mix(uHazeColor, vec3(0.46, 0.62, 0.72), altBoost * 0.65);
-          color.rgb = mix(color.rgb, mountainMist, hazeAmt);
+          float hAtten = exp(-max(0.0, vPositionW.y - 18.0) * 0.0014);
+          float distFog = 1.0 - exp(-max(0.0, distCam - 220.0) * 0.00042 * (0.52 + 0.48 * hAtten));
+          float ridgeMist = smoothstep(180.0, 950.0, vPositionW.y) * smoothstep(550.0, 2600.0, distCam) * 0.34;
+          float hazeAmt = clamp(distFog * 0.72 + ridgeMist, 0.0, 0.76);
+          vec3 mistCol = mix(uHazeColor, uHazeColor * vec3(0.84, 0.94, 1.08), smoothstep(140.0, 680.0, vPositionW.y) * 0.55);
+          color.rgb = mix(color.rgb, mistCol, hazeAmt);
         #endif
       `,
     };
@@ -283,16 +395,19 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
 }
 
 /**
- * Create (or fetch cached) single shared 4-channel splatmap StandardMaterial
+ * Create (or fetch cached) single shared 4-channel triplanar splatmap StandardMaterial
  * used across ALL active terrain chunks AND distant mountain super-chunks.
  */
 export function getTerrainSplatMaterial(scene: Scene): StandardMaterial {
   return MaterialRegistry.forScene(scene).getOrCreate("taiwanTerrainSplatMat", () => {
     const mat = new StandardMaterial("taiwanTerrainSplatMat", scene);
     mat.diffuseColor = Color3.White();
-    mat.specularColor = new Color3(0.05, 0.06, 0.05);
-    mat.specularPower = 18;
-    mat.emissiveColor = new Color3(0.025, 0.035, 0.025);
+    mat.specularColor = new Color3(0.05, 0.055, 0.055);
+    mat.specularPower = 24;
+    mat.emissiveColor = new Color3(0, 0, 0);
+    // Receives the time-of-day driven sky-bounce ambient (scene.ambientColor) so back-lit cliffs stay legible.
+    mat.ambientColor = new Color3(1, 1, 1);
+    mat.maxSimultaneousLights = 6;
 
     const loadTiled = (rel: string): Texture => {
       const t = new Texture(resolveAssetUrl(rel), scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
@@ -302,12 +417,12 @@ export function getTerrainSplatMaterial(scene: Scene): StandardMaterial {
       return t;
     };
 
-    const forest = createForestCanopyTexture(scene);
+    const grass = createSubtropicalGrassTexture(scene);
+    const soil = createLateriteSoilTexture(scene);
     const rock = loadTiled("textures/generated/rock-cliff.jpg");
-    const grass = loadTiled("textures/generated/grass-field.jpg");
-    const sand = createBeachSandTexture(scene);
+    const cobble = createCoastalCobbleTexture(scene);
 
-    new TaiwanTerrainSplatPlugin(mat, { forest, rock, grass, sand });
+    new TaiwanTerrainSplatPlugin(scene, mat, { grass, soil, rock, cobble });
     return mat;
   });
 }
@@ -328,9 +443,6 @@ export interface BuildTerrainPatchOpts {
 /**
  * Build one heightmapped, vertex-splat-weighted terrain mesh patch for a spatial chunk
  * or distant mountain super-chunk.
- *
- * Automatically omits triangles inside tunnel portal cutout boxes (`cutTunnelPortals: true`)
- * so mountain terrain NEVER clips through `玉長隧道` portals!
  */
 export function buildTerrainPatchMesh(
   scene: Scene,
@@ -349,7 +461,6 @@ export function buildTerrainPatchMesh(
   const uvs = new Float32Array(cols * rows * 2);
   const colors = new Float32Array(cols * rows * 4);
 
-  // Sample heights onto a padded grid (cols+2 x rows+2) for exact seamless normals across chunk borders!
   const pCols = cols + 2;
   const pRows = rows + 2;
   const hGrid = new Float32Array(pCols * pRows);
@@ -378,7 +489,6 @@ export function buildTerrainPatchMesh(
       uvs[vi * 2] = c / N;
       uvs[vi * 2 + 1] = r / N;
 
-      // Seamless central-difference normal using padded samples
       const hL = hGrid[pr + c];
       const hR = hGrid[pr + (c + 2)];
       const hD = hGrid[r * pCols + (c + 1)];
@@ -408,7 +518,6 @@ export function buildTerrainPatchMesh(
     const cz = opts.minZ + (r + 0.5) * dz;
     for (let c = 0; c < N; c++) {
       const cx = opts.minX + (c + 0.5) * dx;
-      // Omit terrain quad inside tunnel portal openings so mountain never blocks tunnel entrance!
       if (opts.cutTunnelPortals && field.isInTunnelPortalCutout(cx, cz)) {
         continue;
       }
@@ -416,7 +525,6 @@ export function buildTerrainPatchMesh(
       const i10 = i00 + 1;
       const i01 = i00 + cols;
       const i11 = i01 + 1;
-      // Babylon LH front-face winding (upward normal +Y): (i00, i10, i11) & (i00, i11, i01)
       indices.push(i00, i10, i11, i00, i11, i01);
     }
   }
@@ -426,38 +534,37 @@ export function buildTerrainPatchMesh(
   const uvList: number[] = Array.from(uvs);
   const colList: number[] = Array.from(colors);
 
-  // Add subtle downward 5m edge skirts around all 4 patch borders so distant/portal LOD boundaries NEVER show a sky pinhole!
-  const skirtDrop = 5.5;
-  const addSkirtRun = (verts: number[], flip: boolean) => {
+  const addSkirt = (edgeIndices: number[]) => {
+    const drop = 5.0;
     const base = posList.length / 3;
-    for (let k = 0; k < verts.length; k++) {
-      const vi = verts[k];
-      posList.push(positions[vi * 3], positions[vi * 3 + 1] - skirtDrop, positions[vi * 3 + 2]);
+    for (let k = 0; k < edgeIndices.length; k++) {
+      const vi = edgeIndices[k];
+      posList.push(positions[vi * 3], positions[vi * 3 + 1] - drop, positions[vi * 3 + 2]);
       normList.push(normals[vi * 3], normals[vi * 3 + 1], normals[vi * 3 + 2]);
       uvList.push(uvs[vi * 2], uvs[vi * 2 + 1]);
       colList.push(colors[vi * 4], colors[vi * 4 + 1], colors[vi * 4 + 2], colors[vi * 4 + 3]);
     }
-    for (let k = 0; k < verts.length - 1; k++) {
-      const t0 = verts[k], t1 = verts[k + 1];
-      const b0 = base + k, b1 = base + k + 1;
-      if (flip) indices.push(t0, b1, b0, t0, t1, b1);
-      else indices.push(t0, b0, b1, t0, b1, t1);
+    for (let k = 0; k < edgeIndices.length - 1; k++) {
+      const t0 = edgeIndices[k];
+      const t1 = edgeIndices[k + 1];
+      const b0 = base + k;
+      const b1 = base + k + 1;
+      indices.push(t0, b0, b1, t0, b1, t1);
     }
   };
-  const topRow: number[] = [];
-  const botRow: number[] = [];
-  const leftCol: number[] = [];
-  const rightCol: number[] = [];
-  for (let i = 0; i <= N; i++) {
-    botRow.push(i);
-    topRow.push(N * cols + i);
-    leftCol.push(i * cols);
-    rightCol.push(i * cols + N);
-  }
-  addSkirtRun(botRow, false);
-  addSkirtRun(topRow, true);
-  addSkirtRun(leftCol, true);
-  addSkirtRun(rightCol, false);
+
+  const botEdge: number[] = [];
+  const topEdge: number[] = [];
+  const leftEdge: number[] = [];
+  const rightEdge: number[] = [];
+  for (let c = 0; c <= N; c++) botEdge.push(c);
+  for (let c = N; c >= 0; c--) topEdge.push(N * cols + c);
+  for (let r = N; r >= 0; r--) leftEdge.push(r * cols);
+  for (let r = 0; r <= N; r++) rightEdge.push(r * cols + N);
+  addSkirt(botEdge);
+  addSkirt(topEdge);
+  addSkirt(leftEdge);
+  addSkirt(rightEdge);
 
   const mesh = new Mesh(opts.name, scene);
   const vd = new VertexData();
@@ -470,12 +577,12 @@ export function buildTerrainPatchMesh(
 
   mesh.material = opts.material;
   mesh.useVertexColors = true;
-  mesh.receiveShadows = opts.receiveShadows ?? true;
+  mesh.hasVertexAlpha = false;
   mesh.isPickable = false;
-  if (!mesh.isVerticesDataPresent(VertexBuffer.ColorKind)) {
-    mesh.setVerticesData(VertexBuffer.ColorKind, colList, false, 4);
-  }
+  mesh.receiveShadows = opts.receiveShadows ?? true;
   mesh.computeWorldMatrix(true);
   mesh.freezeWorldMatrix();
+  mesh.removeVerticesData(VertexBuffer.TangentKind);
+
   return mesh;
 }

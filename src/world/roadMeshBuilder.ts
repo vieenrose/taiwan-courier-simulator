@@ -32,9 +32,76 @@ function mulberry32(seed: number) {
   };
 }
 
+/** Shared registry of created PBR asphalt materials for live wet-road rain reflection updates. */
+const activeAsphaltPbrMats = new WeakMap<Scene, PBRMaterial[]>();
+
+/** Dynamically adjust road asphalt roughness & clearcoat specular sheen for rain wet-road reflections. */
+export function setRoadSurfaceWetness(scene: Scene, rainIntensity: number): void {
+  const list = activeAsphaltPbrMats.get(scene);
+  if (!list) return;
+  const r = Math.max(0, Math.min(1, rainIntensity));
+  for (const m of list) {
+    if (!m) continue;
+    m.roughness = 0.84 - r * 0.68; // dry 0.84 -> wet 0.16 mirror sheen!
+    m.environmentIntensity = 0.56 + r * 0.92;
+    m.clearCoat.isEnabled = r > 0.04;
+    m.clearCoat.intensity = r * 0.88;
+    m.clearCoat.roughness = 0.08 - r * 0.04;
+  }
+}
+
+/** Generate a crisp tiled coarse asphalt aggregate normal map (256x256, linear) shared across all asphalt variants. */
+function getAsphaltNormalTexture(scene: Scene): DynamicTexture {
+  const key = "__ttsAsphaltNormalTex";
+  const cached = (scene as unknown as Record<string, unknown>)[key] as DynamicTexture | undefined;
+  if (cached) return cached;
+
+  const S = 256;
+  const tex = new DynamicTexture("roadAsphaltNormalTex", { width: S, height: S }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  const r = mulberry32(81923);
+  const h = new Float32Array(S * S);
+  for (let i = 0; i < h.length; i++) h[i] = r();
+  // Mix medium aggregate stones + fine grit
+  const h2 = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) {
+    const ym = ((y - 1 + S) % S) * S, y0 = y * S, yp = ((y + 1) % S) * S;
+    for (let x = 0; x < S; x++) {
+      const xm = (x - 1 + S) % S, xp = (x + 1) % S;
+      h2[y0 + x] = (h[y0 + x] * 2 + h[ym + x] + h[yp + x] + h[y0 + xm] + h[y0 + xp]) / 6;
+    }
+  }
+  const out = new Uint8ClampedArray(S * S * 4);
+  for (let y = 0; y < S; y++) {
+    const ym = ((y - 1 + S) % S) * S, y0 = y * S, yp = ((y + 1) % S) * S;
+    for (let x = 0; x < S; x++) {
+      const xm = (x - 1 + S) % S, xp = (x + 1) % S;
+      const dx = (h2[y0 + xp] - h2[y0 + xm]) * 2.8;
+      const dy = (h2[yp + x] - h2[ym + x]) * 2.8;
+      const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+      const o = (y0 + x) * 4;
+      out[o] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
+      out[o + 1] = Math.round((dy * inv * 0.5 + 0.5) * 255);
+      out[o + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      out[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(new ImageData(out, S, S), 0, 0);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 5;
+  tex.vScale = 5;
+  tex.gammaSpace = false;
+  tex.anisotropicFilteringLevel = IS_LOW ? 2 : 8;
+  tex.update();
+  (scene as unknown as Record<string, unknown>)[key] = tex;
+  return tex;
+}
+
 /**
  * Shared weathered grey-charcoal Taiwan asphalt materials (4 variants, cached in MaterialRegistry).
- * Uses lifted mid-grey weathered aggregate (#4c5258) so ACES Filmic never crushes road surfaces black.
+ * Features coarse aggregate micro-normal map, longitudinal wheel-track wear, tar crack seams,
+ * and outer Taiwanese 機慢車道 (slow/scooter lane) shoulder markings!
  */
 export function getRoadAsphaltMaterial(
   scene: Scene,
@@ -47,63 +114,89 @@ export function getRoadAsphaltMaterial(
     const ctx = tex.getContext() as CanvasRenderingContext2D;
     const r = mulberry32(variant === "dashed" ? 101 : variant === "doubleYellow" ? 202 : variant === "town" ? 303 : 404);
 
-    // Sun-faded subtropical Taiwanese highway asphalt base
-    ctx.fillStyle = "#565c63";
+    // Realistic weathered Taiwanese dark-mid charcoal asphalt
+    ctx.fillStyle = "#484e54";
     ctx.fillRect(0, 0, W, H);
 
-    // Fine mineral aggregate speckle
-    for (let i = 0; i < 6500; i++) {
+    // Coarse & fine mineral aggregate speckle
+    for (let i = 0; i < 11000; i++) {
       const x = r() * W;
       const y = r() * H;
-      const v = 72 + Math.floor(r() * 44);
-      ctx.fillStyle = `rgba(${v},${v + 2},${v + 5},0.35)`;
-      ctx.fillRect(x, y, 2, 2);
+      const v = 56 + Math.floor(r() * 52);
+      ctx.fillStyle = `rgba(${v},${v + 2},${v + 5},0.42)`;
+      ctx.fillRect(x, y, r() > 0.8 ? 3 : 2, r() > 0.8 ? 3 : 2);
     }
 
-    // Subtle wheel-track wear bands in both lanes (not on plain junction aprons)
+    // Subtle patched tarmac repairs & hairline tar-sealed cracks
+    for (let i = 0; i < 12; i++) {
+      ctx.fillStyle = r() > 0.5 ? "rgba(52,56,62,0.22)" : "rgba(86,91,96,0.14)";
+      ctx.fillRect(r() * W, r() * H, 28 + r() * 72, 42 + r() * 110);
+    }
+    ctx.strokeStyle = "rgba(24,26,30,0.45)";
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 7; i++) {
+      ctx.beginPath();
+      let x = r() * W, y = r() * H;
+      ctx.moveTo(x, y);
+      for (let k = 0; k < 5; k++) { x += (r() - 0.5) * 34; y += 20 + r() * 48; ctx.lineTo(x, y); }
+      ctx.stroke();
+    }
+
+    // Longitudinal polished wheel-track wear & outer shoulder grime in both lanes
     if (variant !== "plain") {
-      for (const laneU of [0.27, 0.73]) {
-        const cx = laneU * W;
-        const g = ctx.createLinearGradient(cx - 56, 0, cx + 56, 0);
-        g.addColorStop(0, "rgba(42,46,52,0)");
-        g.addColorStop(0.32, "rgba(38,42,48,0.22)");
-        g.addColorStop(0.5, "rgba(68,72,78,0.08)");
-        g.addColorStop(0.68, "rgba(38,42,48,0.22)");
-        g.addColorStop(1, "rgba(42,46,52,0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(cx - 56, 0, 112, H);
+      // Slightly dustier outer scooter/shoulder strips (機慢車道)
+      const leftDust = ctx.createLinearGradient(0, 0, W * 0.14, 0);
+      leftDust.addColorStop(0, "rgba(104,98,84,0.34)");
+      leftDust.addColorStop(1, "rgba(104,98,84,0)");
+      ctx.fillStyle = leftDust;
+      ctx.fillRect(0, 0, W * 0.14, H);
+      const rightDust = ctx.createLinearGradient(W, 0, W * 0.86, 0);
+      rightDust.addColorStop(0, "rgba(104,98,84,0.34)");
+      rightDust.addColorStop(1, "rgba(104,98,84,0)");
+      ctx.fillStyle = rightDust;
+      ctx.fillRect(W * 0.86, 0, W * 0.14, H);
+
+      // Pronounced dual tyre-track wear grooves per traffic lane
+      for (const laneU of [0.30, 0.70]) {
+        for (const wheelOff of [-22, 22]) {
+          const cx = laneU * W + wheelOff;
+          const g = ctx.createLinearGradient(cx - 24, 0, cx + 24, 0);
+          g.addColorStop(0, "rgba(26,29,34,0)");
+          g.addColorStop(0.5, "rgba(26,29,34,0.34)");
+          g.addColorStop(1, "rgba(26,29,34,0)");
+          ctx.fillStyle = g;
+          ctx.fillRect(cx - 24, 0, 48, H);
+        }
       }
 
-      // Crisp Taiwan white edge lines (left & right outer edges)
-      ctx.fillStyle = "rgba(236, 240, 244, 0.92)";
-      ctx.fillRect(W * 0.045, 0, 8, H);
-      ctx.fillRect(W * 0.955 - 8, 0, 8, H);
+      // Crisp Taiwan outer solid white curb lines + 機慢車道 (scooter/slow-vehicle shoulder lane) stripes!
+      ctx.fillStyle = "rgba(232, 236, 238, 0.88)";
+      ctx.fillRect(W * 0.025, 0, 6, H);
+      ctx.fillRect(W * 0.975 - 6, 0, 6, H);
 
-      if (variant === "town") {
-        // 機慢車道 (Taiwan slow/scooter lane) inner white edge stripes
-        ctx.fillStyle = "rgba(232, 236, 240, 0.86)";
-        ctx.fillRect(W * 0.175, 0, 6, H);
-        ctx.fillRect(W * 0.825 - 6, 0, 6, H);
-      }
+      // Authentic Taiwan 機慢車道 10 cm white separator stripe inside outer edge (wider on town & valley/coastal highways!)
+      const slowInset = variant === "town" ? 0.165 : 0.125;
+      ctx.fillStyle = "rgba(228, 232, 235, 0.84)";
+      ctx.fillRect(W * slowInset, 0, 6, H);
+      ctx.fillRect(W * (1 - slowInset) - 6, 0, 6, H);
 
       if (variant === "dashed") {
         // Yellow dashed passing centerline
-        ctx.fillStyle = "#ebc142";
+        ctx.fillStyle = "#e6b836";
         const seg = H / 2;
         for (let y = 0; y < H; y += seg) {
           ctx.fillRect(W * 0.5 - 4, y + 36, 8, seg - 88);
         }
       } else if (variant === "doubleYellow" || variant === "town") {
         // Taiwan double solid yellow no-passing centerline (passes, bridges, tunnels, towns)
-        ctx.fillStyle = "#ecc03a";
+        ctx.fillStyle = "#e8b630";
         ctx.fillRect(W * 0.5 - 10, 0, 6, H);
         ctx.fillRect(W * 0.5 + 4, 0, 6, H);
       }
-    } else {
-      // Subtle patched tarmac sheen on plain junction/driveway asphalt
-      for (let i = 0; i < 16; i++) {
-        ctx.fillStyle = r() > 0.5 ? "rgba(74,80,86,0.18)" : "rgba(96,102,108,0.14)";
-        ctx.fillRect(r() * W, r() * H, 40 + r() * 90, 40 + r() * 90);
+      // Subtle tyre-wear paint erosion speckle so lines look genuinely driven-over
+      for (let i = 0; i < 600; i++) {
+        ctx.fillStyle = "rgba(72,78,84,0.28)";
+        ctx.fillRect(r() * W, r() * H, 3, 4);
       }
     }
 
@@ -116,9 +209,15 @@ export function getRoadAsphaltMaterial(
       const m = new PBRMaterial(`roadAsphaltPbr_${variant}`, scene);
       m.albedoTexture = tex;
       m.albedoColor = Color3.White();
+      m.bumpTexture = getAsphaltNormalTexture(scene);
+      m.bumpTexture.level = 0.68;
       m.metallic = 0.0;
       m.roughness = 0.84;
-      m.environmentIntensity = 0.58;
+      m.environmentIntensity = 0.56;
+      m.maxSimultaneousLights = 6;
+      let list = activeAsphaltPbrMats.get(scene);
+      if (!list) { list = []; activeAsphaltPbrMats.set(scene, list); }
+      list.push(m);
       return m;
     }
 
@@ -126,7 +225,7 @@ export function getRoadAsphaltMaterial(
     m.diffuseTexture = tex;
     m.diffuseColor = Color3.White();
     m.specularColor = new Color3(0.08, 0.08, 0.09);
-    m.emissiveColor = new Color3(0.04, 0.042, 0.045);
+    m.maxSimultaneousLights = 6;
     return m;
   });
 }
@@ -141,15 +240,30 @@ export function getShoulderMaterial(scene: Scene): StandardMaterial {
     t.vScale = 4;
     t.anisotropicFilteringLevel = IS_LOW ? 2 : 4;
     m.diffuseTexture = t;
-    m.diffuseColor = new Color3(0.76, 0.75, 0.70);
+    m.diffuseColor = new Color3(0.68, 0.67, 0.62);
     m.specularColor = new Color3(0.05, 0.05, 0.05);
+    m.maxSimultaneousLights = 6;
     return m;
   });
 }
 
-export function getGuardrailMaterial(scene: Scene): StandardMaterial {
-  return MaterialRegistry.forScene(scene).getSolid("guardrailSteel", "#b4bcc3", {
-    specular: [0.35, 0.37, 0.40],
+/** Heavy galvanized W-beam steel guardrail PBR material (metallic specular + weathered zinc tone). */
+export function getGuardrailMaterial(scene: Scene): StandardMaterial | PBRMaterial {
+  return MaterialRegistry.forScene(scene).getOrCreate(`guardrailGalv:${USE_PBR ? "pbr" : "std"}`, () => {
+    if (USE_PBR) {
+      const m = new PBRMaterial("guardrailGalvPbr", scene);
+      m.albedoColor = Color3.FromHexString("#9aa2a8");
+      m.metallic = 0.72;
+      m.roughness = 0.36;
+      m.environmentIntensity = 0.85;
+      m.maxSimultaneousLights = 6;
+      return m;
+    }
+    const m = new StandardMaterial("guardrailSteel", scene);
+    m.diffuseColor = Color3.FromHexString("#9ca4aa");
+    m.specularColor = new Color3(0.45, 0.48, 0.52);
+    m.specularPower = 36;
+    return m;
   });
 }
 
@@ -162,45 +276,231 @@ export function getBridgeConcreteMaterial(scene: Scene): StandardMaterial {
     t.uScale = 2;
     t.vScale = 2;
     m.diffuseTexture = t;
-    m.diffuseColor = new Color3(0.86, 0.87, 0.84);
-    m.emissiveColor = new Color3(0.08, 0.085, 0.085); // keeps shaded west-facing tunnel portals crisp & legible
+    m.diffuseColor = new Color3(0.92, 0.93, 0.89);
+    m.ambientColor = new Color3(1, 1, 1);
     m.specularColor = new Color3(0.08, 0.08, 0.08);
+    m.maxSimultaneousLights = 6;
     return m;
   });
 }
 
-export function getBridgeArchRedMaterial(scene: Scene): StandardMaterial {
-  return MaterialRegistry.forScene(scene).getSolid("dongheBridgeRedArch", "#b83227", {
-    specular: [0.25, 0.14, 0.14],
+/** Shotcrete / concrete lattice slope retaining wall material (台灣噴凝土/格框護坡). */
+export function getShotcreteRetainingMaterial(scene: Scene): StandardMaterial {
+  return MaterialRegistry.forScene(scene).getOrCreate("shotcreteRetainMat", () => {
+    const S = 512;
+    const tex = new DynamicTexture("shotcreteLatticeTex", { width: S, height: S }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const r = mulberry32(31415);
+
+    // Mossy weathered grey rocky backfill inside concrete lattice grid cells
+    ctx.fillStyle = "#6e736c";
+    ctx.fillRect(0, 0, S, S);
+    for (let i = 0; i < 3200; i++) {
+      ctx.fillStyle = r() > 0.72 ? "rgba(52,82,42,0.36)" : r() > 0.4 ? "rgba(56,58,56,0.28)" : "rgba(150,152,146,0.28)";
+      ctx.fillRect(r() * S, r() * S, 3 + r() * 4, 3 + r() * 4);
+    }
+    // Weathered concrete lattice grid beams (格框護坡) + drainage weep holes
+    const step = S / 4;
+    for (let k = 0; k < 4; k++) {
+      const p = k * step;
+      // Drop shadow under beam
+      ctx.fillStyle = "rgba(32,34,34,0.46)";
+      ctx.fillRect(0, p + 18, S, 8);
+      ctx.fillRect(p + 18, 0, 8, S);
+      // Concrete rib
+      ctx.fillStyle = "#a6a9a2";
+      ctx.fillRect(0, p, S, 18);
+      ctx.fillRect(p, 0, 18, S);
+      // Highlight bevel
+      ctx.fillStyle = "rgba(220,224,218,0.26)";
+      ctx.fillRect(0, p, S, 3);
+      ctx.fillRect(p, 0, 3, S);
+    }
+    // Round PVC drainage weep pipes centered in each lattice bay
+    for (let gy = 0; gy < 4; gy++) {
+      for (let gx = 0; gx < 4; gx++) {
+        const cx = gx * step + step * 0.56;
+        const cy = gy * step + step * 0.56;
+        ctx.fillStyle = "#1c1f21";
+        ctx.beginPath(); ctx.arc(cx, cy, 8, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "rgba(32,36,28,0.38)";
+        ctx.fillRect(cx - 5, cy + 6, 10, 34); // dark moisture drip streak below weep pipe
+      }
+    }
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.anisotropicFilteringLevel = IS_LOW ? 2 : 8;
+    tex.update();
+
+    const m = new StandardMaterial("shotcreteRetainMat", scene);
+    m.diffuseTexture = tex;
+    m.ambientColor = new Color3(1.15, 1.15, 1.15); // sky-bounce fill on shaded lattice walls
+    m.specularColor = new Color3(0.06, 0.06, 0.06);
+    m.maxSimultaneousLights = 6;
+    return m;
   });
 }
 
+/** Yellow-black diagonal hazard chevron material for tunnel approaches & bridge abutments. */
+export function getHazardChevronMaterial(scene: Scene): StandardMaterial {
+  return MaterialRegistry.forScene(scene).getOrCreate("hazardChevronMat", () => {
+    const S = 256;
+    const tex = new DynamicTexture("hazardChevronTex", { width: S, height: S }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = "#ecc024";
+    ctx.fillRect(0, 0, S, S);
+    ctx.fillStyle = "#181a1c";
+    for (let i = -S; i < S * 2; i += 44) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0); ctx.lineTo(i + 22, 0); ctx.lineTo(i + 22 - S, S); ctx.lineTo(i - S, S);
+      ctx.closePath(); ctx.fill();
+    }
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.update();
+    const m = new StandardMaterial("hazardChevronMat", scene);
+    m.diffuseTexture = tex;
+    m.emissiveColor = new Color3(0.14, 0.11, 0.02);
+    m.specularColor = new Color3(0.18, 0.16, 0.10);
+    return m;
+  });
+}
+
+/** Painted structural steel PBR material for iconic 東河橋 / Changhong-style red arch bridge (specular + plate seams!). */
+export function getBridgeArchRedMaterial(scene: Scene): StandardMaterial | PBRMaterial {
+  return MaterialRegistry.forScene(scene).getOrCreate(`dongheBridgeRedSteel:${USE_PBR ? "pbr" : "std"}`, () => {
+    const S = 256;
+    const tex = new DynamicTexture("bridgeSteelPlateTex", { width: S, height: S }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const r = mulberry32(49012);
+    ctx.fillStyle = "#b42e22";
+    ctx.fillRect(0, 0, S, S);
+    // Subtle sun-fade & salt-spray weathering variation
+    for (let i = 0; i < 650; i++) {
+      ctx.fillStyle = r() > 0.5 ? "rgba(220,96,74,0.10)" : "rgba(62,14,10,0.14)";
+      ctx.fillRect(r() * S, r() * S, 6 + r() * 18, 4 + r() * 12);
+    }
+    // Welded & bolted steel plate seams + rivet rows
+    ctx.strokeStyle = "rgba(44,10,8,0.62)";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(2, 2, S - 4, S / 2 - 4);
+    ctx.strokeRect(2, S / 2 + 2, S - 4, S / 2 - 4);
+    ctx.fillStyle = "rgba(245,155,132,0.22)";
+    ctx.fillRect(2, 5, S - 4, 2);
+    ctx.fillRect(2, S / 2 + 5, S - 4, 2);
+    for (let rx = 14; rx < S; rx += 22) {
+      ctx.fillStyle = "rgba(48,12,10,0.58)";
+      ctx.beginPath(); ctx.arc(rx, 11, 2.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(rx, S / 2 + 11, 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.uScale = 2;
+    tex.vScale = 2;
+    tex.update();
+
+    if (USE_PBR) {
+      const m = new PBRMaterial("dongheBridgeRedPbr", scene);
+      m.albedoTexture = tex;
+      m.albedoColor = Color3.White();
+      m.metallic = 0.44;
+      m.roughness = 0.34;
+      m.clearCoat.isEnabled = true;
+      m.clearCoat.intensity = 0.36;
+      m.clearCoat.roughness = 0.24;
+      m.environmentIntensity = 0.92;
+      m.maxSimultaneousLights = 6;
+      return m;
+    }
+    const m = new StandardMaterial("dongheBridgeRedArch", scene);
+    m.diffuseTexture = tex;
+    m.specularColor = new Color3(0.45, 0.26, 0.24);
+    m.specularPower = 48;
+    return m;
+  });
+}
+
+/** Dark weathered soot-stained concrete tunnel ceiling vault (stark ETS2 exposure contrast into the bore!). */
 export function getTunnelVaultMaterial(scene: Scene): StandardMaterial {
   return MaterialRegistry.forScene(scene).getOrCreate("tunnelVaultMat", () => {
+    const S = 256;
+    const tex = new DynamicTexture("tunnelVaultStainTex", { width: S, height: S }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const r = mulberry32(77301);
+    ctx.fillStyle = "#2b2f33";
+    ctx.fillRect(0, 0, S, S);
+    // Exhaust soot & water seepage streaks across concrete lining segments
+    for (let i = 0; i < 420; i++) {
+      ctx.fillStyle = r() > 0.5 ? "rgba(14,16,18,0.28)" : "rgba(74,78,82,0.22)";
+      ctx.fillRect(r() * S, r() * S, 8 + r() * 24, 14 + r() * 44);
+    }
+    ctx.strokeStyle = "rgba(12,14,16,0.55)";
+    ctx.lineWidth = 3;
+    for (let y = 0; y < S; y += 64) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(S, y); ctx.stroke(); }
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.uScale = 6;
+    tex.vScale = 24;
+    tex.update();
+
     const m = new StandardMaterial("tunnelVaultMat", scene);
-    m.diffuseColor = Color3.FromHexString("#bfc4c6");
-    m.emissiveColor = new Color3(0.14, 0.14, 0.13); // legible tunnel ceiling bounce
-    m.specularColor = new Color3(0.08, 0.08, 0.08);
+    m.diffuseTexture = tex;
+    m.diffuseColor = Color3.FromHexString("#6a7074");
+    m.emissiveColor = new Color3(0.015, 0.015, 0.014); // authentic dark bore contrast!
+    m.specularColor = new Color3(0.14, 0.14, 0.15);
+    m.specularPower = 28;
     m.backFaceCulling = false;
+    m.maxSimultaneousLights = 6;
     return m;
   });
 }
 
+/** Lower tiled concrete tunnel dado wall with realistic lower exhaust grime. */
 export function getTunnelDadoMaterial(scene: Scene): StandardMaterial {
   return MaterialRegistry.forScene(scene).getOrCreate("tunnelDadoMat", () => {
     const m = new StandardMaterial("tunnelDadoMat", scene);
-    m.diffuseColor = Color3.FromHexString("#70777d");
-    m.emissiveColor = new Color3(0.07, 0.075, 0.08);
-    m.specularColor = new Color3(0.12, 0.12, 0.12);
+    m.diffuseColor = Color3.FromHexString("#5c6266");
+    m.emissiveColor = new Color3(0.025, 0.026, 0.024);
+    m.specularColor = new Color3(0.22, 0.22, 0.24);
+    m.specularPower = 38;
     m.backFaceCulling = false;
+    m.maxSimultaneousLights = 6;
     return m;
   });
 }
 
+/** Bright sodium / LED ceiling strip lights inside 玉長隧道 (bloom-ready glow!). */
 export function getTunnelLightMaterial(scene: Scene): StandardMaterial {
-  return MaterialRegistry.forScene(scene).getSolid("tunnelCeilingLight", "#fff5d8", {
-    emissive: "#ffe49e",
+  return MaterialRegistry.forScene(scene).getSolid("tunnelCeilingLight", "#fff4d4", {
+    emissive: "#ffda85",
     specular: [0, 0, 0],
+  });
+}
+
+/** Illuminated green overhead tunnel lane arrow material. */
+export function getTunnelLaneArrowMaterial(scene: Scene): StandardMaterial {
+  return MaterialRegistry.forScene(scene).getOrCreate("tunnelLaneArrowMat", () => {
+    const S = 128;
+    const tex = new DynamicTexture("tunnelLaneArrowTex", { width: S, height: S }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = "#0e1316";
+    ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = "#3a4248";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, S - 6, S - 6);
+    // Crisp glowing emerald-green downward lane-open arrow (台灣隧道綠燈箭頭)
+    ctx.fillStyle = "#22f078";
+    ctx.beginPath();
+    ctx.moveTo(52, 20); ctx.lineTo(76, 20); ctx.lineTo(76, 66);
+    ctx.lineTo(100, 66); ctx.lineTo(64, 108); ctx.lineTo(28, 66); ctx.lineTo(52, 66);
+    ctx.closePath(); ctx.fill();
+    tex.update();
+    const m = new StandardMaterial("tunnelLaneArrowMat", scene);
+    m.diffuseTexture = tex;
+    m.emissiveTexture = tex;
+    m.emissiveColor = new Color3(0.72, 1.0, 0.78);
+    m.disableLighting = true;
+    return m;
   });
 }
 
@@ -433,46 +733,44 @@ export function buildRoadEdgeSlice(
     };
 
     for (const side of guardSides) {
-      const latDist = hw + 0.65;
+      const latDist = hw + 0.62;
       let run: RoadSample[] = [];
       const flushRun = () => {
         if (run.length < 2) { run = []; return; }
-        // Continuous top & bottom W-beam rail faces (double-sided ribbon with top cap)
+        // Heavy profiled Taiwanese galvanized W-beam steel guardrail (6-point corrugated W cross-section!)
         const base = rv;
+        const prof: [number, number, number, number][] = [
+          // [inwardOffset, yHeight, normIn, normUp]
+          [-0.10, 0.40, -0.95, -0.30], // lower wave crest (facing road)
+          [-0.03, 0.54, -0.90,  0.00], // middle W valley
+          [-0.10, 0.68, -0.95,  0.25], // upper wave crest (facing road)
+          [-0.05, 0.80, -0.25,  0.96], // top lip
+          [ 0.09, 0.80,  0.40,  0.90], // outer top
+          [ 0.09, 0.40,  0.95, -0.20], // outer back
+        ];
+        const P = prof.length;
         for (let i = 0; i < run.length; i++) {
           const s = run[i];
           const nx = side === 1 ? s.lx : s.rx;
           const nz = side === 1 ? s.lz : s.rz;
           const gx = s.x + nx * latDist;
           const gz = s.z + nz * latDist;
-          const yBot = s.y + 0.42;
-          const yTop = s.y + 0.78;
-          // Inner face & outer face thickness 0.14 m
-          railPos.push(
-            gx - nx * 0.07, yBot, gz - nz * 0.07,
-            gx - nx * 0.07, yTop, gz - nz * 0.07,
-            gx + nx * 0.07, yTop, gz + nz * 0.07,
-            gx + nx * 0.07, yBot, gz + nz * 0.07,
-          );
-          railNorm.push(
-            -nx, 0, -nz,
-            -nx, 0.5, -nz,
-            nx, 0.5, nz,
-            nx, 0, nz,
-          );
-          rv += 4;
+          for (let p = 0; p < P; p++) {
+            const [off, py, nIn, nUp] = prof[p];
+            railPos.push(gx + nx * off, s.y + py, gz + nz * off);
+            railNorm.push(nx * nIn, nUp, nz * nIn);
+          }
+          rv += P;
           if (i < run.length - 1) {
-            const a = base + i * 4;
-            const b = a + 4;
-            // Inner face, top face, outer face
-            railIdx.push(a, a + 1, b + 1, a, b + 1, b);
-            railIdx.push(a + 1, a + 2, b + 2, a + 1, b + 2, b + 1);
-            railIdx.push(a + 2, a + 3, b + 3, a + 2, b + 3, b + 2);
+            const a = base + i * P;
+            const b = a + P;
+            for (let p = 0; p < P; p++) {
+              const pn = (p + 1) % P;
+              railIdx.push(a + p, a + pn, b + pn, a + p, b + pn, b + p);
+            }
           }
-          // Vertical support posts every ~10 m
-          if (i % 2 === 0) {
-            addBox(gx + nx * 0.08, s.y + 0.40, gz + nz * 0.08, 0.12, 0.85, 0.12, s.yaw);
-          }
+          // Heavy galvanized steel I-beam support posts every ~4.5–5 m + offset spacer block!
+          addBox(gx + nx * 0.14, s.y + 0.40, gz + nz * 0.14, 0.15, 0.90, 0.14, s.yaw);
         }
         run = [];
       };
@@ -500,6 +798,146 @@ export function buildRoadEdgeSlice(
       gMesh.computeWorldMatrix(true);
       gMesh.freezeWorldMatrix();
       meshes.push(gMesh);
+      shadowCasters.push(gMesh);
+    }
+  }
+
+  // 4) Taiwanese Concrete U-Ditches (側溝) along inland road edge + Coastal Seawalls (海堤) on 台11線!
+  if (edge.style !== "bridge" && edge.style !== "tunnel") {
+    const concPos: number[] = [];
+    const concNorm: number[] = [];
+    const concUv: number[] = [];
+    const concIdx: number[] = [];
+    let cv = 0;
+
+    // Helper to extrude a concrete cross-section profile along non-gapped samples on `side`
+    const extrudeConcrete = (side: 1 | -1, prof: [number, number, number, number][]) => {
+      const P = prof.length;
+      let run: RoadSample[] = [];
+      const flush = () => {
+        if (run.length < 2) { run = []; return; }
+        const base = cv;
+        for (let i = 0; i < run.length; i++) {
+          const s = run[i];
+          const nx = side === 1 ? s.lx : s.rx;
+          const nz = side === 1 ? s.lz : s.rz;
+          const vC = s.s * 0.18;
+          for (let p = 0; p < P; p++) {
+            const [lat, dy, nLat, nY] = prof[p];
+            concPos.push(s.x + nx * lat, s.y + dy, s.z + nz * lat);
+            concNorm.push(nx * nLat, nY, nz * nLat);
+            concUv.push(p / (P - 1), vC);
+          }
+          cv += P;
+          if (i < run.length - 1) {
+            const a = base + i * P;
+            const b = a + P;
+            for (let p = 0; p < P - 1; p++) {
+              if (side === 1) concIdx.push(a + p, b + p + 1, a + p + 1, a + p, b + p, b + p + 1);
+              else concIdx.push(a + p, a + p + 1, b + p + 1, a + p, b + p + 1, b + p);
+            }
+          }
+        }
+        run = [];
+      };
+      for (const s of sliceSamples) {
+        if (isGuardrailGapped(map, edge, s.s, side)) flush();
+        else run.push(s);
+      }
+      flush();
+    };
+
+    // Concrete U-ditch drainage gutter (台灣道路側溝) on inland side (-1) of every highway!
+    const ditchBase = hw + 0.12;
+    extrudeConcrete(-1, [
+      [ditchBase,        0.04, -0.3, 0.95], // inner road curb lip
+      [ditchBase + 0.22, 0.04,  0.0, 1.00], // curb top
+      [ditchBase + 0.24, -0.34, 0.9, 0.30], // ditch inner wall
+      [ditchBase + 0.72, -0.34, 0.0, 1.00], // ditch floor
+      [ditchBase + 0.76,  0.12,-0.9, 0.30], // ditch outer wall
+      [ditchBase + 1.02,  0.12, 0.0, 1.00], // outer coping lip
+      [ditchBase + 1.08, -0.25, 0.9, 0.20], // outer footing into slope
+    ]);
+
+    // Heavy reinforced concrete coastal seawall embankment on ocean side (+1) of 台11線!
+    if (edge.style === "coastal") {
+      const swLat = hw + 0.74;
+      extrudeConcrete(1, [
+        [swLat,        0.16, -0.3, 0.95], // seawall coping inner lip
+        [swLat + 0.55, 0.16,  0.0, 1.00], // seawall parapet top
+        [swLat + 0.95, -0.90, 0.82, 0.55], // sloped concrete armor upper face
+        [swLat + 2.35, -3.60, 0.86, 0.50], // concrete seawall batter dropping to coastal slope
+      ]);
+    }
+
+    if (concIdx.length > 0) {
+      const cMesh = new Mesh(`${namePrefix}_roadConcrete`, scene);
+      const vd = new VertexData();
+      vd.positions = concPos;
+      vd.normals = concNorm;
+      vd.uvs = concUv;
+      vd.indices = concIdx;
+      vd.applyToMesh(cMesh, false);
+      cMesh.material = getBridgeConcreteMaterial(scene);
+      cMesh.receiveShadows = true;
+      cMesh.isPickable = false;
+      cMesh.computeWorldMatrix(true);
+      cMesh.freezeWorldMatrix();
+      meshes.push(cMesh);
+    }
+  }
+
+  // 5) Concrete Lattice / Shotcrete Retaining Walls (噴凝土格框護坡) on steep mountain-pass cut slopes!
+  if (edge.style === "mountain_pass" && !IS_LOW) {
+    const retPos: number[] = [];
+    const retNorm: number[] = [];
+    const retUv: number[] = [];
+    const retIdx: number[] = [];
+    let rv2 = 0;
+
+    // Place retaining walls along the uphill cut slope side (-1) in organic segmented runs
+    const baseLat = hw + 1.15;
+    const base = rv2;
+    const n = sliceSamples.length;
+    for (let i = 0; i < n; i++) {
+      const s = sliceSamples[i];
+      const nx = s.rx, nz = s.rz;
+      const wallH = 6.2 + Math.sin(s.s * 0.04) * 1.4;
+      const vC = s.s * 0.14;
+      // Footing at ditch lip -> battered concrete retaining face rising 6–7.5 m up hillside -> top berm cap
+      const pts: [number, number, number][] = [
+        [baseLat,        -0.35, 0.0],
+        [baseLat + 2.6,   wallH, 1.0],
+        [baseLat + 3.6,   wallH - 0.15, 1.18],
+      ];
+      for (const [lat, dy, uCoord] of pts) {
+        retPos.push(s.x + nx * lat, s.y + dy, s.z + nz * lat);
+        retNorm.push(-nx * 0.90, 0.42, -nz * 0.90);
+        retUv.push(uCoord, vC);
+      }
+      rv2 += 3;
+      if (i < n - 1) {
+        const a = base + i * 3;
+        const b = a + 3;
+        retIdx.push(a, a + 1, b + 1, a, b + 1, b);
+        retIdx.push(a + 1, a + 2, b + 2, a + 1, b + 2, b + 1);
+      }
+    }
+    if (retIdx.length > 0) {
+      const rMesh = new Mesh(`${namePrefix}_retainingWall`, scene);
+      const vd = new VertexData();
+      vd.positions = retPos;
+      vd.normals = retNorm;
+      vd.uvs = retUv;
+      vd.indices = retIdx;
+      vd.applyToMesh(rMesh, false);
+      rMesh.material = getShotcreteRetainingMaterial(scene);
+      rMesh.receiveShadows = true;
+      rMesh.isPickable = false;
+      rMesh.computeWorldMatrix(true);
+      rMesh.freezeWorldMatrix();
+      meshes.push(rMesh);
+      shadowCasters.push(rMesh);
     }
   }
 
@@ -922,13 +1360,39 @@ export function buildBridgeBundle(
         rib.material = redMat;
         archParts.push(rib);
 
-        // Vertical hanger cables every 2 samples
+        // Vertical hanger cables every 2 samples + steel gusset plates & cable anchor collars!
         if ((i - spanStart) % 2 === 0 && yOff0 > 1.8) {
-          const hanger = MeshBuilder.CreateCylinder("archHanger", { diameter: 0.14, height: yOff0, tessellation: 6 }, scene);
+          const hanger = MeshBuilder.CreateCylinder("archHanger", { diameter: 0.18, height: yOff0, tessellation: 8 }, scene);
           hanger.position.set(p0.x, s0.y + 0.4 + yOff0 * 0.5, p0.z);
           hanger.material = redMat;
           archParts.push(hanger);
+
+          // Upper gusset collar at arch rib junction
+          const topGusset = MeshBuilder.CreateBox("archGussetTop", { width: 0.92, height: 0.72, depth: 0.78 }, scene);
+          topGusset.position.set(p0.x, s0.y + 0.4 + yOff0 - 0.18, p0.z);
+          topGusset.rotation.y = s0.yaw;
+          topGusset.material = redMat;
+          archParts.push(topGusset);
+
+          // Lower deck cable anchor socket
+          const botAnchor = MeshBuilder.CreateBox("archAnchorBot", { width: 0.56, height: 0.65, depth: 0.56 }, scene);
+          botAnchor.position.set(p0.x, s0.y + 0.62, p0.z);
+          botAnchor.rotation.y = s0.yaw;
+          botAnchor.material = redMat;
+          archParts.push(botAnchor);
         }
+      }
+
+      // Steel deck expansion joints at bridge ends and arch springpoints
+      if (i === spanStart || i === spanEnd - 1 || i === Math.floor((spanStart + spanEnd) * 0.5)) {
+        const expJoint = MeshBuilder.CreateBox("bridgeExpJoint", { width: edge.asphaltHalfWidth * 2.02, height: 0.04, depth: 0.42 }, scene);
+        expJoint.position.set(s0.x, s0.y + 0.045, s0.z);
+        expJoint.rotation.y = s0.yaw;
+        expJoint.material = railMat;
+        expJoint.receiveShadows = true;
+        expJoint.isPickable = false;
+        expJoint.freezeWorldMatrix();
+        meshes.push(expJoint);
       }
 
       // Overhead cross-bracing beams where arch clearance > 7.5 m (ample clearance for 4.6 m semi-trucks!)
@@ -1017,6 +1481,16 @@ export function buildTunnelBundle(
     const vd = new VertexData();
     vd.positions = pos;
     vd.normals = norm;
+    // Generate proper vault UVs so soot-stained concrete lining texture wraps along tunnel bore!
+    const vaultUvs = new Float32Array((pos.length / 3) * 2);
+    for (let i = 0; i < n; i++) {
+      for (let p = 0; p < P; p++) {
+        const vi = i * P + p;
+        vaultUvs[vi * 2] = p / (P - 1);
+        vaultUvs[vi * 2 + 1] = i / Math.max(1, n - 1);
+      }
+    }
+    vd.uvs = vaultUvs;
     vd.indices = idx;
     vd.applyToMesh(vault, false);
     vault.material = vaultMat;
@@ -1159,16 +1633,29 @@ export function buildTunnelBundle(
       portalParts.push(wing);
     }
 
-    // Heavy concrete portal lintel & tall parapet headwall sealing mountain hillside seamlessly above arch!
-    const headwall = MeshBuilder.CreateBox("pHead", { width: (innerHW + 8.6) * 2, height: 12.0, depth: 14.0 }, scene);
+    // Heavy concrete portal lintel & stepped rockfall catchment parapet sealing mountain hillside cleanly!
+    const headwall = MeshBuilder.CreateBox("pHead", { width: (innerHW + 8.6) * 2, height: 11.4, depth: 13.0 }, scene);
     headwall.position.set(
-      s.x - outFwdX * 4.5,
-      s.y + 12.2,
-      s.z - outFwdZ * 4.5,
+      s.x - outFwdX * 4.2,
+      s.y + 11.8,
+      s.z - outFwdZ * 4.2,
     );
     headwall.rotation.y = ep.outYaw;
     headwall.material = concMat;
     portalParts.push(headwall);
+
+    // Projecting architectural concrete arch collar hood framing tunnel mouth + upper rockfall catchment coping!
+    const collarHood = MeshBuilder.CreateBox("pCollarHood", { width: (innerHW + 1.8) * 2, height: 1.45, depth: 3.6 }, scene);
+    collarHood.position.set(s.x + outFwdX * 2.1, s.y + 6.95, s.z + outFwdZ * 2.1);
+    collarHood.rotation.y = ep.outYaw;
+    collarHood.material = concMat;
+    portalParts.push(collarHood);
+
+    const catchCoping = MeshBuilder.CreateBox("pCatchCoping", { width: (innerHW + 9.0) * 2, height: 1.15, depth: 2.4 }, scene);
+    catchCoping.position.set(s.x + outFwdX * 2.2, s.y + 17.6, s.z + outFwdZ * 2.2);
+    catchCoping.rotation.y = ep.outYaw;
+    catchCoping.material = concMat;
+    portalParts.push(catchCoping);
 
     // Concrete collar sleeve extending 18 m INSIDE the portal so terrain cutout edges are 100% sealed!
     const collarRoof = MeshBuilder.CreateBox("pCollarRoof", { width: 22.0, height: 6.5, depth: 26.0 }, scene);
@@ -1188,26 +1675,80 @@ export function buildTunnelBundle(
       shadowCasters.push(mergedPortal);
     }
 
-    // Bilingual Tunnel Portal Header Sign (`玉長隧道 YUCHANG TUNNEL · 620m`) mounted proudly on front of +2.5m headwall face!
+    // Yellow-and-black hazard chevron approach panels flanking both portal jambs + approach rumble strips!
+    const chevMat = getHazardChevronMaterial(scene);
+    const chevParts: Mesh[] = [];
+    for (const side of [-1, 1]) {
+      const jamb = MeshBuilder.CreateBox("pChev", { width: 1.35, height: 3.8, depth: 0.18 }, scene);
+      jamb.position.set(
+        s.x + r.x * (innerHW + 0.65) * side + outFwdX * 2.55,
+        s.y + 2.05,
+        s.z + r.z * (innerHW + 0.65) * side + outFwdZ * 2.55,
+      );
+      jamb.rotation.y = ep.outYaw;
+      jamb.material = chevMat;
+      chevParts.push(jamb);
+    }
+    // Raised yellow approach rumble strips 14m, 22m, 30m before portal mouth
+    for (const distOut of [14, 22, 30]) {
+      const strip = MeshBuilder.CreateBox("pRumble", { width: edge.asphaltHalfWidth * 1.92, height: 0.03, depth: 0.45 }, scene);
+      strip.position.set(s.x + outFwdX * distOut, s.y + 0.04, s.z + outFwdZ * distOut);
+      strip.rotation.y = ep.outYaw;
+      strip.material = chevMat;
+      chevParts.push(strip);
+    }
+    const mergedChev = Mesh.MergeMeshes(chevParts, true, true, undefined, false, false);
+    if (mergedChev) {
+      mergedChev.name = `tunnelHazard_${ep.label}`;
+      mergedChev.material = chevMat;
+      mergedChev.receiveShadows = true;
+      mergedChev.isPickable = false;
+      mergedChev.freezeWorldMatrix();
+      meshes.push(mergedChev);
+    }
+
+    // Illuminated green overhead lane-open arrow signs (台灣隧道車道管制綠箭頭) over both lanes!
+    const laneArrowMat = getTunnelLaneArrowMaterial(scene);
+    const arrowParts: Mesh[] = [];
+    for (const side of [-1, 1]) {
+      const box = MeshBuilder.CreatePlane("pLaneArrow", { width: 0.95, height: 0.95 }, scene);
+      box.position.set(
+        s.x + r.x * (edge.asphaltHalfWidth * 0.48) * side + outFwdX * 3.92,
+        s.y + 6.92,
+        s.z + r.z * (edge.asphaltHalfWidth * 0.48) * side + outFwdZ * 3.92,
+      );
+      box.rotation.y = ep.outYaw + Math.PI;
+      box.material = laneArrowMat;
+      arrowParts.push(box);
+    }
+    const mergedArrows = Mesh.MergeMeshes(arrowParts, true, true, undefined, false, false);
+    if (mergedArrows) {
+      mergedArrows.name = `tunnelLaneArrows_${ep.label}`;
+      mergedArrows.material = laneArrowMat;
+      mergedArrows.isPickable = false;
+      mergedArrows.freezeWorldMatrix();
+      meshes.push(mergedArrows);
+    }
+
+    // Bilingual Tunnel Portal Header Sign (`玉長隧道 YUCHANG TUNNEL · 620m`) mounted proudly on front of headwall face!
     const signFace = MeshBuilder.CreatePlane(`tunnelSign_${ep.label}`, { width: 7.6, height: 1.85 }, scene);
     signFace.position.set(
-      s.x + outFwdX * 2.68,
-      s.y + 9.25,
-      s.z + outFwdZ * 2.68,
+      s.x + outFwdX * 2.42,
+      s.y + 10.6,
+      s.z + outFwdZ * 2.42,
     );
-    // Plane front faces -Z in local space; rotate by ep.outYaw + PI so it faces +outFwd (approaching drivers!)
     signFace.rotation.y = ep.outYaw + Math.PI;
     signAtlas.applyHighwaySign(signFace, ["玉長隧道 620m"], "YUCHANG TUNNEL · 台30線");
     signFace.isPickable = false;
     signFace.freezeWorldMatrix();
     meshes.push(signFace);
 
-    // Yellow-black Clearance Sign (`限高 4.6m`) centered just above the portal arch
-    const clearSign = MeshBuilder.CreatePlane(`tunnelClear_${ep.label}`, { width: 3.0, height: 0.96 }, scene);
+    // Yellow-black Clearance Sign (`限高 4.6m`) centered on the projecting arch collar hood
+    const clearSign = MeshBuilder.CreatePlane(`tunnelClear_${ep.label}`, { width: 3.1, height: 0.96 }, scene);
     clearSign.position.set(
-      s.x + outFwdX * 2.72,
-      s.y + 7.25,
-      s.z + outFwdZ * 2.72,
+      s.x + outFwdX * 3.94,
+      s.y + 6.95,
+      s.z + outFwdZ * 3.94,
     );
     clearSign.rotation.y = ep.outYaw + Math.PI;
     signAtlas.applyShopSign(clearSign, "限高 4.6m", "#f2c12e", "#111111");

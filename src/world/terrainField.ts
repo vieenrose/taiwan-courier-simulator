@@ -123,48 +123,48 @@ export class TerrainField {
     // --- Base coastal shelf rising from sea level ---
     let h = smoothstep(0, 68, inlandDist) * 13.5 + smoothstep(68, 180, inlandDist) * 5.0;
 
-    // --- Coastal Range (海岸山脈): X in [-1600, coastX - 110], Z in [-3950, +3950] ---
+    // --- Coastal Range (海岸山脈): X in [-1620, coastX - 105], Z in [-4000, +4000] ---
     const zRangeFade =
-      smoothstep(-4100, -3400, z) * (1 - smoothstep(3400, 4100, z));
-    // Gentle foothills near 台11線 rising smoothly inland to dramatic emerald ridges!
-    const crEast = smoothstep(105, 560, inlandDist);
-    const crWest = smoothstep(-1680, -1020, x);
+      smoothstep(-4150, -3350, z) * (1 - smoothstep(3350, 4150, z));
+    // Steep dramatic coastal foothills rising rapidly inland to jagged 260–490 m emerald ridges!
+    const crEast = smoothstep(95, 480, inlandDist);
+    const crWest = smoothstep(-1650, -1080, x);
     const crMask = crEast * crWest * zRangeFade;
 
     if (crMask > 0.001) {
-      const ridgeBig = ridgedFbm2(x * 0.00115 + 3.1, z * 0.00095 + 1.7, 4);
-      const ridgeMed = ridgedFbm2(x * 0.0028 - 4.2, z * 0.0024 + 5.1, 3);
+      const ridgeBig = ridgedFbm2(x * 0.00125 + 3.1, z * 0.00105 + 1.7, 4);
+      const ridgeMed = ridgedFbm2(x * 0.0031 - 4.2, z * 0.0026 + 5.1, 3);
+      const cragFine = ridgedFbm2(x * 0.0078 + 1.4, z * 0.0072 - 2.9, 2);
       const detail = fbm2(x * 0.0065, z * 0.0065, 3) - 0.5;
-      // Dramatic 185-330 m coastal mountains
-      let crHeight = (120 + ridgeBig * 170 + ridgeMed * 52 + detail * 22) * crMask;
+      // Dramatic 220–480 m coastal range peaks towering over Highway 11 and framing the eastern Rift Valley wall
+      let crHeight = (155 + ridgeBig * 245 + ridgeMed * 78 + cragFine * 28 + detail * 20) * crMask;
 
-      // Extra mountain crest massif right over 玉長隧道 core (x ∈ [-460..0], z ≈ -960),
-      // tapering gracefully toward the two tunnel portal saddles so portals sit naturally in lush hillsides!
+      // Extra steep slate mountain massif right over 玉長隧道 core (x ∈ [-460..0], z ≈ -960)
       const dTunnelSpine = Math.hypot((x - -230) / 360, (z - -960) / 520);
       if (dTunnelSpine < 1) {
-        const massif = Math.pow(Math.cos(dTunnelSpine * Math.PI * 0.5), 1.4);
-        crHeight += massif * 105;
+        const massif = Math.pow(Math.cos(dTunnelSpine * Math.PI * 0.5), 1.35);
+        crHeight += massif * 135;
       }
 
-      // Natural wide valley trough along 台11甲 光豐公路 (panoramic green mountain pass, NOT a tight trench!)
+      // Natural scenic mountain gorge trough along 台11甲 光豐公路
       const dPass = Math.abs(z - 1680);
       if (dPass < 460 && x > -1750 && x < 1050) {
-        const saddle = 1 - 0.52 * Math.pow(Math.cos((dPass / 460) * Math.PI * 0.5), 1.8);
+        const saddle = 1 - 0.48 * Math.pow(Math.cos((dPass / 460) * Math.PI * 0.5), 1.8);
         crHeight *= saddle;
       }
 
-      // Gentle valley approach shelves outside both 玉長隧道 portals (West x < -540, East x > +80)
+      // Valley approach shelves outside both 玉長隧道 portals (West x < -540, East x > +80)
       const dTa30 = Math.abs(z - -960);
       if (dTa30 < 360 && (x < -500 || x > 40)) {
-        const endShelf = 1 - 0.48 * Math.pow(Math.cos((dTa30 / 360) * Math.PI * 0.5), 1.8);
+        const endShelf = 1 - 0.46 * Math.pow(Math.cos((dTa30 / 360) * Math.PI * 0.5), 1.8);
         crHeight *= endShelf;
       }
 
       h += crHeight;
     }
 
-    // --- Hualien-Taitung Rift Valley (花東縱谷): X in [-2580, -1520] ---
-    const valleyMask = smoothstep(-2750, -2380, x) * (1 - smoothstep(-1720, -1350, x));
+    // --- Hualien-Taitung Rift Valley (花東縱谷): X in [-2520, -1520] ---
+    const valleyMask = smoothstep(-2640, -2300, x) * (1 - smoothstep(-1720, -1380, x));
     if (valleyMask > 0.001) {
       // Gentle fertile plain (~19-25 m, subtly sloping south & north toward Hualien/Taitung coasts)
       const valleyFloor =
@@ -174,14 +174,15 @@ export class TerrainField {
       h = h * (1 - valleyMask) + valleyFloor * valleyMask;
     }
 
-    // --- Central Mountain Range (中央山脈): towering emerald-misty wall West of X = -2450 ---
-    const centralMask = smoothstep(-2380, -3200, x);
+    // --- Central Mountain Range (中央山脈): towering 850–1,350 m steep alpine wall West of X = -2320 ---
+    const centralMask = smoothstep(-2260, -2950, x);
     if (centralMask > 0.001) {
-      const cRidge1 = ridgedFbm2(x * 0.00075 - 8.4, z * 0.00072 + 2.3, 4);
-      const cRidge2 = ridgedFbm2(x * 0.0021 + 1.9, z * 0.0019 - 6.1, 3);
-      const foothills = smoothstep(-2380, -2780, x) * 140;
-      const highPeaks = smoothstep(-2700, -4200, x) * (240 + cRidge1 * 380 + cRidge2 * 95);
-      h += foothills * (0.65 + 0.55 * cRidge1) + highPeaks;
+      const cRidge1 = ridgedFbm2(x * 0.00082 - 8.4, z * 0.00078 + 2.3, 4);
+      const cRidge2 = ridgedFbm2(x * 0.0023 + 1.9, z * 0.0021 - 6.1, 3);
+      const cCrag   = ridgedFbm2(x * 0.0056 - 2.1, z * 0.0052 + 4.7, 2);
+      const foothills = smoothstep(-2260, -2680, x) * 270;
+      const highPeaks = smoothstep(-2580, -4200, x) * (420 + cRidge1 * 640 + cRidge2 * 185 + cCrag * 65);
+      h += foothills * (0.62 + 0.58 * cRidge1) + highPeaks;
     }
 
     // --- River Gorge 1: 馬武窟溪 (Mawuku River mouth under 東河橋, z ≈ -2930) ---
@@ -429,22 +430,33 @@ export class TerrainField {
     const coastX = this.map.coastXAtZ(z);
     const inlandDist = coastX - x;
 
-    // 1. Beach sand / river gravel (low elevation near ocean or river beds)
+    // 1. Coastal dark cobble beach & river gravel bars (low elevation near ocean or river beds)
     let beach = 0;
-    if (inlandDist < 95 && y < 7.5) {
-      beach = (1 - smoothstep(1.2, 7.0, y)) * (1 - smoothstep(35, 95, inlandDist));
+    if (inlandDist < 95 && y < 8.5) {
+      beach = (1 - smoothstep(1.2, 8.2, y)) * (1 - smoothstep(32, 95, inlandDist));
+    }
+    // River gravel bars in Donghe / Mawuku estuary (z ≈ -2930, x > 450)
+    if (x > 450 && Math.abs(z + 2930) < 135 && y < 7.5) {
+      beach = Math.max(beach, 1 - smoothstep(1.5, 7.5, y));
     }
     // River gravel bars in Xiuguluan valley gorge (z ≈ 320, x < -1200)
-    if (x < -1200 && Math.abs(z - 320) < 110 && y < 12) {
-      beach = Math.max(beach, 1 - smoothstep(7, 12, y));
+    if (x < -1200 && Math.abs(z - 320) < 115 && y < 12.5) {
+      beach = Math.max(beach, 1 - smoothstep(7, 12.5, y));
     }
 
-    // 2. Steep cliff rock — ONLY on sheer cliffs (>44°) so East Taiwan mountains stay LUSH EMERALD GREEN!
-    const rockNoise = (fbm2(x * 0.015, z * 0.015, 2) - 0.5) * 5;
-    let rock = smoothstep(43, 57, slopeDeg + rockNoise);
-    // Coastal sea-cliff rock exposure immediately above beach when very steep (>38°)
-    if (inlandDist > -10 && inlandDist < 95 && y > 3) {
-      rock = Math.max(rock, smoothstep(38, 52, slopeDeg) * 0.72);
+    // 2. Fractured grey Taiwanese slate rock on steep slopes > ~36 deg & tunnel/pass cuttings!
+    const rockNoise = (fbm2(x * 0.015, z * 0.015, 2) - 0.5) * 6;
+    let rock = smoothstep(35, 48, slopeDeg + rockNoise);
+    // Coastal sea-cliff rock exposure immediately above cobble shoreline
+    if (inlandDist > -12 && inlandDist < 95 && y > 2.5) {
+      rock = Math.max(rock, smoothstep(30, 44, slopeDeg) * 0.85);
+    }
+    // Tunnel portal slate cliff headwalls around 玉長隧道 portals
+    for (const p of this.map.tunnelPortals) {
+      const dp = Math.hypot(x - p.x, z - p.z);
+      if (dp < 65 && y > p.y + 4) {
+        rock = Math.max(rock, (1 - smoothstep(25, 65, dp)) * smoothstep(24, 38, slopeDeg));
+      }
     }
 
     // 3. Rift Valley rice paddies & lowland grass (flat-to-gentle slopes in valley & coastal plains)
