@@ -20,6 +20,7 @@ import {
 } from "@babylonjs/core";
 import {
   plateMaterial,
+  getContactBlobMaterial,
   type SurfaceMaterial,
 } from "./textures";
 import { USE_PBR, IS_LOW } from "./quality";
@@ -965,30 +966,10 @@ export class Truck {
   /** Build soft radial under-chassis & tyre contact AO shadow planes so tractor & trailer NEVER float! */
   private buildChassisContactShadows(): void {
     const scene = this.scene;
-    const S = 128;
-    const tex = new DynamicTexture("chassisContactAoTex", { width: S, height: S }, scene, true);
-    const ctx = tex.getContext() as CanvasRenderingContext2D;
-    ctx.clearRect(0, 0, S, S);
-    const grd = ctx.createRadialGradient(S * 0.5, S * 0.5, S * 0.14, S * 0.5, S * 0.5, S * 0.48);
-    grd.addColorStop(0.00, "rgba(6,8,11,0.82)");
-    grd.addColorStop(0.58, "rgba(8,10,14,0.62)");
-    grd.addColorStop(0.84, "rgba(10,12,16,0.22)");
-    grd.addColorStop(1.00, "rgba(10,12,16,0)");
-    ctx.fillStyle = grd;
-    ctx.fillRect(0, 0, S, S);
-    tex.hasAlpha = true;
-    tex.update();
-
-    const mat = new StandardMaterial("chassisContactAoMat", scene);
-    mat.diffuseTexture = tex;
-    mat.opacityTexture = tex;
-    mat.useAlphaFromDiffuseTexture = true;
-    mat.diffuseColor = new Color3(0, 0, 0);
-    mat.emissiveColor = new Color3(0, 0, 0);
-    mat.specularColor = new Color3(0, 0, 0);
-    mat.disableLighting = true;
-    mat.disableDepthWrite = true;
-    mat.alpha = 0.88;
+    // Phase-5c: reuse the shared contact-blob material (was a duplicate
+    // chassisContactAoMat with an identical radial gradient) — saves a
+    // material slot against the <90 budget.
+    const mat = getContactBlobMaterial(scene);
 
     const trShadow = MeshBuilder.CreateGround("contactShadow_tractor", { width: 3.15, height: 7.4 }, scene);
     trShadow.position.set(0, 0.032, 1.48);
