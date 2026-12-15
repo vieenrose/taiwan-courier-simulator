@@ -483,9 +483,10 @@ try {
     await sleep(300);
     s2 = await st();
     const spent = before.money - s2.money;
-    const expected = before.truckDamagePct * 30;
-    dmgInfo.repair = { fromPct: +before.truckDamagePct.toFixed(1), spent, expected: Math.round(expected) };
-    check("hold-interact repair zeroes damage at NT$30/%", s2.truckDamagePct <= 0.05 && Math.abs(spent - expected) <= 90, JSON.stringify(dmgInfo.repair));
+    const repairRate = s2.simConfig?.repairPriceNTperPct ?? 45;
+    const expected = before.truckDamagePct * repairRate;
+    dmgInfo.repair = { fromPct: +before.truckDamagePct.toFixed(1), spent, expected: Math.round(expected), rate: repairRate };
+    check(`hold-interact repair zeroes damage at NT$${repairRate}/%`, s2.truckDamagePct <= 0.05 && Math.abs(spent - expected) <= 90, JSON.stringify(dmgInfo.repair));
   }
 
   // ---- loaded collision -> cargo damage, dirty itemised delivery ----------
