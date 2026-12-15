@@ -260,17 +260,36 @@ export function getRoadAsphaltMaterial(
 export function getShoulderMaterial(scene: Scene): StandardMaterial {
   return MaterialRegistry.forScene(scene).getOrCreate("roadShoulderGravelMat", () => {
     const m = new StandardMaterial("roadShoulderGravelMat", scene);
-    const t = new Texture(resolveAssetUrl("textures/generated/gravel-dirt.jpg"), scene, false, true);
+    // Phase-5c review: the generated gravel-dirt.jpg is near-black (avg ~0.12),
+    // so the widened ditch skirt rendered as a black sawtooth band. Procedural
+    // light aggregate canvas instead (same stones family as gravelMaterial).
+    const S = 256;
+    const t = new DynamicTexture("roadShoulderGravelTex", { width: S, height: S }, scene, true);
+    const c = t.getContext() as CanvasRenderingContext2D;
+    const r = mulberry32(31337);
+    c.fillStyle = "#8d8271";
+    c.fillRect(0, 0, S, S);
+    const shades = ["#7a6e5e", "#9a8d78", "#6e6355", "#a89a84", "#857664", "#b3a68e"];
+    for (let i = 0; i < 5200; i++) {
+      c.fillStyle = shades[Math.floor(r() * shades.length)];
+      const sz = 2 + r() * 3;
+      c.fillRect(r() * S, r() * S, sz, sz);
+    }
+    for (let i = 0; i < 500; i++) { // damp darker patches
+      c.fillStyle = `rgba(58,52,44,${0.05 + r() * 0.1})`;
+      c.fillRect(r() * S, r() * S, 3 + r() * 8, 2 + r() * 5);
+    }
     t.wrapU = Texture.WRAP_ADDRESSMODE;
     t.wrapV = Texture.WRAP_ADDRESSMODE;
     t.uScale = 1.5;
     t.vScale = 4;
     t.anisotropicFilteringLevel = IS_LOW ? 2 : 4;
+    t.update();
     m.diffuseTexture = t;
-    m.diffuseColor = new Color3(0.68, 0.67, 0.62);
+    m.diffuseColor = new Color3(1.15, 1.13, 1.08);
     m.specularColor = new Color3(0.05, 0.05, 0.05);
     m.bumpTexture = t;
-    m.bumpTexture.level = 0.4;
+    m.bumpTexture.level = 0.35;
     m.maxSimultaneousLights = 6;
     return m;
   });
@@ -792,20 +811,17 @@ export function buildRoadEdgeSlice(
         const bankDy = (side === 1 ? 1 : -1) * Math.sin(s.bankAngle) * hw;
         const vCoord = s.s / 10;
         const prof = [...profBase];
-        // Gravel fade shoulder
-        prof.push([shW + 0.55, -0.16, 1.05, 0.92, 0.94, 0.84]);
-        // Outer skirt vertex conformed to the terrain CHUNK triangulation
-        // (same grid + diagonal split as buildTerrainPatchMesh), tucked
-        // 5 cm below the surface: the strip dives under the exact chunk
-        // triangles it crosses, so no saw-tooth teeth can show (analytic
-        // heights differ from the coarse 15 m grid by up to ~0.5 m).
-        let skDy = -0.62;
-        if (field && terrainGrid) {
-          const skX = s.x + nxDir * (hw + shW + 1.9);
-          const skZ = s.z + nzDir * (hw + shW + 1.9);
+        // Terrain-CHUNK-conformed heights (same grid + diagonal split as
+        // buildTerrainPatchMesh): both the gravel-fade vertex and the outer
+        // skirt vertex are tucked just below the exact chunk triangles they
+        // cross, so the strip dives under the surface with no saw-tooth.
+        const chunkDyAt = (latOff: number, tuck: number): number | null => {
+          if (!field || !terrainGrid) return null;
+          const px = s.x + nxDir * (hw + latOff);
+          const pz = s.z + nzDir * (hw + latOff);
           const cell = terrainGrid.cell;
-          const fx = (skX - terrainGrid.minX) / cell;
-          const fz = (skZ - terrainGrid.minZ) / cell;
+          const fx = (px - terrainGrid.minX) / cell;
+          const fz = (pz - terrainGrid.minZ) / cell;
           const c0 = Math.floor(fx), r0 = Math.floor(fz);
           const tx2 = fx - c0, tz2 = fz - r0;
           const gx = terrainGrid.minX + c0 * cell;
@@ -817,9 +833,13 @@ export function buildRoadEdgeSlice(
           const chunkH = tx2 >= tz2
             ? h00 + tx2 * (h10 - h00) + tz2 * (h11 - h10)
             : h00 + tx2 * (h11 - h01) + tz2 * (h01 - h00);
-          skDy = chunkH - 0.05 - s.y - bankDy;
-        }
-        prof.push([shW + 1.9, skDy, 1.5, 0.66, 0.68, 0.58]);
+          return chunkH - tuck - s.y - bankDy;
+        };
+        // Gravel fade shoulder (conformed, never above road-0.05)
+        const fadeDy = chunkDyAt(shW + 0.55, 0.03);
+        prof.push([shW + 0.55, fadeDy !== null ? Math.max(-0.55, Math.min(-0.05, fadeDy)) : -0.16, 1.05, 0.92, 0.94, 0.84]);
+        const skDy = chunkDyAt(shW + 1.9, 0.05);
+        prof.push([shW + 1.9, skDy !== null ? skDy : -0.62, 1.5, 0.66, 0.68, 0.58]);
         for (const [latOff, dy, uC, tr, tg, tb] of prof) {
           const lat = hw + latOff;
           pos.push(s.x + nxDir * lat, s.y + dy + bankDy, s.z + nzDir * lat);
