@@ -69,9 +69,9 @@ export class Jobs {
   }
 
   private makeState(from: DepotDef, to: DepotDef): JobState {
-    const distanceM = this.world.arcDistance(from.sampleIndex, to.sampleIndex);
+    const distanceM = this.world.getRouteDistance(from.id, to.id);
     const distanceKmShown = distanceM * DISTANCE_SCALE_KM;
-    const payment = Math.round((850 + distanceKmShown * 95) / 10) * 10;
+    const payment = Math.round((1600 + distanceKmShown * 115) / 10) * 10;
     const cargo = CARGOS[Math.floor(this.rand() * CARGOS.length)];
     return {
       phase: "toPickup",
@@ -160,8 +160,8 @@ export class Jobs {
           s.zoneTimer += dt;
           if (s.zoneTimer >= LOAD_TIME) {
             // delivered!
-            const parTime = Math.max(25, s.distanceM / 11);
-            const bonus = s.elapsed < parTime ? 400 : 0;
+            const parTime = Math.max(40, s.distanceM / 10.5);
+            const bonus = s.elapsed < parTime ? 500 : 0;
             s.lastBonus = bonus;
             s.lastTime = s.elapsed;
             // Itemised Phase-1 settlement: NET = gross - cargo penalty -

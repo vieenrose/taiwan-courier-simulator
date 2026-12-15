@@ -1,8 +1,11 @@
 import type { World } from "./world";
 import type { JobState } from "./jobs";
+import type { RoutePreference, RouteResult, RoadRouteCode } from "./world/roadGraph";
+import type { NextTurnHint } from "./systems/simSession";
 import { keyLabel, type ProfileData, type Keybinds } from "./profile";
 import { relativeBearingRad } from "./engine/coords";
 import { resolveAssetUrl } from "./engine/assetManager";
+import { DISTANCE_SCALE_KM } from "./sim";
 
 export interface HudSettingsHandlers {
   onVolume(v: number): void;
@@ -15,6 +18,8 @@ export interface HudSettingsHandlers {
   onPhoto(): void;
   onSnapshot(): void;
   onCaptureStart(action: keyof Keybinds | null): void;
+  onRoutePreference?(pref: RoutePreference): void;
+  onToggleWorldMap?(open: boolean): void;
 }
 
 export const BIND_ACTIONS: { id: keyof Keybinds; label: string }[] = [
@@ -25,6 +30,7 @@ export const BIND_ACTIONS: { id: keyof Keybinds; label: string }[] = [
   { id: "handbrake", label: "手煞車 Handbrake" },
   { id: "interact", label: "確認 / 服務 Interact (hold for fuel/repair/rest)" },
   { id: "camera", label: "鏡頭 Camera" },
+  { id: "worldMap", label: "花東公路地圖 World Map" },
   { id: "pause", label: "暫停 Pause" },
   { id: "reset", label: "重置到馬路 Reset to road" },
   { id: "horn", label: "喇叭 Horn" },
@@ -33,6 +39,7 @@ export const BIND_ACTIONS: { id: keyof Keybinds; label: string }[] = [
 ];
 
 export interface TouchInput { left: boolean; right: boolean; up: boolean; down: boolean; handbrake: boolean }
+
 export interface HudSnapshot {
   speedKmh: number; gear: string; rpm: number;
   money: number;
@@ -44,25 +51,38 @@ export interface HudSnapshot {
   loadingProgress: number; // 0..1, 0 = not loading
   prompt: string;
   cameraMode: string;
-  // Phase-1 sim cluster (optional for backwards compatibility)
+  // Sim cluster
   fuelLitres?: number; fuelCapacityLitres?: number;
   truckDamagePct?: number; fatiguePct?: number; cargoDamagePct?: number;
+  // Phase-1 RoadGraph GPS & Elevation telemetry
+  activeRoute?: RouteResult | null;
+  routePreference?: RoutePreference;
+  nextTurn?: NextTurnHint | null;
+  currentRouteCode?: RoadRouteCode | null;
+  currentRoadSpeedLimit?: number | null;
+  gradePct?: number;
+  elevationM?: number;
 }
 
 const CSS = `
 #tts-ui{position:fixed;inset:0;pointer-events:none;font-family:system-ui,-apple-system,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#fff;z-index:10}
-#tts-ui .panel{background:rgba(10,22,32,.72);border:1px solid rgba(255,255,255,.18);border-radius:12px;backdrop-filter:blur(6px);box-shadow:0 4px 18px rgba(0,0,0,.35)}
-#jobPanel{position:absolute;top:14px;left:14px;padding:10px 14px;max-width:330px}
-#jobPhase{font-size:13px;letter-spacing:.08em;color:#8fd6a0;font-weight:700}
-#jobTitle{font-size:19px;font-weight:800;margin:2px 0}
-#jobSub{font-size:13px;opacity:.92;line-height:1.45}
+#tts-ui .panel{background:rgba(10,22,32,.76);border:1px solid rgba(255,255,255,.18);border-radius:12px;backdrop-filter:blur(6px);box-shadow:0 4px 18px rgba(0,0,0,.35)}
+#jobPanel{position:absolute;top:14px;left:14px;padding:10px 14px;max-width:350px}
+#jobPhase{font-size:12px;letter-spacing:.08em;color:#8fd6a0;font-weight:700}
+#jobTitle{font-size:18px;font-weight:800;margin:2px 0}
+#jobSub{font-size:13px;opacity:.92;line-height:1.4}
 #jobDist{font-size:13px;color:#ffd98a;font-weight:700;margin-top:2px}
-#arrowWrap{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:22px}
+#arrowWrap{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:20px}
 #navArrow{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;color:#ffb347;transition:transform .08s linear;filter:drop-shadow(0 0 6px rgba(255,160,40,.85))}
+#gpsTurn{margin-top:6px;padding:5px 9px;border-radius:8px;background:rgba(14,56,42,.72);border:1px solid rgba(110,220,160,.32);font-size:12px;display:flex;align-items:center;gap:7px;line-height:1.3}
+#gpsTurnIcon{font-size:16px;font-weight:900;color:#7ef5b5;min-width:18px;text-align:center}
+#gpsElev{font-size:11px;color:#b8d7e8;margin-top:4px;display:flex;justify-content:space-between;gap:10px;opacity:.9}
 #moneyPanel{position:absolute;top:14px;right:14px;padding:8px 12px;text-align:right}
 #money{font-size:21px;font-weight:800;color:#ffd98a}
-#minimap{position:absolute;top:74px;right:14px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:rgba(8,30,20,.78)}
-#dash{position:absolute;right:16px;bottom:16px;padding:12px 18px;text-align:right;min-width:170px}
+#minimapWrap{position:absolute;top:74px;right:14px;pointer-events:auto;cursor:pointer}
+#minimap{display:block;border-radius:12px;border:1px solid rgba(255,255,255,.28);background:rgba(8,30,20,.82);box-shadow:0 4px 16px rgba(0,0,0,.4)}
+#mapHintPill{position:absolute;bottom:6px;right:7px;font-size:10px;font-weight:700;background:rgba(10,22,32,.82);border:1px solid rgba(255,255,255,.28);padding:2px 6px;border-radius:6px;color:#ffd98a;pointer-events:none}
+#dash{position:absolute;right:16px;bottom:16px;padding:12px 18px;text-align:right;min-width:176px}
 #speed{font-size:44px;font-weight:900;line-height:1}
 #speedUnit{font-size:14px;opacity:.8;font-weight:600}
 #gearRow{font-size:15px;margin-top:3px;color:#bcd6f5;font-weight:700}
@@ -77,26 +97,27 @@ const CSS = `
 #dmgRow{font-size:12px;margin-top:5px;color:#ffb347;font-weight:700}
 #fatigueVignette{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 140px 40px rgba(10,5,2,.92);opacity:0}
 #centerMsg{position:absolute;left:50%;top:16%;transform:translateX(-50%);font-size:22px;font-weight:800;text-align:center;text-shadow:0 2px 10px rgba(0,0,0,.7);max-width:80vw}
-#prompt{position:absolute;left:50%;bottom:21%;transform:translateX(-50%);font-size:17px;font-weight:700;background:rgba(10,22,32,.75);padding:8px 16px;border-radius:10px;border:1px solid rgba(255,255,255,.2)}
+#prompt{position:absolute;left:50%;bottom:21%;transform:translateX(-50%);font-size:17px;font-weight:700;background:rgba(10,22,32,.78);padding:8px 16px;border-radius:10px;border:1px solid rgba(255,255,255,.2)}
 #warn{position:absolute;left:50%;bottom:30%;transform:translateX(-50%);font-size:19px;font-weight:900;color:#ff6b5e;text-shadow:0 2px 8px #000;letter-spacing:.05em}
-#loadWrap{position:absolute;left:50%;bottom:15%;transform:translateX(-50%);width:260px;height:14px;background:rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.4);border-radius:8px;overflow:hidden;display:none}
-#loadBar{height:100%;background:#4ade80;width:0%}
-#toast{position:absolute;left:50%;top:64px;transform:translateX(-50%);font-size:16px;font-weight:700;padding:9px 18px;border-radius:10px;background:rgba(10,30,20,.85);border:1px solid rgba(120,255,170,.5);opacity:0;transition:opacity .25s;max-width:86vw;text-align:center}
-#toast.warn{background:rgba(50,18,10,.88);border-color:rgba(255,140,90,.6)}
-#startScreen{position:absolute;inset:0;background:linear-gradient(180deg,rgba(6,18,28,.55),rgba(6,18,28,.82));display:flex;align-items:center;justify-content:center;pointer-events:auto}
-#startCard{max-width:640px;width:92vw;padding:28px 34px;text-align:center;background:rgba(9,22,34,.88);border:1px solid rgba(255,255,255,.22);border-radius:18px;box-shadow:0 12px 44px rgba(0,0,0,.55)}
-#startCard h1{margin:0 0 4px;font-size:38px;letter-spacing:.02em}
-#startCard h2{margin:0 0 12px;font-size:17px;color:#8fd6a0;font-weight:600}
-#startCard p{font-size:14.5px;line-height:1.6;opacity:.95}
-#controlsGrid{display:grid;grid-template-columns:auto auto;gap:4px 18px;justify-content:center;text-align:left;font-size:13.5px;margin:14px auto 18px;width:fit-content}
-#controlsGrid b{color:#ffd98a;font-family:ui-monospace,monospace}
-.bigBtn{pointer-events:auto;background:#1d8a4a;color:#fff;border:2px solid #57d68a;font-size:19px;font-weight:800;padding:12px 42px;border-radius:12px;cursor:pointer}
-.bigBtn:hover{background:#27a856}
-#summary{position:absolute;inset:0;display:none;align-items:center;justify-content:center;pointer-events:auto;background:rgba(4,12,8,.45)}
-#summaryCard{padding:26px 36px;text-align:center;background:rgba(9,26,18,.92);border:1px solid rgba(120,255,170,.45);border-radius:16px;min-width:320px}
-#summaryCard h2{margin:0 0 6px;color:#8fd6a0}
-#paused{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(4,10,16,.55);overflow-y:auto;padding:14px 0}
-#settingsCard{pointer-events:auto;padding:18px 24px;width:min(560px,94vw);max-height:94vh;overflow-y:auto;font-size:14px}
+#loadWrap{position:absolute;left:50%;bottom:15%;transform:translateX(-50%);width:260px;height:12px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.35);border-radius:6px;overflow:hidden;display:none}
+#loadBar{height:100%;width:0%;background:linear-gradient(90deg,#38d986,#ffd98a)}
+#toast{position:absolute;left:50%;top:76px;transform:translateX(-50%);background:rgba(12,48,30,.92);border:1px solid #57d68a;padding:9px 18px;border-radius:10px;font-size:15px;font-weight:700;opacity:0;transition:opacity .25s;text-align:center;max-width:84vw}
+#toast.warn{background:rgba(70,28,16,.92);border-color:#ff8a75}
+#startScreen{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 40%,rgba(12,34,48,.78),rgba(5,12,20,.93));pointer-events:auto;z-index:20}
+#startCard{max-width:560px;width:92vw;padding:28px 30px;text-align:center;background:rgba(10,22,34,.88);border:1px solid rgba(255,255,255,.22);border-radius:18px;box-shadow:0 16px 48px rgba(0,0,0,.55)}
+#startCard h1{margin:0;font-size:32px;letter-spacing:.03em}
+#startCard h2{margin:4px 0 14px;font-size:15px;font-weight:600;color:#9cd6b0}
+#startCard p{font-size:14px;line-height:1.55;opacity:.92;margin:8px 0 16px}
+#controlsGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;text-align:left;font-size:13px;background:rgba(255,255,255,.06);padding:12px 16px;border-radius:10px;margin-bottom:18px}
+#controlsGrid b{color:#ffd98a}
+.bigBtn{pointer-events:auto;background:linear-gradient(180deg,#25a85b,#197a42);color:#fff;border:2px solid #6be39a;font-size:19px;font-weight:900;padding:12px 34px;border-radius:12px;cursor:pointer;box-shadow:0 6px 20px rgba(20,120,60,.45)}
+.bigBtn:hover{filter:brightness(1.08)}
+#padStatus{margin-top:12px;font-size:12px;color:#9cd6b0;min-height:16px}
+#summary{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(5,14,22,.68);pointer-events:auto;z-index:18}
+#summaryCard{background:rgba(10,24,36,.95);border:1px solid #6be39a;border-radius:16px;padding:26px 32px;text-align:center;max-width:440px;width:90vw;box-shadow:0 14px 40px rgba(0,0,0,.6)}
+#summaryCard h2{margin:0 0 10px;color:#7ef5b5;font-size:25px}
+#paused{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(5,12,20,.72);pointer-events:auto;z-index:19}
+#settingsCard{max-width:600px;width:94vw;max-height:90vh;overflow:auto;padding:20px 24px;text-align:left;font-size:14px}
 #settingsCard h2{margin:0 0 4px;font-size:22px;text-align:center}
 #settingsCard h3{margin:14px 0 6px;font-size:14px;color:#8fd6a0;letter-spacing:.06em}
 .setRow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:7px 0}
@@ -118,15 +139,31 @@ const CSS = `
 #fpsCounter{position:absolute;top:10px;left:50%;transform:translateX(-50%);font-family:ui-monospace,monospace;font-size:12px;font-weight:700;background:rgba(8,14,20,.65);padding:3px 10px;border-radius:8px;display:none}
 #photoBar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:none;gap:10px;pointer-events:auto;background:rgba(10,22,32,.8);border:1px solid rgba(255,255,255,.25);border-radius:12px;padding:9px 14px;align-items:center;font-size:13px}
 #tts-ui.photo #photoBar{display:flex}
-#tts-ui.photo #jobPanel,#tts-ui.photo #moneyPanel,#tts-ui.photo #minimap,#tts-ui.photo #dash,#tts-ui.photo #prompt,#tts-ui.photo #toast,#tts-ui.photo #warn,#tts-ui.photo #centerMsg,#tts-ui.photo #loadWrap,#tts-ui.photo #touch,#tts-ui.photo #fpsCounter,#tts-ui.photo #paused,#tts-ui.photo #fatigueVignette{display:none !important}
+#tts-ui.photo #jobPanel,#tts-ui.photo #moneyPanel,#tts-ui.photo #minimapWrap,#tts-ui.photo #dash,#tts-ui.photo #prompt,#tts-ui.photo #toast,#tts-ui.photo #warn,#tts-ui.photo #centerMsg,#tts-ui.photo #loadWrap,#tts-ui.photo #touch,#tts-ui.photo #fpsCounter,#tts-ui.photo #paused,#tts-ui.photo #fatigueVignette,#tts-ui.photo #worldMapModal{display:none !important}
 #touch{position:absolute;inset:auto 0 0 0;display:none;justify-content:space-between;padding:0 10px 84px;pointer-events:none}
-#tts-ui:not(.started) #jobPanel,#tts-ui:not(.started) #moneyPanel,#tts-ui:not(.started) #minimap,#tts-ui:not(.started) #dash,#tts-ui:not(.started) #touch{display:none !important}
+#tts-ui:not(.started) #jobPanel,#tts-ui:not(.started) #moneyPanel,#tts-ui:not(.started) #minimapWrap,#tts-ui:not(.started) #dash,#tts-ui:not(.started) #touch{display:none !important}
 #touch .cluster{display:flex;gap:10px;pointer-events:none}
 .tbtn{pointer-events:auto;width:62px;height:62px;border-radius:50%;background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.45);color:#fff;font-size:24px;font-weight:900;display:flex;align-items:center;justify-content:center;user-select:none;-webkit-user-select:none;touch-action:none}
 .tbtn:active{background:rgba(255,255,255,.35)}
 body.tts-touch #touch{display:flex}
 body.tts-touch #dash{bottom:158px}
-@media (max-width:640px){#jobPanel{max-width:230px}#jobTitle{font-size:15px}#minimap{width:110px;height:100px}#speed{font-size:32px}}
+
+/* ---- Interactive East Taiwan World Map (M Key) ---- */
+#worldMapModal{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(4,12,20,.78);pointer-events:auto;z-index:25;backdrop-filter:blur(5px)}
+#worldMapCard{width:min(1040px,95vw);background:rgba(9,22,32,.96);border:1px solid rgba(120,210,175,.38);border-radius:16px;padding:16px 20px;box-shadow:0 18px 54px rgba(0,0,0,.68);display:flex;flex-direction:column;gap:10px}
+#wmHeader{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+#wmTitle{font-size:20px;font-weight:900;letter-spacing:.03em;color:#e6f6ee}
+#wmTitle span{font-size:13px;font-weight:600;color:#8fd6a0;margin-left:8px}
+#wmControls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.wmPrefBtn{pointer-events:auto;background:rgba(20,44,60,.85);color:#d8e8f2;border:1px solid rgba(255,255,255,.24);border-radius:8px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer}
+.wmPrefBtn:hover{border-color:#7ef5b5}
+.wmPrefBtn.active{background:#187c49;color:#fff;border-color:#7ef5b5;box-shadow:0 0 10px rgba(72,220,140,.35)}
+#wmCloseBtn{pointer-events:auto;background:rgba(130,42,32,.85);color:#fff;border:1px solid rgba(255,140,120,.55);border-radius:8px;padding:6px 12px;font-size:13px;font-weight:800;cursor:pointer}
+#worldMapCanvas{width:100%;height:auto;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:#0b2330;display:block}
+#wmFooter{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:12px;color:#c2dce8}
+#wmLegend{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.wmDot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:middle}
+@media (max-width:640px){#jobPanel{max-width:230px}#jobTitle{font-size:15px}#minimap{width:130px;height:118px}#speed{font-size:32px}}
 `;
 
 export class Hud {
@@ -134,6 +171,9 @@ export class Hud {
   touch: TouchInput = { left: false, right: false, up: false, down: false, handbrake: false };
   private el: Record<string, HTMLElement> = {};
   private miniCtx: CanvasRenderingContext2D | null = null;
+  private worldMapCtx: CanvasRenderingContext2D | null = null;
+  private worldMapOpen = false;
+  private lastSnapshot: HudSnapshot | null = null;
   private toastTimer = 0;
   private lastPhase = "";
   onStart: (() => void) | null = null;
@@ -144,8 +184,10 @@ export class Hud {
   private resetArmed = false;
   private resetTimer = 0;
   private photoMode = false;
+  private world: World;
 
   constructor(world: World) {
+    this.world = world;
     const style = document.createElement("style");
     style.textContent = CSS;
     document.head.appendChild(style);
@@ -158,13 +200,15 @@ export class Hud {
         <div id="jobTitle">—</div>
         <div id="jobSub">—</div>
         <div id="jobDist">—</div>
+        <div id="gpsTurn" style="display:none"><span id="gpsTurnIcon">↑</span><span id="gpsTurnText">—</span></div>
         <div id="arrowWrap"><span id="navArrow"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2L20 21L12 16.5L4 21L12 2Z"/></svg></span><span id="navLabel" style="font-size:12px;opacity:.85">目的地方向</span></div>
+        <div id="gpsElev"><span id="gpsRoadBadge">台11線</span><span id="gpsGradeText">海拔 12m · 坡度 0.0%</span></div>
       </div>
       <div id="moneyPanel" class="panel"><div style="font-size:11px;opacity:.8">總收入 EARNINGS</div><div id="money">NT$ 0</div></div>
-      <canvas id="minimap" width="190" height="170"></canvas>
+      <div id="minimapWrap" title="按 M 開啟完整花東公路地圖"><canvas id="minimap" width="204" height="184"></canvas><span id="mapHintPill">M 地圖</span></div>
       <div id="dash" class="panel">
         <div><span id="speed">0</span> <span id="speedUnit">km/h</span></div>
-        <div id="gearRow">排檔 <span id="gear">N</span> · <span id="rpm">650</span> rpm</div>
+        <div id="gearRow">排檔 <span id="gear">N</span> · <span id="rpm">625</span> rpm</div>
         <div id="rpmBarWrap"><div id="rpmBar"></div></div>
         <div id="fuelRow"><span>⛽</span><span id="fuelText">350 L</span><div id="fuelBarWrap"><div id="fuelBar"></div></div></div>
         <div id="fatigueRow"><span>😴</span><span id="fatigueText">0%</span><div id="fatigueBarWrap"><div id="fatigueBar"></div></div></div>
@@ -183,6 +227,28 @@ export class Hud {
         <div class="cluster"><div class="tbtn" data-k="left">◀</div><div class="tbtn" data-k="right">▶</div></div>
         <div class="cluster"><div class="tbtn" data-k="handbrake" style="font-size:13px">手煞車</div><div class="tbtn" data-k="down">▼</div><div class="tbtn" data-k="up">▲</div></div>
       </div>
+      <div id="worldMapModal"><div id="worldMapCard">
+        <div id="wmHeader">
+          <div id="wmTitle">🗺 花東公路網地圖 <span>EAST TAIWAN · 台11線 + 台9線 + 台11甲 + 台30線</span></div>
+          <div id="wmControls">
+            <button class="wmPrefBtn active" id="wmPrefFastest" data-pref="fastest">⚡ 最快 Fastest</button>
+            <button class="wmPrefBtn" id="wmPrefCoastal" data-pref="coastal">🌊 海岸線 台11線</button>
+            <button class="wmPrefBtn" id="wmPrefValley" data-pref="valley">🌾 縱谷線 台9線</button>
+            <button id="wmCloseBtn">✕ 關閉 (M)</button>
+          </div>
+        </div>
+        <canvas id="worldMapCanvas" width="960" height="540"></canvas>
+        <div id="wmFooter">
+          <div id="wmStats">—</div>
+          <div id="wmLegend">
+            <span><i class="wmDot" style="background:#53d8ff"></i>台11線 海岸</span>
+            <span><i class="wmDot" style="background:#7ce89e"></i>台9線 縱谷</span>
+            <span><i class="wmDot" style="background:#f5bd52"></i>台11甲 / 台30線 山道</span>
+            <span><i class="wmDot" style="background:#ffd447"></i>A* 導航路線</span>
+            <span>⛽ 加油站</span>
+          </div>
+        </div>
+      </div></div>
       <div id="summary"><div id="summaryCard">
         <h2>✅ 送達完成！DELIVERED</h2>
         <div id="sumCargo" style="font-size:16px"></div>
@@ -207,48 +273,55 @@ export class Hud {
       </div></div>
       <div id="startScreen"><div id="startCard">
         <h1>🚛 臺灣貨運模擬器</h1>
-        <h2>Taiwan Truck Simulator · 東部海岸公路</h2>
-        <p>開著卡車在臺灣東部海岸公路上奔馳：從花蓮、豐濱、成功到臺東，<br>到貨運站裝貨、把貨送到下一個目的地、賺取 NT$！<br>
-        Drive the east-coast highway: load up at a depot, deliver to the next town, earn NT$.</p>
+        <h2>Taiwan Truck Simulator · 花東雙走廊公路網</h2>
+        <p>駕駛重型聯結車縱橫花東 ~30 km 真實路網：台11線太平洋海岸、台9線花東縱谷稻田、<br>翻越光豐公路與穿越玉長隧道，往返 8 座貨運站賺取 NT$！<br>
+        Drive East Taiwan's multi-corridor highway network: coastal cliffs, Rift Valley paddies, mountain passes & Yuchang Tunnel.</p>
         <div id="controlsGrid">
           <b>W / ↑</b><span>油門 Throttle</span>
           <b>S / ↓</b><span>煞車 / 倒車 Brake · Reverse</span>
-          <b>A D / ← →</b><span>轉向 Steer (slow is sharper)</span>
+          <b>A / D · ← / →</b><span>轉向 Steer</span>
           <b>Space</b><span>手煞車 Handbrake</span>
-          <b>C</b><span>切換鏡頭 Camera (chase / cab)</span>
-          <b>P / Esc</b><span>暫停 Pause</span>
-          <b>M</b><span>引擎聲開關 Engine sound</span>
-          <b>E / Enter</b><span>確認裝卸貨（停妥時）Interact / Confirm</span>
-          <b>R</b><span>重置到馬路上 Reset truck to road</span>
-          <b>H</b><span>喇叭 Horn</span>
-          <b>F</b><span>照片模式 Photo mode (snapshot in pause menu)</span>
+          <b>C</b><span>追逐 / 左駕車內視角 Camera</span>
+          <b>M</b><span>花東公路網地圖 World Map</span>
+          <b>E / Enter</b><span>裝卸貨 / 加油維修休息 Interact</span>
+          <b>R / P / F</b><span>重置 / 設定 / 拍照模式</span>
         </div>
-        <p style="font-size:12.5px;opacity:.85;margin-top:2px">鍵位、音量、鏡頭偏好會存入本機檔案 (localStorage)；可在暫停選單的設定中改鍵 — Keys/volume/camera prefs persist locally and can be rebound in the pause settings.</p>
-        <button class="bigBtn" id="startBtn">▶ 開始駕駛 START</button>
-        <div id="padStatus" style="margin-top:10px;font-size:12.5px;color:#9fd8ff">🎮 控制器：鍵盤可直接遊玩 · Xbox / PlayStation 手把即插即用</div>
-        <p style="font-size:12.5px;line-height:1.7;margin-top:6px">
-          🎮 左搖桿轉向（或方向鍵）· RT/R2 油門 · LT/L2 煞車（停車時按住=倒車）<br>
-          A/Cross 確認 · B/Circle 手煞車 · Y/Triangle 鏡頭 · Menu/Options 暫停 · Back/Share 重置到馬路 · L3 喇叭<br>
-          <span style="opacity:.75">Gamepad: Left stick steer · RT/R2 throttle · LT/L2 brake/reverse · B/Circle handbrake · A/Cross interact · Y/Triangle camera · Menu pause · Back reset · L3 horn</span>
-        </p>
-        <p style="font-size:12px;opacity:.7;margin-top:12px">原創粉絲作品風格教學遊戲 · 無任何品牌商標 · Original fan-made style educational game, no brands.</p>
+        <button class="bigBtn" id="startBtn">開始駕駛 START DRIVING</button>
+        <div id="padStatus">支援鍵盤與遊戲手把（Xbox / PS / 通用手把）· Keyboard & Gamepad supported</div>
       </div></div>
     `;
     document.body.appendChild(root);
     this.root = root;
-    const $ = (id: string) => root.querySelector("#" + id) as HTMLElement;
-    for (const id of ["jobPhase","jobTitle","jobSub","jobDist","navArrow","money","speed","gear","rpm","rpmBar","camMode","centerMsg","warn","prompt","loadWrap","loadBar","toast","startScreen","summary","sumCargo","sumPay","sumDetail","paused","padStatus","fpsCounter","profileSummary","lowfxNote","fuelText","fuelBar","fatigueText","fatigueBar","fatigueVignette","dmgRow","dmgText","cargoDmgText"]) {
-      this.el[id] = $(id);
-    }
-    const mini = root.querySelector("#minimap") as HTMLCanvasElement;
-    this.miniCtx = mini.getContext("2d");
-    this.world = world;
+
+    const ids = [
+      "jobPhase", "jobTitle", "jobSub", "jobDist", "navArrow", "gpsTurn", "gpsTurnIcon", "gpsTurnText",
+      "gpsRoadBadge", "gpsGradeText", "money", "speed", "gear", "rpm", "rpmBar", "camMode", "centerMsg",
+      "warn", "prompt", "loadWrap", "loadBar", "toast", "startScreen", "summary", "sumCargo", "sumPay",
+      "sumDetail", "paused", "padStatus", "profileSummary", "lowfxNote", "fpsCounter", "fuelText", "fuelBar",
+      "fatigueText", "fatigueBar", "fatigueVignette", "dmgRow", "dmgText", "cargoDmgText",
+      "worldMapModal", "wmStats",
+    ];
+    for (const id of ids) this.el[id] = root.querySelector("#" + id) as HTMLElement;
+    this.miniCtx = (root.querySelector("#minimap") as HTMLCanvasElement).getContext("2d");
+    this.worldMapCtx = (root.querySelector("#worldMapCanvas") as HTMLCanvasElement).getContext("2d");
 
     (root.querySelector("#startBtn") as HTMLButtonElement).addEventListener("click", () => { this.onStart?.(); });
     (root.querySelector("#nextJobBtn") as HTMLButtonElement).addEventListener("click", () => { this.onNextJob?.(); });
+    (root.querySelector("#minimapWrap") as HTMLElement).addEventListener("click", () => {
+      this.handlers?.onToggleWorldMap?.(!this.worldMapOpen);
+    });
+    (root.querySelector("#wmCloseBtn") as HTMLButtonElement).addEventListener("click", () => {
+      this.handlers?.onToggleWorldMap?.(false);
+    });
+    root.querySelectorAll(".wmPrefBtn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pref = (btn as HTMLElement).dataset.pref as RoutePreference;
+        this.handlers?.onRoutePreference?.(pref);
+      });
+    });
+
     this.wireSettings(root);
 
-    // Start-screen key art under public/textures/generated/ (relative BASE_URL safe)
     {
       const url = resolveAssetUrl("textures/generated/key-art-taiwan-coast.jpg");
       const screen = this.el.startScreen;
@@ -267,10 +340,7 @@ export class Hud {
       btn.addEventListener("pointerleave", off);
       btn.addEventListener("pointercancel", off);
     });
-    void world;
   }
-
-  private world!: World;
 
   private wireSettings(root: HTMLDivElement) {
     const q = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
@@ -344,6 +414,14 @@ export class Hud {
   }
   isPhotoMode() { return this.photoMode; }
 
+  setWorldMapOpen(v: boolean) {
+    this.worldMapOpen = v;
+    this.el.worldMapModal.style.display = v ? "flex" : "none";
+    if (v && this.lastSnapshot) {
+      this.drawWorldMap(this.lastSnapshot);
+    }
+  }
+
   hideStart() { this.el.startScreen.style.display = "none"; this.root.classList.add("started"); }
   setPadStatus(text: string) { if (this.el.padStatus) this.el.padStatus.textContent = text; }
   showSummary(job: JobState, money: number) {
@@ -382,13 +460,14 @@ export class Hud {
   }
 
   update(s: HudSnapshot) {
+    this.lastSnapshot = s;
     this.el.speed.textContent = String(Math.round(Math.abs(s.speedKmh)));
     this.el.gear.textContent = s.gear;
     this.el.rpm.textContent = String(s.rpm);
     this.el.rpmBar.style.width = `${Math.min(100, ((s.rpm - 500) / 2000) * 100)}%`;
     this.el.money.textContent = `NT$ ${s.money.toLocaleString()}`;
     this.el.camMode.textContent = s.cameraMode === "cab" ? "駕駛艙鏡頭 CAB (C)" : "追逐鏡頭 CHASE (C)";
-    // Phase-1 sim cluster: fuel litres + bar, thin fatigue bar, damage line
+
     if (s.fuelLitres !== undefined) {
       const cap = s.fuelCapacityLitres ?? 350;
       const pct = Math.max(0, Math.min(100, (s.fuelLitres / cap) * 100));
@@ -401,7 +480,6 @@ export class Hud {
       this.el.fatigueText.textContent = `${Math.round(f)}%`;
       this.el.fatigueBar.style.width = `${f}%`;
       this.el.fatigueBar.style.background = f >= 80 ? "#b0552e" : f >= 50 ? "#c9a227" : "#7a9a5a";
-      // subtle pulsing vignette only at high fatigue
       this.el.fatigueVignette.style.opacity = f >= 80 ? String(0.38 + 0.22 * Math.sin(Date.now() / 420)) : "0";
     }
     const dmg = s.truckDamagePct ?? 0, cdmg = s.cargoDamagePct ?? 0;
@@ -432,19 +510,43 @@ export class Hud {
     }
     if (job.phase === "summary") {
       this.el.jobDist.textContent = `已賺 NT$ ${job.lastPayment.toLocaleString()} — 按 Enter 接下一份工作`;
+      this.el.gpsTurn.style.display = "none";
     } else if (s.loadingProgress > 0) {
       this.el.jobDist.textContent = job.phase === "toPickup" ? "裝貨中… Loading cargo" : "卸貨中… Unloading";
     } else {
-      this.el.jobDist.textContent = `距離 ${s.distanceKmShown.toFixed(1)} km · 酬勞 NT$ ${job.payment.toLocaleString()}`;
+      this.el.jobDist.textContent = `路線距離 ${s.distanceKmShown.toFixed(1)} km · 酬勞 NT$ ${job.payment.toLocaleString()}`;
+      if (s.nextTurn) {
+        this.el.gpsTurn.style.display = "flex";
+        const iconMap = { straight: "↑", left: "↰", right: "↱", arrive: "🏁" };
+        const labelMap = { straight: "直行", left: "左轉", right: "右轉", arrive: "抵達" };
+        this.el.gpsTurnIcon.textContent = iconMap[s.nextTurn.action];
+        const dStr = s.nextTurn.distM >= 1000
+          ? `${(s.nextTurn.distM / 1000).toFixed(1)} km`
+          : `${Math.round(s.nextTurn.distM / 10) * 10}m`;
+        const routeStr = s.nextTurn.nextRouteCode === "connector" ? "聯絡道" : s.nextTurn.nextRouteCode;
+        this.el.gpsTurnText.textContent = s.nextTurn.action === "arrive"
+          ? `前方 ${dStr} 抵達 ${s.nextTurn.nodeNameZh}`
+          : `前方 ${dStr} ${labelMap[s.nextTurn.action]} ${routeStr}（${s.nextTurn.nodeNameZh}）`;
+      } else {
+        this.el.gpsTurn.style.display = "none";
+      }
     }
 
-    // navigation arrow: signed bearing relative to truck heading in Babylon LH
-    // (+rel = driver's right -> clockwise CSS rotate(+deg); -rel = left -> rotate(-deg))
+    // Current corridor + elevation & slope readout
+    const roadTag = s.currentRouteCode
+      ? `${s.currentRouteCode === "connector" ? "聯絡道" : s.currentRouteCode}${s.currentRoadSpeedLimit ? ` · 限速 ${s.currentRoadSpeedLimit}` : ""}`
+      : "花東公路";
+    this.el.gpsRoadBadge.textContent = roadTag;
+    const elev = Math.round(s.elevationM ?? 0);
+    const gr = s.gradePct ?? 0;
+    const grSign = gr >= 0.3 ? `+${gr.toFixed(1)}%` : gr <= -0.3 ? `${gr.toFixed(1)}%` : "0.0%";
+    this.el.gpsGradeText.textContent = `海拔 ${elev}m · 坡度 ${grSign}`;
+
+    // #navArrow: exact signed bearing to destination in Babylon LH (+ right -> CW, - left -> CCW)
     const dx = s.targetX - s.truckX, dz = s.targetZ - s.truckZ;
     const rel = relativeBearingRad(s.truckYaw, dx, dz);
     this.el.navArrow.style.transform = `rotate(${(rel * 180) / Math.PI}deg)`;
 
-    // warnings / prompts
     let warn = "";
     if (s.wrongWay && Math.abs(s.speedKmh) > 8) warn = "⚠ 逆向行駛 WRONG WAY";
     else if (s.offroad && Math.abs(s.speedKmh) > 2) warn = "⚠ 越野 Off-road — 回到馬路上！";
@@ -458,60 +560,406 @@ export class Hud {
     } else {
       this.el.loadWrap.style.display = "none";
     }
-    this.drawMinimap(s);
+
+    this.drawGpsMinimap(s);
+    if (this.worldMapOpen) {
+      this.drawWorldMap(s);
+    }
   }
 
-  private drawMinimap(s: HudSnapshot) {
-    const ctx = this.miniCtx; if (!ctx) return;
-    const W = 190, H = 170;
+  private corridorStroke(code: RoadRouteCode, style: string): string {
+    if (style === "tunnel") return "#f2d680";
+    if (style === "bridge") return "#ff8578";
+    if (code === "台11線") return "#7ce0ff";
+    if (code === "台9線") return "#8ef2ac";
+    if (code === "台11甲" || code === "台30線") return "#f5c45d";
+    return "#d2dce6";
+  }
+
+  /** Player-centered tracking GPS minimap showing local RoadGraph, coastline & active A* route! */
+  private drawGpsMinimap(s: HudSnapshot) {
+    const ctx = this.miniCtx;
+    if (!ctx) return;
+    const W = 204, H = 184;
+    const spanX = 920; // metres visible horizontally around truck
+    const spanZ = (spanX * H) / W;
+
+    const toX = (wx: number) => W * 0.5 + ((wx - s.truckX) / spanX) * W;
+    const toY = (wz: number) => H * 0.5 - ((wz - s.truckZ) / spanZ) * H;
+
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = "rgba(10,40,24,0.9)";
+    // Lush dark emerald terrain backdrop
+    ctx.fillStyle = "#0c2b1e";
     ctx.fillRect(0, 0, W, H);
-    // Canonical LH minimap: North (+Z) is UP, South (-Z) is DOWN, East (+X, Pacific Ocean) is RIGHT.
-    ctx.fillStyle = "rgba(30,110,170,0.85)";
-    const mapX = (x: number) => ((x + 280) / 580) * W;
-    const mapZ = (z: number) => ((300 - z) / 600) * H;
-    ctx.fillRect(mapX(262), 0, W - mapX(262), H);
-    // Subtle North indicator
-    ctx.fillStyle = "rgba(255,255,255,0.75)";
-    ctx.font = "bold 9px sans-serif";
-    ctx.textAlign = "left";
-    ctx.fillText("N ↑", 6, 13);
-    // road loop
-    ctx.strokeStyle = "rgba(255,255,255,0.75)";
-    ctx.lineWidth = 2.5;
+
+    // Draw organic East Pacific coastline polygon inside GPS window
+    ctx.fillStyle = "#114d78";
     ctx.beginPath();
-    const samples272 = this.world.samples;
-    for (let i = 0; i < samples272.length; i += 6) {
-      const p = samples272[i];
-      const mx = mapX(p.x), my = mapZ(p.z);
-      if (i === 0) ctx.moveTo(mx, my); else ctx.lineTo(mx, my);
+    const zTop = s.truckZ + spanZ * 0.65;
+    const zBot = s.truckZ - spanZ * 0.65;
+    ctx.moveTo(W + 4, 0);
+    for (let i = 0; i <= 18; i++) {
+      const z = zTop + ((zBot - zTop) * i) / 18;
+      const cx = this.world.map.coastXAtZ(z);
+      ctx.lineTo(toX(cx), toY(z));
     }
-    ctx.closePath(); ctx.stroke();
-    // depots
-    for (const d of this.world.depots) {
-      const isTarget = s.job.targetDepot.id === d.id && s.job.phase !== "summary";
-      ctx.fillStyle = isTarget ? "#ffb347" : "#9fd8ff";
+    ctx.lineTo(W + 4, H);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle coastline foam stroke
+    ctx.strokeStyle = "rgba(170, 226, 240, 0.45)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (let i = 0; i <= 18; i++) {
+      const z = zTop + ((zBot - zTop) * i) / 18;
+      const cx = this.world.map.coastXAtZ(z);
+      if (i === 0) ctx.moveTo(toX(cx), toY(z));
+      else ctx.lineTo(toX(cx), toY(z));
+    }
+    ctx.stroke();
+
+    // Draw nearby RoadGraph edges
+    const minX = s.truckX - spanX * 0.7, maxX = s.truckX + spanX * 0.7;
+    const minZ = s.truckZ - spanZ * 0.7, maxZ = s.truckZ + spanZ * 0.7;
+
+    for (const e of this.world.graph.edges) {
+      if (e.aabb.maxX < minX || e.aabb.minX > maxX || e.aabb.maxZ < minZ || e.aabb.minZ > maxZ) continue;
+      ctx.save();
+      ctx.strokeStyle = this.corridorStroke(e.routeCode, e.style);
+      ctx.lineWidth = e.style === "mountain_pass" ? 2.6 : 3.2;
+      if (e.style === "tunnel") ctx.setLineDash([5, 4]);
       ctx.beginPath();
-      ctx.arc(mapX(d.zoneCenter.x), mapZ(d.zoneCenter.z), isTarget ? 5 : 3.2, 0, Math.PI * 2);
+      for (let i = 0; i < e.samples.length; i += 2) {
+        const pt = e.samples[i];
+        const mx = toX(pt.x), my = toY(pt.z);
+        if (i === 0) ctx.moveTo(mx, my);
+        else ctx.lineTo(mx, my);
+      }
+      const last = e.samples[e.samples.length - 1];
+      ctx.lineTo(toX(last.x), toY(last.z));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Highlight active A* route polyline in bright gold!
+    const route = s.activeRoute;
+    if (route && route.found && route.polyline.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = "#ffd644";
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < route.polyline.length; i += 2) {
+        const pt = route.polyline[i];
+        const mx = toX(pt.x), my = toY(pt.z);
+        if (!started) { ctx.moveTo(mx, my); started = true; }
+        else ctx.lineTo(mx, my);
+      }
+      const lastP = route.polyline[route.polyline.length - 1];
+      ctx.lineTo(toX(lastP.x), toY(lastP.z));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Nearby fuel stations & depots
+    for (const sp of this.world.servicePoints) {
+      if (sp.kind !== "fuel") continue;
+      const mx = toX(sp.x), my = toY(sp.z);
+      if (mx < -10 || mx > W + 10 || my < -10 || my > H + 10) continue;
+      ctx.fillStyle = "#52c4ff";
+      ctx.beginPath();
+      ctx.arc(mx, my, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (const d of this.world.depots) {
+      const mx = toX(d.zoneCenter.x), my = toY(d.zoneCenter.z);
+      if (mx < -24 || mx > W + 24 || my < -24 || my > H + 24) continue;
+      const isTarget = s.job.targetDepot.id === d.id && s.job.phase !== "summary";
+      ctx.fillStyle = isTarget ? "#ffb347" : "#d4f0ff";
+      ctx.beginPath();
+      ctx.arc(mx, my, isTarget ? 5.2 : 3.6, 0, Math.PI * 2);
       ctx.fill();
       if (isTarget) {
-        ctx.strokeStyle = "#ffd98a"; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.arc(mapX(d.zoneCenter.x), mapZ(d.zoneCenter.z), 8 + Math.sin(Date.now() / 180) * 1.5, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = "#ffe28a";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(mx, my, 8 + Math.sin(Date.now() / 180) * 1.5, 0, Math.PI * 2);
+        ctx.stroke();
       }
-      ctx.fillStyle = "rgba(255,255,255,0.9)";
-      ctx.font = "9px sans-serif"; ctx.textAlign = "center";
-      ctx.fillText(d.nameZh, mapX(d.zoneCenter.x), mapZ(d.zoneCenter.z) - 7);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = 'bold 10px "Noto Sans TC",sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillText(d.nameZh, mx, my - 8);
     }
-    // truck triangle pointing heading: yaw=0 (+Z North) points UP (0,-6),
-    // yaw=+pi/2 (+X East) rotates clockwise +90deg to RIGHT (+6,0).
-    const tx = mapX(s.truckX), ty = mapZ(s.truckZ);
+
+    // North compass & GPS scale badge
+    ctx.fillStyle = "rgba(255,255,255,0.82)";
+    ctx.font = "bold 10px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("N ↑  GPS", 7, 14);
+
+    // Centered player truck triangle (yaw=0 +Z North points UP, +pi/2 +X East points RIGHT)
     ctx.save();
-    ctx.translate(tx, ty);
+    ctx.translate(W * 0.5, H * 0.5);
     ctx.rotate(s.truckYaw);
-    ctx.fillStyle = "#ff5040";
+    ctx.fillStyle = "#ff4e3e";
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(0, -6); ctx.lineTo(4.2, 5); ctx.lineTo(-4.2, 5); ctx.closePath(); ctx.fill();
+    ctx.moveTo(0, -7.5);
+    ctx.lineTo(5.2, 6);
+    ctx.lineTo(0, 3.5);
+    ctx.lineTo(-5.2, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
     ctx.restore();
+  }
+
+  /** Full-screen Interactive East Taiwan Highway World Map (M key). */
+  private drawWorldMap(s: HudSnapshot) {
+    const ctx = this.worldMapCtx;
+    if (!ctx) return;
+    const W = 960, H = 540;
+
+    // Sync active corridor preference button styling
+    const pref = s.routePreference ?? "fastest";
+    this.root.querySelectorAll(".wmPrefBtn").forEach((btn) => {
+      const el = btn as HTMLElement;
+      el.classList.toggle("active", el.dataset.pref === pref);
+    });
+
+    // Map projection: rotate subtly OR keep pure North-UP canonical LH (North=+Z UP, East=+X RIGHT)!
+    // X spans [-3200..+2400] (5600 m), Z spans [-4750..+4750] (9500 m).
+    // Fit nicely inside 960x540 with crisp padding!
+    const worldMinX = -3250, worldMaxX = 2550;
+    const worldMinZ = -4800, worldMaxZ = 4800;
+    const padX = 56, padY = 26;
+    const scaleX = (W - padX * 2) / (worldMaxX - worldMinX);
+    const scaleZ = (H - padY * 2) / (worldMaxZ - worldMinZ);
+    // Keep slight horizontal wideness for readability while preserving clear East-West geography
+    const mapX = (wx: number) => padX + (wx - worldMinX) * scaleX;
+    const mapY = (wz: number) => padY + (worldMaxZ - wz) * scaleZ;
+
+    ctx.clearRect(0, 0, W, H);
+
+    // 1. Layered East Taiwan topographic land zones
+    // Central Mountain Range (far west)
+    ctx.fillStyle = "#0e2920";
+    ctx.fillRect(0, 0, W, H);
+    const centralGrad = ctx.createLinearGradient(0, 0, mapX(-2350), 0);
+    centralGrad.addColorStop(0, "#153a2a");
+    centralGrad.addColorStop(1, "#18462c");
+    ctx.fillStyle = centralGrad;
+    ctx.fillRect(0, 0, mapX(-2350), H);
+
+    // Fertile Hualien-Taitung Rift Valley (花東縱谷)
+    ctx.fillStyle = "#1f5331";
+    ctx.fillRect(mapX(-2380), 0, mapX(-1500) - mapX(-2380), H);
+
+    // Coastal Range (海岸山脈) emerald mountain band
+    const crGrad = ctx.createLinearGradient(mapX(-1500), 0, mapX(1150), 0);
+    crGrad.addColorStop(0, "#18452a");
+    crGrad.addColorStop(0.5, "#113724");
+    crGrad.addColorStop(1, "#1e5235");
+    ctx.fillStyle = crGrad;
+    ctx.fillRect(mapX(-1500), 0, mapX(1450) - mapX(-1500), H);
+
+    // 2. Organic East Pacific Ocean (+X east of coastline)
+    const seaGrad = ctx.createLinearGradient(mapX(1000), 0, W, 0);
+    seaGrad.addColorStop(0, "#186b8c");
+    seaGrad.addColorStop(0.35, "#0e4970");
+    seaGrad.addColorStop(1, "#08294a");
+    ctx.fillStyle = seaGrad;
+    ctx.beginPath();
+    ctx.moveTo(W, 0);
+    for (let i = 0; i <= 48; i++) {
+      const z = worldMaxZ - ((worldMaxZ - worldMinZ) * i) / 48;
+      const cx = this.world.map.coastXAtZ(z);
+      ctx.lineTo(mapX(cx), mapY(z));
+    }
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp coastline stroke
+    ctx.strokeStyle = "rgba(170, 232, 245, 0.55)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i <= 48; i++) {
+      const z = worldMaxZ - ((worldMaxZ - worldMinZ) * i) / 48;
+      const cx = this.world.map.coastXAtZ(z);
+      if (i === 0) ctx.moveTo(mapX(cx), mapY(z));
+      else ctx.lineTo(mapX(cx), mapY(z));
+    }
+    ctx.stroke();
+
+    // Subtle regional geography labels
+    ctx.fillStyle = "rgba(215, 240, 225, 0.30)";
+    ctx.font = 'bold 15px "Noto Sans TC",sans-serif';
+    ctx.textAlign = "center";
+    ctx.fillText("中 央 山 脈", mapX(-2820), mapY(200));
+    ctx.fillText("花 東 縱 谷", mapX(-1940), mapY(-200));
+    ctx.fillText("海 岸 山 脈", mapX(-260), mapY(460));
+    ctx.fillStyle = "rgba(165, 224, 250, 0.44)";
+    ctx.font = 'bold 17px "Noto Sans TC",sans-serif';
+    ctx.fillText("太 平 洋  PACIFIC OCEAN", mapX(2020), mapY(-200));
+
+    // North compass rose
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    ctx.font = "bold 13px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("N ↑", 16, 26);
+
+    // 3. Draw every RoadGraph edge
+    for (const e of this.world.graph.edges) {
+      ctx.save();
+      ctx.strokeStyle = this.corridorStroke(e.routeCode, e.style);
+      ctx.lineWidth = e.style === "mountain_pass" ? 3.2 : 4.2;
+      ctx.lineCap = "round";
+      if (e.style === "tunnel") {
+        ctx.setLineDash([7, 5]);
+        ctx.lineWidth = 4.6;
+      }
+      ctx.beginPath();
+      for (let i = 0; i < e.samples.length; i += 2) {
+        const p = e.samples[i];
+        const mx = mapX(p.x), my = mapY(p.z);
+        if (i === 0) ctx.moveTo(mx, my);
+        else ctx.lineTo(mx, my);
+      }
+      const last = e.samples[e.samples.length - 1];
+      ctx.lineTo(mapX(last.x), mapY(last.z));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4. Draw highlighted active A* route on top with luminous gold glow!
+    const route = s.activeRoute;
+    if (route && route.found && route.polyline.length > 1) {
+      ctx.save();
+      ctx.shadowColor = "rgba(255, 214, 68, 0.85)";
+      ctx.shadowBlur = 10;
+      ctx.strokeStyle = "#ffd644";
+      ctx.lineWidth = 5.5;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      for (let i = 0; i < route.polyline.length; i += 2) {
+        const p = route.polyline[i];
+        const mx = mapX(p.x), my = mapY(p.z);
+        if (i === 0) ctx.moveTo(mx, my);
+        else ctx.lineTo(mx, my);
+      }
+      const lp = route.polyline[route.polyline.length - 1];
+      ctx.lineTo(mapX(lp.x), mapY(lp.z));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 5. Highway Route Shields (台11, 台9, 台11甲, 台30)
+    const drawShield = (text: string, wx: number, wz: number, bg: string) => {
+      const mx = mapX(wx), my = mapY(wz);
+      ctx.fillStyle = bg;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(mx - 24, my - 11, 48, 22, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = 'bold 11px "Noto Sans TC",sans-serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, mx, my + 0.5);
+    };
+    drawShield("台11線", 1560, 2350, "#0c6b94");
+    drawShield("台11線", 1600, -1450, "#0c6b94");
+    drawShield("台9線", -2320, 2100, "#147542");
+    drawShield("台9線", -2280, -1800, "#147542");
+    drawShield("台11甲", -360, 2100, "#a86a12");
+    drawShield("台30線", -230, -1310, "#a86a12");
+
+    // Key civil landmarks
+    ctx.fillStyle = "#ffe7a8";
+    ctx.font = 'bold 11px "Noto Sans TC",sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText("🚇 玉長隧道 620m", mapX(-230), mapY(-960) - 12);
+    ctx.fillText("🌉 東河橋", mapX(1520), mapY(-2930) + 4);
+    ctx.fillText("🏝 三仙台", mapX(1850), mapY(-1960) + 4);
+    ctx.fillText("🌉 秀姑巒溪橋", mapX(-1680), mapY(320) + 4);
+
+    // 6. Fuel stations
+    for (const sp of this.world.servicePoints) {
+      if (sp.kind !== "fuel") continue;
+      const mx = mapX(sp.x), my = mapY(sp.z);
+      ctx.fillStyle = "#3cb8ff";
+      ctx.beginPath();
+      ctx.arc(mx, my, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 7. All 8 Depots with status badges
+    for (const d of this.world.depots) {
+      const mx = mapX(d.zoneCenter.x), my = mapY(d.zoneCenter.z);
+      const isTarget = s.job.targetDepot.id === d.id && s.job.phase !== "summary";
+      const isOrigin = s.job.from.id === d.id;
+      const isDest = s.job.to.id === d.id;
+
+      ctx.fillStyle = isTarget ? "#ffb347" : isDest ? "#7ef5b5" : isOrigin ? "#7cc8ff" : "#e8f4ff";
+      ctx.strokeStyle = "#081822";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(mx, my, isTarget ? 7.5 : 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (isTarget) {
+        ctx.strokeStyle = "#ffe082";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(mx, my, 12 + Math.sin(Date.now() / 190) * 2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `bold ${isTarget ? 13 : 11}px "Noto Sans TC",sans-serif`;
+      const isEast = d.corridor === "台11線";
+      ctx.textAlign = isEast ? "left" : "right";
+      ctx.fillText(d.nameZh, mx + (isEast ? 12 : -12), my + 4);
+    }
+
+    // 8. Player Truck position & heading arrow
+    const px = mapX(s.truckX), py = mapY(s.truckZ);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(s.truckYaw);
+    ctx.fillStyle = "#ff4e3e";
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(7, 8);
+    ctx.lineTo(0, 4.5);
+    ctx.lineTo(-7, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Footer telemetry stats
+    const netKm = (this.world.totalLength / 1000).toFixed(1);
+    const routeWorldKm = route?.found ? (route.totalLengthM / 1000).toFixed(2) : "—";
+    const routeShownKm = route?.found ? (route.totalLengthM * DISTANCE_SCALE_KM).toFixed(1) : "—";
+    const corrList = route?.found
+      ? Array.from(new Set(route.steps.map((st) => st.edge.routeCode === "connector" ? "聯絡道" : st.edge.routeCode))).join(" → ")
+      : "—";
+    this.el.wmStats.textContent =
+      `總路網 ${netKm} km · ${this.world.depots.length} 座貨運站 · 當前路線 ${routeWorldKm} km (顯示 ${routeShownKm} km) · 走廊：${corrList}`;
   }
 }

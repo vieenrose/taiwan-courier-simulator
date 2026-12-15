@@ -1,5 +1,6 @@
 import { Engine, Scene, Vector3 } from "@babylonjs/core";
 import type { World } from "../world";
+import type { RoutePreference, RouteResult, TurnAction, RoadRouteCode } from "../world/roadGraph";
 import { Truck, type DriveInput, type TruckTelemetry } from "../truck";
 import { Jobs } from "../jobs";
 import type { Hud } from "../hud";
@@ -9,7 +10,7 @@ import {
   SIM_CONFIG, DISTANCE_SCALE_KM, clampPct, fuelLitresPerSec, damageFromImpact, SpeedTrapTracker,
 } from "../sim";
 import { QUALITY, IS_LOW, USE_ENV, qualityLabel, type Quality } from "../quality";
-import { clamp, wrapAngle, worldForwardFromYaw } from "../engine/coords";
+import { clamp, wrapAngle, worldRightFromYaw } from "../engine/coords";
 import type { CameraRig, CameraMode } from "../engine/cameraRig";
 import type { IAudioEngine, VehicleCameraAnchor } from "./interfaces";
 import type { AssetManager } from "../engine/assetManager";
@@ -33,10 +34,18 @@ export interface SimSessionDeps {
   keys: Set<string>;
 }
 
+export interface NextTurnHint {
+  readonly action: TurnAction;
+  readonly distM: number;
+  readonly nodeNameZh: string;
+  readonly nextRouteCode: RoadRouteCode;
+  readonly nextEdgeNameZh: string;
+}
+
 /**
- * Driving session controller managing jobs, fuel/damage/fatigue/fines simulation,
- * hold-to-service zones, autopilot pure-pursuit, profile persistence, teleports,
- * and telemetry reporting — keeping src/main.ts a thin <250-line bootstrapper.
+ * Driving session controller managing jobs, RoadGraph A* navigation, multi-edge pure-pursuit
+ * autopilot, fuel/damage/fatigue/fines simulation, hold-to-service zones, world map overlay,
+ * profile persistence, teleports, and telemetry reporting.
  */
 export class SimSession {
   readonly deps: SimSessionDeps;
@@ -46,7 +55,9 @@ export class SimSession {
   paused = false;
   autopilot = false;
   photoMode = false;
-  truckRoadIndex = 0;
+  worldMapOpen = false;
+  routePreference: RoutePreference = "fastest";
+  activeRoute: RouteResult | null = null;
   padState: PadState | null = null;
   lastDrawCalls = 0;
 
@@ -72,24 +83,41 @@ export class SimSession {
   private lastFineInfo: { cameraId: string; limitKmh: number; speedKmh: number; fineNT: number; simTimeSec: number } | null = null;
   private trapTracker = new SpeedTrapTracker();
   private wasHit = false;
+  private inTunnelNow = false;
+  private routeTargetDepotId = "";
+  private routeCursor = 0;
+  private routeCheckAccum = 0;
+  private remainingRouteDistM = 0;
+  private nextTurnHint: NextTurnHint | null = null;
 
   constructor(deps: SimSessionDeps) {
     this.deps = deps;
-    const { world, truck, hud, profile, pad, audio } = deps;
+    const { world, truck, hud, profile, pad, audio, renderPipeline } = deps;
 
     this.fuelLitres = profile.data.vehicle.fuelLitres;
     this.truckDamagePct = profile.data.vehicle.truckDamagePct;
     this.fatiguePct = profile.data.vehicle.fatiguePct;
 
-    // Spawn at Hualien depot zone (first pickup)
+    // Bind dynamic chunk shadow casters into RenderPipeline's ShadowCasterManager
+    world.setShadowCasterCallback((casters) => {
+      renderPipeline.shadowManager.replaceStaticCandidates(casters);
+    });
+
+    // Bind 3D ground elevation provider so Truck conforms to 3-8% mountain grades, bridges & tunnel!
+    truck.setGroundHeightProvider((x, z) => world.getGroundHeight(x, z));
+
+    // Spawn at Hualien Port depot zone (first pickup)
     const spawnDepot = world.depots[0];
+    world.ensureLoadedAround(spawnDepot.zoneCenter.x, spawnDepot.zoneCenter.z);
     truck.setPose(spawnDepot.zoneCenter.x, spawnDepot.zoneCenter.z, spawnDepot.yaw);
-    this.truckRoadIndex = spawnDepot.sampleIndex;
     deps.cameraRig.snapChase(this.cameraAnchor());
 
     this.jobs = new Jobs(world, {
       onMessage: (m, kind) => hud.toast(m, kind === "warn" ? "warn" : "info"),
-      onLoaded: () => { this.cargoDamagePct = 0; },
+      onLoaded: () => {
+        this.cargoDamagePct = 0;
+        this.recomputeActiveRoute(true);
+      },
       onDelivered: (job) => {
         profile.data.money = this.jobs.money;
         profile.data.lifetime.deliveries = job.deliveriesCompleted;
@@ -105,6 +133,7 @@ export class SimSession {
     });
     this.jobs.money = profile.data.money;
     this.jobs.state.deliveriesCompleted = profile.data.lifetime.deliveries;
+    this.recomputeActiveRoute(true);
 
     pad.onConnect = (id) => {
       hud.toast(`🎮 控制器已連接：${id.slice(0, 60)}`);
@@ -126,9 +155,11 @@ export class SimSession {
     const t = this.deps.truck;
     return {
       x: t.x,
-      y: this.deps.world.getGroundHeight(t.x, t.z),
+      y: t.y,
       z: t.z,
       yaw: t.yaw,
+      pitch: t.pitch,
+      inTunnel: this.inTunnelNow,
       trailerX: t.trailerX,
       trailerZ: t.trailerZ,
       trailerYaw: t.trailerYaw,
@@ -143,36 +174,64 @@ export class SimSession {
     this.deps.hud.hideStart();
     this.deps.audio.init();
     this.deps.audio.resume();
-    const j = this.jobs.getState();
-    this.deps.hud.toast(`歡迎來到東部海岸公路！先在${j.from.nameZh}裝貨，再送往${j.to.nameZh}`, "info");
+    this.deps.cameraRig.snapChase(this.cameraAnchor());
+    this.recomputeActiveRoute(true);
+    this.deps.hud.toast("歡迎駕駛台灣花東貨運！按 M 開啟花東公路地圖 · 停進綠色區域裝貨");
+  }
+
+  setPaused(v: boolean): void {
+    if (this.photoMode && v) this.togglePhotoMode(false);
+    if (this.worldMapOpen && v) this.toggleWorldMap(false);
+    this.paused = v;
+    this.deps.hud.setPaused(v);
+    if (v) {
+      this.deps.hud.refreshSettings(this.deps.profile.data);
+      this.updateLowfxNote();
+    } else {
+      this.deps.hud.setCapturing(null);
+    }
+  }
+
+  toggleWorldMap(force?: boolean): void {
+    const next = force ?? !this.worldMapOpen;
+    if (next && this.photoMode) this.togglePhotoMode(false);
+    if (next && this.paused) this.setPaused(false);
+    this.worldMapOpen = next;
+    if (next) this.recomputeActiveRoute(true);
+    this.deps.hud.setWorldMapOpen(next);
+  }
+
+  setRoutePreference(pref: RoutePreference): void {
+    if (pref !== "fastest" && pref !== "coastal" && pref !== "valley") return;
+    this.routePreference = pref;
+    this.recomputeActiveRoute(true);
+    const label = pref === "coastal" ? "🌊 台11線 海岸優先" : pref === "valley" ? "🌾 台9線 縱谷優先" : "⚡ 最快路線";
+    this.deps.hud.toast(`導航偏好：${label}`);
+  }
+
+  togglePhotoMode(force?: boolean): void {
+    const next = force ?? !this.photoMode;
+    if (next && this.paused) this.setPaused(false);
+    if (next && this.worldMapOpen) this.toggleWorldMap(false);
+    this.photoMode = next;
+    this.deps.hud.setPhotoMode(next);
+    if (!next) this.deps.cameraRig.snapChase(this.cameraAnchor());
   }
 
   applyCameraMode(mode: string): void {
-    const next: CameraMode = mode === "cab" ? "cab" : mode === "hood" ? "hood" : mode === "orbit" ? "orbit" : "chase";
-    this.deps.cameraRig.setMode(next, this.cameraAnchor());
-    this.deps.truck.setCabVisible(next !== "cab");
+    const m: CameraMode = mode === "cab" ? "cab" : mode === "hood" ? "hood" : mode === "orbit" ? "orbit" : "chase";
+    this.deps.cameraRig.setMode(m, this.cameraAnchor());
+    this.deps.truck.setCabVisible(m !== "cab");
   }
 
   toggleCameraMode(): void {
     const next = this.deps.cameraRig.toggleDriveMode(this.cameraAnchor());
     this.deps.truck.setCabVisible(next !== "cab");
-    this.deps.hud.toast(next === "cab" ? "駕駛艙鏡頭 CAB" : "追逐鏡頭 CHASE CAM");
-  }
-
-  setPaused(v: boolean): void {
-    this.paused = !!v;
-    if (this.paused) this.deps.hud.refreshSettings(this.deps.profile.data);
-    this.deps.hud.setPaused(this.paused);
-  }
-
-  togglePhotoMode(v?: boolean): void {
-    this.photoMode = v === undefined ? !this.photoMode : !!v;
-    this.deps.hud.setPhotoMode(this.photoMode);
-    this.deps.hud.toast(this.photoMode ? "📸 照片模式 Photo mode — F / Esc 離開" : "照片模式結束 Photo mode off");
+    this.deps.hud.toast(next === "cab" ? "駕駛室視角 CAB VIEW（左駕 LHD）" : "追逐視角 CHASE VIEW");
   }
 
   snapshotPng(): void {
-    const { scene, canvas, hud } = this.deps;
+    const { canvas, scene, hud } = this.deps;
     try {
       scene.render();
       canvas.toBlob((blob) => {
@@ -204,63 +263,97 @@ export class SimSession {
     hud.toast("檔案已重置 Profile reset — NT$ 5,000、滿油、無疲勞");
   }
 
-  resetTruckToRoad(): void {
-    const { world, truck, hud, cameraRig, renderPipeline } = this.deps;
-    const near = world.nearestIndex(truck.x, truck.z, this.truckRoadIndex);
-    const s = world.sampleAtFloat(near.index);
-    const x = s.pos.x - s.perp.x * 3.6, z = s.pos.z - s.perp.z * 3.6;
-    truck.setPose(x, z, s.yaw);
+  private placeTruckAndRefresh(x: number, z: number, yaw: number): void {
+    const { world, truck, cameraRig, renderPipeline } = this.deps;
+    world.ensureLoadedAround(x, z);
+    const rq = world.queryRoadGraph(x, z);
+    this.inTunnelNow = Boolean(rq?.inTunnel);
+    truck.setPose(x, z, yaw);
     truck.speed = 0;
-    this.truckRoadIndex = near.index;
+    this.recomputeActiveRoute(true);
     cameraRig.snapChase(this.cameraAnchor());
     renderPipeline.shadowManager.markDirty();
+  }
+
+  resetTruckToRoad(): void {
+    const { world, truck, hud } = this.deps;
+    const rq = world.queryRoadGraph(truck.x, truck.z);
+    if (!rq) return;
+    const laneOff = rq.laneWidth * 0.56;
+    const x = rq.point.x + rq.rightNormal.x * laneOff;
+    const z = rq.point.z + rq.rightNormal.z * laneOff;
+    this.placeTruckAndRefresh(x, z, rq.yaw);
     hud.toast("🚛 已重置到馬路上 Reset to road");
   }
 
   teleportToDepot(id: string): void {
-    const { world, truck, cameraRig, renderPipeline } = this.deps;
+    const { world } = this.deps;
     const dep = world.depots.find((d) => d.id === id) ?? world.depots[0];
-    truck.setPose(dep.zoneCenter.x, dep.zoneCenter.z, dep.yaw);
-    truck.speed = 0;
-    this.truckRoadIndex = dep.sampleIndex;
-    cameraRig.snapChase(this.cameraAnchor());
-    renderPipeline.shadowManager.markDirty();
+    this.placeTruckAndRefresh(dep.zoneCenter.x, dep.zoneCenter.z, dep.yaw);
   }
 
   teleportToService(id: string): void {
-    const { world, truck, cameraRig, renderPipeline } = this.deps;
+    const { world } = this.deps;
     const sp = world.servicePoints.find((s) => s.id === id) ?? world.servicePoints[0];
     if (!sp) return;
-    truck.setPose(sp.x, sp.z, sp.yaw);
-    truck.speed = 0;
-    cameraRig.snapChase(this.cameraAnchor());
-    renderPipeline.shadowManager.markDirty();
+    this.placeTruckAndRefresh(sp.x, sp.z, sp.yaw);
   }
 
   teleportToSpeedCamera(id: string): void {
-    const { world, truck, cameraRig, renderPipeline } = this.deps;
+    const { world } = this.deps;
     const cam = world.speedCameras.find((c) => c.id === id) ?? world.speedCameras[0];
     if (!cam) return;
-    const s = world.sampleAtFloat(cam.sampleIndex);
-    truck.setPose(s.pos.x - s.perp.x * 3.6, s.pos.z - s.perp.z * 3.6, s.yaw);
-    truck.speed = 0;
-    this.truckRoadIndex = cam.sampleIndex;
-    cameraRig.snapChase(this.cameraAnchor());
-    renderPipeline.shadowManager.markDirty();
+    const edge = world.graph.getEdge(cam.edgeId);
+    if (!edge) return;
+    const samp = world.graph.sampleEdgeAtS(edge, cam.edgeS);
+    const laneOff = edge.laneWidth * 0.56;
+    this.placeTruckAndRefresh(samp.x + samp.rx * laneOff, samp.z + samp.rz * laneOff, samp.yaw);
   }
 
   teleportNearDepot(id: string, metresBefore = 70): void {
-    const { world, truck, cameraRig, renderPipeline } = this.deps;
+    const { world } = this.deps;
     const dep = world.depots.find((d) => d.id === id) ?? world.depots[0];
-    const spacing = world.totalLength / world.samples.length;
-    const backSamples = Math.round(metresBefore / spacing);
-    const s = world.sampleAtFloat(dep.sampleIndex - backSamples);
-    const x = s.pos.x - s.perp.x * 3.6, z = s.pos.z - s.perp.z * 3.6;
-    truck.setPose(x, z, s.yaw);
-    truck.speed = 0;
-    this.truckRoadIndex = world.wrapIdx(dep.sampleIndex - backSamples);
-    cameraRig.snapChase(this.cameraAnchor());
-    renderPipeline.shadowManager.markDirty();
+    const edge = world.graph.getEdge(dep.edgeId);
+    if (!edge) { this.teleportToDepot(id); return; }
+    const s = clamp(dep.edgeS - metresBefore, 10, edge.length - 10);
+    const samp = world.graph.sampleEdgeAtS(edge, s);
+    const laneOff = edge.laneWidth * 0.56;
+    this.placeTruckAndRefresh(samp.x + samp.rx * laneOff, samp.z + samp.rz * laneOff, samp.yaw);
+  }
+
+  /** Place truck cleanly in the right-hand lane of ANY RoadGraph edge (0..1 fraction, dir +1 or -1). */
+  teleportToEdge(edgeId: string, frac = 0.5, dir: 1 | -1 = 1): void {
+    const { world } = this.deps;
+    const edge = world.graph.getEdge(edgeId) ?? world.graph.edges[0];
+    const s = clamp(frac, 0.04, 0.96) * edge.length;
+    const samp = world.graph.sampleEdgeAtS(edge, s);
+    const yaw = dir === 1 ? samp.yaw : wrapAngle(samp.yaw + Math.PI);
+    const right = worldRightFromYaw(yaw);
+    const laneOff = edge.laneWidth * 0.56;
+    this.placeTruckAndRefresh(samp.x + right.x * laneOff, samp.z + right.z * laneOff, yaw);
+  }
+
+  /** Place truck approaching a named junction node along an incoming edge. */
+  teleportToJunction(nodeId: string, metresBefore = 42, incomingEdgeId?: string): void {
+    const { world } = this.deps;
+    const connected = world.graph.getConnectedEdges(nodeId);
+    if (connected.length === 0) return;
+    const adj = (incomingEdgeId ? connected.find((c) => c.edge.id === incomingEdgeId) : null) ?? connected[0];
+    const isStart = adj.direction === 1;
+    const s = isStart ? Math.min(adj.edge.length - 8, adj.edge.trimStart + metresBefore) : Math.max(8, adj.edge.length - adj.edge.trimEnd - metresBefore);
+    const samp = world.graph.sampleEdgeAtS(adj.edge, s);
+    const yaw = isStart ? wrapAngle(samp.yaw + Math.PI) : samp.yaw;
+    const right = worldRightFromYaw(yaw);
+    const laneOff = adj.edge.laneWidth * 0.56;
+    this.placeTruckAndRefresh(samp.x + right.x * laneOff, samp.z + right.z * laneOff, yaw);
+  }
+
+  teleportToStraightRoad(): { x: number; y: number; z: number; yaw: number; edgeId: string } {
+    const pose = this.deps.world.getStraightHighwayPose();
+    this.autopilot = false;
+    this.deps.pad.simulate(null);
+    this.placeTruckAndRefresh(pose.x, pose.z, pose.yaw);
+    return pose;
   }
 
   handleInteractTap(): void {
@@ -287,35 +380,118 @@ export class SimSession {
     return this.simStateValues();
   }
 
+  /** Recompute the active A* route from the truck's current position to the current job target depot. */
+  recomputeActiveRoute(force = false): void {
+    const { world, truck } = this.deps;
+    const job = this.jobs.getState();
+    const target = job.phase === "toDeliver" || job.phase === "unloading" ? job.to : job.from;
+    if (!force && this.activeRoute && this.routeTargetDepotId === target.id) return;
+    this.routeTargetDepotId = target.id;
+    this.activeRoute = world.findRouteFromPosToDepot(truck.x, truck.z, target.id, this.routePreference);
+    this.routeCursor = 0;
+    this.updateRouteProgress();
+  }
+
+  private updateRouteProgress(): void {
+    const { truck } = this.deps;
+    const route = this.activeRoute;
+    const job = this.jobs.getState();
+    const target = job.phase === "toDeliver" || job.phase === "unloading" ? job.to : job.from;
+    const straightDist = Math.hypot(target.zoneCenter.x - truck.x, target.zoneCenter.z - truck.z);
+
+    if (!route || !route.found || route.polyline.length === 0) {
+      this.remainingRouteDistM = straightDist;
+      this.nextTurnHint = null;
+      return;
+    }
+
+    const poly = route.polyline;
+    // Search in a generous window around routeCursor so progress is monotonic & fast
+    let bestIdx = this.routeCursor;
+    let bestDistSq = Infinity;
+    const lo = Math.max(0, this.routeCursor - 14);
+    const hi = Math.min(poly.length - 1, this.routeCursor + 48);
+    for (let i = lo; i <= hi; i++) {
+      const dx = poly[i].x - truck.x;
+      const dz = poly[i].z - truck.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = i;
+      }
+    }
+    // If far from local window, scan full polyline
+    if (bestDistSq > 95 * 95) {
+      for (let i = 0; i < poly.length; i++) {
+        const dx = poly[i].x - truck.x;
+        const dz = poly[i].z - truck.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = i;
+        }
+      }
+    }
+
+    this.routeCursor = bestIdx;
+    const progressM = poly[bestIdx].distAlongRouteM;
+    this.remainingRouteDistM = Math.max(straightDist < 85 ? straightDist : 0, route.totalLengthM - progressM);
+
+    // Find next upcoming turn instruction ahead of current progressM
+    let hint: NextTurnHint | null = null;
+    for (const inst of route.instructions) {
+      const dAhead = inst.distanceAlongRouteM - progressM;
+      if (dAhead >= -15) {
+        hint = {
+          action: inst.action,
+          distM: Math.max(0, dAhead),
+          nodeNameZh: inst.nodeNameZh,
+          nextRouteCode: inst.nextRouteCode,
+          nextEdgeNameZh: inst.nextEdgeNameZh,
+        };
+        break;
+      }
+    }
+    this.nextTurnHint = hint;
+
+    // Auto-reroute if player drove > 75 m off the planned route (not inside a depot yard)
+    if (Math.sqrt(bestDistSq) > 75 && straightDist > 60) {
+      this.recomputeActiveRoute(true);
+    }
+  }
+
   stepFrame(rawDt: number): void {
     const dt = this.paused ? 0 : rawDt;
     const { pad, world, truck, audio, cameraRig, renderPipeline, keys } = this.deps;
 
-    this.padState = pad.poll(Math.max(rawDt, 0.001));
+    this.padState = pad.poll(rawDt);
     this.handlePadEdgeActions();
 
     let tele = truck.telemetry();
+    if (!this.paused) {
+      const rq = world.queryRoadGraph(truck.x, truck.z);
+      const roadEval = world.queryRoad(truck.x, truck.z, truck.yaw, truck.speed);
+      const offroad = roadEval.offroad;
+      const wrongWay = roadEval.wrongWay;
+      this.inTunnelNow = Boolean(rq?.inTunnel);
 
-    if (dt > 0) {
-      const near = world.nearestIndex(truck.x, truck.z, this.truckRoadIndex);
-      this.truckRoadIndex = near.index;
-      const onPad = world.depots.some((d) => {
-        const dx = d.zoneCenter.x - truck.x, dz = d.zoneCenter.z - truck.z;
-        return dx * dx + dz * dz < 30 * 30;
-      });
-      const offroad = Math.abs(near.lateral) > world.roadHalfWidth + 1.4 && !onPad;
-      const tangent = world.tangents[near.index];
-      const fwd = worldForwardFromYaw(truck.yaw);
-      const fwdDot = fwd.x * tangent.x + fwd.z * tangent.z;
-      const wrongWay = truck.speed > 2 && fwdDot < -0.35 && !onPad;
-
+      // Keep active A* route synced with target depot & player progress
       const jobPhase = this.jobs.getState().phase;
-      let input = this.gatherInput();
-      if (!this.started || jobPhase === "summary") {
-        input = { throttle: 0, brake: 1, steer: 0, handbrake: this.started };
+      const targetDep = jobPhase === "toDeliver" || jobPhase === "unloading"
+        ? this.jobs.getState().to
+        : this.jobs.getState().from;
+      if (targetDep.id !== this.routeTargetDepotId) {
+        this.recomputeActiveRoute(true);
       }
-      if (this.started && this.fuelLitres <= 0) {
-        input = { ...input, throttle: 0 };
+      this.routeCheckAccum += dt;
+      if (this.routeCheckAccum >= 0.12) {
+        this.routeCheckAccum = 0;
+        this.updateRouteProgress();
+      }
+
+      let input = this.gatherInput();
+      if (!this.started || jobPhase === "summary" || this.worldMapOpen) {
+        input = { throttle: 0, brake: 0, steer: 0, handbrake: true };
       }
       this.lastInputSnapshot.throttle = input.throttle;
       this.lastInputSnapshot.brake = input.brake;
@@ -330,6 +506,7 @@ export class SimSession {
             colliders: world.colliders,
             cones: world.cones,
             onKnockCone: (c, fx, fz) => world.knockCone(c, fx, fz),
+            getGroundHeight: (x, z) => world.getGroundHeight(x, z),
           });
         }
         this.jobs.update(dt, truck.x, truck.z, truck.speed, this.simSnapshotForJob());
@@ -338,7 +515,7 @@ export class SimSession {
         this.stepSim(dt, input, truck.telemetry());
       }
 
-      world.update(dt, new Vector3(truck.x, 0, truck.z), truck.speed, truck.yaw);
+      world.update(dt, truck.x, truck.z, truck.speed, truck.yaw, cameraRig.camera.position);
       tele = truck.telemetry();
       tele.offroad = offroad;
       tele.wrongWay = wrongWay;
@@ -353,32 +530,80 @@ export class SimSession {
     }
 
     cameraRig.update(dt, this.cameraAnchor(), { started: this.started });
-    renderPipeline.update(truck.x, truck.z, performance.now());
+    renderPipeline.update(truck.x, truck.z, performance.now(), truck.y, this.inTunnelNow);
     this.updateHud(tele);
   }
 
   getDebugState() {
     const { world, truck, scene, engine, profile, cameraRig, assetManager, renderPipeline, havokEnabled, havokError } = this.deps;
     const job = this.jobs.getState();
-    const near = world.nearestIndex(truck.x, truck.z, this.truckRoadIndex);
+    const rq = world.queryRoadGraph(truck.x, truck.z);
     const tele = truck.telemetry();
+    const chunkStats = world.chunkStreamer.getStats();
+
+    // Verify all active AI traffic vehicles are strictly in their right-hand lane
+    let trafficRightLaneCount = 0;
+    let trafficDirPos = 0;
+    let trafficDirNeg = 0;
+    for (const v of world.traffic) {
+      if (v.direction === 1) trafficDirPos++;
+      else trafficDirNeg++;
+      const vq = world.graph.queryNearestRoad(v.pos.x, v.pos.z, 20);
+      if (vq) {
+        // If traveling along edge (+1), right lane has lateralOffset < 0; if opposite (-1), lateralOffset > 0
+        const onRight = v.direction === 1 ? vq.lateralOffset < -0.3 : vq.lateralOffset > 0.3;
+        if (onRight) trafficRightLaneCount++;
+      }
+    }
+
     return {
       started: this.started,
       paused: this.paused,
+      worldMapOpen: this.worldMapOpen,
       cameraMode: cameraRig.getMode(),
       autopilot: this.autopilot,
       havokEnabled,
       havokError,
       money: profile.data.money,
       truck: {
-        x: truck.x, z: truck.z, yaw: truck.yaw,
+        x: truck.x, y: truck.y, z: truck.z,
+        yaw: truck.yaw, pitch: truck.pitch,
         speed: truck.speed, speedKmh: truck.speed * 3.6,
         rpm: tele.rpm, gear: tele.gear,
-        trailerX: truck.trailerX, trailerZ: truck.trailerZ, trailerYaw: truck.trailerYaw,
+        trailerX: truck.trailerX, trailerY: truck.trailerY, trailerZ: truck.trailerZ,
+        trailerYaw: truck.trailerYaw, trailerPitch: truck.trailerPitch,
         jackknife: Math.abs(wrapAngle(truck.yaw - truck.trailerYaw)),
       },
       input: { ...this.lastInputSnapshot },
-      road: { index: near.index, lateral: near.lateral, dist: near.dist, totalLength: world.totalLength },
+      road: {
+        edgeId: rq?.edgeId ?? "",
+        routeCode: rq?.edge.routeCode ?? "",
+        style: rq?.style ?? "",
+        s: rq?.s ?? 0,
+        lateral: rq?.lateralOffset ?? 0,
+        dist: rq?.distance ?? 999,
+        gradePct: rq ? +(rq.grade * 100).toFixed(2) : 0,
+        elevation: rq?.point.y ?? 0,
+        inTunnel: Boolean(rq?.inTunnel),
+        onBridge: Boolean(rq?.onBridge),
+        totalLength: world.totalLength,
+      },
+      route: this.activeRoute ? {
+        found: this.activeRoute.found,
+        preference: this.routePreference,
+        totalLengthM: Math.round(this.activeRoute.totalLengthM),
+        remainingM: Math.round(this.remainingRouteDistM),
+        stepCount: this.activeRoute.steps.length,
+        corridors: Array.from(new Set(this.activeRoute.steps.map((s) => s.edge.routeCode))),
+        nextTurn: this.nextTurnHint,
+      } : null,
+      chunks: chunkStats,
+      traffic: {
+        total: world.traffic.length,
+        rightLaneCount: trafficRightLaneCount,
+        dirPos: trafficDirPos,
+        dirNeg: trafficDirNeg,
+      },
       job: {
         phase: job.phase, cargoZh: job.cargoZh, cargoEn: job.cargoEn,
         from: job.from.id, fromZh: job.from.nameZh, to: job.to.id, toZh: job.to.nameZh,
@@ -388,7 +613,7 @@ export class SimSession {
         elapsed: job.elapsed, zoneTimer: job.zoneTimer, deliveriesCompleted: job.deliveriesCompleted,
         targetId: (job.phase === "toDeliver" ? job.to : job.from).id,
       },
-      depots: world.depots.map((d) => ({ id: d.id, zh: d.nameZh, x: d.zoneCenter.x, z: d.zoneCenter.z })),
+      depots: world.depots.map((d) => ({ id: d.id, zh: d.nameZh, corridor: d.corridor, x: d.zoneCenter.x, y: d.elevation, z: d.zoneCenter.z })),
       conesKnocked: world.cones.filter((c) => c.knocked).length,
       pad: this.padState ? {
         connected: this.padState.connected, id: this.padState.id, mapping: this.padState.mapping,
@@ -409,11 +634,11 @@ export class SimSession {
       simConfig: SIM_CONFIG,
       servicePoints: world.servicePoints.map((s) => ({
         id: s.id, labelZh: s.labelZh, kind: s.kind, depotId: s.depotId ?? null,
-        x: s.x, z: s.z, radiusM: s.radiusM, yaw: s.yaw,
+        x: s.x, y: s.y, z: s.z, radiusM: s.radiusM, yaw: s.yaw,
       })),
       speedCameras: world.speedCameras.map((c) => ({
-        id: c.id, labelZh: c.labelZh, x: c.x, z: c.z,
-        limitKmh: c.limitKmh, radiusM: c.radiusM, sampleIndex: c.sampleIndex,
+        id: c.id, labelZh: c.labelZh, edgeId: c.edgeId, edgeS: c.edgeS,
+        x: c.x, y: c.y, z: c.z, limitKmh: c.limitKmh, radiusM: c.radiusM,
       })),
       meshes: scene.meshes.length,
       totalMeshes: scene.meshes.length,
@@ -474,6 +699,8 @@ export class SimSession {
       onPhoto: () => this.togglePhotoMode(),
       onSnapshot: () => this.snapshotPng(),
       onCaptureStart: () => { /* capture state lives in Hud */ },
+      onRoutePreference: (pref) => this.setRoutePreference(pref),
+      onToggleWorldMap: (open) => this.toggleWorldMap(open),
     };
     hud.refreshSettings(profile.data);
     this.updateLowfxNote();
@@ -485,6 +712,7 @@ export class SimSession {
         this.jobs.acceptNextJob();
         this.cargoDamagePct = 0;
         this.jobFinesNT = 0;
+        this.recomputeActiveRoute(true);
         const j = this.jobs.getState();
         hud.toast(`新工作：${j.cargoZh} ${j.from.nameZh} → ${j.to.nameZh}`);
       }
@@ -506,6 +734,7 @@ export class SimSession {
     if (ps.camera && this.started) this.toggleCameraMode();
     if (ps.pause && this.started && this.jobs.getState().phase !== "summary") {
       if (this.photoMode) this.togglePhotoMode(false);
+      else if (this.worldMapOpen) this.toggleWorldMap(false);
       else this.setPaused(!this.paused);
     }
     if (ps.reset && this.started) this.resetTruckToRoad();
@@ -535,37 +764,81 @@ export class SimSession {
     };
   }
 
+  /**
+   * Multi-edge RoadGraph A* pure-pursuit autopilot:
+   * Follows `activeRoute.polyline` in the right-hand lane across corridors, junctions,
+   * 3–8% mountain climbs, bridges, and `玉長隧道`, slowing for sharp bends & speed cameras,
+   * and smoothly turning into the destination depot driveway!
+   */
   private autopilotInput(): DriveInput {
     const zero: DriveInput = { throttle: 0, brake: 1, steer: 0, handbrake: false };
     const job = this.jobs.getState();
     if (!this.started || this.paused || job.phase === "summary") return zero;
-    const { world, truck } = this.deps;
+    const { truck } = this.deps;
     const target = job.phase === "toPickup" || job.phase === "loading" ? job.from : job.to;
-    const dxZ = target.zoneCenter.x - truck.x, dzZ = target.zoneCenter.z - truck.z;
+
+    const dxZ = target.zoneCenter.x - truck.x;
+    const dzZ = target.zoneCenter.z - truck.z;
     const distZone = Math.hypot(dxZ, dzZ);
-    if (distZone < 10 && Math.abs(truck.speed) < 1.4) {
+
+    // Arrived in loading/unloading zone: stop cleanly!
+    if (distZone < 9.5 && Math.abs(truck.speed) < 1.5) {
       return { throttle: 0, brake: 1, steer: 0, handbrake: true };
     }
-    let tx: number, tz: number, desiredSpeed: number;
-    if (distZone < 80) {
-      tx = target.zoneCenter.x; tz = target.zoneCenter.z;
-      desiredSpeed = clamp((distZone - 5) * 0.2, 1.8, 9);
+
+    let tx: number;
+    let tz: number;
+    let desiredSpeed: number;
+
+    const route = this.activeRoute;
+    if (distZone < 62 || !route || !route.found || route.polyline.length < 2) {
+      // Smooth depot driveway turn-in & deceleration
+      tx = target.zoneCenter.x;
+      tz = target.zoneCenter.z;
+      desiredSpeed = clamp((distZone - 4.5) * 0.22, 1.8, 9.5);
     } else {
-      const look = Math.max(6, Math.round((10 + Math.abs(truck.speed) * 1.4) / 2.11));
-      const s = world.sampleAtFloat(this.truckRoadIndex + look);
-      tx = s.pos.x - s.perp.x * 3.6;
-      tz = s.pos.z - s.perp.z * 3.6;
-      const sAhead = world.sampleAtFloat(this.truckRoadIndex + look + 40);
-      const bend = Math.abs(wrapAngle(sAhead.yaw - s.yaw));
-      desiredSpeed = bend > 0.5 ? 10.5 : 17;
+      this.updateRouteProgress();
+      const poly = route.polyline;
+      const curPt = poly[this.routeCursor];
+      const lookDist = clamp(16 + Math.abs(truck.speed) * 1.15, 16, 32);
+      const targetDist = curPt.distAlongRouteM + lookDist;
+
+      let lookIdx = this.routeCursor;
+      while (lookIdx < poly.length - 1 && poly[lookIdx].distAlongRouteM < targetDist) {
+        lookIdx++;
+      }
+      const lookPt = poly[lookIdx];
+      tx = lookPt.x;
+      tz = lookPt.z;
+
+      // Scan ahead ~70 m for sharp curves or junction turns to slow safely
+      let maxBend = 0;
+      let minLimitKmh = lookPt.speedLimitKmh;
+      const scanEnd = curPt.distAlongRouteM + 85;
+      for (let i = lookIdx; i < poly.length && poly[i].distAlongRouteM <= scanEnd; i++) {
+        const dyaw = Math.abs(wrapAngle(poly[i].yaw - curPt.yaw));
+        if (dyaw > maxBend) maxBend = dyaw;
+        if (poly[i].speedLimitKmh < minLimitKmh) minLimitKmh = poly[i].speedLimitKmh;
+      }
+
+      // Respect speed limits (staying 4 km/h below camera limit so zero speeding fines!)
+      const limitMps = Math.max(9, (minLimitKmh - 4) / 3.6);
+      const bendCap = maxBend > 0.9 ? 9.2 : maxBend > 0.45 ? 12.2 : maxBend > 0.22 ? 15.5 : 20.0;
+      desiredSpeed = Math.min(limitMps, bendCap);
     }
+
     const desiredYaw = Math.atan2(tx - truck.x, tz - truck.z);
     const diff = wrapAngle(desiredYaw - truck.yaw);
-    const steer = clamp(-diff / 0.42, -1, 1);
-    let throttle = 0, brake = 0;
+    const steer = clamp(-diff / 0.44, -1, 1);
+
+    // Ease off throttle in tight turns
+    if (Math.abs(diff) > 0.55) desiredSpeed = Math.min(desiredSpeed, 8.5);
+
+    let throttle = 0;
+    let brake = 0;
     if (truck.speed < desiredSpeed - 0.4) throttle = 1;
-    else if (truck.speed > desiredSpeed + 1.2) brake = 1;
-    if (distZone < 22 && truck.speed > 2.5) brake = 1;
+    else if (truck.speed > desiredSpeed + 1.1) brake = 1;
+    if (distZone < 22 && truck.speed > 2.6) brake = 1;
     return { throttle, brake, steer, handbrake: false };
   }
 
@@ -648,7 +921,7 @@ export class SimSession {
   }
 
   private doTow(): void {
-    const { world, truck, profile, hud, pad, cameraRig, renderPipeline } = this.deps;
+    const { world, truck, profile, hud, pad } = this.deps;
     let dep = world.depots[0]; let bd = Infinity;
     for (const d of world.depots) {
       const dd = Math.hypot(d.zoneCenter.x - truck.x, d.zoneCenter.z - truck.z);
@@ -657,11 +930,7 @@ export class SimSession {
     this.setMoneyNT(profile.data.money - SIM_CONFIG.towFeeNT);
     this.fuelLitres = SIM_CONFIG.towFuelLitres;
     this.lowFuelWarned = false; this.towTimerSec = 0;
-    truck.setPose(dep.zoneCenter.x, dep.zoneCenter.z, dep.yaw);
-    truck.speed = 0;
-    this.truckRoadIndex = dep.sampleIndex;
-    cameraRig.snapChase(this.cameraAnchor());
-    renderPipeline.shadowManager.markDirty();
+    this.placeTruckAndRefresh(dep.zoneCenter.x, dep.zoneCenter.z, dep.yaw);
     this.syncVehicleToProfile();
     profile.save();
     hud.toast(`⛽ 沒油了！拖車費 NT$ ${SIM_CONFIG.towFeeNT.toLocaleString()} — 送往 ${dep.nameZh} 補給 ${SIM_CONFIG.towFuelLitres}L`, "warn");
@@ -742,10 +1011,10 @@ export class SimSession {
     } else {
       this.restProgressSec += dt;
       this.serviceProgressCurrent = Math.min(1, this.restProgressSec / SIM_CONFIG.restDurationSec);
-      this.servicePromptCurrent = `😴 休息中 Resting… ${Math.round(this.serviceProgressCurrent * 100)}%（放開中斷）`;
+      this.servicePromptCurrent = `😴 休息中 Resting… ${Math.ceil(Math.max(0, SIM_CONFIG.restDurationSec - this.restProgressSec))}s`;
       if (this.restProgressSec >= SIM_CONFIG.restDurationSec) {
         this.fatiguePct = 0;
-        hud.toast("😴 休息完成 — 疲勞歸零 Rested", "good");
+        hud.toast("😴 休息完畢！精神飽滿 — Fatigue reset to 0%", "good");
         this.endHold();
       }
     }
@@ -818,7 +1087,7 @@ export class SimSession {
   }
 
   private updateHud(tele: TruckTelemetry): void {
-    const { truck, hud, cameraRig } = this.deps;
+    const { world, truck, hud, cameraRig } = this.deps;
     const job = this.jobs.getState();
     const target = job.phase === "toDeliver" || job.phase === "unloading" ? job.to : job.from;
     const dx = target.zoneCenter.x - truck.x, dz = target.zoneCenter.z - truck.z;
@@ -835,6 +1104,10 @@ export class SimSession {
     else if (this.currentSpeedLimitKmh && Math.abs(truck.speed * 3.6) > this.currentSpeedLimitKmh) {
       prompt = `📷 測速照相！速限 ${this.currentSpeedLimitKmh} km/h — 時速 ${Math.round(Math.abs(truck.speed * 3.6))}（超速將罰款）`;
     }
+
+    const rq = world.queryRoadGraph(truck.x, truck.z);
+    const routeDistM = this.activeRoute?.found ? this.remainingRouteDistM : distM;
+
     hud.update({
       speedKmh: tele.speedKmh, gear: tele.gear, rpm: tele.rpm,
       fuelLitres: this.fuelLitres, fuelCapacityLitres: SIM_CONFIG.tankCapacityLitres,
@@ -842,10 +1115,17 @@ export class SimSession {
       money: this.jobs.money, job,
       targetX: target.zoneCenter.x, targetZ: target.zoneCenter.z,
       truckX: truck.x, truckZ: truck.z, truckYaw: truck.yaw,
-      distanceKmShown: distM * DISTANCE_SCALE_KM,
+      distanceKmShown: routeDistM * DISTANCE_SCALE_KM,
       offroad: tele.offroad, wrongWay: tele.wrongWay, hit: tele.hitSomething,
       loadingProgress: this.serviceProgressCurrent > 0 ? this.serviceProgressCurrent : job.zoneTimer > 0 ? clamp(job.zoneTimer / 1.4, 0, 1) : 0,
       prompt, cameraMode: cameraRig.getMode(),
+      activeRoute: this.activeRoute,
+      routePreference: this.routePreference,
+      nextTurn: this.nextTurnHint,
+      currentRouteCode: rq?.edge.routeCode ?? null,
+      currentRoadSpeedLimit: rq?.speedLimitKmh ?? null,
+      gradePct: rq ? rq.grade * 100 : 0,
+      elevationM: truck.y,
     });
   }
 }

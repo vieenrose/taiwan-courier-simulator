@@ -24,8 +24,8 @@ export const SIM_CONFIG = {
   townLimitKmh: 40,
   highwayLimitKmh: 80,
   lowFuelPct: 15,
-  /** World m -> "shown" km (single source of truth; imported by jobs.ts & main.ts). */
-  shownKmPerWorldMetre: 0.04,
+  /** World m -> "shown" East Taiwan km (1:6 scale on the ~30 km RoadGraph network). */
+  shownKmPerWorldMetre: 0.006,
 } as const;
 
 /** Single source of truth for truck fuel tank capacity (litres). */

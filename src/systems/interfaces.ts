@@ -50,6 +50,8 @@ export interface VehicleCameraAnchor {
   y: number;
   z: number;
   yaw: number;
+  pitch?: number;
+  inTunnel?: boolean;
   trailerX: number;
   trailerZ: number;
   trailerYaw: number;

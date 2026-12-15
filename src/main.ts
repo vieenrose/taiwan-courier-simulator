@@ -90,6 +90,11 @@ async function init(): Promise<void> {
     if (e.repeat) return;
 
     if (session.photoMode && (e.code === b.photo || e.code === "Escape")) { session.togglePhotoMode(false); return; }
+    if (session.worldMapOpen && (e.code === b.worldMap || e.code === "Escape")) { session.toggleWorldMap(false); return; }
+    if (e.code === b.worldMap && session.started && session.jobs.getState().phase !== "summary") {
+      session.toggleWorldMap(true);
+      return;
+    }
     if (e.code === b.photo && session.started) { session.togglePhotoMode(true); return; }
     if (e.code === b.camera && session.started) session.toggleCameraMode();
     if ((e.code === b.pause || e.code === "Escape") && session.started && session.jobs.getState().phase !== "summary") {
@@ -156,6 +161,11 @@ async function init(): Promise<void> {
     teleportNearDepot: (id: string, m = 70) => session.teleportNearDepot(id, m),
     teleportToService: (id: string) => session.teleportToService(id),
     teleportToSpeedCamera: (id: string) => session.teleportToSpeedCamera(id),
+    teleportToEdge: (edgeId: string, frac = 0.5, dir: 1 | -1 = 1) => session.teleportToEdge(edgeId, frac, dir),
+    teleportToJunction: (nodeId: string, m = 42, edgeId?: string) => session.teleportToJunction(nodeId, m, edgeId),
+    teleportToStraightRoad: () => session.teleportToStraightRoad(),
+    toggleWorldMap: (v?: boolean) => session.toggleWorldMap(v),
+    setRoutePreference: (p: "fastest" | "coastal" | "valley") => session.setRoutePreference(p),
     debugSetSim: (o: Record<string, unknown>) => session.debugSetSim(o),
     nextJob: () => hud.onNextJob?.(),
     resetTruckToRoad: () => session.resetTruckToRoad(),

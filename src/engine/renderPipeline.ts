@@ -92,6 +92,13 @@ export class ShadowCasterManager {
     this.forceDirty = true;
   }
 
+  /** Replace static candidate pool (used by Phase 1 spatial chunk streamer when active chunks change). */
+  replaceStaticCandidates(meshes: AbstractMesh[]): void {
+    if (!this.shadowGen) return;
+    this.staticCandidates.length = 0;
+    this.registerStaticCandidates(meshes);
+  }
+
   /** Force an immediate re-evaluation on next update (e.g. after teleporting or spawning GLB props). */
   markDirty(): void {
     this.forceDirty = true;
@@ -164,7 +171,7 @@ export interface RenderPipelineBundle {
   defaultPipeline: DefaultRenderingPipeline | null;
   ssaoPipeline: SSAO2RenderingPipeline | null;
   setSSAO: (enabled: boolean) => boolean;
-  update: (truckX: number, truckZ: number, nowMs: number) => void;
+  update: (truckX: number, truckZ: number, nowMs: number, truckY?: number, inTunnel?: boolean) => void;
 }
 
 /**
@@ -183,8 +190,8 @@ export async function createRenderPipeline(
     ? new Color4(0.55, 0.68, 0.80, 1)
     : new Color4(0.62, 0.74, 0.85, 1);
   scene.fogMode = Scene.FOGMODE_EXP2;
-  scene.fogDensity = IS_LOW ? 0.00045 : 0.00038;
-  scene.fogColor = new Color3(0.84, 0.82, 0.72);
+  scene.fogDensity = IS_LOW ? 0.00028 : 0.00022;
+  scene.fogColor = new Color3(0.80, 0.84, 0.80);
 
   if (!IS_LOW) {
     buildSky(scene);
@@ -281,8 +288,13 @@ export async function createRenderPipeline(
     return true;
   };
 
-  const update = (truckX: number, truckZ: number, nowMs: number) => {
-    sun.position.set(truckX + 210, IS_LOW ? 95 : 86, truckZ - 62);
+  const update = (truckX: number, truckZ: number, nowMs: number, truckY = 0, inTunnel = false) => {
+    sun.position.set(truckX + 210, truckY + (IS_LOW ? 95 : 86), truckZ - 62);
+    // Subtle enclosed lighting transition inside 玉長隧道 (still bright & legible!)
+    const targetHemi = inTunnel ? (IS_LOW ? 0.42 : 0.28) : (IS_LOW ? 0.88 : 0.56);
+    const targetSun = inTunnel ? (IS_LOW ? 0.55 : 0.65) : (IS_LOW ? 2.2 : 3.1);
+    hemi.intensity += (targetHemi - hemi.intensity) * 0.16;
+    sun.intensity += (targetSun - sun.intensity) * 0.16;
     shadowManager.update(truckX, truckZ, nowMs);
   };
 

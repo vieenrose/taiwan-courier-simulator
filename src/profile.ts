@@ -14,13 +14,13 @@ export type CameraModePref = "chase" | "cab";
 export interface Keybinds {
   throttle: string; brake: string; steerLeft: string; steerRight: string;
   handbrake: string; interact: string; camera: string; pause: string;
-  reset: string; horn: string; mute: string; photo: string;
+  reset: string; horn: string; mute: string; photo: string; worldMap: string;
 }
 
 export const DEFAULT_KEYBINDS: Keybinds = {
   throttle: "KeyW", brake: "KeyS", steerLeft: "KeyA", steerRight: "KeyD",
   handbrake: "Space", interact: "KeyE", camera: "KeyC", pause: "KeyP",
-  reset: "KeyR", horn: "KeyH", mute: "KeyM", photo: "KeyF",
+  reset: "KeyR", horn: "KeyH", mute: "KeyN", photo: "KeyF", worldMap: "KeyM",
 };
 
 export interface ProfileData {
@@ -86,6 +86,11 @@ export function sanitizeProfile(raw: unknown): ProfileData {
   (Object.keys(DEFAULT_KEYBINDS) as (keyof Keybinds)[]).forEach((k) => {
     d.keybinds[k] = code(binds[k], DEFAULT_KEYBINDS[k]);
   });
+  // Migrate legacy Phase-0 saves where KeyM was mute before World Map (M) was added
+  if (!binds.worldMap && d.keybinds.mute === "KeyM") {
+    d.keybinds.mute = "KeyN";
+    d.keybinds.worldMap = "KeyM";
+  }
   d.vehicle.fuelLitres = num(veh.fuelLitres, TANK_CAPACITY_LITRES, 0, TANK_CAPACITY_LITRES);
   d.vehicle.truckDamagePct = num(veh.truckDamagePct, 0, 0, 100);
   d.vehicle.fatiguePct = num(veh.fatiguePct, 0, 0, 100);

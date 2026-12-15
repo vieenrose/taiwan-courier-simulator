@@ -200,9 +200,10 @@ class SharedWheelFactory {
 export class Truck {
   scene: Scene;
   // tractor state: origin at rear tandem axle midpoint, ground level
-  x = 0; z = 0; yaw = 0; speed = 0;
+  x = 0; y = 0; z = 0; yaw = 0; pitch = 0; speed = 0;
   // trailer state: axle midpoint
-  trailerX = 0; trailerZ = 0; trailerYaw = 0; trailerSpeed = 0;
+  trailerX = 0; trailerY = 0; trailerZ = 0; trailerYaw = 0; trailerPitch = 0; trailerSpeed = 0;
+  private groundHeightFn: (x: number, z: number) => number = () => 0;
   wheelbase = 3.9;          // front axle to rear tandem midpoint
   kingpinToTrailerAxle = 7.4;
   hitchAheadOfRearAxle = 0.5; // fifth wheel ahead of tractor origin
@@ -1304,6 +1305,12 @@ export class Truck {
   }
 
 
+  setGroundHeightProvider(fn: (x: number, z: number) => number) {
+    this.groundHeightFn = fn;
+    this.updateElevationAndPitch(1);
+    this.syncMeshes(0);
+  }
+
   setPose(x: number, z: number, yaw: number) {
     this.x = x; this.z = z; this.yaw = yaw; this.speed = 0;
     const fwd = { x: Math.sin(yaw), z: Math.cos(yaw) };
@@ -1316,7 +1323,34 @@ export class Truck {
     this.steerAngle = 0;
     this.brakeHoldLatched = false;
     this.lastThrottle = 0;
+    this.updateElevationAndPitch(1);
     this.syncMeshes(0);
+  }
+
+  private updateElevationAndPitch(blend: number) {
+    const getH = this.groundHeightFn;
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    const frontY = getH(this.x + fx * this.wheelbase, this.z + fz * this.wheelbase);
+    const rearY = getH(this.x, this.z);
+    const targetY = rearY;
+    const targetPitch = clamp(Math.atan2(frontY - rearY, this.wheelbase), -0.22, 0.22);
+
+    const h = this.hitch();
+    const hitchY = getH(h.x, h.z);
+    const trailerRearY = getH(this.trailerX, this.trailerZ);
+    const targetTrailerPitch = clamp(Math.atan2(hitchY - trailerRearY, this.kingpinToTrailerAxle), -0.22, 0.22);
+
+    if (blend >= 0.99) {
+      this.y = targetY;
+      this.pitch = targetPitch;
+      this.trailerY = hitchY;
+      this.trailerPitch = targetTrailerPitch;
+    } else {
+      this.y += (targetY - this.y) * blend;
+      this.pitch += (targetPitch - this.pitch) * blend;
+      this.trailerY += (hitchY - this.trailerY) * blend;
+      this.trailerPitch += (targetTrailerPitch - this.trailerPitch) * blend;
+    }
   }
 
   private hitch(): { x: number; z: number } {
@@ -1330,7 +1364,9 @@ export class Truck {
     offroad: boolean; wrongWay: boolean;
     colliders: Collider[]; cones: ConeProp[];
     onKnockCone?: (c: ConeProp, x: number, z: number) => void;
+    getGroundHeight?: (x: number, z: number) => number;
   }) {
+    if (opts.getGroundHeight) this.groundHeightFn = opts.getGroundHeight;
     this.hitSomething = false; this.knockedConeFlag = false;
     this.offroad = opts.offroad; this.wrongWay = opts.wrongWay;
 
@@ -1351,14 +1387,20 @@ export class Truck {
     const rate = input.steer !== 0 ? 2.6 : 3.6;
     this.steerAngle += clamp(steerTarget - this.steerAngle, -rate * dt, rate * dt);
 
-    // --- longitudinal: engine / brake-with-stop-latch / drag ---
+    // --- longitudinal: engine / brake-with-stop-latch / drag + gentle 3D grade resistance ---
     this.lastThrottle = input.throttle;
     const longRes = stepLongitudinal(
       { speed: this.speed, brakeHoldLatched: this.brakeHoldLatched },
       { throttle: input.throttle, brake: input.brake, handbrake: input.handbrake, offroad: opts.offroad },
       dt,
     );
-    this.speed = longRes.speed;
+    // Gentle tangible hill grade pull while moving (keep stopped truck planted on hills!)
+    let nextSpeed = longRes.speed;
+    if (Math.abs(nextSpeed) > 0.35 && !input.handbrake && input.brake < 0.2) {
+      const gradeDrag = Math.sin(this.pitch) * 3.8 * dt;
+      nextSpeed = Math.max(nextSpeed > 0 ? 0.1 : -8, nextSpeed - gradeDrag);
+    }
+    this.speed = nextSpeed;
     this.brakeHoldLatched = longRes.brakeHoldLatched;
     this.accelSmoothed += (longRes.accel - this.accelSmoothed) * Math.min(1, dt * 5);
 
@@ -1481,9 +1523,13 @@ export class Truck {
     return offsets.map((o) => ({ x: cx + fx * o, z: cz + fz * o, r }));
   }
 
-  private syncMeshes(_dt: number) {
-    this.tractorRoot.position.set(this.x, 0.12, this.z);
-    this.tractorRoot.rotation.y = this.yaw;
+  private syncMeshes(dt: number) {
+    if (dt > 0) {
+      this.updateElevationAndPitch(Math.min(1, dt * 16));
+    }
+    this.tractorRoot.position.set(this.x, this.y + 0.12, this.z);
+    // Babylon LH Euler order Y-X-Z: yaw around Y, then -pitch around local X tilts nose UP on uphill climb!
+    this.tractorRoot.rotation.set(-this.pitch, this.yaw, 0);
     // subtle body roll/pitch from accel & steering
     const rollAmt = clamp(-this.steerAngle * Math.abs(this.speed) * 0.004, -0.05, 0.05);
     const pitchAmt = clamp(this.accelSmoothed * 0.006, -0.04, 0.04);
@@ -1495,9 +1541,12 @@ export class Truck {
     for (const s of this.trailerSpinners) s.rotation.x = this.trailerWheelSpin;
 
     const h = this.hitch();
-    this.trailerRoot.position.set(h.x, 0.12, h.z);
-    this.trailerRoot.rotation.y = this.trailerYaw;
-    this.trailerRoot.rotation.z = clamp(-wrapAngle(this.yaw - this.trailerYaw) * Math.abs(this.trailerSpeed) * 0.002, -0.04, 0.04);
+    this.trailerRoot.position.set(h.x, this.trailerY + 0.12, h.z);
+    this.trailerRoot.rotation.set(
+      -this.trailerPitch,
+      this.trailerYaw,
+      clamp(-wrapAngle(this.yaw - this.trailerYaw) * Math.abs(this.trailerSpeed) * 0.002, -0.04, 0.04),
+    );
   }
 
   setCabVisible(v: boolean) {
