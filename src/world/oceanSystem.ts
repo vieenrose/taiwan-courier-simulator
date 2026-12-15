@@ -95,6 +95,15 @@ float waveHeight(vec2 p, float t) {
   return a + b + c + d + e;
 }
 
+// Normal from finite differences at one scale (used at two incommensurate
+// scales whose ratio is e^1 = 2.718 so the patterns never lock into a grid).
+vec3 waveNormal(vec2 p, float t, float eps, float strength) {
+  float h0 = waveHeight(p, t);
+  float hx = waveHeight(p + vec2(eps, 0.0), t);
+  float hz = waveHeight(p + vec2(0.0, eps), t);
+  return normalize(vec3((h0 - hx) * strength / eps, 1.0, (h0 - hz) * strength / eps));
+}
+
 void main() {
   if (vDepth < -0.35) discard;
 
@@ -102,13 +111,17 @@ void main() {
   vec3 V = normalize(uCameraPos - vWorldPos);
   float dist = length(uCameraPos - vWorldPos);
 
-  // Analytical dual-normal finite-difference wave normal
+  // Two-scale wave normals at an irrational ratio (eps vs eps*e): broad
+  // swell facets plus fine chop, distance-faded so distant water stays calm
+  // and horizon-dissolved instead of sparkling noise.
   float eps = mix(0.55, 2.1, clamp(dist / 1500.0, 0.0, 1.0));
   float h0 = waveHeight(p, uTime);
-  float hx = waveHeight(p + vec2(eps, 0.0), uTime);
-  float hz = waveHeight(p + vec2(0.0, eps), uTime);
-  float normalScale = mix(0.66, 0.24, clamp(dist / 2200.0, 0.0, 1.0));
-  vec3 N = normalize(vec3((h0 - hx) * normalScale / eps * 3.4, 1.0, (h0 - hz) * normalScale / eps * 3.4));
+  float nearFade = 1.0 - clamp(dist / 2200.0, 0.0, 1.0);
+  float nScaleNear = mix(0.30, 0.52, nearFade);
+  float nScaleFar = mix(0.55, 0.85, nearFade);
+  vec3 nFine = waveNormal(p, uTime, eps, nScaleNear * 3.4);
+  vec3 nSwell = waveNormal(p, uTime, eps * 2.71828, nScaleFar * 3.4);
+  vec3 N = normalize(mix(nSwell, nFine, 0.55));
 
   vec3 L = normalize(uSunDir);
 
@@ -137,13 +150,16 @@ void main() {
   float sss = pow(max(0.0, dot(V, -L + N * 0.48)), 3.2) * smoothstep(-0.22, 0.24, vWaveH + 0.14);
   waterBody += vec3(0.04, 0.24, 0.22) * sss * (0.45 + 0.55 * (1.0 - deepT)) * uDayFactor;
 
-  // Schlick Fresnel sky reflection synced to live 24h sky dome
+  // Schlick Fresnel (F0 = 0.02 for water) sky reflection synced to live sky,
+  // plus a grazing-angle horizon wash so the sea melts into the sky dome.
   float ndv = max(dot(N, V), 0.0);
-  float fresnel = 0.03 + 0.90 * pow(1.0 - ndv, 4.4);
+  float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
   vec3 R = reflect(-V, N);
   float skyElev = clamp(R.y, 0.0, 1.0);
   vec3 skyRefl = mix(uSkyHorizon, uSkyZenith, pow(skyElev, 0.55));
-  vec3 col = mix(waterBody, skyRefl, fresnel * 0.80);
+  vec3 col = mix(waterBody, skyRefl, clamp(fresnel * 0.92, 0.0, 1.0));
+  float graze = pow(1.0 - ndv, 3.0);
+  col = mix(col, uSkyHorizon * (0.35 + 0.65 * uDayFactor), graze * 0.38);
 
   // Sun / moon specular glints across wave facets
   vec3 H = normalize(L + V);
@@ -152,23 +168,26 @@ void main() {
   float specBroad = pow(ndh, 36.0) * (0.06 + 0.20 * uDayFactor);
   col += uSunColor * (specSharp + specBroad);
 
-  // Multi-band breaking Pacific shoreline surf & lacy foam (vDepth in [0..5.2 m])
-  float shoreZone = 1.0 - smoothstep(0.0, 5.2, max(0.0, vDepth));
+  // Depth/SDF-driven animated shore foam: an oscillating surge term shifts
+  // the effective depth contours in/out so the waterline breathes, and two
+  // breaking trains at incommensurate frequencies roll shoreward over it.
+  float surge = sin(uTime * 0.85 + fbm(p * 0.018) * 5.0) * 0.38
+              + sin(uTime * 0.53 + 1.7) * 0.18;
+  float effDepth = vDepth + surge * (1.0 - smoothstep(0.0, 3.0, max(0.0, vDepth)));
+  float shoreZone = 1.0 - smoothstep(0.0, 5.2, max(0.0, effDepth));
   if (shoreZone > 0.01) {
     float foamLarge = fbm(p * 0.085 + vec2(uTime * 0.32, -uTime * 0.16));
     float foamLace  = fbm(p * 0.34 - vec2(uTime * 0.48, uTime * 0.24));
-    // Two staggered incoming breaking wave trains rolling shoreward
-    float waveTrain1 = sin(vDepth * 2.15 + uTime * 2.25 + foamLarge * 3.1) * 0.5 + 0.5;
-    float waveTrain2 = sin(vDepth * 3.40 + uTime * 1.75 - foamLarge * 2.4 + 1.8) * 0.5 + 0.5;
+    float waveTrain1 = sin(effDepth * 2.17 + uTime * 2.31 + foamLarge * 3.1) * 0.5 + 0.5;
+    float waveTrain2 = sin(effDepth * 3.71 + uTime * 1.73 - foamLarge * 2.4 + 1.8) * 0.5 + 0.5;
     float breaker1 = smoothstep(0.56, 0.92, waveTrain1) * shoreZone;
-    float breaker2 = smoothstep(0.62, 0.95, waveTrain2) * (1.0 - smoothstep(0.0, 2.8, max(0.0, vDepth)));
-    // Thick churning swash right on the cobble edge
-    float swash = (1.0 - smoothstep(0.0, 1.05, max(0.0, vDepth))) * (0.68 + 0.45 * foamLace);
-    // Lacy trailing foam webs behind breaking crests
+    float breaker2 = smoothstep(0.62, 0.95, waveTrain2) * (1.0 - smoothstep(0.0, 2.8, max(0.0, effDepth)));
+    // Bright waterline edge where the surge meets the cobble SDF contour
+    float waterline = 1.0 - smoothstep(0.0, 0.55, abs(effDepth - 0.12));
+    float swash = (1.0 - smoothstep(0.0, 1.05, max(0.0, effDepth))) * (0.68 + 0.45 * foamLace);
     float laceWeb = smoothstep(0.46, 0.76, foamLace) * shoreZone * 0.62;
-    float foamAmt = clamp(breaker1 * (0.55 + 0.60 * foamLace) + breaker2 * 0.72 + swash + laceWeb * 0.42, 0.0, 1.0);
-    // Feather smoothly into wet cobble shoreline
-    float beachFade = smoothstep(-0.30, 0.12, vDepth);
+    float foamAmt = clamp(breaker1 * (0.55 + 0.60 * foamLace) + breaker2 * 0.72 + swash + laceWeb * 0.42 + waterline * 0.35, 0.0, 1.0);
+    float beachFade = smoothstep(-0.30, 0.12, effDepth);
     vec3 foamColor = mix(vec3(0.14, 0.18, 0.24), vec3(0.92, 0.96, 0.98), dayLit);
     col = mix(col, foamColor, foamAmt * beachFade * 0.92);
   }
