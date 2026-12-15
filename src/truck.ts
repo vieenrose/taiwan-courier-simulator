@@ -1,6 +1,7 @@
 import {
   Scene, Vector3, MeshBuilder, StandardMaterial, Color3, TransformNode,
   Color4, DynamicTexture, Mesh, VertexData, Quaternion, Plane, Texture, Constants,
+  AbstractMesh,
 } from "@babylonjs/core";
 import {
   solidMaterial, trailerSideMaterial, shopSignMaterial, plateMaterial,
@@ -10,6 +11,7 @@ import { USE_PBR, USE_SURFACE_DETAIL } from "./quality";
 import type { Collider, ConeProp } from "./world";
 import { LHD_DRIVER_LOCAL_X, clamp, wrapAngle } from "./engine/coords";
 import { stepLongitudinal, computeEngineTelemetry } from "./engine/drivetrain";
+import { mergeNodeChildrenByMaterial } from "./engine/meshOptimizer";
 export { clamp, wrapAngle };
 
 export interface DriveInput {
@@ -106,41 +108,101 @@ function wheelMaterials(scene: Scene, prefix: string) {
 }
 type WheelMats = ReturnType<typeof wheelMaterials>;
 
-/** One Ø1.05 m wheel (v4): lathed tyre with bulged sidewalls + tread
- *  texture, rim barrel, dished steel face recessed inset from the
- *  sidewall, protruding hub + cap + 8 lug nuts on the outer face.
- *  `side` = +1 for vehicle-left (+X) wheels. Returns the spin node. */
-function buildWheelSpin(scene: Scene, mats: WheelMats, side: number, width = 0.34) {
-  const spin = new TransformNode("wheelSpin", scene);
-  const hw = width / 2;
-  const profile = [
-    [0.29, -0.13], [0.38, -0.16], [0.46, -0.145], [0.505, -0.10], [0.525, -0.045],
-    [0.525, 0.045], [0.505, 0.10], [0.46, 0.145], [0.38, 0.16], [0.29, 0.13],
-  ].map(([r, a]) => new Vector3(r, a, 0));
-  const tyre = MeshBuilder.CreateLathe("tyre", { shape: profile, tessellation: 28 }, scene);
-  tyre.material = mats.tyreMat; tyre.rotation.z = Math.PI / 2; tyre.parent = spin; tyre.receiveShadows = true;
-  const barrel = MeshBuilder.CreateCylinder("rimBarrel", { diameter: 0.56, height: width - 0.08, tessellation: 20 }, scene);
-  barrel.material = mats.rimMat; barrel.rotation.z = Math.PI / 2; barrel.parent = spin;
-  const faceAxial = side * (hw - 0.07);
-  const face = MeshBuilder.CreateCylinder("rimFace", { diameter: 0.56, height: 0.03, tessellation: 24 }, scene);
-  face.material = mats.rimFaceMat; face.rotation.z = Math.PI / 2; face.position.x = faceAxial; face.parent = spin;
-  const lip = MeshBuilder.CreateTorus("rimLip", { diameter: 0.545, thickness: 0.035, tessellation: 20 }, scene);
-  lip.material = mats.rimMat; lip.rotation.y = Math.PI / 2; lip.position.x = faceAxial - side * 0.012; lip.parent = spin;
-  const hub = MeshBuilder.CreateCylinder("hub", { diameter: 0.24, height: 0.13, tessellation: 14 }, scene);
-  hub.material = mats.hubMat; hub.rotation.z = Math.PI / 2; hub.position.x = side * (hw - 0.04); hub.parent = spin;
-  const cap = MeshBuilder.CreateCylinder("hubCap", { diameter: 0.15, height: 0.06, tessellation: 14 }, scene);
-  cap.material = mats.rimMat; cap.rotation.z = Math.PI / 2; cap.position.x = side * (hw + 0.005); cap.parent = spin;
-  for (let li = 0; li < 8; li++) {
-    const a = (li / 8) * Math.PI * 2 + 0.2;
-    const lug = MeshBuilder.CreateCylinder("lugNut", { diameter: 0.048, height: 0.055, tessellation: 6 }, scene);
-    lug.material = mats.lugMat; lug.rotation.z = Math.PI / 2;
-    lug.position.set(side * (hw + 0.002), Math.cos(a) * 0.155, Math.sin(a) * 0.155);
-    lug.parent = spin;
+/**
+ * Instanced wheel factory shared across all 12 tractor + trailer wheels.
+ * Collapses 156 individual meshes (including 96 individual lug nuts) into
+ * 3 batched master meshes (tyre, rim face, merged steel hub+barrel+8 lugs)
+ * instantiated via createInstance() -> 3 draw calls total for all 12 wheels!
+ */
+class SharedWheelFactory {
+  private readonly tyreProto: Mesh;
+  private readonly rimFaceProto: Mesh;
+  private readonly steelProto: Mesh;
+  private usedMaster = false;
+  readonly tyreShadowMeshes: AbstractMesh[] = [];
+
+  constructor(scene: Scene, mats: WheelMats, width = 0.34) {
+    const hw = width / 2;
+    const profile = [
+      [0.29, -0.13], [0.38, -0.16], [0.46, -0.145], [0.505, -0.10], [0.525, -0.045],
+      [0.525, 0.045], [0.505, 0.10], [0.46, 0.145], [0.38, 0.16], [0.29, 0.13],
+    ].map(([r, a]) => new Vector3(r, a, 0));
+    const tyre = MeshBuilder.CreateLathe("wheelTyreProto", { shape: profile, tessellation: 24 }, scene);
+    tyre.material = mats.tyreMat;
+    tyre.rotation.z = Math.PI / 2;
+    tyre.bakeCurrentTransformIntoVertices();
+    tyre.receiveShadows = true;
+    tyre.isPickable = false;
+    this.tyreProto = tyre;
+
+    const faceAxial = hw - 0.07;
+    const face = MeshBuilder.CreateCylinder("wheelRimFaceProto", { diameter: 0.56, height: 0.03, tessellation: 20 }, scene);
+    face.material = mats.rimFaceMat;
+    face.rotation.z = Math.PI / 2;
+    face.position.x = faceAxial;
+    face.bakeCurrentTransformIntoVertices();
+    face.isPickable = false;
+    this.rimFaceProto = face;
+
+    // Merge barrel + lip + hub + cap + inner disc + 8 lug nuts into ONE steel mesh
+    const steelParts: Mesh[] = [];
+    const barrel = MeshBuilder.CreateCylinder("rimBarrel", { diameter: 0.56, height: width - 0.08, tessellation: 18 }, scene);
+    barrel.rotation.z = Math.PI / 2;
+    steelParts.push(barrel);
+    const lip = MeshBuilder.CreateTorus("rimLip", { diameter: 0.545, thickness: 0.035, tessellation: 18 }, scene);
+    lip.rotation.y = Math.PI / 2; lip.position.x = faceAxial - 0.012;
+    steelParts.push(lip);
+    const hub = MeshBuilder.CreateCylinder("hub", { diameter: 0.24, height: 0.13, tessellation: 12 }, scene);
+    hub.rotation.z = Math.PI / 2; hub.position.x = hw - 0.04;
+    steelParts.push(hub);
+    const cap = MeshBuilder.CreateCylinder("hubCap", { diameter: 0.15, height: 0.06, tessellation: 12 }, scene);
+    cap.rotation.z = Math.PI / 2; cap.position.x = hw + 0.005;
+    steelParts.push(cap);
+    const inner = MeshBuilder.CreateCylinder("rimInner", { diameter: 0.57, height: 0.03, tessellation: 18 }, scene);
+    inner.rotation.z = Math.PI / 2; inner.position.x = -(hw - 0.07);
+    steelParts.push(inner);
+    for (let li = 0; li < 8; li++) {
+      const a = (li / 8) * Math.PI * 2 + 0.2;
+      const lug = MeshBuilder.CreateCylinder("lugNut", { diameter: 0.048, height: 0.055, tessellation: 6 }, scene);
+      lug.rotation.z = Math.PI / 2;
+      lug.position.set(hw + 0.002, Math.cos(a) * 0.155, Math.sin(a) * 0.155);
+      steelParts.push(lug);
+    }
+    const mergedSteel = Mesh.MergeMeshes(steelParts, true, true, undefined, false, false)!;
+    mergedSteel.name = "wheelSteelProto";
+    mergedSteel.material = mats.rimMat;
+    mergedSteel.isPickable = false;
+    this.steelProto = mergedSteel;
   }
-  // inner closing disc so the lathe bore never shows hollow from behind
-  const inner = MeshBuilder.CreateCylinder("rimInner", { diameter: 0.57, height: 0.03, tessellation: 20 }, scene);
-  inner.material = mats.hubMat; inner.rotation.z = Math.PI / 2; inner.position.x = -side * (hw - 0.07); inner.parent = spin;
-  return spin;
+
+  /** Create one spinning wheel node oriented with its outer rim/lugs facing `side` (+1 = +X, -1 = -X). */
+  spawn(scene: Scene, side: number, tag: string): TransformNode {
+    const spin = new TransformNode(`wheelSpin_${tag}`, scene);
+    const orient = new TransformNode(`wheelOrient_${tag}`, scene);
+    orient.parent = spin;
+    if (side < 0) orient.rotation.y = Math.PI; // positive-scale flip: outer face now points -X
+
+    if (!this.usedMaster) {
+      this.usedMaster = true;
+      this.tyreProto.parent = orient;
+      this.rimFaceProto.parent = orient;
+      this.steelProto.parent = orient;
+      this.tyreShadowMeshes.push(this.tyreProto);
+    } else {
+      const t = this.tyreProto.createInstance(`wheelTyre_${tag}`);
+      t.parent = orient;
+      t.receiveShadows = true;
+      t.isPickable = false;
+      const f = this.rimFaceProto.createInstance(`wheelRimFace_${tag}`);
+      f.parent = orient;
+      f.isPickable = false;
+      const s = this.steelProto.createInstance(`wheelSteel_${tag}`);
+      s.parent = orient;
+      s.isPickable = false;
+      this.tyreShadowMeshes.push(t);
+    }
+    return spin;
+  }
 }
 
 export class Truck {
@@ -178,11 +240,44 @@ export class Truck {
   private indicatorOn = false;
   private blinkT = 0;
   private contactShadowMat!: StandardMaterial;
+  private wheelFactory!: SharedWheelFactory;
+  private heroShadowCasters: AbstractMesh[] = [];
 
   constructor(scene: Scene) {
     this.scene = scene;
+    this.wheelFactory = new SharedWheelFactory(scene, wheelMaterials(scene, "tw"));
     this.buildTractor();
     this.buildTrailer();
+    this.optimizeStaticSubmeshes();
+  }
+
+  /** Structural hero meshes eligible to cast shadows (cab shell, chassis, trailer hull & tyres — ZERO lugs/decals). */
+  getHeroShadowCasters(): AbstractMesh[] {
+    return this.heroShadowCasters;
+  }
+
+  private optimizeStaticSubmeshes() {
+    const exclude = new Set<Mesh>(this.brakeGlowMeshes);
+    const excludeRe = /contactShadow|archShadow|PanelDecal|brakeGlow/i;
+    const cabMerged = mergeNodeChildrenByMaterial(this.cabGroup, "truckCab", { exclude, excludePattern: excludeRe });
+    const chassisMerged = mergeNodeChildrenByMaterial(this.bodyRollNode, "truckChassis", { exclude, excludePattern: excludeRe });
+    mergeNodeChildrenByMaterial(this.cabInterior, "truckInterior", { exclude, excludePattern: excludeRe });
+    const trailerMerged = mergeNodeChildrenByMaterial(this.trailerRoot, "truckTrailer", { exclude, excludePattern: excludeRe });
+
+    // Pick only substantial structural body/hull meshes + instanced tyres as shadow casters
+    const isStructural = (m: Mesh) => {
+      if (excludeRe.test(m.name) || m.name === "windshield") return false;
+      m.computeWorldMatrix(true);
+      const ext = m.getBoundingInfo().boundingBox.extendSize;
+      return Math.max(ext.x, ext.y, ext.z) >= 0.45;
+    };
+    const casters: AbstractMesh[] = [];
+    for (const m of [...cabMerged, ...chassisMerged, ...trailerMerged]) {
+      if (isStructural(m)) casters.push(m);
+    }
+    // Add the batched tyre prototype + instances so wheels ground the truck with crisp tyre contact shadows
+    casters.push(...this.wheelFactory.tyreShadowMeshes);
+    this.heroShadowCasters = casters;
   }
 
   private buildTractor() {
@@ -348,7 +443,6 @@ export class Truck {
     const grilleDarkMat = solidMaterial(scene, "grilleDarkMat", "#2e343c");
     grilleDarkMat.specularColor = new Color3(0.25, 0.27, 0.3); grilleDarkMat.backFaceCulling = false;
     const slotDarkMat = solidMaterial(scene, "grilleSlotMat", "#14171b");
-    const wheelMats = wheelMaterials(scene, "tw");
     const trimMat = solidMaterial(scene, "cabTrimMat", "#1e2126");
     const amberMat = solidMaterial(scene, "amberMat", "#e08a1e", { emissive: "#6b3a04", mutable: true });
     this.indicatorMats.push({ mat: amberMat, base: (amberMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
@@ -988,11 +1082,12 @@ export class Truck {
     // texture, sidewall rings, recessed Ø0.57 steel rim (22.5 in),
     // hub + cap + 8 lug nuts on the outer face only. Steer at the
     // physics wheelbase z3.90; bogies at real 6x4 stations. ----
+    let twIdx = 0;
     const makeWheel = (x: number, z: number, steered: boolean) => {
       const pivot = new TransformNode("wheelPivot", scene);
       pivot.position.set(x, 0.525, z); pivot.parent = root;
       const side = x < 0 ? -1 : 1;
-      const spin = buildWheelSpin(scene, wheelMats, side);
+      const spin = this.wheelFactory.spawn(scene, side, `tr_${twIdx++}`);
       spin.parent = pivot;
       if (steered) this.frontWheelPivots.push(pivot);
       this.wheelSpinners.push(spin);
@@ -1189,9 +1284,9 @@ export class Truck {
     // physics kingpin->axle reference). Same Ø1.05 wheel build as the
     // tractor: tread texture, sidewall rings, recessed steel rim,
     // hub + 8 lug nuts on the outer face.
-    const trailerWheelMats = wheelMaterials(scene, "trw");
+    let trwIdx = 0;
     const makeWheel = (x: number, z: number) => {
-      const spin = buildWheelSpin(scene, trailerWheelMats, x < 0 ? -1 : 1);
+      const spin = this.wheelFactory.spawn(scene, x < 0 ? -1 : 1, `tl_${trwIdx++}`);
       spin.position.set(x, 0.525, z); spin.parent = root;
       this.trailerSpinners.push(spin);
     };

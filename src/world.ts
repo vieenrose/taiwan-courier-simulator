@@ -1,6 +1,6 @@
 import {
   Scene, Vector3, MeshBuilder, StandardMaterial, Color3, VertexData, TransformNode,
-  Curve3, Mesh, PhysicsAggregate, PhysicsShapeType, PhysicsMotionType, Quaternion, InstancedMesh,
+  Curve3, Mesh, AbstractMesh, PhysicsAggregate, PhysicsShapeType, PhysicsMotionType, Quaternion,
   Texture, VertexBuffer,
 } from "@babylonjs/core";
 import {
@@ -12,6 +12,7 @@ import { buildSceneryDetail } from "./scenery";
 import { worldLeftFromYaw, worldRightFromYaw } from "./engine/coords";
 import type { AssetManager, SpawnGlbTransform } from "./engine/assetManager";
 import { MaterialRegistry } from "./engine/materialRegistry";
+import { mergeNodeChildrenByMaterial, optimizeStaticWorldMeshes } from "./engine/meshOptimizer";
 
 export interface DepotDef {
   id: string; nameZh: string; nameEn: string;
@@ -94,6 +95,7 @@ export class World {
     this.buildTrafficAndCones();
     this.buildGuardrailsPolesBridgeStore();
     buildSceneryDetail(this);
+    this.optimizeStaticMeshes();
   }
 
   private buildRoadData() {
@@ -374,7 +376,6 @@ export class World {
         crate.material = crateMat;
         const wp = toWorld(ox, oz); wp.y = 0.12 + 0.58 + oy;
         crate.position.copyFrom(wp); crate.rotation.y = yaw + ox * 0.01;
-        this.addDynamicProp(crate, PhysicsShapeType.BOX, 6);
         if (oy === 0) this.colliders.push({ x: wp.x, z: wp.z, r: 1.0, label: "crates" });
       }
       for (const [ox, oz] of [[22, 10], [23.2, 11.6], [21, 18]] as [number, number][]) {
@@ -382,7 +383,6 @@ export class World {
         barrel.material = barrelMat;
         const wp = toWorld(ox, oz); wp.y = 0.8;
         barrel.position.copyFrom(wp);
-        this.addDynamicProp(barrel, PhysicsShapeType.CYLINDER, 8);
         this.colliders.push({ x: wp.x, z: wp.z, r: 0.8, label: "barrels" });
       }
 
@@ -1500,6 +1500,7 @@ export class World {
       const hl = MeshBuilder.CreateBox(name + "Headlight", { width: 0.34, height: 0.18, depth: 0.08 }, scene);
       hl.material = lightMat; hl.position.set(lx, 0.75 * hgt, len / 2 + 0.02); hl.parent = root;
     }
+    mergeNodeChildrenByMaterial(root, name);
     return root;
   }
 
@@ -1582,6 +1583,7 @@ export class World {
       hubc.material = capMatT; hubc.rotation.z = Math.PI / 2;
       hubc.position.set(wx, 0.51, wz); hubc.parent = root;
     }
+    mergeNodeChildrenByMaterial(root, name);
     return root;
   }
 
@@ -1775,6 +1777,56 @@ export class World {
 
     this.glbPropMeshes.push(...spawned);
     return spawned;
+  }
+
+  /**
+   * Merge static world meshes into 160 m spatial cells grouped by material, and
+   * freeze world matrices on all static meshes to eliminate redundant per-frame
+   * matrix updates and collapse draw calls well below 300 on Medium & High.
+   */
+  private optimizeStaticMeshes() {
+    const dynamicRoots = new Set<TransformNode>([
+      ...this.traffic.map((t) => t.node),
+      ...this.cones.map((c) => c.node),
+      ...Array.from(this.beacons.values()),
+    ]);
+    const isUnderDynamic = (m: AbstractMesh): boolean => {
+      let cur = m.parent;
+      while (cur) {
+        if (dynamicRoots.has(cur as TransformNode)) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+    const keepSeparateRe =
+      /^(ground|roadMesh|roadShoulder|ocean|shore|zone_|serviceZone_|fuelZone|beacon|skyDome|sunDisc|powerWires|cone|traffic|shopSign|signBoard|welcomeSign|depotSign|svcSign|gasSign|templeSign|storeSign|warnBoard|speedWarnBoard|speedLimitBoard|kmFace|guardrail|utilityPoles|utilityPoleArms|streetlight|seawall|treeTrunks|treeCanopies|palmFronds|roadsideBushes|rocks|tetrapods|mountain|ridge|headland)/i;
+
+    optimizeStaticWorldMeshes(this.scene, {
+      cellSize: 160,
+      excludeMesh: (m) =>
+        isUnderDynamic(m) ||
+        Boolean(m.metadata?.text) ||
+        keepSeparateRe.test(m.name),
+      skipFreeze: (m) =>
+        isUnderDynamic(m) ||
+        /^(skyDome|sunDisc|beacon|cone|traffic)/i.test(m.name),
+    });
+  }
+
+  /** Eligible structural static world meshes for distance-culled CSM shadow casting. */
+  getStaticShadowCandidates(): AbstractMesh[] {
+    const out: AbstractMesh[] = [];
+    const skipRe =
+      /^(ground|roadMesh|roadShoulder|ocean|shore|zone_|serviceZone_|fuelZone|beacon|skyDome|sunDisc|powerWires|traffic|cone|tractor|trailer|truck|wheel|cab|steering|dash|seat|reflectorStud|grassTuft|delineator)/i;
+    for (const m of this.scene.meshes) {
+      if (m.isDisposed() || !m.isVisible || !m.isEnabled()) continue;
+      if (skipRe.test(m.name)) continue;
+      out.push(m);
+    }
+    for (const gm of this.glbPropMeshes) {
+      if (!out.includes(gm)) out.push(gm);
+    }
+    return out;
   }
 }
 
