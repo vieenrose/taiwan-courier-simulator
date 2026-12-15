@@ -596,6 +596,15 @@ function makePalette(names) {
       pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0.1, roughnessFactor: 0.18 },
       emissiveFactor: [0.38, 0.04, 0.02],
     },
+    // Phase-5c flatbed cargo materials (vertex-colour tinted, grain/wrinkle maps added at runtime)
+    CargoWood: {
+      name: "CargoWood",
+      pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0.0, roughnessFactor: 0.88 },
+    },
+    TarpCanvas: {
+      name: "TarpCanvas",
+      pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0.0, roughnessFactor: 0.95 },
+    },
   };
   return {
     materials: names.map((n) => catalog[n]),
@@ -1304,7 +1313,7 @@ function generateTrailerContainer() {
 // ===========================================================================
 function generateTrailerFlatbed() {
   const { materials, idx } = makePalette([
-    "TruckClearcoatPaint", "TruckMetallic", "TruckMatte", "TruckLampRed", "TruckLampAmber",
+    "TruckClearcoatPaint", "TruckMetallic", "TruckMatte", "TruckLampRed", "TruckLampAmber", "CargoWood", "TarpCanvas",
   ]);
   const b = makeBucketMap(idx);
   addCommonTrailerChassis(b, { deckY: 1.32 });
@@ -1312,6 +1321,8 @@ function generateTrailerFlatbed() {
   const paint = b.get("TruckClearcoatPaint");
   const metal = b.get("TruckMetallic");
   const matte = b.get("TruckMatte");
+  const wood = b.get("CargoWood");
+  const tarp = b.get("TarpCanvas");
 
   metal.col(C.CHASSIS_DARK).addFilletedBox(0, 1.32, -5.65, 2.52, 0.14, 12.64, 0.02, 1);
   for (const sx of [-1, 1]) {
@@ -1323,7 +1334,7 @@ function generateTrailerFlatbed() {
   for (let pi = 0; pi < 10; pi++) {
     const px = -1.08 + pi * 0.24;
     const tone = 0.78 + ((pi * 37) % 11) * 0.035;
-    matte.col(aoCol(pi % 2 === 0 ? C.WOOD : C.WOOD_DK, tone)).addBox(px, 1.41, -5.65, 0.224, 0.032, 12.44);
+    wood.col(aoCol(pi % 2 === 0 ? C.WOOD : C.WOOD_DK, tone)).addBox(px, 1.41, -5.65, 0.224, 0.032, 12.44);
   }
   metal.col(C.ALUMINIUM).addFilletedBox(0, 2.46, 0.62, 2.46, 2.08, 0.12, 0.03, 2);
   metal.col(C.CHASSIS_DARK).addBox(0, 2.98, 0.62, 1.42, 0.66, 0.14);
@@ -1331,14 +1342,14 @@ function generateTrailerFlatbed() {
 
   // Wooden pallets + dunnage timbers + realistic layered lumber stacks + steel I-beams!
   for (const lz of [-0.6, -1.7, -2.8, -3.9, -5.0, -6.4, -7.8, -9.2, -10.4]) {
-    matte.col(C.WOOD_DK).addBox(0, 1.47, lz, 2.18, 0.09, 0.13);
+    wood.col(C.WOOD_DK).addBox(0, 1.47, lz, 2.18, 0.09, 0.13);
     for (const px of [-0.92, 0, 0.92]) matte.col(C.TRIM_DARK).addBox(px, 1.44, lz, 0.14, 0.06, 0.15);
   }
   for (const tierY of [1.72, 2.04, 2.34]) {
-    matte.col(aoCol(C.LUMBER, 0.88 + (tierY - 1.72) * 0.18)).addFilletedBox(-0.56, tierY, -2.50, 0.98, 0.28, 4.45, 0.02, 2);
-    matte.col(aoCol(C.LUMBER, 0.84 + (tierY - 1.72) * 0.20)).addFilletedBox(0.56, tierY, -2.50, 0.98, 0.28, 4.45, 0.02, 2);
+    wood.col(aoCol(C.LUMBER, 0.88 + (tierY - 1.72) * 0.18)).addFilletedBox(-0.56, tierY, -2.50, 0.98, 0.28, 4.45, 0.02, 2);
+    wood.col(aoCol(C.LUMBER, 0.84 + (tierY - 1.72) * 0.20)).addFilletedBox(0.56, tierY, -2.50, 0.98, 0.28, 4.45, 0.02, 2);
   }
-  matte.col(C.WOOD).addFilletedBox(0, 2.74, -2.50, 1.62, 0.52, 4.30, 0.03, 2);
+  wood.col(C.WOOD).addFilletedBox(0, 2.74, -2.50, 1.62, 0.52, 4.30, 0.03, 2);
   for (const bx of [-0.86, -0.56, -0.26]) {
     metal.col(C.ALUMINIUM).addBox(bx, 1.72, -8.30, 0.22, 0.42, 5.50);
     metal.col(C.CHASSIS_DARK).addBox(bx, 1.72, -8.30, 0.06, 0.34, 5.52);
@@ -1373,14 +1384,14 @@ function generateTrailerFlatbed() {
       }
       tarpGrid.push(row);
     }
-    matte.col(C.TARP_GREEN).addSmoothGrid(tarpGrid, {
+    tarp.col(C.TARP_GREEN).addSmoothGrid(tarpGrid, {
       outwardHint: [0.2, 1, 0],
       colorFn: (r, c) => {
         const shade = 0.76 + 0.30 * Math.sin(r * 1.7 + c * 0.9) * 0.5 + 0.14;
         return aoCol(C.TARP_GREEN, Math.max(0.55, Math.min(1.12, shade)));
       },
     });
-    matte.col(aoCol(C.TARP_GREEN, 0.82)).addFilletedBox(0.46, 2.12, -7.82, 1.14, 1.20, 3.48, 0.06, 2);
+    tarp.col(aoCol(C.TARP_GREEN, 0.82)).addFilletedBox(0.46, 2.12, -7.82, 1.14, 1.20, 3.48, 0.06, 2);
   }
   metal.col(C.ALUMINIUM).addFilletedBox(0.46, 1.92, -10.55, 1.06, 0.84, 1.35, 0.04, 2);
 

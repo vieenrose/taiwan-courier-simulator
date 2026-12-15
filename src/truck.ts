@@ -180,7 +180,19 @@ function createMicroGrainNormal(scene: Scene): DynamicTexture {
   return tex;
 }
 
-/** Procedural high-relief vertical steel corrugation normal map for shipping containers. */
+/** Trapezoid rib height profile [0,1] over one rib period (Phase-5c analytic corrugation). */
+function trapezoidRibHeight(phase: number): number {
+  const p = phase - Math.floor(phase);
+  if (p < 0.14) return p / 0.14;              // rising bevel face
+  if (p < 0.44) return 1;                     // rib plateau
+  if (p < 0.58) return 1 - (p - 0.44) / 0.14; // falling bevel face
+  return 0;                                   // valley floor
+}
+
+/** Procedural high-relief vertical steel corrugation normal map for shipping containers.
+ * Phase-5c: analytic trapezoid-wave derivative (flat plateau/valley, steep
+ * bevels) instead of the old sinusoidal profile, so ribs catch two crisp
+ * specular edges like pressed container steel. */
 function createCorrugationNormal(scene: Scene): DynamicTexture {
   const W = 512, H = 64;
   const tex = new DynamicTexture("containerCorrugNormal", { width: W, height: H }, scene, true);
@@ -188,9 +200,9 @@ function createCorrugationNormal(scene: Scene): DynamicTexture {
   const out = new Uint8ClampedArray(W * H * 4);
   const ribs = 38;
   for (let x = 0; x < W; x++) {
-    const phase = (x / W) * ribs * Math.PI * 2;
-    // Trapezoidal ribbed steel derivative -> strong left/right specular bevels!
-    const slope = Math.cos(phase) * 2.4;
+    const ph = (x / W) * ribs;
+    const eps = 1 / ribs;
+    const slope = (trapezoidRibHeight(ph + eps * 0.5) - trapezoidRibHeight(ph - eps * 0.5)) * 2.6;
     const inv = 1 / Math.sqrt(slope * slope + 1);
     const nx = Math.round((-slope * inv * 0.5 + 0.5) * 255);
     const nz = Math.round((inv * 0.5 + 0.5) * 255);
@@ -208,6 +220,103 @@ function createCorrugationNormal(scene: Scene): DynamicTexture {
   tex.gammaSpace = false;
   tex.update();
   return tex;
+}
+
+/** Phase-5c flatbed cargo wood: near-white grain albedo (vertex colour tints
+ * the boards), matching bump, and a streaky roughness map so sun/weathered
+ * boards vary in sheen instead of reading as flat painted boxes. */
+function createCargoWoodMaps(scene: Scene) {
+  const S = 512;
+  const alb = new DynamicTexture("cargoWoodAlbedo", { width: S, height: S }, scene, true);
+  const c = alb.getContext() as CanvasRenderingContext2D;
+  c.fillStyle = "#ece5d8";
+  c.fillRect(0, 0, S, S);
+  let s = 4711;
+  const rr = () => { s = (Math.imul(s, 1664525) + 1013904223) | 0; return ((s >>> 0) / 4294967296); };
+  for (let i = 0; i < 240; i++) { // long grain streaks along U
+    const y = rr() * S;
+    const amp = 1 + rr() * 4;
+    const dark = rr() < 0.62;
+    c.strokeStyle = dark ? `rgba(120,92,58,${0.10 + rr() * 0.22})` : `rgba(255,250,238,${0.10 + rr() * 0.16})`;
+    c.lineWidth = 0.8 + rr() * 2.4;
+    c.beginPath();
+    c.moveTo(-10, y);
+    for (let x = 0; x <= S + 20; x += 42) c.lineTo(x, y + Math.sin(x * 0.02 + i) * amp + (rr() - 0.5) * 3);
+    c.stroke();
+  }
+  for (let i = 0; i < 9; i++) { // knots
+    const x = rr() * S, y = rr() * S;
+    for (let k = 5; k > 0; k--) {
+      c.strokeStyle = `rgba(96,68,38,${0.25 + (5 - k) * 0.08})`;
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.ellipse(x, y, k * 4.2, k * 2.2, 0.2, 0, Math.PI * 2);
+      c.stroke();
+    }
+  }
+  for (let i = 0; i < 2600; i++) { // weathering speckle + grey bloom
+    c.fillStyle = rr() < 0.5 ? `rgba(105,88,62,${0.06 + rr() * 0.12})` : `rgba(178,172,158,${0.05 + rr() * 0.1})`;
+    c.fillRect(rr() * S, rr() * S, 2 + rr() * 5, 1.5);
+  }
+  alb.wrapU = Texture.WRAP_ADDRESSMODE; alb.wrapV = Texture.WRAP_ADDRESSMODE;
+  alb.update();
+  const rgh = new DynamicTexture("cargoWoodRough", { width: S, height: S }, scene, true);
+  const rc = rgh.getContext() as CanvasRenderingContext2D;
+  rc.fillStyle = "#d8d8d8";
+  rc.fillRect(0, 0, S, S);
+  for (let i = 0; i < 200; i++) { // roughness streaks (polished worn bands vs rough grey weathered)
+    const y = rr() * S;
+    const v = 165 + Math.floor(rr() * 80);
+    rc.fillStyle = `rgba(${v},${v},${v},${0.25 + rr() * 0.3})`;
+    rc.fillRect(0, y, S, 2 + rr() * 9);
+  }
+  rgh.wrapU = Texture.WRAP_ADDRESSMODE; rgh.wrapV = Texture.WRAP_ADDRESSMODE;
+  rgh.gammaSpace = false;
+  rgh.update();
+  return { albedo: alb, rough: rgh };
+}
+
+/** Phase-5c tarp canvas maps: faint weave albedo + soft fold/wrinkle bump.
+ * The flatbed tarp geometry already has sculpted folds; this adds the fine
+ * wrinkle relief and canvas tooth the p5b box lacked. */
+function createTarpMaps(scene: Scene) {
+  const S = 256;
+  const alb = new DynamicTexture("tarpCanvasAlbedo", { width: S, height: S }, scene, true);
+  const c = alb.getContext() as CanvasRenderingContext2D;
+  c.fillStyle = "#e8e6df";
+  c.fillRect(0, 0, S, S);
+  let s = 8813;
+  const rr = () => { s = (Math.imul(s, 1664525) + 1013904223) | 0; return ((s >>> 0) / 4294967296); };
+  for (let i = 0; i < 4200; i++) {
+    c.fillStyle = rr() < 0.5 ? "rgba(90,92,84,0.10)" : "rgba(255,255,250,0.10)";
+    c.fillRect(rr() * S, rr() * S, 2, 1.4);
+  }
+  alb.wrapU = Texture.WRAP_ADDRESSMODE; alb.wrapV = Texture.WRAP_ADDRESSMODE;
+  alb.update();
+  const bmp = new DynamicTexture("tarpWrinkleBump", { width: S, height: S }, scene, true);
+  const b = bmp.getContext() as CanvasRenderingContext2D;
+  b.fillStyle = "#808080";
+  b.fillRect(0, 0, S, S);
+  for (let i = 0; i < 130; i++) { // soft elongated fold wrinkles
+    const x = rr() * S, y = rr() * S;
+    const len = 14 + rr() * 52;
+    const ang = rr() * Math.PI;
+    const light = rr() < 0.5;
+    b.save();
+    b.translate(x, y);
+    b.rotate(ang);
+    const g = b.createLinearGradient(0, -5, 0, 5);
+    g.addColorStop(0, "rgba(128,128,128,0)");
+    g.addColorStop(0.5, light ? "rgba(205,205,205,0.55)" : "rgba(52,52,52,0.5)");
+    g.addColorStop(1, "rgba(128,128,128,0)");
+    b.fillStyle = g;
+    b.fillRect(-len / 2, -5, len, 10);
+    b.restore();
+  }
+  bmp.wrapU = Texture.WRAP_ADDRESSMODE; bmp.wrapV = Texture.WRAP_ADDRESSMODE;
+  bmp.gammaSpace = false;
+  bmp.update();
+  return { albedo: alb, bump: bmp };
 }
 
 /** Procedural vulcanized commercial truck tyre rubber PBR material (tread relief + sidewall rings!). */
@@ -317,18 +426,20 @@ function buildVariantLiveryMat(scene: Scene, variant: TrailerVariant): SurfaceMa
     c.fillRect(0, 0, 1024, 256);
 
     // 38 deep vertical trapezoidal steel corrugation ribs baked into albedo + matched normal map!
+    // Phase-5c trapezoid profile: dark valley AO -> lit rising bevel -> plateau
+    // -> shaded return bevel, matched phase-for-phase to createCorrugationNormal.
     const ribW = 1024 / 38;
     for (let i = 0; i < 38; i++) {
       const rx = i * ribW;
-      // Dark shadowed valley trough (rib AO baked in)
-      c.fillStyle = "rgba(4,22,16,0.54)";
-      c.fillRect(rx, 0, ribW * 0.24, 256);
-      // Lit right bevel face
-      c.fillStyle = "rgba(180,230,210,0.16)";
-      c.fillRect(rx + ribW * 0.24, 0, ribW * 0.16, 256);
-      // Shaded return bevel
-      c.fillStyle = "rgba(6,28,20,0.28)";
-      c.fillRect(rx + ribW * 0.72, 0, ribW * 0.16, 256);
+      const grad = c.createLinearGradient(rx, 0, rx + ribW, 0);
+      grad.addColorStop(0.0, "rgba(3,18,13,0.62)");
+      grad.addColorStop(0.14, "rgba(190,235,215,0.20)");
+      grad.addColorStop(0.30, "rgba(200,240,222,0.10)");
+      grad.addColorStop(0.44, "rgba(10,34,24,0.18)");
+      grad.addColorStop(0.58, "rgba(4,20,14,0.50)");
+      grad.addColorStop(1.0, "rgba(3,18,13,0.62)");
+      c.fillStyle = grad;
+      c.fillRect(rx, 0, ribW, 256);
     }
 
     // Maritime stripe + clean properly-framed stencil typography (ZERO edge clipping!)
@@ -378,7 +489,7 @@ function buildVariantLiveryMat(scene: Scene, variant: TrailerVariant): SurfaceMa
     m.roughness = variant === "container" ? 0.62 : 0.34;
     if (variant === "container") {
       m.bumpTexture = createCorrugationNormal(scene);
-      m.bumpTexture.level = 1.65;
+      m.bumpTexture.level = 1.15;
     } else {
       m.clearCoat.isEnabled = true;
       m.clearCoat.intensity = 0.58;
@@ -929,6 +1040,16 @@ export class Truck {
         std.emissiveColor = new Color3(0.42, 0.20, 0.02);
       } else if (key === "TruckLampRed") {
         std.emissiveColor = new Color3(0.38, 0.04, 0.02);
+      } else if (key === "CargoWood") {
+        const wm = createCargoWoodMaps(this.scene);
+        std.diffuseTexture = wm.albedo;
+        std.bumpTexture = wm.albedo;
+        std.bumpTexture.level = 0.5;
+      } else if (key === "TarpCanvas") {
+        const tm = createTarpMaps(this.scene);
+        std.diffuseTexture = tm.albedo;
+        std.bumpTexture = tm.bump;
+        std.bumpTexture.level = 1.2;
       } else {
         std.specularColor = new Color3(0.08, 0.08, 0.09);
       }
@@ -965,6 +1086,25 @@ export class Truck {
         srcMat.clearCoat.intensity = 1.0;
         srcMat.clearCoat.roughness = 0.025;
         srcMat.environmentIntensity = 1.72;
+      } else if (key === "CargoWood") {
+        const wm = createCargoWoodMaps(this.scene);
+        srcMat.albedoTexture = wm.albedo;
+        srcMat.bumpTexture = wm.albedo;
+        srcMat.bumpTexture.level = 0.55;
+        srcMat.metallicTexture = wm.rough;
+        srcMat.useRoughnessFromMetallicTextureGreen = true;
+        srcMat.useMetallnessFromMetallicTextureBlue = false;
+        srcMat.metallic = 0;
+        srcMat.roughness = 1; // ORM green drives per-streak roughness variation
+        srcMat.environmentIntensity = 0.5;
+      } else if (key === "TarpCanvas") {
+        const tm = createTarpMaps(this.scene);
+        srcMat.albedoTexture = tm.albedo;
+        srcMat.bumpTexture = tm.bump;
+        srcMat.bumpTexture.level = 1.25; // wrinkle relief over sculpted folds
+        srcMat.metallic = 0;
+        srcMat.roughness = 0.94;
+        srcMat.environmentIntensity = 0.45;
       } else if (key === "TruckMatte") {
         srcMat.bumpTexture = createMicroGrainNormal(this.scene);
         srcMat.bumpTexture.level = 0.5;
