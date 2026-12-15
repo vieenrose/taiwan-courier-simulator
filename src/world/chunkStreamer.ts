@@ -23,6 +23,7 @@ import {
   buildingMaterial,
   depotApronMaterial,
   getContactBlobMaterial,
+  rockMaterial,
   rollerDoorMaterial,
   roofMaterial,
 } from "../textures";
@@ -85,6 +86,7 @@ interface BuiltChunk {
   readonly poleXfmrMats: number[];
   readonly lampGlowMats: number[];
   readonly tetrapodMats: number[];
+  readonly riprapMats: number[];
   readonly barnMats: number[];
   active: boolean;
   lastUsedSeq: number;
@@ -375,6 +377,37 @@ function createTetrapodMaster(scene: Scene): Mesh {
   return merged;
 }
 
+/** Phase-5c instanced coastal riprap boulder master (1 draw call):
+ * vertex-displaced icosahedron with deterministic per-direction hash so
+ * shared corners stay welded. Scattered along the waterline coast edge. */
+function createRiprapMaster(scene: Scene): Mesh {
+  const rock = MeshBuilder.CreateIcosahedron("riprapRock", { radius: 0.62, subdivisions: 1 }, scene);
+  const pos = rock.getVerticesData(VertexBuffer.PositionKind);
+  if (pos) {
+    const r = mulberry32(424243);
+    const cache = new Map<string, number>();
+    const jit = (x: number, y: number, z: number) => {
+      const key = `${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(3)}`;
+      let v = cache.get(key);
+      if (v === undefined) { v = 0.78 + r() * 0.5; cache.set(key, v); }
+      return v;
+    };
+    for (let i = 0; i < pos.length; i += 3) {
+      const k = jit(pos[i], pos[i + 1], pos[i + 2]);
+      pos[i] *= k; pos[i + 1] *= k * 0.72; pos[i + 2] *= k;
+    }
+    rock.updateVerticesData(VertexBuffer.PositionKind, pos);
+    rock.refreshBoundingInfo();
+  }
+  rock.material = rockMaterial(scene, "coastalRiprap");
+  rock.name = "globalCoastalRiprap";
+  rock.isPickable = false;
+  rock.receiveShadows = true;
+  rock.alwaysSelectAsActiveMesh = true;
+  rock.setEnabled(false);
+  return rock;
+}
+
 /** Build authentic Rift Valley Taiwanese corrugated sheet-metal farmstead barn (鐵皮農舍, 1 draw call!). */
 function createFarmBarnMaster(scene: Scene): Mesh {
   const parts: Mesh[] = [];
@@ -512,6 +545,7 @@ export class ChunkStreamer {
   private readonly streetlampGlowMaster: Mesh;
   private readonly streetlampGlowMat: StandardMaterial;
   private readonly tetrapodMaster: Mesh;
+  private readonly riprapMaster: Mesh;
   private readonly farmBarnMaster: Mesh;
 
   // Low-profile painted ETS2 corner bay indicator (toned down so bays read as clean painted lines!)
@@ -563,6 +597,7 @@ export class ChunkStreamer {
     this.poleMaster = createUtilityPoleMaster(scene, false);
     this.poleXfmrMaster = createUtilityPoleMaster(scene, true);
     this.tetrapodMaster = createTetrapodMaster(scene);
+    this.riprapMaster = createRiprapMaster(scene);
     this.farmBarnMaster = createFarmBarnMaster(scene);
 
     // Warm sodium/LED night streetlamp lens master (dims by day, glows warmly at dusk/night!)
@@ -968,6 +1003,7 @@ export class ChunkStreamer {
     const poleXfmrMats: number[] = [];
     const lampGlowMats: number[] = [];
     const tetrapodMats: number[] = [];
+    const riprapMats: number[] = [];
     const barnMats: number[] = [];
     const poleChains: Vector3[][] = [];
 
@@ -1049,6 +1085,25 @@ export class ChunkStreamer {
       }
     }
 
+    // Phase-5c riprap boulders scattered along the full coastline edge of
+    // this chunk (waterline rock armour where the cobble meets the sea).
+    if (!IS_LOW) {
+      const pr2 = mulberry32(hashSeed(cx, cz, 51509));
+      for (let z = meta.minZ + 8; z < meta.maxZ; z += 13 + pr2() * 11) {
+        const coastX2 = this.map.coastXAtZ(z);
+        if (coastX2 < meta.minX - 8 || coastX2 > meta.maxX + 8) continue;
+        const clusterN = pr2() < 0.55 ? 3 : 1;
+        for (let k = 0; k < clusterN; k++) {
+          const tx = coastX2 - 1 + (pr2() - 0.5) * 9;
+          const tz = z + (pr2() - 0.5) * 7;
+          const ty = this.field.getTerrainHeight(tx, tz);
+          if (ty < -2.4 || ty > 3.4) continue;
+          const sc = 0.7 + pr2() * 1.5;
+          pushMatrix(riprapMats, tx, ty + 0.18 * sc, tz, pr2() * Math.PI * 2, sc, sc * (0.6 + pr2() * 0.3), sc, (pr2() - 0.5) * 0.5, (pr2() - 0.5) * 0.5);
+        }
+      }
+    }
+
     // Sagging catenary power lines between utility poles (1 merged mesh per chunk!)
     if (!IS_LOW && poleChains.length > 0) {
       const wires = buildPowerWiresMesh(this.scene, `chunk_${cx}_${cz}_powerWires`, poleChains);
@@ -1106,6 +1161,7 @@ export class ChunkStreamer {
       poleXfmrMats,
       lampGlowMats,
       tetrapodMats,
+      riprapMats,
       barnMats,
       active: true,
       lastUsedSeq: this.seq,
@@ -1877,6 +1933,7 @@ export class ChunkStreamer {
     const pxAll: number[] = [];
     const lampAll: number[] = [];
     const tetraAll: number[] = [];
+    const riprapAll: number[] = [];
     const barnAll: number[] = [];
 
     for (const [, ch] of this.builtChunks) {
@@ -1887,6 +1944,7 @@ export class ChunkStreamer {
       for (let i = 0; i < ch.poleXfmrMats.length; i++) pxAll.push(ch.poleXfmrMats[i]);
       for (let i = 0; i < ch.lampGlowMats.length; i++) lampAll.push(ch.lampGlowMats[i]);
       for (let i = 0; i < ch.tetrapodMats.length; i++) tetraAll.push(ch.tetrapodMats[i]);
+      for (let i = 0; i < ch.riprapMats.length; i++) riprapAll.push(ch.riprapMats[i]);
       for (let i = 0; i < ch.barnMats.length; i++) barnAll.push(ch.barnMats[i]);
     }
 
@@ -1904,6 +1962,7 @@ export class ChunkStreamer {
     applyBuf(this.poleMaster, pAll, true);
     applyBuf(this.poleXfmrMaster, pxAll, true);
     applyBuf(this.tetrapodMaster, tetraAll, true);
+    applyBuf(this.riprapMaster, riprapAll, true);
     applyBuf(this.farmBarnMaster, barnAll, true);
     applyBuf(this.streetlampGlowMaster, lampAll, this.streetlampGlowMaster.isEnabled());
   }
@@ -1915,6 +1974,7 @@ export class ChunkStreamer {
       this.poleMaster,
       this.poleXfmrMaster,
       this.tetrapodMaster,
+      this.riprapMaster,
       this.farmBarnMaster,
     ];
     for (const [, ch] of this.builtChunks) {

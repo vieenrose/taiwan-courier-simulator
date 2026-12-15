@@ -186,7 +186,9 @@ void main() {
     float waterline = 1.0 - smoothstep(0.0, 0.55, abs(effDepth - 0.12));
     float swash = (1.0 - smoothstep(0.0, 1.05, max(0.0, effDepth))) * (0.68 + 0.45 * foamLace);
     float laceWeb = smoothstep(0.46, 0.76, foamLace) * shoreZone * 0.62;
-    float foamAmt = clamp(breaker1 * (0.55 + 0.60 * foamLace) + breaker2 * 0.72 + swash + laceWeb * 0.42 + waterline * 0.35, 0.0, 1.0);
+    float waveTrain3 = sin(effDepth * 5.31 - uTime * 2.62 + foamLarge * 2.2 + 0.7) * 0.5 + 0.5;
+    float breaker3 = smoothstep(0.74, 0.97, waveTrain3) * (1.0 - smoothstep(0.0, 1.9, max(0.0, effDepth)));
+    float foamAmt = clamp(breaker1 * (0.55 + 0.60 * foamLace) + breaker2 * 0.72 + breaker3 * 0.55 + swash + laceWeb * 0.42 + waterline * 0.35, 0.0, 1.0);
     float beachFade = smoothstep(-0.30, 0.12, effDepth);
     vec3 foamColor = mix(vec3(0.14, 0.18, 0.24), vec3(0.92, 0.96, 0.98), dayLit);
     col = mix(col, foamColor, foamAmt * beachFade * 0.92);
