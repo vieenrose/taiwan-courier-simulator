@@ -390,8 +390,8 @@ export async function createRenderPipeline(
     const ip = defaultPipeline.imageProcessing;
     ip.toneMappingEnabled = true;
     ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-    ip.exposure = 1.05;
-    ip.contrast = 1.10;
+    ip.exposure = 1.0; // Phase-5c: white roof/paint highlight roll-off under ACES
+    ip.contrast = 1.07;
     ip.vignetteEnabled = true;
     ip.vignetteWeight = 0.22;
     ip.vignetteStretch = 0.85;

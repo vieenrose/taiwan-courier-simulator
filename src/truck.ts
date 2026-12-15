@@ -222,6 +222,51 @@ function createCorrugationNormal(scene: Scene): DynamicTexture {
   return tex;
 }
 
+/** Phase-5c headlamp reflector-dish texture: concentric pressed rings, facet
+ * wedges and a bright centre bulb, multiplied over the lamp vertex colour.
+ * Each lamp box face maps 0..1 UV so the dish reads centred on the lens. */
+function createHeadlampDishTexture(scene: Scene): DynamicTexture {
+  const S = 256;
+  const tex = new DynamicTexture("headlampReflectorDish", { width: S, height: S }, scene, true);
+  const c = tex.getContext() as CanvasRenderingContext2D;
+  c.fillStyle = "#b9bfc2";
+  c.fillRect(0, 0, S, S);
+  const cx = S / 2, cy = S / 2;
+  for (let i = 0; i < 28; i++) {
+    const a0 = (i / 28) * Math.PI * 2;
+    c.fillStyle = i % 2 ? "rgba(70,76,80,0.16)" : "rgba(245,248,250,0.14)";
+    c.beginPath();
+    c.moveTo(cx, cy);
+    c.arc(cx, cy, S * 0.48, a0, a0 + Math.PI * 2 / 28);
+    c.closePath();
+    c.fill();
+  }
+  for (let r = 118; r > 22; r -= 16) {
+    c.strokeStyle = (Math.round(r / 16) % 2) ? "rgba(52,58,62,0.42)" : "rgba(240,244,246,0.40)";
+    c.lineWidth = 7;
+    c.beginPath();
+    c.arc(cx, cy, r, 0, Math.PI * 2);
+    c.stroke();
+  }
+  const g = c.createRadialGradient(cx, cy, 2, cx, cy, 34);
+  g.addColorStop(0, "rgba(255,252,240,1)");
+  g.addColorStop(0.55, "rgba(226,228,210,0.95)");
+  g.addColorStop(1, "rgba(180,184,178,0)");
+  c.fillStyle = g;
+  c.beginPath(); c.arc(cx, cy, 34, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = "rgba(28,30,32,0.75)";
+  c.lineWidth = 10;
+  c.strokeRect(5, 5, S - 10, S - 10);
+  c.strokeStyle = "rgba(90,96,100,0.20)";
+  c.lineWidth = 2;
+  for (let y = 24; y < S - 20; y += 18) {
+    c.beginPath(); c.moveTo(10, y); c.lineTo(S - 10, y); c.stroke();
+  }
+  tex.hasAlpha = false;
+  tex.update();
+  return tex;
+}
+
 /** Phase-5c flatbed cargo wood: near-white grain albedo (vertex colour tints
  * the boards), matching bump, and a streaky roughness map so sun/weathered
  * boards vary in sheen instead of reading as flat painted boxes. */
@@ -1040,6 +1085,12 @@ export class Truck {
         std.emissiveColor = new Color3(0.42, 0.20, 0.02);
       } else if (key === "TruckLampRed") {
         std.emissiveColor = new Color3(0.38, 0.04, 0.02);
+      } else if (key === "TruckLampWhite") {
+        const dish = createHeadlampDishTexture(this.scene);
+        std.diffuseTexture = dish;
+        std.bumpTexture = dish;
+        std.bumpTexture.level = 0.7;
+        std.emissiveColor = new Color3(0.16, 0.15, 0.13);
       } else if (key === "CargoWood") {
         const wm = createCargoWoodMaps(this.scene);
         std.diffuseTexture = wm.albedo;
@@ -1059,15 +1110,15 @@ export class Truck {
       srcMat.name = `hero_${key}`;
       srcMat.maxSimultaneousLights = 6;
       if (key === "TruckClearcoatPaint") {
-        // Phase-5b deep automotive paint: 0.40-roughness base under a tight
-        // 0.9 / 0.12 clearcoat so the cab reads as glossy lacquered steel,
-        // not flat white plastic, while retaining soft colour depth.
+        // Phase-5c paint roll-off: slightly rougher base + softer clearcoat +
+        // lower env so white cab/roofs highlight-roll instead of clipping
+        // to pure white under ACES (sun vs hemisphere rebalance in pipeline).
         srcMat.metallic = 0.10;
-        srcMat.roughness = 0.40;
+        srcMat.roughness = 0.46;
         srcMat.clearCoat.isEnabled = true;
-        srcMat.clearCoat.intensity = 0.9;
-        srcMat.clearCoat.roughness = 0.12;
-        srcMat.environmentIntensity = 1.25;
+        srcMat.clearCoat.intensity = 0.85;
+        srcMat.clearCoat.roughness = 0.17;
+        srcMat.environmentIntensity = 1.02;
       } else if (key === "TruckMetallic") {
         // Brushed aluminium / chrome: brighter polished rims & tanks with a
         // whisper of emissive lift so deep-dished rims never read as holes.
@@ -1076,16 +1127,29 @@ export class Truck {
         srcMat.environmentIntensity = 1.7;
         srcMat.emissiveColor.set(0.09, 0.095, 0.10);
       } else if (key === "TruckGlassClear") {
+        // Phase-5c vehicle glass Fresnel: semi-metallic env response gives
+        // a strong sky reflection at grazing angles (windshield mirroring
+        // the sky dome) while alpha keeps the cab interior readable.
         srcMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
         srcMat.alphaMode = Constants.ALPHA_COMBINE;
         srcMat.backFaceCulling = false;
         srcMat.disableDepthWrite = true;
-        srcMat.roughness = 0.03;
+        srcMat.metallic = 0.62;
+        srcMat.alpha = 0.46;
+        srcMat.roughness = 0.05;
         srcMat.indexOfRefraction = 1.54;
         srcMat.clearCoat.isEnabled = true;
         srcMat.clearCoat.intensity = 1.0;
-        srcMat.clearCoat.roughness = 0.025;
-        srcMat.environmentIntensity = 1.72;
+        srcMat.clearCoat.roughness = 0.04;
+        srcMat.environmentIntensity = 2.1;
+      } else if (key === "TruckLampWhite") {
+        const dish = createHeadlampDishTexture(this.scene);
+        srcMat.albedoTexture = dish;
+        srcMat.bumpTexture = dish;
+        srcMat.bumpTexture.level = 0.7;
+        srcMat.metallic = 0.55;
+        srcMat.roughness = 0.34;
+        srcMat.environmentIntensity = 1.15;
       } else if (key === "CargoWood") {
         const wm = createCargoWoodMaps(this.scene);
         srcMat.albedoTexture = wm.albedo;
@@ -2122,7 +2186,7 @@ export class Truck {
     }
 
     if (this.headLightMat) {
-      const em = p.lightsOn ? new Color3(2.2, 2.05, 1.60) : new Color3(0.42, 0.40, 0.34);
+      const em = p.lightsOn ? new Color3(2.2, 2.05, 1.60) : new Color3(0.15, 0.14, 0.12); // off: lets reflector dish read by day
       if (this.headLightMat instanceof PBRMaterial) this.headLightMat.emissiveColor = em;
       else if (this.headLightMat instanceof StandardMaterial) this.headLightMat.emissiveColor = em;
     }
