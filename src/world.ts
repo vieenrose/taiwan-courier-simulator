@@ -7,7 +7,10 @@ import {
   AbstractMesh,
   PhysicsAggregate,
   PhysicsShapeType,
+  Matrix,
+  Quaternion,
 } from "@babylonjs/core";
+import { getContactBlobMaterial } from "./textures";
 import { wrapAngle, worldForwardFromYaw, worldRightFromYaw } from "./engine/coords";
 import type { AssetManager, SpawnGlbTransform } from "./engine/assetManager";
 import { MaterialRegistry } from "./engine/materialRegistry";
@@ -406,17 +409,21 @@ export class World implements IWorldMap {
   async loadGlbProps(assetManager: AssetManager): Promise<void> {
     // 1. Depot freight containers across ALL 8 depots (1 thin-instanced draw batch!)
     const containerTransforms: SpawnGlbTransform[] = [];
+    const containerBlobMats: number[] = [];
     for (const d of this.depots) {
       const fx = d.tangent.x, fz = d.tangent.z;
       const ox = d.outward.x, oz = d.outward.z;
       const baseY = d.elevation + 0.03;
       const place = (lf: number, lo: number, ly: number, dyaw = 0) => {
-        containerTransforms.push({
-          x: d.zoneCenter.x + fx * lf + ox * lo,
-          y: baseY + ly,
-          z: d.zoneCenter.z + fz * lf + oz * lo,
-          ry: d.yaw + dyaw,
-        });
+        const cx = d.zoneCenter.x + fx * lf + ox * lo;
+        const cz = d.zoneCenter.z + fz * lf + oz * lo;
+        containerTransforms.push({ x: cx, y: baseY + ly, z: cz, ry: d.yaw + dyaw });
+        if (ly < 0.1) {
+          // Phase-5b soft contact blob under each ground-tier container
+          const rot = Quaternion.RotationYawPitchRoll(d.yaw + dyaw, 0, 0);
+          const m = Matrix.Compose(new Vector3(7.6, 1, 3.9), rot, new Vector3(cx, baseY + 0.045, cz));
+          for (let i = 0; i < 16; i++) containerBlobMats.push(m.m[i]);
+        }
       };
       // Ground pair + 2nd-tier stacked freight container neatly inside each depot yard
       place(-16, 13.5, 0, 0);
@@ -436,6 +443,16 @@ export class World implements IWorldMap {
       m.alwaysSelectAsActiveMesh = true;
       this.glbPropMeshes.push(m);
       this.glbShadowMeshes.push(m);
+    }
+    if (containerBlobMats.length > 0) {
+      const blobMesh = MeshBuilder.CreateGround("contactShadow_freightContainers", { width: 1, height: 1 }, this.scene);
+      blobMesh.material = getContactBlobMaterial(this.scene);
+      blobMesh.thinInstanceSetBuffer("matrix", new Float32Array(containerBlobMats), 16, false);
+      blobMesh.isPickable = false;
+      blobMesh.receiveShadows = false;
+      blobMesh.alwaysSelectAsActiveMesh = true;
+      blobMesh.freezeWorldMatrix();
+      this.glbPropMeshes.push(blobMesh);
     }
 
     // 2. Roadside Taiwan kilometre posts along all highways (skipping bridges, tunnels, junctions & depots)

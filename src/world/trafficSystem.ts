@@ -37,6 +37,7 @@ import { bakeHexToVertex } from "../engine/meshOptimizer";
 import { clamp, wrapAngle, worldRightFromYaw } from "../engine/coords";
 import type { RoadGraph, RoadEdge } from "./roadGraph";
 import type { TrafficLightController } from "./trafficLights";
+import { getContactBlobMaterial } from "../textures";
 
 export type TrafficVehicleClass = "sedan" | "blue_truck" | "bus" | "dump_truck" | "scooter";
 
@@ -183,8 +184,11 @@ export class TrafficSystem {
   private readonly buckets: ClassRenderBucket[] = [];
   private readonly brakeLightMaster: Mesh;
   private readonly turnSignalMaster: Mesh;
+  /** Phase-5b soft contact blobs grounding every AI vehicle beyond CSM range. */
+  private readonly blobMaster: Mesh;
   private readonly brakeBuf: Float32Array;
   private readonly turnBuf: Float32Array;
+  private readonly blobBuf: Float32Array;
   private readonly zeroMat = Matrix.Scaling(0, 0, 0);
   private rngState = 135792468;
   private flashClock = 0;
@@ -259,6 +263,12 @@ export class TrafficSystem {
     this.turnBuf = new Float32Array(total * 16);
     this.brakeLightMaster = this.buildLampMaster("aiBrakeLightMaster", "sharedUnlitLampRed", "#ff2a22", 1.35, 0.16, 0.08);
     this.turnSignalMaster = this.buildLampMaster("aiTurnSignalMaster", "sharedUnlitLampAmber", "#ffae14", 0.24, 0.18, 0.12);
+    this.blobBuf = new Float32Array(total * 16);
+    this.blobMaster = MeshBuilder.CreateGround("contactShadow_trafficBlobs", { width: 1, height: 1 }, this.scene);
+    this.blobMaster.material = getContactBlobMaterial(this.scene);
+    this.blobMaster.isPickable = false;
+    this.blobMaster.receiveShadows = false;
+    this.blobMaster.alwaysSelectAsActiveMesh = true;
 
     this.seedAround(initialX, initialZ);
     this.syncThinInstanceBuffers();
@@ -976,6 +986,17 @@ export class TrafficSystem {
           this.zeroMat.copyToArray(this.brakeBuf, globalIdx * 16);
         }
 
+        // Phase-5b contact blob: soft AO footprint scaled to the vehicle class
+        const blobScaleX = v.width + (v.vehicleClass === "scooter" ? 0.5 : 0.85);
+        const blobScaleZ = v.len + (v.vehicleClass === "scooter" ? 0.55 : 1.0);
+        const blobRot = Quaternion.RotationYawPitchRoll(v.yaw, 0, 0);
+        const blobM = Matrix.Compose(
+          new Vector3(blobScaleX, 1, blobScaleZ),
+          blobRot,
+          new Vector3(v.pos.x, v.pos.y + 0.055, v.pos.z),
+        );
+        blobM.copyToArray(this.blobBuf, globalIdx * 16);
+
         // Flashing amber turn signal on turning side (front-corner + rear-corner)
         if (v.turnSignal !== "off" && blinkerFlashOn) {
           const sideSign = v.turnSignal === "right" ? 1 : -1;
@@ -998,6 +1019,7 @@ export class TrafficSystem {
 
     this.brakeLightMaster.thinInstanceSetBuffer("matrix", this.brakeBuf, 16, false);
     this.turnSignalMaster.thinInstanceSetBuffer("matrix", this.turnBuf, 16, false);
+    this.blobMaster.thinInstanceSetBuffer("matrix", this.blobBuf, 16, false);
   }
 
   /** Return ThinInstance master meshes for 3D RTT mirror rendering. */

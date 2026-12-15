@@ -10,6 +10,7 @@ import {
   Color3,
   Vector3,
   Matrix,
+  Constants,
 } from "@babylonjs/core";
 import { IS_LOW, USE_PBR } from "../quality";
 import { MaterialRegistry } from "../engine/materialRegistry";
@@ -474,6 +475,41 @@ export function getTunnelLightMaterial(scene: Scene): StandardMaterial {
   return MaterialRegistry.forScene(scene).getSolid("tunnelCeilingLight", "#fff4d4", {
     emissive: "#ffda85",
     specular: [0, 0, 0],
+  });
+}
+
+/**
+ * Warm additive light-pool decals spilling onto the tunnel roadway under each
+ * ceiling lamp row (Phase-5b): sells the sodium/LED pools while sun+IBL are
+ * occluded by the smooth bore factor. One merged draw call for the whole bore.
+ */
+export function getTunnelLightPoolMaterial(scene: Scene): StandardMaterial {
+  return MaterialRegistry.forScene(scene).getOrCreate("tunnelLightPoolMat", () => {
+    const S = 128;
+    const tex = new DynamicTexture("tunnelLightPoolTex", { width: S, height: S }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, S, S);
+    const g = ctx.createRadialGradient(S * 0.5, S * 0.5, 2, S * 0.5, S * 0.5, S * 0.48);
+    g.addColorStop(0.0, "rgba(255,214,130,0.85)");
+    g.addColorStop(0.45, "rgba(255,190,95,0.38)");
+    g.addColorStop(1.0, "rgba(255,175,70,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+    tex.hasAlpha = true;
+    tex.update();
+    const m = new StandardMaterial("tunnelLightPoolMat", scene);
+    m.diffuseTexture = tex;
+    m.opacityTexture = tex;
+    m.useAlphaFromDiffuseTexture = true;
+    m.diffuseColor = new Color3(1, 0.82, 0.52);
+    m.emissiveColor = new Color3(0.55, 0.38, 0.16);
+    m.specularColor = new Color3(0, 0, 0);
+    m.disableLighting = true;
+    m.disableDepthWrite = true;
+    m.backFaceCulling = false;
+    m.alpha = 0.62;
+    m.alphaMode = Constants.ALPHA_ADD;
+    return m;
   });
 }
 
@@ -1552,6 +1588,8 @@ export function buildTunnelBundle(
   {
     const lampParts: Mesh[] = [];
     const markerParts: Mesh[] = [];
+    const poolParts: Mesh[] = [];
+    const poolMat = getTunnelLightPoolMaterial(scene);
     for (let s = 14; s < edge.length - 12; s += 22) {
       const idxS = Math.min(n - 1, Math.round((s / edge.length) * (n - 1)));
       const samp = samples[idxS];
@@ -1576,6 +1614,12 @@ export function buildTunnelBundle(
         marker.material = yellowMat;
         markerParts.push(marker);
       }
+      // Warm sodium pool spilling onto the roadway beneath this lamp station
+      const pool = MeshBuilder.CreateGround("tLightPool", { width: 9.6, height: 12.5 }, scene);
+      pool.position.set(samp.x, samp.y + 0.07, samp.z);
+      pool.rotation.y = samp.yaw;
+      pool.material = poolMat;
+      poolParts.push(pool);
     }
     const mergedLamps = Mesh.MergeMeshes(lampParts, true, true, undefined, false, false);
     if (mergedLamps) {
@@ -1592,6 +1636,15 @@ export function buildTunnelBundle(
       mergedMarkers.isPickable = false;
       mergedMarkers.freezeWorldMatrix();
       meshes.push(mergedMarkers);
+    }
+    const mergedPools = Mesh.MergeMeshes(poolParts, true, true, undefined, false, false);
+    if (mergedPools) {
+      mergedPools.name = `tunnelLightPools_${edge.id}`;
+      mergedPools.material = poolMat;
+      mergedPools.isPickable = false;
+      mergedPools.receiveShadows = false;
+      mergedPools.freezeWorldMatrix();
+      meshes.push(mergedPools);
     }
   }
 

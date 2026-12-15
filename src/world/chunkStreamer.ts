@@ -22,6 +22,7 @@ import { bakeHexToVertex, bakeSolidColorToVertex } from "../engine/meshOptimizer
 import {
   buildingMaterial,
   depotApronMaterial,
+  getContactBlobMaterial,
   rollerDoorMaterial,
   roofMaterial,
 } from "../textures";
@@ -1356,6 +1357,26 @@ export class ChunkStreamer {
         const bulbPos = place(lf, -6.5, 9.15);
         pushMatrix(lampGlowMats, bulbPos.x, bulbPos.y, bulbPos.z, dep.yaw, 1.8, 1.4, 1.8);
       }
+    }
+
+    // Phase-5b soft contact-AO blobs grounding warehouse, forklift, pallets & drums
+    // (merged into one draw call with the shared blob material)
+    {
+      const blobMat = getContactBlobMaterial(scene);
+      const addBlob = (tag: string, lf: number, lo: number, w: number, d: number, yawOff = 0) => {
+        const b = MeshBuilder.CreateGround(`contactShadow_${dep.id}_${tag}`, { width: w, height: d }, scene);
+        b.position.copyFrom(place(lf, lo, 0.062));
+        b.rotation.y = dep.yaw + yawOff;
+        b.material = blobMat;
+        b.isPickable = false;
+        b.receiveShadows = false;
+        mergeableMeshes.push(b);
+      };
+      addBlob("warehouse", 2, 13.5, 16.5, 29.5);
+      addBlob("forklift", -8.5, 4.6, 3.6, 4.2, 0.32);
+      addBlob("pallets", -12.4, 5.9, 4.6, 3.4, 0.1);
+      addBlob("drums", -19.5, 6.0, 2.6, 2.2);
+      addBlob("guardhouse", -17.8, -8.5, 4.2, 5.0);
     }
 
     // Service bay canopy sign (`加油 · 維修 · 休息`)
