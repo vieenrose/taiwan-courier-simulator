@@ -87,6 +87,16 @@ export interface IJobSystem {
 
 export type AudioSfxKind = "collision" | "ui" | "fine" | "deliver" | "airBrake" | "couple" | "shift" | "blinker";
 
+export interface AudioEngineUpdateExtra {
+  turboBar?: number;
+  retarderStage?: number;
+  speedMps?: number;
+  inTunnel?: boolean;
+  coastalProximity?: number;
+  gradePct?: number;
+  cabView?: boolean;
+}
+
 export interface IAudioEngine {
   init(): void;
   resume(): void;
@@ -95,12 +105,13 @@ export interface IAudioEngine {
     throttle: number,
     horn: boolean,
     active: boolean,
-    extra?: { turboBar?: number; retarderStage?: number; speedMps?: number },
+    extra?: AudioEngineUpdateExtra,
   ): void;
   playSfx(kind: AudioSfxKind): void;
   setVolume(volume: number): void;
   setMuted(muted: boolean): void;
   isMuted(): boolean;
+  getTelemetry?(): unknown;
   dispose(): void;
 }
 
