@@ -255,6 +255,8 @@ export interface RenderPipelineBundle {
   setTimeScale: (scale: number) => void;
   getRainIntensity: () => number;
   setRainIntensity: (intensity: number) => void;
+  /** Smooth 0..1 tunnel-bore occlusion factor (ramps along the bore, not binary). */
+  getTunnelFactor: () => number;
   getAtmosphere: () => SkyAtmosphereState;
   setSSAO: (enabled: boolean) => boolean;
   setShadowsEnabled: (enabled: boolean) => boolean;
@@ -266,6 +268,12 @@ export interface RenderPipelineBundle {
     truckY?: number,
     inTunnel?: boolean,
     dtSec?: number,
+    /**
+     * Smooth 0..1 tunnel-bore factor computed by the caller from distance
+     * along the bore (ramps 0->1 over ~45 m inside each portal, eases back
+     * out on exit). When omitted, falls back to the binary `inTunnel` flag.
+     */
+    tunnelFactor?: number,
   ) => void;
 }
 
@@ -297,7 +305,10 @@ export async function createRenderPipeline(
     1,
   );
   scene.fogMode = Scene.FOGMODE_EXP2;
-  scene.fogDensity = IS_LOW ? 0.00024 : 0.00018;
+  // Phase-5b atmospheric distance haze: exp2 density tuned so the Coastal Range
+  // goes hazy blue-grey beyond ~800 m and the Pacific dissolves into the horizon
+  // by ~2.5 km, while the sub-300 m driving view stays crisp in humid air.
+  scene.fogDensity = IS_LOW ? 0.00062 : 0.00050;
   scene.fogColor = curAtmo.fogColor.clone();
 
   let skyRig: SkyRig | null = null;
@@ -339,9 +350,11 @@ export async function createRenderPipeline(
     csm = new CascadedShadowGenerator(mapSize, sun);
     csm.numCascades = IS_HIGH ? 3 : 2;
     csm.stabilizeCascades = true;
-    csm.lambda = 0.65;
-    csm.cascadeBlendPercentage = 0.08;
-    csm.shadowMaxZ = IS_HIGH ? 165 : 130;
+    // Phase-5b longer logarithmic cascade split (~280 m High / ~225 m Medium)
+    // with a softer blend band so shadows fade out instead of popping at the edge.
+    csm.lambda = 0.85;
+    csm.cascadeBlendPercentage = 0.14;
+    csm.shadowMaxZ = IS_HIGH ? 280 : 225;
     csm.autoCalcDepthBounds = false;
     csm.depthClamp = true;
     csm.bias = 0.00045;
@@ -354,8 +367,8 @@ export async function createRenderPipeline(
   }
 
   const shadowManager = new ShadowCasterManager(csm, {
-    cullRadius: IS_HIGH ? 155 : 122,
-    maxActiveCasters: IS_HIGH ? 48 : 38,
+    cullRadius: IS_HIGH ? 255 : 205,
+    maxActiveCasters: IS_HIGH ? 60 : 48,
   });
 
   // Post-processing: ACES Filmic + subtle Bloom + 3D Subtropical Color Grading LUT + FXAA (Medium/High); SSAO2 (High)
@@ -401,10 +414,12 @@ export async function createRenderPipeline(
         false,
       );
       ssaoPipeline = ssao;
-      ssao.radius = 1.60;
-      ssao.totalStrength = 1.48;
+      // Phase-5b contact-AO tuning: wider, slightly stronger occlusion so wheel,
+      // chassis, dash and building footprints ground properly out to ~170 m.
+      ssao.radius = 2.10;
+      ssao.totalStrength = 1.55;
       ssao.samples = 8;
-      ssao.maxZ = 110;
+      ssao.maxZ = 170;
       ssao.minZAspect = 0.14;
       ssao.expensiveBlur = false;
     }
@@ -425,16 +440,16 @@ export async function createRenderPipeline(
       ? 0.25 + day * 2.15
       : 0.18 + day * 4.42;
     const rainSunMul = 1 - rain * 0.68;
-    const tunnelSunMul = 1 - tunnelBlend * 0.94; // stark dark-bore contrast inside 玉長隧道!
+    const tunnelSunMul = 1 - tunnelBlend * 0.97; // stark dark-bore contrast inside 玉長隧道!
     const targetSunInt = clearSunInt * rainSunMul * tunnelSunMul;
 
     const clearHemiInt = IS_LOW
       ? 0.14 + day * 0.58
       : 0.085 + day * 0.405;
-    const tunnelHemiMul = 1 - tunnelBlend * 0.68;
+    const tunnelHemiMul = 1 - tunnelBlend * 0.78;
     const targetHemiInt = clearHemiInt * (1 - rain * 0.16) * tunnelHemiMul;
 
-    const targetEnvInt = (0.08 + day * 0.48) * (1 - rain * 0.28) * (1 - tunnelBlend * 0.72);
+    const targetEnvInt = (0.08 + day * 0.48) * (1 - rain * 0.28) * (1 - tunnelBlend * 0.85);
 
     if (immediate) {
       sun.intensity = targetSunInt;
@@ -466,7 +481,7 @@ export async function createRenderPipeline(
 
     // Time-of-day sky-bounce ambient for opt-in StandardMaterials (terrain, shotcrete, concrete):
     // keeps shaded/back-lit cliff faces & retaining walls readable by day, fades out at night & in tunnels.
-    const amb = (0.03 + day * 0.27) * (1 - rain * 0.25) * (1 - tunnelBlend * 0.7);
+    const amb = (0.03 + day * 0.27) * (1 - rain * 0.25) * (1 - tunnelBlend * 0.82);
     scene.ambientColor.set(amb * 0.92, amb * 0.98, amb * 1.06);
 
     const gMul = (0.14 + day * 0.86) * (1 - tunnelBlend * 0.6);
@@ -474,7 +489,7 @@ export async function createRenderPipeline(
 
     // Fog color matches lower humid coastal sky horizon (thickening gently during rain)
     scene.fogColor.copyFrom(curAtmo.fogColor);
-    const baseFog = IS_LOW ? 0.00024 : 0.00018;
+    const baseFog = IS_LOW ? 0.00062 : 0.00050;
     scene.fogDensity = baseFog * (1 + rain * 2.4) * (1 - tunnelBlend * 0.45);
     scene.clearColor.set(curAtmo.horizonColor.r, curAtmo.horizonColor.g, curAtmo.horizonColor.b, 1);
 
@@ -539,13 +554,19 @@ export async function createRenderPipeline(
     truckY = 0,
     inTunnel = false,
     dtSec = 0,
+    tunnelFactor?: number,
   ) => {
     if (timeScale > 0 && dtSec > 0) {
       // timeScale = simulated minutes per real second (e.g. 6 => 24h in 4 min; 0.5 => 24h in 48 min)
       timeOfDayHours = (timeOfDayHours + (dtSec * timeScale) / 60) % 24;
     }
-    const targetTunnel = inTunnel ? 1 : 0;
-    tunnelBlend += (targetTunnel - tunnelBlend) * 0.22;
+    const targetTunnel = tunnelFactor !== undefined
+      ? Math.max(0, Math.min(1, tunnelFactor))
+      : (inTunnel ? 1 : 0);
+    // Frame-rate independent smoothing (~0.35 s time constant) so entering the
+    // bore feels like eyes adapting instead of a hard exposure cut.
+    const k = dtSec > 0 ? 1 - Math.exp(-dtSec * 3.2) : 0.22;
+    tunnelBlend += (targetTunnel - tunnelBlend) * k;
 
     applyAtmosphere(false);
 
@@ -585,6 +606,7 @@ export async function createRenderPipeline(
       }
     },
     getAtmosphere: () => curAtmo,
+    getTunnelFactor: () => tunnelBlend,
     setSSAO,
     setShadowsEnabled,
     getShadowDiagnostics,

@@ -1,6 +1,6 @@
 import { Engine, Scene } from "@babylonjs/core";
 import type { World } from "../world";
-import type { RoutePreference, RouteResult, TurnAction, RoadRouteCode } from "../world/roadGraph";
+import type { RoutePreference, RouteResult, TurnAction, RoadRouteCode, RoadGraphQuery } from "../world/roadGraph";
 import { Truck, type DriveInput, type TruckTelemetry } from "../truck";
 import type { TransmissionMode } from "../physics/drivetrainModel";
 import type { BlinkerState } from "../physics/vehiclePhysics";
@@ -127,6 +127,8 @@ export class SimSession {
   private trapTracker = new SpeedTrapTracker();
   private wasHit = false;
   private inTunnelNow = false;
+  /** Smooth 0..1 bore-exit/entry factor derived from portal distance (see computeTunnelFactor). */
+  private tunnelFactorNow = 0;
   private routeTargetDepotId = "";
   private routeCursor = 0;
   private routeCheckAccum = 0;
@@ -916,11 +918,43 @@ export class SimSession {
     hud.toast("檔案已重置 Profile reset — NT$ 5,000、滿油、無疲勞");
   }
 
+  /**
+   * Phase-5b smooth tunnel-bore occlusion factor `uTunnelFactor` [0..1]:
+   * ramps 0->1 over the first ~45 m inside either 玉長隧道 portal, holds at 1
+   * through the bore, and eases back out over the last ~45 m so sun/IBL do not
+   * pop. Approaching a mouth on the correct lateral alignment pre-darkens
+   * slightly (shadow of the headwall) up to 0.35. `inTunnelNow` stays the
+   * strict binary flag for audio/weather; this drives lighting exposure.
+   */
+  private computeTunnelFactor(
+    rq: RoadGraphQuery | null,
+    x: number,
+    z: number,
+  ): number {
+    const smooth = (t: number) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
+    let f = 0;
+    if (rq?.style === "tunnel" && rq.distance <= rq.asphaltHalfWidth + 3.5) {
+      const depth = Math.min(rq.s, Math.max(0, rq.edge.length - rq.s));
+      f = Math.max(f, smooth(depth / 45));
+    }
+    for (const p of this.deps.world.map.tunnelPortals) {
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const along = dx * p.dirX + dz * p.dirZ; // + into the bore
+      const lat = Math.abs(dx * p.dirZ - dz * p.dirX);
+      if (lat > 10) continue;
+      if (along >= 0 && along < 45) f = Math.max(f, smooth(along / 45));
+      else if (along < 0 && along > -38) f = Math.max(f, 0.35 * smooth((along + 38) / 38));
+    }
+    return Math.max(0, Math.min(1, f));
+  }
+
   private placeTruckAndRefresh(x: number, z: number, yaw: number): void {
     const { world, truck, cameraRig, renderPipeline } = this.deps;
     world.ensureLoadedAround(x, z);
     const rq = world.queryRoadGraph(x, z);
     this.inTunnelNow = Boolean(rq?.inTunnel);
+    this.tunnelFactorNow = this.computeTunnelFactor(rq, x, z);
     this.parkingBrakeLatched = false;
     truck.setPose(x, z, yaw);
     truck.speed = 0;
@@ -1139,6 +1173,7 @@ export class SimSession {
       const offroad = roadEval.offroad;
       const wrongWay = roadEval.wrongWay;
       this.inTunnelNow = Boolean(rq?.inTunnel);
+      this.tunnelFactorNow = this.computeTunnelFactor(rq, truck.x, truck.z);
 
       // Keep active A* route synced with target depot & player progress
       const jobPhase = this.jobs.getState().phase;
@@ -1264,7 +1299,7 @@ export class SimSession {
       nowMs,
     });
 
-    renderPipeline.update(truck.x, truck.z, nowMs, truck.y, this.inTunnelNow, dt);
+    renderPipeline.update(truck.x, truck.z, nowMs, truck.y, this.inTunnelNow, dt, this.tunnelFactorNow);
     const atmo = renderPipeline.getAtmosphere();
     const rainAmt = renderPipeline.getRainIntensity();
     world.setAtmosphereAndWeather(atmo, rainAmt);

@@ -380,13 +380,17 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
       `,
       CUSTOM_FRAGMENT_BEFORE_FOG: `
         #ifdef TAIWAN_TERRAIN_SPLAT
-          // Height-attenuated humid subtropical aerial perspective sampling live horizon sky color
+          // Phase-5b exp2 height+distance haze tinted to the live horizon sky colour:
+          // denser in the humid lowlands, thinner over alpine ridges, yet far
+          // mountains still dissolve into blue-grey aerial perspective and the
+          // shoreline melts into the ocean horizon (mirrors scene.fogDensity).
           float distCam = length(vPositionW - vEyePosition.xyz);
-          float hAtten = exp(-max(0.0, vPositionW.y - 18.0) * 0.0014);
-          float distFog = 1.0 - exp(-max(0.0, distCam - 220.0) * 0.00042 * (0.52 + 0.48 * hAtten));
-          float ridgeMist = smoothstep(180.0, 950.0, vPositionW.y) * smoothstep(550.0, 2600.0, distCam) * 0.34;
-          float hazeAmt = clamp(distFog * 0.72 + ridgeMist, 0.0, 0.76);
-          vec3 mistCol = mix(uHazeColor, uHazeColor * vec3(0.84, 0.94, 1.08), smoothstep(140.0, 680.0, vPositionW.y) * 0.55);
+          float hDen = 0.62 + 0.55 * exp(-max(0.0, vPositionW.y - 15.0) * 0.0035);
+          float fogTerms = distCam * 0.00050 * hDen;
+          float exp2Fog = 1.0 - exp(-fogTerms * fogTerms);
+          float ridgeMist = smoothstep(350.0, 1600.0, distCam) * smoothstep(120.0, 720.0, vPositionW.y) * 0.30;
+          float hazeAmt = clamp(exp2Fog * 0.94 + ridgeMist * (1.0 - exp2Fog), 0.0, 0.90);
+          vec3 mistCol = mix(uHazeColor, uHazeColor * vec3(0.80, 0.90, 1.10), smoothstep(90.0, 650.0, vPositionW.y));
           color.rgb = mix(color.rgb, mistCol, hazeAmt);
         #endif
       `,
