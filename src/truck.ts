@@ -10,17 +10,29 @@ import {
 import { USE_PBR, USE_SURFACE_DETAIL } from "./quality";
 import type { Collider, ConeProp } from "./world";
 import { LHD_DRIVER_LOCAL_X, clamp, wrapAngle } from "./engine/coords";
-import { stepLongitudinal, computeEngineTelemetry } from "./engine/drivetrain";
 import { mergeNodeChildrenByMaterial, pruneUnusedMaterials } from "./engine/meshOptimizer";
 import { SignAtlas } from "./engine/signAtlas";
+import {
+  VehiclePhysics,
+  type BlinkerState,
+  type CouplingActionResult,
+  type CouplingCheck,
+  type DynamicPropCollider,
+  type PhysicsSnapshot,
+  type PropHitEvent,
+} from "./physics/vehiclePhysics";
+import type { GearIndex, TransmissionMode } from "./physics/drivetrainModel";
+import type { Obb2D } from "./physics/obbCollision";
 export { clamp, wrapAngle };
 
 export interface DriveInput {
   throttle: number; // 0..1
-  brake: number;    // 0..1 (brake, or reverse when stopped)
+  brake: number;    // 0..1 (brake, or reverse when stopped in Auto mode)
   steer: number;    // -1 (player RIGHT / D) .. +1 (player LEFT / A), screen-relative.
                     // Truck.update negates it into steerAngle (Babylon rotation.y+ = screen-right).
   handbrake: boolean;
+  /** True when steering comes from digital keyboard keys (progressive shaping). */
+  steerIsDigital?: boolean;
 }
 
 export interface TruckTelemetry {
@@ -28,17 +40,41 @@ export interface TruckTelemetry {
   speedKmh: number;
   rpm: number;
   gear: string;
+  gearIndex: GearIndex;
+  transmissionMode: TransmissionMode;
+  turboBar: number;
+  airPressureBar: number;
+  lowAirWarning: boolean;
+  retarderStage: 0 | 1 | 2 | 3;
+  cruiseEnabled: boolean;
+  cruiseTargetKmh: number;
+  handbrake: boolean;
+  coupled: boolean;
+  landingGearDeploy: number;
+  cargoMassTonnes: number;
+  totalMassTonnes: number;
+  blinker: BlinkerState;
+  blinkerFlashOn: boolean;
+  lightsOn: boolean;
   steeringAngle: number;  // rad, visual front wheel pivot rotation.y (+ = wheel pointing screen-right)
   heading: number;        // yaw tractor
+  pitch: number;
+  roll: number;
+  cabHeaveY: number;
+  cabPitch: number;
+  cabRoll: number;
   trailerHeading: number;
   x: number; z: number;
   trailerX: number; trailerZ: number;
   offroad: boolean;
   wrongWay: boolean;
   jackknife: number;      // rad between tractor and trailer
+  jackknifeWarning: boolean;
   hitSomething: boolean;  // this step
+  glancingScrape: boolean;
   knockedCone: boolean;
   impactKmh: number;      // closing speed (km/h) of this step's collision, 0 if none
+  couplingStatus: CouplingCheck;
 }
 
 /**
@@ -199,10 +235,12 @@ class SharedWheelFactory {
 
 export class Truck {
   scene: Scene;
-  // tractor state: origin at rear tandem axle midpoint, ground level
-  x = 0; y = 0; z = 0; yaw = 0; pitch = 0; speed = 0;
-  // trailer state: axle midpoint
-  trailerX = 0; trailerY = 0; trailerZ = 0; trailerYaw = 0; trailerPitch = 0; trailerSpeed = 0;
+  /** Fixed-120 Hz 3D sprung articulated vehicle physics core. */
+  readonly physics: VehiclePhysics = new VehiclePhysics();
+
+  // Synchronized public state mirrors (kept for backwards compatibility with Phase 0-1 callers & QA)
+  x = 0; y = 0; z = 0; yaw = 0; pitch = 0; roll = 0;
+  trailerX = 0; trailerY = 0; trailerZ = 0; trailerYaw = 0; trailerPitch = 0; trailerRoll = 0; trailerSpeed = 0;
   private groundHeightFn: (x: number, z: number) => number = () => 0;
   wheelbase = 3.9;          // front axle to rear tandem midpoint
   kingpinToTrailerAxle = 7.4;
@@ -211,15 +249,26 @@ export class Truck {
   wheelSpin = 0; trailerWheelSpin = 0;
   offroad = false; wrongWay = false;
   hitSomething = false; knockedConeFlag = false;
-  lastImpactKmh = 0; // pre-damping speed of the most recent collision step
-  private accelSmoothed = 0;
-  private brakeHoldLatched = false;
-  private lastThrottle = 0;
+  lastImpactKmh = 0;
+  private lastSnap: PhysicsSnapshot;
+
+  get speed(): number { return this.physics.speed; }
+  set speed(v: number) {
+    this.physics.setSpeedMps(v);
+    this.lastSnap = this.physics.getSnapshot();
+    this.syncStateFromPhysics(this.lastSnap);
+  }
+
+  get coupled(): boolean { return this.physics.coupled; }
 
   tractorRoot!: TransformNode;
   trailerRoot!: TransformNode;
   cabGroup!: TransformNode;
+  private cabAirRideNode!: TransformNode;
+  private landingGearNode!: TransformNode;
   private frontWheelPivots: TransformNode[] = [];
+  private tractorWheelMounts: TransformNode[] = [];
+  private trailerWheelMounts: TransformNode[] = [];
   private wheelSpinners: TransformNode[] = [];
   private trailerSpinners: TransformNode[] = [];
   private bodyRollNode!: TransformNode;
@@ -227,12 +276,21 @@ export class Truck {
   private cabInterior!: TransformNode;
   private cabInteriorFrame!: TransformNode;
   private steeringSpin!: TransformNode;
-  private brakeLightMats: { mat: any; base: Color3 }[] = [];
+  private brakeLightMats: { mat: StandardMaterial; base: Color3; isTrailer: boolean }[] = [];
   private brakeGlowMeshes: Mesh[] = [];
   private brakeGlowMat: StandardMaterial | null = null;
-  private indicatorMats: { mat: any; base: Color3 }[] = [];
-  private indicatorOn = false;
-  private blinkT = 0;
+  private amberLeftMat!: StandardMaterial;
+  private amberRightMat!: StandardMaterial;
+  private trailerAmberLeftMat!: StandardMaterial;
+  private trailerAmberRightMat!: StandardMaterial;
+  private trailerRedLightMat!: StandardMaterial;
+  private headLightMat!: StandardMaterial;
+  private headLightBase = new Color3(0.45, 0.38, 0.22);
+  private blinkerGlowMat: StandardMaterial | null = null;
+  private blinkerLeftGlows: Mesh[] = [];
+  private blinkerRightGlows: Mesh[] = [];
+  private trailerBlinkerLeftGlows: Mesh[] = [];
+  private trailerBlinkerRightGlows: Mesh[] = [];
   private contactShadowMat!: StandardMaterial;
   private sharedPlateMat!: StandardMaterial;
   private sharedFlapLogoMat!: StandardMaterial;
@@ -247,6 +305,8 @@ export class Truck {
     this.buildTractor();
     this.buildTrailer();
     this.optimizeStaticSubmeshes();
+    this.lastSnap = this.physics.getSnapshot();
+    this.syncStateFromPhysics(this.lastSnap);
   }
 
   /** Structural hero meshes eligible to cast shadows (cab shell, chassis, trailer hull & tyres — ZERO lugs/decals). */
@@ -255,12 +315,23 @@ export class Truck {
   }
 
   private optimizeStaticSubmeshes() {
-    const exclude = new Set<Mesh>(this.brakeGlowMeshes);
-    const excludeRe = /contactShadow|archShadow|PanelDecal|brakeGlow/i;
-    // Keep animated brake/indicator light materials untouched during vertex-colour baking
+    const exclude = new Set<Mesh>([
+      ...this.brakeGlowMeshes,
+      ...this.blinkerLeftGlows,
+      ...this.blinkerRightGlows,
+      ...this.trailerBlinkerLeftGlows,
+      ...this.trailerBlinkerRightGlows,
+    ]);
+    const excludeRe = /contactShadow|archShadow|PanelDecal|brakeGlow|blinkerGlow/i;
+    // Keep animated brake/indicator/headlight materials untouched during vertex-colour baking
     const skipBakeMaterials = new Set<any>([
       ...this.brakeLightMats.map((b) => b.mat),
-      ...this.indicatorMats.map((i) => i.mat),
+      this.amberLeftMat,
+      this.amberRightMat,
+      this.trailerAmberLeftMat,
+      this.trailerAmberRightMat,
+      this.trailerRedLightMat,
+      this.headLightMat,
     ]);
     const mergeOpts = {
       exclude,
@@ -273,10 +344,10 @@ export class Truck {
     mergeNodeChildrenByMaterial(this.cabInterior, "truckInterior", mergeOpts);
     mergeNodeChildrenByMaterial(this.cabInteriorFrame, "truckInteriorFrame", mergeOpts);
     mergeNodeChildrenByMaterial(this.steeringSpin, "truckSteeringWheel", mergeOpts);
+    mergeNodeChildrenByMaterial(this.landingGearNode, "truckLandingGear", mergeOpts);
     const trailerMerged = mergeNodeChildrenByMaterial(this.trailerRoot, "truckTrailer", mergeOpts);
 
-    // Pick ONLY major structural hull/box meshes (maxDim >= 1.6m) + batched tyres as shadow casters
-    // (drops truck shadow casters from 50 -> ~17 (~5 batched draws/cascade), keeping shadow passes crisp & lean!)
+    // Pick ONLY major structural hull/box meshes (maxDim >= 1.8m) + batched tyres as shadow casters
     const isMajorHull = (m: Mesh) => {
       if (excludeRe.test(m.name) || m.name === "windshield") return false;
       m.computeWorldMatrix(true);
@@ -294,6 +365,7 @@ export class Truck {
     // Prune any orphaned solid StandardMaterials left behind by vertex-colour baking
     const keep = new Set<any>(skipBakeMaterials);
     if (this.brakeGlowMat) keep.add(this.brakeGlowMat);
+    if (this.blinkerGlowMat) keep.add(this.blinkerGlowMat);
     pruneUnusedMaterials(this.scene, keep);
   }
 
@@ -454,13 +526,43 @@ export class Truck {
     grilleDarkMat.specularColor = new Color3(0.25, 0.27, 0.3); grilleDarkMat.backFaceCulling = false;
     const slotDarkMat = solidMaterial(scene, "grilleSlotMat", "#14171b");
     const trimMat = solidMaterial(scene, "cabTrimMat", "#1e2126");
-    const amberMat = solidMaterial(scene, "amberMat", "#e08a1e", { emissive: "#6b3a04", mutable: true });
-    this.sharedAmberLightMat = amberMat;
-    this.indicatorMats.push({ mat: amberMat, base: (amberMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
+    const amberLeftMat = solidMaterial(scene, "amberLeftMat", "#e08a1e", { emissive: "#5c3104", mutable: true });
+    const amberRightMat = solidMaterial(scene, "amberRightMat", "#e08a1e", { emissive: "#5c3104", mutable: true });
+    this.amberLeftMat = amberLeftMat;
+    this.amberRightMat = amberRightMat;
+    this.sharedAmberLightMat = amberLeftMat;
+    const amberSide = (sx: number) => (sx < 0 ? amberLeftMat : amberRightMat);
+
+    // Shared additive amber turn-signal halo texture & material (0 draws when off!)
+    {
+      const gTex = new DynamicTexture("blinkerGlowTex", { width: 96, height: 96 }, scene, false);
+      const gc = gTex.getContext() as CanvasRenderingContext2D;
+      gc.clearRect(0, 0, 96, 96);
+      const grad = gc.createRadialGradient(48, 48, 2, 48, 48, 46);
+      grad.addColorStop(0, "rgba(255,244,195,1)");
+      grad.addColorStop(0.26, "rgba(255,176,34,0.95)");
+      grad.addColorStop(0.62, "rgba(245,126,12,0.45)");
+      grad.addColorStop(1, "rgba(180,70,0,0)");
+      gc.fillStyle = grad; gc.fillRect(0, 0, 96, 96);
+      gTex.hasAlpha = true; gTex.update();
+      const bm = new StandardMaterial("blinkerGlowMat", scene);
+      bm.diffuseTexture = gTex; bm.emissiveTexture = gTex; bm.opacityTexture = gTex;
+      bm.useAlphaFromDiffuseTexture = true;
+      bm.emissiveColor = new Color3(1.0, 0.65, 0.12);
+      bm.diffuseColor = new Color3(1.0, 0.65, 0.12);
+      bm.disableLighting = true;
+      bm.alphaMode = Constants.ALPHA_ADD;
+      bm.backFaceCulling = false;
+      bm.alpha = 0.92;
+      this.blinkerGlowMat = bm;
+    }
+
     const redLightMat = solidMaterial(scene, "redLightMat", "#c0392b", { emissive: "#5c0d06", mutable: true });
     this.sharedRedLightMat = redLightMat;
-    this.brakeLightMats.push({ mat: redLightMat, base: (redLightMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
-    const headMat = solidMaterial(scene, "headlightMat", "#fff6d8", { emissive: "#c39a3f" });
+    this.brakeLightMats.push({ mat: redLightMat, base: (redLightMat.emissiveColor ?? new Color3(0, 0, 0)).clone(), isTrailer: false });
+    const headMat = solidMaterial(scene, "headlightMat", "#fff6d8", { emissive: "#786234", mutable: true });
+    this.headLightMat = headMat;
+    this.headLightBase = (headMat.emissiveColor ?? new Color3(0.45, 0.38, 0.22)).clone();
     const drlMat = solidMaterial(scene, "drlMat", "#f4f8ff", { emissive: "#cfe0f4" });
     const fogMat = solidMaterial(scene, "fogLightMat", "#ffe9b0", { emissive: "#8a6d1e" });
     const dashHintMat = solidMaterial(scene, "dashHintMat", "#23262b");
@@ -685,15 +787,16 @@ export class Truck {
       rings.forEach((r, ri) => all[ri].forEach(([x, z], j) => { pos.push(x, r.y, z); uv.push(j / n, ri / (rings.length - 1)); }));
       for (let ri = 0; ri < rings.length - 1; ri++) for (let j = 0; j < n; j++) {
         const a = ri * n + j, b = ri * n + ((j + 1) % n), c = (ri + 1) * n + j, d = (ri + 1) * n + ((j + 1) % n);
-        idx.push(a, b, c, b, d, c);
+        // Babylon LH outward-facing winding (front +Z, sides ±X, roof +Y)
+        idx.push(a, c, b, b, c, d);
       }
       const top = rings[rings.length - 1], bot = rings[0];
       const topC = pos.length / 3; pos.push(0, top.y + 0.055, (top.zF + top.zB) / 2); uv.push(0.5, 1);
       const botC = pos.length / 3; pos.push(0, bot.y - 0.02, (bot.zF + bot.zB) / 2); uv.push(0.5, 0);
       const topOff = (rings.length - 1) * n;
       for (let j = 0; j < n; j++) {
-        idx.push(topC, topOff + j, topOff + ((j + 1) % n));
-        idx.push(botC, ((j + 1) % n), j);
+        idx.push(topC, topOff + ((j + 1) % n), topOff + j);
+        idx.push(botC, j, ((j + 1) % n));
       }
       const nrm: number[] = []; VertexData.ComputeNormals(pos, idx, nrm);
       const m = new Mesh("cabShell", scene);
@@ -702,8 +805,12 @@ export class Truck {
       return m;
     };
 
+    const cabAirRide = new TransformNode("cabAirRide", scene);
+    cabAirRide.parent = roll;
+    this.cabAirRideNode = cabAirRide;
+
     const cab = new TransformNode("cabGroup", scene);
-    cab.parent = roll;
+    cab.parent = cabAirRide;
     this.cabGroup = cab;
 
     // chassis rails + crossmembers (visible between tanks and wheels)
@@ -873,7 +980,7 @@ export class Truck {
       // grab rail at the door rear edge
       CYL("grabRail", 0.05, 0.05, 1.45, chromeMat, sx * 1.33, 1.95, 2.84, cab, 0, 0, 0, 8);
       // side repeater indicator on the front corner of the cab
-      B("sideRepeater", 0.04, 0.09, 0.2, amberMat, sx * 1.27, 1.5, 4.42, cab);
+      B("sideRepeater", 0.04, 0.09, 0.2, amberSide(sx), sx * 1.27, 1.5, 4.42, cab);
     }
     // round kerb mirror on the front-left top-corner arm (local +X,
     // image-left in the front view as in the close-up ref): tube from
@@ -934,9 +1041,28 @@ export class Truck {
       const pring = MeshBuilder.CreateTorus("projectorRing", { diameter: 0.185, thickness: 0.032, tessellation: 16 }, scene);
       pring.material = chromeMat; pring.position.set(sx * 0.97 - sgn * 0.095, 0.915, 5.06); pring.parent = cab;
       B("headlightReflector", 0.15, 0.13, 0.025, aluMatT, sx * 0.97 + sgn * 0.115, 0.915, 5.045, cab);
-      // indicator strip below the main lamp
-      B("headlightIndicator", 0.41, 0.075, 0.035, amberMat, sx * 0.97, 0.745, 5.045, cab);
-      B("bumperSideMarker", 0.05, 0.09, 0.14, amberMat, sx * 1.30, 0.80, 4.72, cab, 0, sx * 0.45, 0);
+      // indicator strip below the main lamp (+ subtle additive blinker halo when flashing!)
+      B("headlightIndicator", 0.41, 0.075, 0.035, amberSide(sx), sx * 0.97, 0.745, 5.045, cab);
+      B("bumperSideMarker", 0.05, 0.09, 0.14, amberSide(sx), sx * 1.30, 0.80, 4.72, cab, 0, sx * 0.45, 0);
+      if (this.blinkerGlowMat) {
+        const bgFront = MeshBuilder.CreatePlane("blinkerGlowFront", { width: 0.78, height: 0.42 }, scene);
+        bgFront.material = this.blinkerGlowMat;
+        bgFront.position.set(sx * 0.98, 0.745, 5.10);
+        bgFront.rotation.y = Math.PI;
+        bgFront.parent = cab;
+        bgFront.isPickable = false;
+        bgFront.setEnabled(false);
+        (sx < 0 ? this.blinkerLeftGlows : this.blinkerRightGlows).push(bgFront);
+
+        const bgSide = MeshBuilder.CreatePlane("blinkerGlowSide", { width: 0.56, height: 0.38 }, scene);
+        bgSide.material = this.blinkerGlowMat;
+        bgSide.position.set(sx * 1.33, 1.50, 4.42);
+        bgSide.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
+        bgSide.parent = cab;
+        bgSide.isPickable = false;
+        bgSide.setEnabled(false);
+        (sx < 0 ? this.blinkerLeftGlows : this.blinkerRightGlows).push(bgSide);
+      }
     }
     B("plateRecess", 1.08, 0.28, 0.04, trimMat, 0, 0.80, 5.012, cab);
     const plate = MeshBuilder.CreatePlane("frontPlate", { width: 0.62, height: 0.22 }, scene);
@@ -980,7 +1106,7 @@ export class Truck {
     // seat, cluster, steering wheel & cab eye sit at local -X (LHD_DRIVER_LOCAL_X = -0.62,
     // vehicle LEFT in Babylon LH). ---
     const interior = new TransformNode("cabInterior", scene);
-    interior.parent = roll;
+    interior.parent = cabAirRide;
     interior.setEnabled(false); // enabled by setCabVisible(false) in cab cam
     this.cabInterior = interior;
     const dashMat = solidMaterial(scene, "dashMat", "#31353b", { emissive: "#121417" });
@@ -1068,7 +1194,7 @@ export class Truck {
     for (const sx of [-1, 1]) for (const gz of [1.5, 2.65]) B("sideGuardPostT2", 0.06, 0.34, 0.06, darkMat, sx * 1.32, 0.56, gz, roll);
     for (const sx of [-1, 1]) {
       B("sideGuardRear", 0.06, 0.26, 0.55, aluMatT, sx * 1.24, 0.55, -1.58, roll);
-      B("sideMarker", 0.05, 0.09, 0.18, amberMat, sx * 1.36, 0.52, 2.8, roll);
+      B("sideMarker", 0.05, 0.09, 0.18, amberSide(sx), sx * 1.36, 0.52, 2.8, roll);
     }
     // fifth wheel plate + pivot + release handle (hitch point unchanged
     // at z+0.5; plate top y1.28 meets the trailer coupler plate)
@@ -1091,8 +1217,17 @@ export class Truck {
     for (const sx of [-1, 1]) {
       B("tailHousing", 0.52, 0.22, 0.08, trimMat, sx * 0.9, 0.88, -1.88, roll);
       B("tailLight", 0.2, 0.15, 0.05, redLightMat, sx * 0.9 - 0.14, 0.88, -1.93, roll);
-      B("tailAmber", 0.13, 0.15, 0.05, amberMat, sx * 0.9 + 0.06, 0.88, -1.93, roll);
+      B("tailAmber", 0.13, 0.15, 0.05, amberSide(sx), sx * 0.9 + 0.06, 0.88, -1.93, roll);
       B("tailClear", 0.1, 0.15, 0.05, drlMat, sx * 0.9 + 0.19, 0.88, -1.93, roll);
+      if (this.blinkerGlowMat) {
+        const bgRear = MeshBuilder.CreatePlane("blinkerGlowTractorRear", { width: 0.52, height: 0.42 }, scene);
+        bgRear.material = this.blinkerGlowMat;
+        bgRear.position.set(sx * 0.9 + 0.06, 0.88, -2.01);
+        bgRear.parent = roll;
+        bgRear.isPickable = false;
+        bgRear.setEnabled(false);
+        (sx < 0 ? this.blinkerLeftGlows : this.blinkerRightGlows).push(bgRear);
+      }
     }
     const rearPlateT = MeshBuilder.CreatePlane("tractorRearPlate", { width: 0.5, height: 0.17 }, scene);
     rearPlateT.material = plateMat; rearPlateT.position.set(0, 0.88, -1.885); rearPlateT.parent = roll;
@@ -1109,6 +1244,7 @@ export class Truck {
       const spin = this.wheelFactory.spawn(scene, side, `tr_${twIdx++}`);
       spin.parent = pivot;
       if (steered) this.frontWheelPivots.push(pivot);
+      this.tractorWheelMounts.push(pivot);
       this.wheelSpinners.push(spin);
       return pivot;
     };
@@ -1136,8 +1272,14 @@ export class Truck {
     const sideMat = trailerSideMaterial(scene);
     const plainMat = solidMaterial(scene, "trailerPlain", "#f0ede6");
     const darkMat = solidMaterial(scene, "trailerDark", "#2b2e33");
-    const redMat = this.sharedRedLightMat;
-    const amberTMat = this.sharedAmberLightMat;
+    const redMat = solidMaterial(scene, "trailerRedLightMat", "#c0392b", { emissive: "#5c0d06", mutable: true });
+    this.trailerRedLightMat = redMat;
+    this.brakeLightMats.push({ mat: redMat, base: (redMat.emissiveColor ?? new Color3(0, 0, 0)).clone(), isTrailer: true });
+    const trailerAmberLeft = solidMaterial(scene, "trailerAmberLeftMat", "#e08a1e", { emissive: "#5c3104", mutable: true });
+    const trailerAmberRight = solidMaterial(scene, "trailerAmberRightMat", "#e08a1e", { emissive: "#5c3104", mutable: true });
+    this.trailerAmberLeftMat = trailerAmberLeft;
+    this.trailerAmberRightMat = trailerAmberRight;
+    const trailerAmberSide = (sx: number) => (sx < 0 ? trailerAmberLeft : trailerAmberRight);
     const aluMat = solidMaterial(scene, "trailerAluMat", "#b9bfc4", { specular: [0.5, 0.5, 0.5] });
     const postMat = solidMaterial(scene, "trailerPostMat", "#dcd6ca");
     const plateMatT = this.sharedPlateMat;
@@ -1192,8 +1334,18 @@ export class Truck {
       // segmented tail-light clusters in the rear corners
       TB("trailerTailHousing", 0.55, 0.24, 0.1, darkMat, sx * 1.02, 1.22, -12.06);
       TB("trailerTail", 0.22, 0.16, 0.05, redMat, sx * 1.02 - 0.13, 1.22, -12.13);
-      TB("trailerTailAmber", 0.14, 0.16, 0.05, amberTMat, sx * 1.02 + 0.06, 1.22, -12.13);
+      TB("trailerTailAmber", 0.14, 0.16, 0.05, trailerAmberSide(sx), sx * 1.02 + 0.06, 1.22, -12.13);
       TB("trailerTailClear", 0.1, 0.16, 0.05, plainMat, sx * 1.02 + 0.19, 1.22, -12.13);
+      if (this.blinkerGlowMat) {
+        const tbg = MeshBuilder.CreatePlane("blinkerGlowTrailerRear", { width: 0.62, height: 0.44 }, scene);
+        tbg.material = this.blinkerGlowMat;
+        tbg.position.set(sx * 1.02 + 0.06, 1.22, -12.22);
+        tbg.rotation.y = Math.PI;
+        tbg.parent = root;
+        tbg.isPickable = false;
+        tbg.setEnabled(false);
+        (sx < 0 ? this.trailerBlinkerLeftGlows : this.trailerBlinkerRightGlows).push(tbg);
+      }
     }
     // additive brake-light halos (enabled by setBrakeGlow) so the lamps read
     // in staged/documentation rear shots as well as at night
@@ -1246,7 +1398,7 @@ export class Truck {
       TB("trailerRubRailTop", 0.07, 0.14, 12.6, aluMat, sx * 1.33, 3.62, -5.62);
       TB("trailerRubRailLow", 0.07, 0.16, 12.6, aluMat, sx * 1.33, 1.28, -5.62);
       for (const mz of [-2.2, -5.4, -8.6, -11.4]) {
-        TB("sideMarkerT", 0.05, 0.09, 0.18, amberTMat, sx * 1.34, 1.28, mz);
+        TB("sideMarkerT", 0.05, 0.09, 0.18, trailerAmberSide(sx), sx * 1.34, 1.28, mz);
       }
       // side guard between landing gear and the bogie (twin rails)
       TB("sideGuardTop", 0.07, 0.1, 4.0, aluMat, sx * 1.3, 0.84, -3.9);
@@ -1270,11 +1422,19 @@ export class Truck {
     TB("kingpinPlate", 1.6, 0.1, 1.8, darkMat, 0, 1.33, 0);
     const pin = MeshBuilder.CreateCylinder("kingpin", { diameter: 0.14, height: 0.3, tessellation: 8 }, scene);
     pin.material = darkMat; pin.position.set(0, 1.18, 0); pin.parent = root;
-    // landing gear (1.6 m behind the kingpin), cross shaft + gearbox
+    // landing gear (1.6 m behind the kingpin): outer sleeves stay fixed on frame,
+    // telescoping inner legs + steel shoes animate smoothly down to ground on uncouple (`T`)!
+    const lgNode = new TransformNode("trailerLandingGear", scene);
+    lgNode.parent = root;
+    lgNode.position.y = 0.36; // retracted road clearance while coupled
+    this.landingGearNode = lgNode;
+
     for (const sx of [-0.7, 0.7]) {
-      TB("landingLeg", 0.16, 0.78, 0.16, darkMat, sx, 0.37, -1.6);
-      TB("landingInner", 0.11, 0.36, 0.11, aluMat, sx, 0.16, -1.6);
-      TB("landingFoot", 0.34, 0.08, 0.34, darkMat, sx, 0.04, -1.6);
+      TB("landingLeg", 0.16, 0.78, 0.16, darkMat, sx, 0.56, -1.6);
+      const inner = MeshBuilder.CreateBox("landingInner", { width: 0.11, height: 0.54, depth: 0.11 }, scene);
+      inner.material = aluMat; inner.position.set(sx, 0.28, -1.6); inner.parent = lgNode; inner.receiveShadows = true;
+      const foot = MeshBuilder.CreateBox("landingFoot", { width: 0.36, height: 0.09, depth: 0.36 }, scene);
+      foot.material = darkMat; foot.position.set(sx, 0.045, -1.6); foot.parent = lgNode; foot.receiveShadows = true;
     }
     const landingShaft = MeshBuilder.CreateCylinder("landingShaft", { diameter: 0.09, height: 1.5, tessellation: 8 }, scene);
     landingShaft.material = aluMat; landingShaft.rotation.z = Math.PI / 2; landingShaft.position.set(0, 0.68, -1.6); landingShaft.parent = root;
@@ -1289,8 +1449,12 @@ export class Truck {
     // hub + 8 lug nuts on the outer face.
     let trwIdx = 0;
     const makeWheel = (x: number, z: number) => {
+      const mount = new TransformNode(`trailerWheelMount_${trwIdx}`, scene);
+      mount.position.set(x, 0.525, z);
+      mount.parent = root;
       const spin = this.wheelFactory.spawn(scene, x < 0 ? -1 : 1, `tl_${trwIdx++}`);
-      spin.position.set(x, 0.525, z); spin.parent = root;
+      spin.parent = mount;
+      this.trailerWheelMounts.push(mount);
       this.trailerSpinners.push(spin);
     };
     makeWheel(-1.05, -6.1); makeWheel(1.05, -6.1);
@@ -1307,246 +1471,179 @@ export class Truck {
 
   setGroundHeightProvider(fn: (x: number, z: number) => number) {
     this.groundHeightFn = fn;
-    this.updateElevationAndPitch(1);
-    this.syncMeshes(0);
+    this.physics.setPose(this.physics.x, this.physics.z, this.physics.yaw, fn, !this.physics.coupled);
+    this.lastSnap = this.physics.getSnapshot();
+    this.syncStateFromPhysics(this.lastSnap);
+    this.syncMeshes();
   }
 
-  setPose(x: number, z: number, yaw: number) {
-    this.x = x; this.z = z; this.yaw = yaw; this.speed = 0;
-    const fwd = { x: Math.sin(yaw), z: Math.cos(yaw) };
-    const hitchX = x + fwd.x * this.hitchAheadOfRearAxle;
-    const hitchZ = z + fwd.z * this.hitchAheadOfRearAxle;
-    this.trailerYaw = yaw;
-    this.trailerX = hitchX - fwd.x * this.kingpinToTrailerAxle;
-    this.trailerZ = hitchZ - fwd.z * this.kingpinToTrailerAxle;
-    this.trailerSpeed = 0;
-    this.steerAngle = 0;
-    this.brakeHoldLatched = false;
-    this.lastThrottle = 0;
-    this.updateElevationAndPitch(1);
-    this.syncMeshes(0);
+  setPose(x: number, z: number, yaw: number, keepUncoupled = false) {
+    this.physics.setPose(x, z, yaw, this.groundHeightFn, keepUncoupled);
+    this.lastSnap = this.physics.getSnapshot();
+    this.syncStateFromPhysics(this.lastSnap);
+    this.syncMeshes();
   }
 
-  private updateElevationAndPitch(blend: number) {
-    const getH = this.groundHeightFn;
-    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
-    const frontY = getH(this.x + fx * this.wheelbase, this.z + fz * this.wheelbase);
-    const rearY = getH(this.x, this.z);
-    const targetY = rearY;
-    const targetPitch = clamp(Math.atan2(frontY - rearY, this.wheelbase), -0.22, 0.22);
-
-    const h = this.hitch();
-    const hitchY = getH(h.x, h.z);
-    const trailerRearY = getH(this.trailerX, this.trailerZ);
-    const targetTrailerPitch = clamp(Math.atan2(hitchY - trailerRearY, this.kingpinToTrailerAxle), -0.22, 0.22);
-
-    if (blend >= 0.99) {
-      this.y = targetY;
-      this.pitch = targetPitch;
-      this.trailerY = hitchY;
-      this.trailerPitch = targetTrailerPitch;
-    } else {
-      this.y += (targetY - this.y) * blend;
-      this.pitch += (targetPitch - this.pitch) * blend;
-      this.trailerY += (hitchY - this.trailerY) * blend;
-      this.trailerPitch += (targetTrailerPitch - this.trailerPitch) * blend;
-    }
+  setCargoMassTonnes(tonnes: number) {
+    this.physics.setCargoMassTonnes(tonnes);
+    this.lastSnap = this.physics.getSnapshot();
   }
 
-  private hitch(): { x: number; z: number } {
-    return {
-      x: this.x + Math.sin(this.yaw) * this.hitchAheadOfRearAxle,
-      z: this.z + Math.cos(this.yaw) * this.hitchAheadOfRearAxle,
-    };
+  setTransmissionMode(mode: TransmissionMode) {
+    this.physics.setTransmissionMode(mode);
+    this.lastSnap = this.physics.getSnapshot();
+  }
+
+  toggleTransmissionMode(): TransmissionMode {
+    const mode = this.physics.toggleTransmissionMode();
+    this.lastSnap = this.physics.getSnapshot();
+    return mode;
+  }
+
+  shiftUp(): boolean { return this.physics.shiftUp(); }
+  shiftDown(): boolean { return this.physics.shiftDown(); }
+  retarderUp(): 0 | 1 | 2 | 3 { return this.physics.retarderUp(); }
+  retarderDown(): 0 | 1 | 2 | 3 { return this.physics.retarderDown(); }
+  setRetarderStage(s: 0 | 1 | 2 | 3): void { this.physics.setRetarderStage(s); this.lastSnap = this.physics.getSnapshot(); }
+  toggleCruise(): boolean { const r = this.physics.toggleCruise(); this.lastSnap = this.physics.getSnapshot(); return r; }
+  adjustCruise(deltaKmh: number): number { const r = this.physics.adjustCruise(deltaKmh); this.lastSnap = this.physics.getSnapshot(); return r; }
+  toggleBlinker(side: "left" | "right" | "hazard"): BlinkerState {
+    const b = this.physics.toggleBlinker(side);
+    this.lastSnap = this.physics.getSnapshot();
+    this.updateLightsAndSignals(0);
+    return b;
+  }
+  toggleLights(): boolean {
+    const on = this.physics.toggleLights();
+    this.lastSnap = this.physics.getSnapshot();
+    this.updateLightsAndSignals(0);
+    return on;
+  }
+  toggleCoupling(): CouplingActionResult {
+    const res = this.physics.toggleCoupling();
+    this.lastSnap = this.physics.getSnapshot();
+    this.syncStateFromPhysics(this.lastSnap);
+    this.syncMeshes();
+    return res;
+  }
+
+  private syncStateFromPhysics(s: PhysicsSnapshot) {
+    this.x = s.x;
+    this.y = s.y;
+    this.z = s.z;
+    this.yaw = s.yaw;
+    this.pitch = s.pitch;
+    this.roll = s.roll;
+    this.trailerX = s.trailerX;
+    this.trailerY = s.trailerY;
+    this.trailerZ = s.trailerZ;
+    this.trailerYaw = s.trailerYaw;
+    this.trailerPitch = s.trailerPitch;
+    this.trailerRoll = s.trailerRoll;
+    this.trailerSpeed = s.trailerSpeed;
+    this.steerAngle = s.steerAngle;
+    this.wheelSpin = s.wheelSpin;
+    this.trailerWheelSpin = s.trailerWheelSpin;
+    this.offroad = s.offroad;
+    this.wrongWay = s.wrongWay;
+    this.hitSomething = s.hitSomething;
+    this.lastImpactKmh = s.impactKmh;
+    this.knockedConeFlag = s.propHits.length > 0;
   }
 
   update(dt: number, input: DriveInput, opts: {
     offroad: boolean; wrongWay: boolean;
-    colliders: Collider[]; cones: ConeProp[];
+    colliders?: Collider[]; cones?: ConeProp[];
+    obstacles?: readonly Obb2D[];
+    dynamicProps?: readonly DynamicPropCollider[];
+    onPropHit?: (hit: PropHitEvent) => void;
     onKnockCone?: (c: ConeProp, x: number, z: number) => void;
     getGroundHeight?: (x: number, z: number) => number;
-  }) {
+  }): PhysicsSnapshot {
     if (opts.getGroundHeight) this.groundHeightFn = opts.getGroundHeight;
-    this.hitSomething = false; this.knockedConeFlag = false;
-    this.offroad = opts.offroad; this.wrongWay = opts.wrongWay;
 
-    // --- speed-sensitive steering ---
-    const absSpeed = Math.abs(this.speed);
-    const maxSteer = 0.62 / (1 + absSpeed * 0.09); // rad at front wheels (less at speed)
-    // SIGN (steering-direction fix): DriveInput.steer is +1 = player LEFT,
-    // but this steerAngle is the front-wheel pivot's Babylon rotation.y, and
-    // in Babylon's left-handed view rotation.y+ / yaw+ rotates the nose
-    // toward the RIGHT of the chase camera (camera local +X; the same side
-    // as the road signs placed along road "outward" = d(forward)/dyaw).
-    // So a left input must produce a NEGATIVE pivot angle: the wheels then
-    // visually point screen-left and yawRate (below, from steerAngle)
-    // decreases yaw — the nose swings screen-left. In reverse the same
-    // wheel angle naturally mirrors the heading change (real vehicle).
-    const steerTarget = -input.steer * maxSteer;
-    // steering moves faster than it returns for a heavy-truck feel
-    const rate = input.steer !== 0 ? 2.6 : 3.6;
-    this.steerAngle += clamp(steerTarget - this.steerAngle, -rate * dt, rate * dt);
+    // Fallback: if caller passed only legacy circular colliders, convert to OBBs
+    let obstacles = opts.obstacles;
+    if (!obstacles && opts.colliders && opts.colliders.length > 0) {
+      obstacles = opts.colliders.map((c) => ({
+        cx: c.x, cz: c.z, halfW: c.r, halfL: c.r, yaw: 0, kind: "building" as const, label: c.label,
+      }));
+    }
 
-    // --- longitudinal: engine / brake-with-stop-latch / drag + gentle 3D grade resistance ---
-    this.lastThrottle = input.throttle;
-    const longRes = stepLongitudinal(
-      { speed: this.speed, brakeHoldLatched: this.brakeHoldLatched },
-      { throttle: input.throttle, brake: input.brake, handbrake: input.handbrake, offroad: opts.offroad },
+    const snap = this.physics.step(
       dt,
+      {
+        throttle: input.throttle,
+        brake: input.brake,
+        steer: input.steer,
+        handbrake: input.handbrake,
+        steerIsDigital: input.steerIsDigital,
+      },
+      {
+        offroad: opts.offroad,
+        wrongWay: opts.wrongWay,
+        getGroundHeight: this.groundHeightFn,
+        obstacles,
+        dynamicProps: opts.dynamicProps,
+      },
     );
-    // Gentle tangible hill grade pull while moving (keep stopped truck planted on hills!)
-    let nextSpeed = longRes.speed;
-    if (Math.abs(nextSpeed) > 0.35 && !input.handbrake && input.brake < 0.2) {
-      const gradeDrag = Math.sin(this.pitch) * 3.8 * dt;
-      nextSpeed = Math.max(nextSpeed > 0 ? 0.1 : -8, nextSpeed - gradeDrag);
-    }
-    this.speed = nextSpeed;
-    this.brakeHoldLatched = longRes.brakeHoldLatched;
-    this.accelSmoothed += (longRes.accel - this.accelSmoothed) * Math.min(1, dt * 5);
 
-    // --- tractor bicycle model ---
-    const yawRate = (this.speed / this.wheelbase) * Math.tan(this.steerAngle);
-    this.yaw += yawRate * dt;
-    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
-    this.x += fx * this.speed * dt;
-    this.z += fz * this.speed * dt;
-
-    // --- articulated trailer constraint ---
-    const prevHitch = this.hitch();
-    void prevHitch;
-    const h = this.hitch();
-    // trailer axle rolls along its own heading by the hitch motion projected on it
-    let tx = this.trailerX, tz = this.trailerZ;
-    const tfx = Math.sin(this.trailerYaw), tfz = Math.cos(this.trailerYaw);
-    // distance hitch has moved since last step approximated via speed direction — use constraint solve:
-    // desired axle = hitch - dirToAxle * L, dirToAxle from old axle to hitch, but rotate dir by hitch lateral motion
-    let dirX = h.x - tx, dirZ = h.z - tz;
-    const len = Math.hypot(dirX, dirZ) || 1;
-    dirX /= len; dirZ /= len;
-    // trailer forward speed = component of hitch velocity along trailer forward.
-    // Hitch velocity approx: tractor speed along its forward (+ lateral from yaw rate at hitch offset)
-    const hitchVx = fx * this.speed + Math.cos(this.yaw) * yawRate * this.hitchAheadOfRearAxle;
-    const hitchVz = fz * this.speed - Math.sin(this.yaw) * yawRate * this.hitchAheadOfRearAxle;
-    this.trailerSpeed = hitchVx * tfx + hitchVz * tfz;
-    tx += tfx * this.trailerSpeed * dt;
-    tz += tfz * this.trailerSpeed * dt;
-    // re-constrain axle to exactly L behind hitch
-    dirX = h.x - tx; dirZ = h.z - tz;
-    const len2 = Math.hypot(dirX, dirZ) || 1;
-    dirX /= len2; dirZ /= len2;
-    // clamp jackknife to ~66 degrees so reversing stays recoverable
-    let newTrailerYaw = Math.atan2(dirX, dirZ);
-    let rel = wrapAngle(newTrailerYaw - this.yaw);
-    const maxRel = 1.15;
-    if (rel > maxRel || rel < -maxRel) {
-      newTrailerYaw = this.yaw + clamp(rel, -maxRel, maxRel);
-      dirX = Math.sin(newTrailerYaw); dirZ = Math.cos(newTrailerYaw);
-    }
-    this.trailerYaw = newTrailerYaw;
-    this.trailerX = h.x - dirX * this.kingpinToTrailerAxle;
-    this.trailerZ = h.z - dirZ * this.kingpinToTrailerAxle;
-
-    // --- collisions (circles) ---
-    const preCollisionKmh = Math.abs(this.speed * 3.6);
-    this.resolveCollisions(opts.colliders, opts.cones, opts.onKnockCone);
-    this.lastImpactKmh = this.hitSomething ? preCollisionKmh : 0;
-
-    // --- wheel spin ---
-    this.wheelSpin += (this.speed / 0.525) * dt;
-    this.trailerWheelSpin += (this.trailerSpeed / 0.525) * dt;
-    this.syncMeshes(dt);
-  }
-
-  private resolveCollisions(colliders: Collider[], cones: ConeProp[], onKnock?: (c: ConeProp, x: number, z: number) => void) {
-    const tractorPts = this.pointsAlong(this.x, this.z, this.yaw, [3.8, 1.2, -1.2], 1.35);
-    const trailerPts = this.pointsAlong(this.trailerX, this.trailerZ, this.trailerYaw, [8.0, 4.2, 0.8, -2.0, -4.4], 1.45);
-    let speedDamp = 1;
-    const pushOut = (px: number, pz: number, r: number, c: Collider) => {
-      const dx = px - c.x, dz = pz - c.z;
-      const d = Math.hypot(dx, dz);
-      const minD = r + c.r;
-      if (d > 0.0001 && d < minD) {
-        const push = minD - d;
-        return { x: (dx / d) * push, z: (dz / d) * push, hit: true };
-      }
-      return { x: 0, z: 0, hit: false };
-    };
-    for (const c of colliders) {
-      // broadphase
-      if (Math.abs(c.x - this.x) > 30 || Math.abs(c.z - this.z) > 30) {
-        if (Math.abs(c.x - this.trailerX) > 30 || Math.abs(c.z - this.trailerZ) > 30) continue;
-      }
-      let moved = { x: 0, z: 0 };
-      for (const p of tractorPts) { const r = pushOut(p.x, p.z, p.r, c); if (r.hit) { moved.x += r.x; moved.z += r.z; } }
-      if (moved.x !== 0 || moved.z !== 0) {
-        const m = Math.hypot(moved.x, moved.z) || 1;
-        const use = Math.max(Math.abs(moved.x), 0); void use;
-        this.x += moved.x / Math.max(1, tractorPts.length * 0.5);
-        this.z += moved.z / Math.max(1, tractorPts.length * 0.5);
-        void m;
-        speedDamp = Math.min(speedDamp, 0.35);
-        this.hitSomething = true;
-      }
-      moved = { x: 0, z: 0 };
-      for (const p of trailerPts) { const r = pushOut(p.x, p.z, p.r, c); if (r.hit) { moved.x += r.x; moved.z += r.z; } }
-      if (moved.x !== 0 || moved.z !== 0) {
-        this.trailerX += moved.x / Math.max(1, trailerPts.length * 0.5);
-        this.trailerZ += moved.z / Math.max(1, trailerPts.length * 0.5);
-        speedDamp = Math.min(speedDamp, 0.5);
-        this.hitSomething = true;
-      }
-    }
-    for (const cone of cones) {
-      if (cone.knocked) continue;
-      const pts = [...tractorPts, ...trailerPts];
-      for (const p of pts) {
-        const dx = p.x - cone.x, dz = p.z - cone.z;
-        if (dx * dx + dz * dz < (p.r + 0.45) * (p.r + 0.45)) {
-          cone.knocked = true; // world.knockCone also flips this; keep single source below
-          cone.knocked = false;
-          if (onKnock) onKnock(cone, this.x, this.z);
-          else { cone.knocked = true; cone.fallDir = Math.atan2(-dx, -dz); }
-          this.knockedConeFlag = true;
-          speedDamp = Math.min(speedDamp, 0.85);
-          break;
+    // Forward dynamic prop hits to World (real Havok rigid body impulses!)
+    if (snap.propHits.length > 0) {
+      for (const hit of snap.propHits) {
+        if (opts.onPropHit) {
+          opts.onPropHit(hit);
+        } else if (opts.cones && opts.onKnockCone) {
+          const cone = opts.cones.find((c) => c.id === hit.id);
+          if (cone) opts.onKnockCone(cone, this.x, this.z);
         }
       }
     }
-    if (speedDamp < 1) {
-      this.speed *= speedDamp;
-      this.trailerSpeed *= speedDamp;
-    }
+
+    this.lastSnap = snap;
+    this.syncStateFromPhysics(snap);
+    this.syncMeshes();
+    this.updateLightsAndSignals(input.brake);
+    return snap;
   }
 
-  private pointsAlong(cx: number, cz: number, yaw: number, offsets: number[], r: number) {
-    const fx = Math.sin(yaw), fz = Math.cos(yaw);
-    return offsets.map((o) => ({ x: cx + fx * o, z: cz + fz * o, r }));
-  }
+  private syncMeshes() {
+    const p = this.physics;
+    this.tractorRoot.position.set(p.x, p.y + 0.12, p.z);
+    // Babylon LH Euler order Y-X-Z: yaw around Y, -pitch around local X tilts nose UP on uphill, +roll leans roof toward -X
+    this.tractorRoot.rotation.set(-p.pitch, p.yaw, p.roll);
 
-  private syncMeshes(dt: number) {
-    if (dt > 0) {
-      this.updateElevationAndPitch(Math.min(1, dt * 16));
+    // Independent Cab Air-Ride secondary suspension relative to tractor chassis
+    this.bodyRollNode.rotation.set(0, 0, 0);
+    if (this.cabAirRideNode) {
+      this.cabAirRideNode.position.set(0, p.cabHeaveY, 0);
+      this.cabAirRideNode.rotation.set(-p.cabPitch, 0, p.cabRoll);
     }
-    this.tractorRoot.position.set(this.x, this.y + 0.12, this.z);
-    // Babylon LH Euler order Y-X-Z: yaw around Y, then -pitch around local X tilts nose UP on uphill climb!
-    this.tractorRoot.rotation.set(-this.pitch, this.yaw, 0);
-    // subtle body roll/pitch from accel & steering
-    const rollAmt = clamp(-this.steerAngle * Math.abs(this.speed) * 0.004, -0.05, 0.05);
-    const pitchAmt = clamp(this.accelSmoothed * 0.006, -0.04, 0.04);
-    this.bodyRollNode.rotation.z = rollAmt;
-    this.bodyRollNode.rotation.x = -pitchAmt;
-    for (const p of this.frontWheelPivots) p.rotation.y = this.steerAngle;
-    if (this.steeringSpin) this.steeringSpin.rotation.z = -this.steerAngle * 2.4;
-    for (const s of this.wheelSpinners) s.rotation.x = this.wheelSpin;
-    for (const s of this.trailerSpinners) s.rotation.x = this.trailerWheelSpin;
 
-    const h = this.hitch();
-    this.trailerRoot.position.set(h.x, this.trailerY + 0.12, h.z);
-    this.trailerRoot.rotation.set(
-      -this.trailerPitch,
-      this.trailerYaw,
-      clamp(-wrapAngle(this.yaw - this.trailerYaw) * Math.abs(this.trailerSpeed) * 0.002, -0.04, 0.04),
-    );
+    // Per-wheel vertical suspension hub articulation + steering + rolling spin (all 6 tractor wheels)
+    for (let i = 0; i < this.tractorWheelMounts.length; i++) {
+      const st = p.tractorWheels[i];
+      if (st) this.tractorWheelMounts[i].position.y = 0.525 + st.hubOffsetY;
+    }
+    for (const piv of this.frontWheelPivots) piv.rotation.y = p.steerAngle;
+    if (this.steeringSpin) this.steeringSpin.rotation.z = -p.steerAngle * 2.4;
+    for (const s of this.wheelSpinners) s.rotation.x = p.wheelSpin;
+
+    // Independent Trailer 3D pose (anchored at world kingpin whether coupled or parked on landing gear!)
+    this.trailerRoot.position.set(p.trailerKingpinX, p.trailerY + 0.12, p.trailerKingpinZ);
+    this.trailerRoot.rotation.set(-p.trailerPitch, p.trailerYaw, p.trailerRoll);
+
+    // Animated telescoping landing gear legs (retracted +0.36 coupled -> extended -0.11 flush on road uncoupled)
+    if (this.landingGearNode) {
+      this.landingGearNode.position.y = 0.36 - p.landingGearDeploy * 0.47;
+    }
+
+    // Per-wheel vertical suspension hub articulation + spin (all 6 trailer wheels)
+    for (let i = 0; i < this.trailerWheelMounts.length; i++) {
+      const st = p.trailerWheels[i];
+      if (st) this.trailerWheelMounts[i].position.y = 0.525 + st.hubOffsetY;
+    }
+    for (const s of this.trailerSpinners) s.rotation.x = p.trailerWheelSpin;
   }
 
   setCabVisible(v: boolean) {
@@ -1557,41 +1654,114 @@ export class Truck {
     this.cabInteriorFrame?.setEnabled(!v);
   }
 
-  /** Brake-light glow driven by the real brake input (0..1). */
+  /** Brake-light glow driven by real brake / retarder input (0..1); trailer lights go dark when uncoupled! */
   setBrakeGlow(k: number) {
-    const amt = Math.max(0, Math.min(1, k));
+    const p = this.physics;
+    const retarderBrake = p.drivetrain.retarderStage >= 2 && Math.abs(p.speed) > 2 ? 0.55 : 0;
+    const amt = Math.max(0, Math.min(1, Math.max(k, retarderBrake)));
+    const lightsBoost = p.lightsOn ? 0.45 : 0;
+
     for (const b of this.brakeLightMats) {
-      b.mat.emissiveColor = b.base.add(new Color3(2.0, 0.16, 0.06).scale(amt));
+      if (b.isTrailer && !p.coupled) {
+        b.mat.emissiveColor = new Color3(0.04, 0.01, 0.01);
+      } else {
+        b.mat.emissiveColor = b.base.scale(1 + lightsBoost).add(new Color3(2.0, 0.16, 0.06).scale(amt));
+      }
     }
-    if (this.brakeGlowMat) this.brakeGlowMat.alpha = amt > 0.04 ? 0.72 + 0.22 * amt : 0;
+    const trailerGlowOn = p.coupled && amt > 0.04;
+    if (this.brakeGlowMat) this.brakeGlowMat.alpha = trailerGlowOn ? 0.72 + 0.22 * amt : 0;
     for (const g of this.brakeGlowMeshes) {
-      g.setEnabled(amt > 0.04);
+      g.setEnabled(trailerGlowOn);
       const sc = 0.82 + 0.26 * amt;
       g.scaling.set(sc, sc, sc);
     }
   }
 
-  /** Indicator blink while steering hard (amber lamps on cab + trailer). */
-  setIndicator(steer: number) {
-    this.blinkT += 1 / 60;
-    if (this.blinkT > 0.34) { this.blinkT = 0; this.indicatorOn = !this.indicatorOn; }
-    const active = Math.abs(steer) > 0.35 && this.indicatorOn;
-    for (const b of this.indicatorMats) {
-      b.mat.emissiveColor = active ? b.base.add(new Color3(0.55, 0.28, 0.02)) : b.base;
+  /** Update left/right/hazard turn signals, marker lights & headlights (`L` key). */
+  updateLightsAndSignals(brakeAmt = 0) {
+    const p = this.physics;
+    const leftLit = p.blinkerFlashOn && (p.blinker === "left" || p.blinker === "hazard");
+    const rightLit = p.blinkerFlashOn && (p.blinker === "right" || p.blinker === "hazard");
+
+    const baseAmber = p.lightsOn ? new Color3(0.42, 0.22, 0.03) : new Color3(0.24, 0.12, 0.015);
+    const brightAmber = new Color3(1.95, 1.02, 0.08);
+    const darkAmber = new Color3(0.05, 0.03, 0.005);
+
+    this.amberLeftMat.emissiveColor = leftLit ? brightAmber : baseAmber;
+    this.amberRightMat.emissiveColor = rightLit ? brightAmber : baseAmber;
+
+    if (p.coupled) {
+      this.trailerAmberLeftMat.emissiveColor = leftLit ? brightAmber : baseAmber;
+      this.trailerAmberRightMat.emissiveColor = rightLit ? brightAmber : baseAmber;
+    } else {
+      this.trailerAmberLeftMat.emissiveColor = darkAmber;
+      this.trailerAmberRightMat.emissiveColor = darkAmber;
     }
+
+    for (const g of this.blinkerLeftGlows) g.setEnabled(leftLit);
+    for (const g of this.blinkerRightGlows) g.setEnabled(rightLit);
+    for (const g of this.trailerBlinkerLeftGlows) g.setEnabled(p.coupled && leftLit);
+    for (const g of this.trailerBlinkerRightGlows) g.setEnabled(p.coupled && rightLit);
+
+    // Headlight toggle (`L` key): crisp bright low-beam emissive vs warm DRL
+    if (this.headLightMat) {
+      this.headLightMat.emissiveColor = p.lightsOn
+        ? new Color3(1.55, 1.45, 1.12)
+        : this.headLightBase;
+    }
+
+    if (brakeAmt >= 0) this.setBrakeGlow(brakeAmt);
+  }
+
+  /** Legacy compatibility wrapper (blinker state is now driven by `[`/`]`/`X` in VehiclePhysics). */
+  setIndicator(_steer: number) {
+    this.updateLightsAndSignals(-1);
   }
 
   telemetry(): TruckTelemetry {
-    const kmh = this.speed * 3.6;
-    const { gear, rpm } = computeEngineTelemetry(this.speed, this.lastThrottle);
+    const s = this.physics.getSnapshot();
     return {
-      speed: this.speed, speedKmh: kmh, rpm, gear,
-      steeringAngle: this.steerAngle, heading: this.yaw, trailerHeading: this.trailerYaw,
-      x: this.x, z: this.z, trailerX: this.trailerX, trailerZ: this.trailerZ,
-      offroad: this.offroad, wrongWay: this.wrongWay,
-      jackknife: Math.abs(wrapAngle(this.yaw - this.trailerYaw)),
-      hitSomething: this.hitSomething, knockedCone: this.knockedConeFlag,
-      impactKmh: this.lastImpactKmh,
+      speed: s.speed,
+      speedKmh: s.speedKmh,
+      rpm: s.rpm,
+      gear: s.gear,
+      gearIndex: s.gearIndex,
+      transmissionMode: s.transmissionMode,
+      turboBar: s.turboBar,
+      airPressureBar: s.airPressureBar,
+      lowAirWarning: s.lowAirWarning,
+      retarderStage: s.retarderStage,
+      cruiseEnabled: s.cruiseEnabled,
+      cruiseTargetKmh: s.cruiseTargetKmh,
+      handbrake: s.handbrake,
+      coupled: s.coupled,
+      landingGearDeploy: s.landingGearDeploy,
+      cargoMassTonnes: s.cargoMassTonnes,
+      totalMassTonnes: s.totalMassTonnes,
+      blinker: s.blinker,
+      blinkerFlashOn: s.blinkerFlashOn,
+      lightsOn: s.lightsOn,
+      steeringAngle: s.steerAngle,
+      heading: s.yaw,
+      pitch: s.pitch,
+      roll: s.roll,
+      cabHeaveY: s.cabHeaveY,
+      cabPitch: s.cabPitch,
+      cabRoll: s.cabRoll,
+      trailerHeading: s.trailerYaw,
+      x: s.x,
+      z: s.z,
+      trailerX: s.trailerX,
+      trailerZ: s.trailerZ,
+      offroad: s.offroad,
+      wrongWay: s.wrongWay,
+      jackknife: s.jackknifeRad,
+      jackknifeWarning: s.jackknifeWarning,
+      hitSomething: s.hitSomething,
+      glancingScrape: s.glancingScrape,
+      knockedCone: this.knockedConeFlag,
+      impactKmh: s.impactKmh,
+      couplingStatus: s.couplingStatus,
     };
   }
 }

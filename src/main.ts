@@ -30,7 +30,10 @@ async function init(): Promise<void> {
   const world = new World(scene, havok.enabled);
   const hud = new Hud(world);
   const truck = new Truck(scene);
-  const pad = new GamepadReader();
+  const pad = new GamepadReader({
+    deadzone: profile.data.settings.gamepadDeadzone,
+    nonLinearity: profile.data.settings.steeringNonLinearity,
+  });
   const audio = new AudioEngine({
     volume: profile.data.settings.volume,
     muted: profile.data.settings.muted,
@@ -83,7 +86,8 @@ async function init(): Promise<void> {
     const b = session.binds();
     const gameKeys = [
       b.throttle, b.brake, b.steerLeft, b.steerRight, b.handbrake,
-      "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space",
+      "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+      "Space", "PageUp", "PageDown",
     ];
     if (gameKeys.includes(e.code)) e.preventDefault();
     keys.add(e.code);
@@ -111,12 +115,60 @@ async function init(): Promise<void> {
     if (e.code === b.interact || e.code === "Enter") {
       if (!session.started) session.startGame();
       else if (session.jobs.getState().phase === "summary") hud.onNextJob?.();
-      else if (!session.serviceApplicableHere()) session.jobs.interact(truck.x, truck.z, truck.speed);
+      else if (!session.serviceApplicableHere() && truck.coupled) session.jobs.interact(truck.x, truck.z, truck.speed);
+    }
+
+    // Phase-2 ETS2 Heavy-Rig Driving Controls
+    if (session.started && !session.paused && !session.worldMapOpen && session.jobs.getState().phase !== "summary") {
+      if (e.code === b.handbrake) session.toggleHandbrake();
+      if (e.code === b.couple) session.toggleCoupling();
+      if (e.code === b.retarderUp) session.retarderUp();
+      if (e.code === b.retarderDown) session.retarderDown();
+      if (e.code === b.cruiseToggle) session.toggleCruise();
+      if (e.code === b.cruiseUp || e.code === "PageUp") session.adjustCruise(5);
+      if (e.code === b.cruiseDown || e.code === "PageDown") session.adjustCruise(-5);
+      if (e.code === b.transmissionMode) session.toggleTransmissionMode();
+      if (e.code === b.shiftUp || e.code === "ShiftRight") session.shiftUp();
+      if (e.code === b.shiftDown || e.code === "ControlRight") session.shiftDown();
+      if (e.code === b.blinkerLeft) session.toggleBlinker("left");
+      if (e.code === b.blinkerRight) session.toggleBlinker("right");
+      if (e.code === b.hazards) session.toggleBlinker("hazard");
+      if (e.code === b.lights) session.toggleLights();
+      if (e.code === b.lookCenter) session.centerLook();
     }
     if (e.code === b.reset && session.started) session.resetTruckToRoad();
   });
   window.addEventListener("keyup", (e) => keys.delete(e.code));
   window.addEventListener("blur", () => keys.clear());
+
+  // Mouse drag look-around (left or right mouse drag on canvas)
+  let dragActive = false;
+  let dragLastX = 0;
+  let dragLastY = 0;
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!session.started || session.paused || session.worldMapOpen) return;
+    if (e.button !== 0 && e.button !== 2) return;
+    dragActive = true;
+    dragLastX = e.clientX;
+    dragLastY = e.clientY;
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!dragActive) return;
+    const dx = e.clientX - dragLastX;
+    const dy = e.clientY - dragLastY;
+    dragLastX = e.clientX;
+    dragLastY = e.clientY;
+    cameraRig.addLookDelta(dx * 0.0055, -dy * 0.0042);
+  });
+  const endDrag = (e: PointerEvent) => {
+    if (!dragActive) return;
+    dragActive = false;
+    try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
   window.addEventListener("resize", () => engine.resize());
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") profile.save(); });
   window.addEventListener("beforeunload", () => profile.save());
@@ -171,6 +223,19 @@ async function init(): Promise<void> {
     resetTruckToRoad: () => session.resetTruckToRoad(),
     setSSAO: (v: boolean) => renderPipeline.setSSAO(v),
     setBrakeGlow: (k: number) => truck.setBrakeGlow(k),
+    toggleCoupling: () => session.toggleCoupling(),
+    setCargoMassTonnes: (t: number | null) => session.setCargoMassTonnes(t),
+    setRetarderStage: (s: 0 | 1 | 2 | 3) => truck.setRetarderStage(s),
+    toggleCruise: () => session.toggleCruise(),
+    adjustCruise: (d: number) => session.adjustCruise(d),
+    setTransmissionMode: (m: "auto" | "sequential") => session.setTransmissionMode(m, false),
+    shiftUp: () => session.shiftUp(),
+    shiftDown: () => session.shiftDown(),
+    toggleBlinker: (side: "left" | "right" | "hazard") => session.toggleBlinker(side),
+    toggleLights: () => session.toggleLights(),
+    setHandbrake: (on: boolean) => session.setHandbrake(on),
+    setLookOffset: (yawRad: number, pitchRad: number, immediate = true) => cameraRig.setLookOffset(yawRad, pitchRad, immediate),
+    resetLook: () => cameraRig.resetLook(true),
     snapCamera: () => cameraRig.snapChase(session.cameraAnchor()),
     setCamOverride: (px: number, py: number, pz: number, tx: number, ty: number, tz: number) =>
       cameraRig.setOverride(px, py, pz, tx, ty, tz),

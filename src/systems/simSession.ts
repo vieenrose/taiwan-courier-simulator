@@ -1,7 +1,9 @@
-import { Engine, Scene, Vector3 } from "@babylonjs/core";
+import { Engine, Scene } from "@babylonjs/core";
 import type { World } from "../world";
 import type { RoutePreference, RouteResult, TurnAction, RoadRouteCode } from "../world/roadGraph";
 import { Truck, type DriveInput, type TruckTelemetry } from "../truck";
+import type { TransmissionMode } from "../physics/drivetrainModel";
+import type { BlinkerState } from "../physics/vehiclePhysics";
 import { Jobs } from "../jobs";
 import type { Hud } from "../hud";
 import type { GamepadReader, PadState } from "../gamepad";
@@ -90,14 +92,21 @@ export class SimSession {
   private rerouteCooldownSec = 0;
   private remainingRouteDistM = 0;
   private nextTurnHint: NextTurnHint | null = null;
+  private parkingBrakeLatched = false;
+  private debugCargoMassTonnes: number | null = null;
 
   constructor(deps: SimSessionDeps) {
     this.deps = deps;
-    const { world, truck, hud, profile, pad, audio, renderPipeline } = deps;
+    const { world, truck, hud, profile, pad, audio, cameraRig, renderPipeline } = deps;
 
     this.fuelLitres = profile.data.vehicle.fuelLitres;
     this.truckDamagePct = profile.data.vehicle.truckDamagePct;
     this.fatiguePct = profile.data.vehicle.fatiguePct;
+
+    // Apply persisted Phase-2 driving & controller tuning
+    truck.setTransmissionMode(profile.data.settings.transmissionMode);
+    pad.setTuning(profile.data.settings.gamepadDeadzone, profile.data.settings.steeringNonLinearity);
+    cameraRig.setSteeringFollowLook(profile.data.settings.steeringFollowLook);
 
     // Bind dynamic chunk shadow casters into RenderPipeline's ShadowCasterManager
     world.setShadowCasterCallback((casters) => {
@@ -111,12 +120,13 @@ export class SimSession {
     const spawnDepot = world.depots[0];
     world.ensureLoadedAround(spawnDepot.zoneCenter.x, spawnDepot.zoneCenter.z);
     truck.setPose(spawnDepot.zoneCenter.x, spawnDepot.zoneCenter.z, spawnDepot.yaw);
-    deps.cameraRig.snapChase(this.cameraAnchor());
+    cameraRig.snapChase(this.cameraAnchor());
 
     this.jobs = new Jobs(world, {
       onMessage: (m, kind) => hud.toast(m, kind === "warn" ? "warn" : "info"),
       onLoaded: () => {
         this.cargoDamagePct = 0;
+        this.syncCargoMass();
         this.recomputeActiveRoute(true);
       },
       onDelivered: (job) => {
@@ -124,6 +134,7 @@ export class SimSession {
         profile.data.lifetime.deliveries = job.deliveriesCompleted;
         profile.data.lifetime.totalEarningsNT += job.lastPayment;
         profile.data.lifetime.totalDistanceKm += job.distanceKmShown;
+        this.syncCargoMass();
         this.syncVehicleToProfile();
         profile.save();
         hud.refreshSettings(profile.data);
@@ -134,6 +145,7 @@ export class SimSession {
     });
     this.jobs.money = profile.data.money;
     this.jobs.state.deliveriesCompleted = profile.data.lifetime.deliveries;
+    this.syncCargoMass();
     this.recomputeActiveRoute(true);
 
     pad.onConnect = (id) => {
@@ -154,19 +166,182 @@ export class SimSession {
 
   cameraAnchor(): VehicleCameraAnchor {
     const t = this.deps.truck;
+    const p = t.physics;
     return {
       x: t.x,
       y: t.y,
       z: t.z,
       yaw: t.yaw,
       pitch: t.pitch,
+      roll: t.roll,
+      cabHeaveY: p.cabHeaveY,
+      cabPitch: p.cabPitch,
+      cabRoll: p.cabRoll,
+      steerAngle: t.steerAngle,
       inTunnel: this.inTunnelNow,
+      coupled: t.coupled,
+      trailerKingpinX: p.trailerKingpinX,
+      trailerKingpinZ: p.trailerKingpinZ,
       trailerX: t.trailerX,
       trailerZ: t.trailerZ,
       trailerYaw: t.trailerYaw,
       speedMps: t.speed,
       offroad: t.offroad,
     };
+  }
+
+  private syncCargoMass(): void {
+    const { truck } = this.deps;
+    if (this.debugCargoMassTonnes !== null) {
+      truck.setCargoMassTonnes(this.debugCargoMassTonnes);
+      return;
+    }
+    const job = this.jobs.getState();
+    const mass = job.phase === "toDeliver" ? job.cargoMassTonnes : 0;
+    truck.setCargoMassTonnes(mass);
+  }
+
+  setCargoMassTonnes(tonnes: number | null): void {
+    this.debugCargoMassTonnes = tonnes === null ? null : clamp(tonnes, 0, 35);
+    this.syncCargoMass();
+  }
+
+  toggleHandbrake(): boolean {
+    this.parkingBrakeLatched = !this.parkingBrakeLatched;
+    this.deps.audio.playSfx("airBrake");
+    this.deps.hud.toast(
+      this.parkingBrakeLatched
+        ? "🅿 手煞車已拉起 — Parking brake ON"
+        : "🅿 手煞車已釋放 — Parking brake OFF",
+    );
+    return this.parkingBrakeLatched;
+  }
+
+  setHandbrake(on: boolean): void {
+    this.parkingBrakeLatched = !!on;
+  }
+
+  toggleCoupling(): ReturnType<Truck["toggleCoupling"]> {
+    const { truck, hud, audio } = this.deps;
+    const res = truck.toggleCoupling();
+    if (res.ok && res.action === "uncoupled") {
+      audio.playSfx("couple");
+      hud.toast("🔓 拖車已脫鉤 — 撐腳放下（單車頭 BOBTAIL 模式）", "good");
+    } else if (res.ok && res.action === "coupled") {
+      audio.playSfx("couple");
+      this.syncCargoMass();
+      hud.toast("🔗 第五輪已鎖定連結拖車 — 撐腳收起（COUPLED）", "good");
+    } else if (res.reason === "too_fast") {
+      hud.toast("⚠ 請先完全停車再連結/脫鉤拖車 — Stop first (<2 km/h)", "warn");
+    } else if (res.reason === "too_far") {
+      hud.toast(`⚠ 距離拖車牽引銷過遠 (${res.distM.toFixed(1)}m > 1.35m) — 倒車對準第五輪`, "warn");
+    } else if (res.reason === "misaligned") {
+      hud.toast(`⚠ 車身角度偏差過大 (${res.yawDiffDeg.toFixed(0)}° > 26°) — 請對齊拖車`, "warn");
+    }
+    return res;
+  }
+
+  setTransmissionMode(mode: TransmissionMode, notify = true): void {
+    const { truck, profile, hud } = this.deps;
+    const next: TransmissionMode = mode === "sequential" ? "sequential" : "auto";
+    truck.setTransmissionMode(next);
+    profile.data.settings.transmissionMode = next;
+    profile.save();
+    hud.refreshSettings(profile.data);
+    if (notify) {
+      hud.toast(
+        next === "auto"
+          ? "⚙ 變速箱：自動排檔 Real Automatic (A1–A12)"
+          : "⚙ 變速箱：序列手排 Sequential Manual (Shift 升檔 / Ctrl 降檔)",
+      );
+    }
+  }
+
+  toggleTransmissionMode(): TransmissionMode {
+    const cur = this.deps.truck.physics.drivetrain.mode;
+    const next: TransmissionMode = cur === "auto" ? "sequential" : "auto";
+    this.setTransmissionMode(next, true);
+    return next;
+  }
+
+  shiftUp(): boolean {
+    const { truck, hud, audio } = this.deps;
+    if (truck.physics.drivetrain.mode !== "sequential") {
+      hud.toast("⚙ 目前為自動排檔 — 按 G 切換序列手排");
+      return false;
+    }
+    const ok = truck.shiftUp();
+    if (ok) audio.playSfx("shift");
+    return ok;
+  }
+
+  shiftDown(): boolean {
+    const { truck, hud, audio } = this.deps;
+    if (truck.physics.drivetrain.mode !== "sequential") {
+      hud.toast("⚙ 目前為自動排檔 — 按 G 切換序列手排");
+      return false;
+    }
+    const ok = truck.shiftDown();
+    if (ok) audio.playSfx("shift");
+    return ok;
+  }
+
+  retarderUp(): 0 | 1 | 2 | 3 {
+    const st = this.deps.truck.retarderUp();
+    this.deps.hud.toast(`🛑 液壓減速器 Retarder Stage ${st}`);
+    return st;
+  }
+
+  retarderDown(): 0 | 1 | 2 | 3 {
+    const st = this.deps.truck.retarderDown();
+    this.deps.hud.toast(st === 0 ? "🛑 液壓減速器關閉 Retarder OFF" : `🛑 液壓減速器 Retarder Stage ${st}`);
+    return st;
+  }
+
+  cycleRetarder(): 0 | 1 | 2 | 3 {
+    const cur = this.deps.truck.physics.drivetrain.retarderStage;
+    const next = ((cur + 1) % 4) as 0 | 1 | 2 | 3;
+    this.deps.truck.setRetarderStage(next);
+    this.deps.hud.toast(next === 0 ? "🛑 液壓減速器關閉 Retarder OFF" : `🛑 液壓減速器 Retarder Stage ${next}`);
+    return next;
+  }
+
+  toggleCruise(): boolean {
+    const { truck, hud } = this.deps;
+    const wasOn = truck.physics.drivetrain.cruiseEnabled;
+    const nowOn = truck.toggleCruise();
+    if (nowOn) {
+      hud.toast(`🛣 定速巡航啟動 CC ${Math.round(truck.physics.drivetrain.cruiseTargetKmh)} km/h`, "good");
+    } else if (wasOn) {
+      hud.toast("🛣 定速巡航已關閉 Cruise OFF");
+    } else {
+      hud.toast("⚠ 需達 30 km/h 且放開手煞車才可開啟定速巡航", "warn");
+    }
+    return nowOn;
+  }
+
+  adjustCruise(deltaKmh: number): number {
+    const target = this.deps.truck.adjustCruise(deltaKmh);
+    if (this.deps.truck.physics.drivetrain.cruiseEnabled) {
+      this.deps.hud.toast(`🛣 定速設定 CC ${Math.round(target)} km/h`);
+    }
+    return target;
+  }
+
+  toggleBlinker(side: "left" | "right" | "hazard"): BlinkerState {
+    const state = this.deps.truck.toggleBlinker(side);
+    this.deps.audio.playSfx("blinker");
+    return state;
+  }
+
+  toggleLights(): boolean {
+    const on = this.deps.truck.toggleLights();
+    this.deps.hud.toast(on ? "💡 頭燈與車身示廓燈已開啟 — Lights ON" : "💡 車燈已關閉 — Lights OFF");
+    return on;
+  }
+
+  centerLook(): void {
+    this.deps.cameraRig.resetLook(false);
   }
 
   startGame(): void {
@@ -220,7 +395,12 @@ export class SimSession {
   }
 
   applyCameraMode(mode: string): void {
-    const m: CameraMode = mode === "cab" ? "cab" : mode === "hood" ? "hood" : mode === "orbit" ? "orbit" : "chase";
+    const m: CameraMode =
+      mode === "cab" ? "cab"
+        : mode === "hood" ? "hood"
+          : mode === "parking" ? "parking"
+            : mode === "orbit" ? "orbit"
+              : "chase";
     this.deps.cameraRig.setMode(m, this.cameraAnchor());
     this.deps.truck.setCabVisible(m !== "cab");
   }
@@ -228,7 +408,14 @@ export class SimSession {
   toggleCameraMode(): void {
     const next = this.deps.cameraRig.toggleDriveMode(this.cameraAnchor());
     this.deps.truck.setCabVisible(next !== "cab");
-    this.deps.hud.toast(next === "cab" ? "駕駛室視角 CAB VIEW（左駕 LHD）" : "追逐視角 CHASE VIEW");
+    const labels: Record<CameraMode, string> = {
+      chase: "追逐視角 CHASE VIEW",
+      cab: "駕駛室視角 CAB VIEW（左駕 LHD）",
+      hood: "引擎蓋視角 HOOD VIEW",
+      parking: "俯視停車視角 TOP-DOWN PARKING VIEW",
+      orbit: "環繞視角 ORBIT VIEW",
+    };
+    this.deps.hud.toast(labels[next]);
   }
 
   snapshotPng(): void {
@@ -253,6 +440,9 @@ export class SimSession {
     profile.reset();
     audio.setMuted(profile.data.settings.muted);
     audio.setVolume(profile.data.settings.volume);
+    this.deps.truck.setTransmissionMode(profile.data.settings.transmissionMode);
+    this.deps.pad.setTuning(profile.data.settings.gamepadDeadzone, profile.data.settings.steeringNonLinearity);
+    this.deps.cameraRig.setSteeringFollowLook(profile.data.settings.steeringFollowLook);
     this.jobs.money = profile.data.money;
     this.jobs.state.deliveriesCompleted = 0;
     this.applySimReset();
@@ -269,6 +459,7 @@ export class SimSession {
     world.ensureLoadedAround(x, z);
     const rq = world.queryRoadGraph(x, z);
     this.inTunnelNow = Boolean(rq?.inTunnel);
+    this.parkingBrakeLatched = false;
     truck.setPose(x, z, yaw);
     truck.speed = 0;
     this.recomputeActiveRoute(true);
@@ -375,6 +566,11 @@ export class SimSession {
       if (typeof o.money === "number") this.setMoneyNT(o.money);
       if (typeof o.speedKmh === "number" && Number.isFinite(o.speedKmh)) this.deps.truck.speed = o.speedKmh / 3.6;
       if (typeof o.speed === "number" && Number.isFinite(o.speed)) this.deps.truck.speed = o.speed;
+      if (typeof o.cargoMassTonnes === "number") this.setCargoMassTonnes(o.cargoMassTonnes);
+      else if (o.cargoMassTonnes === null) this.setCargoMassTonnes(null);
+      if (typeof o.retarderStage === "number") this.deps.truck.setRetarderStage(clamp(Math.round(o.retarderStage), 0, 3) as 0 | 1 | 2 | 3);
+      if (typeof o.handbrake === "boolean") this.parkingBrakeLatched = o.handbrake;
+      if (typeof o.airPressureBar === "number") this.deps.truck.physics.drivetrain.airPressureBar = clamp(o.airPressureBar, 0, 10.5);
       this.syncVehicleToProfile();
       this.deps.profile.save();
     }
@@ -468,6 +664,9 @@ export class SimSession {
 
     this.padState = pad.poll(rawDt);
     this.handlePadEdgeActions();
+    if (this.started && !this.paused && !this.worldMapOpen && this.padState) {
+      cameraRig.applyRightStickLook(this.padState.lookX, this.padState.lookY, rawDt);
+    }
 
     let tele = truck.telemetry();
     if (!this.paused) {
@@ -492,6 +691,9 @@ export class SimSession {
         this.updateRouteProgress(true);
       }
 
+      this.syncCargoMass();
+      if (this.autopilot) this.parkingBrakeLatched = false;
+
       let input = this.gatherInput();
       if (!this.started || jobPhase === "summary" || this.worldMapOpen) {
         input = { throttle: 0, brake: 0, steer: 0, handbrake: true };
@@ -503,18 +705,21 @@ export class SimSession {
 
       if (this.started) {
         if (jobPhase !== "summary") {
-          truck.update(dt, input, {
+          const snap = truck.update(dt, input, {
             offroad,
             wrongWay,
-            colliders: world.colliders,
-            cones: world.cones,
-            onKnockCone: (c, fx, fz) => world.knockCone(c, fx, fz),
+            obstacles: world.getNearbyObstacles(truck.x, truck.z),
+            dynamicProps: world.getDynamicPropColliders(truck.x, truck.z),
+            onPropHit: (hit) => world.applyPropHit(hit),
             getGroundHeight: (x, z) => world.getGroundHeight(x, z),
           });
+          if (snap.airHissEvent) audio.playSfx("airBrake");
+          if (snap.shiftEvent) audio.playSfx("shift");
+          if (snap.blinkerTickEvent) audio.playSfx("blinker");
         }
-        this.jobs.update(dt, truck.x, truck.z, truck.speed, this.simSnapshotForJob());
-        truck.setBrakeGlow(input.brake);
-        truck.setIndicator(input.steer);
+        if (truck.coupled) {
+          this.jobs.update(dt, truck.x, truck.z, truck.speed, this.simSnapshotForJob());
+        }
         this.stepSim(dt, input, truck.telemetry());
       }
 
@@ -529,7 +734,11 @@ export class SimSession {
       this.wasHit = tele.hitSomething;
 
       const hornActive = !!(this.padState?.horn || keys.has(this.binds().horn));
-      audio.updateEngine(tele.rpm, input.throttle, hornActive, this.started && !this.paused);
+      audio.updateEngine(tele.rpm, input.throttle, hornActive, this.started && !this.paused, {
+        turboBar: tele.turboBar,
+        retarderStage: tele.retarderStage,
+        speedMps: tele.speed,
+      });
     }
 
     cameraRig.update(dt, this.cameraAnchor(), { started: this.started });
@@ -570,13 +779,34 @@ export class SimSession {
       money: profile.data.money,
       truck: {
         x: truck.x, y: truck.y, z: truck.z,
-        yaw: truck.yaw, pitch: truck.pitch,
+        yaw: truck.yaw, pitch: truck.pitch, roll: truck.roll,
+        cabHeaveY: tele.cabHeaveY, cabPitch: tele.cabPitch, cabRoll: tele.cabRoll,
         speed: truck.speed, speedKmh: truck.speed * 3.6,
-        rpm: tele.rpm, gear: tele.gear,
+        rpm: tele.rpm, gear: tele.gear, gearIndex: tele.gearIndex,
+        transmissionMode: tele.transmissionMode,
+        turboBar: tele.turboBar,
+        airPressureBar: tele.airPressureBar,
+        lowAirWarning: tele.lowAirWarning,
+        retarderStage: tele.retarderStage,
+        cruiseEnabled: tele.cruiseEnabled,
+        cruiseTargetKmh: tele.cruiseTargetKmh,
+        handbrake: tele.handbrake,
+        coupled: tele.coupled,
+        landingGearDeploy: tele.landingGearDeploy,
+        cargoMassTonnes: tele.cargoMassTonnes,
+        totalMassTonnes: tele.totalMassTonnes,
+        blinker: tele.blinker,
+        blinkerFlashOn: tele.blinkerFlashOn,
+        lightsOn: tele.lightsOn,
+        glancingScrape: tele.glancingScrape,
+        glancingScrapeCount: truck.physics.glancingScrapeCount,
+        couplingStatus: tele.couplingStatus,
         trailerX: truck.trailerX, trailerY: truck.trailerY, trailerZ: truck.trailerZ,
-        trailerYaw: truck.trailerYaw, trailerPitch: truck.trailerPitch,
-        jackknife: Math.abs(wrapAngle(truck.yaw - truck.trailerYaw)),
+        trailerYaw: truck.trailerYaw, trailerPitch: truck.trailerPitch, trailerRoll: truck.trailerRoll,
+        jackknife: tele.jackknife,
+        jackknifeWarning: tele.jackknifeWarning,
       },
+      cameraLook: cameraRig.getLookOffset(),
       input: { ...this.lastInputSnapshot },
       road: {
         edgeId: rq?.edgeId ?? "",
@@ -698,6 +928,26 @@ export class SimSession {
         profile.save();
         if (!v) hud.setFps(null);
       },
+      onTransmissionMode: (m) => {
+        this.setTransmissionMode(m, true);
+      },
+      onGamepadDeadzone: (v) => {
+        const clamped = clamp(v, 0.06, 0.25);
+        profile.data.settings.gamepadDeadzone = clamped;
+        this.deps.pad.setTuning(clamped, profile.data.settings.steeringNonLinearity);
+        profile.save();
+      },
+      onSteeringNonLinearity: (v) => {
+        const clamped = clamp(v, 1.0, 2.5);
+        profile.data.settings.steeringNonLinearity = clamped;
+        this.deps.pad.setTuning(profile.data.settings.gamepadDeadzone, clamped);
+        profile.save();
+      },
+      onSteeringFollowLook: (v) => {
+        profile.data.settings.steeringFollowLook = v;
+        this.deps.cameraRig.setSteeringFollowLook(v);
+        profile.save();
+      },
       onResetProfile: () => this.doResetProfile(),
       onPhoto: () => this.togglePhotoMode(),
       onSnapshot: () => this.snapshotPng(),
@@ -735,6 +985,18 @@ export class SimSession {
     if (!ps) return;
     if (ps.interact) this.handleInteractTap();
     if (ps.camera && this.started) this.toggleCameraMode();
+    if (ps.blinkerLeft && this.started) this.toggleBlinker("left");
+    if (ps.blinkerRight && this.started) this.toggleBlinker("right");
+    if (ps.retarderCycle && this.started) this.cycleRetarder();
+    if (ps.lookCenter && this.started) this.centerLook();
+    if (ps.dpadUp && this.started) {
+      if (this.deps.truck.physics.drivetrain.cruiseEnabled) this.adjustCruise(5);
+      else if (this.deps.truck.physics.drivetrain.mode === "sequential") this.shiftUp();
+    }
+    if (ps.dpadDown && this.started) {
+      if (this.deps.truck.physics.drivetrain.cruiseEnabled) this.adjustCruise(-5);
+      else if (this.deps.truck.physics.drivetrain.mode === "sequential") this.shiftDown();
+    }
     if (ps.pause && this.started && this.jobs.getState().phase !== "summary") {
       if (this.photoMode) this.togglePhotoMode(false);
       else if (this.worldMapOpen) this.toggleWorldMap(false);
@@ -759,11 +1021,14 @@ export class SimSession {
     const kbThrottle = (keys.has(b.throttle) || keys.has("ArrowUp") || t.up) ? 1 : 0;
     const kbBrake = (keys.has(b.brake) || keys.has("ArrowDown") || t.down) ? 1 : 0;
     const ps = this.padState;
+    const padSteer = ps?.steer ?? 0;
+    const useKbSteer = kbSteer !== 0 || Math.abs(padSteer) < 0.001;
     return {
       throttle: Math.max(kbThrottle, ps?.throttle ?? 0),
       brake: Math.max(kbBrake, ps?.brake ?? 0),
-      steer: kbSteer !== 0 ? kbSteer : (ps?.steer ?? 0),
-      handbrake: keys.has(b.handbrake) || t.handbrake || (ps?.handbrake ?? false),
+      steer: kbSteer !== 0 ? kbSteer : padSteer,
+      handbrake: this.parkingBrakeLatched || t.handbrake || (ps?.handbrake ?? false),
+      steerIsDigital: useKbSteer,
     };
   }
 
@@ -837,12 +1102,40 @@ export class SimSession {
     // Ease off throttle in tight turns
     if (Math.abs(diff) > 0.55) desiredSpeed = Math.min(desiredSpeed, 8.5);
 
+    // Adaptive forward headway: smoothly follow slower AI vehicles in our lane without rear-ending them!
+    const fwdX = Math.sin(truck.yaw);
+    const fwdZ = Math.cos(truck.yaw);
+    const rightX = Math.cos(truck.yaw);
+    const rightZ = -Math.sin(truck.yaw);
+    for (const v of this.deps.world.traffic) {
+      const rx = v.pos.x - truck.x;
+      const rz = v.pos.z - truck.z;
+      const ahead = rx * fwdX + rz * fwdZ;
+      if (ahead < 2 || ahead > 48) continue;
+      const lat = Math.abs(rx * rightX + rz * rightZ);
+      if (lat > 3.8) continue;
+      const sameDir = Math.cos(wrapAngle(v.yaw - truck.yaw)) > 0.35;
+      if (sameDir) {
+        if (ahead < 17) desiredSpeed = 0;
+        else if (ahead < 34) desiredSpeed = Math.min(desiredSpeed, v.speed * ((ahead - 15) / 19));
+        else desiredSpeed = Math.min(desiredSpeed, v.speed * 0.96);
+      } else if (ahead < 22 && lat < 2.8) {
+        desiredSpeed = Math.min(desiredSpeed, 4.0);
+      }
+    }
+
     let throttle = 0;
     let brake = 0;
-    if (truck.speed < desiredSpeed - 0.4) throttle = 1;
-    else if (truck.speed > desiredSpeed + 1.1) brake = 1;
+    let handbrake = false;
+    if (desiredSpeed <= 0.1 && truck.speed < 0.8) {
+      handbrake = true;
+    } else if (truck.speed < desiredSpeed - 0.35) {
+      throttle = 1;
+    } else if (truck.speed > desiredSpeed + 0.9) {
+      brake = clamp((truck.speed - desiredSpeed) / 3.2, 0.35, 1);
+    }
     if (distZone < 22 && truck.speed > 2.6) brake = 1;
-    return { throttle, brake, steer, handbrake: false };
+    return { throttle, brake, steer, handbrake };
   }
 
   private syncVehicleToProfile(): void {
@@ -1099,9 +1392,19 @@ export class SimSession {
     const inZoneNow = this.jobs.inZone(target, truck.x, truck.z);
     let prompt = "";
     if (this.started && job.phase !== "summary") {
-      if (inZoneNow && !stopped) prompt = job.phase === "toPickup" ? "🅿 慢下來並停在綠色區內裝貨 — Stop in the zone" : "🅿 慢下來並停在卸貨區內 — Stop in the delivery zone";
-      else if (inZoneNow && stopped && job.zoneTimer > 0) prompt = job.phase === "toPickup" ? "裝貨中… Loading — stay stopped" : "卸貨中… Unloading — stay stopped";
-      else if (distM < 45) prompt = job.phase === "toPickup" ? "裝貨區就在前方 ▸ Depot ahead" : "卸貨區就在前方 ▸ Delivery ahead";
+      if (tele.couplingStatus.canCouple) {
+        prompt = "🔗 按 T 連結拖車 — Press T to couple";
+      } else if (this.parkingBrakeLatched && this.lastInputSnapshot.throttle > 0.1 && stopped) {
+        prompt = "🅿 手煞車拉起中 — 按 Space 釋放手煞車";
+      } else if (inZoneNow && !truck.coupled && stopped) {
+        prompt = "🔗 請先按 T 連結拖車再裝卸貨 — Couple trailer first";
+      } else if (inZoneNow && !stopped) {
+        prompt = job.phase === "toPickup" ? "🅿 慢下來並停在綠色區內裝貨 — Stop in the zone" : "🅿 慢下來並停在卸貨區內 — Stop in the delivery zone";
+      } else if (inZoneNow && stopped && job.zoneTimer > 0) {
+        prompt = job.phase === "toPickup" ? "裝貨中… Loading — stay stopped" : "卸貨中… Unloading — stay stopped";
+      } else if (distM < 45) {
+        prompt = job.phase === "toPickup" ? "裝貨區就在前方 ▸ Depot ahead" : "卸貨區就在前方 ▸ Delivery ahead";
+      }
     }
     if (this.servicePromptCurrent) prompt = this.servicePromptCurrent;
     else if (this.currentSpeedLimitKmh && Math.abs(truck.speed * 3.6) > this.currentSpeedLimitKmh) {
@@ -1129,6 +1432,21 @@ export class SimSession {
       currentRoadSpeedLimit: rq?.speedLimitKmh ?? null,
       gradePct: rq ? rq.grade * 100 : 0,
       elevationM: truck.y,
+      transmissionMode: tele.transmissionMode,
+      turboBar: tele.turboBar,
+      airPressureBar: tele.airPressureBar,
+      lowAirWarning: tele.lowAirWarning,
+      retarderStage: tele.retarderStage,
+      cruiseEnabled: tele.cruiseEnabled,
+      cruiseTargetKmh: tele.cruiseTargetKmh,
+      handbrake: tele.handbrake,
+      coupled: tele.coupled,
+      cargoMassTonnes: tele.cargoMassTonnes,
+      totalMassTonnes: tele.totalMassTonnes,
+      blinker: tele.blinker,
+      blinkerFlashOn: tele.blinkerFlashOn,
+      lightsOn: tele.lightsOn,
+      jackknifeWarning: tele.jackknifeWarning,
     });
   }
 }

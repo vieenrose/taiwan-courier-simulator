@@ -1,9 +1,14 @@
-// Persistent profile (Phase 0): money, lifetime stats, settings, keybinds
+// Persistent profile: money, lifetime stats, ETS2 driving settings, keybinds
 // and vehicle state, stored in localStorage under a versioned key.
 // Load is defensive: unknown/partial/corrupt data falls back to defaults
 // per-field, so an old save can never brick the game.
 
 import { TANK_CAPACITY_LITRES } from "./sim";
+import {
+  DEFAULT_GAMEPAD_DEADZONE,
+  DEFAULT_STEERING_NON_LINEARITY,
+} from "./physics/steeringCurve";
+import type { TransmissionMode } from "./physics/drivetrainModel";
 
 export const PROFILE_KEY = "tts-profile-v1";
 export const PROFILE_VERSION = 1;
@@ -13,14 +18,26 @@ export type CameraModePref = "chase" | "cab";
 
 export interface Keybinds {
   throttle: string; brake: string; steerLeft: string; steerRight: string;
-  handbrake: string; interact: string; camera: string; pause: string;
-  reset: string; horn: string; mute: string; photo: string; worldMap: string;
+  handbrake: string; couple: string;
+  cruiseToggle: string; cruiseUp: string; cruiseDown: string;
+  retarderUp: string; retarderDown: string;
+  blinkerLeft: string; blinkerRight: string; hazards: string;
+  transmissionMode: string; shiftUp: string; shiftDown: string;
+  lights: string; lookCenter: string;
+  interact: string; camera: string; worldMap: string; pause: string;
+  reset: string; horn: string; mute: string; photo: string;
 }
 
 export const DEFAULT_KEYBINDS: Keybinds = {
   throttle: "KeyW", brake: "KeyS", steerLeft: "KeyA", steerRight: "KeyD",
-  handbrake: "Space", interact: "KeyE", camera: "KeyC", pause: "KeyP",
-  reset: "KeyR", horn: "KeyH", mute: "KeyN", photo: "KeyF", worldMap: "KeyM",
+  handbrake: "Space", couple: "KeyT",
+  cruiseToggle: "KeyK", cruiseUp: "Equal", cruiseDown: "Minus",
+  retarderUp: "KeyB", retarderDown: "KeyV",
+  blinkerLeft: "BracketLeft", blinkerRight: "BracketRight", hazards: "KeyX",
+  transmissionMode: "KeyG", shiftUp: "ShiftLeft", shiftDown: "ControlLeft",
+  lights: "KeyL", lookCenter: "KeyR",
+  interact: "KeyE", camera: "KeyC", worldMap: "KeyM", pause: "KeyP",
+  reset: "Backspace", horn: "KeyH", mute: "KeyN", photo: "KeyF",
 };
 
 export interface ProfileData {
@@ -32,9 +49,14 @@ export interface ProfileData {
     muted: boolean;
     defaultCamera: CameraModePref;
     lowfx: boolean; // legacy Phase-0 flag, kept for old saves/docs
-    /** v5 graphics preset, applied at boot (URL ?quality / ?lowfx overrides). */
+    /** Graphics preset, applied at boot (URL ?quality / ?lowfx overrides). */
     quality: "low" | "medium" | "high";
     showFps: boolean;
+    /** Phase-2 ETS2 driving & steering settings */
+    transmissionMode: TransmissionMode;
+    gamepadDeadzone: number;      // 0.06..0.25 (default 0.12)
+    steeringNonLinearity: number; // 1.0..2.5 (default 1.8)
+    steeringFollowLook: boolean;  // gently pan cab look into curves
   };
   keybinds: Keybinds;
   vehicle: { fuelLitres: number; truckDamagePct: number; fatiguePct: number };
@@ -45,7 +67,18 @@ export function defaultProfile(): ProfileData {
     version: PROFILE_VERSION,
     money: 5000, // starting float so a new driver can pay for fuel/repairs
     lifetime: { deliveries: 0, totalEarningsNT: 0, totalDistanceKm: 0 },
-    settings: { volume: 0.8, muted: false, defaultCamera: "chase", lowfx: false, quality: "medium", showFps: false },
+    settings: {
+      volume: 0.8,
+      muted: false,
+      defaultCamera: "chase",
+      lowfx: false,
+      quality: "medium",
+      showFps: false,
+      transmissionMode: "auto",
+      gamepadDeadzone: DEFAULT_GAMEPAD_DEADZONE,
+      steeringNonLinearity: DEFAULT_STEERING_NON_LINEARITY,
+      steeringFollowLook: true,
+    },
     keybinds: { ...DEFAULT_KEYBINDS },
     vehicle: { fuelLitres: TANK_CAPACITY_LITRES, truckDamagePct: 0, fatiguePct: 0 },
   };
@@ -83,6 +116,11 @@ export function sanitizeProfile(raw: unknown): ProfileData {
     ? set.quality
     : (d.settings.lowfx ? "low" : "medium");
   d.settings.showFps = bool(set.showFps, d.settings.showFps);
+  d.settings.transmissionMode = set.transmissionMode === "sequential" ? "sequential" : "auto";
+  d.settings.gamepadDeadzone = num(set.gamepadDeadzone, DEFAULT_GAMEPAD_DEADZONE, 0.06, 0.25);
+  d.settings.steeringNonLinearity = num(set.steeringNonLinearity, DEFAULT_STEERING_NON_LINEARITY, 1.0, 2.5);
+  d.settings.steeringFollowLook = bool(set.steeringFollowLook, true);
+
   (Object.keys(DEFAULT_KEYBINDS) as (keyof Keybinds)[]).forEach((k) => {
     d.keybinds[k] = code(binds[k], DEFAULT_KEYBINDS[k]);
   });
@@ -91,6 +129,12 @@ export function sanitizeProfile(raw: unknown): ProfileData {
     d.keybinds.mute = "KeyN";
     d.keybinds.worldMap = "KeyM";
   }
+  // Migrate legacy Phase-0/1 saves where KeyR was reset before R became Center Look
+  if (!binds.lookCenter && d.keybinds.reset === "KeyR") {
+    d.keybinds.reset = "Backspace";
+    d.keybinds.lookCenter = "KeyR";
+  }
+
   d.vehicle.fuelLitres = num(veh.fuelLitres, TANK_CAPACITY_LITRES, 0, TANK_CAPACITY_LITRES);
   d.vehicle.truckDamagePct = num(veh.truckDamagePct, 0, 0, 100);
   d.vehicle.fatiguePct = num(veh.fatiguePct, 0, 0, 100);
@@ -109,8 +153,6 @@ export class ProfileStore {
       const raw = localStorage.getItem(PROFILE_KEY);
       if (!raw) return defaultProfile();
       const parsed = JSON.parse(raw);
-      // version guard: only v1 is understood today; anything else is
-      // sanitized onto defaults (future versions add a migration here)
       return sanitizeProfile(parsed);
     } catch {
       return defaultProfile();
@@ -136,9 +178,13 @@ export function keyLabel(codeValue: string): string {
   if (codeValue.startsWith("Numpad")) return "Num" + codeValue.slice(6);
   const map: Record<string, string> = {
     ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→",
-    Space: "Space", Escape: "Esc", Enter: "Enter", ShiftLeft: "LShift",
-    ShiftRight: "RShift", ControlLeft: "LCtrl", ControlRight: "RCtrl",
+    Space: "Space", Escape: "Esc", Enter: "Enter", Backspace: "Bksp",
+    ShiftLeft: "LShift", ShiftRight: "RShift",
+    ControlLeft: "LCtrl", ControlRight: "RCtrl",
     AltLeft: "LAlt", AltRight: "RAlt",
+    BracketLeft: "[", BracketRight: "]",
+    Equal: "=", Minus: "-",
+    PageUp: "PgUp", PageDown: "PgDn",
   };
   return map[codeValue] ?? codeValue;
 }

@@ -5,6 +5,8 @@ import type { NextTurnHint } from "./systems/simSession";
 import { keyLabel, type ProfileData, type Keybinds } from "./profile";
 import { relativeBearingRad } from "./engine/coords";
 import { resolveAssetUrl } from "./engine/assetManager";
+import type { TransmissionMode } from "./physics/drivetrainModel";
+import type { BlinkerState } from "./physics/vehiclePhysics";
 import { DISTANCE_SCALE_KM } from "./sim";
 
 export interface HudSettingsHandlers {
@@ -14,6 +16,10 @@ export interface HudSettingsHandlers {
   onLowfx(v: boolean): void;
   onQuality(q: "low" | "medium" | "high"): void;
   onShowFps(v: boolean): void;
+  onTransmissionMode?(m: TransmissionMode): void;
+  onGamepadDeadzone?(v: number): void;
+  onSteeringNonLinearity?(v: number): void;
+  onSteeringFollowLook?(v: boolean): void;
   onResetProfile(): void;
   onPhoto(): void;
   onSnapshot(): void;
@@ -24,18 +30,32 @@ export interface HudSettingsHandlers {
 
 export const BIND_ACTIONS: { id: keyof Keybinds; label: string }[] = [
   { id: "throttle", label: "油門 Throttle" },
-  { id: "brake", label: "煞車 / 倒車 Brake · Reverse" },
+  { id: "brake", label: "煞車/倒車 Brake·Rev" },
   { id: "steerLeft", label: "左轉 Steer left" },
   { id: "steerRight", label: "右轉 Steer right" },
   { id: "handbrake", label: "手煞車 Handbrake" },
-  { id: "interact", label: "確認 / 服務 Interact (hold for fuel/repair/rest)" },
-  { id: "camera", label: "鏡頭 Camera" },
-  { id: "worldMap", label: "花東公路地圖 World Map" },
-  { id: "pause", label: "暫停 Pause" },
-  { id: "reset", label: "重置到馬路 Reset to road" },
+  { id: "couple", label: "連結/脫鉤 Couple" },
+  { id: "retarderUp", label: "液壓減速+ Retarder+" },
+  { id: "retarderDown", label: "液壓減速- Retarder-" },
+  { id: "cruiseToggle", label: "定速巡航 Cruise" },
+  { id: "cruiseUp", label: "定速 +5 CC +" },
+  { id: "cruiseDown", label: "定速 -5 CC -" },
+  { id: "transmissionMode", label: "自/手排 Auto/Seq" },
+  { id: "shiftUp", label: "升檔 Shift up" },
+  { id: "shiftDown", label: "降檔 Shift down" },
+  { id: "blinkerLeft", label: "左方向燈 Signal L" },
+  { id: "blinkerRight", label: "右方向燈 Signal R" },
+  { id: "hazards", label: "雙黃警示 Hazards" },
+  { id: "lights", label: "車燈 Lights" },
+  { id: "lookCenter", label: "視角置中 Center look" },
+  { id: "camera", label: "鏡頭切換 Camera" },
+  { id: "interact", label: "裝卸/服務 Interact" },
+  { id: "worldMap", label: "公路地圖 Map" },
   { id: "horn", label: "喇叭 Horn" },
-  { id: "mute", label: "引擎聲開關 Mute" },
-  { id: "photo", label: "照片模式 Photo mode" },
+  { id: "mute", label: "引擎靜音 Mute" },
+  { id: "photo", label: "照片模式 Photo" },
+  { id: "reset", label: "重置回馬路 Reset" },
+  { id: "pause", label: "暫停設定 Pause" },
 ];
 
 export interface TouchInput { left: boolean; right: boolean; up: boolean; down: boolean; handbrake: boolean }
@@ -62,6 +82,22 @@ export interface HudSnapshot {
   currentRoadSpeedLimit?: number | null;
   gradePct?: number;
   elevationM?: number;
+  // Phase-2 Heavy-Rig Physics, Drivetrain, Air Brakes, Retarder, Coupling & Signals
+  transmissionMode?: TransmissionMode;
+  turboBar?: number;
+  airPressureBar?: number;
+  lowAirWarning?: boolean;
+  retarderStage?: 0 | 1 | 2 | 3;
+  cruiseEnabled?: boolean;
+  cruiseTargetKmh?: number;
+  handbrake?: boolean;
+  coupled?: boolean;
+  cargoMassTonnes?: number;
+  totalMassTonnes?: number;
+  blinker?: BlinkerState;
+  blinkerFlashOn?: boolean;
+  lightsOn?: boolean;
+  jackknifeWarning?: boolean;
 }
 
 const CSS = `
@@ -82,13 +118,26 @@ const CSS = `
 #minimapWrap{position:absolute;top:74px;right:14px;pointer-events:auto;cursor:pointer}
 #minimap{display:block;border-radius:12px;border:1px solid rgba(255,255,255,.28);background:rgba(8,30,20,.82);box-shadow:0 4px 16px rgba(0,0,0,.4)}
 #mapHintPill{position:absolute;bottom:6px;right:7px;font-size:10px;font-weight:700;background:rgba(10,22,32,.82);border:1px solid rgba(255,255,255,.28);padding:2px 6px;border-radius:6px;color:#ffd98a;pointer-events:none}
-#dash{position:absolute;right:16px;bottom:16px;padding:12px 18px;text-align:right;min-width:176px}
-#speed{font-size:44px;font-weight:900;line-height:1}
-#speedUnit{font-size:14px;opacity:.8;font-weight:600}
-#gearRow{font-size:15px;margin-top:3px;color:#bcd6f5;font-weight:700}
-#rpmBarWrap{height:8px;background:rgba(255,255,255,.15);border-radius:4px;margin-top:8px;overflow:hidden}
-#rpmBar{height:100%;width:20%;background:linear-gradient(90deg,#3fae5a,#e8c832,#d8452e);transition:width .1s}
-#camMode{font-size:11px;opacity:.75;margin-top:5px}
+#dash{position:absolute;right:16px;bottom:16px;padding:11px 15px;text-align:right;min-width:248px}
+#dashTopRow{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#sigWrap{display:flex;align-items:center;gap:6px}
+.sigArrow{font-size:18px;font-weight:900;color:rgba(255,255,255,.18);padding:2px 5px;border-radius:6px;background:rgba(255,255,255,.05);line-height:1;transition:color .06s,background .06s}
+.sigArrow.lit{color:#ffb300;background:rgba(255,179,0,.22);text-shadow:0 0 10px rgba(255,180,20,.95)}
+#speedWrap{display:flex;align-items:baseline;gap:5px}
+#speed{font-size:40px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
+#speedUnit{font-size:13px;opacity:.8;font-weight:600}
+#gearRow{font-size:14px;margin-top:3px;color:#bcd6f5;font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:8px}
+#gear{color:#7ef5b5;font-size:16px;font-weight:900;min-width:34px;display:inline-block}
+#rpmBarWrap{height:7px;background:rgba(255,255,255,.15);border-radius:4px;margin-top:6px;overflow:hidden}
+#rpmBar{height:100%;width:20%;background:linear-gradient(90deg,#3fae5a,#e8c832,#d8452e);transition:width .08s}
+#rigPills{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px;margin-top:7px}
+.rigPill{font-size:11px;font-weight:800;padding:2px 7px;border-radius:6px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.16);color:#c9d8e8;font-variant-numeric:tabular-nums}
+.rigPill.activeAmber{background:rgba(245,158,11,.28);border-color:#fbbf24;color:#fde68a}
+.rigPill.activeCyan{background:rgba(14,165,233,.28);border-color:#38bdf8;color:#bae6fd}
+.rigPill.activeRed{background:rgba(220,38,38,.36);border-color:#f87171;color:#fecaca}
+.rigPill.activeGold{background:rgba(250,204,21,.22);border-color:#fde047;color:#fef08a}
+#massRow{font-size:11.5px;margin-top:6px;color:#b8d7e8;display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:700}
+#camMode{font-size:11px;opacity:.76;margin-top:5px}
 #fuelRow,#fatigueRow{display:flex;align-items:center;gap:7px;font-size:12px;margin-top:7px;color:#d7e6f5}
 #fuelBarWrap,#fatigueBarWrap{flex:1;height:6px;background:rgba(255,255,255,.15);border-radius:3px;overflow:hidden}
 #fuelBar{height:100%;background:#4ade80;width:100%}
@@ -117,18 +166,20 @@ const CSS = `
 #summaryCard{background:rgba(10,24,36,.95);border:1px solid #6be39a;border-radius:16px;padding:26px 32px;text-align:center;max-width:440px;width:90vw;box-shadow:0 14px 40px rgba(0,0,0,.6)}
 #summaryCard h2{margin:0 0 10px;color:#7ef5b5;font-size:25px}
 #paused{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(5,12,20,.72);pointer-events:auto;z-index:19}
-#settingsCard{max-width:600px;width:94vw;max-height:90vh;overflow:auto;padding:20px 24px;text-align:left;font-size:14px}
-#settingsCard h2{margin:0 0 4px;font-size:22px;text-align:center}
-#settingsCard h3{margin:14px 0 6px;font-size:14px;color:#8fd6a0;letter-spacing:.06em}
-.setRow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:7px 0}
-.setRow label{opacity:.95}
-.setRow input[type=range]{width:170px;accent-color:#57d68a}
-.setRow select{background:#12283a;color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:6px;padding:4px 8px}
-.setRow input[type=checkbox]{width:19px;height:19px;accent-color:#57d68a}
-#profileSummary{text-align:center;color:#ffd98a;font-weight:700;font-size:14px;margin:4px 0 2px}
-#lowfxNote{font-size:12px;color:#ffb347;min-height:16px;margin-top:2px}
-.bindGrid{display:grid;grid-template-columns:1fr auto;gap:5px 12px;align-items:center}
-.bindBtn{pointer-events:auto;background:#12283a;color:#ffd98a;border:1px solid rgba(255,255,255,.35);border-radius:7px;padding:5px 12px;font-family:ui-monospace,monospace;font-weight:800;cursor:pointer;min-width:96px}
+#settingsCard{max-width:800px;width:94vw;max-height:92vh;overflow:auto;padding:12px 20px;text-align:left;font-size:12.5px}
+#settingsCard h2{margin:0 0 2px;font-size:18px;text-align:center}
+#settingsCard h3{margin:8px 0 4px;font-size:12.5px;color:#8fd6a0;letter-spacing:.05em}
+.setCols{display:grid;grid-template-columns:1fr 1fr;gap:2px 18px}
+.setRow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:3px 0}
+.setRow label{opacity:.95;font-size:12px}
+.setRow input[type=range]{width:124px;accent-color:#57d68a}
+.setRow .valTag{font-family:ui-monospace,monospace;font-size:11.5px;color:#ffd98a;min-width:34px;text-align:right}
+.setRow select{background:#12283a;color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:6px;padding:2px 6px;font-size:12px}
+.setRow input[type=checkbox]{width:16px;height:16px;accent-color:#57d68a}
+#profileSummary{text-align:center;color:#ffd98a;font-weight:700;font-size:12.5px;margin:2px 0 4px}
+#lowfxNote{font-size:11px;color:#ffb347;min-height:14px;margin-top:2px}
+.bindGrid{display:grid;grid-template-columns:1fr auto 1fr auto;gap:3px 12px;align-items:center;font-size:11.5px}
+.bindBtn{pointer-events:auto;background:#12283a;color:#ffd98a;border:1px solid rgba(255,255,255,.35);border-radius:6px;padding:2px 8px;font-family:ui-monospace,monospace;font-weight:800;font-size:11px;cursor:pointer;min-width:68px}
 .bindBtn:hover{border-color:#57d68a}
 .bindBtn.capturing{background:#7a4a12;color:#fff;border-color:#ffb347;animation:bindPulse 1s infinite alternate}
 @keyframes bindPulse{from{opacity:.75}to{opacity:1}}
@@ -207,9 +258,20 @@ export class Hud {
       <div id="moneyPanel" class="panel"><div style="font-size:11px;opacity:.8">總收入 EARNINGS</div><div id="money">NT$ 0</div></div>
       <div id="minimapWrap" title="按 M 開啟完整花東公路地圖"><canvas id="minimap" width="204" height="184"></canvas><span id="mapHintPill">M 地圖</span></div>
       <div id="dash" class="panel">
-        <div><span id="speed">0</span> <span id="speedUnit">km/h</span></div>
-        <div id="gearRow">排檔 <span id="gear">N</span> · <span id="rpm">625</span> rpm</div>
+        <div id="dashTopRow">
+          <div id="sigWrap"><span id="sigLeft" class="sigArrow">◀</span><span id="sigRight" class="sigArrow">▶</span></div>
+          <div id="speedWrap"><span id="speed">0</span> <span id="speedUnit">km/h</span></div>
+        </div>
+        <div id="gearRow"><span>排檔 <span id="gear">N</span></span><span><span id="rpm">625</span> rpm</span></div>
         <div id="rpmBarWrap"><div id="rpmBar"></div></div>
+        <div id="rigPills">
+          <span class="rigPill" id="pillAir">💨 10.0 bar</span>
+          <span class="rigPill" id="pillRet">RET 0</span>
+          <span class="rigPill" id="pillCruise">CC --</span>
+          <span class="rigPill" id="pillPark">P</span>
+          <span class="rigPill" id="pillLights">💡</span>
+        </div>
+        <div id="massRow"><span id="coupleBadge">🔗 聯結 COUPLED</span><span id="cargoMassText">0t · 15.3t</span></div>
         <div id="fuelRow"><span>⛽</span><span id="fuelText">350 L</span><div id="fuelBarWrap"><div id="fuelBar"></div></div></div>
         <div id="fatigueRow"><span>😴</span><span id="fatigueText">0%</span><div id="fatigueBarWrap"><div id="fatigueBar"></div></div></div>
         <div id="dmgRow" style="display:none">🔧 <span id="dmgText"></span> · 📦貨損 <span id="cargoDmgText"></span></div>
@@ -257,37 +319,44 @@ export class Hud {
         <div style="margin-top:16px"><button class="bigBtn" id="nextJobBtn">下一份工作 (Enter)</button></div>
       </div></div>
       <div id="paused"><div id="settingsCard" class="panel">
-        <h2>⏸ 暫停 · 設定 PAUSED / SETTINGS</h2>
+        <h2>⏸ 暫停 · 駕駛與控制設定 PAUSED / ETS2 SETTINGS</h2>
         <div id="profileSummary">—</div>
-        <div class="setRow"><label>🔊 音量 Volume</label><input type="range" id="setVolume" min="0" max="1" step="0.01"></div>
-        <div class="setRow"><label>🔇 靜音 Mute</label><input type="checkbox" id="setMuted"></div>
-        <div class="setRow"><label>🎥 預設鏡頭 Default camera</label><select id="setCamera"><option value="chase">追逐鏡頭 Chase</option><option value="cab">駕駛艙 Cab</option></select></div>
-        <div class="setRow"><label>✨ 低特效 Low FX <span style="opacity:.7;font-size:12px">(legacy path)</span></label><input type="checkbox" id="setLowfx"></div>
-        <div class="setRow"><label>🖼 畫質 Graphics quality <span style="opacity:.7;font-size:12px">(套用於下次載入)</span></label><select id="setQuality"><option value="low">低 Low (old lowfx)</option><option value="medium">中 Medium (PBR)</option><option value="high">高 High (+SSAO)</option></select></div>
+        <h3>⚙ 駕駛物理與控制器 DRIVING &amp; STEERING</h3>
+        <div class="setCols">
+          <div class="setRow"><label>⚙ 變速箱模式 Transmission (G)</label><select id="setTransMode"><option value="auto">自動排檔 Real Automatic (A1–12)</option><option value="sequential">序列手排 Sequential (Shift/Ctrl)</option></select></div>
+          <div class="setRow"><label>👀 轉向跟隨視角 Steer-follow cab look</label><input type="checkbox" id="setSteerFollow"></div>
+          <div class="setRow"><label>🎯 轉向非線性 Non-linearity</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setSteerNL" min="1.0" max="2.5" step="0.05"><span class="valTag" id="valSteerNL">1.80×</span></div></div>
+          <div class="setRow"><label>🎮 搖桿死區 Gamepad deadzone</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setPadDZ" min="0.06" max="0.25" step="0.01"><span class="valTag" id="valPadDZ">12%</span></div></div>
+          <div class="setRow"><label>🔊 音量 Volume</label><input type="range" id="setVolume" min="0" max="1" step="0.01"></div>
+          <div class="setRow"><label>🔇 靜音 Mute</label><input type="checkbox" id="setMuted"></div>
+          <div class="setRow"><label>🎥 預設鏡頭 Default camera</label><select id="setCamera"><option value="chase">追逐鏡頭 Chase</option><option value="cab">駕駛艙 Cab</option></select></div>
+          <div class="setRow"><label>📊 FPS 顯示 FPS counter</label><input type="checkbox" id="setShowFps"></div>
+          <div class="setRow"><label>🖼 畫質 Quality <span style="opacity:.7;font-size:11px">(reload)</span></label><select id="setQuality"><option value="low">低 Low</option><option value="medium">中 Medium (PBR)</option><option value="high">高 High (+SSAO)</option></select></div>
+          <div class="setRow"><label>✨ 低特效 Low FX <span style="opacity:.7;font-size:11px">(legacy)</span></label><input type="checkbox" id="setLowfx"></div>
+        </div>
         <div id="lowfxNote"></div>
-        <div class="setRow"><label>📊 FPS 顯示 FPS counter</label><input type="checkbox" id="setShowFps"></div>
-        <h3>⌨ 鍵位綁定 KEYBINDINGS <span style="font-weight:400;opacity:.8">— click, then press a key (Esc cancels). Arrow keys always work for driving.</span></h3>
+        <h3>⌨ 鍵位綁定 ETS2 KEYBINDINGS <span style="font-weight:400;opacity:.8">— Click to rebind (Esc cancels) · 滑鼠拖曳 / 右搖桿轉頭視角 · R / R3 置中 · LB/RB 方向燈</span></h3>
         <div class="bindGrid" id="bindList"></div>
         <div class="setBtnRow"><button class="setBtn" id="photoBtn">📸 照片模式 Photo mode (F)</button><button class="setBtn danger" id="resetProfileBtn">🗑 重置檔案 Reset profile</button></div>
-        <div style="text-align:center;margin-top:10px;font-size:13px;opacity:.85">按 P / Esc 繼續 · Resume</div>
+        <div style="text-align:center;margin-top:8px;font-size:12px;opacity:.85">按 P / Esc 繼續駕駛 · Resume</div>
       </div></div>
       <div id="startScreen"><div id="startCard">
         <h1>🚛 臺灣貨運模擬器</h1>
         <h2>Taiwan Truck Simulator · 花東雙走廊公路網</h2>
-        <p>駕駛重型聯結車縱橫花東 ~30 km 真實路網：台11線太平洋海岸、台9線花東縱谷稻田、<br>翻越光豐公路與穿越玉長隧道，往返 8 座貨運站賺取 NT$！<br>
-        Drive East Taiwan's multi-corridor highway network: coastal cliffs, Rift Valley paddies, mountain passes & Yuchang Tunnel.</p>
+        <p>駕駛 460hp 12速重型聯結車縱橫花東 ~30 km 真實路網：3D懸吊與氣壓煞車、3段液壓減速器、<br>實體第五輪連結拖車，翻越光豐公路與穿越玉長隧道，往返 8 座貨運站賺取 NT$！<br>
+        Drive a 460 hp 12-speed heavy rig across East Taiwan's coastal cliffs, Rift Valley &amp; mountain passes.</p>
         <div id="controlsGrid">
-          <b>W / ↑</b><span>油門 Throttle</span>
-          <b>S / ↓</b><span>煞車 / 倒車 Brake · Reverse</span>
-          <b>A / D · ← / →</b><span>轉向 Steer</span>
-          <b>Space</b><span>手煞車 Handbrake</span>
-          <b>C</b><span>追逐 / 左駕車內視角 Camera</span>
-          <b>M</b><span>花東公路網地圖 World Map</span>
-          <b>E / Enter</b><span>裝卸貨 / 加油維修休息 Interact</span>
-          <b>R / P / F</b><span>重置 / 設定 / 拍照模式</span>
+          <b>W / S / A / D</b><span>油門 / 煞車 / 轉向 Drive</span>
+          <b>Space / T</b><span>手煞車 / 連結脫鉤拖車</span>
+          <b>B / V · K / = / -</b><span>液壓減速器 · 定速巡航</span>
+          <b>G · Shift / Ctrl</b><span>自排/序列手排 · 升降檔</span>
+          <b>[ / ] / X · L</b><span>左右方向燈 / 雙黃燈 · 車燈</span>
+          <b>C · 滑鼠拖曳 / R</b><span>鏡頭切換 · 轉頭視角 / 置中</span>
+          <b>M / E / F</b><span>花東地圖 / 裝卸服務 / 拍照</span>
+          <b>P / Esc</b><span>暫停與完整設定 Settings</span>
         </div>
         <button class="bigBtn" id="startBtn">開始駕駛 START DRIVING</button>
-        <div id="padStatus">支援鍵盤與遊戲手把（Xbox / PS / 通用手把）· Keyboard & Gamepad supported</div>
+        <div id="padStatus">支援鍵盤、滑鼠視角與遊戲手把（Xbox / PS）· Keyboard, Mouse Look &amp; Gamepad supported</div>
       </div></div>
     `;
     document.body.appendChild(root);
@@ -300,6 +369,8 @@ export class Hud {
       "sumDetail", "paused", "padStatus", "profileSummary", "lowfxNote", "fpsCounter", "fuelText", "fuelBar",
       "fatigueText", "fatigueBar", "fatigueVignette", "dmgRow", "dmgText", "cargoDmgText",
       "worldMapModal", "wmStats",
+      "sigLeft", "sigRight", "pillAir", "pillRet", "pillCruise", "pillPark", "pillLights",
+      "coupleBadge", "cargoMassText", "valSteerNL", "valPadDZ",
     ];
     for (const id of ids) this.el[id] = root.querySelector("#" + id) as HTMLElement;
     this.miniCtx = (root.querySelector("#minimap") as HTMLCanvasElement).getContext("2d");
@@ -361,6 +432,22 @@ export class Hud {
     q<HTMLInputElement>("#setLowfx").addEventListener("change", (e) => this.handlers?.onLowfx((e.target as HTMLInputElement).checked));
     q<HTMLSelectElement>("#setQuality").addEventListener("change", (e) => this.handlers?.onQuality((e.target as HTMLSelectElement).value as "low" | "medium" | "high"));
     q<HTMLInputElement>("#setShowFps").addEventListener("change", (e) => this.handlers?.onShowFps((e.target as HTMLInputElement).checked));
+    q<HTMLSelectElement>("#setTransMode").addEventListener("change", (e) => {
+      this.handlers?.onTransmissionMode?.((e.target as HTMLSelectElement).value as TransmissionMode);
+    });
+    q<HTMLInputElement>("#setSteerNL").addEventListener("input", (e) => {
+      const v = (e.target as HTMLInputElement).valueAsNumber;
+      this.el.valSteerNL.textContent = `${v.toFixed(2)}×`;
+      this.handlers?.onSteeringNonLinearity?.(v);
+    });
+    q<HTMLInputElement>("#setPadDZ").addEventListener("input", (e) => {
+      const v = (e.target as HTMLInputElement).valueAsNumber;
+      this.el.valPadDZ.textContent = `${Math.round(v * 100)}%`;
+      this.handlers?.onGamepadDeadzone?.(v);
+    });
+    q<HTMLInputElement>("#setSteerFollow").addEventListener("change", (e) => {
+      this.handlers?.onSteeringFollowLook?.((e.target as HTMLInputElement).checked);
+    });
     q<HTMLButtonElement>("#photoBtn").addEventListener("click", () => this.handlers?.onPhoto());
     q<HTMLButtonElement>("#photoExitBtn").addEventListener("click", () => this.handlers?.onPhoto());
     q<HTMLButtonElement>("#snapshotBtn").addEventListener("click", () => this.handlers?.onSnapshot());
@@ -387,6 +474,12 @@ export class Hud {
     (q<HTMLInputElement>("#setLowfx")).checked = p.settings.lowfx;
     (q<HTMLSelectElement>("#setQuality")).value = p.settings.quality;
     (q<HTMLInputElement>("#setShowFps")).checked = p.settings.showFps;
+    (q<HTMLSelectElement>("#setTransMode")).value = p.settings.transmissionMode;
+    (q<HTMLInputElement>("#setSteerNL")).value = String(p.settings.steeringNonLinearity);
+    this.el.valSteerNL.textContent = `${p.settings.steeringNonLinearity.toFixed(2)}×`;
+    (q<HTMLInputElement>("#setPadDZ")).value = String(p.settings.gamepadDeadzone);
+    this.el.valPadDZ.textContent = `${Math.round(p.settings.gamepadDeadzone * 100)}%`;
+    (q<HTMLInputElement>("#setSteerFollow")).checked = p.settings.steeringFollowLook;
     this.el.profileSummary.textContent = `NT$ ${Math.round(p.money).toLocaleString()} · 送達 ${p.lifetime.deliveries} 趟 · 里程 ${p.lifetime.totalDistanceKm.toFixed(1)} km · 累計收入 NT$ ${Math.round(p.lifetime.totalEarningsNT).toLocaleString()}`;
     for (const a of BIND_ACTIONS) {
       const btn = this.root.querySelector("#bind-" + a.id) as HTMLButtonElement | null;
@@ -464,9 +557,46 @@ export class Hud {
     this.el.speed.textContent = String(Math.round(Math.abs(s.speedKmh)));
     this.el.gear.textContent = s.gear;
     this.el.rpm.textContent = String(s.rpm);
-    this.el.rpmBar.style.width = `${Math.min(100, ((s.rpm - 500) / 2000) * 100)}%`;
+    this.el.rpmBar.style.width = `${Math.max(4, Math.min(100, ((s.rpm - 550) / 1700) * 100))}%`;
     this.el.money.textContent = `NT$ ${s.money.toLocaleString()}`;
-    this.el.camMode.textContent = s.cameraMode === "cab" ? "駕駛艙鏡頭 CAB (C)" : "追逐鏡頭 CHASE (C)";
+
+    const camLabels: Record<string, string> = {
+      chase: "追逐鏡頭 CHASE (C)",
+      cab: "駕駛艙鏡頭 CAB · LHD (C)",
+      hood: "引擎蓋鏡頭 HOOD (C)",
+      parking: "俯視停車鏡頭 PARKING (C)",
+      orbit: "環繞鏡頭 ORBIT",
+    };
+    this.el.camMode.textContent = camLabels[s.cameraMode] ?? "追逐鏡頭 CHASE (C)";
+
+    // Phase-2 Turn Signals, Air Pressure, Retarder, Cruise Control, Handbrake, Lights & Cargo Mass
+    const leftLit = Boolean(s.blinkerFlashOn && (s.blinker === "left" || s.blinker === "hazard"));
+    const rightLit = Boolean(s.blinkerFlashOn && (s.blinker === "right" || s.blinker === "hazard"));
+    this.el.sigLeft.classList.toggle("lit", leftLit);
+    this.el.sigRight.classList.toggle("lit", rightLit);
+
+    const airBar = s.airPressureBar ?? 10.0;
+    this.el.pillAir.textContent = `💨 ${airBar.toFixed(1)} bar`;
+    this.el.pillAir.className = s.lowAirWarning ? "rigPill activeRed" : "rigPill";
+
+    const ret = s.retarderStage ?? 0;
+    this.el.pillRet.textContent = `RET ${ret}`;
+    this.el.pillRet.className = ret > 0 ? "rigPill activeAmber" : "rigPill";
+
+    const ccOn = Boolean(s.cruiseEnabled);
+    this.el.pillCruise.textContent = ccOn ? `CC ${Math.round(s.cruiseTargetKmh ?? 70)}` : "CC --";
+    this.el.pillCruise.className = ccOn ? "rigPill activeCyan" : "rigPill";
+
+    this.el.pillPark.className = s.handbrake ? "rigPill activeRed" : "rigPill";
+    this.el.pillLights.className = s.lightsOn ? "rigPill activeGold" : "rigPill";
+
+    const coupled = s.coupled ?? true;
+    const cargoT = s.cargoMassTonnes ?? 0;
+    const totalT = s.totalMassTonnes ?? (coupled ? 15.3 : 8.5);
+    this.el.coupleBadge.textContent = coupled ? "🔗 聯結 COUPLED" : "🚛 單車頭 BOBTAIL";
+    this.el.cargoMassText.textContent = coupled
+      ? `貨載 ${cargoT}t · 總重 ${totalT.toFixed(1)}t`
+      : `空車頭 · ${totalT.toFixed(1)}t`;
 
     if (s.fuelLitres !== undefined) {
       const cap = s.fuelCapacityLitres ?? 350;
@@ -548,7 +678,9 @@ export class Hud {
     this.el.navArrow.style.transform = `rotate(${(rel * 180) / Math.PI}deg)`;
 
     let warn = "";
-    if (s.wrongWay && Math.abs(s.speedKmh) > 8) warn = "⚠ 逆向行駛 WRONG WAY";
+    if (s.lowAirWarning) warn = "⚠ 氣壓過低 LOW AIR PRESSURE (<5.5 bar)";
+    else if (s.jackknifeWarning) warn = "⚠ 拖車折疊警告 JACKKNIFE WARNING";
+    else if (s.wrongWay && Math.abs(s.speedKmh) > 8) warn = "⚠ 逆向行駛 WRONG WAY";
     else if (s.offroad && Math.abs(s.speedKmh) > 2) warn = "⚠ 越野 Off-road — 回到馬路上！";
     else if (s.hit) warn = "💥 碰撞！";
     this.el.warn.textContent = warn;

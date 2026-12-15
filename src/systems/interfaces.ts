@@ -51,7 +51,15 @@ export interface VehicleCameraAnchor {
   z: number;
   yaw: number;
   pitch?: number;
+  roll?: number;
+  cabHeaveY?: number;
+  cabPitch?: number;
+  cabRoll?: number;
+  steerAngle?: number;
   inTunnel?: boolean;
+  coupled?: boolean;
+  trailerKingpinX?: number;
+  trailerKingpinZ?: number;
   trailerX: number;
   trailerZ: number;
   trailerYaw: number;
@@ -77,12 +85,18 @@ export interface IJobSystem {
   accruedPenaltyNT(sim?: SimSnapshotForJob): number;
 }
 
-export type AudioSfxKind = "collision" | "ui" | "fine" | "deliver";
+export type AudioSfxKind = "collision" | "ui" | "fine" | "deliver" | "airBrake" | "couple" | "shift" | "blinker";
 
 export interface IAudioEngine {
   init(): void;
   resume(): void;
-  updateEngine(rpm: number, throttle: number, horn: boolean, active: boolean): void;
+  updateEngine(
+    rpm: number,
+    throttle: number,
+    horn: boolean,
+    active: boolean,
+    extra?: { turboBar?: number; retarderStage?: number; speedMps?: number },
+  ): void;
   playSfx(kind: AudioSfxKind): void;
   setVolume(volume: number): void;
   setMuted(muted: boolean): void;

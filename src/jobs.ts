@@ -13,6 +13,7 @@ export type JobPhase = "toPickup" | "loading" | "toDeliver" | "unloading" | "sum
 export interface JobState {
   phase: JobPhase;
   cargoZh: string; cargoEn: string;
+  cargoMassTonnes: number;
   from: DepotDef; to: DepotDef;
   payment: number; distanceM: number; distanceKmShown: number;
   elapsed: number; zoneTimer: number;
@@ -31,17 +32,18 @@ export interface JobEvents {
   onDelivered: (job: JobState) => void;
 }
 
-const CARGOS: [string, string][] = [
-  ["冷凍漁獲", "Frozen seafood catch"],
-  ["水泥", "Cement"],
-  ["砂石建材", "Sand, gravel & building materials"],
-  ["稻米", "Rice"],
-  ["冷鏈民生箱貨", "Cold-chain grocery boxes"],
-  ["紙箱家電", "Boxed goods & appliances"],
-  ["當季水果", "Seasonal fruit"],
-  ["高山茶葉", "High-mountain tea"],
-  ["咖啡豆", "Coffee beans"],
-  ["花卉", "Flowers"],
+const CARGOS: [string, string, number][] = [
+  ["冷凍漁獲", "Frozen seafood catch", 12],
+  ["水泥", "Cement", 28],
+  ["砂石建材", "Sand, gravel & building materials", 32],
+  ["稻米", "Rice", 22],
+  ["冷鏈民生箱貨", "Cold-chain grocery boxes", 14],
+  ["紙箱家電", "Boxed goods & appliances", 11],
+  ["當季水果", "Seasonal fruit", 16],
+  ["高山茶葉", "High-mountain tea", 9],
+  ["咖啡豆", "Coffee beans", 10],
+  ["花卉", "Flowers", 8],
+  ["鋼材與機械設備", "Steel & heavy machinery", 35],
 ];
 
 const ZONE_RADIUS = 12.5;
@@ -76,6 +78,7 @@ export class Jobs {
     return {
       phase: "toPickup",
       cargoZh: cargo[0], cargoEn: cargo[1],
+      cargoMassTonnes: cargo[2],
       from, to, payment, distanceM, distanceKmShown,
       elapsed: 0, zoneTimer: 0,
       lastPayment: 0, lastBonus: 0, lastTime: 0,

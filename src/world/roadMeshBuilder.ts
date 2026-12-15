@@ -228,7 +228,7 @@ export function asphaltVariantForEdge(edge: RoadEdge): AsphaltVariant {
 }
 
 /** Check whether a guardrail should be gapped at `(edge, s, sideSign)` for depots/fuel/junctions. */
-function isGuardrailGapped(
+export function isGuardrailGapped(
   map: EastTaiwanMapData,
   edge: RoadEdge,
   s: number,

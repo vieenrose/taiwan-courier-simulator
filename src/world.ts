@@ -5,12 +5,16 @@ import {
   TransformNode,
   Mesh,
   AbstractMesh,
+  PhysicsAggregate,
+  PhysicsShapeType,
 } from "@babylonjs/core";
 import { wrapAngle, worldForwardFromYaw, worldRightFromYaw } from "./engine/coords";
 import type { AssetManager, SpawnGlbTransform } from "./engine/assetManager";
 import { MaterialRegistry } from "./engine/materialRegistry";
 import { bakeSolidColorToVertex } from "./engine/meshOptimizer";
 import type { IWorldMap, MinimapGeometry, RoadQueryResult } from "./systems/interfaces";
+import type { Obb2D } from "./physics/obbCollision";
+import type { DynamicPropCollider, PropHitEvent } from "./physics/vehiclePhysics";
 import {
   getEastTaiwanMap,
   type EastTaiwanMapData,
@@ -22,6 +26,7 @@ import type {
   RouteResult,
   RoadRouteCode,
 } from "./world/roadGraph";
+import { isGuardrailGapped } from "./world/roadMeshBuilder";
 import { TerrainField } from "./world/terrainField";
 import { buildOceanSystem, type OceanSystem } from "./world/oceanSystem";
 import { ChunkStreamer } from "./world/chunkStreamer";
@@ -76,14 +81,20 @@ export interface SpeedCameraDef {
 }
 
 export interface ConeProp {
+  id: string;
+  kind: "cone" | "crate";
   node: TransformNode;
+  mesh: Mesh;
   x: number;
   y: number;
   z: number;
+  radius: number;
+  massKg: number;
   knocked: boolean;
   fallDir: number;
   fallAmt: number;
   yaw: number;
+  havokAgg?: PhysicsAggregate | null;
 }
 
 export function mulberry32(seed: number) {
@@ -120,6 +131,7 @@ export class World implements IWorldMap {
   readonly servicePoints: ServicePointDef[] = [];
   readonly speedCameras: SpeedCameraDef[] = [];
   readonly colliders: Collider[] = [];
+  readonly warehouseObbs: Obb2D[] = [];
   readonly cones: ConeProp[] = [];
   readonly glbPropMeshes: Mesh[] = [];
 
@@ -167,11 +179,22 @@ export class World implements IWorldMap {
         yaw: d.yaw,
       });
 
-      // Warehouse building collider positioned along +outward behind loading bay
+      // Warehouse building collider (legacy circle + exact oriented Phase-2 OBB!)
+      const whX = d.zoneCenter.x + d.outward.x * 13.5 + d.tangent.x * 2;
+      const whZ = d.zoneCenter.z + d.outward.z * 13.5 + d.tangent.z * 2;
       this.colliders.push({
-        x: d.zoneCenter.x + d.outward.x * 13.5 + d.tangent.x * 2,
-        z: d.zoneCenter.z + d.outward.z * 13.5 + d.tangent.z * 2,
+        x: whX,
+        z: whZ,
         r: 7.4,
+        label: `${d.nameZh}倉庫`,
+      });
+      this.warehouseObbs.push({
+        cx: whX,
+        cz: whZ,
+        halfW: 7.4,
+        halfL: 10.5,
+        yaw: d.yaw,
+        kind: "building",
         label: `${d.nameZh}倉庫`,
       });
     }
@@ -233,36 +256,117 @@ export class World implements IWorldMap {
     const reg = MaterialRegistry.forScene(this.scene);
     const orangeMat = reg.getSolid("coneOrange", "#eb5a1e");
     const whiteMat = reg.getSolid("coneWhite", "#f0f2f4");
+    const crateWoodMat = reg.getSolid("depotCrateWood", "#b88752");
+    const crateBandMat = reg.getSolid("depotCrateBand", "#5c4632");
 
     for (const d of this.depots.slice(0, 3)) {
+      // Static invisible Havok apron floor slab under each depot's dynamic props so cones & crates roll/tumble physically!
+      if (this.havokEnabled) {
+        try {
+          const floorPad = MeshBuilder.CreateBox(`havokDepotFloor_${d.id}`, { width: 58, height: 0.4, depth: 76 }, this.scene);
+          floorPad.position.set(d.zoneCenter.x, d.elevation - 0.17, d.zoneCenter.z);
+          floorPad.rotation.y = d.yaw;
+          floorPad.isVisible = false;
+          floorPad.isPickable = false;
+          new PhysicsAggregate(floorPad, PhysicsShapeType.BOX, { mass: 0, restitution: 0.12, friction: 0.72 }, this.scene);
+        } catch {
+          /* Havok floor fallback safe */
+        }
+      }
+
+      // 3 Roadside Safety Cones along yard perimeter
       for (let i = 0; i < 3; i++) {
         const cx = d.zoneCenter.x + d.tangent.x * (16 + i * 3.5) + d.outward.x * (-7.5);
         const cz = d.zoneCenter.z + d.tangent.z * (16 + i * 3.5) + d.outward.z * (-7.5);
-        const cy = d.elevation + 0.03;
-        const root = new TransformNode(`cone_${d.id}_${i}`, this.scene);
-        root.position.set(cx, cy, cz);
+        const cy = d.elevation + 0.39; // center of 0.72m cone sitting on y = d.elevation + 0.03
 
-        const body = MeshBuilder.CreateCylinder("cBody", { diameterTop: 0.14, diameterBottom: 0.44, height: 0.72, tessellation: 8 }, this.scene);
-        body.position.y = 0.36;
+        const body = MeshBuilder.CreateCylinder(`cBody_${d.id}_${i}`, { diameterTop: 0.14, diameterBottom: 0.44, height: 0.72, tessellation: 8 }, this.scene);
         body.material = orangeMat;
         bakeSolidColorToVertex(body, this.scene);
-        body.parent = root;
 
-        const band = MeshBuilder.CreateCylinder("cBand", { diameterTop: 0.24, diameterBottom: 0.30, height: 0.14, tessellation: 8 }, this.scene);
-        band.position.y = 0.44;
+        const band = MeshBuilder.CreateCylinder(`cBand_${d.id}_${i}`, { diameterTop: 0.24, diameterBottom: 0.30, height: 0.14, tessellation: 8 }, this.scene);
+        band.position.y = 0.08;
         band.material = whiteMat;
         bakeSolidColorToVertex(band, this.scene);
-        band.parent = root;
+
+        const merged = Mesh.MergeMeshes([body, band], true, true, undefined, false, false)!;
+        merged.name = `cone_${d.id}_${i}`;
+        merged.useVertexColors = true;
+        merged.position.set(cx, cy, cz);
+        merged.isPickable = false;
+
+        let agg: PhysicsAggregate | null = null;
+        if (this.havokEnabled) {
+          try {
+            agg = new PhysicsAggregate(merged, PhysicsShapeType.CYLINDER, { mass: 4.5, restitution: 0.28, friction: 0.58 }, this.scene);
+          } catch {
+            agg = null;
+          }
+        }
 
         this.cones.push({
-          node: root,
+          id: `cone_${d.id}_${i}`,
+          kind: "cone",
+          node: merged,
+          mesh: merged,
           x: cx,
           y: cy,
           z: cz,
+          radius: 0.36,
+          massKg: 4.5,
           knocked: false,
           fallDir: 0,
           fallAmt: 0,
           yaw: d.yaw,
+          havokAgg: agg,
+        });
+      }
+
+      // 2 Loose Wooden Depot Crates (Havok dynamic rigid bodies along side of yard — never blocking loading zone!)
+      for (let ci = 0; ci < 2; ci++) {
+        const kx = d.zoneCenter.x + d.tangent.x * (-21 - ci * 2.2) + d.outward.x * (-6.8);
+        const kz = d.zoneCenter.z + d.tangent.z * (-21 - ci * 2.2) + d.outward.z * (-6.8);
+        const ky = d.elevation + 0.50;
+
+        const cBox = MeshBuilder.CreateBox(`crateCore_${d.id}_${ci}`, { width: 0.92, height: 0.92, depth: 0.92 }, this.scene);
+        cBox.material = crateWoodMat;
+        bakeSolidColorToVertex(cBox, this.scene);
+
+        const strap = MeshBuilder.CreateBox(`crateStrap_${d.id}_${ci}`, { width: 0.96, height: 0.14, depth: 0.96 }, this.scene);
+        strap.material = crateBandMat;
+        bakeSolidColorToVertex(strap, this.scene);
+
+        const crate = Mesh.MergeMeshes([cBox, strap], true, true, undefined, false, false)!;
+        crate.name = `looseCrate_${d.id}_${ci}`;
+        crate.useVertexColors = true;
+        crate.position.set(kx, ky, kz);
+        crate.rotation.y = d.yaw + ci * 0.25;
+        crate.isPickable = false;
+
+        let agg: PhysicsAggregate | null = null;
+        if (this.havokEnabled) {
+          try {
+            agg = new PhysicsAggregate(crate, PhysicsShapeType.BOX, { mass: 26, restitution: 0.16, friction: 0.68 }, this.scene);
+          } catch {
+            agg = null;
+          }
+        }
+
+        this.cones.push({
+          id: `crate_${d.id}_${ci}`,
+          kind: "crate",
+          node: crate,
+          mesh: crate,
+          x: kx,
+          y: ky,
+          z: kz,
+          radius: 0.62,
+          massKg: 26,
+          knocked: false,
+          fallDir: 0,
+          fallAmt: 0,
+          yaw: d.yaw + ci * 0.25,
+          havokAgg: agg,
         });
       }
     }
@@ -496,10 +600,169 @@ export class World implements IWorldMap {
     this.chunkStreamer.setActiveDepot(depotId);
   }
 
+  /**
+   * Collect all local oriented bounding boxes (OBBs) near `(x, z)` for Phase-2 SAT collision:
+   *  - Depot warehouses
+   *  - Coastal / mountain-pass W-beam guardrails (respecting depot/fuel/junction gaps!)
+   *  - Bridge railings (`東河橋`, `秀姑巒溪橋`)
+   *  - Tunnel interior walls (`玉長隧道`)
+   *  - Nearby moving two-way AI traffic vehicles (with live world velocity!)
+   */
+  getNearbyObstacles(x: number, z: number): Obb2D[] {
+    const out: Obb2D[] = [];
+
+    // 1) Depot warehouse OBBs
+    for (const wh of this.warehouseObbs) {
+      const dx = wh.cx - x;
+      const dz = wh.cz - z;
+      if (dx * dx + dz * dz < 88 * 88) {
+        out.push(wh);
+      }
+    }
+
+    // 2) Active AI traffic vehicle OBBs
+    for (const v of this.trafficSystem.vehicles) {
+      const dx = v.pos.x - x;
+      const dz = v.pos.z - z;
+      if (dx * dx + dz * dz < 75 * 75) {
+        const fwd = worldForwardFromYaw(v.yaw);
+        out.push({
+          cx: v.pos.x,
+          cz: v.pos.z,
+          halfW: 1.06,
+          halfL: v.len * 0.5,
+          yaw: v.yaw,
+          kind: "traffic",
+          label: "AI 車輛",
+          vx: fwd.x * v.speed,
+          vz: fwd.z * v.speed,
+        });
+      }
+    }
+
+    // 3) Local road barrier OBBs (guardrails, bridge railings, tunnel walls) matched 1:1 with roadMeshBuilder
+    const rq = this.graph.queryNearestRoad(x, z, 28);
+    if (rq && rq.distance < 24) {
+      const edge = rq.edge;
+      let sides: (1 | -1)[] = [];
+      let barrierLat = 0;
+      let kind: Obb2D["kind"] = "guardrail";
+      let halfW = 0.45;
+      let checkGaps = false;
+
+      if (edge.style === "tunnel") {
+        sides = [1, -1];
+        barrierLat = 5.4 + 0.50; // matches innerHW = 5.4 in buildTunnelBundle
+        kind = "tunnel_wall";
+        halfW = 0.50;
+      } else if (edge.style === "bridge") {
+        sides = [1, -1];
+        barrierLat = edge.asphaltHalfWidth + 0.85; // matches concrete bridge curb + steel rail
+        kind = "bridge_rail";
+        halfW = 0.50;
+      } else if (edge.style === "coastal") {
+        sides = [1]; // Pacific cliff side (+1 edge left southbound)
+        barrierLat = edge.asphaltHalfWidth + 0.65 + 0.45;
+        kind = "guardrail";
+        checkGaps = true;
+      } else if (edge.style === "mountain_pass") {
+        sides = [1, -1];
+        barrierLat = edge.asphaltHalfWidth + 0.65 + 0.45;
+        kind = "guardrail";
+        checkGaps = true;
+      }
+
+      if (sides.length > 0) {
+        // Generate 3 overlapping tangent segments spanning [s - 18, s + 18] so curves seal seamlessly
+        for (const ds of [-12, 0, 12]) {
+          const sPos = rq.s + ds;
+          if (sPos < 2 || sPos > edge.length - 2) continue;
+          const samp = this.graph.sampleEdgeAtS(edge, sPos);
+          for (const side of sides) {
+            if (checkGaps && isGuardrailGapped(this.map, edge, sPos, side)) continue;
+            const nx = side === 1 ? samp.lx : samp.rx;
+            const nz = side === 1 ? samp.lz : samp.rz;
+            out.push({
+              cx: samp.x + nx * barrierLat,
+              cz: samp.z + nz * barrierLat,
+              halfW,
+              halfL: 8.0,
+              yaw: samp.yaw,
+              kind,
+              label: kind === "tunnel_wall" ? "隧道壁" : kind === "bridge_rail" ? "橋梁護欄" : "道路護欄",
+            });
+          }
+        }
+      }
+    }
+
+    return out;
+  }
+
+  /** Return nearby dynamic physical props (safety cones & loose crates) for tractor/trailer OBB contact. */
+  getDynamicPropColliders(x: number, z: number): DynamicPropCollider[] {
+    const out: DynamicPropCollider[] = [];
+    for (const c of this.cones) {
+      // Sync live Havok world position so knocked props can be pushed again accurately
+      if (c.havokAgg && c.mesh) {
+        c.x = c.mesh.position.x;
+        c.z = c.mesh.position.z;
+      }
+      const dx = c.x - x;
+      const dz = c.z - z;
+      if (dx * dx + dz * dz < 42 * 42) {
+        out.push({
+          id: c.id,
+          x: c.x,
+          z: c.z,
+          radius: c.radius,
+          active: !c.knocked || Boolean(c.havokAgg),
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Apply real Havok dynamic impulse (or smooth animation fallback) when truck OBB strikes a cone/crate. */
+  applyPropHit(hit: PropHitEvent): void {
+    const prop = this.cones.find((c) => c.id === hit.id);
+    if (!prop) return;
+    prop.knocked = true;
+    prop.fallDir = Math.atan2(hit.impulseX, hit.impulseZ);
+
+    if (prop.havokAgg?.body) {
+      try {
+        const scale = prop.kind === "cone" ? prop.massKg * 0.72 : prop.massKg * 0.55;
+        const imp = new Vector3(
+          hit.impulseX * scale,
+          prop.massKg * (prop.kind === "cone" ? 2.4 : 1.15),
+          hit.impulseZ * scale,
+        );
+        const pt = new Vector3(hit.contactX, prop.y + 0.15, hit.contactZ);
+        prop.havokAgg.body.applyImpulse(imp, pt);
+      } catch {
+        /* ignore transient Havok wake errors */
+      }
+    }
+  }
+
   knockCone(cone: ConeProp, fromX: number, fromZ: number): void {
     if (cone.knocked) return;
     cone.knocked = true;
     cone.fallDir = Math.atan2(cone.x - fromX, cone.z - fromZ);
+    if (cone.havokAgg?.body) {
+      try {
+        const dx = cone.x - fromX;
+        const dz = cone.z - fromZ;
+        const len = Math.hypot(dx, dz) || 1;
+        cone.havokAgg.body.applyImpulse(
+          new Vector3((dx / len) * cone.massKg * 4.5, cone.massKg * 2.2, (dz / len) * cone.massKg * 4.5),
+          cone.mesh.position,
+        );
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   update(
@@ -530,9 +793,9 @@ export class World implements IWorldMap {
     this.ocean.update(this.time, cam);
     this.trafficSystem.update(dt, vx, vz, vYaw);
 
-    // Animate knocked safety cones
+    // Fallback animation for knocked safety cones/crates ONLY when Havok dynamic body is absent
     for (const c of this.cones) {
-      if (c.knocked && c.fallAmt < 1) {
+      if (!c.havokAgg && c.knocked && c.fallAmt < 1) {
         c.fallAmt = Math.min(1, c.fallAmt + dt * 4.5);
         c.node.rotation.y = c.fallDir;
         c.node.rotation.x = c.fallAmt * (Math.PI * 0.47);
