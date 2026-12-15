@@ -420,49 +420,65 @@ export function getBridgeArchRedMaterial(scene: Scene): StandardMaterial | PBRMa
     const tex = new DynamicTexture("bridgeSteelPlateTex", { width: S, height: S }, scene, true);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
     const r = mulberry32(49012);
-    ctx.fillStyle = "#b42e22";
+    // Phase-5c smooth semi-gloss painted steel: near-uniform red paint with
+    // soft sun-fade patches, vertical rain streaks and faint rust weeps at
+    // joints — replacing the p5b plate/rivet tile that read as wood grain
+    // on the arch rib boxes.
+    ctx.fillStyle = "#b43326";
     ctx.fillRect(0, 0, S, S);
-    // Subtle sun-fade & salt-spray weathering variation
-    for (let i = 0; i < 650; i++) {
-      ctx.fillStyle = r() > 0.5 ? "rgba(220,96,74,0.10)" : "rgba(62,14,10,0.14)";
-      ctx.fillRect(r() * S, r() * S, 6 + r() * 18, 4 + r() * 12);
+    for (let i = 0; i < 90; i++) { // soft tonal patches only (no speckle grain)
+      ctx.fillStyle = r() > 0.5 ? "rgba(222,104,82,0.07)" : "rgba(70,18,12,0.08)";
+      ctx.beginPath();
+      ctx.ellipse(r() * S, r() * S, 20 + r() * 60, 10 + r() * 30, r() * 3, 0, Math.PI * 2);
+      ctx.fill();
     }
-    // Welded & bolted steel plate seams + rivet rows
-    ctx.strokeStyle = "rgba(44,10,8,0.62)";
-    ctx.lineWidth = 3;
-    ctx.strokeRect(2, 2, S - 4, S / 2 - 4);
-    ctx.strokeRect(2, S / 2 + 2, S - 4, S / 2 - 4);
-    ctx.fillStyle = "rgba(245,155,132,0.22)";
-    ctx.fillRect(2, 5, S - 4, 2);
-    ctx.fillRect(2, S / 2 + 5, S - 4, 2);
-    for (let rx = 14; rx < S; rx += 22) {
-      ctx.fillStyle = "rgba(48,12,10,0.58)";
-      ctx.beginPath(); ctx.arc(rx, 11, 2.2, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(rx, S / 2 + 11, 2.2, 0, Math.PI * 2); ctx.fill();
+    // Rain streaks running down the paint
+    for (let i = 0; i < 46; i++) {
+      const sx = r() * S;
+      const len = 30 + r() * 150;
+      const g = ctx.createLinearGradient(0, 0, 0, len);
+      g.addColorStop(0, `rgba(52,16,12,${0.10 + r() * 0.14})`);
+      g.addColorStop(1, "rgba(52,16,12,0)");
+      ctx.fillStyle = g;
+      ctx.save();
+      ctx.translate(sx, r() * S * 0.4);
+      ctx.fillRect(-1 - r() * 2, 0, 2 + r() * 3, len);
+      ctx.restore();
+    }
+    // Two soft plate joints (horizontal) with rust weep staining below each
+    for (const jy of [S * 0.33, S * 0.72]) {
+      ctx.fillStyle = "rgba(46,13,9,0.5)";
+      ctx.fillRect(0, jy, S, 2.5);
+      ctx.fillStyle = "rgba(248,160,138,0.16)";
+      ctx.fillRect(0, jy + 2.5, S, 1.5);
+      for (let i = 0; i < 14; i++) {
+        ctx.fillStyle = `rgba(122,58,30,${0.10 + r() * 0.16})`;
+        ctx.fillRect(r() * S, jy + 3, 2 + r() * 4, 14 + r() * 44);
+      }
     }
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.WRAP_ADDRESSMODE;
-    tex.uScale = 2;
-    tex.vScale = 2;
+    tex.uScale = 1;
+    tex.vScale = 1;
     tex.update();
 
     if (USE_PBR) {
       const m = new PBRMaterial("dongheBridgeRedPbr", scene);
       m.albedoTexture = tex;
       m.albedoColor = Color3.White();
-      m.metallic = 0.44;
-      m.roughness = 0.34;
+      m.metallic = 0.18; // painted steel: mostly dielectric paint layer
+      m.roughness = 0.4; // semi-gloss paint
       m.clearCoat.isEnabled = true;
-      m.clearCoat.intensity = 0.36;
-      m.clearCoat.roughness = 0.24;
+      m.clearCoat.intensity = 0.5;
+      m.clearCoat.roughness = 0.3;
       m.environmentIntensity = 0.92;
       m.maxSimultaneousLights = 6;
       return m;
     }
     const m = new StandardMaterial("dongheBridgeRedArch", scene);
     m.diffuseTexture = tex;
-    m.specularColor = new Color3(0.45, 0.26, 0.24);
-    m.specularPower = 48;
+    m.specularColor = new Color3(0.38, 0.22, 0.20);
+    m.specularPower = 36;
     return m;
   });
 }

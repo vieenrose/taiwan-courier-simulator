@@ -1393,34 +1393,64 @@ export function depotApronMaterial(scene: Scene, name = "depotApronA"): SurfaceM
       ctx.fillStyle = `rgba(${40 + r() * 22 | 0},${64 + r() * 30 | 0},${30 + r() * 16 | 0},${0.10 + r() * 0.22})`;
       ctx.fillRect(ex, ey, 2 + r() * 4, 2 + r() * 4);
     }
-    // subtle weathered oil drips (irregular low-opacity patches, never giant blurry discs)
-    for (let i = 0; i < 30; i++) {
-      const x = r() * w, y = r() * h, rad = 8 + r() * 18;
+    // Phase-5c stronger oil stains: dark glossy cores with feathered halos
+    // clustered near bay centres (parked-truck drip zones), not uniform dust.
+    for (let i = 0; i < 42; i++) {
+      const x = r() * w, y = r() * h, rad = 10 + r() * 30;
       const g = ctx.createRadialGradient(x, y, 1, x, y, rad);
-      g.addColorStop(0, "rgba(22,22,24,0.26)");
-      g.addColorStop(0.55, "rgba(28,28,30,0.14)");
+      g.addColorStop(0, "rgba(16,16,18,0.44)");
+      g.addColorStop(0.45, "rgba(24,24,26,0.26)");
       g.addColorStop(1, "rgba(28,28,30,0)");
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.ellipse(x, y, rad, rad * (0.45 + r() * 0.45), r() * 3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "rgba(12,12,14,0.5)";
+      ctx.beginPath(); ctx.ellipse(x, y, rad * 0.3, rad * 0.18, r() * 3, 0, Math.PI * 2); ctx.fill();
     }
-    // tire arcs (slow-speed yard manoeuvring marks)
+    // Phase-5c skid marks: paired tyre arcs (dual-wheel tracks ~26 px apart)
+    // plus a few straight acceleration streaks out of the bays.
     ctx.lineCap = "round";
-    for (let i = 0; i < 13; i++) {
-      ctx.strokeStyle = `rgba(30,30,32,${0.10 + r() * 0.14})`;
-      ctx.lineWidth = 7 + r() * 6;
+    for (let i = 0; i < 16; i++) {
+      const cx = r() * w, cy = r() * h, rad = 90 + r() * 260, a0 = r() * Math.PI * 2;
+      const a1 = a0 + 0.5 + r() * 0.9;
+      for (const off of [0, 26]) {
+        ctx.strokeStyle = `rgba(24,24,26,${0.16 + r() * 0.16})`;
+        ctx.lineWidth = 8 + r() * 5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad + off, a0, a1);
+        ctx.stroke();
+      }
+    }
+    for (let i = 0; i < 10; i++) { // straight worn polish streaks along bay exits
+      const y = r() * h;
+      ctx.strokeStyle = `rgba(28,28,30,${0.12 + r() * 0.14})`;
+      ctx.lineWidth = 10 + r() * 8;
       ctx.beginPath();
-      const cx = r() * w, cy = r() * h, rad = 90 + r() * 240, a0 = r() * Math.PI * 2;
-      ctx.arc(cx, cy, rad, a0, a0 + 0.5 + r() * 0.9);
+      ctx.moveTo(r() * w * 0.3, y);
+      ctx.lineTo(w * (0.55 + r() * 0.4), y + (r() - 0.5) * 40);
       ctx.stroke();
     }
-    // hairline cracks
-    ctx.strokeStyle = "rgba(40,40,38,0.4)"; ctx.lineWidth = 1.6;
-    for (let i = 0; i < 10; i++) {
+    // hairline cracks (Phase-5c: bolder, branching)
+    ctx.strokeStyle = "rgba(36,34,32,0.58)"; ctx.lineWidth = 2.6;
+    for (let i = 0; i < 14; i++) {
       ctx.beginPath();
       let x = r() * w, y = r() * h;
       ctx.moveTo(x, y);
       for (let k = 0; k < 5; k++) { x += (r() - 0.5) * 90; y += (r() - 0.5) * 90; ctx.lineTo(x, y); }
       ctx.stroke();
+    }
+    // Phase-5c drain grates + channel drain: dark slatted grates along the
+    // apron low edge and a grated channel crossing the yard.
+    const drainY = h * 0.86;
+    ctx.fillStyle = "rgba(30,30,30,0.85)";
+    ctx.fillRect(w * 0.04, drainY, w * 0.92, 14);
+    ctx.fillStyle = "rgba(150,150,144,0.85)";
+    for (let x = w * 0.04; x < w * 0.96; x += 22) ctx.fillRect(x, drainY + 2, 7, 10);
+    for (let i = 0; i < 6; i++) {
+      const gx = w * (0.08 + i * 0.15), gy = h * (0.12 + (i % 3) * 0.22);
+      ctx.fillStyle = "rgba(26,26,26,0.9)";
+      ctx.fillRect(gx, gy, 52, 20);
+      ctx.fillStyle = "rgba(158,158,150,0.9)";
+      for (let sx = gx + 5; sx < gx + 48; sx += 9) ctx.fillRect(sx, gy + 3, 4, 14);
     }
     // expansion joints: 6 slabs across (X, 26 m -> ~4.3 m), 10 along (Z, 48 m -> ~4.8 m)
     ctx.strokeStyle = "rgba(36,36,34,0.55)"; ctx.lineWidth = 3;
