@@ -3,6 +3,8 @@ import {
   Mesh, VertexData, Vector3,
 } from "@babylonjs/core";
 import { USE_PBR, USE_DENSE_SCENERY } from "./quality";
+import { MaterialRegistry } from "./engine/materialRegistry";
+import { resolveAssetUrl } from "./engine/assetManager";
 
 /**
  * Procedural canvas texture sets (v2) upgraded by the v5 material pass.
@@ -84,7 +86,7 @@ function probeGenerated(base: string): Promise<string | null> {
   if (cached) return cached;
   const p = (async () => {
     for (const ext of ["jpg", "png", "webp"]) {
-      const url = `textures/generated/${base}.${ext}`;
+      const url = resolveAssetUrl(`textures/generated/${base}.${ext}`);
       try {
         const res = await fetch(url, { method: "GET" });
         const ct = res.headers.get("content-type") ?? "";
@@ -267,6 +269,7 @@ function pbrFromCanvas(
   tex: DynamicTexture,
   opts: PbrSurfaceOpts,
 ): PBRMaterial {
+  tex.gammaSpace = true; // explicit sRGB color-space contract for albedo textures
   const mat = new PBRMaterial(name + "Mat", scene);
   mat.albedoTexture = tex;
   const ctx = tex.getContext() as CanvasRenderingContext2D;
@@ -287,40 +290,49 @@ function pbrFromCanvas(
   return mat;
 }
 
-/** PBR solid colour (metal, chrome, paint, glass). */
+/** PBR solid colour (metal, chrome, paint, glass), deduplicated via MaterialRegistry. */
 export function pbrSolid(
   scene: Scene,
   name: string,
   color: string,
-  opts: PbrSurfaceOpts & { emissive?: string } = {},
+  opts: PbrSurfaceOpts & { emissive?: string; mutable?: boolean } = {},
 ): PBRMaterial {
-  const mat = new PBRMaterial(name, scene);
-  mat.albedoColor = Color3.FromHexString(color);
-  mat.metallic = opts.metallic ?? 0;
-  mat.roughness = opts.roughness ?? 0.6;
-  mat.environmentIntensity = opts.envIntensity ?? 1;
-  if (opts.alpha !== undefined) {
-    mat.alpha = opts.alpha;
-    mat.transparencyMode = PBRMaterial.MATERIAL_ALPHABLEND;
-  }
-  if (opts.clearCoat) {
-    mat.clearCoat.isEnabled = true;
-    mat.clearCoat.intensity = 1;
-    mat.clearCoat.roughness = opts.clearCoatRoughness ?? 0.1;
-  }
-  if (opts.emissive) mat.emissiveColor = Color3.FromHexString(opts.emissive);
-  return mat;
+  const reg = MaterialRegistry.forScene(scene);
+  const key = opts.mutable
+    ? `pbrSolid:mut:${name}`
+    : `pbrSolid:${color.toLowerCase()}|m:${opts.metallic ?? 0}|r:${opts.roughness ?? 0.6}|a:${opts.alpha ?? 1}|e:${opts.emissive ?? ""}|cc:${opts.clearCoat ? 1 : 0}|env:${opts.envIntensity ?? 1}`;
+  return reg.getOrCreate(key, () => {
+    const mat = new PBRMaterial(name, scene);
+    mat.albedoColor = Color3.FromHexString(color);
+    mat.metallic = opts.metallic ?? 0;
+    mat.roughness = opts.roughness ?? 0.6;
+    mat.environmentIntensity = opts.envIntensity ?? 1;
+    if (opts.alpha !== undefined) {
+      mat.alpha = opts.alpha;
+      mat.transparencyMode = PBRMaterial.MATERIAL_ALPHABLEND;
+    }
+    if (opts.clearCoat) {
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 1;
+      mat.clearCoat.roughness = opts.clearCoatRoughness ?? 0.1;
+    }
+    if (opts.emissive) mat.emissiveColor = Color3.FromHexString(opts.emissive);
+    return mat;
+  });
 }
 
-/** PBR glass: low roughness + environment reflection + tinted alpha. */
+/** PBR glass: low roughness + environment reflection + tinted alpha, deduplicated via MaterialRegistry. */
 export function pbrGlass(scene: Scene, name: string, color: string, alpha = 0.55): PBRMaterial {
-  const mat = pbrSolid(scene, name, color, {
-    metallic: 0.05, roughness: 0.045, alpha, envIntensity: 1.35,
+  const reg = MaterialRegistry.forScene(scene);
+  return reg.getOrCreate(`pbrGlass:${color.toLowerCase()}|a:${alpha}`, () => {
+    const mat = pbrSolid(scene, name, color, {
+      metallic: 0.05, roughness: 0.045, alpha, envIntensity: 1.35, mutable: true,
+    });
+    mat.indexOfRefraction = 1.5;
+    mat.backFaceCulling = false;
+    mat.needDepthPrePass = true;
+    return mat;
   });
-  mat.indexOfRefraction = 1.5;
-  mat.backFaceCulling = false;
-  mat.needDepthPrePass = true;
-  return mat;
 }
 
 /**
@@ -501,89 +513,93 @@ function attachGeneratedStd(
 // ------------------------------------------------------------------- surfaces
 
 export function asphaltMaterial(scene: Scene): SurfaceMaterial {
-  const r = rng(7101);
-  const albedo = canvasTexture(scene, "asphalt", 512, 512, (ctx, w, h) => {
-    ctx.fillStyle = "#34383c";
-    ctx.fillRect(0, 0, w, h);
-    // large tonal patches / repairs
-    for (let i = 0; i < 26; i++) {
-      ctx.fillStyle = r() < 0.5 ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.05)";
-      ctx.fillRect(r() * w, r() * h, 40 + r() * 130, 26 + r() * 90);
+  return MaterialRegistry.forScene(scene).getOrCreate(`asphalt:${USE_PBR ? "pbr" : "std"}`, () => {
+    const r = rng(7101);
+    const albedo = canvasTexture(scene, "asphalt", 512, 512, (ctx, w, h) => {
+      // Lifted sun-weathered coastal grey-charcoal asphalt (prevents pitch-black crush under ACES)
+      ctx.fillStyle = "#5c626a";
+      ctx.fillRect(0, 0, w, h);
+      // large tonal patches / repairs
+      for (let i = 0; i < 26; i++) {
+        ctx.fillStyle = r() < 0.5 ? "rgba(25,28,32,0.09)" : "rgba(235,238,240,0.07)";
+        ctx.fillRect(r() * w, r() * h, 40 + r() * 130, 26 + r() * 90);
+      }
+      // aggregate speckle (weathered stone chips)
+      for (let i = 0; i < 9000; i++) {
+        const g = 74 + Math.floor(r() * 58);
+        ctx.fillStyle = `rgb(${g},${g + 3},${g + 6})`;
+        ctx.fillRect(r() * w, r() * h, 2, 2);
+      }
+      // wheel polishing tracks (subtle darker twin bands under lanes)
+      ctx.fillStyle = "rgba(18,20,24,0.09)";
+      ctx.fillRect(w * 0.16, 0, w * 0.15, h);
+      ctx.fillRect(w * 0.69, 0, w * 0.15, h);
+      // hairline cracks
+      ctx.strokeStyle = "rgba(30,32,36,0.45)";
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < 7; i++) {
+        ctx.beginPath();
+        let x = r() * w, y = r() * h;
+        ctx.moveTo(x, y);
+        for (let k = 0; k < 6; k++) { x += (r() - 0.5) * 70; y += r() * 42; ctx.lineTo(x, y); }
+        ctx.stroke();
+      }
+      // solid edge lines (solid white), worn
+      ctx.fillStyle = "#eceae0";
+      ctx.fillRect(10, 0, 9, h);
+      ctx.fillRect(w - 19, 0, 9, h);
+      ctx.fillStyle = "rgba(92,98,106,0.32)";
+      for (let i = 0; i < 260; i++) ctx.fillRect(r() < 0.5 ? 10 + r() * 9 : w - 19 + r() * 9, r() * h, 3, 4);
+      // asphalt patch repairs: weathered dark grey rectangles
+      for (let i = 0; i < 4; i++) {
+        const px = 40 + r() * (w - 160), py = r() * h, pw = 60 + r() * 110, ph = 40 + r() * 80;
+        ctx.fillStyle = "rgba(42,46,50,0.22)";
+        ctx.fillRect(px, py, pw, ph);
+        ctx.strokeStyle = "rgba(28,30,34,0.42)"; ctx.lineWidth = 2.5;
+        ctx.strokeRect(px, py, pw, ph);
+      }
+      // centre dashed line: ~2.9 m dash per 512px tile (tiles are 14 m in V)
+      ctx.fillStyle = "#f2c94c";
+      ctx.fillRect(w / 2 - 5, 24, 10, 106);
+      // worn paint: asphalt-coloured speckle eaten through dash + edge lines
+      for (let i = 0; i < 420; i++) {
+        ctx.fillStyle = `rgba(92,98,106,${0.22 + r() * 0.35})`;
+        const zone = r();
+        const wx = zone < 0.45 ? w / 2 - 5 + r() * 10 : (zone < 0.72 ? 10 + r() * 9 : w - 19 + r() * 9);
+        ctx.fillRect(wx, zone < 0.45 ? 24 + r() * 106 : r() * h, 2.5, 3);
+      }
+    });
+    albedo.wrapU = Texture.WRAP_ADDRESSMODE;
+    albedo.wrapV = Texture.WRAP_ADDRESSMODE;
+    albedo.gammaSpace = true;
+    if (!USE_PBR) {
+      const bump = noiseBump(scene, "asphaltBump", 7102, 128, 60, 5200);
+      bump.wrapU = Texture.WRAP_ADDRESSMODE; bump.wrapV = Texture.WRAP_ADDRESSMODE;
+      const rough = roughTex(scene, "asphaltRough", 7103, 208, 46);
+      rough.wrapU = Texture.WRAP_ADDRESSMODE; rough.wrapV = Texture.WRAP_ADDRESSMODE;
+      const mat = new StandardMaterial("asphaltMat", scene);
+      mat.diffuseTexture = albedo;
+      mat.specularColor = new Color3(0.08, 0.08, 0.08);
+      mat.bumpTexture = bump;
+      mat.backFaceCulling = false;
+      attachGenerated(scene, ["asphalt-seamless", "asphalt", "seamless-asphalt"], "bump", (tex) => {
+        mat.bumpTexture = tex;
+        tex.uScale = 4; tex.vScale = 4;
+      });
+      return mat;
     }
-    // aggregate speckle
-    for (let i = 0; i < 9000; i++) {
-      const g = 44 + Math.floor(r() * 52);
-      ctx.fillStyle = `rgb(${g},${g + 3},${g + 6})`;
-      ctx.fillRect(r() * w, r() * h, 2, 2);
-    }
-    // wheel polishing tracks (darker twin bands under the markings)
-    ctx.fillStyle = "rgba(0,0,0,0.13)";
-    ctx.fillRect(w * 0.16, 0, w * 0.15, h);
-    ctx.fillRect(w * 0.69, 0, w * 0.15, h);
-    // hairline cracks
-    ctx.strokeStyle = "rgba(12,12,14,0.55)";
-    ctx.lineWidth = 1.6;
-    for (let i = 0; i < 7; i++) {
-      ctx.beginPath();
-      let x = r() * w, y = r() * h;
-      ctx.moveTo(x, y);
-      for (let k = 0; k < 6; k++) { x += (r() - 0.5) * 70; y += r() * 42; ctx.lineTo(x, y); }
-      ctx.stroke();
-    }
-    // solid edge lines (solid white), worn
-    ctx.fillStyle = "#e6e4da";
-    ctx.fillRect(10, 0, 9, h);
-    ctx.fillRect(w - 19, 0, 9, h);
-    ctx.fillStyle = "rgba(52,56,60,0.35)";
-    for (let i = 0; i < 260; i++) ctx.fillRect(r() < 0.5 ? 10 + r() * 9 : w - 19 + r() * 9, r() * h, 3, 4);
-    // asphalt patch repairs: defined dark rectangles with tar-sealed edges
-    for (let i = 0; i < 4; i++) {
-      const px = 40 + r() * (w - 160), py = r() * h, pw = 60 + r() * 110, ph = 40 + r() * 80;
-      ctx.fillStyle = "rgba(20,21,24,0.32)";
-      ctx.fillRect(px, py, pw, ph);
-      ctx.strokeStyle = "rgba(10,10,12,0.55)"; ctx.lineWidth = 3;
-      ctx.strokeRect(px, py, pw, ph);
-    }
-    // centre dashed line: ~2.9 m dash per 512px tile (tiles are 14 m in V)
-    ctx.fillStyle = "#eec33e";
-    ctx.fillRect(w / 2 - 5, 24, 10, 106);
-    // worn paint: asphalt-coloured speckle eaten through dash + edge lines
-    for (let i = 0; i < 420; i++) {
-      ctx.fillStyle = `rgba(52,56,60,${0.25 + r() * 0.4})`;
-      const zone = r();
-      const wx = zone < 0.45 ? w / 2 - 5 + r() * 10 : (zone < 0.72 ? 10 + r() * 9 : w - 19 + r() * 9);
-      ctx.fillRect(wx, zone < 0.45 ? 24 + r() * 106 : r() * h, 2.5, 3);
-    }
-  });
-  albedo.wrapU = Texture.WRAP_ADDRESSMODE;
-  albedo.wrapV = Texture.WRAP_ADDRESSMODE;
-  if (!USE_PBR) {
-    const bump = noiseBump(scene, "asphaltBump", 7102, 128, 60, 5200);
-    bump.wrapU = Texture.WRAP_ADDRESSMODE; bump.wrapV = Texture.WRAP_ADDRESSMODE;
-    const rough = roughTex(scene, "asphaltRough", 7103, 208, 46);
-    rough.wrapU = Texture.WRAP_ADDRESSMODE; rough.wrapV = Texture.WRAP_ADDRESSMODE;
-    const mat = new StandardMaterial("asphaltMat", scene);
-    mat.diffuseTexture = albedo;
-    mat.specularColor = new Color3(0.08, 0.08, 0.08);
-    mat.bumpTexture = bump;
+    void roughTex;
+    const mat = pbrFromCanvas(scene, "asphalt", albedo, {
+      roughness: 0.78, roughContrast: 0.35, normalStrength: 2.2, bumpLevel: 0.5,
+      metallic: 0.02, envIntensity: 0.85,
+    });
+    mat.name = "asphaltMat";
     mat.backFaceCulling = false;
-    attachGenerated(scene, ["asphalt-seamless", "asphalt", "seamless-asphalt"], "bump", (tex) => {
-      mat.bumpTexture = tex;
-      tex.uScale = 4; tex.vScale = 4;
+    void attachGeneratedPbrMaps(scene, mat, ["asphalt-height", "asphalt-seamless", "asphalt", "seamless-asphalt"], {
+      roughness: 0.8, roughContrast: 0.45, normalStrength: 4.2, bumpLevel: 0.65, uScale: 4, vScale: 4,
     });
     return mat;
-  }
-  void roughTex;
-  const mat = pbrFromCanvas(scene, "asphalt", albedo, {
-    roughness: 0.78, roughContrast: 0.5, normalStrength: 2.6, bumpLevel: 0.55,
-    metallic: 0.02, envIntensity: 0.55,
   });
-  mat.name = "asphaltMat";
-  mat.backFaceCulling = false;
-  void attachGeneratedPbrMaps(scene, mat, ["asphalt-height", "asphalt-seamless", "asphalt", "seamless-asphalt"], {
-    roughness: 0.8, roughContrast: 0.6, normalStrength: 5.0, bumpLevel: 0.7, uScale: 4, vScale: 4,
-  });
-  return mat;
 }
 
 export function grassMaterial(scene: Scene): SurfaceMaterial {
@@ -686,87 +702,91 @@ export function sandMaterial(scene: Scene): SurfaceMaterial {
 }
 
 export function concreteMaterial(scene: Scene, name: string, base = "#9a9a94"): SurfaceMaterial {
-  const r = rng(6101 + name.length * 131);
-  const albedo = canvasTexture(scene, name, 512, 512, (ctx, w, h) => {
-    ctx.fillStyle = base;
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 5200; i++) {
-      ctx.fillStyle = r() < 0.5 ? "rgba(0,0,0,0.035)" : "rgba(255,255,255,0.03)";
-      ctx.fillRect(r() * w, r() * h, 3, 3);
+  const variant = name === "seawall" ? "seawall" : (name === "depotConcrete" || name === "tetrapodConcrete" ? "depot" : "std");
+  return MaterialRegistry.forScene(scene).getOrCreate(`concrete:${variant}:${base.toLowerCase()}:${USE_PBR ? "pbr" : "std"}`, () => {
+    const r = rng(6101 + variant.length * 131);
+    const albedo = canvasTexture(scene, name, 512, 512, (ctx, w, h) => {
+      ctx.fillStyle = base;
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 5200; i++) {
+        ctx.fillStyle = r() < 0.5 ? "rgba(0,0,0,0.035)" : "rgba(255,255,255,0.03)";
+        ctx.fillRect(r() * w, r() * h, 3, 3);
+      }
+      for (let i = 0; i < 16; i++) { // weather streaks
+        ctx.fillStyle = "rgba(70,72,66,0.13)";
+        const x = r() * w;
+        ctx.fillRect(x, r() * h * 0.4, 3 + r() * 8, 60 + r() * 220);
+      }
+      // formwork panel seams + tie holes
+      ctx.strokeStyle = "rgba(40,40,38,0.4)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(1, 1, w - 2, h - 2);
+      ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.stroke();
+      ctx.fillStyle = "rgba(40,40,38,0.45)";
+      for (const [x, y] of [[w * 0.25, h * 0.25], [w * 0.75, h * 0.25], [w * 0.25, h * 0.75], [w * 0.75, h * 0.75]]) {
+        ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
+      }
+    });
+    albedo.wrapU = Texture.WRAP_ADDRESSMODE; albedo.wrapV = Texture.WRAP_ADDRESSMODE;
+    albedo.uScale = 3; albedo.vScale = 3;
+    if (!USE_PBR) {
+      const mat = new StandardMaterial(name + "Mat", scene);
+      mat.diffuseTexture = albedo;
+      mat.specularColor = new Color3(0.05, 0.05, 0.05);
+      const bump = noiseBump(scene, name + "Bump", 6102 + variant.length, 128, 16, 2600);
+      bump.wrapU = Texture.WRAP_ADDRESSMODE; bump.wrapV = Texture.WRAP_ADDRESSMODE;
+      bump.uScale = 3; bump.vScale = 3;
+      mat.bumpTexture = bump;
+      if (variant === "seawall") {
+        attachGenerated(scene, ["concrete-seawall-seamless", "concrete-seawall", "concrete", "seawall"], "albedo", (tex) => {
+          mat.diffuseTexture = tex;
+          tex.uScale = 3; tex.vScale = 1;
+        });
+      }
+      return mat;
     }
-    for (let i = 0; i < 16; i++) { // weather streaks
-      ctx.fillStyle = "rgba(70,72,66,0.13)";
-      const x = r() * w;
-      ctx.fillRect(x, r() * h * 0.4, 3 + r() * 8, 60 + r() * 220);
-    }
-    // formwork panel seams + tie holes
-    ctx.strokeStyle = "rgba(40,40,38,0.4)";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(1, 1, w - 2, h - 2);
-    ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.stroke();
-    ctx.fillStyle = "rgba(40,40,38,0.45)";
-    for (const [x, y] of [[w * 0.25, h * 0.25], [w * 0.75, h * 0.25], [w * 0.25, h * 0.75], [w * 0.75, h * 0.75]]) {
-      ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
-    }
-  });
-  albedo.wrapU = Texture.WRAP_ADDRESSMODE; albedo.wrapV = Texture.WRAP_ADDRESSMODE;
-  albedo.uScale = 3; albedo.vScale = 3;
-  if (!USE_PBR) {
-    const mat = new StandardMaterial(name + "Mat", scene);
-    mat.diffuseTexture = albedo;
-    mat.specularColor = new Color3(0.05, 0.05, 0.05);
-    const bump = noiseBump(scene, name + "Bump", 6102 + name.length, 128, 16, 2600);
-    bump.wrapU = Texture.WRAP_ADDRESSMODE; bump.wrapV = Texture.WRAP_ADDRESSMODE;
-    bump.uScale = 3; bump.vScale = 3;
-    mat.bumpTexture = bump;
-    if (name === "seawall") {
-      attachGenerated(scene, ["concrete-seawall-seamless", "concrete-seawall", "concrete", "seawall"], "albedo", (tex) => {
-        mat.diffuseTexture = tex;
-        tex.uScale = 3; tex.vScale = 1;
+    const mat = pbrFromCanvas(scene, name, albedo, {
+      roughness: 0.88, roughContrast: 0.22, normalStrength: 2.2, bumpLevel: 0.55, envIntensity: 0.65,
+    });
+    mat.name = name + "Mat";
+    if (variant === "seawall") {
+      void attachGeneratedPbrAlbedo(scene, mat, ["concrete-seawall-seamless", "concrete-seawall", "concrete", "seawall"], {
+        roughness: 0.88, roughContrast: 0.25, normalStrength: 2.6, bumpLevel: 0.65, uScale: 3, vScale: 1,
+      });
+    } else if (variant === "depot") {
+      void attachGeneratedPbrAlbedo(scene, mat, ["concrete-wall", "concrete"], {
+        roughness: 0.9, roughContrast: 0.2, normalStrength: 2.0, uScale: 3, vScale: 3,
       });
     }
     return mat;
-  }
-  const mat = pbrFromCanvas(scene, name, albedo, {
-    roughness: 0.9, roughContrast: 0.22, normalStrength: 2.2, bumpLevel: 0.55, envIntensity: 0.45,
   });
-  mat.name = name + "Mat";
-  if (name === "seawall") {
-    void attachGeneratedPbrAlbedo(scene, mat, ["concrete-seawall-seamless", "concrete-seawall", "concrete", "seawall"], {
-      roughness: 0.9, roughContrast: 0.25, normalStrength: 2.6, bumpLevel: 0.65, uScale: 3, vScale: 1,
-    });
-  } else if (name === "depotConcrete" || name === "tetrapodConcrete") {
-    void attachGeneratedPbrAlbedo(scene, mat, ["concrete-wall", "concrete"], {
-      roughness: 0.92, roughContrast: 0.2, normalStrength: 2.0, uScale: 3, vScale: 3,
-    });
-  }
-  return mat;
 }
 
 export function rockMaterial(scene: Scene, name = "rock"): SurfaceMaterial {
-  const r = rng(8101);
-  const albedo = canvasTexture(scene, name, 512, 512, (ctx, w, h) => {
-    ctx.fillStyle = "#706d64";
-    ctx.fillRect(0, 0, w, h);
-    // sedimentary strata bands
-    for (let y = 0; y < h; y += 18 + r() * 30) {
-      ctx.fillStyle = `rgba(${100 + r() * 40 | 0},${96 + r() * 34 | 0},${84 + r() * 26 | 0},0.2)`;
-      ctx.fillRect(0, y, w, 10 + r() * 20);
-    }
-    for (let i = 0; i < 170; i++) { // fractured facets
-      const g = 92 + r() * 80;
-      ctx.fillStyle = `rgba(${g | 0},${g * 0.97 | 0},${g * 0.88 | 0},0.16)`;
-      const x = r() * w, y = r() * h, s = 8 + r() * 36;
-      ctx.beginPath();
-      ctx.moveTo(x, y); ctx.lineTo(x + s, y + s * 0.3); ctx.lineTo(x + s * 0.4, y + s * 0.8); ctx.closePath();
-      ctx.fill();
-    }
-    for (let i = 0; i < 2600; i++) {
-      const g = 84 + r() * 90;
-      ctx.fillStyle = `rgb(${g | 0},${g * 0.96 | 0},${g * 0.86 | 0})`;
-      ctx.fillRect(r() * w, r() * h, 3, 3);
-    }
-    // moss/vegetation in crevices (vertical streaks, not camo blobs)
+  return MaterialRegistry.forScene(scene).getOrCreate(`rock:${USE_PBR ? "pbr" : "std"}`, () => {
+    const r = rng(8101);
+    const albedo = canvasTexture(scene, name, 512, 512, (ctx, w, h) => {
+      ctx.fillStyle = "#5a6b4e"; // subtropical mossy grey-green Taiwan Coast Range rock
+      ctx.fillRect(0, 0, w, h);
+      // sedimentary strata bands
+      for (let y = 0; y < h; y += 18 + r() * 30) {
+        ctx.fillStyle = `rgba(${90 + r() * 38 | 0},${102 + r() * 34 | 0},${80 + r() * 24 | 0},0.24)`;
+        ctx.fillRect(0, y, w, 10 + r() * 20);
+      }
+      for (let i = 0; i < 170; i++) { // fractured facets
+        const g = 86 + r() * 76;
+        ctx.fillStyle = `rgba(${g * 0.92 | 0},${g * 1.02 | 0},${g * 0.82 | 0},0.18)`;
+        const x = r() * w, y = r() * h, s = 8 + r() * 36;
+        ctx.beginPath();
+        ctx.moveTo(x, y); ctx.lineTo(x + s, y + s * 0.3); ctx.lineTo(x + s * 0.4, y + s * 0.8); ctx.closePath();
+        ctx.fill();
+      }
+      for (let i = 0; i < 2600; i++) {
+        const g = 76 + r() * 86;
+        ctx.fillStyle = `rgb(${g * 0.90 | 0},${g * 1.01 | 0},${g * 0.80 | 0})`;
+        ctx.fillRect(r() * w, r() * h, 3, 3);
+      }
+      // moss/vegetation in crevices (vertical streaks, not camo blobs)
     for (let i = 0; i < 64; i++) {
       ctx.fillStyle = `rgba(${54 + r() * 26 | 0},${84 + r() * 30 | 0},${40 + r() * 18 | 0},${0.18 + r() * 0.26})`;
       ctx.beginPath();
@@ -797,13 +817,15 @@ export function rockMaterial(scene: Scene, name = "rock"): SurfaceMaterial {
   });
   mat.name = name + "Mat";
   void attachGeneratedPbrAlbedo(scene, mat, ["rock-cliff", "rock-cliff-seamless", "rock-seamless", "rock"], {
-    roughness: 0.9, roughContrast: 0.36, normalStrength: 6.5, bumpLevel: 1.1, uScale: 6, vScale: 4, envIntensity: 0.2,
+    roughness: 0.9, roughContrast: 0.36, normalStrength: 6.5, bumpLevel: 1.1, uScale: 6, vScale: 4, envIntensity: 0.35,
   });
   return mat;
+  });
 }
 
 export function corrugatedMaterial(scene: Scene, name: string, base: string, mark?: string, rustWeeps = 14): SurfaceMaterial {
-  const r = rng(9101 + name.length * 77);
+  return MaterialRegistry.forScene(scene).getOrCreate(`corrugated:${base.toLowerCase()}|${mark ?? ""}|${USE_PBR ? "pbr" : "std"}`, () => {
+    const r = rng(9101 + base.length * 77);
   const albedo = canvasTexture(scene, name, 512, 256, (ctx, w, h) => {
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, w, h);
@@ -894,10 +916,12 @@ export function corrugatedMaterial(scene: Scene, name: string, base: string, mar
     });
   }
   return mat;
+  });
 }
 
 export function rollerDoorMaterial(scene: Scene, name = "rollerDoor"): SurfaceMaterial {
-  const r = rng(10101);
+  return MaterialRegistry.forScene(scene).getOrCreate(`rollerDoor:${USE_PBR ? "pbr" : "std"}`, () => {
+    const r = rng(10101);
   const albedo = canvasTexture(scene, name, 256, 256, (ctx, w, h) => {
     ctx.fillStyle = "#4c5257";
     ctx.fillRect(0, 0, w, h);
@@ -952,6 +976,7 @@ export function rollerDoorMaterial(scene: Scene, name = "rollerDoor"): SurfaceMa
     metallic: 0.45, roughness: 0.5, roughContrast: 0.32, normalStrength: 2.8, bumpLevel: 0.8,
   });
   return mat;
+  });
 }
 
 export function gravelMaterial(scene: Scene): SurfaceMaterial {
@@ -1487,50 +1512,61 @@ export function bentFrondMesh(scene: Scene, name: string, width: number, length:
 }
 
 export function signMaterial(scene: Scene, name: string, lines: string[], sub?: string): StandardMaterial {
-  const tex = canvasTexture(scene, name, 512, 256, (ctx, w, h) => {
-    ctx.fillStyle = "#0b6b3a";
-    ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 10;
-    ctx.strokeRect(10, 10, w - 20, h - 20);
-    ctx.fillStyle = "#ffffff";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const startY = sub ? h * 0.34 : h * 0.5;
-    ctx.font = `bold ${lines.length > 1 ? 58 : 74}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
-    lines.forEach((line, i) => {
-      ctx.fillText(line, w / 2, startY + i * 68);
+  const key = `sign:${lines.join("|")}|${sub ?? ""}`;
+  return MaterialRegistry.forScene(scene).getOrCreate(key, () => {
+    const tex = canvasTexture(scene, name, 512, 256, (ctx, w, h) => {
+      ctx.fillStyle = "#0b6b3a";
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 10;
+      ctx.strokeRect(10, 10, w - 20, h - 20);
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const startY = sub ? h * 0.34 : h * 0.5;
+      ctx.font = `bold ${lines.length > 1 ? 58 : 74}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+      lines.forEach((line, i) => {
+        ctx.fillText(line, w / 2, startY + i * 68);
+      });
+      if (sub) {
+        ctx.font = "bold 44px sans-serif";
+        ctx.fillText(sub, w / 2, h * 0.74);
+      }
     });
-    if (sub) {
-      ctx.font = "bold 44px sans-serif";
-      ctx.fillText(sub, w / 2, h * 0.74);
-    }
+    const mat = new StandardMaterial(name + "Mat", scene);
+    mat.diffuseTexture = tex;
+    mat.emissiveTexture = tex;
+    mat.emissiveColor = new Color3(0.22, 0.22, 0.22);
+    mat.specularColor = new Color3(0, 0, 0);
+    // Single-sided front face so the galvanized metal backing box shows cleanly from behind
+    mat.backFaceCulling = true;
+    return mat;
   });
-  const mat = new StandardMaterial(name + "Mat", scene);
-  mat.diffuseTexture = tex;
-  mat.emissiveColor = new Color3(0.38, 0.38, 0.38);
-  mat.specularColor = new Color3(0, 0, 0);
-  return mat;
 }
 
 export function shopSignMaterial(scene: Scene, name: string, text: string, bg: string, fg = "#ffffff"): StandardMaterial {
-  const tex = canvasTexture(scene, name, 256, 128, (ctx, w, h) => {
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = "rgba(255,255,255,0.8)";
-    ctx.lineWidth = 6;
-    ctx.strokeRect(6, 6, w - 12, h - 12);
-    ctx.fillStyle = fg;
-    ctx.font = 'bold 56px "Noto Sans TC","Microsoft JhengHei",sans-serif';
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(text, w / 2, h / 2 + 4);
+  const key = `shopSign:${text}|${bg.toLowerCase()}|${fg.toLowerCase()}`;
+  return MaterialRegistry.forScene(scene).getOrCreate(key, () => {
+    const tex = canvasTexture(scene, name, 256, 128, (ctx, w, h) => {
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = "rgba(255,255,255,0.8)";
+      ctx.lineWidth = 6;
+      ctx.strokeRect(6, 6, w - 12, h - 12);
+      ctx.fillStyle = fg;
+      ctx.font = 'bold 56px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, w / 2, h / 2 + 4);
+    });
+    const mat = new StandardMaterial(name + "Mat", scene);
+    mat.diffuseTexture = tex;
+    mat.emissiveTexture = tex;
+    mat.emissiveColor = new Color3(0.24, 0.24, 0.24);
+    mat.specularColor = new Color3(0.05, 0.05, 0.05);
+    mat.backFaceCulling = true;
+    return mat;
   });
-  const mat = new StandardMaterial(name + "Mat", scene);
-  mat.diffuseTexture = tex;
-  mat.emissiveColor = new Color3(0.35, 0.35, 0.35);
-  mat.backFaceCulling = false;
-  return mat;
 }
 
 /** High-contrast Taiwanese truck licence plate (readable at chase distance). */
@@ -1896,17 +1932,19 @@ export function trailerSideMaterial(scene: Scene): SurfaceMaterial {
   return mat;
 }
 
-export function solidMaterial(scene: Scene, name: string, color: string, opts?: { emissive?: string; alpha?: number }): StandardMaterial {
-  const mat = new StandardMaterial(name, scene);
-  const c = Color3.FromHexString(color);
-  mat.diffuseColor = c;
-  if (opts?.emissive) mat.emissiveColor = Color3.FromHexString(opts.emissive);
-  if (opts?.alpha !== undefined) {
-    mat.alpha = opts.alpha;
-    mat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
-  }
-  mat.specularColor = new Color3(0.1, 0.1, 0.1);
-  return mat;
+export function solidMaterial(
+  scene: Scene,
+  name: string,
+  color: string,
+  opts?: { emissive?: string; alpha?: number; backFaceCulling?: boolean; specular?: [number, number, number]; mutable?: boolean },
+): StandardMaterial {
+  return MaterialRegistry.forScene(scene).getSolid(name, color, {
+    emissive: opts?.emissive,
+    alpha: opts?.alpha,
+    backFaceCulling: opts?.backFaceCulling,
+    specular: opts?.specular,
+    mutableKey: opts?.mutable ? name : undefined,
+  });
 }
 
 export { pbrFromCanvas };

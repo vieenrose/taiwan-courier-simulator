@@ -67,9 +67,9 @@ export function buildSceneryDetail(world: World) {
   // Alpha-tested foliage cards on tapered trunks + branches. Trunks and
   // canopy cards are separate meshes so the leaves can use an alpha-cutout
   // material while the wood stays opaque; each family is thin-instanced.
-  const barkMat = solidMaterial(scene, "barkMat", "#6a4a30");
-  barkMat.specularColor = new Color3(0.03, 0.03, 0.025);
-  barkMat.emissiveColor = new Color3(0.02, 0.014, 0.008);
+  const barkMat = solidMaterial(scene, "barkMat", "#6a4a30", {
+    emissive: "#050402", specular: [0.03, 0.03, 0.025],
+  });
   const leafBroadMat = foliageCardMaterial(scene, "broadleaf");
   const leafAcaciaMat = foliageCardMaterial(scene, "acacia");
   const leafPalmMat = foliageCardMaterial(scene, "palm");
@@ -704,8 +704,7 @@ export function buildSceneryDetail(world: World) {
       const net = MeshBuilder.CreatePlane("harbourNet", { width: 4.6, height: 1.45 }, scene);
       net.position.set(-2 + i * 4.4, 1.65, -8);
       net.rotation.y = 0.15 + i * 0.1;
-      const netMat = solidMaterial(scene, "harbourNetMat" + seed, "#3d5a48", { alpha: 0.55 });
-      netMat.backFaceCulling = false;
+      const netMat = solidMaterial(scene, "harbourNetMat", "#3d5a48", { alpha: 0.55, backFaceCulling: false });
       net.material = netMat;
       // standalone (not merged): parent it to the quay root so it does not
       // strand at the world origin like the v5 harbour nets/buoys did

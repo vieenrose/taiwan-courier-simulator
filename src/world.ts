@@ -10,6 +10,8 @@ import {
 } from "./textures";
 import { buildSceneryDetail } from "./scenery";
 import { worldLeftFromYaw, worldRightFromYaw } from "./engine/coords";
+import type { AssetManager, SpawnGlbTransform } from "./engine/assetManager";
+import { MaterialRegistry } from "./engine/materialRegistry";
 
 export interface DepotDef {
   id: string; nameZh: string; nameEn: string;
@@ -71,6 +73,8 @@ export class World {
   private zoneMats = new Map<string, StandardMaterial>();
   private beacons = new Map<string, TransformNode>();
   private beaconArrows = new Map<string, any>();
+  /** Meshes spawned from real binary .glb assets via AssetManager (exposed for ShadowCasterManager & QA). */
+  glbPropMeshes: Mesh[] = [];
   time = 0;
 
   constructor(scene: Scene, havokEnabled: boolean) {
@@ -489,10 +493,13 @@ export class World {
       // centre is outside the 12.5 m loading zone (no interact clash).
       const svcCenter = zoneCenter.clone().addInPlace(tangent.multiplyByFloats(18, 0, 18)); svcCenter.y = 0;
       this.servicePoints.push({ id: "svc-" + def.id, labelZh: def.zh, kind: "depot", depotId: def.id, x: svcCenter.x, z: svcCenter.z, radiusM: 8, yaw });
-      const svcDiscMat = new StandardMaterial("svcZoneMat_" + def.id, scene);
-      svcDiscMat.diffuseColor = new Color3(0.05, 0.35, 0.5);
-      svcDiscMat.emissiveColor = new Color3(0.01, 0.08, 0.12);
-      svcDiscMat.alpha = 0.45; svcDiscMat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+      const svcDiscMat = MaterialRegistry.forScene(scene).getOrCreate("svcZoneMat_shared", () => {
+        const m = new StandardMaterial("svcZoneMat", scene);
+        m.diffuseColor = new Color3(0.05, 0.35, 0.5);
+        m.emissiveColor = new Color3(0.01, 0.08, 0.12);
+        m.alpha = 0.45; m.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+        return m;
+      });
       const svcDisc = MeshBuilder.CreateCylinder("serviceZone_" + def.id, { diameter: 16, height: 0.1, tessellation: 24 }, scene);
       svcDisc.material = svcDiscMat; svcDisc.position.set(15, 0.19, 18); svcDisc.parent = root; svcDisc.receiveShadows = true;
       const pumpMatS = solidMaterial(scene, "svcPumpMat_" + def.id, "#c0392b");
@@ -515,11 +522,14 @@ export class World {
       // (previously a solid white/green disc under the zone: read as a
       // helipad. The tinted zone disc on the concrete pad is enough.)
 
-      const beaconMat = new StandardMaterial("beaconMat_" + def.id, scene);
-      beaconMat.diffuseColor = new Color3(0.25, 1, 0.45);
-      beaconMat.emissiveColor = new Color3(0.2, 0.9, 0.35);
-      beaconMat.alpha = 0.13; beaconMat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
-      beaconMat.disableLighting = true;
+      const beaconMat = MaterialRegistry.forScene(scene).getOrCreate("beaconMat_shared", () => {
+        const m = new StandardMaterial("beaconMat", scene);
+        m.diffuseColor = new Color3(0.25, 1, 0.45);
+        m.emissiveColor = new Color3(0.2, 0.9, 0.35);
+        m.alpha = 0.13; m.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+        m.disableLighting = true;
+        return m;
+      });
       const beacon = new TransformNode("beacon_" + def.id, scene);
       beacon.position.set(zoneCenter.x, 0, zoneCenter.z);
       const pillar = MeshBuilder.CreateCylinder("beaconPillar", { diameter: 2.4, height: 70, tessellation: 14 }, scene);
@@ -1109,9 +1119,9 @@ export class World {
     {
       const startI = Math.floor(0.03 * this.samples.length);
       const endI = Math.floor(0.42 * this.samples.length);
-      const railMat = solidMaterial(scene, "guardrailMat", "#a7b0b6");
-      railMat.specularColor = new Color3(0.6, 0.65, 0.7);
-      railMat.backFaceCulling = false;
+      const railMat = solidMaterial(scene, "guardrailMat", "#a7b0b6", {
+        backFaceCulling: false, specular: [0.6, 0.65, 0.7],
+      });
       const positions: number[] = [], normals: number[] = [], indices: number[] = [];
       for (let i = startI; i < endI; i++) {
         const s0 = this.sampleAtFloat(i), s1 = this.sampleAtFloat(i + 1);
@@ -1696,6 +1706,75 @@ export class World {
         cone.node.position.y = 0.12 - cone.fallAmt * 0.35;
       }
     }
+  }
+
+  /** Ground elevation query (flat road plane in Phase 0; replaced by heightmap in Phase 1). */
+  getGroundHeight(_x: number, _z: number): number {
+    return 0.12;
+  }
+
+  /**
+   * Load and thin-instance the Phase-0 binary glTF 2.0 (.glb) proof-of-life assets
+   * into the live scene (depot freight containers + coastal 台11線 kilometre monuments).
+   */
+  async loadGlbProps(assetManager: AssetManager): Promise<Mesh[]> {
+    const spawned: Mesh[] = [];
+
+    // 1. 20-ft corrugated Taiwanese freight containers placed neatly in every depot yard
+    //    and at coastal staging areas (clear of the loading zone & active lanes).
+    const containerTransforms: SpawnGlbTransform[] = [];
+    for (const d of this.depots) {
+      const rotQ = Quaternion.RotationAxis(new Vector3(0, 1, 0), d.yaw);
+      const localToWorld = (lx: number, lz: number) =>
+        d.roadPoint.clone().addInPlace(new Vector3(lx, 0, lz).applyRotationQuaternion(rotQ));
+
+      const pA = localToWorld(27.0, -18.5);
+      containerTransforms.push({ x: pA.x, y: 0.12, z: pA.z, ry: d.yaw + 0.04 });
+      this.colliders.push({ x: pA.x, z: pA.z, r: 2.6, label: "freight container" });
+
+      const pB = localToWorld(29.8, -18.2);
+      containerTransforms.push({ x: pB.x, y: 0.12, z: pB.z, ry: d.yaw - 0.03 });
+      this.colliders.push({ x: pB.x, z: pB.z, r: 2.6, label: "freight container" });
+    }
+    // One stacked coastal harbour staging container on the inland overlook along 台11線
+    {
+      const s = this.sampleAtFloat(Math.floor(0.148 * this.samples.length));
+      const p = s.pos.clone().addInPlace(s.perp.multiplyByFloats(-15.5, 0, -15.5));
+      containerTransforms.push({ x: p.x, y: 0.12, z: p.z, ry: s.yaw + Math.PI / 2 });
+      this.colliders.push({ x: p.x, z: p.z, r: 2.6, label: "coastal freight container" });
+    }
+
+    const containerAsset = await assetManager.loadGlb("models/taiwan-freight-container.glb");
+    const containerRes = assetManager.spawnGlbInstances(containerAsset, containerTransforms, {
+      namePrefix: "glbFreightContainer",
+      mode: "thin",
+      receiveShadows: true,
+      freezeWorldMatrix: true,
+    });
+    spawned.push(...containerRes.meshes);
+
+    // 2. Beveled 台11線 kilometre marker monuments along the coastal highway & loop shoulders
+    const kmTransforms: SpawnGlbTransform[] = [];
+    const fracs = [0.07, 0.115, 0.145, 0.165, 0.185, 0.215, 0.295, 0.37, 0.46, 0.56, 0.67, 0.76, 0.88];
+    for (const frac of fracs) {
+      const s = this.sampleAtFloat(Math.floor(frac * this.samples.length));
+      // Place on the ocean-side shoulder (+perp) along 台11線 where clearly visible beside the guardrail
+      const sideOff = frac >= 0.06 && frac <= 0.30 ? 9.2 : -9.4;
+      const p = s.pos.clone().addInPlace(s.perp.multiplyByFloats(sideOff, 0, sideOff));
+      kmTransforms.push({ x: p.x, y: 0.08, z: p.z, ry: s.yaw });
+    }
+
+    const kmAsset = await assetManager.loadGlb("models/taiwan-kilometre-post.glb");
+    const kmRes = assetManager.spawnGlbInstances(kmAsset, kmTransforms, {
+      namePrefix: "glbKilometrePost",
+      mode: "thin",
+      receiveShadows: true,
+      freezeWorldMatrix: true,
+    });
+    spawned.push(...kmRes.meshes);
+
+    this.glbPropMeshes.push(...spawned);
+    return spawned;
   }
 }
 

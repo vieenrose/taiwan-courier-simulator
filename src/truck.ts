@@ -350,9 +350,9 @@ export class Truck {
     const slotDarkMat = solidMaterial(scene, "grilleSlotMat", "#14171b");
     const wheelMats = wheelMaterials(scene, "tw");
     const trimMat = solidMaterial(scene, "cabTrimMat", "#1e2126");
-    const amberMat = solidMaterial(scene, "amberMat", "#e08a1e", { emissive: "#6b3a04" });
+    const amberMat = solidMaterial(scene, "amberMat", "#e08a1e", { emissive: "#6b3a04", mutable: true });
     this.indicatorMats.push({ mat: amberMat, base: (amberMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
-    const redLightMat = solidMaterial(scene, "redLightMat", "#c0392b", { emissive: "#5c0d06" });
+    const redLightMat = solidMaterial(scene, "redLightMat", "#c0392b", { emissive: "#5c0d06", mutable: true });
     this.brakeLightMats.push({ mat: redLightMat, base: (redLightMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
     const headMat = solidMaterial(scene, "headlightMat", "#fff6d8", { emissive: "#c39a3f" });
     const drlMat = solidMaterial(scene, "drlMat", "#f4f8ff", { emissive: "#cfe0f4" });
@@ -875,25 +875,21 @@ export class Truck {
     interior.parent = roll;
     interior.setEnabled(false); // enabled by setCabVisible(false) in cab cam
     this.cabInterior = interior;
-    const dashMat = solidMaterial(scene, "dashMat", "#31353b");
-    dashMat.emissiveColor = new Color3(0.07, 0.078, 0.088);
-    const seatMat = solidMaterial(scene, "seatMat", "#3d4a63");
-    seatMat.emissiveColor = new Color3(0.10, 0.12, 0.155);
+    const dashMat = solidMaterial(scene, "dashMat", "#31353b", { emissive: "#121417" });
+    const seatMat = solidMaterial(scene, "seatMat", "#3d4a63", { emissive: "#1a1f28" });
     const driverX = LHD_DRIVER_LOCAL_X;
     B("dashPanel", 2.3, 0.52, 0.45, dashMat, 0, 2.6, 4.36, interior);
     B("dashCluster", 0.62, 0.3, 0.08, trimMat, driverX, 2.72, 4.2, interior, -0.35);
     B("dashCentre", 0.7, 0.34, 0.06, trimMat, -0.05, 2.64, 4.16, interior, -0.2);
     // Interior A-pillars + top header frame so cab view feels grounded inside a real LHD cockpit
-    const pillarMat = solidMaterial(scene, "cabInteriorPillarMat", "#2d3238");
-    pillarMat.emissiveColor = new Color3(0.06, 0.065, 0.072);
+    const pillarMat = solidMaterial(scene, "cabInteriorPillarMat", "#2d3238", { emissive: "#0f1113" });
     B("interiorPillarL", 0.12, 1.35, 0.14, pillarMat, -1.16, 3.25, 4.46, interior, -0.14);
     B("interiorPillarR", 0.12, 1.35, 0.14, pillarMat, 1.16, 3.25, 4.46, interior, -0.14);
     B("interiorHeader", 2.42, 0.16, 0.24, pillarMat, 0, 3.84, 4.32, interior);
     // low warm dome light + a pale dash top so the cab reads through the glass
     const cabDomeMat = solidMaterial(scene, "cabDomeMat", "#ffe6b8", { emissive: "#ffd9a0" });
     B("cabDome", 0.34, 0.05, 0.5, cabDomeMat, 0, 3.08, 2.5, interior);
-    const dashTopMat = solidMaterial(scene, "dashTopMat", "#6b6f75");
-    dashTopMat.emissiveColor = new Color3(0.12, 0.13, 0.14);
+    const dashTopMat = solidMaterial(scene, "dashTopMat", "#6b6f75", { emissive: "#1f2124" });
     B("dashTop", 2.24, 0.03, 0.34, dashTopMat, 0, 2.87, 4.22, interior, -0.18);
     for (const sx of [driverX, -driverX]) {
       B("seatBase", 0.62, 0.22, 0.6, seatMat, sx, 1.93, 3.08, interior);
@@ -1026,12 +1022,11 @@ export class Truck {
     const sideMat = trailerSideMaterial(scene);
     const plainMat = solidMaterial(scene, "trailerPlain", "#f0ede6");
     const darkMat = solidMaterial(scene, "trailerDark", "#2b2e33");
-    const redMat = solidMaterial(scene, "trailerRed", "#c0392b", { emissive: "#4d0d06" });
+    const redMat = solidMaterial(scene, "trailerRed", "#c0392b", { emissive: "#4d0d06", mutable: true });
     this.brakeLightMats.push({ mat: redMat, base: (redMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
-    const amberTMat = solidMaterial(scene, "trailerAmberMat", "#e08a1e", { emissive: "#6b3a04" });
+    const amberTMat = solidMaterial(scene, "trailerAmberMat", "#e08a1e", { emissive: "#6b3a04", mutable: true });
     this.indicatorMats.push({ mat: amberTMat, base: (amberTMat.emissiveColor ?? new Color3(0, 0, 0)).clone() });
-    const aluMat = solidMaterial(scene, "trailerAluMat", "#b9bfc4");
-    aluMat.specularColor = new Color3(0.5, 0.5, 0.5);
+    const aluMat = solidMaterial(scene, "trailerAluMat", "#b9bfc4", { specular: [0.5, 0.5, 0.5] });
     const postMat = solidMaterial(scene, "trailerPostMat", "#dcd6ca"); // matches rendered panel tone: subtle seams, not bright bars
     const plateMatT = shopSignMaterial(scene, "trailerPlateMat", "AW·2688", "#eef0ea", "#1c2430");
     // fleet-lettered mudflap decal (shared, fictional name only)
