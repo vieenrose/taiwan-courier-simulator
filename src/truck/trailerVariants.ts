@@ -1,0 +1,115 @@
+/**
+ * Phase-3 Hero Trailer Variants & Automatic Cargo-to-Trailer Mapping.
+ *
+ * All 4 binary GLB trailer variants share exact 40 ft class dimensions,
+ * fifth-wheel kingpin origin (0,0,0), telescoping landing gear (-1.60 m),
+ * and tri-axle bogie stations (-6.10 / -7.40 / -8.70 m).
+ */
+
+export type TrailerVariant = "reefer" | "container" | "flatbed" | "tipper";
+
+export interface TrailerVariantSpec {
+  readonly id: TrailerVariant;
+  readonly labelZh: string;
+  readonly labelEn: string;
+  readonly glbPath: string;
+  readonly liveryTitleZh: string;
+  readonly liverySubZh: string;
+  readonly hasSideLiveryPanel: boolean;
+}
+
+export const TRAILER_VARIANT_SPECS: Readonly<Record<TrailerVariant, TrailerVariantSpec>> = Object.freeze({
+  reefer: {
+    id: "reefer",
+    labelZh: "冷凍冷藏廂式",
+    labelEn: "Refrigerated Box",
+    glbPath: "models/trailer-reefer.glb",
+    liveryTitleZh: "榮聯貨運",
+    liverySubZh: "東海岸冷鏈物流 · COLD CHAIN",
+    hasSideLiveryPanel: true,
+  },
+  container: {
+    id: "container",
+    labelZh: "40呎貨櫃板架",
+    labelEn: "40 ft Container Chassis",
+    glbPath: "models/trailer-container.glb",
+    liveryTitleZh: "東岸海運",
+    liverySubZh: "PACIFIC EAST LINE",
+    hasSideLiveryPanel: true,
+  },
+  flatbed: {
+    id: "flatbed",
+    labelZh: "綁帶平板貨車",
+    labelEn: "Strapped-Cargo Flatbed",
+    glbPath: "models/trailer-flatbed.glb",
+    liveryTitleZh: "華東重運",
+    liverySubZh: "建材鋼構專車",
+    hasSideLiveryPanel: false,
+  },
+  tipper: {
+    id: "tipper",
+    labelZh: "砂石傾卸車",
+    labelEn: "Cement / Aggregate Tipper",
+    glbPath: "models/trailer-tipper.glb",
+    liveryTitleZh: "花東建材",
+    liverySubZh: "水泥砂石聯運",
+    hasSideLiveryPanel: false,
+  },
+});
+
+export const TRAILER_VARIANT_LIST: readonly TrailerVariant[] = Object.freeze([
+  "reefer",
+  "container",
+  "flatbed",
+  "tipper",
+]);
+
+/**
+ * Deterministically map any East-Taiwan freight job cargo to its matching
+ * 40 ft GLB trailer variant (reefer / container / flatbed / tipper).
+ */
+export function trailerVariantForCargo(cargoZh: string, cargoEn = ""): TrailerVariant {
+  const text = `${cargoZh} ${cargoEn}`.toLowerCase();
+
+  if (
+    text.includes("水泥") ||
+    text.includes("砂石") ||
+    text.includes("建材") ||
+    text.includes("cement") ||
+    text.includes("sand") ||
+    text.includes("gravel") ||
+    text.includes("aggregate")
+  ) {
+    return "tipper";
+  }
+
+  if (
+    text.includes("鋼材") ||
+    text.includes("機械") ||
+    text.includes("木材") ||
+    text.includes("timber") ||
+    text.includes("steel") ||
+    text.includes("machinery")
+  ) {
+    return "flatbed";
+  }
+
+  if (
+    text.includes("冷凍") ||
+    text.includes("冷鏈") ||
+    text.includes("漁獲") ||
+    text.includes("水果") ||
+    text.includes("花卉") ||
+    text.includes("茶葉") ||
+    text.includes("seafood") ||
+    text.includes("cold") ||
+    text.includes("fruit") ||
+    text.includes("flower") ||
+    text.includes("tea")
+  ) {
+    return "reefer";
+  }
+
+  // Port / boxed goods, rice sacks, appliances, coffee beans -> 40 ft intermodal container
+  return "container";
+}

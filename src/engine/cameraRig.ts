@@ -8,25 +8,93 @@ import {
 } from "./coords";
 import type { VehicleCameraAnchor } from "../systems/interfaces";
 
-export type CameraMode = "chase" | "cab" | "hood" | "parking" | "orbit";
+export type CameraMode = "cab" | "chase" | "parking" | "roof" | "hood" | "leanout" | "orbit";
 
-const DRIVE_CAMERA_CYCLE: readonly CameraMode[] = ["chase", "cab", "hood", "parking"];
-const CAB_MAX_LOOK_YAW = (105 * Math.PI) / 180; // ±105° authentic ETS2 cab look-around
-const MAX_LOOK_PITCH = (25 * Math.PI) / 180;    // ±25° vertical look
+/**
+ * C-key cycle preserves legacy order (`chase -> cab -> hood -> parking`) at its prefix
+ * so existing Phase 0-2 workflows and tests continue working identically, while also cycling
+ * through Phase-3 `roof` and `leanout` cameras!
+ */
+export const DRIVE_CAMERA_CYCLE: readonly CameraMode[] = Object.freeze([
+  "chase",
+  "cab",
+  "hood",
+  "parking",
+  "roof",
+  "leanout",
+]);
+
+/** Direct ETS2 number-key camera mapping (`1`–`6`). */
+export const ETS2_CAMERA_BY_DIGIT: Readonly<Record<string, CameraMode>> = Object.freeze({
+  Digit1: "cab",
+  Digit2: "chase",
+  Digit3: "parking",
+  Digit4: "roof",
+  Digit5: "hood",
+  Digit6: "leanout",
+});
+
+export interface CabSeatConfig {
+  /** Lateral driver seat shift in metres (-0.15 left .. +0.15 right). */
+  seatX: number;
+  /** Vertical driver seat height shift in metres (-0.15 down .. +0.15 up). */
+  seatY: number;
+  /** Longitudinal seat fore/aft shift in metres (-0.20 back .. +0.20 forward). */
+  seatZ: number;
+  /** Interior Cab View vertical FOV in degrees (50° .. 85°, default 68°). */
+  fovDeg: number;
+}
+
+export const DEFAULT_CAB_SEAT: Readonly<CabSeatConfig> = Object.freeze({
+  seatX: 0,
+  seatY: 0,
+  seatZ: 0,
+  fovDeg: 72,
+});
+
+export const CAB_SEAT_LIMITS = Object.freeze({
+  seatX: [-0.15, 0.15] as const,
+  seatY: [-0.15, 0.15] as const,
+  seatZ: [-0.20, 0.20] as const,
+  fovDeg: [50, 85] as const,
+});
+
+/** Canonical Lean-Out Driver-Window Reverse Cam offset in vehicle-local LH coordinates (-X = driver left). */
+export const LEANOUT_LOCAL_OFFSET = Object.freeze({
+  x: -1.74,
+  y: 2.52,
+  z: 3.92,
+});
+
+/** Clamp any partial Seat XYZ & FOV configuration safely inside interior bounds. */
+export function clampCabSeatConfig(partial?: Partial<CabSeatConfig> | null): CabSeatConfig {
+  const num = (v: unknown, fb: number) => (typeof v === "number" && Number.isFinite(v) ? v : fb);
+  return {
+    seatX: clamp(num(partial?.seatX, DEFAULT_CAB_SEAT.seatX), CAB_SEAT_LIMITS.seatX[0], CAB_SEAT_LIMITS.seatX[1]),
+    seatY: clamp(num(partial?.seatY, DEFAULT_CAB_SEAT.seatY), CAB_SEAT_LIMITS.seatY[0], CAB_SEAT_LIMITS.seatY[1]),
+    seatZ: clamp(num(partial?.seatZ, DEFAULT_CAB_SEAT.seatZ), CAB_SEAT_LIMITS.seatZ[0], CAB_SEAT_LIMITS.seatZ[1]),
+    fovDeg: clamp(num(partial?.fovDeg, DEFAULT_CAB_SEAT.fovDeg), CAB_SEAT_LIMITS.fovDeg[0], CAB_SEAT_LIMITS.fovDeg[1]),
+  };
+}
+
+const CAB_MAX_LOOK_YAW = (110 * Math.PI) / 180; // ±110° authentic ETS2 cab look-around
+const MAX_LOOK_PITCH = (28 * Math.PI) / 180;    // ±28° vertical look
+const EXTERIOR_FOV_RAD = 0.95;
 
 export interface MirrorRenderHook {
   updateMirrors: (anchor: VehicleCameraAnchor) => void;
 }
 
 /**
- * ETS2-Grade CameraRig:
- *  - Chase cam (smooth low-slung follow with ±180° mouse/right-stick orbit & tunnel duck)
- *  - True Taiwan LHD Cab cam (vehicle local -X = -0.62, air-ride cab heave/pitch/roll feel,
- *    ±105° yaw / ±25° pitch look-around, optional Steering-Follow Cab Look!)
- *  - Hood/bumper cam
- *  - Top-Down Parking cam (bird's-eye angle over fifth wheel & trailer for coupling & reversing!)
- *  - Menu/photo orbit cam
- *  - Phase 3 RTT mirror hook registration
+ * Full ETS2 Camera Suite (`1`–`6` + `C` cycle + `R` recenter + `F4` Seat/FOV):
+ *  - `1` Cab View: inside full 3D LHD COE cockpit (-0.62 m), cab air-ride, ±110° mouse/stick look,
+ *    Steering-Follow look, configurable Seat XYZ & FOV (50°–85°), live mirrors & displays!
+ *  - `2` Chase Cam: smooth speed-reactive orbitable follow (±180° orbit, tunnel duck)
+ *  - `3` Top-Down Parking Cam: overhead reversing/fifth-wheel coupling view
+ *  - `4` Roof / Cab-Top Cam: elevated high-roof highway perspective
+ *  - `5` Bumper / Hood Cam: low forward road-speed perspective
+ *  - `6` Lean-Out Driver-Window Reverse Cam: leaning cleanly outside left (-X) window looking
+ *    rearward down the left flank of tractor & coupled trailer for ETS2 reverse docking!
  */
 export class CameraRig {
   readonly camera: FreeCamera;
@@ -40,13 +108,14 @@ export class CameraRig {
   private smoothLookPitch = 0;
   private steerFollowYaw = 0;
   private steeringFollowEnabled = true;
+  private cabSeat: CabSeatConfig = { ...DEFAULT_CAB_SEAT };
   private override: { pos: Vector3; tgt: Vector3 } | null = null;
   private mirrorHooks: MirrorRenderHook[] = [];
 
   constructor(scene: Scene, name = "camera") {
     this.camera = new FreeCamera(name, new Vector3(0, 30, 40), scene);
-    this.camera.fov = 0.95;
-    this.camera.minZ = 0.3;
+    this.camera.fov = EXTERIOR_FOV_RAD;
+    this.camera.minZ = 0.14;
     this.camera.maxZ = 5200;
     this.camera.inputs.clear();
   }
@@ -58,17 +127,47 @@ export class CameraRig {
   setMode(mode: CameraMode, anchor?: VehicleCameraAnchor): void {
     this.mode = mode;
     this.resetLook(true);
+    this.applyFovForMode();
     if (mode === "chase" && anchor) {
       this.snapChase(anchor);
     }
   }
 
-  /** Cycle through ETS2 driving cameras: Chase -> Cab -> Hood -> Top-Down Parking -> Chase. */
+  /** Cycle through driving cameras: Chase -> Cab -> Hood -> Parking -> Roof -> Lean-Out -> Chase. */
   toggleDriveMode(anchor?: VehicleCameraAnchor): CameraMode {
     const idx = DRIVE_CAMERA_CYCLE.indexOf(this.mode);
     const next = DRIVE_CAMERA_CYCLE[(idx + 1) % DRIVE_CAMERA_CYCLE.length];
     this.setMode(next, anchor);
     return next;
+  }
+
+  getCabSeat(): CabSeatConfig {
+    return { ...this.cabSeat };
+  }
+
+  setCabSeat(partial: Partial<CabSeatConfig>): CabSeatConfig {
+    this.cabSeat = clampCabSeatConfig({ ...this.cabSeat, ...partial });
+    this.applyFovForMode();
+    return this.getCabSeat();
+  }
+
+  resetCabSeat(): CabSeatConfig {
+    this.cabSeat = { ...DEFAULT_CAB_SEAT };
+    this.applyFovForMode();
+    return this.getCabSeat();
+  }
+
+  private applyFovForMode(): void {
+    if (this.mode === "cab") {
+      this.camera.fov = (this.cabSeat.fovDeg * Math.PI) / 180;
+      this.camera.minZ = 0.12;
+    } else if (this.mode === "leanout") {
+      this.camera.fov = 0.96;
+      this.camera.minZ = 0.18;
+    } else {
+      this.camera.fov = EXTERIOR_FOV_RAD;
+      this.camera.minZ = 0.25;
+    }
   }
 
   setSteeringFollowLook(enabled: boolean): void {
@@ -80,7 +179,6 @@ export class CameraRig {
     return this.steeringFollowEnabled;
   }
 
-  /** Immediately snap chase camera behind the vehicle (used on teleport/reset). */
   snapChase(anchor: VehicleCameraAnchor): void {
     this.camYaw = anchor.yaw;
     const fwd = worldForwardFromYaw(this.camYaw + this.smoothLookYaw);
@@ -94,7 +192,6 @@ export class CameraRig {
     );
   }
 
-  /** Set explicit look-around offset (radians) from mouse drag, right stick, or debug hook. */
   setLookOffset(yawRad: number, pitchRad: number, immediate = false): void {
     const maxYaw = this.mode === "chase" || this.mode === "parking" ? Math.PI : CAB_MAX_LOOK_YAW;
     this.lookYawOffset = clamp(yawRad, -maxYaw, maxYaw);
@@ -115,13 +212,10 @@ export class CameraRig {
     this.lookPitchOffset = clamp(this.lookPitchOffset + dPitch, -MAX_LOOK_PITCH, MAX_LOOK_PITCH);
   }
 
-  /** Smoothly drive look-around from gamepad right stick (`axes[2]`, `axes[3]`). */
   applyRightStickLook(lookX: number, lookY: number, dt: number): void {
     if (dt <= 0) return;
     if (Math.abs(lookX) > 0.001 || Math.abs(lookY) > 0.001) {
-      const yawSpeed = 2.1;   // rad/s
-      const pitchSpeed = 1.25; // rad/s
-      this.addLookDelta(lookX * yawSpeed * dt, -lookY * pitchSpeed * dt);
+      this.addLookDelta(lookX * 2.1 * dt, -lookY * 1.25 * dt);
     }
   }
 
@@ -135,29 +229,60 @@ export class CameraRig {
     if (immediate) {
       this.smoothLookYaw = 0;
       this.smoothLookPitch = 0;
-      this.steerFollowYaw = 0;
     }
   }
 
   setOverride(px: number, py: number, pz: number, tx: number, ty: number, tz: number): void {
     this.override = { pos: new Vector3(px, py, pz), tgt: new Vector3(tx, ty, tz) };
+    this.camera.fov = EXTERIOR_FOV_RAD;
+    this.camera.position.copyFrom(this.override.pos);
+    this.camera.setTarget(this.override.tgt);
   }
 
   clearOverride(): void {
     this.override = null;
+    this.applyFovForMode();
   }
 
-  /** Phase-3 hook: register RTT side/kerb mirror render-target updater. */
+  hasOverride(): boolean {
+    return this.override !== null;
+  }
+
   registerMirrorHook(hook: MirrorRenderHook): void {
-    this.mirrorHooks.push(hook);
+    if (!this.mirrorHooks.includes(hook)) this.mirrorHooks.push(hook);
   }
 
-  /** Compute exact world-space LHD driver eye position (vehicle local -X = -0.62, plus subtle air-ride heave). */
+  /** World-space driver eye inside the 3D LHD cabin (with Seat XYZ + cab air-ride). */
   getLhdCabEyePosition(anchor: VehicleCameraAnchor): Vector3 {
+    const localX = LHD_DRIVER_LOCAL_X + 0.03 + this.cabSeat.seatX;
+    const localZ = 3.44 + this.cabSeat.seatZ;
+    const xz = vehicleLocalToWorldXZ(anchor.x, anchor.z, anchor.yaw, localX, localZ);
     const pitch = anchor.pitch ?? 0;
     const cabHeave = anchor.cabHeaveY ?? 0;
-    const xz = vehicleLocalToWorldXZ(anchor.x, anchor.z, anchor.yaw, LHD_DRIVER_LOCAL_X, 3.15);
-    return new Vector3(xz.x, anchor.y + 3.02 + cabHeave + Math.sin(pitch) * 3.15, xz.z);
+    // tractorRoot sits at anchor.y + 0.12; cab-local eye height = 2.47 m -> world +2.59 m
+    return new Vector3(
+      xz.x,
+      anchor.y + 2.59 + this.cabSeat.seatY + cabHeave + Math.sin(pitch) * localZ,
+      xz.z,
+    );
+  }
+
+  /** World-space Lean-Out Driver-Window Reverse Cam position (strictly outside left -X window). */
+  getLeanOutEyePosition(anchor: VehicleCameraAnchor): Vector3 {
+    const xz = vehicleLocalToWorldXZ(
+      anchor.x,
+      anchor.z,
+      anchor.yaw,
+      LEANOUT_LOCAL_OFFSET.x,
+      LEANOUT_LOCAL_OFFSET.z,
+    );
+    const pitch = anchor.pitch ?? 0;
+    const cabHeave = anchor.cabHeaveY ?? 0;
+    return new Vector3(
+      xz.x,
+      anchor.y + 0.12 + LEANOUT_LOCAL_OFFSET.y + cabHeave + Math.sin(pitch) * LEANOUT_LOCAL_OFFSET.z,
+      xz.z,
+    );
   }
 
   update(dt: number, anchor: VehicleCameraAnchor, opts: { started: boolean }): void {
@@ -173,19 +298,20 @@ export class CameraRig {
     this.smoothLookPitch += (this.lookPitchOffset - this.smoothLookPitch) * lookK;
 
     if (!opts.started || this.mode === "orbit") {
+      this.camera.fov = EXTERIOR_FOV_RAD;
       this.menuAngle += dt * 0.12;
-      const cx = anchor.x + Math.cos(this.menuAngle) * 30;
-      const cz = anchor.z + Math.sin(this.menuAngle) * 30;
-      this.camera.position.set(cx, anchor.y + 11, cz);
-      this.camera.setTarget(new Vector3(anchor.x, anchor.y + 2.5, anchor.z));
+      const cx = anchor.x + Math.cos(this.menuAngle) * 26;
+      const cz = anchor.z + Math.sin(this.menuAngle) * 26;
+      this.camera.position.set(cx, anchor.y + 9.2, cz);
+      this.camera.setTarget(new Vector3(anchor.x, anchor.y + 2.3, anchor.z));
       return;
     }
 
     if (this.mode === "cab") {
-      // True Taiwan LHD driver eye + subtle air-ride pitch/heave + optional Steering-Follow Cab Look
+      // `1` — Full 3D LHD Cockpit View (Seat XYZ, FOV 50-85°, cab air-ride, ±110° look)
       const eye = this.getLhdCabEyePosition(anchor);
       const steerTarget = this.steeringFollowEnabled && Math.abs(this.lookYawOffset) < 0.08
-        ? clamp((anchor.steerAngle ?? 0) * 0.45, -0.28, 0.28)
+        ? clamp((anchor.steerAngle ?? 0) * 0.42, -0.26, 0.26)
         : 0;
       this.steerFollowYaw += (steerTarget - this.steerFollowYaw) * (dt === 0 ? 1 : 1 - Math.exp(-dt * 5.5));
 
@@ -193,10 +319,11 @@ export class CameraRig {
       const cabPitch = (anchor.cabPitch ?? 0) * 0.65;
       const lookFwd = worldForwardFromYaw(lookYaw);
       this.camera.position.copyFrom(eye);
+      // Natural downward gaze frames 900-deg steering wheel, glowing gauges, live GPS, 平安符 & both L/R RTT mirrors!
       this.camera.setTarget(
         new Vector3(
           eye.x + lookFwd.x * 30,
-          eye.y - 0.58 + Math.sin(pitch + cabPitch + this.smoothLookPitch) * 30,
+          eye.y - 3.35 + Math.sin(pitch + cabPitch + this.smoothLookPitch) * 30,
           eye.z + lookFwd.z * 30,
         ),
       );
@@ -204,14 +331,56 @@ export class CameraRig {
       return;
     }
 
-    if (this.mode === "hood") {
-      const xz = vehicleLocalToWorldXZ(anchor.x, anchor.z, anchor.yaw, 0, 4.95);
+    if (this.mode === "leanout") {
+      // `6` — ETS2 Lean-Out Driver-Window Reverse Cam (outside left -X window looking rearward along trailer!)
+      const eye = this.getLeanOutEyePosition(anchor);
+      // Aim rearward (-Z) slightly inboard (+0.03 rad) so the left flank of tractor & trailer frames cleanly!
+      const rearYaw = anchor.yaw + Math.PI + 0.03 + this.smoothLookYaw;
+      const rearFwd = worldForwardFromYaw(rearYaw);
+      this.camera.position.copyFrom(eye);
+      this.camera.setTarget(
+        new Vector3(
+          eye.x + rearFwd.x * 24,
+          eye.y - 1.35 + Math.sin(-pitch + this.smoothLookPitch) * 24,
+          eye.z + rearFwd.z * 24,
+        ),
+      );
+      for (const h of this.mirrorHooks) h.updateMirrors(anchor);
+      return;
+    }
+
+    if (this.mode === "roof") {
+      // `4` — Roof / Cab-Top Camera
+      const xz = vehicleLocalToWorldXZ(anchor.x, anchor.z, anchor.yaw, 0, 3.65);
       const fwd = worldForwardFromYaw(anchor.yaw + this.smoothLookYaw);
-      this.camera.position.set(xz.x, anchor.y + 2.35 + (anchor.cabHeaveY ?? 0) * 0.5 + Math.sin(pitch) * 4.95, xz.z);
+      this.camera.position.set(
+        xz.x,
+        anchor.y + 3.68 + (anchor.cabHeaveY ?? 0) * 0.7 + Math.sin(pitch) * 3.65,
+        xz.z,
+      );
+      this.camera.setTarget(
+        new Vector3(
+          xz.x + fwd.x * 32,
+          anchor.y + 2.65 + Math.sin(pitch + this.smoothLookPitch) * 32,
+          xz.z + fwd.z * 32,
+        ),
+      );
+      return;
+    }
+
+    if (this.mode === "hood") {
+      // `5` — Bumper / Hood Camera
+      const xz = vehicleLocalToWorldXZ(anchor.x, anchor.z, anchor.yaw, 0, 5.12);
+      const fwd = worldForwardFromYaw(anchor.yaw + this.smoothLookYaw);
+      this.camera.position.set(
+        xz.x,
+        anchor.y + 1.68 + (anchor.cabHeaveY ?? 0) * 0.4 + Math.sin(pitch) * 5.12,
+        xz.z,
+      );
       this.camera.setTarget(
         new Vector3(
           xz.x + fwd.x * 30,
-          anchor.y + 1.9 + Math.sin(pitch + this.smoothLookPitch) * 32,
+          anchor.y + 1.48 + Math.sin(pitch + this.smoothLookPitch) * 32,
           xz.z + fwd.z * 30,
         ),
       );
@@ -219,11 +388,10 @@ export class CameraRig {
     }
 
     if (this.mode === "parking") {
-      // Top-Down Parking & Coupling Camera: clear overhead view of fifth wheel, trailer angle & kingpin!
+      // `3` — Top-Down Parking & Coupling Camera
       this.camYaw += wrapAngle(anchor.yaw - this.camYaw) * Math.min(1, dt * 4.0 + (dt === 0 ? 1 : 0));
       const viewYaw = this.camYaw + this.smoothLookYaw;
       const fwd = worldForwardFromYaw(viewYaw);
-      // Center focus slightly aft of tractor rear axle so both fifth wheel & parked trailer nose frame crisply
       const focusX = anchor.x - Math.sin(anchor.yaw) * 2.2;
       const focusZ = anchor.z - Math.cos(anchor.yaw) * 2.2;
       const height = anchor.inTunnel ? 6.2 : 17.5 - this.smoothLookPitch * 8.0;
@@ -236,13 +404,14 @@ export class CameraRig {
       return;
     }
 
-    // Chase camera (default) — tracks 3D elevation & slope, supports mouse/right-stick orbit + pitch!
+    // `2` — Orbitable Chase Cam (default)
     this.camYaw += wrapAngle(anchor.yaw - this.camYaw) * Math.min(1, dt * 3.2 + (dt === 0 ? 1 : 0));
     const chaseYaw = this.camYaw + this.smoothLookYaw;
     const fwd = worldForwardFromYaw(chaseYaw);
-    const followDist = anchor.inTunnel ? 13.5 : 17.0;
+    const speedStretch = clamp(Math.abs(anchor.speedMps) / 25, 0, 1) * 1.4;
+    const followDist = anchor.inTunnel ? 13.5 : 16.5 + speedStretch;
     const pitchElevOffset = Math.sin(this.smoothLookPitch) * 7.5;
-    const followHeight = anchor.inTunnel ? 4.4 : clamp(8.6 - pitchElevOffset, 3.2, 13.5);
+    const followHeight = anchor.inTunnel ? 4.4 : clamp(8.2 - pitchElevOffset, 3.2, 13.5);
     const desired = new Vector3(
       anchor.x - fwd.x * followDist,
       anchor.y + followHeight - Math.sin(pitch) * (anchor.inTunnel ? 6 : 9),

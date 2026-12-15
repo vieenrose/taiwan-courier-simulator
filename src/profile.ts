@@ -24,6 +24,7 @@ export interface Keybinds {
   blinkerLeft: string; blinkerRight: string; hazards: string;
   transmissionMode: string; shiftUp: string; shiftDown: string;
   lights: string; lookCenter: string;
+  wipers: string; hudMirrors: string; seatAdjust: string;
   interact: string; camera: string; worldMap: string; pause: string;
   reset: string; horn: string; mute: string; photo: string;
 }
@@ -36,6 +37,7 @@ export const DEFAULT_KEYBINDS: Keybinds = {
   blinkerLeft: "BracketLeft", blinkerRight: "BracketRight", hazards: "KeyX",
   transmissionMode: "KeyG", shiftUp: "ShiftLeft", shiftDown: "ControlLeft",
   lights: "KeyL", lookCenter: "KeyR",
+  wipers: "KeyU", hudMirrors: "F2", seatAdjust: "F4",
   interact: "KeyE", camera: "KeyC", worldMap: "KeyM", pause: "KeyP",
   reset: "Backspace", horn: "KeyH", mute: "KeyN", photo: "KeyF",
 };
@@ -57,6 +59,11 @@ export interface ProfileData {
     gamepadDeadzone: number;      // 0.06..0.25 (default 0.12)
     steeringNonLinearity: number; // 1.0..2.5 (default 1.8)
     steeringFollowLook: boolean;  // gently pan cab look into curves
+    /** Phase-3 Cab Seat XYZ & FOV settings */
+    cabSeatX: number;             // -0.15..+0.15 m
+    cabSeatY: number;             // -0.15..+0.15 m
+    cabSeatZ: number;             // -0.20..+0.20 m
+    cabFovDeg: number;            // 50..85 deg (default 68)
   };
   keybinds: Keybinds;
   vehicle: { fuelLitres: number; truckDamagePct: number; fatiguePct: number };
@@ -78,6 +85,10 @@ export function defaultProfile(): ProfileData {
       gamepadDeadzone: DEFAULT_GAMEPAD_DEADZONE,
       steeringNonLinearity: DEFAULT_STEERING_NON_LINEARITY,
       steeringFollowLook: true,
+      cabSeatX: 0,
+      cabSeatY: 0,
+      cabSeatZ: 0,
+      cabFovDeg: 72,
     },
     keybinds: { ...DEFAULT_KEYBINDS },
     vehicle: { fuelLitres: TANK_CAPACITY_LITRES, truckDamagePct: 0, fatiguePct: 0 },
@@ -120,6 +131,10 @@ export function sanitizeProfile(raw: unknown): ProfileData {
   d.settings.gamepadDeadzone = num(set.gamepadDeadzone, DEFAULT_GAMEPAD_DEADZONE, 0.06, 0.25);
   d.settings.steeringNonLinearity = num(set.steeringNonLinearity, DEFAULT_STEERING_NON_LINEARITY, 1.0, 2.5);
   d.settings.steeringFollowLook = bool(set.steeringFollowLook, true);
+  d.settings.cabSeatX = num(set.cabSeatX, 0, -0.15, 0.15);
+  d.settings.cabSeatY = num(set.cabSeatY, 0, -0.15, 0.15);
+  d.settings.cabSeatZ = num(set.cabSeatZ, 0, -0.20, 0.20);
+  d.settings.cabFovDeg = num(set.cabFovDeg, 72, 50, 85);
 
   (Object.keys(DEFAULT_KEYBINDS) as (keyof Keybinds)[]).forEach((k) => {
     d.keybinds[k] = code(binds[k], DEFAULT_KEYBINDS[k]);

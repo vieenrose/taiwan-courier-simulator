@@ -1,0 +1,532 @@
+import {
+  Scene,
+  FreeCamera,
+  RenderTargetTexture,
+  Texture,
+  Mesh,
+  MeshBuilder,
+  StandardMaterial,
+  Color3,
+  Vector3,
+  AbstractMesh,
+  Camera,
+} from "@babylonjs/core";
+import { QUALITY, IS_LOW, type Quality } from "../quality";
+import type { Truck } from "../truck";
+import { EXTERNAL_MIRROR_MOUNTS } from "../truck";
+import type { World } from "../world";
+
+export type MirrorChannelId = "leftMain" | "rightMain" | "leftWide" | "rightWide";
+export type HudMirrorMode = "off" | "both" | "right";
+
+/** Horizontal mirror UV flip factor so reflections read naturally like optical mirror glass. */
+export const MIRROR_UV_U_SCALE = -1;
+
+export interface MirrorQualityConfig {
+  readonly enabled3D: boolean;
+  readonly mainWidth: number;
+  readonly mainHeight: number;
+  readonly wideSize: number;
+  readonly maxMirrorsPerFrame: number;
+  readonly cadence: readonly MirrorChannelId[];
+}
+
+/** Cycle `F2` virtual HUD mirrors cleanly: Off -> Left + Right -> Right-Only -> Off. */
+export function nextHudMirrorMode(cur: HudMirrorMode): HudMirrorMode {
+  return cur === "off" ? "both" : cur === "both" ? "right" : "off";
+}
+
+/**
+ * Per-preset staggered RTT mirror budget ensuring total scene draw calls stay strictly < 350:
+ *  - High:   256x512 main + 192x192 wide, strictly 1 RTT pass/frame alternating L/R main & wide
+ *  - Medium: 256x512 main + 192x192 wide, strictly 1 RTT pass/frame prioritizing L/R main
+ *  - Low:    3D RTT off by default (reflective fallback); activates 128x256 when F2 HUD mirrors on
+ */
+export function getMirrorConfigForQuality(quality: Quality): MirrorQualityConfig {
+  if (quality === "high") {
+    return {
+      enabled3D: true,
+      mainWidth: 256,
+      mainHeight: 512,
+      wideSize: 192,
+      maxMirrorsPerFrame: 1,
+      cadence: ["leftMain", "rightMain", "leftMain", "rightMain", "leftWide", "rightWide"],
+    };
+  }
+  if (quality === "medium") {
+    return {
+      enabled3D: true,
+      mainWidth: 256,
+      mainHeight: 512,
+      wideSize: 192,
+      maxMirrorsPerFrame: 1,
+      cadence: ["leftMain", "rightMain", "leftMain", "rightMain", "leftMain", "rightMain", "leftWide", "rightWide"],
+    };
+  }
+  return {
+    enabled3D: false,
+    mainWidth: 128,
+    mainHeight: 256,
+    wideSize: 128,
+    maxMirrorsPerFrame: 1,
+    cadence: ["leftMain", "rightMain"],
+  };
+}
+
+interface MirrorChannel {
+  readonly id: MirrorChannelId;
+  readonly camera: FreeCamera;
+  readonly rtt: RenderTargetTexture;
+  readonly plane3D: Mesh;
+  readonly mat3D: StandardMaterial;
+  readonly localCamPos: Vector3;
+  readonly localTargetPos: Vector3;
+  readonly fov: number;
+  refreshCount: number;
+}
+
+export interface MirrorPixelStats {
+  id: MirrorChannelId;
+  width: number;
+  height: number;
+  refreshCount: number;
+  meanR: number;
+  meanG: number;
+  meanB: number;
+  lumaStdDev: number;
+  nonBlackPct: number;
+  hasRealSceneDetail: boolean;
+}
+
+/**
+ * Phase-3 Real Working 3D RenderTargetTexture (RTT) Side, Wide-Angle & Kerb Mirrors
+ * + Toggleable `F2` Virtual HUD Mirrors (reusing exact same RTT textures with 0 extra passes!).
+ */
+export class MirrorSystem {
+  readonly scene: Scene;
+  readonly truck: Truck;
+  readonly world: World;
+  readonly mainCamera: Camera;
+  readonly config: MirrorQualityConfig;
+
+  private readonly channels = new Map<MirrorChannelId, MirrorChannel>();
+  private readonly fallbackMat: StandardMaterial;
+  private hudMode: HudMirrorMode = "off";
+  private hudLeftPlane: Mesh | null = null;
+  private hudRightPlane: Mesh | null = null;
+  private hudLeftFrame: Mesh | null = null;
+  private hudRightFrame: Mesh | null = null;
+
+  private cadenceIndex = 0;
+  private renderListDirty = true;
+  private lastListX = Number.NaN;
+  private lastListZ = Number.NaN;
+  private lastListMs = -1e9;
+  private lastRenderListSize = 0;
+  private activeThisFrame = false;
+
+  private readonly tmpPos = new Vector3();
+  private readonly tmpTgt = new Vector3();
+
+  constructor(scene: Scene, truck: Truck, world: World, mainCamera: Camera) {
+    this.scene = scene;
+    this.truck = truck;
+    this.world = world;
+    this.mainCamera = mainCamera;
+    this.config = getMirrorConfigForQuality(QUALITY);
+
+    // Clean sky-tinted reflective fallback material (used on Low preset when F2 is off)
+    this.fallbackMat = new StandardMaterial("mirrorFallbackMat", scene);
+    this.fallbackMat.diffuseColor = new Color3(0.46, 0.56, 0.64);
+    this.fallbackMat.specularColor = new Color3(0.85, 0.90, 0.96);
+    this.fallbackMat.emissiveColor = new Color3(0.14, 0.20, 0.26);
+    this.fallbackMat.specularPower = 64;
+
+    this.buildMirrorChannels();
+    this.buildHudMirrorQuads();
+  }
+
+  private buildMirrorChannels(): void {
+    const specs: {
+      id: MirrorChannelId;
+      width: number;
+      height: number;
+      fov: number;
+      camLocal: [number, number, number];
+      tgtLocal: [number, number, number];
+    }[] = [
+      {
+        id: "leftMain",
+        width: this.config.mainWidth,
+        height: this.config.mainHeight,
+        fov: 0.78, // ~45 deg vFOV on 1:2 portrait => ~24 deg hFOV showing left trailer flank + left lane & ocean!
+        camLocal: [-1.52, 2.38, 4.52],
+        tgtLocal: [-2.65, 1.88, -12.0],
+      },
+      {
+        id: "rightMain",
+        width: this.config.mainWidth,
+        height: this.config.mainHeight,
+        fov: 0.82, // ~47 deg vFOV => ~25.5 deg hFOV showing right trailer flank + right shoulder & trees!
+        camLocal: [1.44, 2.38, 4.96],
+        tgtLocal: [2.60, 1.84, -12.0],
+      },
+      {
+        id: "leftWide",
+        width: this.config.wideSize,
+        height: this.config.wideSize,
+        fov: 1.06, // ~61 deg wide convex blind-spot mirror showing trailer axles & left flank!
+        camLocal: [-1.52, 2.00, 4.52],
+        tgtLocal: [-3.95, 1.12, -9.2],
+      },
+      {
+        id: "rightWide",
+        width: this.config.wideSize,
+        height: this.config.wideSize,
+        fov: 1.10, // ~63 deg wide kerb/convex mirror showing right curb & rear wheels!
+        camLocal: [1.44, 2.00, 4.96],
+        tgtLocal: [3.95, 1.10, -9.2],
+      },
+    ];
+
+    for (const s of specs) {
+      const mount = EXTERNAL_MIRROR_MOUNTS[s.id];
+
+      const cam = new FreeCamera(`mirrorCam_${s.id}`, new Vector3(0, 3, 0), this.scene);
+      cam.fov = s.fov;
+      cam.minZ = 0.5;
+      cam.maxZ = 2800; // keep skyDome (r=1200m) inside mirror frustum so mirror reflects real sky & horizon!
+      cam.inputs.clear();
+
+      const rtt = new RenderTargetTexture(
+        `mirrorRtt_${s.id}`,
+        { width: s.width, height: s.height },
+        this.scene,
+        false, // no mipmaps -> faster & crisper
+        true,
+      );
+      rtt.activeCamera = cam;
+      rtt.renderList = [];
+      rtt.renderParticles = false;
+      rtt.renderSprites = false;
+      rtt.ignoreCameraViewport = true;
+      // CRITICAL: wrapU = WRAP_ADDRESSMODE so uScale = -1 maps cleanly across [1..0] instead of clamping to u=0!
+      rtt.wrapU = Texture.WRAP_ADDRESSMODE;
+      rtt.wrapV = Texture.CLAMP_ADDRESSMODE;
+      rtt.uScale = MIRROR_UV_U_SCALE;
+      rtt.uOffset = 1;
+      rtt.vScale = 1;
+      // Staggered manual scheduling: only the 1 channel picked each frame is placed in scene.customRenderTargets!
+      rtt.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONEVERYFRAME;
+
+      // Disable expensive shadow sampling inside RTT mirror passes (keeps mirrors fast & crisp!)
+      let prevShadows = true;
+      rtt.onBeforeRenderObservable.add(() => {
+        prevShadows = this.scene.shadowsEnabled;
+        this.scene.shadowsEnabled = false;
+      });
+      rtt.onAfterRenderObservable.add(() => {
+        this.scene.shadowsEnabled = prevShadows;
+      });
+
+      // Physical 3D mirror glass plane mounted right inside coe-tractor.glb mirror housing
+      // CRITICAL: StandardMaterial ADDS emissiveColor + emissiveTexture, so emissiveColor MUST be Black (0,0,0)!
+      const mat = new StandardMaterial(`mirrorMat_${s.id}`, this.scene);
+      mat.emissiveTexture = rtt;
+      mat.diffuseColor = new Color3(0, 0, 0);
+      mat.specularColor = new Color3(0, 0, 0);
+      mat.emissiveColor = new Color3(0, 0, 0);
+      mat.disableLighting = true;
+
+      const plane = MeshBuilder.CreatePlane(`mirrorGlass3D_${s.id}`, { width: mount.w, height: mount.h }, this.scene);
+      plane.position.set(mount.x, mount.y, mount.z);
+      plane.rotation.set(0, mount.rotY, 0);
+      plane.parent = this.truck.cabAirRideNode;
+      plane.material = this.config.enabled3D ? mat : this.fallbackMat;
+      plane.isPickable = false;
+
+      this.channels.set(s.id, {
+        id: s.id,
+        camera: cam,
+        rtt,
+        plane3D: plane,
+        mat3D: mat,
+        localCamPos: new Vector3(...s.camLocal),
+        localTargetPos: new Vector3(...s.tgtLocal),
+        fov: s.fov,
+        refreshCount: 0,
+      });
+    }
+  }
+
+  /**
+   * Build screen-locked `F2` Virtual HUD Mirror overlay quads parented to `mainCamera`.
+   * Reuses the EXACT same `leftMain` & `rightMain` RTT textures (ZERO extra render passes!).
+   */
+  private buildHudMirrorQuads(): void {
+    const leftCh = this.channels.get("leftMain");
+    const rightCh = this.channels.get("rightMain");
+    if (!leftCh || !rightCh) return;
+
+    const frameMat = new StandardMaterial("hudMirrorFrameMat", this.scene);
+    frameMat.emissiveColor = new Color3(0.06, 0.09, 0.12);
+    frameMat.diffuseColor = new Color3(0, 0, 0);
+    frameMat.disableLighting = true;
+    frameMat.disableDepthWrite = true;
+
+    const makeOverlayPair = (side: "left" | "right", ch: MirrorChannel) => {
+      const frame = MeshBuilder.CreatePlane(`hudMirrorFrame_${side}`, { width: 1, height: 1 }, this.scene);
+      frame.material = frameMat;
+      frame.parent = this.mainCamera;
+      frame.renderingGroupId = 3;
+      frame.isPickable = false;
+      frame.alwaysSelectAsActiveMesh = true;
+      frame.setEnabled(false);
+
+      const glass = MeshBuilder.CreatePlane(`hudMirrorGlass_${side}`, { width: 1, height: 1 }, this.scene);
+      glass.material = ch.mat3D;
+      glass.parent = this.mainCamera;
+      glass.renderingGroupId = 3;
+      glass.isPickable = false;
+      glass.alwaysSelectAsActiveMesh = true;
+      glass.setEnabled(false);
+      // Mirror material on HUD overlay disables depth write cleanly via separate render pass order
+      return { frame, glass };
+    };
+
+    const l = makeOverlayPair("left", leftCh);
+    const r = makeOverlayPair("right", rightCh);
+    this.hudLeftFrame = l.frame;
+    this.hudLeftPlane = l.glass;
+    this.hudRightFrame = r.frame;
+    this.hudRightPlane = r.glass;
+  }
+
+  getHudMode(): HudMirrorMode {
+    return this.hudMode;
+  }
+
+  cycleHudMode(): HudMirrorMode {
+    this.setHudMode(nextHudMirrorMode(this.hudMode));
+    return this.hudMode;
+  }
+
+  setHudMode(mode: HudMirrorMode): void {
+    this.hudMode = mode;
+    this.renderListDirty = true;
+    // If on Low preset and user turned F2 on, also attach live RTT to 3D main mirrors cleanly
+    if (IS_LOW) {
+      for (const id of ["leftMain", "rightMain"] as MirrorChannelId[]) {
+        const ch = this.channels.get(id);
+        if (ch) ch.plane3D.material = mode !== "off" ? ch.mat3D : this.fallbackMat;
+      }
+    }
+  }
+
+  /** Force mirror render-list refresh (e.g. after trailer variant swap or teleport). */
+  markDirty(): void {
+    this.renderListDirty = true;
+  }
+
+  /**
+   * Step mirror cameras, staggered RTT refresh scheduler, and `F2` HUD mirror overlay placement.
+   * Guarantees AT MOST 1 mirror RTT pass per frame so scene + mirrors stays strictly < 350 DC!
+   */
+  update(opts: {
+    cameraMode: string;
+    photoMode: boolean;
+    started: boolean;
+    nowMs: number;
+  }): void {
+    const showHud = opts.started && !opts.photoMode && this.hudMode !== "off";
+    const need3DMirrors = this.config.enabled3D && (opts.cameraMode === "cab" || opts.cameraMode === "leanout");
+    const needAnyRtt = opts.started && (need3DMirrors || showHud);
+    this.activeThisFrame = needAnyRtt;
+
+    // Position / toggle F2 Virtual HUD Mirrors in top-left / top-right corners
+    this.updateHudQuadsLayout(showHud);
+
+    // Remove all mirror RTTs from scene.customRenderTargets so ONLY the 1 scheduled channel renders this frame!
+    for (const ch of this.channels.values()) {
+      const idx = this.scene.customRenderTargets.indexOf(ch.rtt);
+      if (idx >= 0) this.scene.customRenderTargets.splice(idx, 1);
+    }
+    if (!needAnyRtt) return;
+
+    // Refresh curated lightweight mirrorRenderList at most every 250 ms or > 10 m travel
+    const tx = this.truck.x, tz = this.truck.z;
+    const moved = Number.isNaN(this.lastListX) ? Infinity : Math.hypot(tx - this.lastListX, tz - this.lastListZ);
+    if (this.renderListDirty || moved > 10 || opts.nowMs - this.lastListMs > 250) {
+      this.refreshMirrorRenderLists();
+      this.lastListX = tx;
+      this.lastListZ = tz;
+      this.lastListMs = opts.nowMs;
+      this.renderListDirty = false;
+    }
+
+    // Pick which channels are eligible this frame
+    const activeCadence: MirrorChannelId[] = need3DMirrors
+      ? [...this.config.cadence]
+      : this.hudMode === "right"
+        ? ["rightMain"]
+        : ["leftMain", "rightMain"];
+
+    // Pick strictly 1 channel per frame (staggered round-robin!)
+    const pickedId = activeCadence[this.cadenceIndex % activeCadence.length];
+    this.cadenceIndex = (this.cadenceIndex + 1) % activeCadence.length;
+
+    const ch = this.channels.get(pickedId);
+    if (!ch) return;
+
+    // Sync picked mirror camera pose from cabAirRideNode world matrix & refresh its view/projection matrices
+    this.truck.cabAirRideNode.computeWorldMatrix(true);
+    const cabWorld = this.truck.cabAirRideNode.getWorldMatrix();
+    Vector3.TransformCoordinatesToRef(ch.localCamPos, cabWorld, this.tmpPos);
+    Vector3.TransformCoordinatesToRef(ch.localTargetPos, cabWorld, this.tmpTgt);
+    ch.camera.position.copyFrom(this.tmpPos);
+    ch.camera.setTarget(this.tmpTgt);
+    ch.camera.getViewMatrix(true);
+
+    // Schedule ONLY this ONE channel onto scene.customRenderTargets for the upcoming render pass!
+    this.scene.customRenderTargets.push(ch.rtt);
+    ch.refreshCount++;
+  }
+
+  private refreshMirrorRenderLists(): void {
+    const worldMeshes = this.world.getMirrorRenderList(this.truck.x, this.truck.z);
+    const rigMeshes = this.truck.getMirrorReflectableMeshes();
+    const combined: AbstractMesh[] = [...worldMeshes, ...rigMeshes];
+    this.lastRenderListSize = combined.length;
+
+    for (const ch of this.channels.values()) {
+      ch.rtt.renderList = combined;
+    }
+  }
+
+  private updateHudQuadsLayout(showHud: boolean): void {
+    const showLeft = showHud && this.hudMode === "both";
+    const showRight = showHud && (this.hudMode === "both" || this.hudMode === "right");
+
+    this.hudLeftFrame?.setEnabled(showLeft);
+    this.hudLeftPlane?.setEnabled(showLeft);
+    this.hudRightFrame?.setEnabled(showRight);
+    this.hudRightPlane?.setEnabled(showRight);
+
+    if (!showLeft && !showRight) return;
+
+    const eng = this.scene.getEngine();
+    const rw = Math.max(1, eng.getRenderWidth());
+    const rh = Math.max(1, eng.getRenderHeight());
+    const aspect = rw / rh;
+    const dist = 0.56; // comfortably past mainCamera.minZ (0.15..0.3)
+    const halfH = Math.tan(this.mainCamera.fov * 0.5) * dist;
+    const halfW = halfH * aspect;
+
+    // Sleek portrait mirror proportions matching real 1:2 side mirror (~13.5% width x 36% height)
+    const mirrorH = halfH * 0.68;
+    const mirrorW = mirrorH * 0.50;
+    const padX = halfW * 0.035;
+    const padY = halfH * 0.06;
+    const border = mirrorW * 0.06;
+
+    const place = (frame: Mesh | null, glass: Mesh | null, signX: -1 | 1) => {
+      if (!frame || !glass) return;
+      const cx = signX * (halfW - padX - mirrorW * 0.5);
+      const cy = halfH - padY - mirrorH * 0.5;
+      frame.position.set(cx, cy, dist + 0.002);
+      frame.scaling.set(mirrorW + border * 2, mirrorH + border * 2, 1);
+      // Note: Babylon CreatePlane front face faces -Z (toward mainCamera looking +Z!)
+      glass.position.set(cx, cy, dist);
+      glass.scaling.set(mirrorW, mirrorH, 1);
+    };
+
+    if (showLeft) place(this.hudLeftFrame, this.hudLeftPlane, -1);
+    if (showRight) place(this.hudRightFrame, this.hudRightPlane, 1);
+  }
+
+  /** Lightweight telemetry snapshot for debug & QA verification. */
+  getTelemetry(): Record<string, unknown> {
+    const counts: Record<string, number> = {};
+    for (const [id, ch] of this.channels.entries()) counts[id] = ch.refreshCount;
+    return {
+      quality: QUALITY,
+      enabled3D: this.config.enabled3D,
+      hudMode: this.hudMode,
+      activeThisFrame: this.activeThisFrame,
+      maxMirrorsPerFrame: this.config.maxMirrorsPerFrame,
+      renderListSize: this.lastRenderListSize,
+      refreshCounts: counts,
+    };
+  }
+
+  /**
+   * Read actual GPU RTT pixels on demand (QA verification only!) to prove mirror textures
+   * contain live non-uniform 3D trailer & road reflections — never flat black or grey.
+   */
+  async sampleMirrorStats(): Promise<MirrorPixelStats[]> {
+    const results: MirrorPixelStats[] = [];
+    for (const [id, ch] of this.channels.entries()) {
+      const sz = ch.rtt.getSize();
+      const w = sz.width, h = sz.height;
+      let meanR = 0, meanG = 0, meanB = 0, lumaStdDev = 0, nonBlackPct = 0;
+      try {
+        const raw = await ch.rtt.readPixels();
+        if (raw && raw.byteLength >= 16) {
+          const pixels = raw instanceof Uint8Array ? raw : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+          const totalPx = Math.floor(pixels.length / 4);
+          // Subsample stride 4 for speed while preserving full spatial coverage
+          const stride = Math.max(1, Math.floor(totalPx / 2048));
+          let n = 0, sumR = 0, sumG = 0, sumB = 0, sumL = 0, sumL2 = 0, nonBlk = 0;
+          for (let p = 0; p < totalPx; p += stride) {
+            const o = p * 4;
+            const r = pixels[o], g = pixels[o + 1], b = pixels[o + 2];
+            const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            sumR += r; sumG += g; sumB += b;
+            sumL += luma; sumL2 += luma * luma;
+            if (r > 8 || g > 8 || b > 8) nonBlk++;
+            n++;
+          }
+          if (n > 0) {
+            meanR = +(sumR / n).toFixed(1);
+            meanG = +(sumG / n).toFixed(1);
+            meanB = +(sumB / n).toFixed(1);
+            const meanL = sumL / n;
+            lumaStdDev = +Math.sqrt(Math.max(0, sumL2 / n - meanL * meanL)).toFixed(2);
+            nonBlackPct = +((nonBlk / n) * 100).toFixed(1);
+          }
+        }
+      } catch {
+        /* fallback zeros if GPU readback unavailable */
+      }
+      results.push({
+        id,
+        width: w,
+        height: h,
+        refreshCount: ch.refreshCount,
+        meanR,
+        meanG,
+        meanB,
+        lumaStdDev,
+        nonBlackPct,
+        hasRealSceneDetail: ch.refreshCount > 0 && nonBlackPct > 65 && lumaStdDev > 10,
+      });
+    }
+    return results;
+  }
+
+  dispose(): void {
+    for (const ch of this.channels.values()) {
+      const idx = this.scene.customRenderTargets.indexOf(ch.rtt);
+      if (idx >= 0) this.scene.customRenderTargets.splice(idx, 1);
+      ch.rtt.dispose();
+      ch.camera.dispose();
+      ch.plane3D.dispose(false, true);
+    }
+    this.channels.clear();
+    this.hudLeftPlane?.dispose();
+    this.hudRightPlane?.dispose();
+    this.hudLeftFrame?.dispose();
+    this.hudRightFrame?.dispose();
+    this.fallbackMat.dispose();
+  }
+}

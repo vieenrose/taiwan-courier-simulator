@@ -1141,6 +1141,38 @@ export class ChunkStreamer {
     return this.cachedShadowCasters;
   }
 
+  /**
+   * Lightweight subset of active nearby terrain, road, depot, bridge & tunnel meshes
+   * for Phase-3 RTT rear-view mirrors (strictly excludes foliage cards, distant super-chunks
+   * and tiny decorative props so each mirror pass stays ~25-40 draw calls!).
+   */
+  getMirrorMeshesAround(x: number, z: number, radiusM = 380): AbstractMesh[] {
+    const out: AbstractMesh[] = [];
+    const maxDist = radiusM + CHUNK_SIZE_M * 0.72;
+    const maxDistSq = maxDist * maxDist;
+    for (const [, ch] of this.builtChunks) {
+      if (!ch.active) continue;
+      const dx = ch.meta.centerX - x;
+      const dz = ch.meta.centerZ - z;
+      if (dx * dx + dz * dz > maxDistSq) continue;
+      for (const m of ch.meshes) {
+        if (!m || m.isDisposed() || !m.isEnabled() || !m.isVisible) continue;
+        if (/zone|beacon|sign/i.test(m.name)) continue;
+        out.push(m);
+      }
+    }
+    for (const hm of this.heroStructShadowCasters) {
+      if (!hm || hm.isDisposed() || !hm.isEnabled() || !hm.isVisible) continue;
+      const c = hm.getBoundingInfo().boundingBox.centerWorld;
+      const dx = c.x - x;
+      const dz = c.z - z;
+      if (dx * dx + dz * dz <= (radiusM + 180) * (radiusM + 180)) {
+        out.push(hm);
+      }
+    }
+    return out;
+  }
+
   getStats(): { activeChunks: number; cachedChunks: number; distantChunks: number } {
     let activeChunks = 0;
     for (const [, ch] of this.builtChunks) {

@@ -8,7 +8,10 @@ import { ProfileStore, keyLabel } from "./profile";
 import { HARDWARE_SCALING } from "./quality";
 import { AssetManager } from "./engine/assetManager";
 import { createRenderPipeline } from "./engine/renderPipeline";
-import { CameraRig } from "./engine/cameraRig";
+import { CameraRig, ETS2_CAMERA_BY_DIGIT, type CabSeatConfig } from "./engine/cameraRig";
+import { MirrorSystem, type HudMirrorMode } from "./truck/mirrorSystem";
+import type { TrailerVariant } from "./truck/trailerVariants";
+import type { WiperMode } from "./truck";
 import { AudioEngine } from "./audio/audioEngine";
 import { SimSession } from "./systems/simSession";
 
@@ -39,12 +42,18 @@ async function init(): Promise<void> {
     muted: profile.data.settings.muted,
   });
 
-  // Load real binary glTF 2.0 (.glb) proof-of-life props via AssetManager (relative BASE_URL)
+  // Load binary glTF 2.0 (.glb) world props AND all 6 Phase-3 hero truck/interior/trailer GLBs in parallel!
   try {
-    await world.loadGlbProps(assetManager);
+    await Promise.all([
+      world.loadGlbProps(assetManager),
+      truck.loadHeroAssets(assetManager),
+    ]);
   } catch (err) {
-    console.error("[TTS] GLB prop load failed:", err);
+    console.error("[TTS] GLB asset load failed:", err);
   }
+
+  // Instantiate working 3D RenderTargetTexture (RTT) external & F2 virtual HUD mirrors
+  const mirrorSystem = new MirrorSystem(scene, truck, world, cameraRig.camera);
 
   // Register ONLY structural hero + nearby static meshes with distance-culled CSM shadow manager
   renderPipeline.shadowManager.registerHeroCasters(truck.getHeroShadowCasters());
@@ -54,7 +63,7 @@ async function init(): Promise<void> {
   const keys = new Set<string>();
   const session = new SimSession({
     engine, scene, canvas, world, truck, hud, profile, pad,
-    cameraRig, audio, assetManager, renderPipeline,
+    cameraRig, mirrorSystem, audio, assetManager, renderPipeline,
     havokEnabled: havok.enabled, havokError: havok.error ?? "", keys,
   });
 
@@ -86,8 +95,9 @@ async function init(): Promise<void> {
     const b = session.binds();
     const gameKeys = [
       b.throttle, b.brake, b.steerLeft, b.steerRight, b.handbrake,
+      b.hudMirrors, b.seatAdjust,
       "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-      "Space", "PageUp", "PageDown",
+      "Space", "PageUp", "PageDown", "F2", "F4",
     ];
     if (gameKeys.includes(e.code)) e.preventDefault();
     keys.add(e.code);
@@ -95,12 +105,25 @@ async function init(): Promise<void> {
 
     if (session.photoMode && (e.code === b.photo || e.code === "Escape")) { session.togglePhotoMode(false); return; }
     if (session.worldMapOpen && (e.code === b.worldMap || e.code === "Escape")) { session.toggleWorldMap(false); return; }
+    if (session.seatAdjustOpen && (e.code === b.seatAdjust || e.code === "Escape")) { session.toggleSeatAdjust(false); return; }
     if (e.code === b.worldMap && session.started && session.jobs.getState().phase !== "summary") {
       session.toggleWorldMap(true);
       return;
     }
+    if (e.code === b.seatAdjust && session.started && session.jobs.getState().phase !== "summary") {
+      session.toggleSeatAdjust(true);
+      return;
+    }
+    if (e.code === b.hudMirrors && session.started && session.jobs.getState().phase !== "summary") {
+      session.cycleHudMirrors();
+      return;
+    }
     if (e.code === b.photo && session.started) { session.togglePhotoMode(true); return; }
     if (e.code === b.camera && session.started) session.toggleCameraMode();
+    if (session.started && !session.paused && !session.worldMapOpen && ETS2_CAMERA_BY_DIGIT[e.code]) {
+      session.applyCameraMode(ETS2_CAMERA_BY_DIGIT[e.code], true);
+      return;
+    }
     if ((e.code === b.pause || e.code === "Escape") && session.started && session.jobs.getState().phase !== "summary") {
       session.setPaused(!session.paused);
     }
@@ -134,6 +157,7 @@ async function init(): Promise<void> {
       if (e.code === b.blinkerRight) session.toggleBlinker("right");
       if (e.code === b.hazards) session.toggleBlinker("hazard");
       if (e.code === b.lights) session.toggleLights();
+      if (e.code === b.wipers) session.cycleWipers();
       if (e.code === b.lookCenter) session.centerLook();
     }
     if (e.code === b.reset && session.started) session.resetTruckToRoad();
@@ -234,6 +258,16 @@ async function init(): Promise<void> {
     toggleBlinker: (side: "left" | "right" | "hazard") => session.toggleBlinker(side),
     toggleLights: () => session.toggleLights(),
     setHandbrake: (on: boolean) => session.setHandbrake(on),
+    // Phase-3 Realistic View hooks (4 GLB trailers, wipers, F2 HUD mirrors, F4 Seat/FOV, RTT pixel sampling)
+    setTrailerVariant: (v: TrailerVariant | null) => session.setTrailerVariant(v, false),
+    cycleWipers: () => session.cycleWipers(),
+    setWiperMode: (m: WiperMode) => session.setWiperMode(m),
+    cycleHudMirrors: () => session.cycleHudMirrors(),
+    setHudMirrors: (m: HudMirrorMode) => session.setHudMirrors(m),
+    toggleSeatAdjust: (v?: boolean) => session.toggleSeatAdjust(v),
+    setCabSeat: (cfg: Partial<CabSeatConfig>) => session.setCabSeat(cfg),
+    resetCabSeat: () => session.resetCabSeat(),
+    sampleMirrors: () => mirrorSystem.sampleMirrorStats(),
     setLookOffset: (yawRad: number, pitchRad: number, immediate = true) => cameraRig.setLookOffset(yawRad, pitchRad, immediate),
     resetLook: () => cameraRig.resetLook(true),
     snapCamera: () => cameraRig.snapChase(session.cameraAnchor()),
@@ -250,7 +284,7 @@ async function init(): Promise<void> {
     saveProfile: () => profile.save(),
     state: () => session.getDebugState(),
     truck, jobs: session.jobs, world, scene, engine,
-    camera: cameraRig.camera, cameraRig, assetManager, renderPipeline,
+    camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,
   };
 
   console.log(

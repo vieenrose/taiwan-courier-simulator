@@ -67,6 +67,16 @@ export class ShadowCasterManager {
     }
   }
 
+  /** Replace hero shadow casters cleanly when swapping trailer GLB variants. */
+  replaceHeroCasters(meshes: AbstractMesh[]): void {
+    if (!this.shadowGen) return;
+    for (const old of this.heroCasters) {
+      if (!old.isDisposed()) this.shadowGen.removeShadowCaster(old, false);
+    }
+    this.heroCasters.clear();
+    this.registerHeroCasters(meshes);
+  }
+
   /** Register static world meshes eligible for distance-culled shadow casting. */
   registerStaticCandidates(meshes: AbstractMesh[]): void {
     if (!this.shadowGen) return;

@@ -7,6 +7,10 @@ import { relativeBearingRad } from "./engine/coords";
 import { resolveAssetUrl } from "./engine/assetManager";
 import type { TransmissionMode } from "./physics/drivetrainModel";
 import type { BlinkerState } from "./physics/vehiclePhysics";
+import type { CabSeatConfig } from "./engine/cameraRig";
+import type { HudMirrorMode } from "./truck/mirrorSystem";
+import { TRAILER_VARIANT_SPECS, type TrailerVariant } from "./truck/trailerVariants";
+import type { WiperMode } from "./truck";
 import { DISTANCE_SCALE_KM } from "./sim";
 
 export interface HudSettingsHandlers {
@@ -20,6 +24,11 @@ export interface HudSettingsHandlers {
   onGamepadDeadzone?(v: number): void;
   onSteeringNonLinearity?(v: number): void;
   onSteeringFollowLook?(v: boolean): void;
+  onCabSeat?(seat: Partial<CabSeatConfig>): void;
+  onResetCabSeat?(): void;
+  onTrailerVariant?(variant: TrailerVariant): void;
+  onCycleHudMirrors?(): void;
+  onToggleSeatAdjust?(open?: boolean): void;
   onResetProfile(): void;
   onPhoto(): void;
   onSnapshot(): void;
@@ -47,6 +56,9 @@ export const BIND_ACTIONS: { id: keyof Keybinds; label: string }[] = [
   { id: "blinkerRight", label: "右方向燈 Signal R" },
   { id: "hazards", label: "雙黃警示 Hazards" },
   { id: "lights", label: "車燈 Lights" },
+  { id: "wipers", label: "雨刷 Wipers" },
+  { id: "hudMirrors", label: "虛擬鏡 HUD Mirrors" },
+  { id: "seatAdjust", label: "座椅FOV Seat/FOV" },
   { id: "lookCenter", label: "視角置中 Center look" },
   { id: "camera", label: "鏡頭切換 Camera" },
   { id: "interact", label: "裝卸/服務 Interact" },
@@ -98,6 +110,10 @@ export interface HudSnapshot {
   blinkerFlashOn?: boolean;
   lightsOn?: boolean;
   jackknifeWarning?: boolean;
+  // Phase-3 Realistic View (4 GLB trailers, wipers, F2 virtual HUD mirrors)
+  trailerVariant?: TrailerVariant;
+  wiperMode?: WiperMode;
+  hudMirrorMode?: HudMirrorMode;
 }
 
 const CSS = `
@@ -190,7 +206,19 @@ const CSS = `
 #fpsCounter{position:absolute;top:10px;left:50%;transform:translateX(-50%);font-family:ui-monospace,monospace;font-size:12px;font-weight:700;background:rgba(8,14,20,.65);padding:3px 10px;border-radius:8px;display:none}
 #photoBar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:none;gap:10px;pointer-events:auto;background:rgba(10,22,32,.8);border:1px solid rgba(255,255,255,.25);border-radius:12px;padding:9px 14px;align-items:center;font-size:13px}
 #tts-ui.photo #photoBar{display:flex}
-#tts-ui.photo #jobPanel,#tts-ui.photo #moneyPanel,#tts-ui.photo #minimapWrap,#tts-ui.photo #dash,#tts-ui.photo #prompt,#tts-ui.photo #toast,#tts-ui.photo #warn,#tts-ui.photo #centerMsg,#tts-ui.photo #loadWrap,#tts-ui.photo #touch,#tts-ui.photo #fpsCounter,#tts-ui.photo #paused,#tts-ui.photo #fatigueVignette,#tts-ui.photo #worldMapModal{display:none !important}
+#tts-ui.photo #jobPanel,#tts-ui.photo #moneyPanel,#tts-ui.photo #minimapWrap,#tts-ui.photo #dash,#tts-ui.photo #prompt,#tts-ui.photo #toast,#tts-ui.photo #warn,#tts-ui.photo #centerMsg,#tts-ui.photo #loadWrap,#tts-ui.photo #touch,#tts-ui.photo #fpsCounter,#tts-ui.photo #paused,#tts-ui.photo #fatigueVignette,#tts-ui.photo #worldMapModal,#tts-ui.photo #seatAdjustModal,#tts-ui.photo .hudMirrorTag{display:none !important}
+#tts-ui.hud-mirrors-both #jobPanel{top:296px}
+#tts-ui.hud-mirrors-both #moneyPanel,#tts-ui.hud-mirrors-right #moneyPanel{top:12px;left:50%;right:auto;transform:translateX(-50%)}
+#tts-ui.hud-mirrors-both #minimapWrap,#tts-ui.hud-mirrors-right #minimapWrap{top:296px;right:14px}
+.hudMirrorTag{position:absolute;top:268px;display:none;font-size:11px;font-weight:800;letter-spacing:.04em;color:#bfe6ff;background:rgba(8,18,28,.82);border:1px solid rgba(110,190,235,.38);padding:2px 8px;border-radius:6px;pointer-events:none}
+#hudMirrorTagL{left:18px}
+#hudMirrorTagR{right:18px}
+#tts-ui.started.hud-mirrors-both #hudMirrorTagL,#tts-ui.started.hud-mirrors-both #hudMirrorTagR,#tts-ui.started.hud-mirrors-right #hudMirrorTagR{display:block}
+#seatAdjustModal{position:absolute;top:50%;right:20px;transform:translateY(-50%);width:310px;display:none;flex-direction:column;gap:8px;padding:14px 16px;pointer-events:auto;z-index:22}
+#seatAdjustModal h3{margin:0 0 4px;font-size:15px;color:#8fd6a0;display:flex;justify-content:space-between;align-items:center}
+.seatRow{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
+.seatRow input[type=range]{width:128px;accent-color:#34d399}
+.seatVal{font-family:ui-monospace,monospace;font-size:11px;color:#ffd98a;min-width:48px;text-align:right}
 #touch{position:absolute;inset:auto 0 0 0;display:none;justify-content:space-between;padding:0 10px 84px;pointer-events:none}
 #tts-ui:not(.started) #jobPanel,#tts-ui:not(.started) #moneyPanel,#tts-ui:not(.started) #minimapWrap,#tts-ui:not(.started) #dash,#tts-ui:not(.started) #touch{display:none !important}
 #touch .cluster{display:flex;gap:10px;pointer-events:none}
@@ -333,13 +361,27 @@ export class Hud {
           <div class="setRow"><label>📊 FPS 顯示 FPS counter</label><input type="checkbox" id="setShowFps"></div>
           <div class="setRow"><label>🖼 畫質 Quality <span style="opacity:.7;font-size:11px">(reload)</span></label><select id="setQuality"><option value="low">低 Low</option><option value="medium">中 Medium (PBR)</option><option value="high">高 High (+SSAO)</option></select></div>
           <div class="setRow"><label>✨ 低特效 Low FX <span style="opacity:.7;font-size:11px">(legacy)</span></label><input type="checkbox" id="setLowfx"></div>
+          <div class="setRow"><label>🚛 拖車款式 Trailer GLB</label><select id="setTrailerVariant"><option value="reefer">冷凍冷藏廂式 Reefer</option><option value="container">40呎貨櫃板架 Container</option><option value="flatbed">綁帶平板車 Flatbed</option><option value="tipper">砂石傾卸車 Tipper</option></select></div>
+          <div class="setRow"><label>📐 駕駛室視角 Cab FOV (F4)</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabFov" min="50" max="85" step="1"><span class="valTag" id="valCabFov">68°</span></div></div>
+          <div class="setRow"><label>💺 座椅前後 Seat Fore/Aft</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabSeatZ" min="-0.20" max="0.20" step="0.01"><span class="valTag" id="valCabSeatZ">0.00m</span></div></div>
+          <div class="setRow"><label>💺 座椅高低 Seat Height</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabSeatY" min="-0.15" max="0.15" step="0.01"><span class="valTag" id="valCabSeatY">0.00m</span></div></div>
         </div>
         <div id="lowfxNote"></div>
-        <h3>⌨ 鍵位綁定 ETS2 KEYBINDINGS <span style="font-weight:400;opacity:.8">— Click to rebind (Esc cancels) · 滑鼠拖曳 / 右搖桿轉頭視角 · R / R3 置中 · LB/RB 方向燈</span></h3>
+        <h3>⌨ 鍵位綁定 ETS2 KEYBINDINGS <span style="font-weight:400;opacity:.8">— 1-6 鏡頭 · F2 虛擬後視鏡 · F4 座椅FOV · U 雨刷 · 滑鼠/右搖桿轉頭 · R 置中</span></h3>
         <div class="bindGrid" id="bindList"></div>
-        <div class="setBtnRow"><button class="setBtn" id="photoBtn">📸 照片模式 Photo mode (F)</button><button class="setBtn danger" id="resetProfileBtn">🗑 重置檔案 Reset profile</button></div>
+        <div class="setBtnRow"><button class="setBtn" id="seatAdjOpenBtn">💺 座椅/FOV調整 Seat (F4)</button><button class="setBtn" id="photoBtn">📸 照片模式 Photo mode (F)</button><button class="setBtn danger" id="resetProfileBtn">🗑 重置檔案 Reset profile</button></div>
         <div style="text-align:center;margin-top:8px;font-size:12px;opacity:.85">按 P / Esc 繼續駕駛 · Resume</div>
       </div></div>
+      <div id="hudMirrorTagL" class="hudMirrorTag">F2 左後視鏡 LEFT RTT</div>
+      <div id="hudMirrorTagR" class="hudMirrorTag">F2 右後視鏡 RIGHT RTT</div>
+      <div id="seatAdjustModal" class="panel">
+        <h3><span>💺 駕駛座與視角調整 SEAT / FOV (F4)</span><button class="setBtn" id="seatAdjCloseBtn" style="padding:2px 8px;font-size:11px">✕</button></h3>
+        <div class="seatRow"><label>左右 Left / Right (X)</label><input type="range" id="f4SeatX" min="-0.15" max="0.15" step="0.01"><span class="seatVal" id="f4ValX">0.00m</span></div>
+        <div class="seatRow"><label>上下 Down / Up (Y)</label><input type="range" id="f4SeatY" min="-0.15" max="0.15" step="0.01"><span class="seatVal" id="f4ValY">0.00m</span></div>
+        <div class="seatRow"><label>前後 Back / Fwd (Z)</label><input type="range" id="f4SeatZ" min="-0.20" max="0.20" step="0.01"><span class="seatVal" id="f4ValZ">0.00m</span></div>
+        <div class="seatRow"><label>視野角度 Cab FOV</label><input type="range" id="f4Fov" min="50" max="85" step="1"><span class="seatVal" id="f4ValFov">68°</span></div>
+        <div class="setBtnRow" style="margin-top:6px"><button class="setBtn" id="f4ResetBtn" style="padding:5px 12px;font-size:12px">↺ 重設預設 Reset</button></div>
+      </div>
       <div id="startScreen"><div id="startCard">
         <h1>🚛 臺灣貨運模擬器</h1>
         <h2>Taiwan Truck Simulator · 花東雙走廊公路網</h2>
@@ -371,6 +413,8 @@ export class Hud {
       "worldMapModal", "wmStats",
       "sigLeft", "sigRight", "pillAir", "pillRet", "pillCruise", "pillPark", "pillLights",
       "coupleBadge", "cargoMassText", "valSteerNL", "valPadDZ",
+      "valCabFov", "valCabSeatZ", "valCabSeatY",
+      "seatAdjustModal", "f4ValX", "f4ValY", "f4ValZ", "f4ValFov",
     ];
     for (const id of ids) this.el[id] = root.querySelector("#" + id) as HTMLElement;
     this.miniCtx = (root.querySelector("#minimap") as HTMLCanvasElement).getContext("2d");
@@ -448,6 +492,20 @@ export class Hud {
     q<HTMLInputElement>("#setSteerFollow").addEventListener("change", (e) => {
       this.handlers?.onSteeringFollowLook?.((e.target as HTMLInputElement).checked);
     });
+    q<HTMLSelectElement>("#setTrailerVariant").addEventListener("change", (e) => {
+      this.handlers?.onTrailerVariant?.((e.target as HTMLSelectElement).value as TrailerVariant);
+    });
+    const emitSeat = (patch: Partial<CabSeatConfig>) => this.handlers?.onCabSeat?.(patch);
+    q<HTMLInputElement>("#setCabFov").addEventListener("input", (e) => emitSeat({ fovDeg: (e.target as HTMLInputElement).valueAsNumber }));
+    q<HTMLInputElement>("#setCabSeatZ").addEventListener("input", (e) => emitSeat({ seatZ: (e.target as HTMLInputElement).valueAsNumber }));
+    q<HTMLInputElement>("#setCabSeatY").addEventListener("input", (e) => emitSeat({ seatY: (e.target as HTMLInputElement).valueAsNumber }));
+    q<HTMLInputElement>("#f4SeatX").addEventListener("input", (e) => emitSeat({ seatX: (e.target as HTMLInputElement).valueAsNumber }));
+    q<HTMLInputElement>("#f4SeatY").addEventListener("input", (e) => emitSeat({ seatY: (e.target as HTMLInputElement).valueAsNumber }));
+    q<HTMLInputElement>("#f4SeatZ").addEventListener("input", (e) => emitSeat({ seatZ: (e.target as HTMLInputElement).valueAsNumber }));
+    q<HTMLInputElement>("#f4Fov").addEventListener("input", (e) => emitSeat({ fovDeg: (e.target as HTMLInputElement).valueAsNumber }));
+    q<HTMLButtonElement>("#f4ResetBtn").addEventListener("click", () => this.handlers?.onResetCabSeat?.());
+    q<HTMLButtonElement>("#seatAdjCloseBtn").addEventListener("click", () => this.handlers?.onToggleSeatAdjust?.(false));
+    q<HTMLButtonElement>("#seatAdjOpenBtn").addEventListener("click", () => this.handlers?.onToggleSeatAdjust?.(true));
     q<HTMLButtonElement>("#photoBtn").addEventListener("click", () => this.handlers?.onPhoto());
     q<HTMLButtonElement>("#photoExitBtn").addEventListener("click", () => this.handlers?.onPhoto());
     q<HTMLButtonElement>("#snapshotBtn").addEventListener("click", () => this.handlers?.onSnapshot());
@@ -480,6 +538,12 @@ export class Hud {
     (q<HTMLInputElement>("#setPadDZ")).value = String(p.settings.gamepadDeadzone);
     this.el.valPadDZ.textContent = `${Math.round(p.settings.gamepadDeadzone * 100)}%`;
     (q<HTMLInputElement>("#setSteerFollow")).checked = p.settings.steeringFollowLook;
+    this.syncSeatControls({
+      seatX: p.settings.cabSeatX,
+      seatY: p.settings.cabSeatY,
+      seatZ: p.settings.cabSeatZ,
+      fovDeg: p.settings.cabFovDeg,
+    });
     this.el.profileSummary.textContent = `NT$ ${Math.round(p.money).toLocaleString()} · 送達 ${p.lifetime.deliveries} 趟 · 里程 ${p.lifetime.totalDistanceKm.toFixed(1)} km · 累計收入 NT$ ${Math.round(p.lifetime.totalEarningsNT).toLocaleString()}`;
     for (const a of BIND_ACTIONS) {
       const btn = this.root.querySelector("#bind-" + a.id) as HTMLButtonElement | null;
@@ -513,6 +577,41 @@ export class Hud {
     if (v && this.lastSnapshot) {
       this.drawWorldMap(this.lastSnapshot);
     }
+  }
+
+  setSeatAdjustOpen(v: boolean) {
+    if (this.el.seatAdjustModal) {
+      this.el.seatAdjustModal.style.display = v ? "flex" : "none";
+    }
+  }
+
+  syncSeatControls(seat: CabSeatConfig) {
+    const q = <T extends HTMLElement>(sel: string) => this.root.querySelector(sel) as T | null;
+    const setVal = (sel: string, v: number) => { const el = q<HTMLInputElement>(sel); if (el) el.value = String(v); };
+    setVal("#setCabFov", seat.fovDeg);
+    setVal("#setCabSeatZ", seat.seatZ);
+    setVal("#setCabSeatY", seat.seatY);
+    setVal("#f4SeatX", seat.seatX);
+    setVal("#f4SeatY", seat.seatY);
+    setVal("#f4SeatZ", seat.seatZ);
+    setVal("#f4Fov", seat.fovDeg);
+    if (this.el.valCabFov) this.el.valCabFov.textContent = `${Math.round(seat.fovDeg)}°`;
+    if (this.el.valCabSeatZ) this.el.valCabSeatZ.textContent = `${seat.seatZ >= 0 ? "+" : ""}${seat.seatZ.toFixed(2)}m`;
+    if (this.el.valCabSeatY) this.el.valCabSeatY.textContent = `${seat.seatY >= 0 ? "+" : ""}${seat.seatY.toFixed(2)}m`;
+    if (this.el.f4ValX) this.el.f4ValX.textContent = `${seat.seatX >= 0 ? "+" : ""}${seat.seatX.toFixed(2)}m`;
+    if (this.el.f4ValY) this.el.f4ValY.textContent = `${seat.seatY >= 0 ? "+" : ""}${seat.seatY.toFixed(2)}m`;
+    if (this.el.f4ValZ) this.el.f4ValZ.textContent = `${seat.seatZ >= 0 ? "+" : ""}${seat.seatZ.toFixed(2)}m`;
+    if (this.el.f4ValFov) this.el.f4ValFov.textContent = `${Math.round(seat.fovDeg)}°`;
+  }
+
+  syncTrailerVariantSelect(variant: TrailerVariant) {
+    const sel = this.root.querySelector("#setTrailerVariant") as HTMLSelectElement | null;
+    if (sel) sel.value = variant;
+  }
+
+  setHudMirrorLayout(mode: HudMirrorMode) {
+    this.root.classList.toggle("hud-mirrors-both", mode === "both");
+    this.root.classList.toggle("hud-mirrors-right", mode === "right");
   }
 
   hideStart() { this.el.startScreen.style.display = "none"; this.root.classList.add("started"); }
@@ -561,13 +660,15 @@ export class Hud {
     this.el.money.textContent = `NT$ ${s.money.toLocaleString()}`;
 
     const camLabels: Record<string, string> = {
-      chase: "追逐鏡頭 CHASE (C)",
-      cab: "駕駛艙鏡頭 CAB · LHD (C)",
-      hood: "引擎蓋鏡頭 HOOD (C)",
-      parking: "俯視停車鏡頭 PARKING (C)",
+      cab: "1 駕駛艙 CAB · LHD (1-6 / C)",
+      chase: "2 追逐鏡頭 CHASE (1-6 / C)",
+      parking: "3 俯視停車 PARKING (1-6 / C)",
+      roof: "4 車頂鏡頭 ROOF (1-6 / C)",
+      hood: "5 保險桿鏡頭 HOOD (1-6 / C)",
+      leanout: "6 探頭倒車 LEAN-OUT (1-6 / C)",
       orbit: "環繞鏡頭 ORBIT",
     };
-    this.el.camMode.textContent = camLabels[s.cameraMode] ?? "追逐鏡頭 CHASE (C)";
+    this.el.camMode.textContent = camLabels[s.cameraMode] ?? "2 追逐鏡頭 CHASE (1-6 / C)";
 
     // Phase-2 Turn Signals, Air Pressure, Retarder, Cruise Control, Handbrake, Lights & Cargo Mass
     const leftLit = Boolean(s.blinkerFlashOn && (s.blinker === "left" || s.blinker === "hazard"));
@@ -593,7 +694,11 @@ export class Hud {
     const coupled = s.coupled ?? true;
     const cargoT = s.cargoMassTonnes ?? 0;
     const totalT = s.totalMassTonnes ?? (coupled ? 15.3 : 8.5);
-    this.el.coupleBadge.textContent = coupled ? "🔗 聯結 COUPLED" : "🚛 單車頭 BOBTAIL";
+    const tvSpec = s.trailerVariant ? TRAILER_VARIANT_SPECS[s.trailerVariant] : null;
+    const wiperTag = s.wiperMode && s.wiperMode !== "off" ? ` · 🌧 ${s.wiperMode.toUpperCase()}` : "";
+    this.el.coupleBadge.textContent = coupled
+      ? `🔗 ${tvSpec ? tvSpec.labelZh : "聯結 COUPLED"}${wiperTag}`
+      : `🚛 單車頭 BOBTAIL${wiperTag}`;
     this.el.cargoMassText.textContent = coupled
       ? `貨載 ${cargoT}t · 總重 ${totalT.toFixed(1)}t`
       : `空車頭 · ${totalT.toFixed(1)}t`;

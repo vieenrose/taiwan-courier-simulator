@@ -581,6 +581,40 @@ export class World implements IWorldMap {
     return r.found && r.totalLengthM > 10 ? r.totalLengthM : 1500;
   }
 
+  /** Return 0..1 proximity to the Pacific Ocean shoreline along 東海岸 台11線 (for ocean surf audio). */
+  getCoastalProximity(x: number, z: number): number {
+    const coastX = this.map.coastXAtZ(z);
+    const distFromShore = Math.max(0, coastX - x);
+    if (distFromShore > 260) return 0;
+    return Math.max(0, Math.min(1, 1 - distFromShore / 260));
+  }
+
+  /**
+   * Curated lightweight mesh list for Phase-3 3D RTT mirror cameras:
+   * sky dome + Pacific ocean + nearby terrain/roads/depots/bridges + nearby AI traffic
+   * (strictly omits foliage cards, distant mountain super-chunks & cockpit internals!).
+   */
+  getMirrorRenderList(x: number, z: number): AbstractMesh[] {
+    const list: AbstractMesh[] = [];
+    const sky = this.scene.getMeshByName("skyDome");
+    if (sky && sky.isEnabled()) list.push(sky);
+    if (this.ocean.mesh && this.ocean.mesh.isEnabled()) list.push(this.ocean.mesh);
+
+    const chunkMeshes = this.chunkStreamer.getMirrorMeshesAround(x, z, 360);
+    for (const m of chunkMeshes) list.push(m);
+
+    const maxTrafficSq = 240 * 240;
+    for (const v of this.trafficSystem.vehicles) {
+      const dx = v.pos.x - x;
+      const dz = v.pos.z - z;
+      if (dx * dx + dz * dz > maxTrafficSq) continue;
+      for (const m of v.node.getChildMeshes(false)) {
+        if (!m.isDisposed() && m.isEnabled() && m.isVisible) list.push(m);
+      }
+    }
+    return list;
+  }
+
   /** Return a deterministic clean straight-road pose in the right-hand lane (for testing & resets). */
   getStraightHighwayPose(): { x: number; y: number; z: number; yaw: number; edgeId: string } {
     const edge = this.graph.getEdge("e_ta9_yuli_chishang") ?? this.graph.edges[0];

@@ -13,10 +13,17 @@ import {
 } from "../sim";
 import { QUALITY, IS_LOW, USE_ENV, qualityLabel, type Quality } from "../quality";
 import { clamp, wrapAngle, worldRightFromYaw } from "../engine/coords";
-import type { CameraRig, CameraMode } from "../engine/cameraRig";
+import type { CameraRig, CameraMode, CabSeatConfig } from "../engine/cameraRig";
 import type { IAudioEngine, VehicleCameraAnchor } from "./interfaces";
 import type { AssetManager } from "../engine/assetManager";
 import type { RenderPipelineBundle } from "../engine/renderPipeline";
+import type { MirrorSystem, HudMirrorMode } from "../truck/mirrorSystem";
+import {
+  TRAILER_VARIANT_SPECS,
+  trailerVariantForCargo,
+  type TrailerVariant,
+} from "../truck/trailerVariants";
+import type { WiperMode } from "../truck";
 
 export interface SimSessionDeps {
   engine: Engine;
@@ -28,6 +35,7 @@ export interface SimSessionDeps {
   profile: ProfileStore;
   pad: GamepadReader;
   cameraRig: CameraRig;
+  mirrorSystem: MirrorSystem;
   audio: IAudioEngine;
   assetManager: AssetManager;
   renderPipeline: RenderPipelineBundle;
@@ -58,6 +66,7 @@ export class SimSession {
   autopilot = false;
   photoMode = false;
   worldMapOpen = false;
+  seatAdjustOpen = false;
   routePreference: RoutePreference = "fastest";
   activeRoute: RouteResult | null = null;
   padState: PadState | null = null;
@@ -94,6 +103,7 @@ export class SimSession {
   private nextTurnHint: NextTurnHint | null = null;
   private parkingBrakeLatched = false;
   private debugCargoMassTonnes: number | null = null;
+  private trailerVariantOverride: TrailerVariant | null = null;
 
   constructor(deps: SimSessionDeps) {
     this.deps = deps;
@@ -103,14 +113,24 @@ export class SimSession {
     this.truckDamagePct = profile.data.vehicle.truckDamagePct;
     this.fatiguePct = profile.data.vehicle.fatiguePct;
 
-    // Apply persisted Phase-2 driving & controller tuning
+    // Apply persisted Phase-2 & Phase-3 driving, controller & cab seat/FOV settings
     truck.setTransmissionMode(profile.data.settings.transmissionMode);
     pad.setTuning(profile.data.settings.gamepadDeadzone, profile.data.settings.steeringNonLinearity);
     cameraRig.setSteeringFollowLook(profile.data.settings.steeringFollowLook);
+    cameraRig.setCabSeat({
+      seatX: profile.data.settings.cabSeatX,
+      seatY: profile.data.settings.cabSeatY,
+      seatZ: profile.data.settings.cabSeatZ,
+      fovDeg: profile.data.settings.cabFovDeg,
+    });
 
-    // Bind dynamic chunk shadow casters into RenderPipeline's ShadowCasterManager
+    // Bind dynamic chunk & trailer-swap shadow casters into RenderPipeline's ShadowCasterManager
     world.setShadowCasterCallback((casters) => {
       renderPipeline.shadowManager.replaceStaticCandidates(casters);
+    });
+    truck.setShadowCastersChangedCallback((casters) => {
+      renderPipeline.shadowManager.replaceHeroCasters(casters);
+      deps.mirrorSystem.markDirty();
     });
 
     // Bind 3D ground elevation provider so Truck conforms to 3-8% mountain grades, bridges & tunnel!
@@ -127,6 +147,7 @@ export class SimSession {
       onLoaded: () => {
         this.cargoDamagePct = 0;
         this.syncCargoMass();
+        this.syncTrailerVariantFromJob();
         this.recomputeActiveRoute(true);
       },
       onDelivered: (job) => {
@@ -146,6 +167,7 @@ export class SimSession {
     this.jobs.money = profile.data.money;
     this.jobs.state.deliveriesCompleted = profile.data.lifetime.deliveries;
     this.syncCargoMass();
+    this.syncTrailerVariantFromJob();
     this.recomputeActiveRoute(true);
 
     pad.onConnect = (id) => {
@@ -340,6 +362,101 @@ export class SimSession {
     return on;
   }
 
+  private syncTrailerVariantFromJob(): void {
+    const { truck, hud, mirrorSystem } = this.deps;
+    if (this.trailerVariantOverride) {
+      truck.setTrailerVariant(this.trailerVariantOverride);
+      hud.syncTrailerVariantSelect(this.trailerVariantOverride);
+      mirrorSystem.markDirty();
+      return;
+    }
+    const job = this.jobs.getState();
+    const mapped = trailerVariantForCargo(job.cargoZh, job.cargoEn);
+    truck.setTrailerVariant(mapped);
+    hud.syncTrailerVariantSelect(mapped);
+    mirrorSystem.markDirty();
+  }
+
+  setTrailerVariant(variant: TrailerVariant | null, announce = true): TrailerVariant {
+    const { truck, hud, mirrorSystem } = this.deps;
+    this.trailerVariantOverride = variant;
+    const next = variant ?? trailerVariantForCargo(this.jobs.getState().cargoZh, this.jobs.getState().cargoEn);
+    const applied = truck.setTrailerVariant(next);
+    hud.syncTrailerVariantSelect(applied);
+    mirrorSystem.markDirty();
+    if (announce) {
+      const sp = TRAILER_VARIANT_SPECS[applied];
+      hud.toast(`🚛 拖車切換：${sp.labelZh} (${sp.labelEn})`);
+    }
+    return applied;
+  }
+
+  cycleWipers(): WiperMode {
+    const mode = this.deps.truck.cycleWipers();
+    const label = mode === "off" ? "雨刷關閉 Wipers OFF" : mode === "slow" ? "🌧 雨刷慢速 Wipers SLOW" : "🌧 雨刷快速 Wipers FAST";
+    this.deps.hud.toast(label);
+    return mode;
+  }
+
+  setWiperMode(mode: WiperMode): WiperMode {
+    return this.deps.truck.setWiperMode(mode);
+  }
+
+  cycleHudMirrors(): HudMirrorMode {
+    const next = this.deps.mirrorSystem.cycleHudMode();
+    this.deps.hud.setHudMirrorLayout(next);
+    const lbl = next === "off" ? "🪞 虛擬後視鏡關閉 F2 Mirrors OFF" : next === "both" ? "🪞 虛擬後視鏡：左 + 右 F2 Mirrors BOTH" : "🪞 虛擬後視鏡：僅右側 F2 Mirror RIGHT";
+    this.deps.hud.toast(lbl);
+    return next;
+  }
+
+  setHudMirrors(mode: HudMirrorMode): HudMirrorMode {
+    this.deps.mirrorSystem.setHudMode(mode);
+    this.deps.hud.setHudMirrorLayout(mode);
+    return this.deps.mirrorSystem.getHudMode();
+  }
+
+  toggleSeatAdjust(force?: boolean): boolean {
+    const next = force ?? !this.seatAdjustOpen;
+    if (next && this.paused) this.setPaused(false);
+    if (next && this.worldMapOpen) this.toggleWorldMap(false);
+    if (next && this.photoMode) this.togglePhotoMode(false);
+    this.seatAdjustOpen = next;
+    this.deps.hud.setSeatAdjustOpen(next);
+    if (next) {
+      this.deps.hud.syncSeatControls(this.deps.cameraRig.getCabSeat());
+      if (this.deps.cameraRig.getMode() !== "cab") {
+        this.applyCameraMode("cab");
+      }
+    }
+    return next;
+  }
+
+  setCabSeat(patch: Partial<CabSeatConfig>): CabSeatConfig {
+    const { cameraRig, profile, hud } = this.deps;
+    const seat = cameraRig.setCabSeat(patch);
+    profile.data.settings.cabSeatX = seat.seatX;
+    profile.data.settings.cabSeatY = seat.seatY;
+    profile.data.settings.cabSeatZ = seat.seatZ;
+    profile.data.settings.cabFovDeg = seat.fovDeg;
+    profile.save();
+    hud.syncSeatControls(seat);
+    return seat;
+  }
+
+  resetCabSeat(): CabSeatConfig {
+    const { cameraRig, profile, hud } = this.deps;
+    const seat = cameraRig.resetCabSeat();
+    profile.data.settings.cabSeatX = seat.seatX;
+    profile.data.settings.cabSeatY = seat.seatY;
+    profile.data.settings.cabSeatZ = seat.seatZ;
+    profile.data.settings.cabFovDeg = seat.fovDeg;
+    profile.save();
+    hud.syncSeatControls(seat);
+    hud.toast("💺 駕駛座與 FOV 已重設預設值 — Seat & FOV reset");
+    return seat;
+  }
+
   centerLook(): void {
     this.deps.cameraRig.resetLook(false);
   }
@@ -358,10 +475,12 @@ export class SimSession {
   setPaused(v: boolean): void {
     if (this.photoMode && v) this.togglePhotoMode(false);
     if (this.worldMapOpen && v) this.toggleWorldMap(false);
+    if (this.seatAdjustOpen && v) this.toggleSeatAdjust(false);
     this.paused = v;
     this.deps.hud.setPaused(v);
     if (v) {
       this.deps.hud.refreshSettings(this.deps.profile.data);
+      this.deps.hud.syncTrailerVariantSelect(this.deps.truck.getTrailerVariant());
       this.updateLowfxNote();
     } else {
       this.deps.hud.setCapturing(null);
@@ -394,25 +513,44 @@ export class SimSession {
     if (!next) this.deps.cameraRig.snapChase(this.cameraAnchor());
   }
 
-  applyCameraMode(mode: string): void {
+  applyCameraMode(mode: string, announce = false): void {
     const m: CameraMode =
       mode === "cab" ? "cab"
         : mode === "hood" ? "hood"
           : mode === "parking" ? "parking"
-            : mode === "orbit" ? "orbit"
-              : "chase";
+            : mode === "roof" ? "roof"
+              : mode === "leanout" ? "leanout"
+                : mode === "orbit" ? "orbit"
+                  : "chase";
     this.deps.cameraRig.setMode(m, this.cameraAnchor());
-    this.deps.truck.setCabVisible(m !== "cab");
+    // Phase 3: NEVER hide cab shell in Cab View!
+    this.deps.truck.setCabVisible(true);
+    this.deps.mirrorSystem.markDirty();
+    if (announce) {
+      const labels: Record<CameraMode, string> = {
+        cab: "1 駕駛室視角 CAB VIEW（3D 左駕 LHD）",
+        chase: "2 追逐視角 CHASE VIEW",
+        parking: "3 俯視停車視角 TOP-DOWN PARKING",
+        roof: "4 車頂視角 ROOF / CAB-TOP",
+        hood: "5 保險桿視角 BUMPER / HOOD",
+        leanout: "6 探頭倒車視角 LEAN-OUT REVERSE",
+        orbit: "環繞視角 ORBIT VIEW",
+      };
+      this.deps.hud.toast(labels[m]);
+    }
   }
 
   toggleCameraMode(): void {
     const next = this.deps.cameraRig.toggleDriveMode(this.cameraAnchor());
-    this.deps.truck.setCabVisible(next !== "cab");
+    this.deps.truck.setCabVisible(true);
+    this.deps.mirrorSystem.markDirty();
     const labels: Record<CameraMode, string> = {
-      chase: "追逐視角 CHASE VIEW",
-      cab: "駕駛室視角 CAB VIEW（左駕 LHD）",
-      hood: "引擎蓋視角 HOOD VIEW",
-      parking: "俯視停車視角 TOP-DOWN PARKING VIEW",
+      cab: "1 駕駛室視角 CAB VIEW（3D 左駕 LHD）",
+      chase: "2 追逐視角 CHASE VIEW",
+      parking: "3 俯視停車視角 TOP-DOWN PARKING",
+      roof: "4 車頂視角 ROOF / CAB-TOP",
+      hood: "5 保險桿視角 BUMPER / HOOD",
+      leanout: "6 探頭倒車視角 LEAN-OUT REVERSE",
       orbit: "環繞視角 ORBIT VIEW",
     };
     this.deps.hud.toast(labels[next]);
@@ -443,6 +581,7 @@ export class SimSession {
     this.deps.truck.setTransmissionMode(profile.data.settings.transmissionMode);
     this.deps.pad.setTuning(profile.data.settings.gamepadDeadzone, profile.data.settings.steeringNonLinearity);
     this.deps.cameraRig.setSteeringFollowLook(profile.data.settings.steeringFollowLook);
+    this.deps.cameraRig.resetCabSeat();
     this.jobs.money = profile.data.money;
     this.jobs.state.deliveriesCompleted = 0;
     this.applySimReset();
@@ -465,6 +604,7 @@ export class SimSession {
     this.recomputeActiveRoute(true);
     cameraRig.snapChase(this.cameraAnchor());
     renderPipeline.shadowManager.markDirty();
+    this.deps.mirrorSystem.markDirty();
   }
 
   resetTruckToRoad(): void {
@@ -734,15 +874,51 @@ export class SimSession {
       this.wasHit = tele.hitSomething;
 
       const hornActive = !!(this.padState?.horn || keys.has(this.binds().horn));
+      const coastalProximity = world.getCoastalProximity(truck.x, truck.z);
       audio.updateEngine(tele.rpm, input.throttle, hornActive, this.started && !this.paused, {
         turboBar: tele.turboBar,
         retarderStage: tele.retarderStage,
         speedMps: tele.speed,
+        inTunnel: this.inTunnelNow,
+        coastalProximity,
+        gradePct: rq ? rq.grade * 100 : 0,
+        cabView: cameraRig.getMode() === "cab",
       });
     }
 
     cameraRig.update(dt, this.cameraAnchor(), { started: this.started });
-    renderPipeline.update(truck.x, truck.z, performance.now(), truck.y, this.inTunnelNow);
+
+    // Update live 3D cockpit gauges & embedded in-dash GPS satnav
+    const jobNow = this.jobs.getState();
+    const destDepot = jobNow.phase === "toDeliver" || jobNow.phase === "unloading" ? jobNow.to : jobNow.from;
+    const rqHud = world.queryRoadGraph(truck.x, truck.z);
+    const fuelPctNow = (this.fuelLitres / SIM_CONFIG.tankCapacityLitres) * 100;
+    const remDistM = this.activeRoute?.found
+      ? this.remainingRouteDistM
+      : Math.hypot(destDepot.zoneCenter.x - truck.x, destDepot.zoneCenter.z - truck.z);
+    truck.updateCockpitDisplays(dt, cameraRig.getMode() === "cab", fuelPctNow, {
+      truckX: truck.x,
+      truckZ: truck.z,
+      truckYaw: truck.yaw,
+      speedLimitKmh: rqHud?.speedLimitKmh ?? null,
+      routeCode: rqHud?.edge.routeCode ?? null,
+      activeRoute: this.activeRoute,
+      nextTurn: this.nextTurnHint,
+      destNameZh: destDepot.nameZh,
+      remainingKm: remDistM * DISTANCE_SCALE_KM,
+      graph: world.graph,
+    });
+
+    // Step 3D RTT side/wide mirrors & F2 Virtual HUD mirrors (strictly <= 1 RTT pass/frame!)
+    const nowMs = performance.now();
+    this.deps.mirrorSystem.update({
+      cameraMode: cameraRig.getMode(),
+      photoMode: this.photoMode,
+      started: this.started,
+      nowMs,
+    });
+
+    renderPipeline.update(truck.x, truck.z, nowMs, truck.y, this.inTunnelNow);
     this.updateHud(tele);
   }
 
@@ -878,11 +1054,22 @@ export class SimSession {
       activeMeshes: scene.getActiveMeshes().length,
       materials: scene.materials.length,
       drawCalls: this.lastDrawCalls,
+      heroRigDrawCalls: truck.getHeroRigDrawCallCount(),
       shadowCasters: renderPipeline.shadowManager.activeCasterCount,
       glbLoadedCount: assetManager.glbLoadedCount,
       glbInstanceCount: assetManager.glbInstanceCount,
       quality: QUALITY,
       environment: USE_ENV,
+      trailerVariant: truck.getTrailerVariant(),
+      wiperMode: truck.wiperMode,
+      cabSeat: cameraRig.getCabSeat(),
+      seatAdjustOpen: this.seatAdjustOpen,
+      cockpit: {
+        clusterUpdates: truck.cockpitDisplays.clusterUpdates,
+        gpsUpdates: truck.cockpitDisplays.gpsUpdates,
+      },
+      mirrors: this.deps.mirrorSystem.getTelemetry(),
+      audio: this.deps.audio.getTelemetry ? this.deps.audio.getTelemetry() : null,
     };
   }
 
@@ -948,6 +1135,11 @@ export class SimSession {
         this.deps.cameraRig.setSteeringFollowLook(v);
         profile.save();
       },
+      onCabSeat: (seat) => this.setCabSeat(seat),
+      onResetCabSeat: () => this.resetCabSeat(),
+      onTrailerVariant: (variant) => this.setTrailerVariant(variant, true),
+      onCycleHudMirrors: () => this.cycleHudMirrors(),
+      onToggleSeatAdjust: (open) => this.toggleSeatAdjust(open),
       onResetProfile: () => this.doResetProfile(),
       onPhoto: () => this.togglePhotoMode(),
       onSnapshot: () => this.snapshotPng(),
@@ -965,6 +1157,8 @@ export class SimSession {
         this.jobs.acceptNextJob();
         this.cargoDamagePct = 0;
         this.jobFinesNT = 0;
+        this.trailerVariantOverride = null;
+        this.syncTrailerVariantFromJob();
         this.recomputeActiveRoute(true);
         const j = this.jobs.getState();
         hud.toast(`新工作：${j.cargoZh} ${j.from.nameZh} → ${j.to.nameZh}`);
@@ -1447,6 +1641,9 @@ export class SimSession {
       blinkerFlashOn: tele.blinkerFlashOn,
       lightsOn: tele.lightsOn,
       jackknifeWarning: tele.jackknifeWarning,
+      trailerVariant: tele.trailerVariant,
+      wiperMode: tele.wiperMode,
+      hudMirrorMode: this.deps.mirrorSystem.getHudMode(),
     });
   }
 }
