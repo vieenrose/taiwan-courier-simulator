@@ -18,9 +18,22 @@ export type TransmissionMode = "auto" | "sequential";
 
 /**
  * Signed gear index representation:
- *   -2 = R2, -1 = R1, 0 = N, 1..12 = forward gears 1..12
+ *   -2 = R2, -1 = R1, 0 = N, 1..16 = forward gears (1..12 on 12-speed, 1..16 on 16-speed)
  */
-export type GearIndex = -2 | -1 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+export type GearIndex = -2 | -1 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16;
+
+export interface PowertrainSpec {
+  readonly engineId: string;
+  readonly gearboxId: string;
+  readonly peakHp: number;
+  readonly peakTorqueNm: number;
+  readonly peakPowerKw: number;
+  /** Torque/power scale relative to baseline 460 hp / 2,250 Nm engine. */
+  readonly torqueScale: number;
+  readonly gearCount: 12 | 16;
+  readonly gearRatios: Readonly<Record<number, number>>;
+  readonly finalDriveRatio: number;
+}
 
 export const IDLE_RPM = 625;
 export const REDLINE_RPM = 2200;
@@ -35,8 +48,8 @@ export const AIR_MAX_BAR = 10.5;
 export const AIR_LOW_WARN_BAR = 5.5;
 export const AIR_DEGRADE_BAR = 4.5;
 
-/** Exact gear ratios keyed by GearIndex (-2..12). */
-export const GEAR_RATIOS: Record<GearIndex, number> = {
+/** Exact 12-speed standard gear ratios keyed by GearIndex (-2..12). */
+export const GEAR_RATIOS: Record<number, number> = {
   [-2]: -11.40,
   [-1]: -14.94,
   [0]: 0,
@@ -53,6 +66,41 @@ export const GEAR_RATIOS: Record<GearIndex, number> = {
   [11]: 1.00,
   [12]: 0.78,
 };
+
+/** Heavy-haul 16-speed splitter gear ratios (ultra-low 16.41 crawler + tighter mountain steps). */
+export const GEAR_RATIOS_16: Record<number, number> = {
+  [-2]: -12.80,
+  [-1]: -16.41,
+  [0]: 0,
+  [1]: 16.41,
+  [2]: 13.80,
+  [3]: 11.28,
+  [4]: 9.49,
+  [5]: 7.76,
+  [6]: 6.53,
+  [7]: 5.43,
+  [8]: 4.57,
+  [9]: 3.59,
+  [10]: 3.02,
+  [11]: 2.47,
+  [12]: 2.08,
+  [13]: 1.70,
+  [14]: 1.43,
+  [15]: 1.19,
+  [16]: 0.80,
+};
+
+export const DEFAULT_POWERTRAIN_SPEC: PowertrainSpec = Object.freeze({
+  engineId: "eng_460",
+  gearboxId: "gb_12",
+  peakHp: 460,
+  peakTorqueNm: 2250,
+  peakPowerKw: 343,
+  torqueScale: 1.0,
+  gearCount: 12,
+  gearRatios: GEAR_RATIOS,
+  finalDriveRatio: FINAL_DRIVE_RATIO,
+});
 
 /** Peak hydraulic retarder + exhaust brake force at nominal descent speed (N). */
 const RETARDER_MAX_FORCE_N = 33500;
@@ -94,6 +142,8 @@ export interface DrivetrainStepContext {
   totalMassKg: number;
   coupled: boolean;
   offroad: boolean;
+  /** Optional upgraded engine/gearbox powertrain spec (defaults to 460 hp / 12-speed). */
+  powertrain?: PowertrainSpec;
 }
 
 export interface DrivetrainStepResult {
@@ -139,44 +189,45 @@ export function formatGearLabel(gearIndex: GearIndex, mode: TransmissionMode): s
 }
 
 /**
- * Authentic 13 L 460 hp / 2,250 Nm heavy diesel full-load torque curve (Nm).
- * Flat 2,250 Nm plateau from 1,000–1,450 RPM, constant-power taper to 1,900 RPM,
- * then governor roll-off toward 2,200 RPM redline.
+ * Authentic heavy diesel full-load torque curve (Nm), scaled cleanly by `torqueScale`
+ * for Garage engine upgrades (380 / 460 / 540 / 620 hp).
+ * Default (`torqueScale = 1.0`) is exact 460 hp / 2,250 Nm plateau across 1,000–1,450 RPM.
  */
-export function dieselTorqueNm(rpm: number): number {
+export function dieselTorqueNm(rpm: number, torqueScale = 1.0): number {
   const r = clamp(rpm, 500, REDLINE_RPM + 200);
+  let base: number;
   if (r < 625) {
-    return 1050 + ((r - 500) / 125) * 300;
-  }
-  if (r < 1000) {
+    base = 1050 + ((r - 500) / 125) * 300;
+  } else if (r < 1000) {
     const t = (r - 625) / (1000 - 625);
-    // Smooth turbo spool rise from 1,350 Nm to 2,250 Nm
     const s = t * t * (3 - 2 * t);
-    return 1350 + s * (2250 - 1350);
-  }
-  if (r <= 1450) {
-    return 2250;
-  }
-  if (r <= 1900) {
-    // Constant ~343 kW (460 hp) powerband: T = P / omega
+    base = 1350 + s * (2250 - 1350);
+  } else if (r <= 1450) {
+    base = 2250;
+  } else if (r <= 1900) {
     const omega = (r * 2 * Math.PI) / 60;
-    return Math.min(2250, 343000 / omega);
-  }
-  if (r <= REDLINE_RPM) {
+    base = Math.min(2250, 343000 / omega);
+  } else if (r <= REDLINE_RPM) {
     const omega1900 = (1900 * 2 * Math.PI) / 60;
-    const t1900 = 343000 / omega1900; // ~1724 Nm
+    const t1900 = 343000 / omega1900;
     const frac = (r - 1900) / (REDLINE_RPM - 1900);
-    return t1900 * (1 - frac * 0.88);
+    base = t1900 * (1 - frac * 0.88);
+  } else {
+    base = 0;
   }
-  return 0;
+  return base * torqueScale;
 }
 
 /** Compute mechanically coupled engine RPM for a given signed wheel speed & gear index. */
-export function rpmFromSpeedAndGear(speedMps: number, gearIndex: GearIndex): number {
+export function rpmFromSpeedAndGear(
+  speedMps: number,
+  gearIndex: GearIndex,
+  powertrain: PowertrainSpec = DEFAULT_POWERTRAIN_SPEC,
+): number {
   if (gearIndex === 0) return IDLE_RPM;
-  const ratio = GEAR_RATIOS[gearIndex];
+  const ratio = powertrain.gearRatios[gearIndex] ?? GEAR_RATIOS[clamp(gearIndex, -2, 12)] ?? 1.0;
   const wheelRps = speedMps / (2 * Math.PI * WHEEL_RADIUS_M);
-  const engineRpm = wheelRps * ratio * FINAL_DRIVE_RATIO * 60;
+  const engineRpm = wheelRps * ratio * powertrain.finalDriveRatio * 60;
   return Math.max(IDLE_RPM, Math.abs(engineRpm));
 }
 
@@ -190,17 +241,23 @@ function pickLaunchGear(totalMassKg: number, pitchRad: number): GearIndex {
 }
 
 /** Choose the best matching forward gear when syncing to an externally set speed (e.g., teleport/debugSetSim). */
-export function pickBestGearForSpeed(speedMps: number, totalMassKg: number, pitchRad: number): GearIndex {
+export function pickBestGearForSpeed(
+  speedMps: number,
+  totalMassKg: number,
+  pitchRad: number,
+  powertrain: PowertrainSpec = DEFAULT_POWERTRAIN_SPEC,
+): GearIndex {
   if (Math.abs(speedMps) <= STOP_EPS_MPS) return 0;
   if (speedMps < -STOP_EPS_MPS) {
     return Math.abs(speedMps) > 3.8 ? -2 : -1;
   }
+  const maxG = powertrain.gearCount;
   const gradePct = Math.sin(pitchRad) * 100;
   const targetRpm = gradePct > 2.5 ? 1520 : totalMassKg > 28000 ? 1420 : 1320;
   let bestGear: GearIndex = 1;
   let bestErr = Infinity;
-  for (let g = 1; g <= 12; g++) {
-    const r = rpmFromSpeedAndGear(speedMps, g as GearIndex);
+  for (let g = 1; g <= maxG; g++) {
+    const r = rpmFromSpeedAndGear(speedMps, g as GearIndex, powertrain);
     const err = Math.abs(r - targetRpm);
     if (r >= 850 && r <= 1980 && err < bestErr) {
       bestErr = err;
@@ -208,22 +265,28 @@ export function pickBestGearForSpeed(speedMps: number, totalMassKg: number, pitc
     }
   }
   if (!Number.isFinite(bestErr)) {
-    return speedMps > 20 ? 12 : 1;
+    return (speedMps > 20 ? maxG : 1) as GearIndex;
   }
   return bestGear;
 }
 
 /** Manual sequential shift request (up: +1, down: -1). Returns true if gear changed. */
-export function requestSequentialShift(state: DrivetrainState, delta: 1 | -1, speedMps: number): boolean {
+export function requestSequentialShift(
+  state: DrivetrainState,
+  delta: 1 | -1,
+  speedMps: number,
+  powertrain: PowertrainSpec = DEFAULT_POWERTRAIN_SPEC,
+): boolean {
+  const maxG = powertrain.gearCount;
   const next = state.gearIndex + delta;
-  if (next < -2 || next > 12) return false;
+  if (next < -2 || next > maxG) return false;
   // Block shifting from forward into reverse while moving forward > 5 km/h
   if (next < 0 && speedMps > 1.4) return false;
   // Block shifting from reverse into forward while reversing > 5 km/h
   if (next > 0 && speedMps < -1.4) return false;
   const target = next as GearIndex;
   // Prevent catastrophic over-rev downshift (>2,350 RPM)
-  if (target !== 0 && Math.abs(speedMps) > 1.0 && rpmFromSpeedAndGear(speedMps, target) > REDLINE_RPM + 180) {
+  if (target !== 0 && Math.abs(speedMps) > 1.0 && rpmFromSpeedAndGear(speedMps, target, powertrain) > REDLINE_RPM + 180) {
     return false;
   }
   state.targetGearIndex = target;
@@ -355,6 +418,13 @@ export function stepDrivetrain(
     state.airPressureBar = Math.min(AIR_MAX_BAR, state.airPressureBar + rechargeRate * dt);
   }
 
+  const pt = ctx.powertrain ?? DEFAULT_POWERTRAIN_SPEC;
+  const maxG = pt.gearCount;
+  if (state.gearIndex > maxG) {
+    state.gearIndex = maxG as GearIndex;
+    state.targetGearIndex = maxG as GearIndex;
+  }
+
   // ---- Real Automatic Transmission Shifting Logic -------------------------
   if (state.mode === "auto" && state.shiftTimer <= 0) {
     if (input.handbrake && absSpeed <= STOP_EPS_MPS) {
@@ -379,44 +449,45 @@ export function stepDrivetrain(
     } else if (state.gearIndex <= 0 && throttle > PEDAL_EPS && speed >= -STOP_EPS_MPS) {
       // Launch from standstill (or coasting slowly) into appropriate forward gear
       const launchG = absSpeed > 1.2
-        ? pickBestGearForSpeed(Math.max(0.5, speed), mass, ctx.pitchRad)
+        ? pickBestGearForSpeed(Math.max(0.5, speed), mass, ctx.pitchRad, pt)
         : pickLaunchGear(mass, ctx.pitchRad);
       state.gearIndex = launchG;
       state.targetGearIndex = launchG;
       state.shiftCooldown = 0.35;
       state.shiftEvent = true;
     } else if (state.gearIndex > 0 && state.shiftCooldown <= 0) {
-      const wheelRpm = rpmFromSpeedAndGear(speed, state.gearIndex);
+      const wheelRpm = rpmFromSpeedAndGear(speed, state.gearIndex, pt);
       const isSteepClimb = gradePct > 2.5;
       const isHeavyOrClimb = mass > 26000 || isSteepClimb;
       const isVeryLightFlat = mass < 16500 && gradePct < 1.2 && !ctx.offroad;
 
       // Load-adaptive upshift & downshift RPM thresholds:
-      // - Flat/gentle cruising shifts early (~1,380–1,580 RPM) to reach 12th overdrive smoothly
-      // - Heavy mountain climbs hold powerband deeper (~1,740–1,860 RPM) & downshift proactively
-      const highGearFactor = state.gearIndex >= 10 && !isSteepClimb ? -200 : 0;
+      const highGearFactor = state.gearIndex >= maxG - 2 && !isSteepClimb ? -200 : 0;
       const upRpm = isSteepClimb
         ? 1740 + throttle * 140
         : (1410 + throttle * 175) + (mass > 28000 ? 60 : 0) + highGearFactor;
+      const highTorque = pt.torqueScale > 1.10;
       const downRpm = gradePct > 5.0
-        ? 1360 // proactive steep-grade downshift into gears 5-7 so engine stays in peak powerband!
+        ? (highTorque ? 1240 : 1360)
         : gradePct > 3.2
           ? 1240
           : isHeavyOrClimb
             ? 1080
             : 940;
 
-      if (wheelRpm > upRpm && state.gearIndex < 12 && throttle > 0.12) {
-        // Smart skip-shift (+2 gears) when lightly loaded / bobtail on flat road!
+      if (wheelRpm > upRpm && state.gearIndex < maxG && throttle > 0.12) {
         let step = 1;
-        if (isVeryLightFlat && state.gearIndex <= 8 && throttle > 0.45) {
-          const skipTarget = Math.min(12, state.gearIndex + 2) as GearIndex;
-          if (rpmFromSpeedAndGear(speed, skipTarget) >= 920) step = 2;
+        if (isVeryLightFlat && state.gearIndex <= maxG - 4 && throttle > 0.45) {
+          const skipTarget = Math.min(maxG, state.gearIndex + 2) as GearIndex;
+          if (rpmFromSpeedAndGear(speed, skipTarget, pt) >= 920) step = 2;
         }
-        const nextG = Math.min(12, state.gearIndex + step) as GearIndex;
-        // Don't upshift on a steep climb if next gear would bog below peak powerband
-        const nextRpm = rpmFromSpeedAndGear(speed, nextG);
-        if (!(gradePct > 3.5 && nextRpm < (mass > 28000 && gradePct > 5.0 ? 1480 : 1300))) {
+        const nextG = Math.min(maxG, state.gearIndex + step) as GearIndex;
+        const nextRpm = rpmFromSpeedAndGear(speed, nextG, pt);
+        // Upgraded high-torque engines (540/620 hp) can pull taller gears cleanly without shift-hunting
+        const minClimbNextRpm = mass > 28000 && gradePct > 5.0
+          ? (highTorque ? 1310 : 1480)
+          : 1300;
+        if (!(gradePct > 3.5 && nextRpm < minClimbNextRpm)) {
           state.targetGearIndex = nextG;
           state.shiftTimer = SHIFT_DURATION_SEC;
           state.shiftCooldown = 0.45;
@@ -424,13 +495,12 @@ export function stepDrivetrain(
         }
       } else if (
         state.gearIndex > 1 &&
-        (wheelRpm < downRpm || (gradePct > 5.0 && throttle > 0.6 && wheelRpm < (mass > 28000 ? 1500 : 1420)))
+        (wheelRpm < downRpm || (gradePct > 5.0 && throttle > 0.6 && wheelRpm < (highTorque ? 1260 : (mass > 28000 ? 1500 : 1420))))
       ) {
-        // Skip downshift (-2) if badly bogged on a sudden steep climb or after hard braking
         let step = 1;
         if (state.gearIndex >= 3) {
           const skip2 = (state.gearIndex - 2) as GearIndex;
-          const r2 = rpmFromSpeedAndGear(speed, skip2);
+          const r2 = rpmFromSpeedAndGear(speed, skip2, pt);
           if (r2 <= 1860 && (wheelRpm < 920 || (gradePct > 5.0 && wheelRpm < 1240))) {
             step = 2;
           }
@@ -447,14 +517,11 @@ export function stepDrivetrain(
   // ---- Engine RPM & Turbo Boost Dynamics ----------------------------------
   let targetRpm = IDLE_RPM;
   if (state.gearIndex === 0) {
-    // Strictly 625 RPM idle with no throttle; gentle rev blip if revved in neutral
     targetRpm = IDLE_RPM + (rawThrottle > PEDAL_EPS ? rawThrottle * 620 : 0);
   } else if (state.shiftTimer > 0) {
-    // Smoothly match RPM toward target gear during clutch cut
-    targetRpm = rpmFromSpeedAndGear(speed, state.targetGearIndex);
+    targetRpm = rpmFromSpeedAndGear(speed, state.targetGearIndex, pt);
   } else {
-    const coupledRpm = rpmFromSpeedAndGear(speed, state.gearIndex);
-    // Low-speed clutch slip blend so launch from 0 km/h pulls cleanly at ~900–1,150 RPM
+    const coupledRpm = rpmFromSpeedAndGear(speed, state.gearIndex, pt);
     const launchSlip = absSpeed < 2.2 && (throttle > PEDAL_EPS || autoReverseCommand)
       ? IDLE_RPM + (throttle > PEDAL_EPS ? throttle : rawBrake) * 460
       : IDLE_RPM;
@@ -475,13 +542,12 @@ export function stepDrivetrain(
 
   // ---- Longitudinal Force Balance -----------------------------------------
   // 1) Road Grade Gravity Force: -m * g * sin(pitch)
-  //    (positive pitch = uphill -> resists forward motion!)
   const gradeForceN = -mass * 9.81 * sinPitch;
 
   // 2) Engine Drive Force (0 during shift clutch cut, or in Neutral)
   let driveForceN = 0;
   const clutchEngaged = state.shiftTimer <= 0 ? 1 : 0.12;
-  const activeRatio = GEAR_RATIOS[state.gearIndex];
+  const activeRatio = pt.gearRatios[state.gearIndex] ?? 0;
 
   // Speed governor smoothly trims fueling approaching 90 km/h (off-road ~34 km/h)
   const speedCapMps = ctx.offroad ? 9.5 : GOVERNED_SPEED_MPS;
@@ -490,24 +556,20 @@ export function stepDrivetrain(
     : 1;
 
   if (autoReverseCommand && activeRatio < 0) {
-    // Auto mode: pressing brake from stopped drives gently in R1/R2
-    const revSpeedCap = 7.5; // ~27 km/h reverse max
+    const revSpeedCap = 7.5;
     const revGov = clamp((revSpeedCap - Math.abs(speed)) / 1.5, 0, 1);
-    const engineTorque = dieselTorqueNm(state.rpm) * (0.42 * rawBrake) * revGov;
-    // activeRatio is negative -> produces negative (reverse) wheel force!
-    driveForceN = (engineTorque * activeRatio * FINAL_DRIVE_RATIO * DRIVELINE_EFFICIENCY * clutchEngaged) / WHEEL_RADIUS_M;
+    const engineTorque = dieselTorqueNm(state.rpm, pt.torqueScale) * (0.42 * rawBrake) * revGov;
+    driveForceN = (engineTorque * activeRatio * pt.finalDriveRatio * DRIVELINE_EFFICIENCY * clutchEngaged) / WHEEL_RADIUS_M;
   } else if (state.gearIndex > 0 && throttle > PEDAL_EPS && speed >= -STOP_EPS_MPS) {
-    const engineTorque = dieselTorqueNm(state.rpm) * throttle * govFactor;
-    driveForceN = (engineTorque * activeRatio * FINAL_DRIVE_RATIO * DRIVELINE_EFFICIENCY * clutchEngaged) / WHEEL_RADIUS_M;
-    // Tire traction cap (6x4 rear drive bogie ~110 kN on asphalt, ~52 kN off-road)
+    const engineTorque = dieselTorqueNm(state.rpm, pt.torqueScale) * throttle * govFactor;
+    driveForceN = (engineTorque * activeRatio * pt.finalDriveRatio * DRIVELINE_EFFICIENCY * clutchEngaged) / WHEEL_RADIUS_M;
     const maxTractionN = ctx.offroad ? 52000 : 125000;
     driveForceN = Math.min(driveForceN, maxTractionN);
   } else if (state.gearIndex < 0 && state.mode === "sequential" && throttle > PEDAL_EPS) {
-    // Sequential mode: throttle drives in selected reverse gear R1/R2!
     const revSpeedCap = state.gearIndex === -2 ? 9.0 : 5.5;
     const revGov = clamp((revSpeedCap - Math.abs(speed)) / 1.5, 0, 1);
-    const engineTorque = dieselTorqueNm(state.rpm) * throttle * 0.72 * revGov;
-    driveForceN = (engineTorque * activeRatio * FINAL_DRIVE_RATIO * DRIVELINE_EFFICIENCY * clutchEngaged) / WHEEL_RADIUS_M;
+    const engineTorque = dieselTorqueNm(state.rpm, pt.torqueScale) * throttle * 0.72 * revGov;
+    driveForceN = (engineTorque * activeRatio * pt.finalDriveRatio * DRIVELINE_EFFICIENCY * clutchEngaged) / WHEEL_RADIUS_M;
   }
 
   // Pressing throttle while moving backwards in Auto mode acts as smooth forward arrest

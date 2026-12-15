@@ -25,6 +25,27 @@ function getWorldEmissiveVertexMat(scene: Scene): StandardMaterial {
   });
 }
 
+export function bakeHexToVertex(
+  mesh: Mesh,
+  hex: string,
+  scene: Scene,
+  emissive = false,
+): void {
+  const vCount = mesh.getTotalVertices();
+  if (vCount <= 0) return;
+  const c = Color3.FromHexString(hex);
+  const colors = new Float32Array(vCount * 4);
+  for (let i = 0; i < vCount; i++) {
+    colors[i * 4] = c.r;
+    colors[i * 4 + 1] = c.g;
+    colors[i * 4 + 2] = c.b;
+    colors[i * 4 + 3] = 1;
+  }
+  mesh.setVerticesData(VertexBuffer.ColorKind, colors, false, 4);
+  mesh.useVertexColors = true;
+  mesh.material = emissive ? getWorldEmissiveVertexMat(scene) : getWorldSolidVertexMat(scene, false);
+}
+
 /**
  * If a mesh uses an immutable, non-textured opaque StandardMaterial, bake its exact
  * diffuseColor into VertexBuffer.ColorKind and reassign it to ONE shared vertex-colored

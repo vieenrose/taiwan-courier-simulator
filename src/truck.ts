@@ -13,6 +13,7 @@ import {
   Constants,
   AbstractMesh,
   Material,
+  VertexBuffer,
   Node as BabylonNode,
 } from "@babylonjs/core";
 import {
@@ -33,8 +34,9 @@ import {
   type PhysicsSnapshot,
   type PropHitEvent,
 } from "./physics/vehiclePhysics";
-import type { GearIndex, TransmissionMode } from "./physics/drivetrainModel";
+import type { GearIndex, PowertrainSpec, TransmissionMode } from "./physics/drivetrainModel";
 import type { Obb2D } from "./physics/obbCollision";
+import { getPaintSpec, type AccessoryId, type PaintId } from "./career/garage";
 import {
   TRAILER_VARIANT_LIST,
   TRAILER_VARIANT_SPECS,
@@ -285,6 +287,11 @@ export class Truck {
 
   // Shared deduplicated hero materials (only 7 core materials across ALL 6 GLBs!)
   private heroMaterials = new Map<string, Material>();
+  private cabPaintMesh: Mesh | null = null;
+  private cabPaintBaseColors: Float32Array | null = null;
+  private activePaintId: PaintId = "ivory_emerald";
+  private readonly accessoryMeshes = new Map<AccessoryId, Mesh>();
+  private equippedAccessories: AccessoryId[] = [];
   private headLightMat: Material | null = null;
   private redLightMat: Material | null = null;
   private amberBaseMat: Material | null = null;
@@ -559,6 +566,13 @@ export class Truck {
       m.receiveShadows = true;
       m.isPickable = false;
       this.tractorCabMeshes.push(m);
+      if (m.material?.name.includes("TruckClearcoatPaint") && m.isVerticesDataPresent(VertexBuffer.ColorKind)) {
+        const rawCols = m.getVerticesData(VertexBuffer.ColorKind);
+        if (rawCols) {
+          this.cabPaintMesh = m;
+          this.cabPaintBaseColors = new Float32Array(rawCols);
+        }
+      }
     }
     for (const m of this.extractNodeMeshes(inst.rootNodes, "TractorChassis")) {
       m.material = this.resolveSharedHeroMaterial(m.material);
@@ -610,6 +624,188 @@ export class Truck {
 
     // Dispose unused wrapper nodes from inst.rootNodes cleanly
     for (const r of inst.rootNodes) r.dispose();
+
+    // Build Phase-4 toggleable 3D Cab Accessories (Roof Lightbar, Front Bullbar, Aero Sun Visor; <= 3 DC, 0 extra mats!)
+    this.buildCabAccessories();
+    this.applyCabPaint(this.activePaintId);
+    this.setCabAccessories(this.equippedAccessories);
+  }
+
+  /** Convert sRGB hex color to linear RGB [0..1] matching glTF COLOR_0 clearcoat shading. */
+  private hexToLinearRgb(hex: string): [number, number, number] {
+    const c = Color3.FromHexString(hex);
+    const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+    return [lin(c.r), lin(c.g), lin(c.b)];
+  }
+
+  /**
+   * Apply a Truck Garage cab paint livery LIVE onto the curved coe-tractor.glb cab
+   * (zero extra materials & zero extra draw calls — works identically on Low, Medium & High!).
+   */
+  applyCabPaint(paintId: PaintId): void {
+    this.activePaintId = paintId;
+    if (!this.cabPaintMesh || !this.cabPaintBaseColors) return;
+
+    const spec = getPaintSpec(paintId);
+    const [pr, pg, pb] = this.hexToLinearRgb(spec.primaryHex);
+    const [ar, ag, ab] = this.hexToLinearRgb(spec.accentHex);
+    const [sr, sg, sb] = this.hexToLinearRgb(spec.stripeHex);
+
+    const base = this.cabPaintBaseColors;
+    const out = new Float32Array(base.length);
+    for (let i = 0; i < base.length; i += 4) {
+      const r = base[i];
+      const g = base[i + 1];
+      const b = base[i + 2];
+      const a = base[i + 3];
+
+      if (r > 0.45 && g > 0.45 && b > 0.45) {
+        // Primary upper cab shell (originally ivory/white)
+        out[i] = pr; out[i + 1] = pg; out[i + 2] = pb; out[i + 3] = a;
+      } else if (g > 0.05 && g > r * 2.0) {
+        // Lower cab belt & bumper skirt (originally emerald green)
+        out[i] = ar; out[i + 1] = ag; out[i + 2] = ab; out[i + 3] = a;
+      } else if (r > 0.45 && g > 0.25 && b < 0.12) {
+        // Fleet pin-stripe (originally gold)
+        out[i] = sr; out[i + 1] = sg; out[i + 2] = sb; out[i + 3] = a;
+      } else {
+        out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = a;
+      }
+    }
+    this.cabPaintMesh.setVerticesData(VertexBuffer.ColorKind, out, true, 4);
+  }
+
+  /** Build the 3 toggleable 3D cab accessories cleanly on `cabGroup` (1 merged mesh each, 0 extra materials!). */
+  private buildCabAccessories(): void {
+    const scene = this.scene;
+    const metalMat = this.heroMaterials.get("TruckMetallic") ?? this.tractorCabMeshes[0]?.material ?? null;
+    if (!metalMat) return;
+
+    const paintVerts = (m: Mesh, r: number, g: number, b: number) => {
+      const vc = m.getTotalVertices();
+      const cols = new Float32Array(vc * 4);
+      for (let i = 0; i < vc; i++) {
+        cols[i * 4 + 0] = r;
+        cols[i * 4 + 1] = g;
+        cols[i * 4 + 2] = b;
+        cols[i * 4 + 3] = 1.0;
+      }
+      m.setVerticesData(VertexBuffer.ColorKind, cols, false, 4);
+    };
+
+    // 1) Chrome Roof Lightbar + 4 LED Spotlight Pods (1 draw call!)
+    {
+      const parts: Mesh[] = [];
+      const bar = MeshBuilder.CreateCylinder("rlbBar", { diameter: 0.085, height: 2.16, tessellation: 10 }, scene);
+      bar.rotation.z = Math.PI * 0.5;
+      bar.position.set(0, 3.36, 4.38);
+      paintVerts(bar, 0.90, 0.93, 0.97);
+      parts.push(bar);
+
+      for (const sx of [-0.96, 0.96]) {
+        const leg = MeshBuilder.CreateCylinder("rlbLeg", { diameter: 0.065, height: 0.24, tessellation: 8 }, scene);
+        leg.position.set(sx, 3.24, 4.34);
+        paintVerts(leg, 0.84, 0.88, 0.92);
+        parts.push(leg);
+      }
+
+      for (const lx of [-0.72, -0.24, 0.24, 0.72]) {
+        const pod = MeshBuilder.CreateCylinder("rlbPod", { diameter: 0.24, height: 0.14, tessellation: 12 }, scene);
+        pod.rotation.x = Math.PI * 0.5;
+        pod.position.set(lx, 3.49, 4.44);
+        paintVerts(pod, 0.86, 0.90, 0.95);
+        parts.push(pod);
+
+        const lens = MeshBuilder.CreateCylinder("rlbLens", { diameter: 0.195, height: 0.04, tessellation: 12 }, scene);
+        lens.rotation.x = Math.PI * 0.5;
+        lens.position.set(lx, 3.49, 4.52);
+        paintVerts(lens, 1.0, 0.98, 0.88);
+        parts.push(lens);
+      }
+
+      const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+      merged.name = "cabAcc_roof_lightbar";
+      merged.material = metalMat;
+      merged.useVertexColors = true;
+      merged.parent = this.cabGroup;
+      merged.isPickable = false;
+      merged.setEnabled(false);
+      this.accessoryMeshes.set("roof_lightbar", merged);
+    }
+
+    // 2) Heavy Stainless Front Bullbar (1 draw call!)
+    {
+      const parts: Mesh[] = [];
+      for (const by of [0.82, 1.18, 1.54]) {
+        const hBar = MeshBuilder.CreateCylinder("bbH", { diameter: 0.08, height: 2.18, tessellation: 10 }, scene);
+        hBar.rotation.z = Math.PI * 0.5;
+        hBar.position.set(0, by, 5.14);
+        paintVerts(hBar, 0.88, 0.91, 0.95);
+        parts.push(hBar);
+      }
+      for (const bx of [-0.52, 0.52, -1.06, 1.06]) {
+        const vBar = MeshBuilder.CreateCylinder("bbV", { diameter: 0.085, height: 0.92, tessellation: 10 }, scene);
+        vBar.position.set(bx, 1.18, 5.10);
+        paintVerts(vBar, 0.86, 0.90, 0.94);
+        parts.push(vBar);
+      }
+      for (const sx of [-1.06, 1.06]) {
+        const wing = MeshBuilder.CreateBox("bbW", { width: 0.08, height: 0.72, depth: 0.24 }, scene);
+        wing.position.set(sx, 1.18, 4.98);
+        paintVerts(wing, 0.82, 0.86, 0.90);
+        parts.push(wing);
+      }
+      const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+      merged.name = "cabAcc_front_bullbar";
+      merged.material = metalMat;
+      merged.useVertexColors = true;
+      merged.parent = this.cabGroup;
+      merged.isPickable = false;
+      merged.setEnabled(false);
+      this.accessoryMeshes.set("front_bullbar", merged);
+    }
+
+    // 3) Chrome Aero Sun Visor Trim (1 draw call!)
+    {
+      const parts: Mesh[] = [];
+      const blade = MeshBuilder.CreateBox("svBlade", { width: 2.34, height: 0.14, depth: 0.26 }, scene);
+      blade.position.set(0, 3.04, 4.66);
+      blade.rotation.x = 0.24;
+      paintVerts(blade, 0.88, 0.92, 0.96);
+      parts.push(blade);
+
+      for (const sx of [-1.14, 1.14]) {
+        const br = MeshBuilder.CreateBox("svBr", { width: 0.06, height: 0.16, depth: 0.22 }, scene);
+        br.position.set(sx, 3.04, 4.56);
+        paintVerts(br, 0.78, 0.82, 0.86);
+        parts.push(br);
+      }
+      const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+      merged.name = "cabAcc_sun_visor";
+      merged.material = metalMat;
+      merged.useVertexColors = true;
+      merged.parent = this.cabGroup;
+      merged.isPickable = false;
+      merged.setEnabled(false);
+      this.accessoryMeshes.set("sun_visor", merged);
+    }
+  }
+
+  /** Toggle equipped 3D cab accessories LIVE on the tractor cab! */
+  setCabAccessories(equipped: readonly AccessoryId[]): void {
+    this.equippedAccessories = [...equipped];
+    const set = new Set<AccessoryId>(equipped);
+    for (const [id, mesh] of this.accessoryMeshes) {
+      mesh.setEnabled(set.has(id));
+    }
+  }
+
+  getActivePaintId(): PaintId {
+    return this.activePaintId;
+  }
+
+  getEquippedAccessories(): readonly AccessoryId[] {
+    return this.equippedAccessories;
   }
 
   private mountCabInteriorGlb(container: Awaited<ReturnType<AssetManager["loadGlb"]>>): void {
@@ -967,6 +1163,23 @@ export class Truck {
     this.prevSpeed = 0;
     this.syncStateFromPhysics(this.lastSnap);
     this.syncMeshes();
+  }
+
+  /** Place the active trailer uncoupled on extended landing gear in a depot pickup bay! */
+  placeTrailerUncoupled(kingpinX: number, kingpinZ: number, trailerYaw: number) {
+    this.physics.placeTrailerUncoupled(kingpinX, kingpinZ, trailerYaw, this.groundHeightFn);
+    this.lastSnap = this.physics.getSnapshot();
+    this.syncStateFromPhysics(this.lastSnap);
+    this.syncMeshes();
+  }
+
+  setPowertrainSpec(spec: PowertrainSpec) {
+    this.physics.setPowertrainSpec(spec);
+    this.lastSnap = this.physics.getSnapshot();
+  }
+
+  getPowertrainSpec(): PowertrainSpec {
+    return this.physics.getPowertrainSpec();
   }
 
   setCargoMassTonnes(tonnes: number) {

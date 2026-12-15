@@ -74,20 +74,33 @@ export function trailerVariantForCargo(cargoZh: string, cargoEn = ""): TrailerVa
   if (
     text.includes("水泥") ||
     text.includes("砂石") ||
+    text.includes("河砂") ||
+    text.includes("骨材") ||
+    text.includes("瀝青") ||
+    text.includes("碎石") ||
     text.includes("建材") ||
     text.includes("cement") ||
     text.includes("sand") ||
     text.includes("gravel") ||
+    text.includes("asphalt") ||
     text.includes("aggregate")
   ) {
     return "tipper";
   }
 
   if (
+    text.includes("大理石") ||
+    text.includes("石材") ||
     text.includes("鋼材") ||
+    text.includes("鋼構") ||
     text.includes("機械") ||
+    text.includes("農機") ||
+    text.includes("原木") ||
+    text.includes("板材") ||
     text.includes("木材") ||
+    text.includes("marble") ||
     text.includes("timber") ||
+    text.includes("lumber") ||
     text.includes("steel") ||
     text.includes("machinery")
   ) {
@@ -97,10 +110,17 @@ export function trailerVariantForCargo(cargoZh: string, cargoEn = ""): TrailerVa
   if (
     text.includes("冷凍") ||
     text.includes("冷鏈") ||
+    text.includes("鮮魚") ||
+    text.includes("鮮奶") ||
+    text.includes("蔬果") ||
     text.includes("漁獲") ||
     text.includes("水果") ||
     text.includes("花卉") ||
     text.includes("茶葉") ||
+    text.includes("fish") ||
+    text.includes("milk") ||
+    text.includes("dairy") ||
+    text.includes("produce") ||
     text.includes("seafood") ||
     text.includes("cold") ||
     text.includes("fruit") ||
@@ -110,6 +130,6 @@ export function trailerVariantForCargo(cargoZh: string, cargoEn = ""): TrailerVa
     return "reefer";
   }
 
-  // Port / boxed goods, rice sacks, appliances, coffee beans -> 40 ft intermodal container
+  // Port / intermodal / electronics / appliances / rice / coffee -> 40 ft container
   return "container";
 }

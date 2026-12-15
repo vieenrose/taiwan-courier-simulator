@@ -10,8 +10,10 @@ import {
   stepDrivetrain,
   AIR_LOW_WARN_BAR,
   IDLE_RPM,
+  DEFAULT_POWERTRAIN_SPEC,
   type DrivetrainState,
   type GearIndex,
+  type PowertrainSpec,
   type TransmissionMode,
 } from "./drivetrainModel";
 import {
@@ -282,6 +284,7 @@ export class VehiclePhysics {
 
   // Drivetrain & cargo
   readonly drivetrain: DrivetrainState = createInitialDrivetrainState("auto");
+  powertrain: PowertrainSpec = DEFAULT_POWERTRAIN_SPEC;
   cargoMassTonnes = 0; // 0..35 t
 
   // Signals & lighting
@@ -320,10 +323,22 @@ export class VehiclePhysics {
     return TRACTOR_MASS_KG + EMPTY_TRAILER_MASS_KG + this.cargoMassTonnes * 1000;
   }
 
+  setPowertrainSpec(spec: PowertrainSpec): void {
+    this.powertrain = spec;
+    if (this.drivetrain.gearIndex > spec.gearCount) {
+      this.drivetrain.gearIndex = spec.gearCount as GearIndex;
+      this.drivetrain.targetGearIndex = spec.gearCount as GearIndex;
+    }
+  }
+
+  getPowertrainSpec(): PowertrainSpec {
+    return this.powertrain;
+  }
+
   setTransmissionMode(mode: TransmissionMode): void {
     this.drivetrain.mode = mode;
     if (mode === "sequential" && this.drivetrain.gearIndex === 0 && Math.abs(this.speed) > 0.5) {
-      this.drivetrain.gearIndex = pickBestGearForSpeed(this.speed, this.getTotalMassKg(), this.pitch);
+      this.drivetrain.gearIndex = pickBestGearForSpeed(this.speed, this.getTotalMassKg(), this.pitch, this.powertrain);
       this.drivetrain.targetGearIndex = this.drivetrain.gearIndex;
     }
   }
@@ -336,12 +351,12 @@ export class VehiclePhysics {
 
   shiftUp(): boolean {
     if (this.drivetrain.mode !== "sequential") return false;
-    return requestSequentialShift(this.drivetrain, 1, this.speed);
+    return requestSequentialShift(this.drivetrain, 1, this.speed, this.powertrain);
   }
 
   shiftDown(): boolean {
     if (this.drivetrain.mode !== "sequential") return false;
-    return requestSequentialShift(this.drivetrain, -1, this.speed);
+    return requestSequentialShift(this.drivetrain, -1, this.speed, this.powertrain);
   }
 
   retarderUp(): 0 | 1 | 2 | 3 {
@@ -390,7 +405,7 @@ export class VehiclePhysics {
     this.speed = Number.isFinite(speedMps) ? speedMps : 0;
     this.prevSpeed = this.speed;
     if (this.coupled) this.trailerSpeed = this.speed;
-    const g = pickBestGearForSpeed(this.speed, this.getTotalMassKg(), this.pitch);
+    const g = pickBestGearForSpeed(this.speed, this.getTotalMassKg(), this.pitch, this.powertrain);
     this.drivetrain.gearIndex = g;
     this.drivetrain.targetGearIndex = g;
     this.drivetrain.shiftTimer = 0;
@@ -400,6 +415,30 @@ export class VehiclePhysics {
       this.drivetrain.targetGearIndex = 0;
       this.drivetrain.rpm = IDLE_RPM;
       this.drivetrain.cruiseEnabled = false;
+    }
+  }
+
+  /**
+   * Place the trailer independently (uncoupled, parked on extended landing gear)
+   * at a specific kingpin world pose — used by Freight Market yard pickups!
+   */
+  placeTrailerUncoupled(
+    kingpinX: number,
+    kingpinZ: number,
+    trailerYaw: number,
+    getGroundHeight?: (wx: number, wz: number) => number,
+  ): void {
+    this.coupled = false;
+    this.landingGearDeploy = 1;
+    this.trailerYaw = wrapAngle(trailerYaw);
+    const fwd = worldForwardFromYaw(this.trailerYaw);
+    this.trailerKingpinX = kingpinX;
+    this.trailerKingpinZ = kingpinZ;
+    this.trailerX = kingpinX - fwd.x * KINGPIN_TO_TRAILER_AXLE_M;
+    this.trailerZ = kingpinZ - fwd.z * KINGPIN_TO_TRAILER_AXLE_M;
+    this.trailerSpeed = 0;
+    if (getGroundHeight) {
+      this.snapSuspensionToGround(getGroundHeight);
     }
   }
 
@@ -644,6 +683,7 @@ export class VehiclePhysics {
         totalMassKg,
         coupled: this.coupled,
         offroad: opts.offroad,
+        powertrain: this.powertrain,
       },
       dt,
     );

@@ -8,7 +8,7 @@ export const SIM_CONFIG = {
   fuelPriceNTperLitre: 30,
   towFeeNT: 1500,
   towFuelLitres: 60,
-  repairPriceNTperPct: 30,
+  repairPriceNTperPct: 45,
   refuelRateLitresPerSec: 25,
   repairRatePctPerSec: 25,
   restDurationSec: 4,
@@ -17,8 +17,10 @@ export const SIM_CONFIG = {
   fatigueWarningPct: 80,
   fatiguePenaltyPct: 10,
   cargoDamagePayCapPct: 50,
-  fineBaseNT: 600,
-  finePerKmhOverLimitNT: 80,
+  fineBaseNT: 1200,
+  finePerKmhOverLimitNT: 60,
+  fineMaxNT: 2500,
+  redLightFineNT: 1800,
   speedingToleranceKmh: 10,
   speedingSustainSec: 2,
   townLimitKmh: 40,
@@ -44,13 +46,14 @@ export function clampPct(v: number): number {
  * throttle at a standstill still drinks a little.
  */
 export function fuelLitresPerSec(o: {
-  speedMps: number; throttle: number; rpm: number; loaded: boolean;
+  speedMps: number; throttle: number; rpm: number; loaded: boolean; fuelMultiplier?: number;
 }): number {
   const shownKmPerSec = Math.abs(o.speedMps) * SIM_CONFIG.shownKmPerWorldMetre;
   const rpmFrac = Math.max(0, Math.min(1, (o.rpm - 650) / 1450));
   const per100Km = 27 + 6 * rpmFrac + 3 * Math.max(0, Math.min(1, o.throttle));
   const loadFactor = o.loaded ? 1.12 : 1.0;
-  return shownKmPerSec * (per100Km / 100) * loadFactor + Math.max(0, o.throttle) * 0.006;
+  const mult = o.fuelMultiplier ?? 1.0;
+  return (shownKmPerSec * (per100Km / 100) * loadFactor + Math.max(0, o.throttle) * 0.006) * mult;
 }
 
 /**
@@ -62,10 +65,10 @@ export function damageFromImpact(closingKmh: number): number {
   return Math.max(0.5, Math.min(12, (closingKmh - 5) * 0.3));
 }
 
-/** Fine for a triggered camera: base + per-km/h over the *limit*. */
+/** Fine for a triggered camera: base NT$ 1,200 + NT$ 60/kmh over limit, capped at NT$ 2,500. */
 export function fineForSpeed(limitKmh: number, speedKmh: number): number {
   const over = Math.max(0, Math.round(speedKmh - limitKmh));
-  return SIM_CONFIG.fineBaseNT + over * SIM_CONFIG.finePerKmhOverLimitNT;
+  return Math.min(SIM_CONFIG.fineMaxNT, SIM_CONFIG.fineBaseNT + over * SIM_CONFIG.finePerKmhOverLimitNT);
 }
 
 /** Cargo-damage pay penalty: damage% of gross, capped at 50% of gross. */
