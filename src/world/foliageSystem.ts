@@ -202,7 +202,7 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
       ctx.lineTo(bx, yTop);
       ctx.stroke();
 
-      const frondCols = ["#2e5f29", "#3a722e", "#468033", "#275324", "#558f3a"];
+      const frondCols = ["#26512a", "#2f6229", "#386e2e", "#21451f", "#467a34"];
       const pairs = 28;
       for (let i = 0; i < pairs; i++) {
         const t = i / (pairs - 1);
@@ -213,14 +213,14 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
           const ex = bx + side * span;
           const ey = py - span * 0.28 + side * 0;
           ctx.strokeStyle = frondCols[Math.floor(r() * frondCols.length)];
-          ctx.lineWidth = 5.5 - t * 2.2;
+          ctx.lineWidth = 7.5 - t * 2.6;
           ctx.beginPath();
           ctx.moveTo(bx, py);
           ctx.quadraticCurveTo(bx + side * span * 0.55, py - span * 0.34, ex, ey + span * droop * 0.28);
           ctx.stroke();
           // Fine leaflet sheen edge
-          ctx.strokeStyle = "rgba(155,198,95,0.28)";
-          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = "rgba(104,146,66,0.4)";
+          ctx.lineWidth = 2.0;
           ctx.beginPath();
           ctx.moveTo(bx + side * 6, py - 1);
           ctx.quadraticCurveTo(bx + side * span * 0.55, py - span * 0.36, ex * 0.96 + bx * 0.04, ey + span * droop * 0.22);
@@ -281,7 +281,7 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
           for (let p = 0; p < 12; p++) {
             const pa = -Math.PI * 0.5 + (r() - 0.5) * 0.95;
             const pl = 14 + r() * 24;
-            ctx.strokeStyle = r() > 0.45 ? "rgba(196,192,170,0.68)" : "rgba(168,166,144,0.62)";
+            ctx.strokeStyle = r() > 0.45 ? "rgba(178,172,148,0.5)" : "rgba(152,149,128,0.46)";
             ctx.lineWidth = 1.1;
             ctx.beginPath();
             ctx.moveTo(topX, topY);
@@ -388,9 +388,9 @@ function createDistantBillboardMaterial(scene: Scene): Material {
     };
 
     // Cell (0,0): Wide Banyan silhouette
-    drawBroadTree(0, 0, ["#1c3d20", "#275229", "#346831", "#487f39"], 102);
+    drawBroadTree(0, 0, ["#18341c", "#214626", "#2c5729", "#3d6c31"], 102);
     // Cell (1,0): Taller airy Acacia silhouette
-    drawBroadTree(256, 0, ["#224626", "#2f5d2f", "#417336", "#54873e"], 92);
+    drawBroadTree(256, 0, ["#1d3d20", "#294f29", "#37612e", "#487336"], 92);
     // Cell (0,1): Tall Betel-Nut Palm silhouette
     {
       const ox = 0, oy = 256;
@@ -412,7 +412,7 @@ function createDistantBillboardMaterial(scene: Scene): Material {
       }
     }
     // Cell (1,1): Dense subtropical hillside thicket / bamboo clump
-    drawBroadTree(256, 256, ["#1d4020", "#2b592b", "#3d7234", "#55893f"], 108);
+    drawBroadTree(256, 256, ["#19361b", "#244a24", "#33602c", "#487636"], 108);
 
     tex.hasAlpha = true;
     tex.wrapU = Texture.CLAMP_ADDRESSMODE;

@@ -440,16 +440,16 @@ export async function createRenderPipeline(
       ? 0.25 + day * 2.15
       : 0.18 + day * 4.42;
     const rainSunMul = 1 - rain * 0.68;
-    const tunnelSunMul = 1 - tunnelBlend * 0.97; // stark dark-bore contrast inside 玉長隧道!
+    const tunnelSunMul = 1 - tunnelBlend * 0.93; // stark dark-bore contrast inside 玉長隧道!
     const targetSunInt = clearSunInt * rainSunMul * tunnelSunMul;
 
     const clearHemiInt = IS_LOW
       ? 0.14 + day * 0.58
       : 0.085 + day * 0.405;
-    const tunnelHemiMul = 1 - tunnelBlend * 0.78;
+    const tunnelHemiMul = 1 - tunnelBlend * 0.60;
     const targetHemiInt = clearHemiInt * (1 - rain * 0.16) * tunnelHemiMul;
 
-    const targetEnvInt = (0.08 + day * 0.48) * (1 - rain * 0.28) * (1 - tunnelBlend * 0.85);
+    const targetEnvInt = (0.08 + day * 0.48) * (1 - rain * 0.28) * (1 - tunnelBlend * 0.66);
 
     if (immediate) {
       sun.intensity = targetSunInt;

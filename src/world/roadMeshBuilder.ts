@@ -492,7 +492,7 @@ export function getTunnelVaultMaterial(scene: Scene): StandardMaterial {
     const m = new StandardMaterial("tunnelVaultMat", scene);
     m.diffuseTexture = tex;
     m.diffuseColor = Color3.FromHexString("#6a7074");
-    m.emissiveColor = new Color3(0.015, 0.015, 0.014); // authentic dark bore contrast!
+    m.emissiveColor = new Color3(0.035, 0.036, 0.034); // faint bore readability under lamp pools
     m.specularColor = new Color3(0.14, 0.14, 0.15);
     m.specularPower = 28;
     m.backFaceCulling = false;
@@ -543,7 +543,7 @@ export function getTunnelDadoMaterial(scene: Scene): StandardMaterial {
     const m = new StandardMaterial("tunnelDadoMat", scene);
     m.diffuseTexture = tex;
     m.diffuseColor = Color3.FromHexString("#9aa0a4");
-    m.emissiveColor = new Color3(0.025, 0.026, 0.024);
+    m.emissiveColor = new Color3(0.055, 0.057, 0.055);
     m.specularColor = new Color3(0.22, 0.22, 0.24);
     m.specularPower = 38;
     m.backFaceCulling = false;
@@ -590,6 +590,7 @@ export function getTunnelLightPoolMaterial(scene: Scene): StandardMaterial {
     m.disableDepthWrite = true;
     m.backFaceCulling = false;
     m.alpha = 0.62;
+    m.alpha = 0.8;
     m.alphaMode = Constants.ALPHA_ADD;
     return m;
   });
@@ -1683,7 +1684,7 @@ export function buildTunnelBundle(
         const lamp = MeshBuilder.CreateBox("tLamp", { width: 0.45, height: 0.16, depth: 3.4 }, scene);
         lamp.position.set(
           samp.x + samp.rx * 2.2 * side,
-          samp.y + 5.75,
+          samp.y + 6.0,
           samp.z + samp.rz * 2.2 * side,
         );
         lamp.rotation.y = samp.yaw;

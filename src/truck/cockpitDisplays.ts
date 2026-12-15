@@ -82,11 +82,11 @@ export class CockpitDisplays {
     clusterMat.specularColor = new Color3(0, 0, 0);
     clusterMat.disableLighting = true;
 
-    const clusterPlane = MeshBuilder.CreatePlane("cockpitClusterScreen", { width: 0.66, height: 0.27 }, scene);
+    const clusterPlane = MeshBuilder.CreatePlane("cockpitClusterScreen", { width: 0.66, height: 0.25 }, scene);
     clusterPlane.material = clusterMat;
-    // Recessed inside the bevelled binnacle hood, larger and tilted up toward
-    // the driver eye so both analog dials frame the wheel properly.
-    clusterPlane.position.set(-0.62, 2.09, 4.45);
+    // Recessed inside the bevelled binnacle hood, raised clear of the dash
+    // tier top surface so the full dial pair stays visible from the eye point.
+    clusterPlane.position.set(-0.62, 2.17, 4.45);
     clusterPlane.rotation.set(0.28, 0, 0);
     clusterPlane.parent = cabAirRideParent;
     clusterPlane.isPickable = false;

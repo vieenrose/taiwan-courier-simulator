@@ -114,11 +114,11 @@ void main() {
   // Two-scale wave normals at an irrational ratio (eps vs eps*e): broad
   // swell facets plus fine chop, distance-faded so distant water stays calm
   // and horizon-dissolved instead of sparkling noise.
-  float eps = mix(0.55, 2.1, clamp(dist / 1500.0, 0.0, 1.0));
+  float eps = mix(0.55, 3.4, clamp(dist / 1500.0, 0.0, 1.0));
   float h0 = waveHeight(p, uTime);
-  float nearFade = 1.0 - clamp(dist / 2200.0, 0.0, 1.0);
-  float nScaleNear = mix(0.30, 0.52, nearFade);
-  float nScaleFar = mix(0.55, 0.85, nearFade);
+  float nearFade = 1.0 - clamp(dist / 1300.0, 0.0, 1.0);
+  float nScaleNear = mix(0.16, 0.50, nearFade);
+  float nScaleFar = mix(0.50, 0.85, nearFade);
   vec3 nFine = waveNormal(p, uTime, eps, nScaleNear * 3.4);
   vec3 nSwell = waveNormal(p, uTime, eps * 2.71828, nScaleFar * 3.4);
   vec3 N = normalize(mix(nSwell, nFine, 0.55));

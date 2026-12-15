@@ -316,12 +316,13 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           soilSlopeW *= (0.38 + 0.52 * macroMd);
 
           // 3) Fractured grey Taiwanese slate/schist rock (TRUE TRIPLANAR above ~41° slope — ZERO zebra banding!)
-          vec3 rockClose = ttsTriplanar(uRockSampler, vPositionW, wN, 0.048);
+          vec3 rockClose = ttsTriplanar(uRockSampler, vPositionW, wN, 0.085);
           vec3 rockMacro = ttsTriplanar(uRockSampler, vPositionW + vec3(19.0, 7.0, -13.0), wN, 0.014);
-          vec3 colRock = mix(rockClose, rockMacro, 0.42);
+          vec3 colRock = mix(rockClose, rockMacro, 0.30);
           float rockLuma = dot(colRock, vec3(0.299, 0.587, 0.114));
-          // Subtle noise-broken geological fracture tone (no uniform horizontal stripes!)
-          float rockVar = 0.88 + 0.20 * macroHi + 0.06 * sin(vPositionW.y * 0.18 + vPositionW.x * 0.04 + macroLo * 14.0);
+          // Noise-broken fracture tone + faint geological bedding (broad, soft)
+          float rockVar = 0.86 + 0.26 * macroHi + 0.05 * sin(vPositionW.y * 0.18 + vPositionW.x * 0.04 + macroLo * 14.0)
+                        + 0.045 * sin(vPositionW.y * 0.55 + macroLo * 7.0);
           colRock = mix(vec3(rockLuma), colRock, 0.34) * vec3(0.78, 0.82, 0.84) * rockVar;
           colRock *= mix(vec3(0.92, 0.98, 1.07), vec3(1.06, 0.98, 0.87), macroVLo);
           // Humid subtropical moss & ferns clinging to fractured cliff ledges
@@ -357,22 +358,22 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
             // Authentic Chishang / Yuli patchwork: flooded / young-shoot /
             // mature / golden parcels, each with its own crop state.
             vec3 cFlood  = vec3(0.17, 0.30, 0.26);
-            vec3 cYoung  = vec3(0.30, 0.58, 0.22);
+            vec3 cYoung  = vec3(0.35, 0.63, 0.22);
             vec3 cMature = vec3(0.21, 0.47, 0.19);
             vec3 cGolden = vec3(0.52, 0.54, 0.22);
             float stateRnd = mix(pRnd, subRnd, step(0.5, pRnd2) * 0.55);
-            vec3 paddyCol = stateRnd < 0.26
-              ? mix(cFlood, cYoung, stateRnd / 0.26)
+            vec3 paddyCol = stateRnd < 0.34
+              ? mix(cFlood, cYoung, stateRnd / 0.34)
               : stateRnd < 0.78
-                ? mix(cYoung, cMature, (stateRnd - 0.26) / 0.52)
+                ? mix(cYoung, cMature, (stateRnd - 0.34) / 0.44)
                 : mix(cMature, cGolden, (stateRnd - 0.78) / 0.22);
-            float isFloodedRaw = 1.0 - smoothstep(0.0, 0.27, stateRnd);
+            float isFloodedRaw = 1.0 - smoothstep(0.0, 0.34, stateRnd);
 
             // Young-shoot rows: wavy planting stripes along the parcel's long
             // axis, broken by noise so they read as seedlings, not texture.
             float shootRow = fract(pLoc.y * 11.0 + ttsNoise2(fUV * 0.35) * 0.35);
             float shootMask = smoothstep(0.18, 0.42, shootRow) * smoothstep(0.85, 0.6, shootRow);
-            float shootAmt = (1.0 - isFloodedRaw) * (stateRnd > 0.26 && stateRnd < 0.62 ? 1.0 : 0.35);
+            float shootAmt = (1.0 - isFloodedRaw) * (stateRnd > 0.34 && stateRnd < 0.62 ? 1.0 : 0.35);
             paddyCol *= 1.0 - shootAmt * shootMask * 0.30;
             paddyCol += vec3(0.03, 0.06, 0.015) * shootAmt * shootMask;
 
@@ -401,7 +402,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
               vec3 viewDir = normalize(vEyePosition.xyz - vPositionW);
               float fres = pow(1.0 - max(dot(wN, viewDir), 0.0), 3.0);
               paddyWaterSheen = isFlooded * (0.26 + 0.62 * fres + 0.06 * sin(uTime * 0.8 + pRnd * 20.0));
-              vec3 skyWater = mix(floodCol, uHazeColor * 1.08, 0.42 + 0.5 * fres);
+              vec3 skyWater = mix(floodCol, uHazeColor * 1.12, 0.52 + 0.48 * fres);
               paddyCol = mix(paddyCol, skyWater, clamp(paddyWaterSheen, 0.0, 1.0) * 0.78);
             }
 

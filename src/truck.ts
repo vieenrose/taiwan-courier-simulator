@@ -203,7 +203,7 @@ function createTireRubberMaterial(scene: Scene): Material {
   const S = 256;
   const alb = new DynamicTexture("tireRubberAlbedo", { width: S, height: S }, scene, true);
   const ctx = alb.getContext() as CanvasRenderingContext2D;
-  ctx.fillStyle = "#34383d"; // vulcanized charcoal rubber (never crushed pitch black!)
+  ctx.fillStyle = "#3a3f45"; // vulcanized charcoal rubber (never crushed pitch black!)
   ctx.fillRect(0, 0, S, S);
   // Subtle rubber grain & road dust across tread & sidewall
   let s = 9091;
@@ -252,7 +252,7 @@ function createTireRubberMaterial(scene: Scene): Material {
   m.bumpTexture.level = 1.05;
   m.metallic = 0.0;
   m.roughness = 0.75;
-  m.environmentIntensity = 0.55;
+  m.environmentIntensity = 0.85;
   return m;
 }
 
@@ -640,18 +640,18 @@ export class Truck {
     let metalMat: Material;
     if (USE_PBR) {
       const mp = new PBRMaterial("cockpitDashPebbleMat", scene);
-      mp.albedoColor = new Color3(0.135, 0.15, 0.165);
+      mp.albedoColor = new Color3(0.07, 0.078, 0.085);
       mp.bumpTexture = grain;
       mp.metallic = 0.0;
       mp.roughness = 0.93;
-      mp.environmentIntensity = 0.18;
+      mp.environmentIntensity = 0.12;
       mp.maxSimultaneousLights = 6;
       matteMat = mp;
       const mt = new PBRMaterial("cockpitDashMetalMat", scene);
-      mt.albedoColor = new Color3(0.5, 0.54, 0.58);
+      mt.albedoColor = new Color3(0.30, 0.33, 0.36);
       mt.metallic = 0.85;
-      mt.roughness = 0.42;
-      mt.environmentIntensity = 0.5;
+      mt.roughness = 0.45;
+      mt.environmentIntensity = 0.35;
       mt.maxSimultaneousLights = 6;
       metalMat = mt;
     } else {
@@ -693,7 +693,7 @@ export class Truck {
     box(matteParts, "dashCheekR", 0.05, 0.28, 0.28, -0.26, 2.11, 4.43);
     box(matteParts, "dashLedge", 0.72, 0.035, 0.20, -0.62, 1.95, 4.40, -0.25);
     box(matteParts, "dashClusterBack", 0.70, 0.30, 0.02, -0.62, 2.09, 4.49);
-    box(metalParts, "dashBrowTrim", 0.70, 0.018, 0.02, -0.62, 2.195, 4.295, 0.38);
+    box(metalParts, "dashBrowTrim", 0.70, 0.018, 0.02, -0.62, 2.27, 4.33, 0.38);
 
     // --- Angled centre faceplate under the GPS + shelf ---
     box(matteParts, "dashFaceplate", 0.52, 0.34, 0.035, 0.02, 1.97, 4.31, -0.12, -0.32);
@@ -732,10 +732,9 @@ export class Truck {
     box(metalParts, "dashGrabMountL", 0.03, 0.03, 0.05, 0.76, 2.03, 4.24);
     box(metalParts, "dashGrabMountR", 0.03, 0.03, 0.05, 1.08, 2.03, 4.24);
 
-    // --- Long dash seams following the GLB tier front faces ---
-    box(matteParts, "dashSeamTop", 2.16, 0.016, 0.022, 0, 2.065, 4.125);
-    box(matteParts, "dashSeamLow", 2.14, 0.014, 0.02, 0, 1.70, 4.17);
+    // --- Passenger-side dash trim strip (kept clear of the cluster sightline) ---
     box(metalParts, "dashPassTrim", 0.9, 0.02, 0.018, 0.62, 2.0, 4.19);
+
 
     const mergedMatte = Mesh.MergeMeshes(matteParts, true, true, undefined, false, false);
     if (mergedMatte) {
@@ -931,10 +930,10 @@ export class Truck {
       } else if (key === "TruckMetallic") {
         // Brushed aluminium / chrome: brighter polished rims & tanks with a
         // whisper of emissive lift so deep-dished rims never read as holes.
-        srcMat.metallic = 0.9;
-        srcMat.roughness = 0.32;
-        srcMat.environmentIntensity = 1.6;
-        srcMat.emissiveColor.set(0.045, 0.047, 0.052);
+        srcMat.metallic = 0.65;
+        srcMat.roughness = 0.28;
+        srcMat.environmentIntensity = 1.7;
+        srcMat.emissiveColor.set(0.09, 0.095, 0.10);
       } else if (key === "TruckGlassClear") {
         srcMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
         srcMat.alphaMode = Constants.ALPHA_COMBINE;
