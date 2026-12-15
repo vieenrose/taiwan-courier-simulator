@@ -87,6 +87,7 @@ export class SimSession {
   private routeTargetDepotId = "";
   private routeCursor = 0;
   private routeCheckAccum = 0;
+  private rerouteCooldownSec = 0;
   private remainingRouteDistM = 0;
   private nextTurnHint: NextTurnHint | null = null;
 
@@ -389,10 +390,11 @@ export class SimSession {
     this.routeTargetDepotId = target.id;
     this.activeRoute = world.findRouteFromPosToDepot(truck.x, truck.z, target.id, this.routePreference);
     this.routeCursor = 0;
-    this.updateRouteProgress();
+    this.rerouteCooldownSec = 2.5;
+    this.updateRouteProgress(false);
   }
 
-  private updateRouteProgress(): void {
+  private updateRouteProgress(allowReroute = true): void {
     const { truck } = this.deps;
     const route = this.activeRoute;
     const job = this.jobs.getState();
@@ -454,8 +456,8 @@ export class SimSession {
     }
     this.nextTurnHint = hint;
 
-    // Auto-reroute if player drove > 75 m off the planned route (not inside a depot yard)
-    if (Math.sqrt(bestDistSq) > 75 && straightDist > 60) {
+    // Auto-reroute if player drove > 75 m off the planned route (never recursively, and with 2.5s cooldown when off-road!)
+    if (allowReroute && this.rerouteCooldownSec <= 0 && Math.sqrt(bestDistSq) > 75 && straightDist > 60) {
       this.recomputeActiveRoute(true);
     }
   }
@@ -483,10 +485,11 @@ export class SimSession {
       if (targetDep.id !== this.routeTargetDepotId) {
         this.recomputeActiveRoute(true);
       }
+      if (this.rerouteCooldownSec > 0) this.rerouteCooldownSec = Math.max(0, this.rerouteCooldownSec - dt);
       this.routeCheckAccum += dt;
       if (this.routeCheckAccum >= 0.12) {
         this.routeCheckAccum = 0;
-        this.updateRouteProgress();
+        this.updateRouteProgress(true);
       }
 
       let input = this.gatherInput();

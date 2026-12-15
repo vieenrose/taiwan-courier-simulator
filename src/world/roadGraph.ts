@@ -173,6 +173,7 @@ export interface RouteResult {
   readonly steps: readonly RouteStep[];
   readonly totalLengthM: number;
   readonly estimatedTimeSec: number;
+  readonly weightedCost: number;
   readonly instructions: readonly RouteInstruction[];
   /** Dense right-hand-lane polyline following the full route for GPS rendering & autopilot. */
   readonly polyline: readonly RoutePolylinePoint[];
@@ -772,17 +773,18 @@ export class RoadGraph {
   }
 
   /** Corridor cost weight for A* route preference. */
-  private edgeCost(edge: RoadEdge, pref: RoutePreference): number {
-    const baseSec = edge.length / (edge.speedLimitKmh / 3.6);
+  private edgeCost(edge: RoadEdge, pref: RoutePreference, lengthOverride?: number): number {
+    const len = lengthOverride ?? edge.length;
+    const baseSec = len / (edge.speedLimitKmh / 3.6);
     if (pref === "coastal") {
-      if (edge.routeCode === "台11線") return baseSec * 0.72;
-      if (edge.routeCode === "台9線") return baseSec * 1.55;
+      if (edge.routeCode === "台11線") return baseSec * 0.60;
+      if (edge.routeCode === "台9線") return baseSec * 2.10;
       return baseSec * 1.15;
     }
     if (pref === "valley") {
-      if (edge.routeCode === "台9線") return baseSec * 0.72;
-      if (edge.routeCode === "台11線") return baseSec * 1.55;
-      return baseSec * 1.15;
+      if (edge.routeCode === "台9線") return baseSec * 0.60;
+      if (edge.routeCode === "台11線") return baseSec * 2.15;
+      return baseSec * 0.95;
     }
     return baseSec;
   }
@@ -808,6 +810,7 @@ export class RoadGraph {
         steps: [],
         totalLengthM: 0,
         estimatedTimeSec: 0,
+        weightedCost: Infinity,
         instructions: [],
         polyline: [],
       };
@@ -822,6 +825,7 @@ export class RoadGraph {
         steps: [],
         totalLengthM: 0,
         estimatedTimeSec: 0,
+        weightedCost: 0,
         instructions: [],
         polyline: [],
       };
@@ -832,7 +836,7 @@ export class RoadGraph {
       const n = this.nodeById.get(nodeId)!;
       return (
         (Math.hypot(n.position.x - goalNode.position.x, n.position.z - goalNode.position.z) / maxSpeedMps) *
-        0.7
+        0.55
       );
     };
 
@@ -899,6 +903,7 @@ export class RoadGraph {
       steps: [],
       totalLengthM: 0,
       estimatedTimeSec: 0,
+      weightedCost: Infinity,
       instructions: [],
       polyline: [],
     };
@@ -906,7 +911,7 @@ export class RoadGraph {
 
   /**
    * Compute an optimal A* route from an arbitrary world XZ position to a destination node or depot node.
-   * Evaluates starting along BOTH directions of the nearest road edge to avoid unnecessary backtracking!
+   * Evaluates starting along BOTH directions of the nearest road edge using corridor-weighted cost!
    */
   findRouteFromPos(
     x: number,
@@ -925,6 +930,7 @@ export class RoadGraph {
         steps: [],
         totalLengthM: 0,
         estimatedTimeSec: 0,
+        weightedCost: Infinity,
         instructions: [],
         polyline: [],
       };
@@ -934,14 +940,14 @@ export class RoadGraph {
     const remForward = Math.max(0, q.edge.length - q.s);
     const routeA = this.findRoute(q.edge.toNode, destNodeId, preference);
     const costA = routeA.found
-      ? (remForward / (q.edge.speedLimitKmh / 3.6)) + routeA.estimatedTimeSec
+      ? this.edgeCost(q.edge, preference, remForward) + routeA.weightedCost
       : Infinity;
 
     // Option B: head backward along q.edge toward q.edge.fromNode
     const remBack = Math.max(0, q.s);
     const routeB = this.findRoute(q.edge.fromNode, destNodeId, preference);
     const costB = routeB.found
-      ? (remBack / (q.edge.speedLimitKmh / 3.6)) + routeB.estimatedTimeSec
+      ? this.edgeCost(q.edge, preference, remBack) + routeB.weightedCost
       : Infinity;
 
     if (!Number.isFinite(costA) && !Number.isFinite(costB)) {
@@ -1053,7 +1059,7 @@ export class RoadGraph {
     const candB = buildWithFinal(rTo, -1, destEdge.length - depot.edgeS);
     if (!candA.found) return candB;
     if (!candB.found) return candA;
-    return candA.estimatedTimeSec <= candB.estimatedTimeSec ? candA : candB;
+    return candA.weightedCost <= candB.weightedCost ? candA : candB;
   }
 
   private finalizeRoute(
@@ -1064,6 +1070,7 @@ export class RoadGraph {
   ): RouteResult {
     let totalLengthM = 0;
     let estimatedTimeSec = 0;
+    let weightedCost = 0;
     const instructions: RouteInstruction[] = [];
     const polyline: RoutePolylinePoint[] = [];
 
@@ -1125,6 +1132,7 @@ export class RoadGraph {
 
       totalLengthM += stepDist;
       estimatedTimeSec += stepDist / (edge.speedLimitKmh / 3.6);
+      weightedCost += this.edgeCost(edge, preference, stepDist);
     }
 
     const goal = this.nodeById.get(toNodeId);
@@ -1149,6 +1157,7 @@ export class RoadGraph {
       steps,
       totalLengthM,
       estimatedTimeSec,
+      weightedCost,
       instructions,
       polyline,
     };

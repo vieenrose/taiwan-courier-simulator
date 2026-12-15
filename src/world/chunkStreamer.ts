@@ -284,7 +284,7 @@ export class ChunkStreamer {
   private readonly terrainMat: StandardMaterial;
   private readonly chunkMetaMap = new Map<string, ChunkMeta>();
   private readonly builtChunks = new Map<string, BuiltChunk>();
-  private readonly distantChunks: Mesh[] = [];
+  private readonly distantChunks: { scx: number; scz: number; cx: number; cz: number; mesh: Mesh }[] = [];
   private readonly heroStructMeshes: Mesh[] = [];
   private readonly heroStructShadowCasters: Mesh[] = [];
 
@@ -448,35 +448,42 @@ export class ChunkStreamer {
   }
 
   /**
-   * Build coarse 1,440 m distant mountain backdrop super-chunks spanning the entire
-   * Central Mountain Range (中央山脈) & Coastal Range (海岸山脈) so majestic green
-   * mountain horizons remain unbroken 4+ km away (~5–8 draw calls in frustum!).
+   * Build 720 m (2x2 detail chunks) distant mountain backdrop super-chunks spanning
+   * Central Mountain Range (中央山脈) & Coastal Range (海岸山脈).
+   * Mutually exclusive with active 360 m detail chunks -> ZERO coarse triangles ever
+   * overlap roads, depots, junctions, bridges, or tunnel portals!
    */
   private buildDistantMountainBackdrop(): void {
-    const superSize = 1440;
-    const minX = -4680;
-    const maxX = 2520;
-    const minZ = -5760;
-    const maxZ = 5760;
-    const subs = IS_LOW ? 8 : 11;
+    const superSize = CHUNK_SIZE_M * 2; // 720 m = exact 2x2 detail chunks
+    const minScx = Math.floor(-4680 / superSize);
+    const maxScx = Math.floor(1800 / superSize);
+    const minScz = Math.floor(-5400 / superSize);
+    const maxScz = Math.floor(5400 / superSize);
+    const subs = IS_LOW ? 6 : 8;
 
-    for (let x = minX; x < maxX; x += superSize) {
-      for (let z = minZ; z < maxZ; z += superSize) {
-        // Skip pure open-ocean distant super-chunks east of coastline
-        if (x > 1750) continue;
+    for (let scx = minScx; scx <= maxScx; scx++) {
+      const minX = scx * superSize;
+      for (let scz = minScz; scz <= maxScz; scz++) {
+        const minZ = scz * superSize;
         const patch = buildTerrainPatchMesh(this.scene, this.field, {
-          name: `distantTerrain_${x}_${z}`,
-          minX: x,
-          maxX: x + superSize,
-          minZ: z,
-          maxZ: z + superSize,
+          name: `distantTerrain_${scx}_${scz}`,
+          minX,
+          maxX: minX + superSize,
+          minZ,
+          maxZ: minZ + superSize,
           subdivisions: subs,
           material: this.terrainMat,
-          yOffset: -2.6, // cleanly below active 360 m detail chunks -> zero z-fighting!
+          yOffset: 0,
           cutTunnelPortals: false,
           receiveShadows: false,
         });
-        this.distantChunks.push(patch);
+        this.distantChunks.push({
+          scx,
+          scz,
+          cx: minX + superSize * 0.5,
+          cz: minZ + superSize * 0.5,
+          mesh: patch,
+        });
       }
     }
   }
@@ -546,51 +553,56 @@ export class ChunkStreamer {
     this.updateStreaming(x, z, true);
   }
 
-  /** Update active spatial chunks around `(x, z)` (amortized during normal driving). */
+  /** Update active spatial chunks around `(x, z)` aligned to exact 720 m (2x2) super-cells. */
   updateStreaming(x: number, z: number, immediate = false): void {
-    const ccx = Math.floor(x / CHUNK_SIZE_M);
-    const ccz = Math.floor(z / CHUNK_SIZE_M);
-    if (!immediate && ccx === this.lastCenterCx && ccz === this.lastCenterCz && !this.activeSetDirty) {
+    const superSize = CHUNK_SIZE_M * 2;
+    const pscx = Math.floor(x / superSize);
+    const pscz = Math.floor(z / superSize);
+    if (!immediate && pscx === this.lastCenterCx && pscz === this.lastCenterCz && !this.activeSetDirty) {
       return;
     }
 
     this.seq++;
-    const radChunks = Math.ceil(this.activeRadiusM / CHUNK_SIZE_M);
+    // 3x3 super-cells (6x6 = 36 detail 360 m chunks -> 720..1,440 m full detail around truck!)
+    const superRad = 1;
     const desiredKeys = new Set<string>();
     const missingToBuild: { cx: number; cz: number; distSq: number }[] = [];
 
-    for (let dz = -radChunks; dz <= radChunks; dz++) {
-      for (let dx = -radChunks; dx <= radChunks; dx++) {
-        const cx = ccx + dx;
-        const cz = ccz + dz;
-        const centerX = (cx + 0.5) * CHUNK_SIZE_M;
-        const centerZ = (cz + 0.5) * CHUNK_SIZE_M;
-        // Skip empty deep-ocean chunks far east of coastline (ocean mesh already covers sea)
-        if (centerX > 1850) continue;
-        // Skip far outside East Taiwan bounds
-        if (centerX < -4200 || centerZ < -5200 || centerZ > 5200) continue;
+    for (let dsz = -superRad; dsz <= superRad; dsz++) {
+      for (let dsx = -superRad; dsx <= superRad; dsx++) {
+        const scx = pscx + dsx;
+        const scz = pscz + dsz;
+        for (let subZ = 0; subZ < 2; subZ++) {
+          for (let subX = 0; subX < 2; subX++) {
+            const cx = scx * 2 + subX;
+            const cz = scz * 2 + subZ;
+            const centerX = (cx + 0.5) * CHUNK_SIZE_M;
+            const centerZ = (cz + 0.5) * CHUNK_SIZE_M;
+            // Skip pure deep-ocean chunks far east of coastline
+            if (centerX > 2050) continue;
+            if (centerX < -4600 || centerZ < -5400 || centerZ > 5400) continue;
 
-        const dSq = (centerX - x) * (centerX - x) + (centerZ - z) * (centerZ - z);
-        if (dSq > (this.activeRadiusM + CHUNK_SIZE_M * 0.5) ** 2) continue;
-
-        const key = this.chunkKey(cx, cz);
-        desiredKeys.add(key);
-        const existing = this.builtChunks.get(key);
-        if (existing) {
-          existing.lastUsedSeq = this.seq;
-          if (!existing.active) {
-            this.setChunkActive(existing, true);
-            this.activeSetDirty = true;
+            const dSq = (centerX - x) * (centerX - x) + (centerZ - z) * (centerZ - z);
+            const key = this.chunkKey(cx, cz);
+            desiredKeys.add(key);
+            const existing = this.builtChunks.get(key);
+            if (existing) {
+              existing.lastUsedSeq = this.seq;
+              if (!existing.active) {
+                this.setChunkActive(existing, true);
+                this.activeSetDirty = true;
+              }
+            } else {
+              missingToBuild.push({ cx, cz, distSq: dSq });
+            }
           }
-        } else {
-          missingToBuild.push({ cx, cz, distSq: dSq });
         }
       }
     }
 
-    // Build nearest missing chunks (all if immediate, up to 3/frame while driving so zero hitch!)
+    // Build nearest missing chunks (all if immediate, up to 4/frame while driving so zero hitch!)
     missingToBuild.sort((a, b) => a.distSq - b.distSq);
-    const maxBuildThisFrame = immediate ? missingToBuild.length : 3;
+    const maxBuildThisFrame = immediate ? missingToBuild.length : 4;
     for (let i = 0; i < Math.min(maxBuildThisFrame, missingToBuild.length); i++) {
       const item = missingToBuild[i];
       const built = this.buildChunk(item.cx, item.cz);
@@ -599,11 +611,35 @@ export class ChunkStreamer {
       this.activeSetDirty = true;
     }
 
-    // Deactivate chunks outside active radius (keep in LRU cache up to 75 chunks, dispose oldest beyond 85)
+    // Deactivate detail chunks outside the active 3x3 super-cell block
     for (const [, chunk] of this.builtChunks) {
       if (!desiredKeys.has(chunk.meta.key) && chunk.active) {
         this.setChunkActive(chunk, false);
         this.activeSetDirty = true;
+      }
+    }
+
+    // Toggle distant 720 m super-chunks: strictly OFF whenever covered by active detail block,
+    // ON strictly outside up to 4,600 m so majestic mountain ranges fill the horizon with ZERO overlap!
+    const distantMaxDistSq = (IS_LOW ? 2800 : 4600) ** 2;
+    for (const dc of this.distantChunks) {
+      const inDetailBlock =
+        Math.abs(dc.scx - pscx) <= superRad && Math.abs(dc.scz - pscz) <= superRad;
+      if (inDetailBlock) {
+        // Hide coarse distant tile as soon as its child detail chunks exist
+        const k00 = this.chunkKey(dc.scx * 2, dc.scz * 2);
+        const k10 = this.chunkKey(dc.scx * 2 + 1, dc.scz * 2);
+        const k01 = this.chunkKey(dc.scx * 2, dc.scz * 2 + 1);
+        const k11 = this.chunkKey(dc.scx * 2 + 1, dc.scz * 2 + 1);
+        const anyBuilt =
+          this.builtChunks.has(k00) ||
+          this.builtChunks.has(k10) ||
+          this.builtChunks.has(k01) ||
+          this.builtChunks.has(k11);
+        dc.mesh.setEnabled(!anyBuilt);
+      } else {
+        const dSq = (dc.cx - x) * (dc.cx - x) + (dc.cz - z) * (dc.cz - z);
+        dc.mesh.setEnabled(dSq <= distantMaxDistSq);
       }
     }
 
@@ -619,8 +655,8 @@ export class ChunkStreamer {
     }
 
     if (missingToBuild.length <= maxBuildThisFrame) {
-      this.lastCenterCx = ccx;
-      this.lastCenterCz = ccz;
+      this.lastCenterCx = pscx;
+      this.lastCenterCz = pscz;
     }
 
     if (this.activeSetDirty) {
@@ -667,12 +703,8 @@ export class ChunkStreamer {
     const poleMats: number[] = [];
 
     // 1. Heightmapped 4-channel splatmap terrain patch
-    const hasRoad = meta.roadSlices.length > 0 || meta.depots.length > 0 || meta.junctions.length > 0;
-    const subs = meta.hasTunnelPortal
-      ? 36
-      : hasRoad
-        ? (IS_LOW ? 20 : 28)
-        : (IS_LOW ? 10 : 14);
+    // Uniform edge subdivision (24 on Med/High, 16 on Low; 36 only on tunnel portal chunks) prevents T-junction cracks!
+    const subs = meta.hasTunnelPortal ? 36 : IS_LOW ? 16 : 24;
 
     const terrainPatch = buildTerrainPatchMesh(this.scene, this.field, {
       name: `terrainChunk_${cx}_${cz}`,
@@ -812,16 +844,21 @@ export class ChunkStreamer {
     }
 
     // 2) Flat concrete depot terrace pad (strictly off active traffic lanes!)
+    const reg = MaterialRegistry.forScene(scene);
+    const sharedApronMat = reg.getOrCreate("chunkDepotApronMat", () => depotApronMaterial(scene, "depotApronShared"));
+    const sharedWhMat = reg.getOrCreate("chunkDepotWhMat", () => buildingMaterial(scene, "depotWhMat", "#d9d4c7", 2, 6));
+    const sharedRoofMat = reg.getOrCreate("chunkDepotRoofMat", () => roofMaterial(scene, "depotRoofShared", "#6e747a"));
+    const sharedDoorMat = reg.getOrCreate("chunkDepotDoorMat", () => rollerDoorMaterial(scene, "depotRollerDoorShared"));
+
     const pad = MeshBuilder.CreateBox(`depotPad_${dep.id}_pad`, { width: 32, height: 0.06, depth: 54 }, scene);
     pad.position.copyFrom(place(0, 4.5, 0.01));
     pad.rotation.y = dep.yaw;
-    pad.material = depotApronMaterial(scene, "depotApronShared");
+    pad.material = sharedApronMat;
     pad.receiveShadows = true;
     pad.isPickable = false;
     mergeableMeshes.push(pad);
 
     // 3) Weighbridge deck plate strictly inside the yard (off active highway lanes!)
-    const reg = MaterialRegistry.forScene(scene);
     const wbDeck = MeshBuilder.CreateBox(`depotWeighbridge_${dep.id}`, { width: 4.2, height: 0.06, depth: 15.5 }, scene);
     wbDeck.position.copyFrom(place(-1.5, -1.2, 0.05));
     wbDeck.rotation.y = dep.yaw;
@@ -833,7 +870,7 @@ export class ChunkStreamer {
     const wh = MeshBuilder.CreateBox(`depotWarehouse_${dep.id}`, { width: 13.5, height: 8.6, depth: 26 }, scene);
     wh.position.copyFrom(place(2, 13.5, 4.3));
     wh.rotation.y = dep.yaw;
-    wh.material = buildingMaterial(scene, "depotWhMat", "#d9d4c7", 2, 6);
+    wh.material = sharedWhMat;
     wh.receiveShadows = true;
     mergeableMeshes.push(wh);
     shadowCasters.push(wh);
@@ -841,7 +878,7 @@ export class ChunkStreamer {
     const roof = MeshBuilder.CreateBox(`depotRoof_${dep.id}`, { width: 14.3, height: 0.7, depth: 26.8 }, scene);
     roof.position.copyFrom(place(2, 13.5, 8.95));
     roof.rotation.y = dep.yaw;
-    roof.material = roofMaterial(scene, "depotRoofShared", "#6e747a");
+    roof.material = sharedRoofMat;
     mergeableMeshes.push(roof);
 
     // Loading bay roller door facing the yard (-outward)
@@ -849,7 +886,7 @@ export class ChunkStreamer {
     const door = MeshBuilder.CreateBox(`depotDoor_${dep.id}`, { width: 6.4, height: 5.0, depth: 0.2 }, scene);
     door.position.copyFrom(place(2, 6.72, 2.5));
     door.rotation.y = faceYaw;
-    door.material = rollerDoorMaterial(scene, "depotRollerDoorShared");
+    door.material = sharedDoorMat;
     mergeableMeshes.push(door);
 
     // Bilingual Green Depot Header Sign mounted above roller door (via SignAtlas)
@@ -902,10 +939,11 @@ export class ChunkStreamer {
     const reg = MaterialRegistry.forScene(scene);
     const y = fs.y;
 
+    const sharedApronMat = reg.getOrCreate("chunkDepotApronMat", () => depotApronMaterial(scene, "depotApronShared"));
     const pad = MeshBuilder.CreateBox(`fuelPad_${fs.id}_pad`, { width: 18, height: 0.05, depth: 26 }, scene);
     pad.position.set(fs.x, y + 0.015, fs.z);
     pad.rotation.y = fs.yaw;
-    pad.material = depotApronMaterial(scene, "depotApronShared");
+    pad.material = sharedApronMat;
     pad.receiveShadows = true;
     meshes.push(pad);
 
@@ -959,11 +997,12 @@ export class ChunkStreamer {
     const r = mulberry32(hashSeed(cx, cz, 7711) ^ town.id.length * 91);
     const count = Math.round((IS_LOW ? 6 : 12) * town.density);
 
+    const reg = MaterialRegistry.forScene(scene);
     const bldgPalette = ["#dcd7cc", "#cfd5d8", "#d7cbb8", "#c8cec5"];
     const bldgMats = bldgPalette.map((hex, idx) =>
-      buildingMaterial(scene, `townShophouseMat_${idx}`, hex, 3, 4),
+      reg.getOrCreate(`chunkTownBldgMat_${idx}`, () => buildingMaterial(scene, `townShophouseMat_${idx}`, hex, 3, 4)),
     );
-    const rMat = roofMaterial(scene, "depotRoofShared", "#6e747a");
+    const rMat = reg.getOrCreate("chunkDepotRoofMat", () => roofMaterial(scene, "depotRoofShared", "#6e747a"));
 
     for (let i = 0; i < count; i++) {
       const ang = r() * Math.PI * 2;
@@ -971,8 +1010,9 @@ export class ChunkStreamer {
       const bx = town.x + Math.cos(ang) * rad;
       const bz = town.z + Math.sin(ang) * rad;
 
-      // Stay strictly inside this chunk
+      // Stay strictly inside this chunk and inland of the coastal bluff
       if (Math.floor(bx / CHUNK_SIZE_M) !== cx || Math.floor(bz / CHUNK_SIZE_M) !== cz) continue;
+      if (bx > this.map.coastXAtZ(bz) - 55) continue;
       // Never overlap roads, depots, fuel stations, beaches, or steep hills!
       const rq = this.map.graph.queryNearestRoad(bx, bz, 28);
       if (rq && rq.distance < rq.asphaltHalfWidth + rq.edge.shoulderWidth + 11) continue;
@@ -1008,8 +1048,8 @@ export class ChunkStreamer {
 
   private populateChunkVegetation(meta: ChunkMeta, broadleafMats: number[], palmMats: number[]): void {
     const r = mulberry32(hashSeed(meta.cx, meta.cz, 5519));
-    // Dense lush subtropical trees on hills/roadsides without excessive instance count
-    const attempts = IS_LOW ? 44 : USE_DENSE_SCENERY ? 105 : 75;
+    // Rich lush subtropical canopy on hills & palm-lined coast (ZERO extra draw calls — 2 ThinInstance buffers!)
+    const attempts = IS_LOW ? 56 : USE_DENSE_SCENERY ? 165 : 110;
 
     for (let i = 0; i < attempts; i++) {
       const tx = meta.minX + r() * CHUNK_SIZE_M;
@@ -1019,34 +1059,42 @@ export class ChunkStreamer {
       const coastX = this.map.coastXAtZ(tz);
       if (tx > coastX - 18) continue;
 
+      // Never place trees inside or directly above tunnel portal openings!
+      if (this.field.isInTunnelPortalCutout(tx, tz)) continue;
+      let nearPortal = false;
+      for (const tp of this.map.tunnelPortals) {
+        if (Math.hypot(tx - tp.x, tz - tp.z) < 42) { nearPortal = true; break; }
+      }
+      if (nearPortal) continue;
+
       const ty = this.field.getTerrainHeight(tx, tz);
       if (ty < 4.0) continue;
 
-      // Skip steep rock cliffs
+      // Skip sheer rock cliffs
       const n = this.field.getTerrainNormal(tx, tz, 6);
-      if (n.slopeDeg > 33) continue;
+      if (n.slopeDeg > 40) continue;
 
       // Strictly exclude all road corridors, bridges, tunnels, junctions, depots & fuel pads!
-      const rq = this.map.graph.queryNearestRoad(tx, tz, 24);
+      const rq = this.map.graph.queryNearestRoad(tx, tz, 28);
       if (rq) {
         if (rq.nearJunctionNode) continue;
-        const clearDist = rq.asphaltHalfWidth + rq.edge.shoulderWidth + 5.8;
+        const clearDist = rq.asphaltHalfWidth + rq.edge.shoulderWidth + 8.5;
         if (rq.distance < clearDist) continue;
       }
       if (this.field.queryDepotOrServicePad(tx, tz)) continue;
 
-      // Keep Rift Valley rice paddies largely open with windbreak tree clusters along edges
+      // Keep Rift Valley rice paddies largely open with lush windbreak tree clusters along edges
       const inRiftFloor = tx > -2450 && tx < -1580 && n.slopeDeg < 6;
-      if (inRiftFloor && r() < 0.72) continue;
+      if (inRiftFloor && r() < 0.78) continue;
 
       const ry = r() * Math.PI * 2;
-      const nearCoast = coastX - tx < 165 && ty < 45;
-      if (nearCoast && r() < 0.42) {
-        const sc = 0.85 + r() * 0.48;
+      const nearCoast = coastX - tx < 180 && ty < 52;
+      if (nearCoast && r() < 0.45) {
+        const sc = 0.88 + r() * 0.52;
         pushMatrix(palmMats, tx, ty - 0.3, tz, ry, sc, sc, sc);
       } else {
-        const sc = 0.9 + r() * 0.95;
-        pushMatrix(broadleafMats, tx, ty - 0.35, tz, ry, sc, sc * (0.9 + r() * 0.3), sc);
+        const sc = 1.05 + r() * 1.15;
+        pushMatrix(broadleafMats, tx, ty - 0.4, tz, ry, sc, sc * (0.92 + r() * 0.3), sc);
       }
     }
   }

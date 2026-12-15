@@ -162,7 +162,8 @@ export function getBridgeConcreteMaterial(scene: Scene): StandardMaterial {
     t.uScale = 2;
     t.vScale = 2;
     m.diffuseTexture = t;
-    m.diffuseColor = new Color3(0.84, 0.85, 0.82);
+    m.diffuseColor = new Color3(0.86, 0.87, 0.84);
+    m.emissiveColor = new Color3(0.08, 0.085, 0.085); // keeps shaded west-facing tunnel portals crisp & legible
     m.specularColor = new Color3(0.08, 0.08, 0.08);
     return m;
   });
@@ -316,8 +317,8 @@ export function buildRoadEdgeSlice(
 
       if (i < n - 1) {
         const aL = vL, aR = vR, bL = vL + 2, bR = vR + 2;
-        // Babylon LH upward-facing winding for Left->Right->Forward
-        idx.push(aL, bL, bR, aL, bR, aR);
+        // Babylon LH upward-facing CCW winding viewed from +Y: (aL, aR, bR) & (aL, bR, bL)
+        idx.push(aL, aR, bR, aL, bR, bL);
       }
     }
 
@@ -370,8 +371,9 @@ export function buildRoadEdgeSlice(
           const a1 = a0 + 1;
           const b0 = a0 + 2;
           const b1 = a0 + 3;
-          if (side === 1) idx.push(a0, a1, b1, a0, b1, b0);
-          else idx.push(a0, b1, a1, a0, b0, b1);
+          // Babylon LH upward-facing CCW winding
+          if (side === 1) idx.push(a0, b1, a1, a0, b0, b1);
+          else idx.push(a0, a1, b1, a0, b1, b0);
         }
       }
       vOff += n * 2;
@@ -569,11 +571,11 @@ export function buildJunctionBundle(
   for (let i = 0; i < poly.length; i++) {
     const a = 1 + i;
     const b = 1 + ((i + 1) % poly.length);
-    // Check signed area to ensure upward (+Y) normal in LH space
+    // Babylon LH upward-facing CCW winding viewed from +Y: positive cross (ax*bz - az*bx > 0) -> (0, a, b)
     const ax = poly[i].x - node.position.x, az = poly[i].z - node.position.z;
     const bx = poly[(i + 1) % poly.length].x - node.position.x, bz = poly[(i + 1) % poly.length].z - node.position.z;
-    if (ax * bz - az * bx > 0) idx.push(0, b, a);
-    else idx.push(0, a, b);
+    if (ax * bz - az * bx > 0) idx.push(0, a, b);
+    else idx.push(0, b, a);
   }
 
   const apron = new Mesh(`jctApron_${node.id}_roadMesh`, scene);
@@ -739,18 +741,18 @@ export function buildBridgeBundle(
     const pos: number[] = [];
     const norm: number[] = [];
     const idx: number[] = [];
-    // Cross-section profile (localX, localY) around bridge underside & curbs
+    // Cross-section profile (localX, localY) around bridge underside & curbs (strictly below asphalt y=+0.03!)
     const prof: [number, number][] = [
-      [-deckHW, 0.38],
-      [-edge.asphaltHalfWidth, 0.38],
-      [-edge.asphaltHalfWidth, 0.0],
-      [edge.asphaltHalfWidth, 0.0],
-      [edge.asphaltHalfWidth, 0.38],
-      [deckHW, 0.38],
-      [deckHW, -0.55],
-      [deckHW - 1.1, -1.75],
-      [-(deckHW - 1.1), -1.75],
-      [-deckHW, -0.55],
+      [-deckHW, 0.36],
+      [-edge.asphaltHalfWidth, 0.36],
+      [-edge.asphaltHalfWidth, -0.06],
+      [edge.asphaltHalfWidth, -0.06],
+      [edge.asphaltHalfWidth, 0.36],
+      [deckHW, 0.36],
+      [deckHW, -0.58],
+      [deckHW - 1.1, -1.78],
+      [-(deckHW - 1.1), -1.78],
+      [-deckHW, -0.58],
     ];
     const P = prof.length;
 
@@ -845,20 +847,20 @@ export function buildBridgeBundle(
       const frac = k / numPiers;
       const s = samples[Math.min(n - 1, Math.round(frac * (n - 1)))];
       const groundY = Math.min(field.getTerrainHeight(s.x, s.z), -3);
-      const topY = s.y - 1.5;
+      const topY = s.y - 1.85;
       const h = Math.max(6, topY - groundY + 4);
       const isAbutment = k === 0 || k === numPiers;
 
       if (isAbutment) {
         const abut = MeshBuilder.CreateBox("brAbutment", { width: deckHW * 2.35, height: h, depth: 7.5 }, scene);
-        abut.position.set(s.x, topY - h * 0.5 + 1.2, s.z);
+        abut.position.set(s.x, topY - h * 0.5 + 1.5, s.z);
         abut.rotation.y = s.yaw;
         abut.material = concMat;
         pierMeshes.push(abut);
       } else {
-        // Twin concrete pier columns + pier cap beam
-        const cap = MeshBuilder.CreateBox("brCap", { width: deckHW * 1.9, height: 1.5, depth: 2.6 }, scene);
-        cap.position.set(s.x, topY - 0.5, s.z);
+        // Twin concrete pier columns + pier cap beam strictly below the concrete box-girder!
+        const cap = MeshBuilder.CreateBox("brCap", { width: deckHW * 1.9, height: 1.35, depth: 2.5 }, scene);
+        cap.position.set(s.x, topY - 0.55, s.z);
         cap.rotation.y = s.yaw;
         cap.material = concMat;
         pierMeshes.push(cap);
@@ -1135,42 +1137,42 @@ export function buildTunnelBundle(
 
     // Left & right thick concrete portal piers + wing walls extending into mountain slope
     for (const side of [-1, 1]) {
-      const pier = MeshBuilder.CreateBox("pPier", { width: 6.5, height: 15.5, depth: 9.0 }, scene);
+      const pier = MeshBuilder.CreateBox("pPier", { width: 8.5, height: 18.0, depth: 11.0 }, scene);
       pier.position.set(
-        s.x + r.x * (innerHW + 3.15) * side - outFwdX * 3.0,
-        s.y + 6.8,
-        s.z + r.z * (innerHW + 3.15) * side - outFwdZ * 3.0,
+        s.x + r.x * (innerHW + 4.15) * side - outFwdX * 3.5,
+        s.y + 8.0,
+        s.z + r.z * (innerHW + 4.15) * side - outFwdZ * 3.5,
       );
       pier.rotation.y = ep.outYaw;
       pier.material = concMat;
       portalParts.push(pier);
 
       // Flared approach retaining wing wall
-      const wing = MeshBuilder.CreateBox("pWing", { width: 1.4, height: 8.5, depth: 16.0 }, scene);
+      const wing = MeshBuilder.CreateBox("pWing", { width: 1.8, height: 9.5, depth: 18.0 }, scene);
       wing.position.set(
-        s.x + r.x * (innerHW + 2.6) * side + outFwdX * 8.5,
-        s.y + 3.4,
-        s.z + r.z * (innerHW + 2.6) * side + outFwdZ * 8.5,
+        s.x + r.x * (innerHW + 3.2) * side + outFwdX * 9.5,
+        s.y + 3.8,
+        s.z + r.z * (innerHW + 3.2) * side + outFwdZ * 9.5,
       );
       wing.rotation.y = ep.outYaw + side * 0.24;
       wing.material = concMat;
       portalParts.push(wing);
     }
 
-    // Heavy concrete portal lintel & crown headwall sealing mountain overburden cleanly above arch!
-    const headwall = MeshBuilder.CreateBox("pHead", { width: (innerHW + 6.4) * 2, height: 8.5, depth: 11.0 }, scene);
+    // Heavy concrete portal lintel & tall parapet headwall sealing mountain hillside seamlessly above arch!
+    const headwall = MeshBuilder.CreateBox("pHead", { width: (innerHW + 8.6) * 2, height: 12.0, depth: 14.0 }, scene);
     headwall.position.set(
-      s.x - outFwdX * 3.5,
-      s.y + 10.4,
-      s.z - outFwdZ * 3.5,
+      s.x - outFwdX * 4.5,
+      s.y + 12.2,
+      s.z - outFwdZ * 4.5,
     );
     headwall.rotation.y = ep.outYaw;
     headwall.material = concMat;
     portalParts.push(headwall);
 
     // Concrete collar sleeve extending 18 m INSIDE the portal so terrain cutout edges are 100% sealed!
-    const collarRoof = MeshBuilder.CreateBox("pCollarRoof", { width: 16.5, height: 2.2, depth: 26.0 }, scene);
-    collarRoof.position.set(s.x - outFwdX * 13.0, s.y + 7.6, s.z - outFwdZ * 13.0);
+    const collarRoof = MeshBuilder.CreateBox("pCollarRoof", { width: 22.0, height: 6.5, depth: 26.0 }, scene);
+    collarRoof.position.set(s.x - outFwdX * 14.0, s.y + 9.8, s.z - outFwdZ * 14.0);
     collarRoof.rotation.y = ep.outYaw;
     collarRoof.material = concMat;
     portalParts.push(collarRoof);
@@ -1186,12 +1188,12 @@ export function buildTunnelBundle(
       shadowCasters.push(mergedPortal);
     }
 
-    // Bilingual Tunnel Portal Header Sign (`玉長隧道 YUCHANG TUNNEL · 620m`) facing outside traffic!
-    const signFace = MeshBuilder.CreatePlane(`tunnelSign_${ep.label}`, { width: 7.4, height: 1.75 }, scene);
+    // Bilingual Tunnel Portal Header Sign (`玉長隧道 YUCHANG TUNNEL · 620m`) mounted proudly on front of +2.5m headwall face!
+    const signFace = MeshBuilder.CreatePlane(`tunnelSign_${ep.label}`, { width: 7.6, height: 1.85 }, scene);
     signFace.position.set(
-      s.x + outFwdX * 2.15,
-      s.y + 8.65,
-      s.z + outFwdZ * 2.15,
+      s.x + outFwdX * 2.68,
+      s.y + 9.25,
+      s.z + outFwdZ * 2.68,
     );
     // Plane front faces -Z in local space; rotate by ep.outYaw + PI so it faces +outFwd (approaching drivers!)
     signFace.rotation.y = ep.outYaw + Math.PI;
@@ -1201,11 +1203,11 @@ export function buildTunnelBundle(
     meshes.push(signFace);
 
     // Yellow-black Clearance Sign (`限高 4.6m`) centered just above the portal arch
-    const clearSign = MeshBuilder.CreatePlane(`tunnelClear_${ep.label}`, { width: 2.8, height: 0.92 }, scene);
+    const clearSign = MeshBuilder.CreatePlane(`tunnelClear_${ep.label}`, { width: 3.0, height: 0.96 }, scene);
     clearSign.position.set(
-      s.x + outFwdX * 2.18,
-      s.y + 6.95,
-      s.z + outFwdZ * 2.18,
+      s.x + outFwdX * 2.72,
+      s.y + 7.25,
+      s.z + outFwdZ * 2.72,
     );
     clearSign.rotation.y = ep.outYaw + Math.PI;
     signAtlas.applyShopSign(clearSign, "限高 4.6m", "#f2c12e", "#111111");

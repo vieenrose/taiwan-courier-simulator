@@ -806,8 +806,10 @@ export class Hud {
     ctx.fillText("花 東 縱 谷", mapX(-1940), mapY(-200));
     ctx.fillText("海 岸 山 脈", mapX(-260), mapY(460));
     ctx.fillStyle = "rgba(165, 224, 250, 0.44)";
-    ctx.font = 'bold 17px "Noto Sans TC",sans-serif';
-    ctx.fillText("太 平 洋  PACIFIC OCEAN", mapX(2020), mapY(-200));
+    ctx.font = 'bold 16px "Noto Sans TC",sans-serif';
+    ctx.fillText("太 平 洋", mapX(2130), mapY(-120));
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText("PACIFIC OCEAN", mapX(2130), mapY(-420));
 
     // North compass rose
     ctx.fillStyle = "rgba(255,255,255,0.85)";
@@ -889,10 +891,11 @@ export class Hud {
     ctx.font = 'bold 11px "Noto Sans TC",sans-serif';
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
-    ctx.fillText("🚇 玉長隧道 620m", mapX(-230), mapY(-960) - 12);
-    ctx.fillText("🌉 東河橋", mapX(1520), mapY(-2930) + 4);
-    ctx.fillText("🏝 三仙台", mapX(1850), mapY(-1960) + 4);
-    ctx.fillText("🌉 秀姑巒溪橋", mapX(-1680), mapY(320) + 4);
+    ctx.fillText("🚇 玉長隧道 620m", mapX(-230), mapY(-960) - 14);
+    ctx.textAlign = "left";
+    ctx.fillText("🌉 東河橋", mapX(1420), mapY(-2930) + 4);
+    ctx.fillText("🏝 三仙台", mapX(1740), mapY(-1960) + 4);
+    ctx.fillText("🌉 秀姑巒溪橋", mapX(-1960), mapY(320) + 4);
 
     // 6. Fuel stations
     for (const sp of this.world.servicePoints) {

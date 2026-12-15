@@ -211,49 +211,49 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float macroB = ttsNoise2(wXZ * 0.0155 + vec2(7.3, -4.1));
           float macroMix = macroA * 0.65 + macroB * 0.35;
 
-          // 1) Lush emerald subtropical forest canopy (dual-scale blend -> zero repeat patterns)
-          vec3 forestClose = texture2D(uForestSampler, wXZ * 0.022).rgb;
+          // 1) Lush emerald subtropical forest canopy (rich deep Taiwan rainforest greens!)
+          vec3 forestClose = texture2D(uForestSampler, wXZ * 0.024).rgb;
           vec3 forestFar = texture2D(uForestSampler, wXZ * 0.0055 + vec2(0.31, 0.17)).rgb;
-          vec3 colForest = mix(forestClose, forestFar, 0.48);
-          // Rich subtropical emerald/jade/bamboo variation by altitude & slope
-          vec3 jadeTint = mix(vec3(0.74, 0.94, 0.66), vec3(0.48, 0.80, 0.56), macroMix);
+          vec3 colForest = mix(forestClose, forestFar, 0.45);
+          // Deep lush emerald / jade / cedar greens counteracting warm golden sun so mountains NEVER read tan/olive
+          vec3 jadeTint = mix(vec3(0.46, 0.96, 0.52), vec3(0.28, 0.76, 0.44), macroMix);
           colForest *= jadeTint;
-          // Higher mountain ridges pick up cooler deep cypress/cedar green
-          float altTint = smoothstep(90.0, 320.0, vPositionW.y);
-          colForest = mix(colForest, colForest * vec3(0.76, 0.90, 0.86), altTint * 0.55);
+          // Higher mountain ridges pick up cooler deep cypress/teal-emerald tone
+          float altTint = smoothstep(80.0, 310.0, vPositionW.y);
+          colForest = mix(colForest, colForest * vec3(0.72, 0.94, 0.92), altTint * 0.52);
 
-          // 2) Stratified cliff rock (reusing Carbon rock-cliff.jpg ONLY on steep cliffs & road cuts)
+          // 2) Stratified cliff rock (reusing Carbon rock-cliff.jpg ONLY on sheer cliffs >44deg)
           vec2 rockUV = vec2(wXZ.x + wXZ.y, vPositionW.y * 1.45) * 0.028;
           vec3 colRockA = texture2D(uRockSampler, rockUV).rgb;
           vec3 colRockB = texture2D(uRockSampler, wXZ * 0.018).rgb;
-          vec3 colRock = mix(colRockB, colRockA, 0.62) * vec3(0.86, 0.88, 0.84);
-          // Subtle moss streaks clinging to damp subtropical cliffs
-          colRock = mix(colRock, vec3(0.18, 0.38, 0.19), smoothstep(0.55, 0.85, macroB) * 0.32);
+          vec3 colRock = mix(colRockB, colRockA, 0.62) * vec3(0.76, 0.80, 0.75);
+          // Subtropical moss & fern cling on damp cliff ledges
+          colRock = mix(colRock, vec3(0.14, 0.42, 0.20), smoothstep(0.42, 0.82, macroB) * 0.42);
 
-          // 3) Rift Valley rice paddies & lush lowland grass (reusing Carbon grass-field.jpg + paddy patchwork)
+          // 3) Rift Valley rice paddies & lush lowland grass (reusing Carbon grass-field.jpg + crisp emerald paddy patchwork)
           vec3 grassClose = texture2D(uGrassSampler, wXZ * 0.028).rgb;
           vec3 grassFar = texture2D(uGrassSampler, wXZ * 0.007).rgb;
-          vec3 colValley = mix(grassClose, grassFar, 0.42) * vec3(0.82, 1.04, 0.70);
-          // Subtle Huadong Rift Valley checkerboard rice-paddy parcels (X in [-2550..-1480])
+          vec3 colValley = mix(grassClose, grassFar, 0.42) * vec3(0.62, 1.02, 0.56);
+          // Huadong Rift Valley checkerboard rice-paddy parcels (X in [-2550..-1480])
           float inRift = smoothstep(-2550.0, -2250.0, wXZ.x) * (1.0 - smoothstep(-1680.0, -1420.0, wXZ.x));
           if (inRift > 0.02) {
-            vec2 parcelId = floor(wXZ / vec2(78.0, 56.0));
-            vec2 parcelLocal = fract(wXZ / vec2(78.0, 56.0));
+            vec2 parcelId = floor(wXZ / vec2(92.0, 66.0));
+            vec2 parcelLocal = fract(wXZ / vec2(92.0, 66.0));
             float pRnd = ttsHash21(parcelId);
-            // Parcel hues: lush young rice chartreuse, bright emerald paddy, golden-green maturing rice
+            // Vibrant East Taiwan Chishang rice palette: young emerald, fresh lime-green, golden-emerald harvest
             vec3 paddyCol = mix(
-              vec3(0.32, 0.58, 0.21),
-              mix(vec3(0.45, 0.68, 0.24), vec3(0.62, 0.68, 0.28), smoothstep(0.6, 1.0, pRnd)),
+              vec3(0.18, 0.56, 0.22),
+              mix(vec3(0.32, 0.68, 0.24), vec3(0.56, 0.68, 0.24), smoothstep(0.65, 1.0, pRnd)),
               pRnd
             );
-            // Narrow earth bunds/irrigation paths between rice paddies
-            float bund = smoothstep(0.02, 0.055, parcelLocal.x) * smoothstep(0.02, 0.055, 1.0 - parcelLocal.x)
-                       * smoothstep(0.025, 0.065, parcelLocal.y) * smoothstep(0.025, 0.065, 1.0 - parcelLocal.y);
-            paddyCol = mix(vec3(0.38, 0.40, 0.30), paddyCol, bund);
-            // Subtle sunlit water sheen inside flooded paddies
-            float wetPatch = smoothstep(0.78, 0.96, pRnd) * bund;
-            paddyCol = mix(paddyCol, vec3(0.40, 0.56, 0.52), wetPatch * 0.35);
-            colValley = mix(colValley, paddyCol * (0.85 + 0.3 * grassClose.g), inRift * 0.72);
+            // Crisp narrow raised grass/earth bunds between rice paddies
+            float bund = smoothstep(0.012, 0.032, parcelLocal.x) * smoothstep(0.012, 0.032, 1.0 - parcelLocal.x)
+                       * smoothstep(0.016, 0.038, parcelLocal.y) * smoothstep(0.016, 0.038, 1.0 - parcelLocal.y);
+            paddyCol = mix(vec3(0.28, 0.36, 0.22), paddyCol, bund);
+            // Subtle sunlit water reflection inside freshly planted paddies
+            float wetPatch = smoothstep(0.82, 0.98, pRnd) * bund;
+            paddyCol = mix(paddyCol, vec3(0.28, 0.54, 0.50), wetPatch * 0.32);
+            colValley = mix(colValley, paddyCol * (0.86 + 0.26 * grassClose.g), inRift * 0.76);
           }
 
           // 4) Coastal sand / pebble beach
@@ -421,12 +421,50 @@ export function buildTerrainPatchMesh(
     }
   }
 
+  const posList: number[] = Array.from(positions);
+  const normList: number[] = Array.from(normals);
+  const uvList: number[] = Array.from(uvs);
+  const colList: number[] = Array.from(colors);
+
+  // Add subtle downward 5m edge skirts around all 4 patch borders so distant/portal LOD boundaries NEVER show a sky pinhole!
+  const skirtDrop = 5.5;
+  const addSkirtRun = (verts: number[], flip: boolean) => {
+    const base = posList.length / 3;
+    for (let k = 0; k < verts.length; k++) {
+      const vi = verts[k];
+      posList.push(positions[vi * 3], positions[vi * 3 + 1] - skirtDrop, positions[vi * 3 + 2]);
+      normList.push(normals[vi * 3], normals[vi * 3 + 1], normals[vi * 3 + 2]);
+      uvList.push(uvs[vi * 2], uvs[vi * 2 + 1]);
+      colList.push(colors[vi * 4], colors[vi * 4 + 1], colors[vi * 4 + 2], colors[vi * 4 + 3]);
+    }
+    for (let k = 0; k < verts.length - 1; k++) {
+      const t0 = verts[k], t1 = verts[k + 1];
+      const b0 = base + k, b1 = base + k + 1;
+      if (flip) indices.push(t0, b1, b0, t0, t1, b1);
+      else indices.push(t0, b0, b1, t0, b1, t1);
+    }
+  };
+  const topRow: number[] = [];
+  const botRow: number[] = [];
+  const leftCol: number[] = [];
+  const rightCol: number[] = [];
+  for (let i = 0; i <= N; i++) {
+    botRow.push(i);
+    topRow.push(N * cols + i);
+    leftCol.push(i * cols);
+    rightCol.push(i * cols + N);
+  }
+  addSkirtRun(botRow, false);
+  addSkirtRun(topRow, true);
+  addSkirtRun(leftCol, true);
+  addSkirtRun(rightCol, false);
+
   const mesh = new Mesh(opts.name, scene);
   const vd = new VertexData();
-  vd.positions = positions;
-  vd.normals = normals;
-  vd.uvs = uvs;
-  vd.colors = colors;
+  vd.positions = posList;
+  vd.normals = normList;
+  vd.uvs = uvList;
+  vd.colors = colList;
   vd.indices = indices;
   vd.applyToMesh(mesh, false);
 
@@ -434,9 +472,8 @@ export function buildTerrainPatchMesh(
   mesh.useVertexColors = true;
   mesh.receiveShadows = opts.receiveShadows ?? true;
   mesh.isPickable = false;
-  // Ensure ColorKind is preserved cleanly
   if (!mesh.isVerticesDataPresent(VertexBuffer.ColorKind)) {
-    mesh.setVerticesData(VertexBuffer.ColorKind, colors, false, 4);
+    mesh.setVerticesData(VertexBuffer.ColorKind, colList, false, 4);
   }
   mesh.computeWorldMatrix(true);
   mesh.freezeWorldMatrix();

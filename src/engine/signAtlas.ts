@@ -118,12 +118,12 @@ export class SignAtlas {
       ctx.fillStyle = "#ffffff";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const startY = sub ? h * 0.35 : h * 0.5;
-      ctx.font = `bold ${lines.length > 1 ? 28 : 36}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
-      lines.forEach((line, i) => ctx.fillText(line, w / 2, startY + i * 32));
+      const startY = sub ? h * 0.28 : h * 0.5;
+      ctx.font = `bold ${lines.length > 1 ? 23 : 32}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+      lines.forEach((line, i) => ctx.fillText(line, w / 2, startY + i * 28));
       if (sub) {
-        ctx.font = "bold 21px sans-serif";
-        ctx.fillText(sub, w / 2, h * 0.75);
+        ctx.font = "bold 17px sans-serif";
+        ctx.fillText(sub, w / 2, h * 0.80);
       }
     });
   }

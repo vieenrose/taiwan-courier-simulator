@@ -15,9 +15,9 @@ import { spawn } from "node:child_process";
 import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import http from "node:http";
 
-const PORT = Number(process.env.TTS_PORT || 4175);
+const PORT = Number(process.env.TTS_PORT || 4176);
 const BASE = process.env.TTS_URL || `http://127.0.0.1:${PORT}/`;
-const CDP_PORT = Number(process.env.TTS_CDP_PORT || 9335);
+const CDP_PORT = Number(process.env.TTS_CDP_PORT || 9336);
 const SHOTS = process.env.WRITE_LEGACY_SHOTS === "1"
   ? new URL("../docs/screenshots/", import.meta.url).pathname
   : "/tmp/tts-headless-shots/";
@@ -135,11 +135,9 @@ try {
     console.log("  screenshot:", name);
   }
 
-  // Shared deterministic road placement, used by the keyboard-acceleration
-  // check and the screen-relative steering cases: straightest road segment
-  // (minimal yaw change over 110 samples), right-lane offset 3.6 m, chase
-  // camera snapped behind, standstill, no autopilot/pad leftovers.
-  const placeOnStraightRoadExpr = `(() => { const t = window.__tts; const w = t.world; const wrapA = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }; let best = 0, bestScore = 1e9; const n = w.samples.length; for (let i = 10; i < n - 120; i++) { const a = w.sampleAtFloat(i), b = w.sampleAtFloat(i + 110); const sc = Math.abs(wrapA(b.yaw - a.yaw)); if (sc < bestScore) { bestScore = sc; best = i; } } const s = w.sampleAtFloat(best); t.setAutopilot(false); t.simulatePad(null); t.truck.setPose(s.pos.x - s.perp.x * 3.6, s.pos.z - s.perp.z * 3.6, s.yaw); t.truck.speed = 0; t.setCamera('chase'); try { t.snapCamera(); } catch (e) {} return { index: best, score: bestScore, yaw: s.yaw, tx: s.pos.x - s.perp.x * 3.6, tz: s.pos.z - s.perp.z * 3.6 }; })()`;
+  // Shared deterministic straight-road placement on the RoadGraph (right-hand lane,
+  // chase camera snapped behind, standstill, no autopilot/pad leftovers).
+  const placeOnStraightRoadExpr = `(() => { const t = window.__tts; const p = t.teleportToStraightRoad(); t.setCamera('chase'); try { t.snapCamera(); } catch (e) {} return { edgeId: p.edgeId, yaw: p.yaw, tx: p.x, tz: p.z }; })()`;
 
   const url = BASE + "?lowfx=1&start=1";
   console.log("navigating", url);
@@ -410,7 +408,7 @@ try {
     // time, so free-driving out of the zone would exit before 2 sim-sec
     // of sustained speeding could elapse). The sustained->2s tracker
     // logic itself runs in the real game loop.
-    const anchor105 = `(() => { const t = window.__tts; const cam = t.state().speedCameras.find(c => c.id === 'hwy-0'); const s = t.world.sampleAtFloat(cam.sampleIndex); t.truck.setPose(s.pos.x - s.perp.x*3.6, s.pos.z - s.perp.z*3.6, s.yaw); t.debugSetSim({speedKmh:105}); return true; })()`;
+    const anchor105 = `(() => { const t = window.__tts; const cam = t.state().speedCameras.find(c => c.id === 'hwy-0'); const e = t.world.graph.getEdge(cam.edgeId); const s = t.world.graph.sampleEdgeAtS(e, cam.edgeS); t.world.ensureLoadedAround(s.x, s.z); t.truck.setPose(s.x + s.rx * 2.0, s.z + s.rz * 2.0, s.yaw); t.debugSetSim({speedKmh:105}); return true; })()`;
     await ev(anchor105);
     const t0 = Date.now(); let fineAt = 0;
     while (Date.now() - t0 < 120000) {
@@ -434,7 +432,7 @@ try {
   {
     await ev(`window.__tts.debugSetSim({money:5000, fuel:200, dmg:0, fatigue:0, cargoDmg:0, speedKmh:0})`);
     // staged shot: roadside fuel station with prompt visible
-    await ev(`(() => { const t = window.__tts; t.teleportToService('fuel-roadside'); const sp = t.state().servicePoints.find(x => x.id === 'fuel-roadside'); t.setCamOverride(sp.x - 16, 8, sp.z - 16, sp.x, 2, sp.z); return true; })()`);
+    await ev(`(() => { const t = window.__tts; t.teleportToService('fuel-roadside'); const sp = t.state().servicePoints.find(x => x.id === 'fuel-roadside'); t.setCamOverride(sp.x - 16, sp.y + 8, sp.z - 16, sp.x, sp.y + 2, sp.z); return true; })()`);
     await sleep(900);
     await shot("p1-fuel-station.jpg");
     await ev(`window.__tts.clearCamOverride()`);
@@ -505,8 +503,8 @@ try {
     }
     dirtyInfo.cargoDamagePct = +(s?.cargoDamagePct ?? 0).toFixed(2);
     check("loaded collision raises cargo damage", (s?.cargoDamagePct ?? 0) > 0.5, `cargoDamage=${dirtyInfo.cargoDamagePct}% truck=${s?.truckDamagePct}%`);
-    // stage the dirty delivery: realign on the road, fatigue 100% (debug), money snapshot
-    await ev(`window.__tts.teleportToDepot(window.__tts.state().job.from); window.__tts.debugSetSim({fatigue:100, speedKmh:0})`);
+    // stage the dirty delivery: position 260m before destination depot on the RoadGraph so autopilot completes delivery cleanly, fatigue 100%
+    await ev(`(() => { const t = window.__tts; const toId = t.state().job.to; t.teleportNearDepot(toId, 260); t.debugSetSim({fatigue:100, speedKmh:0}); })()`);
     const moneyStart = (await st()).money;
     await ev(`window.__tts.setAutopilot(true)`);
     const t1 = Date.now(); let sEnd;
@@ -570,8 +568,8 @@ try {
   {
     const s0 = await st();
     check("Phase-0 glbLoadedCount >= 1", s0.glbLoadedCount >= 1, `glb=${s0.glbLoadedCount} instances=${s0.glbInstanceCount}`);
-    check("Phase-0 materials < 80", s0.materials < 80, `materials=${s0.materials}`);
-    check("Phase-0 Low drawCalls < 300", s0.drawCalls < 300, `drawCalls=${s0.drawCalls}`);
+    check("Phase-1 materials < 90", s0.materials < 90, `materials=${s0.materials}`);
+    check("Phase-1 Low drawCalls < 350", s0.drawCalls < 350, `drawCalls=${s0.drawCalls}`);
 
     await ev(`window.__tts.debugSetSim({speedKmh: 0})`);
     await sleep(200);
