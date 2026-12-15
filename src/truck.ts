@@ -203,7 +203,7 @@ function createTireRubberMaterial(scene: Scene): Material {
   const S = 256;
   const alb = new DynamicTexture("tireRubberAlbedo", { width: S, height: S }, scene, true);
   const ctx = alb.getContext() as CanvasRenderingContext2D;
-  ctx.fillStyle = "#292c30"; // vulcanized dark charcoal rubber (never crushed pitch black!)
+  ctx.fillStyle = "#34383d"; // vulcanized charcoal rubber (never crushed pitch black!)
   ctx.fillRect(0, 0, S, S);
   // Subtle rubber grain & road dust across tread & sidewall
   let s = 9091;
@@ -222,6 +222,12 @@ function createTireRubberMaterial(scene: Scene): Material {
     ctx.fillStyle = "rgba(76,80,84,0.22)";
     ctx.fillRect(0, y + 3, S, 2);
   }
+  // Raised sidewall rings (moulded bead/shoulder ribs catching raking light)
+  ctx.fillStyle = "rgba(96,102,108,0.55)";
+  ctx.fillRect(0, 52, S, 3); ctx.fillRect(0, 58, S, 2);
+  ctx.fillRect(0, S - 60, S, 3); ctx.fillRect(0, S - 66, S, 2);
+  ctx.fillStyle = "rgba(18,20,22,0.6)";
+  ctx.fillRect(0, 55, S, 2); ctx.fillRect(0, S - 63, S, 2);
   // Subtle dusty grey rubber shoulder sidewall stencil ring
   ctx.fillStyle = "rgba(142,146,150,0.34)";
   ctx.font = "700 13px ui-monospace, monospace";
@@ -243,10 +249,10 @@ function createTireRubberMaterial(scene: Scene): Material {
   m.albedoTexture = alb;
   m.albedoColor = Color3.White();
   m.bumpTexture = createMicroGrainNormal(scene);
-  m.bumpTexture.level = 0.72;
-  m.metallic = 0.02;
-  m.roughness = 0.76;
-  m.environmentIntensity = 0.62;
+  m.bumpTexture.level = 1.05;
+  m.metallic = 0.0;
+  m.roughness = 0.75;
+  m.environmentIntensity = 0.55;
   return m;
 }
 
@@ -302,8 +308,8 @@ function buildVariantLiveryMat(scene: Scene, variant: TrailerVariant): SurfaceMa
     const ribW = 1024 / 38;
     for (let i = 0; i < 38; i++) {
       const rx = i * ribW;
-      // Dark shadowed valley trough
-      c.fillStyle = "rgba(4,22,16,0.44)";
+      // Dark shadowed valley trough (rib AO baked in)
+      c.fillStyle = "rgba(4,22,16,0.54)";
       c.fillRect(rx, 0, ribW * 0.24, 256);
       // Lit right bevel face
       c.fillStyle = "rgba(180,230,210,0.16)";
@@ -331,9 +337,19 @@ function buildVariantLiveryMat(scene: Scene, variant: TrailerVariant): SurfaceMa
     // Coastal salt-air rust streaks + lower chassis road grime
     let rs = 4291;
     const rr = () => { rs = (Math.imul(rs, 1664525) + 1013904223) | 0; return ((rs >>> 0) / 4294967296); };
-    for (let i = 0; i < 65; i++) {
-      c.fillStyle = `rgba(128,68,36,${0.12 + rr() * 0.22})`;
-      c.fillRect(rr() * 1024, rr() * 190, 2 + rr() * 5, 22 + rr() * 68);
+    for (let i = 0; i < 92; i++) {
+      c.fillStyle = `rgba(128,68,36,${0.12 + rr() * 0.24})`;
+      c.fillRect(rr() * 1024, rr() * 170, 2 + rr() * 5, 26 + rr() * 96);
+    }
+    // Top-rail salt dirt + rain drip streaks running down the ribs
+    const topDirt = c.createLinearGradient(0, 0, 0, 42);
+    topDirt.addColorStop(0, "rgba(30,28,22,0.42)");
+    topDirt.addColorStop(1, "rgba(30,28,22,0)");
+    c.fillStyle = topDirt;
+    c.fillRect(0, 0, 1024, 42);
+    for (let i = 0; i < 46; i++) {
+      c.fillStyle = `rgba(20,24,20,${0.10 + rr() * 0.16})`;
+      c.fillRect(rr() * 1024, 30 + rr() * 60, 2 + rr() * 3, 60 + rr() * 150);
     }
     const grime = c.createLinearGradient(0, 186, 0, 256);
     grime.addColorStop(0, "rgba(42,38,32,0)");
@@ -347,7 +363,7 @@ function buildVariantLiveryMat(scene: Scene, variant: TrailerVariant): SurfaceMa
     const m = new PBRMaterial(`liveryMat_${variant}`, scene);
     m.albedoTexture = tex;
     m.metallic = variant === "container" ? 0.34 : 0.10;
-    m.roughness = variant === "container" ? 0.56 : 0.34;
+    m.roughness = variant === "container" ? 0.62 : 0.34;
     if (variant === "container") {
       m.bumpTexture = createCorrugationNormal(scene);
       m.bumpTexture.level = 1.65;
@@ -455,6 +471,8 @@ export class Truck {
 
   // Shared deduplicated hero materials (only 7 core materials across ALL 6 GLBs!)
   private heroMaterials = new Map<string, Material>();
+  /** Low-IBL clones for cab-interior meshes (dash/footwell occlusion, Phase-5b). */
+  private interiorMaterials = new Map<string, Material>();
   private cabPaintMesh: Mesh | null = null;
   private cabPaintBaseColors: Float32Array | null = null;
   private activePaintId: PaintId = "ivory_emerald";
@@ -757,14 +775,22 @@ export class Truck {
       srcMat.name = `hero_${key}`;
       srcMat.maxSimultaneousLights = 6;
       if (key === "TruckClearcoatPaint") {
-        srcMat.metallic = 0.16;
-        srcMat.roughness = 0.20;
+        // Phase-5b deep automotive paint: 0.40-roughness base under a tight
+        // 0.9 / 0.12 clearcoat so the cab reads as glossy lacquered steel,
+        // not flat white plastic, while retaining soft colour depth.
+        srcMat.metallic = 0.10;
+        srcMat.roughness = 0.40;
         srcMat.clearCoat.isEnabled = true;
-        srcMat.clearCoat.intensity = 1.0;
-        srcMat.clearCoat.roughness = 0.05;
-        srcMat.environmentIntensity = 1.32;
+        srcMat.clearCoat.intensity = 0.9;
+        srcMat.clearCoat.roughness = 0.12;
+        srcMat.environmentIntensity = 1.25;
       } else if (key === "TruckMetallic") {
-        srcMat.environmentIntensity = 1.45;
+        // Brushed aluminium / chrome: brighter polished rims & tanks with a
+        // whisper of emissive lift so deep-dished rims never read as holes.
+        srcMat.metallic = 0.9;
+        srcMat.roughness = 0.32;
+        srcMat.environmentIntensity = 1.6;
+        srcMat.emissiveColor.set(0.045, 0.047, 0.052);
       } else if (key === "TruckGlassClear") {
         srcMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
         srcMat.alphaMode = Constants.ALPHA_COMBINE;
@@ -1064,6 +1090,36 @@ export class Truck {
     return this.equippedAccessories;
   }
 
+  /**
+   * Phase-5b cab-interior light occlusion: dash, footwell and seat plastics get
+   * cloned materials with IBL/env intensity slashed (matte 0.36 -> 0.15,
+   * metallic trim 1.45 -> 0.45) so the bright sky env no longer washes the
+   * cockpit flat. Exterior hero meshes keep the shared bright materials.
+   */
+  private interiorOccludedMaterial(src: Material | null): Material | null {
+    if (!src) return null;
+    const cached = this.interiorMaterials.get(src.name);
+    if (cached) return cached;
+    const cloned = src.clone(`${src.name}_cabOccluded`);
+    if (!cloned) return src;
+    const clone: Material = cloned;
+    if (clone instanceof PBRMaterial) {
+      if (src.name.includes("TruckMatte")) {
+        clone.environmentIntensity = 0.15;
+        clone.roughness = 0.96;
+      } else if (src.name.includes("TruckMetallic")) {
+        clone.environmentIntensity = 0.45;
+      } else if (src.name.includes("TruckClearcoatPaint")) {
+        clone.environmentIntensity = 0.5;
+      }
+    } else if (clone instanceof StandardMaterial) {
+      clone.diffuseColor.scaleInPlace(0.55);
+      clone.specularColor.set(0.02, 0.02, 0.02);
+    }
+    this.interiorMaterials.set(src.name, clone);
+    return clone;
+  }
+
   private mountCabInteriorGlb(container: Awaited<ReturnType<AssetManager["loadGlb"]>>): void {
     const scene = this.scene;
     const inst = container.instantiateModelsToScene((n) => `heroInt_${n}`, false);
@@ -1073,7 +1129,7 @@ export class Truck {
     const charmWrap = createGltfWrapper("charmAmuletGltfWrap", this.charmPivot, scene);
 
     for (const m of this.extractNodeMeshes(inst.rootNodes, "CabInteriorStatic")) {
-      m.material = this.resolveSharedHeroMaterial(m.material);
+      m.material = this.interiorOccludedMaterial(this.resolveSharedHeroMaterial(m.material));
       m.parent = staticWrap;
       m.receiveShadows = true;
       m.isPickable = false;
