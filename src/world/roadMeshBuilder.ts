@@ -437,7 +437,7 @@ export function getBridgeArchRedMaterial(scene: Scene): StandardMaterial | PBRMa
       const sx = r() * S;
       const len = 30 + r() * 150;
       const g = ctx.createLinearGradient(0, 0, 0, len);
-      g.addColorStop(0, `rgba(52,16,12,${0.10 + r() * 0.14})`);
+      g.addColorStop(0, `rgba(52,16,12,${0.04 + r() * 0.07})`);
       g.addColorStop(1, "rgba(52,16,12,0)");
       ctx.fillStyle = g;
       ctx.save();
@@ -452,7 +452,7 @@ export function getBridgeArchRedMaterial(scene: Scene): StandardMaterial | PBRMa
       ctx.fillStyle = "rgba(248,160,138,0.16)";
       ctx.fillRect(0, jy + 2.5, S, 1.5);
       for (let i = 0; i < 14; i++) {
-        ctx.fillStyle = `rgba(122,58,30,${0.10 + r() * 0.16})`;
+        ctx.fillStyle = `rgba(122,58,30,${0.05 + r() * 0.09})`;
         ctx.fillRect(r() * S, jy + 3, 2 + r() * 4, 14 + r() * 44);
       }
     }
@@ -789,7 +789,7 @@ export function buildRoadEdgeSlice(
     // [latOffsetFromAsphaltEdge, dy, uCoord, tintR, tintG, tintB]
     const profBase: [number, number, number, number, number, number][] = [
       [-0.08, 0.015, 0.0, 1.00, 1.00, 0.97],
-      [1.5, 0.005, 0.55, 1.32, 1.32, 1.28], // concrete gutter outer lip
+      [1.5, 0.005, 0.55, 1.18, 1.18, 1.15], // concrete gutter outer lip
     ];
     const P = 4;
 
@@ -802,16 +802,19 @@ export function buildRoadEdgeSlice(
         const vCoord = s.s / 10;
         const prof = [...profBase];
         // Gravel fade shoulder
-        prof.push([shW + 0.55, -0.16, 1.05, 0.88, 0.88, 0.84]);
-        // Outer skirt vertex: follow terrain height (capped relative to road)
-        const skX = s.x + nxDir * (hw + shW + 2.7);
-        const skZ = s.z + nzDir * (hw + shW + 2.7);
-        let skY = s.y - 0.55 + bankDy;
+        prof.push([shW + 0.55, -0.16, 1.05, 0.95, 0.95, 0.90]);
+        // Outer skirt vertex: follow terrain height, lifted +0.22 m and kept
+        // short so it rides over the coarse chunk triangulation instead of
+        // saw-toothing through it (p5c round-1 valley defect). Colour stays
+        // a gentle soil fade, never a black strip.
+        const skX = s.x + nxDir * (hw + shW + 1.7);
+        const skZ = s.z + nzDir * (hw + shW + 1.7);
+        let skY = s.y - 0.5 + bankDy;
         if (field) {
           const ty = field.getTerrainHeight(skX, skZ);
-          skY = Math.min(s.y - 0.18 + bankDy, Math.max(s.y - 1.6 + bankDy, ty + 0.06));
+          skY = Math.min(s.y - 0.12 + bankDy, Math.max(s.y - 1.0 + bankDy, ty + 0.22));
         }
-        prof.push([shW + 2.7, skY - s.y - bankDy, 1.6, 0.52, 0.56, 0.46]);
+        prof.push([shW + 1.7, skY - s.y - bankDy, 1.45, 0.78, 0.80, 0.72]);
         for (const [latOff, dy, uC, tr, tg, tb] of prof) {
           const lat = hw + latOff;
           pos.push(s.x + nxDir * lat, s.y + dy + bankDy, s.z + nzDir * lat);

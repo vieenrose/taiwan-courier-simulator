@@ -1715,12 +1715,12 @@ export class ChunkStreamer {
     };
 
     const pushTuft = (tx: number, ty: number, tz: number, sc: number, kind: "tuft" | "scrub" = "tuft") => {
-      const shade = 0.85 + r() * 0.30;
+      const shade = 0.78 + r() * 0.26;
       const warm = (r() - 0.5) * 0.18;
       outTufts.push({
         x: tx, y: ty - 0.06, z: tz, ry: r() * Math.PI * 2, s: sc,
         tintR: Math.max(0.6, Math.min(1.18, shade - 0.03 + warm)),
-        tintG: Math.max(0.68, Math.min(1.18, shade + 0.04)),
+        tintG: Math.max(0.65, Math.min(1.08, shade + 0.04)),
         tintB: Math.max(0.55, Math.min(1.15, shade - 0.09 - warm * 0.6)),
         kind,
       });
@@ -1831,8 +1831,8 @@ export class ChunkStreamer {
           const nearN = IS_LOW ? 1 : 3;
           for (let k = 0; k < nearN; k++) {
             const lat = baseLat + 0.4 + r() * 3.0 + k * 0.5;
-            if (r() < 0.55) place(lat, 0.95 + r() * 0.75, "scrub");
-            else place(lat, 0.75 + r() * 0.65, "tuft");
+            if (r() < 0.55) place(lat, 0.85 + r() * 0.6, "scrub");
+            else place(lat, 0.65 + r() * 0.55, "tuft");
           }
           // Mid + far bands gated by cluster noise (groves follow the field)
           const cf = vegClusterField(samp.x + nx * 8, samp.z + nz * 8);

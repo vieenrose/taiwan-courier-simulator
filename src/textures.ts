@@ -1686,6 +1686,8 @@ export function shopSignMaterial(scene: Scene, name: string, text: string, bg: s
 
 /** High-contrast Taiwanese truck licence plate (readable at chase distance). */
 export function plateMaterial(scene: Scene, text = "AW·2688"): StandardMaterial {
+  // Phase-5c: cached per plate text (front+rear plates share one material).
+  return MaterialRegistry.forScene(scene).getOrCreate<StandardMaterial>(`plate:${text}`, () => {
   const tex = canvasTexture(scene, "plate" + text, 512, 160, (ctx, w, h) => {
     ctx.fillStyle = "#e9ece6";
     ctx.fillRect(0, 0, w, h);
@@ -1712,6 +1714,7 @@ export function plateMaterial(scene: Scene, text = "AW·2688"): StandardMaterial
   mat.specularColor = new Color3(0.2, 0.2, 0.2);
   mat.emissiveColor = new Color3(0.12, 0.12, 0.12);
   return mat;
+  });
 }
 
 /** Grass tuft card: alpha-tested crossed planes, two colour variants. */

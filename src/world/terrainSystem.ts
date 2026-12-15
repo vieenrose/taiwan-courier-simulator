@@ -532,8 +532,8 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           // Phase-5c wet-rock darkening just above sea level (splash/tide zone):
           // rock & cobble within ~2.5 m of the waterline darken & saturate.
           float wetRockW = (1.0 - smoothstep(0.15, 2.6, vPositionW.y)) * clamp(autoRockW + cobbleW, 0.0, 1.0);
-          baseColor.rgb *= mix(1.0, 0.52, wetRockW);
-          baseColor.rgb = mix(baseColor.rgb, baseColor.rgb * vec3(0.82, 0.95, 0.98), wetRockW * 0.6);
+          baseColor.rgb *= mix(1.0, 0.66, wetRockW);
+          baseColor.rgb = mix(baseColor.rgb, baseColor.rgb * vec3(0.85, 0.96, 0.99), wetRockW * 0.5);
         #endif
       `,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
@@ -550,9 +550,9 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
               vec3 mainN = ttsTriplanarNormal(uRockNormalSampler, vPositionW, normalW, 0.085);
               vec3 detN = ttsTriplanarNormal(uRockDetailNormalSampler, vPositionW + vec3(13.7, 3.1, -7.9), normalW, 0.55);
               if (dot(detN, mainN) < 0.0) detN = -detN;
-              vec3 rockN = normalize(mix(mainN, detN, 0.5 * exp(-camDistN * 0.012)));
+              vec3 rockN = normalize(mix(mainN, detN, 0.38 * exp(-camDistN * 0.012)));
               if (dot(rockN, normalW) < 0.0) rockN = -rockN;
-              normalW = normalize(mix(normalW, rockN, 0.72 * nFade));
+              normalW = normalize(mix(normalW, rockN, 0.58 * nFade));
             }
           }
         #endif
@@ -603,8 +603,8 @@ export function getTerrainSplatMaterial(scene: Scene): StandardMaterial {
     const grass = createSubtropicalGrassTexture(scene);
     const soil = createLateriteSoilTexture(scene);
     const rock = loadTiled("textures/generated/rock-cliff.jpg");
-    const rockNormal = createRockNormalTexture(scene, "terrainRockNormalTex", 8103, true, 3.2);
-    const rockDetailNormal = createRockNormalTexture(scene, "terrainRockDetailNormalTex", 8104, false, 1.6);
+    const rockNormal = createRockNormalTexture(scene, "terrainRockNormalTex", 8103, true, 2.0);
+    const rockDetailNormal = createRockNormalTexture(scene, "terrainRockDetailNormalTex", 8104, false, 1.1);
     const cobble = createCoastalCobbleTexture(scene);
 
     new TaiwanTerrainSplatPlugin(scene, mat, { grass, soil, rock, rockNormal, rockDetailNormal, cobble });

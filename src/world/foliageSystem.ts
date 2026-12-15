@@ -216,7 +216,7 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
           const ex = bx + side * span;
           const ey = py - span * 0.28 + side * 0;
           ctx.strokeStyle = frondCols[Math.floor(r() * frondCols.length)];
-          ctx.lineWidth = 10.5 - t * 3.6;
+          ctx.lineWidth = 8.2 - t * 2.6;
           ctx.beginPath();
           ctx.moveTo(bx, py);
           ctx.quadraticCurveTo(bx + side * span * 0.55, py - span * 0.34, ex, ey + span * droop * 0.28);
@@ -225,8 +225,8 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
           // hard alpha-test strokes into feathery palmlets that survive
           // alpha-to-coverage/mip filtering instead of spiky sticks)
           ctx.strokeStyle = frondCols[Math.floor(r() * frondCols.length)];
-          ctx.lineWidth = 2.6;
-          for (let lf = 0; lf < 7; lf++) {
+          ctx.lineWidth = 1.8;
+          for (let lf = 0; lf < 6; lf++) {
             const lt = 0.18 + (lf / 7) * 0.72;
             const lx2 = bx + side * span * lt;
             const ly2 = py - span * 0.34 * Math.sin(lt * Math.PI * 0.5) + span * droop * 0.28 * lt * lt;
@@ -448,7 +448,8 @@ function createDistantBillboardMaterial(scene: Scene): Material {
       mat.backFaceCulling = false;
       mat.metallic = 0.0;
       mat.roughness = 0.84;
-      mat.environmentIntensity = 0.40;
+      mat.albedoColor = new Color3(0.72, 0.78, 0.72); // deepen fog-washed distant canopies
+      mat.environmentIntensity = 0.25;
       return mat;
     }
     const mat = new StandardMaterial("eastTaiwanBillboardStdMat", scene);
