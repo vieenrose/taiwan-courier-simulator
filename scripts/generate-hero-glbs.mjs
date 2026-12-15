@@ -880,11 +880,11 @@ function generateCoeTractor() {
   }
 
   // 1g. External Side Mirror Housings, Japanese COE Loop Arms + Mandatory Taiwanese Blind-Spot Mirrors (照地鏡)!
-  matte.col(C.TRIM_DARK).addTube([[-1.20, 2.88, 4.54], [-1.42, 2.86, 4.64], [-1.42, 2.60, 4.66]], 0.018, 0.018, 8, false, true);
-  matte.col(C.TRIM_DARK).addTube([[-1.22, 1.96, 4.66], [-1.42, 1.90, 4.66], [-1.42, 2.02, 4.66]], 0.018, 0.018, 8, false, true);
-  matte.col(C.TRIM_DARK).addTube([[-1.42, 1.94, 4.67], [-1.42, 2.76, 4.67]], 0.016, 0.016, 8, false, true);
-  matte.col(C.TRIM_DARK).addFilletedBox(-1.42, 2.40, 4.695, 0.23, 0.46, 0.075, 0.028, 2, [0, 0.22, 0]);
-  matte.col(C.TRIM_DARK).addFilletedBox(-1.42, 2.02, 4.695, 0.22, 0.22, 0.070, 0.026, 2, [0, 0.22, 0]);
+  matte.col(C.TRIM_DARK).addTube([[-1.20, 2.88, 4.54], [-1.53, 2.86, 4.70], [-1.53, 2.60, 4.72]], 0.018, 0.018, 8, false, true);
+  matte.col(C.TRIM_DARK).addTube([[-1.22, 1.96, 4.66], [-1.53, 1.90, 4.72], [-1.53, 2.02, 4.72]], 0.018, 0.018, 8, false, true);
+  matte.col(C.TRIM_DARK).addTube([[-1.53, 1.94, 4.73], [-1.53, 2.76, 4.73]], 0.016, 0.016, 8, false, true);
+  matte.col(C.TRIM_DARK).addFilletedBox(-1.53, 2.40, 4.755, 0.23, 0.46, 0.075, 0.028, 2, [0, 0.22, 0]);
+  matte.col(C.TRIM_DARK).addFilletedBox(-1.53, 2.02, 4.755, 0.22, 0.22, 0.070, 0.026, 2, [0, 0.22, 0]);
 
   matte.col(C.TRIM_DARK).addTube([[1.18, 2.94, 4.50], [1.28, 2.92, 4.92], [1.30, 2.66, 5.02]], 0.018, 0.018, 8, false, true);
   matte.col(C.TRIM_DARK).addTube([[1.22, 2.00, 4.72], [1.30, 1.94, 5.00], [1.30, 2.02, 5.02]], 0.018, 0.018, 8, false, true);

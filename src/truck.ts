@@ -110,8 +110,8 @@ export interface TruckTelemetry {
 
 /** Exact cab-local positions for external RTT mirror surfaces (matched to coe-tractor.glb housings). */
 export const EXTERNAL_MIRROR_MOUNTS = Object.freeze({
-  leftMain:  { x: -1.42, y: 2.40, z: 4.652, rotY: 0.22,  w: 0.195, h: 0.415 },
-  leftWide:  { x: -1.42, y: 2.02, z: 4.654, rotY: 0.22,  w: 0.185, h: 0.185 },
+  leftMain:  { x: -1.53, y: 2.40, z: 4.712, rotY: 0.22,  w: 0.195, h: 0.415 },
+  leftWide:  { x: -1.53, y: 2.02, z: 4.714, rotY: 0.22,  w: 0.185, h: 0.185 },
   rightMain: { x:  1.30, y: 2.40, z: 5.008, rotY: -0.36, w: 0.195, h: 0.415 },
   rightWide: { x:  1.30, y: 2.02, z: 5.010, rotY: -0.36, w: 0.185, h: 0.185 },
 });
@@ -143,13 +143,25 @@ function createMicroGrainNormal(scene: Scene): DynamicTexture {
   const rand = () => { s = (Math.imul(s, 1664525) + 1013904223) | 0; return ((s >>> 0) / 4294967296); };
   const h = new Float32Array(S * S);
   for (let i = 0; i < h.length; i++) h[i] = rand();
+  // Phase-5c pebble-grain: 2 blur passes turn per-pixel noise into soft
+  // ~4px pebble cells (tiled pebble micro-normal, subtle at normalScale).
+  for (let pass = 0; pass < 2; pass++) {
+    const srcH = new Float32Array(h);
+    for (let y = 0; y < S; y++) {
+      const ym = ((y - 1 + S) % S) * S, y0 = y * S, yp = ((y + 1) % S) * S;
+      for (let x = 0; x < S; x++) {
+        const xm = (x - 1 + S) % S, xp = (x + 1) % S;
+        h[y0 + x] = (srcH[ym + xm] + srcH[ym + x] + srcH[ym + xp] + srcH[y0 + xm] + srcH[y0 + x] * 2 + srcH[y0 + xp] + srcH[yp + xm] + srcH[yp + x] + srcH[yp + xp]) / 10;
+      }
+    }
+  }
   const out = new Uint8ClampedArray(S * S * 4);
   for (let y = 0; y < S; y++) {
     const ym = ((y - 1 + S) % S) * S, y0 = y * S, yp = ((y + 1) % S) * S;
     for (let x = 0; x < S; x++) {
       const xm = (x - 1 + S) % S, xp = (x + 1) % S;
-      const dx = (h[y0 + xp] - h[y0 + xm]) * 1.4;
-      const dy = (h[yp + x] - h[ym + x]) * 1.4;
+      const dx = (h[y0 + xp] - h[y0 + xm]) * 2.2;
+      const dy = (h[yp + x] - h[ym + x]) * 2.2;
       const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
       const o = (y0 + x) * 4;
       out[o] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
@@ -161,8 +173,8 @@ function createMicroGrainNormal(scene: Scene): DynamicTexture {
   ctx.putImageData(new ImageData(out, S, S), 0, 0);
   tex.wrapU = Texture.WRAP_ADDRESSMODE;
   tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  tex.uScale = 14;
-  tex.vScale = 14;
+  tex.uScale = 5;
+  tex.vScale = 5;
   tex.gammaSpace = false;
   tex.update();
   return tex;
@@ -634,31 +646,34 @@ export class Truck {
   private buildCockpitDashDetail(): void {
     const scene = this.scene;
     const grain = createMicroGrainNormal(scene);
-    grain.level = 0.9;
+    grain.level = 0.45; // tiled pebble micro-normal, subtle (~0.15 normalScale feel)
 
     let matteMat: Material;
     let metalMat: Material;
     if (USE_PBR) {
       const mp = new PBRMaterial("cockpitDashPebbleMat", scene);
-      mp.albedoColor = new Color3(0.07, 0.078, 0.085);
+      // Lifted from near-black crush: mid grey-brown plastic that still
+      // reads dark against the screens but keeps pebble relief lit.
+      mp.albedoColor = new Color3(0.145, 0.155, 0.17);
       mp.bumpTexture = grain;
       mp.metallic = 0.0;
-      mp.roughness = 0.93;
-      mp.environmentIntensity = 0.12;
+      mp.roughness = 0.88;
+      mp.environmentIntensity = 0.38;
+      mp.emissiveColor = new Color3(0.012, 0.013, 0.015);
       mp.maxSimultaneousLights = 6;
       matteMat = mp;
       const mt = new PBRMaterial("cockpitDashMetalMat", scene);
       mt.albedoColor = new Color3(0.30, 0.33, 0.36);
       mt.metallic = 0.85;
       mt.roughness = 0.45;
-      mt.environmentIntensity = 0.35;
+      mt.environmentIntensity = 0.55;
       mt.maxSimultaneousLights = 6;
       metalMat = mt;
     } else {
       const ms = new StandardMaterial("cockpitDashPebbleMat", scene);
-      ms.diffuseColor = new Color3(0.13, 0.145, 0.16);
+      ms.diffuseColor = new Color3(0.21, 0.225, 0.245);
       ms.bumpTexture = grain;
-      ms.specularColor = new Color3(0.03, 0.03, 0.035);
+      ms.specularColor = new Color3(0.06, 0.06, 0.065);
       matteMat = ms;
       const mt2 = new StandardMaterial("cockpitDashMetalMat", scene);
       mt2.diffuseColor = new Color3(0.42, 0.46, 0.5);
@@ -708,11 +723,16 @@ export class Truck {
     box(metalParts, "dashHazardBtn", 0.042, 0.032, 0.02, 0.23, 1.935, 4.27, 0, -0.32);
 
     // --- Louvered air vents (directly over the GLB vent rings) ---
+    // Phase-5c: recessed dark backing cavity, bevelled frame cheeks and
+    // thicker angled slats so vents read as moulded louvres, not decals.
     for (const vx of [-1.04, -0.22, 0.96]) {
-      box(matteParts, "dashVentTop", 0.145, 0.018, 0.02, vx, 2.012, 4.175);
-      box(matteParts, "dashVentBot", 0.145, 0.018, 0.02, vx, 1.888, 4.175);
-      for (const dy of [-0.032, 0, 0.032]) {
-        box(matteParts, "dashVentSlat", 0.115, 0.015, 0.018, vx, 1.95 + dy, 4.168, 0.5);
+      box(matteParts, "dashVentCavity", 0.135, 0.125, 0.014, vx, 1.95, 4.188);
+      box(matteParts, "dashVentTop", 0.145, 0.02, 0.022, vx, 2.014, 4.172, 0.35);
+      box(matteParts, "dashVentBot", 0.145, 0.02, 0.022, vx, 1.886, 4.172, -0.35);
+      box(matteParts, "dashVentCheekL", 0.018, 0.14, 0.024, vx - 0.068, 1.95, 4.172);
+      box(matteParts, "dashVentCheekR", 0.018, 0.14, 0.024, vx + 0.068, 1.95, 4.172);
+      for (const dy of [-0.034, 0, 0.034]) {
+        box(matteParts, "dashVentSlat", 0.118, 0.02, 0.02, vx, 1.95 + dy, 4.166, 0.55);
       }
     }
 
@@ -947,7 +967,7 @@ export class Truck {
         srcMat.environmentIntensity = 1.72;
       } else if (key === "TruckMatte") {
         srcMat.bumpTexture = createMicroGrainNormal(this.scene);
-        srcMat.bumpTexture.level = 0.85;
+        srcMat.bumpTexture.level = 0.5;
         srcMat.roughness = 0.9;
         srcMat.environmentIntensity = 0.3;
       }
@@ -1255,15 +1275,19 @@ export class Truck {
     const clone: Material = cloned;
     if (clone instanceof PBRMaterial) {
       if (src.name.includes("TruckMatte")) {
-        clone.environmentIntensity = 0.15;
-        clone.roughness = 0.96;
+        // Phase-5c cavity lift: enough env + a whisper of emissive so the
+        // steering wheel/dash never crush to pure black in shade or tunnel,
+        // while still reading as occluded interior plastic.
+        clone.environmentIntensity = 0.38;
+        clone.roughness = 0.9;
+        clone.emissiveColor = new Color3(0.028, 0.03, 0.033);
       } else if (src.name.includes("TruckMetallic")) {
-        clone.environmentIntensity = 0.45;
+        clone.environmentIntensity = 0.6;
       } else if (src.name.includes("TruckClearcoatPaint")) {
-        clone.environmentIntensity = 0.5;
+        clone.environmentIntensity = 0.55;
       }
     } else if (clone instanceof StandardMaterial) {
-      clone.diffuseColor.scaleInPlace(0.55);
+      clone.diffuseColor.scaleInPlace(0.75);
       clone.specularColor.set(0.02, 0.02, 0.02);
     }
     this.interiorMaterials.set(src.name, clone);
