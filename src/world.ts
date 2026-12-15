@@ -404,7 +404,7 @@ export class World implements IWorldMap {
   /**
    * Load committed binary glTF 2.0 (.glb) assets via AssetManager:
    *  - `models/taiwan-freight-container.glb` placed at all 8 East Taiwan depots (stacked cargo yards!)
-   *  - `models/taiwan-kilometre-post.glb` placed every ~240 m along all 4 highway corridors!
+   *  - `models/taiwan-kilometre-post.glb` placed every ~150 m along all 4 highway corridors!
    */
   async loadGlbProps(assetManager: AssetManager): Promise<void> {
     // 1. Depot freight containers across ALL 8 depots (1 thin-instanced draw batch!)
@@ -459,7 +459,7 @@ export class World implements IWorldMap {
     const kmTransforms: SpawnGlbTransform[] = [];
     for (const edge of this.graph.edges) {
       if (edge.style === "bridge" || edge.style === "tunnel") continue;
-      for (let s = edge.trimStart + 120; s < edge.length - edge.trimEnd - 120; s += 240) {
+      for (let s = edge.trimStart + 90; s < edge.length - edge.trimEnd - 90; s += 150) {
         const samp = this.graph.sampleEdgeAtS(edge, s);
         const lat = edge.asphaltHalfWidth + 1.35;
         const px = samp.x + samp.rx * lat;

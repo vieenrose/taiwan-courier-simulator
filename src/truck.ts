@@ -423,6 +423,8 @@ export class Truck {
   steeringSpin!: TransformNode;
   wiperLeftPivot!: TransformNode;
   wiperRightPivot!: TransformNode;
+  /** Phase-5b third (passenger-side) wiper arm for the wide COE windshield. */
+  wiperCenterPivot!: TransformNode;
   charmPivot!: TransformNode;
   cockpitDisplays!: CockpitDisplays;
 
@@ -556,6 +558,12 @@ export class Truck {
     this.wiperRightPivot = new TransformNode("wiperRightPivot", scene);
     this.wiperRightPivot.position.set(0.06, 2.06, 4.888);
     this.wiperRightPivot.parent = this.cabAirRideNode;
+
+    // Third passenger-side wiper arm (Phase-5b leftover): triple-arm coverage
+    // across the full panoramic windshield, synced to the same sweep phase.
+    this.wiperCenterPivot = new TransformNode("wiperCenterPivot", scene);
+    this.wiperCenterPivot.position.set(0.82, 2.06, 4.845);
+    this.wiperCenterPivot.parent = this.cabAirRideNode;
 
     // Hanging Mazu temple 平安符 lucky charm pivot at upper windshield header
     this.charmPivot = new TransformNode("charmPivot", scene);
@@ -977,6 +985,7 @@ export class Truck {
     const chWrap = createGltfWrapper("tractorChassisGltfWrap", this.bodyRollNode, scene);
     const wiperLWrap = createGltfWrapper("wiperLGltfWrap", this.wiperLeftPivot, scene);
     const wiperRWrap = createGltfWrapper("wiperRGltfWrap", this.wiperRightPivot, scene);
+    const wiperCWrap = createGltfWrapper("wiperCGltfWrap", this.wiperCenterPivot, scene);
 
     for (const m of this.extractNodeMeshes(inst.rootNodes, "TractorCab")) {
       m.material = this.resolveSharedHeroMaterial(m.material);
@@ -1008,6 +1017,12 @@ export class Truck {
     for (const m of this.extractNodeMeshes(inst.rootNodes, "WiperRight")) {
       m.material = this.resolveSharedHeroMaterial(m.material);
       m.parent = wiperRWrap;
+      m.isPickable = false;
+      this.wiperMeshes.push(m);
+    }
+    for (const m of this.extractNodeMeshes(inst.rootNodes, "WiperCenter")) {
+      m.material = this.resolveSharedHeroMaterial(m.material);
+      m.parent = wiperCWrap;
       m.isPickable = false;
       this.wiperMeshes.push(m);
     }
@@ -1808,8 +1823,10 @@ export class Truck {
     this.steeringSpin.rotation.z = -(p.steerAngle / maxSteerRef) * ((450 * Math.PI) / 180);
 
     // Exterior animated windshield wipers sweeping UP from horizontal cowl rest!
+    // (all three arms share the sweep phase; centre arm lags a hair for life)
     this.wiperLeftPivot.rotation.set(0, 0, this.wiperAngle);
     this.wiperRightPivot.rotation.set(0, 0, this.wiperAngle);
+    this.wiperCenterPivot.rotation.set(0, 0, this.wiperAngle * 0.97);
 
     // Swaying Mazu 平安符 charm
     this.charmPivot.rotation.set(this.charmPitch, 0, this.charmRoll);

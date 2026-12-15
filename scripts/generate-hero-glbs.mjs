@@ -969,9 +969,14 @@ function generateCoeTractor() {
   // ---------------- NODES 3 & 4: Rigged Windshield Wipers (parked cleanly horizontal at rest!) ----------------
   const buildWiper = () => {
     const b = new PrimBuilder();
-    // Parked neatly horizontal along the lower windshield cowl; sweeps UP (+Z rot) when U pressed!
-    b.col(C.TRIM_DARK).addTube([[0, 0, 0], [0.22, 0.045, -0.012], [0.44, 0.070, -0.018]], 0.011, 0.009, 6, false, true);
-    b.col(C.RUBBER).addTube([[0.16, 0.068, -0.020], [0.44, 0.074, -0.020], [0.72, 0.068, -0.018]], 0.010, 0.015, 6, false, true);
+    // Phase-5b 3-arm wiper: hub + three fan struts carrying the blade at
+    // quarter/half/three-quarter points (no blade droop mid-sweep), parked
+    // neatly horizontal along the lower windshield cowl; sweeps UP (+Z rot)!
+    b.col(C.TRIM_DARK).addTube([[0, 0, 0], [0.10, 0.045, -0.014]], 0.013, 0.010, 6, false, true);
+    for (const bx of [0.24, 0.44, 0.64]) {
+      b.col(C.TRIM_DARK).addTube([[0.10, 0.045, -0.016], [bx, 0.068, -0.021]], 0.0075, 0.006, 6, false, true);
+    }
+    b.col(C.RUBBER).addTube([[0.16, 0.070, -0.022], [0.44, 0.074, -0.023], [0.72, 0.068, -0.020]], 0.010, 0.015, 6, false, true);
     return [{ builder: b, materialIndex: idx.TruckMatte }];
   };
 
@@ -1010,6 +1015,7 @@ function generateCoeTractor() {
     { name: "TractorChassis", primitives: ch.toPrimitives() },
     { name: "WiperLeft", primitives: buildWiper() },
     { name: "WiperRight", primitives: buildWiper() },
+    { name: "WiperCenter", primitives: buildWiper() },
     { name: "WheelTire", primitives: [{ builder: wheelTire, materialIndex: idx.TruckMatte }] },
     { name: "WheelRim", primitives: [{ builder: wheelRim, materialIndex: idx.TruckMetallic }] },
   ]);
