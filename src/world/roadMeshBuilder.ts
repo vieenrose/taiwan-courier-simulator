@@ -448,8 +448,8 @@ export function getBridgeArchRedMaterial(scene: Scene): StandardMaterial | PBRMa
     }
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.WRAP_ADDRESSMODE;
-    tex.uScale = 1;
-    tex.vScale = 1;
+    tex.uScale = 3;
+    tex.vScale = 3;
     tex.update();
 
     if (USE_PBR) {
@@ -792,13 +792,12 @@ export function buildRoadEdgeSlice(
         const vCoord = s.s / 10;
         const prof = [...profBase];
         // Gravel fade shoulder
-        prof.push([shW + 0.55, -0.16, 1.05, 0.95, 0.95, 0.90]);
-        // Outer skirt vertex BURIED below the graded terrain (fixed -0.85 m):
-        // the strip dives under the ground plane right at the ditch line so
-        // no floating/sawtooth triangles ever show above the surface
-        // (terrain-following variants teeth-crossed the 15 m chunk grid).
+        prof.push([shW + 0.55, -0.16, 1.05, 0.92, 0.94, 0.84]);
+        // Outer skirt vertex buried below grade, tinted olive-soil so the
+        // strip crossing the embankment reads as a muddy ditch edge (the
+        // dark gravel tint teeth-read as black triangles against grass).
         void field;
-        prof.push([shW + 2.4, -0.85, 1.55, 0.82, 0.84, 0.76]);
+        prof.push([shW + 1.5, -0.62, 1.4, 0.50, 0.66, 0.42]);
         for (const [latOff, dy, uC, tr, tg, tb] of prof) {
           const lat = hw + latOff;
           pos.push(s.x + nxDir * lat, s.y + dy + bankDy, s.z + nzDir * lat);

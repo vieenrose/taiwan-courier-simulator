@@ -1465,6 +1465,7 @@ export class Truck {
         // while still reading as occluded interior plastic.
         clone.environmentIntensity = 0.55;
         clone.roughness = 0.9;
+        clone.albedoColor = new Color3(1.5, 1.5, 1.52); // lift near-black wheel/dash vertex colours
         clone.emissiveColor = new Color3(0.075, 0.08, 0.085);
       } else if (src.name.includes("TruckMetallic")) {
         clone.environmentIntensity = 0.6;
