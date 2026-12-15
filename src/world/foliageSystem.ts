@@ -31,6 +31,18 @@ export interface FoliageInstance {
   readonly tintB: number;
 }
 
+/** Dense roadside/hillside grass-tuft & undergrowth instance (Phase-5b). */
+export interface GrassTuftInstance {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly ry: number;
+  readonly s: number;
+  readonly tintR: number;
+  readonly tintG: number;
+  readonly tintB: number;
+}
+
 const TAU = Math.PI * 2;
 
 function mulberry32(seed: number) {
@@ -89,6 +101,10 @@ function paintLeaf(
   ctx.quadraticCurveTo(0, ry, -rx, 0);
   ctx.closePath();
   ctx.fill();
+  // Dark leaf-edge outline: kills bright alpha-mip fringes around cutout leaves
+  ctx.strokeStyle = "rgba(8,22,8,0.55)";
+  ctx.lineWidth = Math.max(1.0, ry * 0.22);
+  ctx.stroke();
   if (vein) {
     ctx.strokeStyle = vein;
     ctx.lineWidth = Math.max(0.8, ry * 0.14);
@@ -316,7 +332,9 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
       mat.albedoTexture = tex;
       mat.useAlphaFromAlbedoTexture = true;
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-      mat.alphaCutOff = 0.42;
+      mat.alphaCutOff = 0.50;
+      // Alpha-to-coverage style edge smoothing where the engine supports it
+      (mat as unknown as { alphaToCoverage?: boolean }).alphaToCoverage = true;
       mat.backFaceCulling = false;
       mat.metallic = 0.0;
       mat.roughness = 0.76;
@@ -407,7 +425,8 @@ function createDistantBillboardMaterial(scene: Scene): Material {
       mat.albedoTexture = tex;
       mat.useAlphaFromAlbedoTexture = true;
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-      mat.alphaCutOff = 0.40;
+      mat.alphaCutOff = 0.48;
+      (mat as unknown as { alphaToCoverage?: boolean }).alphaToCoverage = true;
       mat.backFaceCulling = false;
       mat.metallic = 0.0;
       mat.roughness = 0.84;
@@ -504,10 +523,11 @@ class FoliageGeoBuilder {
       const pz = center.z + right.z * (sx * halfW) + up.z * (sy * halfH);
       this.pos.push(px, py, pz);
 
-      // Spherical normal biased softly upward (+Y) for natural sunlit tree canopy illumination
-      let nx = px - crownCenter.x;
-      let ny = (py - crownCenter.y) + 1.35;
-      let nz = pz - crownCenter.z;
+      // Radial canopy normal: mostly outward from the crown centre (sun rakes
+      // across card edges like a real leafy volume), only softly up-biased.
+      let nx = (px - crownCenter.x) * 1.15;
+      let ny = (py - crownCenter.y) + 0.55;
+      let nz = (pz - crownCenter.z) * 1.15;
       const nl = Math.hypot(nx, ny, nz) || 1;
       this.norm.push(nx / nl, ny / nl, nz / nl);
       this.uv.push(u, v);
@@ -751,6 +771,22 @@ function buildBambooClumpMesh(scene: Scene, mat: Material, lod: 0 | 1): Mesh {
   return b.toMesh(scene, lod === 0 ? "foliageLod0_bamboo" : "foliageLod1_bamboo", mat, lod === 0);
 }
 
+/**
+ * Grass-tuft / undergrowth master (Phase-5b): 3 crossed cards of the bamboo +
+ * miscanthus atlas quadrant scaled to a ~1 m roadside shoot cluster. One
+ * thin-instanced draw call fills shoulders and hillside understory.
+ */
+function buildGrassTuftMesh(scene: Scene, mat: Material): Mesh {
+  const b = new FoliageGeoBuilder();
+  const crown = new Vector3(0, 0.12, 0);
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI + i * 0.37;
+    const right = new Vector3(Math.cos(a), 0, -Math.sin(a));
+    b.addFoliageCard(new Vector3(0, 0.52, 0), right, new Vector3(0, 1, 0), 0.46, 0.54, UV_BAMBOO, crown);
+  }
+  return b.toMesh(scene, "grassTuftMaster", mat, false);
+}
+
 /** Distant LOD2 Crossed-Billboard Tree Canopy Master (1 draw call for thousands of far hillside trees!). */
 function buildDistantBillboardMaster(scene: Scene, mat: Material): Mesh {
   const b = new FoliageGeoBuilder();
@@ -781,6 +817,7 @@ export class EastTaiwanFoliageSystem {
   private readonly lod0: Record<FoliageSpeciesId, ThinPool>;
   private readonly lod1: Record<FoliageSpeciesId, ThinPool>;
   private readonly lod2: ThinPool;
+  private readonly tuftPool: ThinPool;
 
   private lastUpdateX = Number.NaN;
   private lastUpdateZ = Number.NaN;
@@ -793,6 +830,7 @@ export class EastTaiwanFoliageSystem {
   private readonly lod0DistSq = (IS_LOW ? 75 : 122) ** 2;
   private readonly lod1DistSq = (IS_LOW ? 175 : 265) ** 2;
   private readonly lod2DistSq = (IS_LOW ? 520 : 780) ** 2;
+  private readonly tuftDistSq = (IS_LOW ? 62 : 102) ** 2;
 
   constructor(scene: Scene) {
     const atlasMat = createFoliageAtlasMaterial(scene);
@@ -815,6 +853,7 @@ export class EastTaiwanFoliageSystem {
       bamboo:    makePool(buildBambooClumpMesh(scene, atlasMat, 1)),
     };
     this.lod2 = makePool(buildDistantBillboardMaster(scene, billMat));
+    this.tuftPool = makePool(buildGrassTuftMesh(scene, atlasMat));
   }
 
   /** Return ONLY LOD0 near-field trees for CSM shadow casting (5 thin-instanced draw calls!). */
@@ -828,6 +867,7 @@ export class EastTaiwanFoliageSystem {
       ...SPECIES_LIST.map((sp) => this.lod0[sp].mesh),
       ...SPECIES_LIST.map((sp) => this.lod1[sp].mesh),
       this.lod2.mesh,
+      this.tuftPool.mesh,
     ];
   }
 
@@ -844,6 +884,7 @@ export class EastTaiwanFoliageSystem {
     viewerZ: number,
     instanceChunks: readonly (readonly FoliageInstance[])[],
     force = false,
+    tuftChunks?: readonly (readonly GrassTuftInstance[])[],
   ): void {
     const movedSq = Number.isNaN(this.lastUpdateX)
       ? Infinity
@@ -862,6 +903,8 @@ export class EastTaiwanFoliageSystem {
     }
     this.lod2.mats.length = 0;
     this.lod2.cols.length = 0;
+    this.tuftPool.mats.length = 0;
+    this.tuftPool.cols.length = 0;
 
     const tmpPos = new Vector3();
     const tmpScale = new Vector3();
@@ -899,6 +942,25 @@ export class EastTaiwanFoliageSystem {
       }
     }
 
+    if (tuftChunks) {
+      for (let ci = 0; ci < tuftChunks.length; ci++) {
+        const list = tuftChunks[ci];
+        for (let i = 0; i < list.length; i++) {
+          const inst = list[i];
+          const dx = inst.x - viewerX;
+          const dz = inst.z - viewerZ;
+          if (dx * dx + dz * dz > this.tuftDistSq) continue;
+          tmpPos.set(inst.x, inst.y, inst.z);
+          tmpScale.set(inst.s, inst.s, inst.s);
+          Quaternion.RotationYawPitchRollToRef(inst.ry, 0, 0, tmpRot);
+          Matrix.ComposeToRef(tmpScale, tmpRot, tmpPos, tmpMat);
+          const arr = tmpMat.m;
+          for (let k = 0; k < 16; k++) this.tuftPool.mats.push(arr[k]);
+          this.tuftPool.cols.push(inst.tintR, inst.tintG, inst.tintB, 1.0);
+        }
+      }
+    }
+
     const flush = (pool: ThinPool) => {
       if (pool.mats.length === 0) {
         pool.mesh.setEnabled(false);
@@ -914,9 +976,10 @@ export class EastTaiwanFoliageSystem {
       flush(this.lod1[sp]);
     }
     flush(this.lod2);
+    flush(this.tuftPool);
   }
 
-  getStats(): { lod0Count: number; lod1Count: number; lod2Count: number; totalInstances: number; speciesCount: number } {
+  getStats(): { lod0Count: number; lod1Count: number; lod2Count: number; totalInstances: number; speciesCount: number; tuftCount: number } {
     let lod0Count = 0;
     let lod1Count = 0;
     for (const sp of SPECIES_LIST) {
@@ -924,12 +987,14 @@ export class EastTaiwanFoliageSystem {
       lod1Count += this.lod1[sp].mats.length / 16;
     }
     const lod2Count = this.lod2.mats.length / 16;
+    const tuftCount = this.tuftPool.mats.length / 16;
     return {
       lod0Count,
       lod1Count,
       lod2Count,
       totalInstances: lod0Count + lod1Count + lod2Count,
       speciesCount: SPECIES_LIST.length,
+      tuftCount,
     };
   }
 }

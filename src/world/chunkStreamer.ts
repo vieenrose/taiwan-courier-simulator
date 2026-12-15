@@ -45,6 +45,7 @@ import {
   EastTaiwanFoliageSystem,
   type FoliageInstance,
   type FoliageSpeciesId,
+  type GrassTuftInstance,
 } from "./foliageSystem";
 
 export const CHUNK_SIZE_M = 360;
@@ -79,6 +80,7 @@ interface BuiltChunk {
   readonly meshes: Mesh[];
   readonly shadowCasters: Mesh[];
   readonly foliageInstances: FoliageInstance[];
+  readonly grassTufts: GrassTuftInstance[];
   readonly poleMats: number[];
   readonly poleXfmrMats: number[];
   readonly lampGlowMats: number[];
@@ -827,8 +829,9 @@ export class ChunkStreamer {
     if (cellUnchanged) {
       // Still keep LOD0/LOD1/LOD2 foliage buckets fresh as the truck drives through a chunk!
       const activeFoliage: (readonly FoliageInstance[])[] = [];
-      for (const [, ch] of this.builtChunks) if (ch.active) activeFoliage.push(ch.foliageInstances);
-      this.foliageSystem.rebuildForPosition(x, z, activeFoliage, false);
+      const activeTufts: (readonly GrassTuftInstance[])[] = [];
+      for (const [, ch] of this.builtChunks) if (ch.active) { activeFoliage.push(ch.foliageInstances); activeTufts.push(ch.grassTufts); }
+      this.foliageSystem.rebuildForPosition(x, z, activeFoliage, false, activeTufts);
       return;
     }
 
@@ -941,6 +944,7 @@ export class ChunkStreamer {
     const shadowCasters: Mesh[] = [];
     const rawMergeable: Mesh[] = [];
     const foliageInstances: FoliageInstance[] = [];
+    const grassTufts: GrassTuftInstance[] = [];
     const poleMats: number[] = [];
     const poleXfmrMats: number[] = [];
     const lampGlowMats: number[] = [];
@@ -1071,13 +1075,14 @@ export class ChunkStreamer {
     }
 
     // 7. Dense 5-Species East Taiwan Foliage + Rift Valley Corrugated Farmsteads!
-    this.populateChunkVegetationAndBarns(meta, foliageInstances, barnMats);
+    this.populateChunkVegetationAndBarns(meta, foliageInstances, barnMats, grassTufts);
 
     return {
       meta,
       meshes,
       shadowCasters,
       foliageInstances,
+      grassTufts,
       poleMats,
       poleXfmrMats,
       lampGlowMats,
@@ -1574,6 +1579,7 @@ export class ChunkStreamer {
     meta: ChunkMeta,
     outFoliage: FoliageInstance[],
     outBarns: number[],
+    outTufts: GrassTuftInstance[] = [],
   ): void {
     const r = mulberry32(hashSeed(meta.cx, meta.cz, 5519));
 
@@ -1600,6 +1606,14 @@ export class ChunkStreamer {
         tintR: Math.max(0.55, Math.min(1.18, shade + warm)),
         tintG: Math.max(0.60, Math.min(1.18, shade + 0.02)),
         tintB: Math.max(0.50, Math.min(1.12, shade - warm * 0.6)),
+      });
+    };
+
+    const pushTuft = (tx: number, ty: number, tz: number, sc: number) => {
+      const shade = 0.78 + r() * 0.4;
+      outTufts.push({
+        x: tx, y: ty - 0.06, z: tz, ry: r() * Math.PI * 2, s: sc,
+        tintR: Math.max(0.55, shade - 0.04), tintG: Math.min(1.15, shade + 0.05), tintB: Math.max(0.5, shade - 0.1),
       });
     };
 
@@ -1663,6 +1677,39 @@ export class ChunkStreamer {
       }
     }
 
+    // 1b) Phase-5b dense clustered grass tufts & undergrowth right on the shoulder
+    // edge (closer and denser than the trees, filling the bare verge bands!)
+    for (const sl of meta.roadSlices) {
+      if (sl.edge.style === "bridge" || sl.edge.style === "tunnel") continue;
+      const tStep = IS_LOW ? 13 : 6.5;
+      for (let s = sl.sStart + 3; s < sl.sEnd - 3; s += tStep) {
+        const samp = this.map.graph.sampleEdgeAtS(sl.edge, s);
+        if (Math.floor(samp.x / CHUNK_SIZE_M) !== meta.cx || Math.floor(samp.z / CHUNK_SIZE_M) !== meta.cz) continue;
+        for (const side of [-1, 1] as const) {
+          if (r() < 0.12) continue;
+          const cluster = IS_LOW ? 1 : 2;
+          for (let k = 0; k < cluster; k++) {
+            const lat = sl.edge.asphaltHalfWidth + sl.edge.shoulderWidth + 0.45 + r() * 1.9 + k * 0.55;
+            const nx = side === 1 ? samp.lx : samp.rx;
+            const nz = side === 1 ? samp.lz : samp.rz;
+            const alongJit = (r() - 0.5) * 3.2;
+            const tx = samp.x + nx * lat + samp.tx * alongJit;
+            const tz = samp.z + nz * lat + samp.tz * alongJit;
+            if (this.field.queryDepotOrServicePad(tx, tz)) continue;
+            if (this.field.isInTunnelPortalCutout(tx, tz)) continue;
+            let nearPortal = false;
+            for (const tp of this.map.tunnelPortals) {
+              if (Math.hypot(tx - tp.x, tz - tp.z) < 24) { nearPortal = true; break; }
+            }
+            if (nearPortal) continue;
+            const ty = this.field.getTerrainHeight(tx, tz);
+            if (ty < 1.1) continue;
+            pushTuft(tx, ty, tz, 0.75 + r() * 0.7);
+          }
+        }
+      }
+    }
+
     // 2) Dense clustered hillside & mountain jungle canopy (broader lush groves, fast GPU overdraw!)
     const groveCount = IS_LOW ? 12 : USE_DENSE_SCENERY ? 32 : 19;
     const treesPerGrove = IS_LOW ? 4 : USE_DENSE_SCENERY ? 7 : 5;
@@ -1714,6 +1761,18 @@ export class ChunkStreamer {
       // Coastal or mountain jungle grove: dense overlapping cluster of varied heights & species!
       const nearCoast = coastX - gx < 145 && gy < 46;
       const groveRad = 14 + r() * 24;
+      // Understory tufts carpeting the grove floor
+      if (!IS_LOW) {
+        for (let k = 0; k < 5; k++) {
+          const ta = r() * Math.PI * 2;
+          const tr2 = Math.pow(r(), 0.7) * groveRad;
+          const ttx = gx + Math.cos(ta) * tr2;
+          const ttz = gz + Math.sin(ta) * tr2;
+          if (ttx < meta.minX || ttx > meta.maxX || ttz < meta.minZ || ttz > meta.maxZ) continue;
+          const tty = this.field.getTerrainHeight(ttx, ttz);
+          if (tty > 1.6) pushTuft(ttx, tty, ttz, 0.8 + r() * 0.75);
+        }
+      }
       for (let t = 0; t < treesPerGrove; t++) {
         const ang = r() * Math.PI * 2;
         const rad = Math.pow(r(), 0.72) * groveRad;
@@ -1759,6 +1818,7 @@ export class ChunkStreamer {
 
   private rebuildGlobalInstancedBuffers(viewerX = this.lastViewerX, viewerZ = this.lastViewerZ): void {
     const activeFoliage: (readonly FoliageInstance[])[] = [];
+    const activeTufts: (readonly GrassTuftInstance[])[] = [];
     const pAll: number[] = [];
     const pxAll: number[] = [];
     const lampAll: number[] = [];
@@ -1768,6 +1828,7 @@ export class ChunkStreamer {
     for (const [, ch] of this.builtChunks) {
       if (!ch.active) continue;
       activeFoliage.push(ch.foliageInstances);
+      activeTufts.push(ch.grassTufts);
       for (let i = 0; i < ch.poleMats.length; i++) pAll.push(ch.poleMats[i]);
       for (let i = 0; i < ch.poleXfmrMats.length; i++) pxAll.push(ch.poleXfmrMats[i]);
       for (let i = 0; i < ch.lampGlowMats.length; i++) lampAll.push(ch.lampGlowMats[i]);
@@ -1775,7 +1836,7 @@ export class ChunkStreamer {
       for (let i = 0; i < ch.barnMats.length; i++) barnAll.push(ch.barnMats[i]);
     }
 
-    this.foliageSystem.rebuildForPosition(viewerX, viewerZ, activeFoliage, true);
+    this.foliageSystem.rebuildForPosition(viewerX, viewerZ, activeFoliage, true, activeTufts);
 
     const applyBuf = (mesh: Mesh, data: number[], enableNow = true) => {
       if (data.length === 0) {
