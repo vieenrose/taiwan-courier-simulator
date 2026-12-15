@@ -8,6 +8,9 @@ import {
 } from "./textures";
 import { USE_PBR, USE_SURFACE_DETAIL } from "./quality";
 import type { Collider, ConeProp } from "./world";
+import { LHD_DRIVER_LOCAL_X, clamp, wrapAngle } from "./engine/coords";
+import { stepLongitudinal, computeEngineTelemetry } from "./engine/drivetrain";
+export { clamp, wrapAngle };
 
 export interface DriveInput {
   throttle: number; // 0..1
@@ -155,6 +158,8 @@ export class Truck {
   hitSomething = false; knockedConeFlag = false;
   lastImpactKmh = 0; // pre-damping speed of the most recent collision step
   private accelSmoothed = 0;
+  private brakeHoldLatched = false;
+  private lastThrottle = 0;
 
   tractorRoot!: TransformNode;
   trailerRoot!: TransformNode;
@@ -292,11 +297,12 @@ export class Truck {
       }
       c.fillStyle = "rgba(30,40,50,0.5)"; // centre console hump between seats
       c.beginPath(); c.roundRect(452, 300, 126, 110, 24); c.fill();
-      // steering wheel silhouette, vehicle-left seat (u ~0.71 = +X side,
-      // which appears on the viewer's right in a straight front view)
-      c.strokeStyle = "rgba(24,30,38,0.7)"; c.lineWidth = 15;
-      c.beginPath(); c.ellipse(726, 318, 74, 58, 0, Math.PI * 0.08, Math.PI * 0.92); c.stroke();
-      c.lineWidth = 11; c.beginPath(); c.moveTo(726, 350); c.lineTo(726, 396); c.stroke();
+      // steering wheel silhouette, true Taiwan LHD vehicle-left seat (-X side):
+      // ARCPANEL maps x=-halfW (vehicle LEFT) to u=0, x=+halfW (vehicle RIGHT) to u=1,
+      // so vehicle-left (-0.62 m) sits at u ≈ 0.29 (cx = 298) — viewer's RIGHT in a front shot!
+      c.strokeStyle = "rgba(24,30,38,0.74)"; c.lineWidth = 15;
+      c.beginPath(); c.ellipse(298, 318, 74, 58, 0, Math.PI * 0.08, Math.PI * 0.92); c.stroke();
+      c.lineWidth = 11; c.beginPath(); c.moveTo(298, 350); c.lineTo(298, 396); c.stroke();
       // dark dash band across the glass base
       const dg = c.createLinearGradient(0, 392, 0, 512);
       dg.addColorStop(0, "rgba(26,31,38,0)"); dg.addColorStop(0.35, "rgba(26,31,38,0.88)"); dg.addColorStop(1, "#161a1f");
@@ -861,10 +867,10 @@ export class Truck {
       B("cabSideDeflectorTrim", 0.055, 1.55, 0.06, greenMat, sx * 1.28, 2.35, 1.76, cab, 0, sx * 0.2, 0);
     }
 
-    // --- cab interior (visible only in cab camera; cabGroup is hidden
-    // then, this group is parented to roll so it stays). LHD: driver seat
-    // on local +X (vehicle left), wheel centred on it. Eye point in
-    // main.ts is z3.15 — seats moved forward to match the longer cab. ---
+    // --- cab interior (visible in cab camera; cabGroup is hidden then,
+    // this group is parented to roll so it stays). True Taiwan LHD: driver
+    // seat, cluster, steering wheel & cab eye sit at local -X (LHD_DRIVER_LOCAL_X = -0.62,
+    // vehicle LEFT in Babylon LH). ---
     const interior = new TransformNode("cabInterior", scene);
     interior.parent = roll;
     interior.setEnabled(false); // enabled by setCabVisible(false) in cab cam
@@ -873,22 +879,29 @@ export class Truck {
     dashMat.emissiveColor = new Color3(0.07, 0.078, 0.088);
     const seatMat = solidMaterial(scene, "seatMat", "#3d4a63");
     seatMat.emissiveColor = new Color3(0.10, 0.12, 0.155);
+    const driverX = LHD_DRIVER_LOCAL_X;
     B("dashPanel", 2.3, 0.52, 0.45, dashMat, 0, 2.6, 4.36, interior);
-    B("dashCluster", 0.62, 0.3, 0.08, trimMat, 0.62, 2.72, 4.2, interior, -0.35);
-    B("dashCentre", 0.7, 0.34, 0.06, trimMat, 0.05, 2.64, 4.16, interior, -0.2);
+    B("dashCluster", 0.62, 0.3, 0.08, trimMat, driverX, 2.72, 4.2, interior, -0.35);
+    B("dashCentre", 0.7, 0.34, 0.06, trimMat, -0.05, 2.64, 4.16, interior, -0.2);
+    // Interior A-pillars + top header frame so cab view feels grounded inside a real LHD cockpit
+    const pillarMat = solidMaterial(scene, "cabInteriorPillarMat", "#2d3238");
+    pillarMat.emissiveColor = new Color3(0.06, 0.065, 0.072);
+    B("interiorPillarL", 0.12, 1.35, 0.14, pillarMat, -1.16, 3.25, 4.46, interior, -0.14);
+    B("interiorPillarR", 0.12, 1.35, 0.14, pillarMat, 1.16, 3.25, 4.46, interior, -0.14);
+    B("interiorHeader", 2.42, 0.16, 0.24, pillarMat, 0, 3.84, 4.32, interior);
     // low warm dome light + a pale dash top so the cab reads through the glass
     const cabDomeMat = solidMaterial(scene, "cabDomeMat", "#ffe6b8", { emissive: "#ffd9a0" });
     B("cabDome", 0.34, 0.05, 0.5, cabDomeMat, 0, 3.08, 2.5, interior);
     const dashTopMat = solidMaterial(scene, "dashTopMat", "#6b6f75");
     dashTopMat.emissiveColor = new Color3(0.12, 0.13, 0.14);
     B("dashTop", 2.24, 0.03, 0.34, dashTopMat, 0, 2.87, 4.22, interior, -0.18);
-    for (const sx of [0.62, -0.62]) {
+    for (const sx of [driverX, -driverX]) {
       B("seatBase", 0.62, 0.22, 0.6, seatMat, sx, 1.93, 3.08, interior);
       B("seatBack", 0.62, 1.05, 0.18, seatMat, sx, 2.52, 2.78, interior, -0.12);
       B("seatBasePedestal", 0.4, 0.8, 0.4, darkMat, sx, 1.48, 3.08, interior);
     }
     const wheelPivot = new TransformNode("steeringPivot", scene);
-    wheelPivot.position.set(0.62, 2.68, 4.02); wheelPivot.rotation.x = -0.5; wheelPivot.parent = interior;
+    wheelPivot.position.set(driverX, 2.68, 4.02); wheelPivot.rotation.x = -0.5; wheelPivot.parent = interior;
     const wheelSpinNode = new TransformNode("steeringSpin", scene);
     wheelSpinNode.parent = wheelPivot;
     const steerWheel = MeshBuilder.CreateTorus("steeringWheel", { diameter: 0.52, thickness: 0.05, tessellation: 16 }, scene);
@@ -897,7 +910,7 @@ export class Truck {
     this.steeringSpin = wheelSpinNode;
     const steerCol = MeshBuilder.CreateCylinder("steeringColumn", { diameter: 0.09, height: 0.55, tessellation: 8 }, scene);
     steerCol.material = darkMat; steerCol.rotation.x = Math.PI / 2 - 0.5;
-    steerCol.position.set(0.62, 2.58, 4.26); steerCol.parent = interior;
+    steerCol.position.set(driverX, 2.58, 4.26); steerCol.parent = interior;
     this.steeringPivot = wheelPivot;
 
     // --- chassis equipment (v3): catwalk behind the cab, air tanks,
@@ -1209,6 +1222,8 @@ export class Truck {
     this.trailerZ = hitchZ - fwd.z * this.kingpinToTrailerAxle;
     this.trailerSpeed = 0;
     this.steerAngle = 0;
+    this.brakeHoldLatched = false;
+    this.lastThrottle = 0;
     this.syncMeshes(0);
   }
 
@@ -1244,32 +1259,16 @@ export class Truck {
     const rate = input.steer !== 0 ? 2.6 : 3.6;
     this.steerAngle += clamp(steerTarget - this.steerAngle, -rate * dt, rate * dt);
 
-    // --- longitudinal: engine / brake / drag ---
-    const topSpeed = opts.offroad ? 9 : 29; // m/s ≈ 104 km/h on road
-    const topReverse = -7;
-    let accel = 0;
-    const enginePower = 3.1 * (1 - Math.max(0, this.speed) / (topSpeed + 4));
-    if (input.throttle > 0) {
-      if (this.speed < 0) accel -= 5.5 * input.brake + 0; // braking handled below
-      accel += input.throttle * Math.max(0.35, enginePower) * (this.speed < topSpeed ? 1 : 0);
-      if (this.speed >= topSpeed) accel = Math.min(accel, 0);
-    }
-    if (input.brake > 0) {
-      if (this.speed > 0.4) accel -= 6.5 * input.brake;
-      else accel -= 2.4 * input.brake; // pull away in reverse
-    }
-    if (input.handbrake) accel -= Math.sign(this.speed) * 7.5;
-    // drag + rolling resistance (heavier offroad)
-    accel -= this.speed * (opts.offroad ? 0.55 : 0.045);
-    accel -= Math.sign(this.speed) * (opts.offroad ? 1.4 : 0.35);
-    if (input.throttle === 0 && input.brake === 0 && Math.abs(this.speed) < 0.25) accel = -this.speed * 8;
-    if (this.speed < topReverse) accel = Math.max(accel, 0, -this.speed);
-    if (this.speed < topReverse) this.speed = topReverse;
-    const prevSpeed = this.speed;
-    this.speed += accel * dt;
-    if (this.speed > topSpeed && prevSpeed <= topSpeed) this.speed = Math.min(this.speed, topSpeed + 1);
-    if (Math.abs(this.speed) < 0.02 && input.throttle === 0 && input.brake === 0) this.speed = 0;
-    this.accelSmoothed += (accel - this.accelSmoothed) * Math.min(1, dt * 5);
+    // --- longitudinal: engine / brake-with-stop-latch / drag ---
+    this.lastThrottle = input.throttle;
+    const longRes = stepLongitudinal(
+      { speed: this.speed, brakeHoldLatched: this.brakeHoldLatched },
+      { throttle: input.throttle, brake: input.brake, handbrake: input.handbrake, offroad: opts.offroad },
+      dt,
+    );
+    this.speed = longRes.speed;
+    this.brakeHoldLatched = longRes.brakeHoldLatched;
+    this.accelSmoothed += (longRes.accel - this.accelSmoothed) * Math.min(1, dt * 5);
 
     // --- tractor bicycle model ---
     const yawRate = (this.speed / this.wheelbase) * Math.tan(this.steerAngle);
@@ -1443,19 +1442,7 @@ export class Truck {
 
   telemetry(): TruckTelemetry {
     const kmh = this.speed * 3.6;
-    const absKmh = Math.abs(kmh);
-    let gear = "N";
-    if (this.speed < -0.3) gear = "R";
-    else if (absKmh <= 12) gear = this.speed > 0.3 || absKmh > 1 ? "1" : "N";
-    else if (absKmh <= 28) gear = "2";
-    else if (absKmh <= 48) gear = "3";
-    else if (absKmh <= 68) gear = "4";
-    else if (absKmh <= 88) gear = "5";
-    else gear = "6";
-    const bandRanges: Record<string, [number, number]> = { "1": [0, 12], "2": [12, 28], "3": [28, 48], "4": [48, 68], "5": [68, 88], "6": [88, 110], R: [0, 25], N: [0, 1] };
-    const [lo, hi] = bandRanges[gear] ?? [0, 100];
-    const frac = clamp((absKmh - lo) / Math.max(1, hi - lo), 0, 1);
-    const rpm = Math.round(650 + frac * 1450 + (gear === "N" ? 250 : 0));
+    const { gear, rpm } = computeEngineTelemetry(this.speed, this.lastThrottle);
     return {
       speed: this.speed, speedKmh: kmh, rpm, gear,
       steeringAngle: this.steerAngle, heading: this.yaw, trailerHeading: this.trailerYaw,
@@ -1466,11 +1453,4 @@ export class Truck {
       impactKmh: this.lastImpactKmh,
     };
   }
-}
-
-export function clamp(v: number, lo: number, hi: number): number { return Math.max(lo, Math.min(hi, v)); }
-export function wrapAngle(a: number): number {
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  return a;
 }

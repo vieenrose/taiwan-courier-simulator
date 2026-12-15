@@ -24,9 +24,14 @@ export const SIM_CONFIG = {
   townLimitKmh: 40,
   highwayLimitKmh: 80,
   lowFuelPct: 15,
-  /** World m -> "shown" km, matches DISTANCE_SCALE_KM in jobs.ts. */
+  /** World m -> "shown" km (single source of truth; imported by jobs.ts & main.ts). */
   shownKmPerWorldMetre: 0.04,
 } as const;
+
+/** Single source of truth for truck fuel tank capacity (litres). */
+export const TANK_CAPACITY_LITRES: number = SIM_CONFIG.tankCapacityLitres;
+/** Single source of truth for world-metre to displayed-km compression factor. */
+export const DISTANCE_SCALE_KM: number = SIM_CONFIG.shownKmPerWorldMetre;
 
 export function clampPct(v: number): number {
   return Math.max(0, Math.min(100, v));

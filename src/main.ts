@@ -22,6 +22,7 @@ import {
   HARDWARE_SCALING, qualityLabel, type Quality,
 } from "./quality";
 import { buildSky, buildEnvironment } from "./sky";
+import { LHD_DRIVER_LOCAL_X, worldForwardFromYaw, worldRightFromYaw } from "./engine/coords";
 
 const params = new URLSearchParams(location.search);
 const profile = new ProfileStore();
@@ -863,17 +864,16 @@ async function init() {
       return;
     }
     if (cameraMode === "cab") {
-      // LHD driver eye: local +X is the vehicle's left (steering wheel,
-      // seat and dash cluster sit at x+0.62, z~3.1-3.8 in truck space)
-      const fx = Math.sin(truck.yaw), fz = Math.cos(truck.yaw);
-      const rx = Math.cos(truck.yaw), rz = -Math.sin(truck.yaw);
+      // True Taiwan LHD driver eye: local -X (LHD_DRIVER_LOCAL_X = -0.62) is vehicle LEFT.
+      const fwd = worldForwardFromYaw(truck.yaw);
+      const right = worldRightFromYaw(truck.yaw);
       const eye = new Vector3(
-        truck.x + fx * 3.15 + rx * 0.62,
+        truck.x + fwd.x * 3.15 + right.x * LHD_DRIVER_LOCAL_X,
         3.14,
-        truck.z + fz * 3.15 + rz * 0.62,
+        truck.z + fwd.z * 3.15 + right.z * LHD_DRIVER_LOCAL_X,
       );
       camera.position.copyFrom(eye);
-      camera.setTarget(new Vector3(eye.x + fx * 30, 2.5, eye.z + fz * 30));
+      camera.setTarget(new Vector3(eye.x + fwd.x * 30, 2.55, eye.z + fwd.z * 30));
       return;
     }
     // chase

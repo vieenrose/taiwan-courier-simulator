@@ -1,5 +1,6 @@
 import type { World, DepotDef } from "./world";
-import { cargoPenaltyNT, fatiguePenaltyNT } from "./sim";
+import { cargoPenaltyNT, fatiguePenaltyNT, DISTANCE_SCALE_KM } from "./sim";
+export { DISTANCE_SCALE_KM };
 
 export interface SimSnapshotForJob {
   cargoDamagePct: number;
@@ -46,9 +47,6 @@ const CARGOS: [string, string][] = [
 const ZONE_RADIUS = 12.5;
 const STOP_SPEED = 0.6;
 const LOAD_TIME = 1.4;
-
-/** World metres are compressed for display/payments: 1 world m ≈ 40 "map metres". */
-export const DISTANCE_SCALE_KM = 0.04;
 
 export class Jobs {
   world: World;

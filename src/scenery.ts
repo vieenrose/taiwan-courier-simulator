@@ -210,11 +210,11 @@ export function buildSceneryDetail(world: World) {
     }
     return false;
   };
-  // Harbour piers are created later in this pass; reserve their footprint
-  // now so boulders/trees/tufts do not end up standing on the quay deck.
+  // Harbour piers extend EAST (+perp = Pacific Ocean side) along 台11線;
+  // reserve their footprints so boulders/trees/tufts never spawn on the quay deck.
   const harbourCenters = [0.10, 0.20].map((frac) => {
     const smp = world.sampleAtFloat(Math.floor(frac * n));
-    const out = smp.perp.multiplyByFloats(-1, 0, -1);
+    const out = smp.perp;
     return { x: smp.pos.x + out.x * 52, z: smp.pos.z + out.z * 52 };
   });
   const nearHarbour = (x: number, z: number) => {
@@ -236,13 +236,13 @@ export function buildSceneryDetail(world: World) {
       r: rad,
     });
   };
-  addPropSpot(0.325, 0, 11.5, 7);   // bus shelter 0
-  addPropSpot(0.605, 0, 11.5, 7);   // bus shelter 1
-  addPropSpot(0.322, 14, 10, 7);    // betel stand
-  addPropSpot(0.3205, 9, 10.2, 6);  // vending pair
-  addPropSpot(0.318, -8, 9.8, 5);   // produce stalls
-  addPropSpot(0.325, 2, 9.8, 5);
-  addPropSpot(0.332, 12, 9.8, 5);
+  addPropSpot(0.325, 0, -11.5, 7);   // bus shelter 0 (inland / driver's right)
+  addPropSpot(0.605, 0, -11.5, 7);   // bus shelter 1
+  addPropSpot(0.322, 14, -10, 7);    // betel stand
+  addPropSpot(0.3205, 9, -10.2, 6);  // vending pair
+  addPropSpot(0.318, -8, -9.8, 5);   // produce stalls
+  addPropSpot(0.325, 2, -9.8, 5);
+  addPropSpot(0.332, 12, -9.8, 5);
   const nearProp = (x: number, z: number) => {
     for (const c of propSpots) {
       const dx = c.x - x, dz = c.z - z;
@@ -423,8 +423,9 @@ export function buildSceneryDetail(world: World) {
   const mDel: Matrix[] = [];
   for (let i = 6; i < n; i += 13) {
     const s = world.sampleAtFloat(i);
-    const x = s.pos.x - s.perp.x * 7.6, z = s.pos.z - s.perp.z * 7.6;
-    if (x > 244) continue;
+    // Ocean / outer shoulder (+perp)
+    const x = s.pos.x + s.perp.x * 7.6, z = s.pos.z + s.perp.z * 7.6;
+    if (x > 246) continue;
     mDel.push(mat4(x, 0.06, z, s.yaw, 1, 1, 1));
   }
   if (delParts) thin(delParts, mDel, "delineatorPosts");
@@ -447,12 +448,12 @@ export function buildSceneryDetail(world: World) {
   for (let si = 0; si < shelterSpots.length; si++) {
     const idx = Math.floor(shelterSpots[si] * n);
     const s = world.sampleAtFloat(idx);
-    const side = 1;
+    const side = -1; // inland side (-perp = driver's right)
     const cx = s.pos.x + s.perp.x * side * 11.5;
     const cz = s.pos.z + s.perp.z * side * 11.5;
     const yaw = s.yaw;
     const root = new TransformNode("busShelter" + si, scene);
-    root.position.set(cx, 0, cz); root.rotation.y = yaw - Math.PI / 2;
+    root.position.set(cx, 0, cz); root.rotation.y = yaw + Math.PI / 2;
     // two posts at the back, roof slab, back + side glass, bench
     for (const px of [-1.9, 1.9]) {
       const post = MeshBuilder.CreateBox("shelterPost", { width: 0.13, height: 2.5, depth: 0.13 }, scene);
@@ -490,10 +491,10 @@ export function buildSceneryDetail(world: World) {
   {
     const idx = Math.floor(0.322 * n);
     const s = world.sampleAtFloat(idx);
-    const cx = s.pos.x + s.perp.x * 10.0 + s.tangent.x * 14;
-    const cz = s.pos.z + s.perp.z * 10.0 + s.tangent.z * 14;
+    const cx = s.pos.x - s.perp.x * 10.0 + s.tangent.x * 14;
+    const cz = s.pos.z - s.perp.z * 10.0 + s.tangent.z * 14;
     const root = new TransformNode("betelStand", scene);
-    root.position.set(cx, 0, cz); root.rotation.y = s.yaw - Math.PI / 2;
+    root.position.set(cx, 0, cz); root.rotation.y = s.yaw + Math.PI / 2;
     const parts: Mesh[] = [];
     const body = MeshBuilder.CreateBox("betelBody", { width: 3.0, height: 2.45, depth: 2.0 }, scene);
     body.position.y = 1.25; body.parent = root; parts.push(body);
@@ -519,14 +520,14 @@ export function buildSceneryDetail(world: World) {
     // next to the betel stand / produce stalls so one road-side camera can
     // photograph the whole claimed street-prop set
     const base = new Vector3(
-      s.pos.x + s.perp.x * 10.2 + s.tangent.x * 9.0,
+      s.pos.x - s.perp.x * 10.2 + s.tangent.x * 9.0,
       0,
-      s.pos.z + s.perp.z * 10.2 + s.tangent.z * 9.0,
+      s.pos.z - s.perp.z * 10.2 + s.tangent.z * 9.0,
     );
     for (let vi = 0; vi < 2; vi++) {
       const root = new TransformNode("vending" + vi, scene);
       root.position.set(base.x + s.tangent.x * vi * 1.15, 0, base.z + s.tangent.z * vi * 1.15);
-      root.rotation.y = s.yaw - Math.PI / 2;
+      root.rotation.y = s.yaw + Math.PI / 2;
       const box = MeshBuilder.CreateBox("vendBox", { width: 0.95, height: 1.85, depth: 0.75 }, scene);
       box.position.y = 0.95; box.parent = root;
       box.material = solidMaterial(scene, "vendMat" + vi, vi ? "#c0392b" : "#2e6da4");
@@ -787,8 +788,8 @@ export function buildSceneryDetail(world: World) {
     // there, visible from the road).
     for (const [frac, seed] of [[0.10, 5501], [0.20, 5502]] as [number, number][]) {
       const s = world.sampleAtFloat(Math.floor(frac * n));
-      const out = s.perp.multiplyByFloats(-1, 0, -1);
-      addHarbour(s.pos.x + out.x * 52, s.pos.z + out.z * 52, s.yaw, seed, true);
+      const out = s.perp; // +perp points EAST into the Pacific Ocean
+      addHarbour(s.pos.x + out.x * 52, s.pos.z + out.z * 52, s.yaw + Math.PI, seed, true);
     }
   }
 
@@ -800,18 +801,9 @@ export function buildSceneryDetail(world: World) {
       const stone = solidMaterial(scene, "templeStoneDetail", "#9a958a");
       const red = solidMaterial(scene, "templeRedDetail", "#a83226");
       const goldParts: Mesh[] = [], stoneParts: Mesh[] = [], redParts: Mesh[] = [];
-      // ridge beam between the two gold orbs
+      // ridge beam between the two gold orbs (guardian lions already built in world.ts — no duplicates)
       const ridge = MeshBuilder.CreateBox("templeRidge", { width: 6.5, height: 0.3, depth: 0.4 }, scene);
       ridge.position.set(0, 11.75, 0); ridge.parent = temple; goldParts.push(ridge);
-      // stone lions flanking the steps
-      for (const sx of [-1, 1]) {
-        const base = MeshBuilder.CreateBox("lionBase", { width: 0.9, height: 0.6, depth: 0.9 }, scene);
-        base.position.set(sx * 5.4, 0.95, 7.3); base.parent = temple; stoneParts.push(base);
-        const body = MeshBuilder.CreateBox("lionBody", { width: 0.62, height: 0.65, depth: 1.0 }, scene);
-        body.position.set(sx * 5.4, 1.55, 7.35); body.parent = temple; stoneParts.push(body);
-        const head = MeshBuilder.CreateSphere("lionHead", { diameter: 0.55, segments: 8 }, scene);
-        head.position.set(sx * 5.4, 2.0, 7.0); head.parent = temple; stoneParts.push(head);
-      }
       // offering table + fruit
       const table = MeshBuilder.CreateBox("offeringTable", { width: 2.2, height: 0.75, depth: 0.9 }, scene);
       table.position.set(0, 1.0, 8.4); table.parent = temple; redParts.push(table);
@@ -846,9 +838,8 @@ export function buildSceneryDetail(world: World) {
     const spots: [number, number][] = [[0.318, -8], [0.325, 2], [0.332, 12], [0.43, 0]];
     for (let i = 0; i < spots.length; i++) {
       const s = world.sampleAtFloat(Math.floor(spots[i][0] * n));
-      const side = 1;
-      const cx = s.pos.x + s.perp.x * 9.8 + s.tangent.x * spots[i][1];
-      const cz = s.pos.z + s.perp.z * 9.8 + s.tangent.z * spots[i][1];
+      const cx = s.pos.x - s.perp.x * 9.8 + s.tangent.x * spots[i][1];
+      const cz = s.pos.z - s.perp.z * 9.8 + s.tangent.z * spots[i][1];
       const root = new TransformNode("roadStall" + i, scene);
       root.position.set(cx, 0, cz); root.rotation.y = s.yaw + 0.15;
       const table = MeshBuilder.CreateBox("stallTable", { width: 1.7, height: 0.72, depth: 0.7 }, scene);

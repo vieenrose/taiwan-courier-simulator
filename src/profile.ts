@@ -3,10 +3,11 @@
 // Load is defensive: unknown/partial/corrupt data falls back to defaults
 // per-field, so an old save can never brick the game.
 
+import { TANK_CAPACITY_LITRES } from "./sim";
+
 export const PROFILE_KEY = "tts-profile-v1";
 export const PROFILE_VERSION = 1;
-/** Fictional tank size (litres). Must match SIM_CONFIG.tankCapacityLitres. */
-export const TANK_CAPACITY_LITRES = 350;
+export { TANK_CAPACITY_LITRES };
 
 export type CameraModePref = "chase" | "cab";
 

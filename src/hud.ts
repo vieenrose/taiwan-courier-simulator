@@ -1,6 +1,7 @@
 import type { World } from "./world";
 import type { JobState } from "./jobs";
 import { keyLabel, type ProfileData, type Keybinds } from "./profile";
+import { relativeBearingRad } from "./engine/coords";
 
 export interface HudSettingsHandlers {
   onVolume(v: number): void;
@@ -449,14 +450,11 @@ export class Hud {
       this.el.jobDist.textContent = `距離 ${s.distanceKmShown.toFixed(1)} km · 酬勞 NT$ ${job.payment.toLocaleString()}`;
     }
 
-    // navigation arrow: bearing to target relative to truck heading, screen space
+    // navigation arrow: signed bearing relative to truck heading in Babylon LH
+    // (+rel = driver's right -> clockwise CSS rotate(+deg); -rel = left -> rotate(-deg))
     const dx = s.targetX - s.truckX, dz = s.targetZ - s.truckZ;
-    const bearing = Math.atan2(dx, dz);
-    let rel = bearing - s.truckYaw;
-    while (rel > Math.PI) rel -= Math.PI * 2;
-    while (rel < -Math.PI) rel += Math.PI * 2;
-    // Positive yaw = truck's left on screen (see truck.ts), so right on screen = -rel.
-    this.el.navArrow.style.transform = `rotate(${-rel * 180 / Math.PI}deg)`;
+    const rel = relativeBearingRad(s.truckYaw, dx, dz);
+    this.el.navArrow.style.transform = `rotate(${(rel * 180) / Math.PI}deg)`;
 
     // warnings / prompts
     let warn = "";
@@ -481,11 +479,16 @@ export class Hud {
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = "rgba(10,40,24,0.9)";
     ctx.fillRect(0, 0, W, H);
-    // ocean east strip (right side of map: +X is right)
+    // Canonical LH minimap: North (+Z) is UP, South (-Z) is DOWN, East (+X, Pacific Ocean) is RIGHT.
     ctx.fillStyle = "rgba(30,110,170,0.85)";
     const mapX = (x: number) => ((x + 280) / 580) * W;
-    const mapZ = (z: number) => ((z + 300) / 600) * H;
+    const mapZ = (z: number) => ((300 - z) / 600) * H;
     ctx.fillRect(mapX(262), 0, W - mapX(262), H);
+    // Subtle North indicator
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    ctx.font = "bold 9px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("N ↑", 6, 13);
     // road loop
     ctx.strokeStyle = "rgba(255,255,255,0.75)";
     ctx.lineWidth = 2.5;
@@ -512,18 +515,12 @@ export class Hud {
       ctx.font = "9px sans-serif"; ctx.textAlign = "center";
       ctx.fillText(d.nameZh, mapX(d.zoneCenter.x), mapZ(d.zoneCenter.z) - 7);
     }
-    // truck triangle pointing heading
+    // truck triangle pointing heading: yaw=0 (+Z North) points UP (0,-6),
+    // yaw=+pi/2 (+X East) rotates clockwise +90deg to RIGHT (+6,0).
     const tx = mapX(s.truckX), ty = mapZ(s.truckZ);
     ctx.save();
     ctx.translate(tx, ty);
-    // map: +X right, +Z down. Heading yaw: fwd=(sin,cos) in (x,z) -> screen (sin, cos) with y down = z.
-    ctx.rotate(Math.atan2(Math.sin(s.truckYaw), Math.cos(s.truckYaw)) + Math.PI / 2 - Math.PI / 2);
-    // canvas rotate clockwise positive; heading angle on map measured from +y(down) axis toward +x:
-    ctx.restore();
-    ctx.save();
-    ctx.translate(tx, ty);
-    const ang = Math.atan2(Math.sin(s.truckYaw), -Math.cos(s.truckYaw));
-    ctx.rotate(ang);
+    ctx.rotate(s.truckYaw);
     ctx.fillStyle = "#ff5040";
     ctx.beginPath();
     ctx.moveTo(0, -6); ctx.lineTo(4.2, 5); ctx.lineTo(-4.2, 5); ctx.closePath(); ctx.fill();

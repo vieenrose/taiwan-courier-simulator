@@ -9,6 +9,7 @@ import {
   foamMaterial, metalMaterial, plateMaterial,
 } from "./textures";
 import { buildSceneryDetail } from "./scenery";
+import { worldLeftFromYaw, worldRightFromYaw } from "./engine/coords";
 
 export interface DepotDef {
   id: string; nameZh: string; nameEn: string;
@@ -33,9 +34,13 @@ export interface ConeProp {
   fallDir: number; fallAmt: number; yaw: number;
 }
 
+// Canonical Babylon LH East Taiwan loop:
+// North = +Z (Hualien), South = -Z (Chenggong), East = +X (Pacific Ocean), West = -X (Coastal Range).
+// Driving +index (Hualien -> Fengbin -> Chenggong -> Taitung) heads SOUTH along the east coast (x ≈ +232),
+// placing the Pacific Ocean (+X) on the driver's LEFT and Coastal Range mountains (-X) on the driver's RIGHT.
 const CONTROL_POINTS: [number, number][] = [
-  [0, -260], [120, -232], [212, -122], [232, 28], [172, 150],
-  [58, 222], [-72, 232], [-182, 160], [-242, 38], [-212, -112], [-112, -212],
+  [0, 260], [120, 232], [212, 122], [232, -28], [172, -150],
+  [58, -222], [-72, -232], [-182, -160], [-242, -38], [-212, 112], [-112, 212],
 ];
 
 export function mulberry32(seed: number) {
@@ -110,9 +115,15 @@ export class World {
 
   wrapIdx(i: number): number { const n = this.samples.length; return ((i % n) + n) % n; }
 
+  /** Driver's LEFT perpendicular in Babylon LH (on this CW loop = OUTSIDE / ocean side along 台11線). */
   perpAt(i: number): Vector3 {
-    const t = this.tangents[this.wrapIdx(i)];
-    return new Vector3(-t.z, 0, t.x).normalize();
+    const l = worldLeftFromYaw(this.yawAt(i));
+    return new Vector3(l.x, 0, l.z);
+  }
+  /** Driver's RIGHT perpendicular in Babylon LH (on this CW loop = INLAND / mountain side along 台11線). */
+  rightAt(i: number): Vector3 {
+    const r = worldRightFromYaw(this.yawAt(i));
+    return new Vector3(r.x, 0, r.z);
   }
   yawAt(i: number): number {
     const t = this.tangents[this.wrapIdx(i)];
@@ -313,8 +324,10 @@ export class World {
       const root = new TransformNode("depot_" + def.id, scene);
       root.position.copyFrom(roadPoint); root.rotation.y = yaw;
 
+      // Concrete depot apron cleanly abutting the road edge (road spans local x = -7..+7 at y = 0.12;
+      // apron spans x = +7.15..+33.15 so there is ZERO coplanar overlap / z-fighting with the asphalt).
       const pad = MeshBuilder.CreateBox("pad", { width: 26, height: 0.14, depth: 48 }, scene);
-      pad.material = concreteMat; pad.receiveShadows = true; pad.position.set(16, 0.05, 0); pad.parent = root;
+      pad.material = concreteMat; pad.receiveShadows = true; pad.position.set(20.15, 0.05, 0); pad.parent = root;
 
       const wh = MeshBuilder.CreateBox("warehouse", { width: 13, height: 8, depth: 22 }, scene);
       wh.material = wallMats[di % wallMats.length]; wh.position.set(31, 4, 0); wh.parent = root; wh.receiveShadows = true;
@@ -369,14 +382,14 @@ export class World {
         this.colliders.push({ x: wp.x, z: wp.z, r: 0.8, label: "barrels" });
       }
 
-      // weighbridge (地磅) between road edge and the loading zone
-      const wb = MeshBuilder.CreateBox("weighbridge", { width: 5, height: 0.22, depth: 14 }, scene);
-      wb.material = solidMaterial(scene, "weighMat_" + def.id, "#3c4044");
-      wb.position.set(7.5, 0.18, 0); wb.parent = root; wb.receiveShadows = true;
+      // weighbridge (地磅) cleanly inside the depot apron (local x = 9.0..13.2, completely off the -7..+7 highway!)
+      const wb = MeshBuilder.CreateBox("weighbridge", { width: 4.2, height: 0.14, depth: 14 }, scene);
+      wb.material = solidMaterial(scene, "weighMat", "#474c52");
+      wb.position.set(11.1, 0.16, 0); wb.parent = root; wb.receiveShadows = true;
       for (const ez of [-7.1, 7.1]) {
-        const edge = MeshBuilder.CreateBox("weighEdge", { width: 5.1, height: 0.24, depth: 0.35 }, scene);
-        edge.material = solidMaterial(scene, "weighEdgeMat_" + def.id + ez, "#d9a400", { emissive: "#5c4300" });
-        edge.position.set(7.5, 0.19, ez); edge.parent = root;
+        const edge = MeshBuilder.CreateBox("weighEdge", { width: 4.3, height: 0.16, depth: 0.35 }, scene);
+        edge.material = solidMaterial(scene, "weighEdgeMat", "#d9a400", { emissive: "#5c4300" });
+        edge.position.set(11.1, 0.17, ez); edge.parent = root;
       }
       // pallet stacks with cardboard boxes
       const palletMat = solidMaterial(scene, "palletMat", "#9a7a52");
@@ -456,58 +469,8 @@ export class World {
         this.colliders.push({ x: fp.x, z: fp.z, r: 2.0, label: "forklift" });
       }
 
-      // --- harbour dressing: fishing boats + buoys at Chenggong, stacked fish crates at Hualien ---
-      if (di === 2) {
-        const hullMat = solidMaterial(scene, "boatHullMat", "#2e6da4");
-        const hullWhite = solidMaterial(scene, "boatWhiteMat", "#e8e6de");
-        const boatDark = solidMaterial(scene, "boatDarkMat", "#23262a");
-        const buoyMat = solidMaterial(scene, "buoyMat", "#e8641e", { emissive: "#4d1c00" });
-        const makeBoat = (name: string, ox: number, oz: number, ryOff: number) => {
-          const bp = toWorld(ox, oz);
-          const rootB = new TransformNode(name, scene);
-          rootB.position.set(bp.x, 0.15, bp.z); rootB.rotation.y = yaw + ryOff;
-          const hull = MeshBuilder.CreateBox(name + "Hull", { width: 3.4, height: 1.5, depth: 9.5 }, scene);
-          hull.material = hullMat; hull.position.y = 0.75; hull.parent = rootB;
-          const bow = MeshBuilder.CreateBox(name + "Bow", { width: 2.6, height: 1.4, depth: 2.6 }, scene);
-          bow.material = hullMat; bow.rotation.y = Math.PI / 4; bow.position.set(0, 0.75, 5.4); bow.parent = rootB;
-          const rim = MeshBuilder.CreateBox(name + "Rim", { width: 3.7, height: 0.22, depth: 9.8 }, scene);
-          rim.material = hullWhite; rim.position.y = 1.55; rim.parent = rootB;
-          const cabinB = MeshBuilder.CreateBox(name + "Cabin", { width: 2.6, height: 1.9, depth: 3 }, scene);
-          cabinB.material = hullWhite; cabinB.position.set(0, 2.5, 1.8); cabinB.parent = rootB;
-          const cabinWin = MeshBuilder.CreateBox(name + "CabinWin", { width: 2.7, height: 0.7, depth: 3.1 }, scene);
-          cabinWin.material = solidMaterial(scene, name + "WinMat", "#24384a"); cabinWin.position.set(0, 2.95, 1.8); cabinWin.parent = rootB;
-          const mastB = MeshBuilder.CreateCylinder(name + "Mast", { diameter: 0.16, height: 6.5, tessellation: 8 }, scene);
-          mastB.material = boatDark; mastB.position.set(0, 4.2, 3.2); mastB.parent = rootB;
-          const boom = MeshBuilder.CreateCylinder(name + "Boom", { diameter: 0.12, height: 4.2, tessellation: 8 }, scene);
-          boom.material = boatDark; boom.rotation.x = 0.9; boom.position.set(0, 4.6, 1.6); boom.parent = rootB;
-          for (let ci = 0; ci < 3; ci++) {
-            const bc = MeshBuilder.CreateBox(name + "DeckCrate", { width: 1.1, height: 0.6, depth: 1.4 }, scene);
-            bc.material = solidMaterial(scene, name + "CrateMat" + ci, "#3a7ac8");
-            bc.position.set(-0.7 + (ci % 2) * 1.3, 1.95 + Math.floor(ci / 2) * 0.62, -2.6); bc.parent = rootB;
-          }
-          for (const fz of [-3, 0, 3]) { // tyre fenders
-            const fender = MeshBuilder.CreateTorus(name + "Fender", { diameter: 0.7, thickness: 0.18, tessellation: 10 }, scene);
-            fender.material = boatDark; fender.rotation.y = Math.PI / 2; fender.position.set(-1.85, 1.1, fz); fender.parent = rootB;
-          }
-          this.colliders.push({ x: bp.x, z: bp.z, r: 5, label: "fishing boat" });
-        };
-        makeBoat("boatA", 54, -16, 0.35);
-        makeBoat("boatB", 58, 18, -0.5);
-        for (let bi = 0; bi < 7; bi++) {
-          const bp2 = toWorld(46 + (bi % 3) * 5, -26 + bi * 8);
-          const buoy = MeshBuilder.CreateSphere("harbourBuoy", { diameter: 1.1, segments: 10 }, scene);
-          buoy.material = buoyMat; buoy.position.set(bp2.x, 0.35, bp2.z); buoy.scaling.y = 0.85;
-          const btop = MeshBuilder.CreateCylinder("buoyTop", { diameter: 0.18, height: 0.7, tessellation: 8 }, scene);
-          btop.material = buoyMat; btop.position.set(bp2.x, 0.95, bp2.z);
-        }
-        // stacked fish crates on the quay side
-        for (let ci = 0; ci < 5; ci++) {
-          const cp = toWorld(38, 14 + (ci % 3) * 1.3);
-          const fc = MeshBuilder.CreateBox("fishCrate", { width: 1.2, height: 0.55, depth: 1.6 }, scene);
-          fc.material = solidMaterial(scene, "fishCrateMat" + ci, ci % 2 ? "#3a7ac8" : "#d9d4c5");
-          fc.position.set(cp.x, 0.4 + Math.floor(ci / 3) * 0.58, cp.z); fc.rotation.y = yaw + ci * 0.12;
-        }
-      }
+      // --- harbour dressing: stacked fish crates at Hualien quay ---
+      // (Working fishing piers + moored boats sit in the Pacific Ocean along the east coast via scenery.ts)
       if (di === 0) {
         const buoyMat2 = solidMaterial(scene, "buoyMatHualien", "#e8641e", { emissive: "#4d1c00" });
         for (let bi = 0; bi < 4; bi++) {
@@ -671,9 +634,9 @@ export class World {
           sm.metadata = { text: txt, bg, shopIdx };
           sm.position.set(pos.x + normal.x * off, signY, pos.z + normal.z * off);
           sm.rotation.y = Math.atan2(-normal.x, -normal.z);
-          // dark backing panel so the sign is a mounted board, not a floating plane
+          // light galvanized steel backing panel so signs never show pitch-black backsides
           const backing = MeshBuilder.CreateBox("shopSignBack", { width: signW + 0.16, height: signH + 0.16, depth: 0.10 }, scene);
-          backing.material = solidMaterial(scene, "shopSignBackMat", "#33332e");
+          backing.material = solidMaterial(scene, "signBackMetalMat", "#9ea6ad");
           backing.position.set(pos.x + normal.x * (off - 0.07), signY, pos.z + normal.z * (off - 0.07));
           backing.rotation.y = Math.atan2(-normal.x, -normal.z);
         }
@@ -683,13 +646,13 @@ export class World {
 
   private buildTempleAndGasStation() {
     const scene = this.scene;
-    // --- Temple near Fengbin, inside the loop ---
+    // --- Temple near Fengbin, inland (driver's right = -perp) facing toward the road (+perp) ---
     {
       const idx = this.wrapIdx(Math.floor(0.30 * this.samples.length));
       const s = this.sampleAtFloat(idx);
-      const pos = s.pos.clone().addInPlace(s.perp.multiplyByFloats(34, 0, 34));
+      const pos = s.pos.clone().addInPlace(s.perp.multiplyByFloats(-34, 0, -34));
       const root = new TransformNode("temple", scene);
-      root.position.copyFrom(pos); root.rotation.y = s.yaw + Math.PI;
+      root.position.copyFrom(pos); root.rotation.y = s.yaw - Math.PI / 2;
       const red = solidMaterial(scene, "templeRed", "#a83226");
       const gold = solidMaterial(scene, "templeGold", "#c99a2e", { emissive: "#5c3d08" });
       const roofMat2 = solidMaterial(scene, "templeRoof", "#3d5a4a");
@@ -888,11 +851,11 @@ export class World {
       displacedHill("mountain" + hi, x, z, r, h, hi * 1.37 + 0.5);
       if (hi % 2 === 0) displacedHill("mountainShoulder" + hi, x + r * 0.55, z + r * 0.3, r * 0.55, h * 0.55, hi * 2.1 + 2);
     });
-    // smaller ridges at the north/south ends + rocky headlands in the sea
-    displacedHill("ridgeNorth", 190, -360, 90, 45, 7.7);
-    displacedHill("ridgeSouth", -60, 380, 110, 55, 9.1);
-    displacedHill("headlandN", 288, -330, 42, 22, 3.3);
-    displacedHill("headlandS", 292, 335, 48, 18, 5.9);
+    // smaller ridges at the north (+Z) / south (-Z) ends + rocky headlands in the Pacific (+X)
+    displacedHill("ridgeNorth", 190, 360, 90, 45, 7.7);
+    displacedHill("ridgeSouth", -60, -380, 110, 55, 9.1);
+    displacedHill("headlandN", 288, 330, 42, 22, 3.3);
+    displacedHill("headlandS", 292, -335, 48, 18, 5.9);
   }
 
   private buildTreesAndRocks() {
@@ -1104,7 +1067,8 @@ export class World {
       { frac: 0.90, lines: ["臺東 160K"], sub: "台11線 · TAITUNG" },
       { frac: 0.96, lines: ["花蓮 177K"], sub: "台9線 · HUALIEN" },
     ];
-    const postMat = solidMaterial(scene, "signPostMat", "#6a7076");
+    const postMat = solidMaterial(scene, "signPostMat", "#8c949c");
+    const signBackMat = solidMaterial(scene, "signBackMetalMat", "#a8b0b6");
     for (let i = 0; i < signDefs.length; i++) {
       const def = signDefs[i];
       const idx = this.wrapIdx(Math.floor(def.frac * this.samples.length));
@@ -1123,9 +1087,9 @@ export class World {
       board.rotation.y = 0;
       board.position.set(0, 4.4, -0.16); board.parent = root;
       const back = MeshBuilder.CreateBox("signBack", { width: 7.3, height: 3.1, depth: 0.12 }, scene);
-      back.material = postMat; back.position.set(0, 4.4, -0.05); back.parent = root;
+      back.material = signBackMat; back.position.set(0, 4.4, -0.05); back.parent = root;
     }
-    // start area welcome sign
+    // start area welcome sign + galvanized metal backing
     const s0 = this.sampleAtFloat(30);
     const outward0 = s0.perp.multiplyByFloats(-1, 0, -1);
     const pos0 = s0.pos.clone().addInPlace(outward0.multiplyByFloats(11, 0, 11));
@@ -1133,39 +1097,31 @@ export class World {
     board.material = signMaterial(scene, "welcomeSignMat", ["東部海岸公路"], "EAST COAST HIGHWAY");
     board.position.set(pos0.x, 4.6, pos0.z);
     board.rotation.y = s0.yaw;
+    const welcomeBack = MeshBuilder.CreateBox("welcomeSignBack", { width: 10.1, height: 4.1, depth: 0.12 }, scene);
+    welcomeBack.material = signBackMat;
+    welcomeBack.position.set(pos0.x + s0.tangent.x * 0.1, 4.6, pos0.z + s0.tangent.z * 0.1);
+    welcomeBack.rotation.y = s0.yaw;
   }
 
   private buildGuardrailsPolesBridgeStore() {
     const scene = this.scene;
-    // ---- W-beam guardrail ribbon along the ocean-side shoulder of 台11 (frac .03-.55) ----
+    // ---- W-beam guardrail ribbon along the ocean-side shoulder (+perp = driver's LEFT heading south on 台11) ----
     {
       const startI = Math.floor(0.03 * this.samples.length);
-      const endI = Math.floor(0.55 * this.samples.length);
+      const endI = Math.floor(0.42 * this.samples.length);
       const railMat = solidMaterial(scene, "guardrailMat", "#a7b0b6");
       railMat.specularColor = new Color3(0.6, 0.65, 0.7);
       railMat.backFaceCulling = false;
-      // no rail across depot driveways/aprons (the yard entrance must be open)
-      const nearEntry = (i: number) => {
-        const s = this.sampleAtFloat(i);
-        for (const d of this.depots) {
-          const dx = s.pos.x - d.roadPoint.x, dz = s.pos.z - d.roadPoint.z;
-          if (dx * dx + dz * dz < 22 * 22) return true;
-          const zx = s.pos.x - d.zoneCenter.x, zz = s.pos.z - d.zoneCenter.z;
-          if (zx * zx + zz * zz < 28 * 28) return true;
-        }
-        return false;
-      };
       const positions: number[] = [], normals: number[] = [], indices: number[] = [];
       for (let i = startI; i < endI; i++) {
-        if (nearEntry(i) || nearEntry(i + 1)) continue;
         const s0 = this.sampleAtFloat(i), s1 = this.sampleAtFloat(i + 1);
-        const o0 = s0.perp.multiplyByFloats(-1, 0, -1);
-        const o1 = s1.perp.multiplyByFloats(-1, 0, -1);
+        const o0 = s0.perp;
+        const o1 = s1.perp;
         const x0 = s0.pos.x + o0.x * 8.4, z0 = s0.pos.z + o0.z * 8.4;
         const x1 = s1.pos.x + o1.x * 8.4, z1 = s1.pos.z + o1.z * 8.4;
         const base = positions.length / 3;
         positions.push(x0, 0.5, z0, x0, 0.98, z0, x1, 0.5, z1, x1, 0.98, z1);
-        normals.push(o0.x, 0, o0.z, o0.x, 0, o0.z, o1.x, 0, o1.z, o1.x, 0, o1.z);
+        normals.push(-o0.x, 0, -o0.z, -o0.x, 0, -o0.z, -o1.x, 0, -o1.z, -o1.x, 0, -o1.z);
         indices.push(base, base + 2, base + 1, base + 2, base + 3, base + 1);
       }
       const rail = new Mesh("guardrail", scene);
@@ -1173,14 +1129,11 @@ export class World {
       vd.positions = positions; vd.normals = normals; vd.indices = indices;
       vd.applyToMesh(rail);
       rail.material = railMat;
-      const postMat = solidMaterial(scene, "guardPostMat", "#6f777e");
-      // posts at ~4 m spacing (realistic), merged into a single mesh, also
-      // skipped at depot driveways
+      const postMat = solidMaterial(scene, "guardPostMat", "#7f878f");
       const guardPosts: Mesh[] = [];
       for (let i = startI; i <= endI; i += 2) {
-        if (nearEntry(i) || nearEntry(i + 1) || nearEntry(i - 1)) continue;
         const smp = this.sampleAtFloat(i);
-        const out = smp.perp.multiplyByFloats(-1, 0, -1);
+        const out = smp.perp;
         const post = MeshBuilder.CreateBox("guardPost", { width: 0.16, height: 0.95, depth: 0.16 }, scene);
         post.material = postMat;
         post.position.set(smp.pos.x + out.x * 8.55, 0.48, smp.pos.z + out.z * 8.55);
@@ -1197,7 +1150,7 @@ export class World {
         if (mergedPosts) { mergedPosts.name = "guardrailPosts"; mergedPosts.material = postMat; mergedPosts.receiveShadows = true; }
       }
     }
-    // ---- utility poles along the mountain side (+perp, inside the loop),
+    // ---- utility poles along the mountain/inland side (-perp, driver's RIGHT along 台11),
     // ---- merged, with sagging overhead wires between consecutive poles ----
     {
       const poleMat = solidMaterial(scene, "poleMat", "#6b543c");
@@ -1206,7 +1159,7 @@ export class World {
       const wireTops: { a: Vector3; b: Vector3; c: Vector3 }[] = [];
       for (let i = 12; i < this.samples.length; i += 36) {
         const smp = this.sampleAtFloat(i);
-        const pos = smp.pos.clone().addInPlace(smp.perp.multiplyByFloats(11.5, 0, 11.5));
+        const pos = smp.pos.clone().addInPlace(smp.perp.multiplyByFloats(-11.5, 0, -11.5));
         let nearDepot = false;
         for (const d of this.depots) { const dx = d.zoneCenter.x - pos.x, dz = d.zoneCenter.z - pos.z; if (dx * dx + dz * dz < 26 * 26) { nearDepot = true; break; } }
         if (nearDepot) continue;
@@ -1289,13 +1242,13 @@ export class World {
       const mh = Mesh.MergeMeshes(lampHeads, true, true);
       if (mh) { mh.name = "streetlightHeads"; mh.material = lampHeadMat; }
     }
-    // ---- 三仙台 eight-arch bridge landmark over the water (decorative, east of the road) ----
+    // ---- 三仙台 eight-arch bridge landmark spanning EAST (+perp) over the Pacific Ocean ----
     {
-      const idx = this.wrapIdx(Math.floor(0.45 * this.samples.length));
+      const idx = this.wrapIdx(Math.floor(0.16 * this.samples.length));
       const smp = this.sampleAtFloat(idx);
-      const outward = smp.perp.multiplyByFloats(-1, 0, -1);
-      const center = smp.pos.clone().addInPlace(outward.multiplyByFloats(82, 0, 82));
-      const yaw = Math.atan2(outward.x, outward.z);
+      const seaDir = smp.perp.clone(); // +perp points East into the Pacific Ocean
+      const center = smp.pos.clone().addInPlace(seaDir.multiplyByFloats(72, 0, 72));
+      const yaw = Math.atan2(seaDir.x, seaDir.z);
       const root = new TransformNode("sanxiantaiBridge", scene);
       root.position.set(center.x, 0, center.z); root.rotation.y = yaw;
       const deckMat = solidMaterial(scene, "bridgeDeckMat", "#c9c9c2");
@@ -1335,13 +1288,13 @@ export class World {
       const isletWp = center.clone().addInPlace(new Vector3(0, 0, 60).applyRotationQuaternion(rotQ));
       islet.position.set(isletWp.x, 2.2, isletWp.z);
     }
-    // ---- convenience store near Hualien (generic, no brand) + parked scooters ----
+    // ---- convenience store near Hualien (inland side = -perp, facing toward the road) ----
     {
       const idx = this.wrapIdx(Math.floor(0.045 * this.samples.length));
       const smp = this.sampleAtFloat(idx);
-      const pos = smp.pos.clone().addInPlace(smp.perp.multiplyByFloats(26, 0, 26));
+      const pos = smp.pos.clone().addInPlace(smp.perp.multiplyByFloats(-26, 0, -26));
       const root = new TransformNode("convenienceStore", scene);
-      root.position.copyFrom(pos); root.rotation.y = smp.yaw + Math.PI;
+      root.position.copyFrom(pos); root.rotation.y = smp.yaw - Math.PI / 2;
       const wall = MeshBuilder.CreateBox("storeWall", { width: 13, height: 5, depth: 9 }, scene);
       wall.material = solidMaterial(scene, "storeWallMat", "#e5e1d6"); wall.position.y = 2.5; wall.parent = root; wall.receiveShadows = true;
       const glass = MeshBuilder.CreateBox("storeGlass", { width: 11, height: 2.6, depth: 0.2 }, scene);
@@ -1357,7 +1310,7 @@ export class World {
       const scooterSpots = [new Vector3(5.5, 0, 6.5), new Vector3(7.2, 0, 6.2)];
       scooterSpots.forEach((local, i) => {
         const sc = this.makeScooter("scooterStore" + i, i === 0 ? "#c0392b" : "#2e6da4");
-        const wp = pos.clone().addInPlace(local.applyRotationQuaternion(Quaternion.RotationAxis(new Vector3(0, 1, 0), smp.yaw + Math.PI)));
+        const wp = pos.clone().addInPlace(local.applyRotationQuaternion(Quaternion.RotationAxis(new Vector3(0, 1, 0), smp.yaw - Math.PI / 2)));
         sc.position.copyFrom(wp); sc.rotation.y = smp.yaw + 0.4 + i * 0.5;
         this.colliders.push({ x: wp.x, z: wp.z, r: 1.1, label: "scooter" });
       });
@@ -1408,12 +1361,13 @@ export class World {
       face.rotation.y = smp.yaw;
     });
     const warnings: { frac: number; text: string; side: number }[] = [
-      { frac: 0.19, text: "落石注意", side: 1 },
-      { frac: 0.36, text: "測速照相", side: 1 },
-      { frac: 0.48, text: "彎路注意", side: 1 },
-      { frac: 0.68, text: "落石注意", side: 1 },
+      { frac: 0.19, text: "落石注意", side: -1 },
+      { frac: 0.36, text: "測速照相", side: -1 },
+      { frac: 0.48, text: "彎路注意", side: -1 },
+      { frac: 0.68, text: "落石注意", side: -1 },
     ];
-    const poleMat = solidMaterial(scene, "warnPostMat", "#5d646b");
+    const poleMat = solidMaterial(scene, "warnPostMat", "#8c949c");
+    const signBackMat = solidMaterial(scene, "signBackMetalMat", "#a8b0b6");
     warnings.forEach((w, i) => {
       const idx = this.wrapIdx(Math.floor(w.frac * this.samples.length));
       const smp = this.sampleAtFloat(idx);
@@ -1428,7 +1382,7 @@ export class World {
       board.position.set(pos.x, 3.6, pos.z);
       board.rotation.y = smp.yaw;
       const back = MeshBuilder.CreateBox("warnBack", { width: 3.85, height: 1.75, depth: 0.08 }, scene);
-      back.material = poleMat; back.position.set(pos.x + smp.tangent.x * 0.08, 3.6, pos.z + smp.tangent.z * 0.08); back.rotation.y = smp.yaw;
+      back.material = signBackMat; back.position.set(pos.x + smp.tangent.x * 0.08, 3.6, pos.z + smp.tangent.z * 0.08); back.rotation.y = smp.yaw;
     });
   }
 
@@ -1441,7 +1395,8 @@ export class World {
    *  Detection centre is the road centre point; visuals sit roadside. */
   private buildSpeedCameras() {
     const scene = this.scene;
-    const poleMat = solidMaterial(scene, "speedCamPoleMat", "#5d646b");
+    const poleMat = solidMaterial(scene, "speedCamPoleMat", "#8c949c");
+    const signBackMat = solidMaterial(scene, "signBackMetalMat", "#a8b0b6");
     const camBoxMat = solidMaterial(scene, "speedCamBoxMat", "#2b2f34");
     const defs: { id: string; labelZh: string; sampleIndex: number; limitKmh: number; radiusM: number }[] = [];
     for (const d of this.depots) {
@@ -1454,14 +1409,15 @@ export class World {
       const smp = this.sampleAtFloat(def.sampleIndex);
       const centre = smp.pos.clone();
       this.speedCameras.push({ id: def.id, labelZh: def.labelZh, x: centre.x, z: centre.z, limitKmh: def.limitKmh, radiusM: def.radiusM, sampleIndex: def.sampleIndex });
-      const sidePos = centre.clone().addInPlace(smp.perp.multiplyByFloats(10.4, 0, 10.4));
+      // Place speed camera & signs on driver's RIGHT shoulder (-perp) so they sit safely inland
+      const sidePos = centre.clone().addInPlace(smp.perp.multiplyByFloats(-10.4, 0, -10.4));
       // camera pole + housing aimed back at the road
       const pole = MeshBuilder.CreateCylinder("speedCamPole_" + def.id, { diameter: 0.22, height: 5.4, tessellation: 8 }, scene);
       pole.material = poleMat; pole.position.set(sidePos.x, 2.7, sidePos.z);
       const housing = MeshBuilder.CreateBox("speedCamBox_" + def.id, { width: 0.55, height: 0.4, depth: 1.1 }, scene);
       housing.material = camBoxMat;
-      housing.position.set(sidePos.x - smp.perp.x * 0.5, 5.25, sidePos.z - smp.perp.z * 0.5);
-      housing.rotation.y = Math.atan2(-smp.perp.x, -smp.perp.z);
+      housing.position.set(sidePos.x + smp.perp.x * 0.5, 5.25, sidePos.z + smp.perp.z * 0.5);
+      housing.rotation.y = Math.atan2(smp.perp.x, smp.perp.z);
       this.colliders.push({ x: sidePos.x, z: sidePos.z, r: 0.55, label: "speed camera pole" });
       // 測速照相 warning board (faces oncoming +index traffic, like other signs)
       for (const off of [-1.4, 1.4]) {
@@ -1473,13 +1429,16 @@ export class World {
       board.material = shopSignMaterial(scene, "speedWarnMat_" + ci, "測速照相", "#e3a008", "#17130a");
       board.position.set(sidePos.x, 3.9, sidePos.z); board.rotation.y = smp.yaw;
       const back = MeshBuilder.CreateBox("speedWarnBack_" + def.id, { width: 4.1, height: 1.9, depth: 0.08 }, scene);
-      back.material = poleMat;
+      back.material = signBackMat;
       back.position.set(sidePos.x + smp.tangent.x * 0.08, 3.9, sidePos.z + smp.tangent.z * 0.08); back.rotation.y = smp.yaw;
       // limit board just ahead of the warning board
       const limPos = sidePos.clone().addInPlace(smp.tangent.multiplyByFloats(3.2, 0, 3.2));
       const limBoard = MeshBuilder.CreatePlane("speedLimitBoard_" + def.id, { width: 3.2, height: 1.6 }, scene);
       limBoard.material = signMaterial(scene, "speedLimitMat_" + ci, [`速限 ${def.limitKmh}`], "SPEED LIMIT");
       limBoard.position.set(limPos.x, 2.9, limPos.z); limBoard.rotation.y = smp.yaw;
+      const limBack = MeshBuilder.CreateBox("speedLimitBack_" + def.id, { width: 3.3, height: 1.7, depth: 0.08 }, scene);
+      limBack.material = signBackMat;
+      limBack.position.set(limPos.x + smp.tangent.x * 0.08, 2.9, limPos.z + smp.tangent.z * 0.08); limBack.rotation.y = smp.yaw;
       for (const off of [-1.1, 1.1]) {
         const post = MeshBuilder.CreateCylinder("speedLimitPost_" + def.id, { diameter: 0.14, height: 3.2, tessellation: 8 }, scene);
         post.material = poleMat;
