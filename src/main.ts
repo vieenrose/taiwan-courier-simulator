@@ -14,6 +14,10 @@ import type { TrailerVariant } from "./truck/trailerVariants";
 import type { WiperMode } from "./truck";
 import { AudioEngine } from "./audio/audioEngine";
 import { SimSession } from "./systems/simSession";
+import type { DockingTier, SkillId } from "./career/economy";
+import type { AccessoryId, EngineId, GearboxId, PaintId } from "./career/garage";
+import type { GarageTab } from "./ui/garageModal";
+import type { RouteAdvisorMode, RouteAdvisorTab } from "./hud";
 
 const params = new URLSearchParams(location.search);
 const profile = new ProfileStore();
@@ -95,9 +99,9 @@ async function init(): Promise<void> {
     const b = session.binds();
     const gameKeys = [
       b.throttle, b.brake, b.steerLeft, b.steerRight, b.handbrake,
-      b.hudMirrors, b.seatAdjust,
+      b.hudMirrors, b.seatAdjust, b.freightMarket, b.garage, b.routeAdvisorMode, b.routeAdvisorTab,
       "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-      "Space", "PageUp", "PageDown", "F2", "F4",
+      "Space", "PageUp", "PageDown", "Tab", "F2", "F3", "F4", "F5",
     ];
     if (gameKeys.includes(e.code)) e.preventDefault();
     keys.add(e.code);
@@ -105,29 +109,65 @@ async function init(): Promise<void> {
 
     if (session.photoMode && (e.code === b.photo || e.code === "Escape")) { session.togglePhotoMode(false); return; }
     if (session.worldMapOpen && (e.code === b.worldMap || e.code === "Escape")) { session.toggleWorldMap(false); return; }
+    if (session.freightMarketOpen && (e.code === b.freightMarket || e.code === "Escape")) { session.toggleFreightMarket(false); return; }
+    if (session.garageOpen && (e.code === b.garage || e.code === "Escape")) { session.toggleGarage(false); return; }
     if (session.seatAdjustOpen && (e.code === b.seatAdjust || e.code === "Escape")) { session.toggleSeatAdjust(false); return; }
-    if (e.code === b.worldMap && session.started && session.jobs.getState().phase !== "summary") {
+
+    // 3-Tier Delivery Parking Choice priority keys ([1] Skilled Reverse, [2] Easy Pull-Through, [3] Auto-Skip)
+    if (session.jobs.getState().deliveryChoiceOpen) {
+      if (e.code === "Digit1" || e.code === "Numpad1") { session.chooseDockingTier("skilled_reverse"); return; }
+      if (e.code === "Digit2" || e.code === "Numpad2") { session.chooseDockingTier("easy_pull"); return; }
+      if (e.code === "Digit3" || e.code === "Numpad3") { session.chooseDockingTier("auto_skip"); return; }
+      if (e.code === "Escape") { session.dismissDockingChoice(); return; }
+      return;
+    }
+
+    const isPrimaryDriveKey =
+      e.code === b.throttle || e.code === b.brake || e.code === b.steerLeft || e.code === b.steerRight;
+
+    // Instant Cruise Control cancel on brake keydown edge (even a crisp brief tap cancels CC cleanly!)
+    if ((e.code === b.brake || e.code === "ArrowDown") && session.started && !session.paused && truck.physics.drivetrain.cruiseEnabled) {
+      truck.physics.drivetrain.cruiseEnabled = false;
+    }
+
+    if (e.code === b.freightMarket && !isPrimaryDriveKey && session.started) {
+      session.toggleFreightMarket(true);
+      return;
+    }
+    if (e.code === b.garage && !isPrimaryDriveKey && session.started) {
+      session.toggleGarage(true);
+      return;
+    }
+    if (e.code === b.routeAdvisorMode && !isPrimaryDriveKey && session.started && !session.paused) {
+      session.cycleRouteAdvisorMode();
+      return;
+    }
+    if (e.code === b.routeAdvisorTab && !isPrimaryDriveKey && session.started && !session.paused) {
+      session.cycleRouteAdvisorTab();
+      return;
+    }
+    if (e.code === b.worldMap && !isPrimaryDriveKey && session.started && session.jobs.getState().phase !== "summary") {
       session.toggleWorldMap(true);
       return;
     }
-    if (e.code === b.seatAdjust && session.started && session.jobs.getState().phase !== "summary") {
+    if (e.code === b.seatAdjust && !isPrimaryDriveKey && session.started && session.jobs.getState().phase !== "summary") {
       session.toggleSeatAdjust(true);
       return;
     }
-    if (e.code === b.hudMirrors && session.started && session.jobs.getState().phase !== "summary") {
+    if (e.code === b.hudMirrors && !isPrimaryDriveKey && session.started && session.jobs.getState().phase !== "summary") {
       session.cycleHudMirrors();
       return;
     }
-    if (e.code === b.photo && session.started) { session.togglePhotoMode(true); return; }
-    if (e.code === b.camera && session.started) session.toggleCameraMode();
-    if (session.started && !session.paused && !session.worldMapOpen && ETS2_CAMERA_BY_DIGIT[e.code]) {
+    if (e.code === b.photo && !isPrimaryDriveKey && session.started) { session.togglePhotoMode(true); return; }
+    if (e.code === b.camera && !isPrimaryDriveKey && session.started) session.toggleCameraMode();
+    if (session.started && !session.paused && !session.worldMapOpen && !session.freightMarketOpen && !session.garageOpen && ETS2_CAMERA_BY_DIGIT[e.code]) {
       session.applyCameraMode(ETS2_CAMERA_BY_DIGIT[e.code], true);
       return;
     }
-    if ((e.code === b.pause || e.code === "Escape") && session.started && session.jobs.getState().phase !== "summary") {
+    if ((e.code === b.pause || e.code === "Escape") && !isPrimaryDriveKey && session.started && session.jobs.getState().phase !== "summary") {
       session.setPaused(!session.paused);
     }
-    if (e.code === b.mute) {
+    if (e.code === b.mute && !isPrimaryDriveKey) {
       const nextMuted = !audio.isMuted();
       audio.setMuted(nextMuted);
       profile.data.settings.muted = nextMuted;
@@ -135,14 +175,14 @@ async function init(): Promise<void> {
       hud.refreshSettings(profile.data);
       hud.toast(nextMuted ? "引擎聲關閉" : "引擎聲開啟");
     }
-    if (e.code === b.interact || e.code === "Enter") {
+    if ((e.code === b.interact || e.code === "Enter") && !isPrimaryDriveKey) {
       if (!session.started) session.startGame();
       else if (session.jobs.getState().phase === "summary") hud.onNextJob?.();
-      else if (!session.serviceApplicableHere() && truck.coupled) session.jobs.interact(truck.x, truck.z, truck.speed);
+      else if (!session.serviceApplicableHere() && truck.coupled) session.jobs.interact(truck.x, truck.z, truck.speed, truck.coupled);
     }
 
     // Phase-2 ETS2 Heavy-Rig Driving Controls
-    if (session.started && !session.paused && !session.worldMapOpen && session.jobs.getState().phase !== "summary") {
+    if (!isPrimaryDriveKey && session.started && !session.paused && !session.worldMapOpen && !session.freightMarketOpen && !session.garageOpen && session.jobs.getState().phase !== "summary") {
       if (e.code === b.handbrake) session.toggleHandbrake();
       if (e.code === b.couple) session.toggleCoupling();
       if (e.code === b.retarderUp) session.retarderUp();
@@ -282,6 +322,24 @@ async function init(): Promise<void> {
     isPhotoMode: () => session.photoMode,
     resetProfile: () => session.doResetProfile(),
     saveProfile: () => profile.save(),
+    // Phase-4 Freight Market, Docking, Truck Garage, Skills, Route Advisor & Traffic Light hooks
+    toggleFreightMarket: (v?: boolean, originId?: string) => session.toggleFreightMarket(v, originId),
+    acceptContract: (id: string) => session.acceptFreightContract(id),
+    refreshMarket: () => session.jobs.refreshMarket(),
+    toggleGarage: (v?: boolean, tab?: GarageTab) => session.toggleGarage(v, tab),
+    buyEngine: (id: EngineId) => session.purchaseOrEquipEngine(id),
+    buyGearbox: (id: GearboxId) => session.purchaseOrEquipGearbox(id),
+    buyPaint: (id: PaintId) => session.purchaseOrEquipPaint(id),
+    toggleAccessory: (id: AccessoryId) => session.purchaseOrToggleAccessory(id),
+    upgradeSkill: (id: SkillId) => session.upgradeDriverSkill(id),
+    chooseDockingTier: (t: DockingTier) => session.chooseDockingTier(t),
+    alignRigToActiveBay: (yawErrDeg = 0) => session.alignRigToActiveBay(yawErrDeg),
+    cycleRouteAdvisorMode: () => session.cycleRouteAdvisorMode(),
+    setRouteAdvisorMode: (m: RouteAdvisorMode) => hud.setRouteAdvisorMode(m),
+    cycleRouteAdvisorTab: () => session.cycleRouteAdvisorTab(),
+    setRouteAdvisorTab: (t: RouteAdvisorTab) => hud.setRouteAdvisorTab(t),
+    setSignalPhase: (nodeId: string, group: 0 | 1 | null) => world.trafficLights.controller.setPhaseOverride(nodeId, group),
+    reseedTraffic: (x = truck.x, z = truck.z) => world.reseedTrafficAround(x, z),
     state: () => session.getDebugState(),
     truck, jobs: session.jobs, world, scene, engine,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,

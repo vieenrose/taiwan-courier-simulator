@@ -14,7 +14,7 @@ import {
 import { IS_LOW, USE_DENSE_SCENERY } from "../quality";
 import { MaterialRegistry } from "../engine/materialRegistry";
 import { SignAtlas } from "../engine/signAtlas";
-import { bakeSolidColorToVertex } from "../engine/meshOptimizer";
+import { bakeHexToVertex, bakeSolidColorToVertex } from "../engine/meshOptimizer";
 import {
   buildingMaterial,
   depotApronMaterial,
@@ -24,6 +24,7 @@ import {
 import type { EastTaiwanMapData, TownZoneDef, FuelStationPlacement } from "./eastTaiwanMap";
 import type { DepotPlacement, RoadEdge, RoadNode } from "./roadGraph";
 import type { TerrainField } from "./terrainField";
+import { getDepotBays, type DockingBayPose } from "../career/dockingController";
 import { buildTerrainPatchMesh, getTerrainSplatMaterial } from "./terrainSystem";
 import {
   buildRoadEdgeSlice,
@@ -293,12 +294,13 @@ export class ChunkStreamer {
   private readonly palmMaster: Mesh;
   private readonly poleMaster: Mesh;
 
-  // Depot pulsing zone discs & beacons (registered when depot chunks build)
-  readonly zoneDiscs = new Map<string, Mesh>();
-  readonly beacons = new Map<string, TransformNode>();
-  private zoneMatActive: StandardMaterial;
-  private zoneMatInactive: StandardMaterial;
+  // Phase-4 ETS2 low-profile glowing corner chevron bay indicator (1 draw call, 1 material — ZERO arcade discs/pillars!)
+  private readonly activeBayRoot: TransformNode;
+  private readonly activeBayMesh: Mesh;
+  private readonly activeBayMat: StandardMaterial;
   private activeDepotId: string | null = null;
+  private explicitDockBay: DockingBayPose | null = null;
+  private activeBayColorHex = "#eef5ff";
 
   private lastCenterCx = Number.NaN;
   private lastCenterCz = Number.NaN;
@@ -321,18 +323,17 @@ export class ChunkStreamer {
     this.terrainMat = getTerrainSplatMaterial(scene);
 
     const reg = MaterialRegistry.forScene(scene);
-    this.zoneMatActive = reg.getSolid("zoneActive", "#38d986", {
-      emissive: "#1ca862",
-      alpha: 0.42,
+    this.activeBayMat = reg.getSolid("ets2BayBracket", "#eef5ff", {
+      emissive: "#eef5ff",
+      alpha: 0.90,
       backFaceCulling: false,
-      mutableKey: "depotZoneActive",
+      mutableKey: "ets2BayBracket",
     });
-    this.zoneMatInactive = reg.getSolid("zoneInactive", "#5ca8d8", {
-      emissive: "#1a5678",
-      alpha: 0.22,
-      backFaceCulling: false,
-      mutableKey: "depotZoneInactive",
-    });
+    this.activeBayMat.disableLighting = true;
+    this.activeBayRoot = new TransformNode("activeDockBayRoot", scene);
+    this.activeBayMesh = this.buildCornerChevronBracketMesh();
+    this.activeBayMesh.parent = this.activeBayRoot;
+    this.activeBayRoot.setEnabled(false);
 
     this.broadleafMaster = createBroadleafTreeMaster(scene);
     this.palmMaster = createCoastalPalmMaster(scene);
@@ -525,27 +526,91 @@ export class ChunkStreamer {
     }
   }
 
+  /**
+   * Build 1 single merged low-profile ETS2 corner L-chevron bracket mesh
+   * (4 corners + subtle rear stop bar, height 0.52 m — ZERO sky pillars or arcade discs!).
+   */
+  private buildCornerChevronBracketMesh(): Mesh {
+    const scene = this.scene;
+    const parts: Mesh[] = [];
+    const hw = 2.05; // half bay width (unit-scaled around 4.1 m)
+    const hl = 7.25; // half bay length (unit-scaled around 14.5 m)
+    const armX = 1.15;
+    const armZ = 1.65;
+    const thick = 0.14;
+    const h = 0.44;
+
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        // Low glowing ground border arm along X
+        const bx = MeshBuilder.CreateBox("cbx", { width: armX, height: 0.08, depth: thick }, scene);
+        bx.position.set(sx * (hw - armX * 0.5), 0.10, sz * hl);
+        parts.push(bx);
+
+        // Low glowing ground border arm along Z
+        const bz = MeshBuilder.CreateBox("cbz", { width: thick, height: 0.08, depth: armZ }, scene);
+        bz.position.set(sx * hw, 0.10, sz * (hl - armZ * 0.5));
+        parts.push(bz);
+
+        // Crisp upright corner L-post (only 0.48 m tall, authentic ETS2 ground-hugging chevron!)
+        const post = MeshBuilder.CreateBox("cbp", { width: 0.14, height: h, depth: 0.14 }, scene);
+        post.position.set(sx * hw, h * 0.5 + 0.08, sz * hl);
+        parts.push(post);
+      }
+    }
+
+    // Rear bumper alignment bar (at -hl, where trailer rear doors back up!)
+    const rearBar = MeshBuilder.CreateBox("cbrear", { width: hw * 1.55, height: 0.10, depth: 0.16 }, scene);
+    rearBar.position.set(0, 0.11, -hl);
+    parts.push(rearBar);
+
+    const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+    merged.name = "ets2ActiveBayBrackets";
+    merged.material = this.activeBayMat;
+    merged.isPickable = false;
+    return merged;
+  }
+
+  private applyActiveBayTransform(): void {
+    const bay = this.explicitDockBay ?? (() => {
+      if (!this.activeDepotId) return null;
+      const d = this.map.depots.find((x) => x.id === this.activeDepotId);
+      return d ? getDepotBays(d).pickupBay : null;
+    })();
+    if (!bay) {
+      this.activeBayRoot.setEnabled(false);
+      return;
+    }
+    this.activeBayRoot.setEnabled(true);
+    this.activeBayRoot.position.set(bay.centerX, bay.centerY + 0.04, bay.centerZ);
+    this.activeBayRoot.rotation.set(0, bay.yaw, 0);
+    this.activeBayRoot.scaling.set(bay.widthM / 4.1, 1, bay.lengthM / 14.5);
+
+    const col = Color3.FromHexString(this.activeBayColorHex);
+    this.activeBayMat.diffuseColor.copyFrom(col);
+    this.activeBayMat.emissiveColor.copyFrom(col);
+  }
+
   setActiveDepot(depotId: string | null): void {
     this.activeDepotId = depotId;
-    for (const [id, disc] of this.zoneDiscs) {
-      disc.material = id === depotId ? this.zoneMatActive : this.zoneMatInactive;
-    }
-    for (const [id, beacon] of this.beacons) {
-      beacon.setEnabled(id === depotId);
+    if (!this.explicitDockBay) {
+      this.activeBayColorHex = "#eef5ff";
+      this.applyActiveBayTransform();
     }
   }
 
-  /** Animate active depot zone beacon bobbing. */
+  /** Set explicit ETS2 pickup/delivery docking bay & dynamic alignment color (White -> Amber -> Bright Green). */
+  setActiveDockingBay(bay: DockingBayPose | null, colorHex = "#eef5ff"): void {
+    this.explicitDockBay = bay;
+    this.activeBayColorHex = colorHex;
+    this.applyActiveBayTransform();
+  }
+
+  /** Subtle breathing glow on the active low-profile ETS2 bay corner chevrons. */
   animateZones(timeSec: number): void {
-    if (!this.activeDepotId) return;
-    const beacon = this.beacons.get(this.activeDepotId);
-    if (beacon) {
-      const d = this.map.depots.find((x) => x.id === this.activeDepotId);
-      if (d) {
-        beacon.position.y = d.elevation + 11.5 + Math.sin(timeSec * 2.8) * 1.1;
-        beacon.rotation.y = timeSec * 1.2;
-      }
-    }
+    if (!this.activeBayRoot.isEnabled()) return;
+    const pulse = 0.78 + 0.22 * Math.sin(timeSec * 3.6);
+    this.activeBayMat.alpha = pulse;
   }
 
   /** Ensure all chunks around `(x, z)` are built synchronously (used on boot & teleport!). */
@@ -671,22 +736,9 @@ export class ChunkStreamer {
     for (const m of chunk.meshes) {
       if (!m.isDisposed()) m.setEnabled(active);
     }
-    // Keep depot beacons consistent with activeDepotId
-    for (const d of chunk.meta.depots) {
-      const b = this.beacons.get(d.id);
-      if (b) b.setEnabled(active && d.id === this.activeDepotId);
-    }
   }
 
   private disposeChunk(chunk: BuiltChunk): void {
-    for (const d of chunk.meta.depots) {
-      this.zoneDiscs.delete(d.id);
-      const b = this.beacons.get(d.id);
-      if (b) {
-        b.dispose();
-        this.beacons.delete(d.id);
-      }
-    }
     for (const m of chunk.meshes) {
       if (!m.isDisposed()) m.dispose(false, false);
     }
@@ -909,25 +961,74 @@ export class ChunkStreamer {
     signAtlas.applyShopSign(svcBoard, "加油·維修·休息", "#125c3a", "#ffffff");
     mergeableMeshes.push(svcBoard);
 
-    // 5) Active/Inactive job zone ring & beacon arrow (kept standalone for dynamic toggling!)
-    const disc = MeshBuilder.CreateDisc(`zone_${dep.id}`, { radius: 11.5, tessellation: 28 }, scene);
-    disc.position.set(dep.zoneCenter.x, y + 0.085, dep.zoneCenter.z);
-    disc.rotation.x = Math.PI * 0.5;
-    disc.material = dep.id === this.activeDepotId ? this.zoneMatActive : this.zoneMatInactive;
-    disc.isPickable = false;
-    disc.freezeWorldMatrix();
-    this.zoneDiscs.set(dep.id, disc);
-    standaloneMeshes.push(disc);
+    // 5) Phase-4 Authentic Taiwan Industrial Depot Markings (ZERO arcade neon discs, pillars, or extra materials!)
+    //    - Crisp painted yellow/white Pickup & Pull-Through Bay (Bay A)
+    //    - Skilled Reverse-Bay Warehouse Loading Dock (Bay B) + concrete dock deck, rubber bumpers & wheel stops
+    //    - Subtle painted Service Bay decals (Fuel / Repair / Rest)
+    const addPaintedBay = (tag: string, cf: number, co: number, bayW: number, bayL: number, lineHex: string) => {
+      const hw = bayW * 0.5;
+      const hl = bayL * 0.5;
+      const stripeW = 0.16;
+      const sy = 0.055;
+      for (const s of [-1, 1]) {
+        const side = MeshBuilder.CreateBox(`baySide_${dep.id}_${tag}_${s}`, { width: stripeW, height: 0.015, depth: bayL }, scene);
+        side.position.copyFrom(place(cf, co + s * hw, sy));
+        side.rotation.y = dep.yaw;
+        bakeHexToVertex(side, lineHex, scene);
+        mergeableMeshes.push(side);
 
-    const beacon = new TransformNode(`beacon_${dep.id}`, scene);
-    beacon.position.set(dep.zoneCenter.x, y + 11.5, dep.zoneCenter.z);
-    const arrow = MeshBuilder.CreateCylinder(`beaconArrow_${dep.id}`, { diameterTop: 2.4, diameterBottom: 0.1, height: 3.4, tessellation: 4 }, scene);
-    arrow.material = reg.getSolid("beaconGold", "#ffb838", { emissive: "#d97e12" });
-    arrow.parent = beacon;
-    arrow.isPickable = false;
-    beacon.setEnabled(dep.id === this.activeDepotId);
-    this.beacons.set(dep.id, beacon);
-    standaloneMeshes.push(arrow);
+        const end = MeshBuilder.CreateBox(`bayEnd_${dep.id}_${tag}_${s}`, { width: bayW + stripeW, height: 0.015, depth: stripeW }, scene);
+        end.position.copyFrom(place(cf + s * hl, co, sy));
+        end.rotation.y = dep.yaw;
+        bakeHexToVertex(end, lineHex, scene);
+        mergeableMeshes.push(end);
+      }
+      for (const df of [-hl * 0.55, 0, hl * 0.55]) {
+        const dash = MeshBuilder.CreateBox(`bayDash_${dep.id}_${tag}_${df}`, { width: 0.12, height: 0.014, depth: 2.0 }, scene);
+        dash.position.copyFrom(place(cf + df, co, sy));
+        dash.rotation.y = dep.yaw;
+        bakeHexToVertex(dash, "#e6ebf0", scene);
+        mergeableMeshes.push(dash);
+      }
+    };
+
+    // Bay A: Apron Pickup / Easy Pull-Through Bay (localFwd = +1.5, localOut = -1.8)
+    addPaintedBay("apron", 1.5, -1.8, 3.8, 14.2, "#e6ebf0");
+
+    // Bay B: Skilled Reverse-Bay Warehouse Loading Dock (localFwd = +15.6, localOut = +2.9)
+    addPaintedBay("dock", 15.6, 2.9, 3.9, 14.2, "#e5b82e");
+
+    // Raised concrete loading dock platform & rubber dock bumpers right at rear of Bay B
+    const dockPlat = MeshBuilder.CreateBox(`dockPlat_${dep.id}`, { width: 4.8, height: 1.25, depth: 2.2 }, scene);
+    dockPlat.position.copyFrom(place(23.9, 2.9, 0.62));
+    dockPlat.rotation.y = dep.yaw;
+    bakeHexToVertex(dockPlat, "#8b9094", scene);
+    dockPlat.receiveShadows = true;
+    mergeableMeshes.push(dockPlat);
+    shadowCasters.push(dockPlat);
+
+    const dockLip = MeshBuilder.CreateBox(`dockLip_${dep.id}`, { width: 4.84, height: 0.16, depth: 0.14 }, scene);
+    dockLip.position.copyFrom(place(22.78, 2.9, 1.18));
+    dockLip.rotation.y = dep.yaw;
+    bakeHexToVertex(dockLip, "#e5b82e", scene);
+    mergeableMeshes.push(dockLip);
+
+    for (const doff of [-1.05, 1.05]) {
+      const bumper = MeshBuilder.CreateBox(`dockBump_${dep.id}_${doff}`, { width: 0.36, height: 0.52, depth: 0.24 }, scene);
+      bumper.position.copyFrom(place(22.70, 2.9 + doff, 0.96));
+      bumper.rotation.y = dep.yaw;
+      bakeHexToVertex(bumper, "#202429", scene);
+      mergeableMeshes.push(bumper);
+
+      const stop = MeshBuilder.CreateBox(`wheelStop_${dep.id}_${doff}`, { width: 1.15, height: 0.16, depth: 0.26 }, scene);
+      stop.position.copyFrom(place(22.15, 2.9 + doff, 0.11));
+      stop.rotation.y = dep.yaw;
+      bakeHexToVertex(stop, "#e5b82e", scene);
+      mergeableMeshes.push(stop);
+    }
+
+    // Subtle ground decal frame for Fuel / Repair / Rest Service Bay (localFwd = -13, localOut = 0)
+    addPaintedBay("svc", -13.0, 0.0, 4.2, 10.0, "#2c7ab8");
 
     return { standaloneMeshes, mergeableMeshes, shadowCasters };
   }

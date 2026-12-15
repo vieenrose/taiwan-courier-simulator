@@ -1,0 +1,486 @@
+/**
+ * Phase-4 Signalized Major Intersections (Taiwan 3-Aspect Traffic Lights).
+ *
+ * Placed at the 6 major East Taiwan highway junctions:
+ *   - 花蓮北 (n_jian)
+ *   - 豐濱路口 (n_fengbin)
+ *   - 光復路口 (n_guangfu)
+ *   - 長濱路口 (n_changbin)
+ *   - 玉里路口 (n_yuli)
+ *   - 臺東路口 (n_taitung_v)
+ *
+ * Architecture:
+ *  - Pure `TrafficLightController` (zero Babylon deps -> directly unit-tested!)
+ *  - Ultra-lightweight `TrafficLightVisuals` using 4 ThinInstance masters TOTAL
+ *    across all 6 junctions (1 pole/hood master + 3 glowing Red/Amber/Green lens masters
+ *    = <= 4 draw calls and <= 3 extra materials!).
+ */
+
+import {
+  Scene,
+  Mesh,
+  MeshBuilder,
+  Matrix,
+  Quaternion,
+  Vector3,
+  StandardMaterial,
+  Color3,
+} from "@babylonjs/core";
+import { wrapAngle, worldRightFromYaw } from "../engine/coords";
+import { MaterialRegistry } from "../engine/materialRegistry";
+import { bakeHexToVertex } from "../engine/meshOptimizer";
+import { SIM_CONFIG } from "../sim";
+import type { RoadGraph, RoadEdge, RoadNode } from "./roadGraph";
+
+export type SignalAspect = "green" | "amber" | "red";
+
+export const SIGNALIZED_JUNCTION_IDS: readonly string[] = Object.freeze([
+  "n_jian",
+  "n_fengbin",
+  "n_guangfu",
+  "n_changbin",
+  "n_yuli",
+  "n_taitung_v",
+]);
+
+// Authentic Taiwan provincial-highway (省道幹道優先) signal cycle:
+// Main N-S highways (台11線 / 台9線) get 16 s green so queues clear cleanly in 1 cycle;
+// Cross-corridors & connectors get 8 s green.
+const MAIN_GREEN_SEC = 16.0;
+const SIDE_GREEN_SEC = 8.0;
+const AMBER_SEC = 2.5;
+const ALL_RED_SEC = 0.5;
+const MAIN_PHASE_SEC = MAIN_GREEN_SEC + AMBER_SEC + ALL_RED_SEC; // 19.0 s
+const SIDE_PHASE_SEC = SIDE_GREEN_SEC + AMBER_SEC + ALL_RED_SEC; // 11.0 s
+export const SIGNAL_CYCLE_SEC = MAIN_PHASE_SEC + SIDE_PHASE_SEC; // 30.0 s
+
+export interface SignalApproachDef {
+  readonly id: string;
+  readonly nodeId: string;
+  readonly nodeNameZh: string;
+  readonly edgeId: string;
+  /** Direction along edge when APPROACHING the junction (+1 = heading toward toNode, -1 = heading toward fromNode). */
+  readonly approachDirection: 1 | -1;
+  /** Phase group 0 = main N-S highway (台11線/台9線), 1 = E-W cross-corridor / connector. */
+  readonly phaseGroup: 0 | 1;
+  /** Arc length `s` of the stop bar on `edge`. */
+  readonly stopBarS: number;
+  /** Distance from the junction center to stop bar (m). */
+  readonly stopDistFromNodeM: number;
+  /** World pose of the stop bar center in the right-hand lane. */
+  readonly stopX: number;
+  readonly stopY: number;
+  readonly stopZ: number;
+  /** World travel yaw of approaching traffic. */
+  readonly travelYaw: number;
+  /** World pose of the cantilevered traffic signal pole mounted on the right curb. */
+  readonly poleX: number;
+  readonly poleY: number;
+  readonly poleZ: number;
+}
+
+export interface RedLightViolationEvent {
+  readonly nodeId: string;
+  readonly nodeNameZh: string;
+  readonly edgeId: string;
+  readonly fineNT: number;
+  readonly speedKmh: number;
+}
+
+interface PlayerApproachTracker {
+  wasBeforeBar: boolean;
+  cooldownUntilSec: number;
+}
+
+/**
+ * Pure signal-timing & red-light violation controller (zero Babylon dependencies).
+ */
+export class TrafficLightController {
+  readonly graph: RoadGraph;
+  readonly approaches: SignalApproachDef[] = [];
+  readonly junctionPhaseOffsetSec = new Map<string, number>();
+  private readonly approachByKey = new Map<string, SignalApproachDef>();
+  private readonly playerTrackers = new Map<string, PlayerApproachTracker>();
+  private phaseOverrides = new Map<string, 0 | 1>();
+  timeSec = 0;
+
+  constructor(graph: RoadGraph, junctionIds: readonly string[] = SIGNALIZED_JUNCTION_IDS) {
+    this.graph = graph;
+    junctionIds.forEach((nodeId, jIdx) => {
+      const node = graph.getNode(nodeId);
+      if (!node) return;
+      // Stagger cycles slightly across junctions so traffic waves flow organically
+      this.junctionPhaseOffsetSec.set(nodeId, (jIdx * 4.5) % SIGNAL_CYCLE_SEC);
+      const connected = graph.getConnectedEdges(nodeId);
+      for (const conn of connected) {
+        this.registerApproach(node, conn.edge, conn.direction === 1 ? -1 : 1);
+      }
+    });
+  }
+
+  private registerApproach(node: RoadNode, edge: RoadEdge, approachDir: 1 | -1): void {
+    // Phase 0: North-South primary corridors (台11線, 台9線); Phase 1: Cross-corridors & connectors
+    const phaseGroup: 0 | 1 = (edge.routeCode === "台11線" || edge.routeCode === "台9線") ? 0 : 1;
+    const stopDistFromNodeM = Math.max(13.5, node.junctionRadius + 4.5);
+    const stopBarS = approachDir === 1
+      ? Math.max(10, edge.length - stopDistFromNodeM)
+      : Math.min(edge.length - 10, stopDistFromNodeM);
+
+    const samp = this.graph.sampleEdgeAtS(edge, stopBarS);
+    const travelYaw = approachDir === 1 ? samp.yaw : wrapAngle(samp.yaw + Math.PI);
+    const right = worldRightFromYaw(travelYaw);
+    const laneOff = edge.laneWidth * 0.56;
+    const stopX = samp.x + right.x * laneOff;
+    const stopZ = samp.z + right.z * laneOff;
+
+    // Place signal pole slightly ahead of stop bar on the right-hand curb (clearly visible from cab & chase cam!)
+    const poleS = approachDir === 1
+      ? Math.max(4, edge.length - Math.max(9.5, node.junctionRadius + 0.5))
+      : Math.min(edge.length - 4, Math.max(9.5, node.junctionRadius + 0.5));
+    const poleSamp = this.graph.sampleEdgeAtS(edge, poleS);
+    const poleOff = edge.asphaltHalfWidth + 1.45;
+    const poleX = poleSamp.x + right.x * poleOff;
+    const poleZ = poleSamp.z + right.z * poleOff;
+
+    const app: SignalApproachDef = {
+      id: `sig_${node.id}_${edge.id}_${approachDir}`,
+      nodeId: node.id,
+      nodeNameZh: node.nameZh,
+      edgeId: edge.id,
+      approachDirection: approachDir,
+      phaseGroup,
+      stopBarS,
+      stopDistFromNodeM,
+      stopX,
+      stopY: samp.y,
+      stopZ,
+      travelYaw,
+      poleX,
+      poleY: poleSamp.y,
+      poleZ,
+    };
+    this.approaches.push(app);
+    this.approachByKey.set(`${node.id}|${edge.id}|${approachDir}`, app);
+  }
+
+  update(dt: number): void {
+    if (dt > 0) this.timeSec += dt;
+  }
+
+  /** Optional deterministic override (used by QA tests to test Red vs Green cleanly). */
+  setPhaseOverride(nodeId: string, activeGreenGroup: 0 | 1 | null): void {
+    if (activeGreenGroup === null) this.phaseOverrides.delete(nodeId);
+    else this.phaseOverrides.set(nodeId, activeGreenGroup);
+  }
+
+  /** Return live aspect (`green | amber | red`) for a specific junction & phase group. */
+  getGroupAspect(nodeId: string, phaseGroup: 0 | 1): SignalAspect {
+    const ov = this.phaseOverrides.get(nodeId);
+    if (ov !== undefined) {
+      return ov === phaseGroup ? "green" : "red";
+    }
+    const offset = this.junctionPhaseOffsetSec.get(nodeId) ?? 0;
+    const t = (this.timeSec + offset) % SIGNAL_CYCLE_SEC;
+    const activeGroup: 0 | 1 = t < MAIN_PHASE_SEC ? 0 : 1;
+    if (activeGroup !== phaseGroup) return "red";
+    const localT = activeGroup === 0 ? t : (t - MAIN_PHASE_SEC);
+    const greenDur = activeGroup === 0 ? MAIN_GREEN_SEC : SIDE_GREEN_SEC;
+    if (localT < greenDur) return "green";
+    if (localT < greenDur + AMBER_SEC) return "amber";
+    return "red";
+  }
+
+  /** Lookup the signal controlling vehicles traveling along `(edgeId, direction)` toward its exit node. */
+  getApproachForEdgeTravel(edge: RoadEdge, direction: 1 | -1): {
+    approach: SignalApproachDef;
+    aspect: SignalAspect;
+  } | null {
+    const targetNodeId = direction === 1 ? edge.toNode : edge.fromNode;
+    const app = this.approachByKey.get(`${targetNodeId}|${edge.id}|${direction}`);
+    if (!app) return null;
+    return {
+      approach: app,
+      aspect: this.getGroupAspect(targetNodeId, app.phaseGroup),
+    };
+  }
+
+  /**
+   * Detect if the player truck crossed a stop bar into an active RED signal.
+   * Only triggers when moving forward > 5 km/h through an active Red aspect,
+   * with a 25 s per-junction cooldown so a single pass never double-fines!
+   */
+  checkPlayerRedLight(
+    playerX: number,
+    playerZ: number,
+    playerYaw: number,
+    speedMps: number,
+    nowSec: number,
+  ): RedLightViolationEvent | null {
+    const speedKmh = speedMps * 3.6;
+    const fwdX = Math.sin(playerYaw);
+    const fwdZ = Math.cos(playerYaw);
+
+    for (const app of this.approaches) {
+      let tr = this.playerTrackers.get(app.id);
+      if (!tr) {
+        tr = { wasBeforeBar: false, cooldownUntilSec: 0 };
+        this.playerTrackers.set(app.id, tr);
+      }
+
+      const dx = playerX - app.stopX;
+      const dz = playerZ - app.stopZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > 36 * 36) {
+        tr.wasBeforeBar = false;
+        continue;
+      }
+
+      const appFwdX = Math.sin(app.travelYaw);
+      const appFwdZ = Math.cos(app.travelYaw);
+      const appRightX = Math.cos(app.travelYaw);
+      const appRightZ = -Math.sin(app.travelYaw);
+
+      // Signed longitudinal distance past stop bar (<0 = before bar, >0 = entered intersection!)
+      const pastBar = dx * appFwdX + dz * appFwdZ;
+      const latErr = Math.abs(dx * appRightX + dz * appRightZ);
+      const headingDot = fwdX * appFwdX + fwdZ * appFwdZ;
+
+      if (latErr > 4.6 || headingDot < 0.65) {
+        tr.wasBeforeBar = false;
+        continue;
+      }
+
+      if (pastBar < -0.6 && pastBar > -24) {
+        tr.wasBeforeBar = true;
+      } else if (tr.wasBeforeBar && pastBar >= 0.8 && pastBar <= 12.0) {
+        tr.wasBeforeBar = false;
+        const aspect = this.getGroupAspect(app.nodeId, app.phaseGroup);
+        if (aspect === "red" && speedKmh > 5.0 && nowSec >= tr.cooldownUntilSec) {
+          tr.cooldownUntilSec = nowSec + 25;
+          return {
+            nodeId: app.nodeId,
+            nodeNameZh: app.nodeNameZh,
+            edgeId: app.edgeId,
+            fineNT: SIM_CONFIG.redLightFineNT,
+            speedKmh: Math.round(speedKmh),
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  resetTrackers(): void {
+    this.playerTrackers.clear();
+  }
+
+  getSummary(): { junctionCount: number; approachCount: number; redCount: number; greenCount: number } {
+    let redCount = 0;
+    let greenCount = 0;
+    for (const a of this.approaches) {
+      const asp = this.getGroupAspect(a.nodeId, a.phaseGroup);
+      if (asp === "red") redCount++;
+      else if (asp === "green") greenCount++;
+    }
+    return {
+      junctionCount: this.junctionPhaseOffsetSec.size,
+      approachCount: this.approaches.length,
+      redCount,
+      greenCount,
+    };
+  }
+}
+
+/**
+ * Babylon 3D Renderer for all 6 Signalized East Taiwan Intersections.
+ * Renders every cantilevered pole, hood & active 3-aspect lens in ONLY 4 draw calls TOTAL!
+ */
+export class TrafficLightSystem {
+  readonly scene: Scene;
+  readonly controller: TrafficLightController;
+  private readonly poleMaster: Mesh;
+  private readonly redLensMaster: Mesh;
+  private readonly amberLensMaster: Mesh;
+  private readonly greenLensMaster: Mesh;
+
+  private readonly redBuf: Float32Array;
+  private readonly amberBuf: Float32Array;
+  private readonly greenBuf: Float32Array;
+  private readonly zeroMat = Matrix.Scaling(0, 0, 0);
+  private lastSignature = "";
+
+  constructor(scene: Scene, graph: RoadGraph) {
+    this.scene = scene;
+    this.controller = new TrafficLightController(graph);
+
+    const n = this.controller.approaches.length;
+    // 2 lenses per approach (overhead horizontal head + eye-level vertical roadside head -> 0 extra draw calls!)
+    this.redBuf = new Float32Array(Math.max(1, n * 2) * 16);
+    this.amberBuf = new Float32Array(Math.max(1, n * 2) * 16);
+    this.greenBuf = new Float32Array(Math.max(1, n * 2) * 16);
+
+    this.poleMaster = this.buildPoleMaster();
+    const { red, amber, green } = this.buildLensMasters();
+    this.redLensMaster = red;
+    this.amberLensMaster = amber;
+    this.greenLensMaster = green;
+
+    this.populateStaticPoles();
+    this.syncLensStates(true);
+  }
+
+  private buildPoleMaster(): Mesh {
+    const scene = this.scene;
+    const parts: Mesh[] = [];
+    const addPart = (m: Mesh, hex: string) => {
+      bakeHexToVertex(m, hex, scene);
+      parts.push(m);
+    };
+
+    // Vertical main steel pole on right curb (height 6.3 m)
+    const mast = MeshBuilder.CreateCylinder("sigMast", { diameter: 0.24, height: 6.3, tessellation: 8 }, scene);
+    mast.position.set(0, 3.15, 0);
+    addPart(mast, "#464d56");
+
+    // High-vis yellow-black base collar
+    const collar = MeshBuilder.CreateCylinder("sigCollar", { diameter: 0.30, height: 0.9, tessellation: 8 }, scene);
+    collar.position.set(0, 0.95, 0);
+    addPart(collar, "#e2b228");
+
+    // Cantilevered horizontal boom extending LEFT (-X in approach frame) over the driving lane!
+    const arm = MeshBuilder.CreateCylinder("sigArm", { diameter: 0.17, height: 4.3, tessellation: 8 }, scene);
+    arm.rotation.z = Math.PI * 0.5;
+    arm.position.set(-2.05, 5.95, 0);
+    addPart(arm, "#464d56");
+
+    // Horizontal Taiwan-style 3-aspect signal housing box suspended over lane (facing -Z toward oncoming driver!)
+    const box = MeshBuilder.CreateBox("sigBox", { width: 1.88, height: 0.66, depth: 0.40 }, scene);
+    box.position.set(-2.95, 5.92, 0);
+    addPart(box, "#1b1f24");
+
+    // White high-contrast Taiwan border frame framing the black housing (sits slightly behind front face!)
+    const rim = MeshBuilder.CreateBox("sigRim", { width: 2.02, height: 0.78, depth: 0.14 }, scene);
+    rim.position.set(-2.95, 5.92, -0.04);
+    addPart(rim, "#f0f4f8");
+
+    // Secondary vertical roadside head on mast at driver eye height (y = 3.65 m)
+    const sideBox = MeshBuilder.CreateBox("sigSideBox", { width: 0.50, height: 1.38, depth: 0.34 }, scene);
+    sideBox.position.set(-0.28, 3.65, -0.05);
+    addPart(sideBox, "#1b1f24");
+
+    const sideRim = MeshBuilder.CreateBox("sigSideRim", { width: 0.62, height: 1.50, depth: 0.10 }, scene);
+    sideRim.position.set(-0.28, 3.65, -0.04);
+    addPart(sideRim, "#f0f4f8");
+
+    const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+    merged.name = "trafficLightPoleMaster";
+    merged.useVertexColors = true;
+    merged.isPickable = false;
+    merged.alwaysSelectAsActiveMesh = true;
+    return merged;
+  }
+
+  private buildLensMasters(): { red: Mesh; amber: Mesh; green: Mesh } {
+    const scene = this.scene;
+    const reg = MaterialRegistry.forScene(scene);
+    const makeLens = (name: string, key: string, hex: string): Mesh => {
+      const m = MeshBuilder.CreateBox(name, { width: 0.40, height: 0.40, depth: 0.16 }, scene);
+      const mat = reg.getOrCreate(key, () => {
+        const sm = new StandardMaterial(key, scene);
+        const col = Color3.FromHexString(hex);
+        sm.diffuseColor = col;
+        sm.emissiveColor = col;
+        sm.disableLighting = true;
+        sm.freeze();
+        return sm;
+      });
+      m.material = mat;
+      m.isPickable = false;
+      m.alwaysSelectAsActiveMesh = true;
+      return m;
+    };
+    return {
+      red: makeLens("sigLensRedMaster", "sharedUnlitLampRed", "#ff2a22"),
+      amber: makeLens("sigLensAmberMaster", "sharedUnlitLampAmber", "#ffae14"),
+      green: makeLens("sigLensGreenMaster", "sharedUnlitLampGreen", "#1ef272"),
+    };
+  }
+
+  private populateStaticPoles(): void {
+    const n = this.controller.approaches.length;
+    if (n === 0) {
+      this.poleMaster.setEnabled(false);
+      return;
+    }
+    const buf = new Float32Array(n * 16);
+    for (let i = 0; i < n; i++) {
+      const a = this.controller.approaches[i];
+      const mat = Matrix.Compose(
+        Vector3.One(),
+        Quaternion.RotationYawPitchRoll(a.travelYaw, 0, 0),
+        new Vector3(a.poleX, a.poleY - 0.05, a.poleZ),
+      );
+      mat.copyToArray(buf, i * 16);
+    }
+    this.poleMaster.thinInstanceSetBuffer("matrix", buf, 16, true);
+  }
+
+  private writeLensMatrix(buf: Float32Array, idx: number, a: SignalApproachDef, localX: number, localY: number, active: boolean): void {
+    if (!active) {
+      this.zeroMat.copyToArray(buf, idx * 16);
+      return;
+    }
+    const right = worldRightFromYaw(a.travelYaw);
+    const fwdX = Math.sin(a.travelYaw);
+    const fwdZ = Math.cos(a.travelYaw);
+    const wx = a.poleX + right.x * localX - fwdX * 0.21;
+    const wy = a.poleY - 0.05 + localY;
+    const wz = a.poleZ + right.z * localX - fwdZ * 0.21;
+    const mat = Matrix.Compose(
+      Vector3.One(),
+      Quaternion.RotationYawPitchRoll(a.travelYaw, 0, 0),
+      new Vector3(wx, wy, wz),
+    );
+    mat.copyToArray(buf, idx * 16);
+  }
+
+  private syncLensStates(force = false): void {
+    const apps = this.controller.approaches;
+    if (apps.length === 0) return;
+
+    let sig = "";
+    for (let i = 0; i < apps.length; i++) {
+      const a = apps[i];
+      const asp = this.controller.getGroupAspect(a.nodeId, a.phaseGroup);
+      sig += asp[0];
+    }
+    if (!force && sig === this.lastSignature) return;
+    this.lastSignature = sig;
+
+    for (let i = 0; i < apps.length; i++) {
+      const a = apps[i];
+      const asp = this.controller.getGroupAspect(a.nodeId, a.phaseGroup);
+      // 1) Overhead Taiwan horizontal head: Left = Red (-3.50), Center = Amber (-2.95), Right = Green (-2.40)
+      this.writeLensMatrix(this.redBuf, i * 2, a, -3.50, 5.92, asp === "red");
+      this.writeLensMatrix(this.amberBuf, i * 2, a, -2.95, 5.92, asp === "amber");
+      this.writeLensMatrix(this.greenBuf, i * 2, a, -2.40, 5.92, asp === "green");
+      // 2) Secondary eye-level vertical mast head: Top = Red (4.06), Mid = Amber (3.65), Bot = Green (3.24)
+      this.writeLensMatrix(this.redBuf, i * 2 + 1, a, -0.28, 4.06, asp === "red");
+      this.writeLensMatrix(this.amberBuf, i * 2 + 1, a, -0.28, 3.65, asp === "amber");
+      this.writeLensMatrix(this.greenBuf, i * 2 + 1, a, -0.28, 3.24, asp === "green");
+    }
+
+    this.redLensMaster.thinInstanceSetBuffer("matrix", this.redBuf, 16, false);
+    this.amberLensMaster.thinInstanceSetBuffer("matrix", this.amberBuf, 16, false);
+    this.greenLensMaster.thinInstanceSetBuffer("matrix", this.greenBuf, 16, false);
+  }
+
+  update(dt: number): void {
+    this.controller.update(dt);
+    this.syncLensStates(false);
+  }
+
+  getMirrorMeshes(): Mesh[] {
+    return [this.poleMaster];
+  }
+}

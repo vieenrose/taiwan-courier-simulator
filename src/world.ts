@@ -30,7 +30,9 @@ import { isGuardrailGapped } from "./world/roadMeshBuilder";
 import { TerrainField } from "./world/terrainField";
 import { buildOceanSystem, type OceanSystem } from "./world/oceanSystem";
 import { ChunkStreamer } from "./world/chunkStreamer";
-import { TrafficSystem, type GraphTrafficVehicle } from "./world/trafficSystem";
+import { TrafficSystem, type GraphTrafficVehicle, type PlayerObstacleInfo } from "./world/trafficSystem";
+import { TrafficLightSystem } from "./world/trafficLights";
+import type { DockingBayPose } from "./career/dockingController";
 
 export interface DepotDef {
   id: string;
@@ -124,6 +126,7 @@ export class World implements IWorldMap {
   readonly terrainField: TerrainField;
   readonly ocean: OceanSystem;
   readonly chunkStreamer: ChunkStreamer;
+  readonly trafficLights: TrafficLightSystem;
   readonly trafficSystem: TrafficSystem;
 
   readonly totalLength: number;
@@ -241,8 +244,11 @@ export class World implements IWorldMap {
     const spawn = this.depots[0];
     this.chunkStreamer.ensureAroundImmediate(spawn.zoneCenter.x, spawn.zoneCenter.z);
 
-    // Two-way right-hand AI traffic bubble around spawn
-    this.trafficSystem = new TrafficSystem(scene, this.graph, spawn.zoneCenter.x, spawn.zoneCenter.z);
+    // Signalized Major Intersections (6 junctions, <= 4 ThinInstance draw calls!)
+    this.trafficLights = new TrafficLightSystem(scene, this.graph);
+
+    // Living Two-Way IDM AI Traffic + Taiwan Slow-Lane Scooters (40-54 pooled ThinInstanced agents)
+    this.trafficSystem = new TrafficSystem(scene, this.graph, spawn.zoneCenter.x, spawn.zoneCenter.z, this.trafficLights.controller);
 
     // Safety cones at Hualien Port depot perimeter
     this.buildDepotSafetyCones();
@@ -603,14 +609,11 @@ export class World implements IWorldMap {
     const chunkMeshes = this.chunkStreamer.getMirrorMeshesAround(x, z, 360);
     for (const m of chunkMeshes) list.push(m);
 
-    const maxTrafficSq = 240 * 240;
-    for (const v of this.trafficSystem.vehicles) {
-      const dx = v.pos.x - x;
-      const dz = v.pos.z - z;
-      if (dx * dx + dz * dz > maxTrafficSq) continue;
-      for (const m of v.node.getChildMeshes(false)) {
-        if (!m.isDisposed() && m.isEnabled() && m.isVisible) list.push(m);
-      }
+    for (const m of this.trafficSystem.getMirrorMeshes()) {
+      if (!m.isDisposed() && m.isEnabled() && m.isVisible) list.push(m);
+    }
+    for (const m of this.trafficLights.getMirrorMeshes()) {
+      if (!m.isDisposed() && m.isEnabled() && m.isVisible) list.push(m);
     }
     return list;
   }
@@ -634,6 +637,18 @@ export class World implements IWorldMap {
     this.chunkStreamer.setActiveDepot(depotId);
   }
 
+  setActiveDockingBay(bay: DockingBayPose | null, colorHex = "#eef5ff"): void {
+    this.chunkStreamer.setActiveDockingBay(bay, colorHex);
+  }
+
+  reseedTrafficAround(x: number, z: number): void {
+    this.trafficSystem.reseedAround(x, z);
+  }
+
+  clearTrafficSpawnBubble(x: number, z: number, yaw: number): void {
+    this.trafficSystem.clearSpawnBubble(x, z, yaw);
+  }
+
   /**
    * Collect all local oriented bounding boxes (OBBs) near `(x, z)` for Phase-2 SAT collision:
    *  - Depot warehouses
@@ -654,7 +669,7 @@ export class World implements IWorldMap {
       }
     }
 
-    // 2) Active AI traffic vehicle OBBs
+    // 2) Active AI traffic vehicle OBBs (per-class widths: sedans, blue trucks, coaches, dump trucks, scooters)
     for (const v of this.trafficSystem.vehicles) {
       const dx = v.pos.x - x;
       const dz = v.pos.z - z;
@@ -663,11 +678,11 @@ export class World implements IWorldMap {
         out.push({
           cx: v.pos.x,
           cz: v.pos.z,
-          halfW: 1.06,
+          halfW: v.vehicleClass === "scooter" ? 0.34 : Math.max(0.5, v.width * 0.5),
           halfL: v.len * 0.5,
           yaw: v.yaw,
           kind: "traffic",
-          label: "AI 車輛",
+          label: v.vehicleClass === "scooter" ? "機車" : "AI 車輛",
           vx: fwd.x * v.speed,
           vz: fwd.z * v.speed,
         });
@@ -806,16 +821,19 @@ export class World implements IWorldMap {
     vehicleSpeedOrYaw: number,
     vehicleYawOrCam?: number,
     cameraPos?: Vector3,
+    playerInfo?: PlayerObstacleInfo,
   ): void {
     // Support both IWorldMap signature (dt, x, z, speed, yaw) and Vector3 convenience
-    let vx: number, vz: number, vYaw: number;
+    let vx: number, vz: number, vYaw: number, vSpeed: number;
     if (typeof vehicleXOrPos === "number") {
       vx = vehicleXOrPos;
       vz = vehicleZOrSpeed;
+      vSpeed = vehicleSpeedOrYaw;
       vYaw = vehicleYawOrCam ?? 0;
     } else {
       vx = vehicleXOrPos.x;
       vz = vehicleXOrPos.z;
+      vSpeed = vehicleZOrSpeed;
       vYaw = vehicleSpeedOrYaw;
     }
 
@@ -825,7 +843,8 @@ export class World implements IWorldMap {
 
     const cam = cameraPos ?? this.scene.activeCamera?.position ?? new Vector3(vx, 20, vz);
     this.ocean.update(this.time, cam);
-    this.trafficSystem.update(dt, vx, vz, vYaw);
+    this.trafficLights.update(dt);
+    this.trafficSystem.update(dt, vx, vz, vYaw, playerInfo ?? { x: vx, z: vz, yaw: vYaw, speedMps: vSpeed });
 
     // Fallback animation for knocked safety cones/crates ONLY when Havok dynamic body is absent
     for (const c of this.cones) {

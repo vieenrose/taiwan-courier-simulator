@@ -24,6 +24,33 @@ import {
   type TrailerVariant,
 } from "../truck/trailerVariants";
 import type { WiperMode } from "../truck";
+import {
+  applyXpAward,
+  computeRoadExploration,
+  ecoFuelConsumptionMultiplier,
+  ecoFuelPriceNTperLitre,
+  fragileDamageMultiplier,
+  MAX_SKILL_RANK,
+  SKILL_DEFS,
+  type DockingTier,
+  type SkillId,
+} from "../career/economy";
+import {
+  buildPowertrainSpec,
+  buyOrEquipEngine,
+  buyOrEquipGearbox,
+  buyOrEquipPaint,
+  buyOrToggleAccessory,
+  getEngineSpec,
+  type AccessoryId,
+  type EngineId,
+  type GearboxId,
+  type PaintId,
+} from "../career/garage";
+import { getDepotBays } from "../career/dockingController";
+import type { GarageTab } from "../ui/garageModal";
+import type { RouteAdvisorMode, RouteAdvisorTab } from "../hud";
+import { worldForwardFromYaw } from "../engine/coords";
 
 export interface SimSessionDeps {
   engine: Engine;
@@ -67,6 +94,8 @@ export class SimSession {
   photoMode = false;
   worldMapOpen = false;
   seatAdjustOpen = false;
+  freightMarketOpen = false;
+  garageOpen = false;
   routePreference: RoutePreference = "fastest";
   activeRoute: RouteResult | null = null;
   padState: PadState | null = null;
@@ -79,6 +108,7 @@ export class SimSession {
   private fatiguePct: number;
   private cargoDamagePct = 0;
   private jobFinesNT = 0;
+  private quickJobSpentNT = 0;
   private cashCarrierNT = 0;
   private simTimeSec = 0;
   private damageCooldownSec = 0;
@@ -104,6 +134,7 @@ export class SimSession {
   private parkingBrakeLatched = false;
   private debugCargoMassTonnes: number | null = null;
   private trailerVariantOverride: TrailerVariant | null = null;
+  private exploredEdgeSet: Set<string>;
 
   constructor(deps: SimSessionDeps) {
     this.deps = deps;
@@ -112,9 +143,11 @@ export class SimSession {
     this.fuelLitres = profile.data.vehicle.fuelLitres;
     this.truckDamagePct = profile.data.vehicle.truckDamagePct;
     this.fatiguePct = profile.data.vehicle.fatiguePct;
+    this.exploredEdgeSet = new Set<string>(profile.data.exploredEdges);
 
-    // Apply persisted Phase-2 & Phase-3 driving, controller & cab seat/FOV settings
+    // Apply persisted Phase-2, Phase-3 & Phase-4 Garage upgrades (Engine, Gearbox, Paint, 3D Accessories)
     truck.setTransmissionMode(profile.data.settings.transmissionMode);
+    this.applyGarageToTruck();
     pad.setTuning(profile.data.settings.gamepadDeadzone, profile.data.settings.steeringNonLinearity);
     cameraRig.setSteeringFollowLook(profile.data.settings.steeringFollowLook);
     cameraRig.setCabSeat({
@@ -146,28 +179,48 @@ export class SimSession {
       onMessage: (m, kind) => hud.toast(m, kind === "warn" ? "warn" : "info"),
       onLoaded: () => {
         this.cargoDamagePct = 0;
+        this.quickJobSpentNT = 0;
         this.syncCargoMass();
         this.syncTrailerVariantFromJob();
         this.recomputeActiveRoute(true);
       },
-      onDelivered: (job) => {
+      onDelivered: (job, settlement) => {
         profile.data.money = this.jobs.money;
         profile.data.lifetime.deliveries = job.deliveriesCompleted;
         profile.data.lifetime.totalEarningsNT += job.lastPayment;
         profile.data.lifetime.totalDistanceKm += job.distanceKmShown;
+        const xpProg = applyXpAward(
+          profile.data.career.xp,
+          profile.data.career.level,
+          profile.data.career.skillPoints,
+          settlement.totalXp,
+        );
+        profile.data.career.xp = xpProg.xp;
+        profile.data.career.level = xpProg.level;
+        profile.data.career.skillPoints = xpProg.skillPoints;
+        this.quickJobSpentNT = 0;
         this.syncCargoMass();
         this.syncVehicleToProfile();
         profile.save();
+        hud.dockingModal.setChoiceOpen(false);
         hud.refreshSettings(profile.data);
-        hud.showSummary(job, this.jobs.money);
+        hud.showSummary(job, this.jobs.money, xpProg);
         pad.rumble(420, 0.55, 0.75);
         audio.playSfx("deliver");
       },
+      onDeliveryChoiceOpen: (job) => {
+        hud.dockingModal.setChoiceOpen(true, job.to.nameZh, job.basePayNT);
+      },
+      onDockingBayChanged: (bay, evRes) => {
+        world.setActiveDockingBay(bay, evRes?.colorHex ?? "#eef5ff");
+      },
     });
+    this.jobs.setSkillsProvider(() => profile.data.career.skills);
     this.jobs.money = profile.data.money;
     this.jobs.state.deliveriesCompleted = profile.data.lifetime.deliveries;
     this.syncCargoMass();
     this.syncTrailerVariantFromJob();
+    this.recordExploredEdgeAt(spawnDepot.zoneCenter.x, spawnDepot.zoneCenter.z, false);
     this.recomputeActiveRoute(true);
 
     pad.onConnect = (id) => {
@@ -219,8 +272,37 @@ export class SimSession {
       return;
     }
     const job = this.jobs.getState();
-    const mass = job.phase === "toDeliver" ? job.cargoMassTonnes : 0;
+    const mass = job.phase === "toDeliver" || job.phase === "docking" ? job.cargoMassTonnes : 0;
     truck.setCargoMassTonnes(mass);
+  }
+
+  /** Apply all equipped Truck Garage upgrades (Engine, Gearbox, Paint, 3D Accessories) LIVE! */
+  applyGarageToTruck(): void {
+    const { truck, profile, mirrorSystem } = this.deps;
+    const g = profile.data.garage;
+    truck.setPowertrainSpec(buildPowertrainSpec(g.equippedEngine, g.equippedGearbox));
+    truck.applyCabPaint(g.equippedPaint);
+    truck.setCabAccessories(g.equippedAccessories);
+    mirrorSystem.markDirty();
+  }
+
+  private recordExploredEdgeAt(x: number, z: number, announce = true): boolean {
+    const { world, profile, hud } = this.deps;
+    const rq = world.queryRoadGraph(x, z);
+    if (!rq || rq.distance > 28) return false;
+    if (this.exploredEdgeSet.has(rq.edgeId)) return false;
+    this.exploredEdgeSet.add(rq.edgeId);
+    profile.data.exploredEdges = Array.from(this.exploredEdgeSet);
+    profile.save();
+    if (announce && this.started) {
+      const stats = computeRoadExploration(this.exploredEdgeSet, world.graph.edges);
+      hud.toast(`🗺 探索新路段：${rq.edge.nameZh}（花東探索率 ${stats.exploredPercent.toFixed(1)}%）`);
+    }
+    return true;
+  }
+
+  getExplorationStats() {
+    return computeRoadExploration(this.exploredEdgeSet, this.deps.world.graph.edges);
   }
 
   setCargoMassTonnes(tonnes: number | null): void {
@@ -245,14 +327,34 @@ export class SimSession {
 
   toggleCoupling(): ReturnType<Truck["toggleCoupling"]> {
     const { truck, hud, audio } = this.deps;
+    const job = this.jobs.getState();
+
+    // During ETS2 3-Tier Delivery Docking, pressing T when aligned green uncouples & settles delivery!
+    if (job.phase === "docking" && truck.coupled) {
+      if (job.dockingEval?.readyToUncouple) {
+        const res = truck.toggleCoupling();
+        if (res.ok && res.action === "uncoupled") {
+          audio.playSfx("couple");
+          this.jobs.completeDockedDelivery(this.simSnapshotForJob());
+          return res;
+        }
+      } else {
+        hud.toast("⚠ 拖車尚未對準綠色車格或未完全煞停 — Align green & stop before uncoupling", "warn");
+        return { ok: false, action: "none", reason: "misaligned", distM: 0, yawDiffDeg: job.dockingEval?.yawDiffDeg ?? 0 };
+      }
+    }
+
     const res = truck.toggleCoupling();
     if (res.ok && res.action === "uncoupled") {
       audio.playSfx("couple");
       hud.toast("🔓 拖車已脫鉤 — 撐腳放下（單車頭 BOBTAIL 模式）", "good");
     } else if (res.ok && res.action === "coupled") {
       audio.playSfx("couple");
+      const pickedUp = this.jobs.notifyTrailerCoupled(truck.x, truck.z);
       this.syncCargoMass();
-      hud.toast("🔗 第五輪已鎖定連結拖車 — 撐腳收起（COUPLED）", "good");
+      if (!pickedUp) {
+        hud.toast("🔗 第五輪已鎖定連結拖車 — 撐腳收起（COUPLED）", "good");
+      }
     } else if (res.reason === "too_fast") {
       hud.toast("⚠ 請先完全停車再連結/脫鉤拖車 — Stop first (<2 km/h)", "warn");
     } else if (res.reason === "too_far") {
@@ -261,6 +363,218 @@ export class SimSession {
       hud.toast(`⚠ 車身角度偏差過大 (${res.yawDiffDeg.toFixed(0)}° > 26°) — 請對齊拖車`, "warn");
     }
     return res;
+  }
+
+  // ---- Phase-4 Freight Market, Garage, Docking & Route Advisor Controls ----
+
+  toggleFreightMarket(force?: boolean, originDepotId?: string): boolean {
+    const next = force ?? !this.freightMarketOpen;
+    if (next) {
+      if (this.paused) this.setPaused(false);
+      if (this.worldMapOpen) this.toggleWorldMap(false);
+      if (this.garageOpen) this.toggleGarage(false);
+      if (this.seatAdjustOpen) this.toggleSeatAdjust(false);
+      if (this.photoMode) this.togglePhotoMode(false);
+      this.deps.hud.hideSummary();
+      this.deps.hud.freightMarket.setContracts(this.jobs.market, this.jobs.getState().contractId);
+    }
+    this.freightMarketOpen = next;
+    this.deps.hud.freightMarket.setOpen(
+      next,
+      originDepotId ? { originId: originDepotId } : undefined,
+    );
+    return next;
+  }
+
+  acceptFreightContract(contractId: string): boolean {
+    const { world, truck, hud, cameraRig, renderPipeline, mirrorSystem } = this.deps;
+    const job = this.jobs.acceptContract(contractId);
+    if (!job) return false;
+
+    this.toggleFreightMarket(false);
+    hud.hideSummary();
+    this.cargoDamagePct = 0;
+    this.jobFinesNT = 0;
+    this.quickJobSpentNT = 0;
+    this.trailerVariantOverride = null;
+    this.parkingBrakeLatched = false;
+
+    // Load origin depot chunks & swap exact job GLB trailer variant!
+    world.ensureLoadedAround(job.from.zoneCenter.x, job.from.zoneCenter.z);
+    truck.setTrailerVariant(job.trailer);
+    hud.syncTrailerVariantSelect(job.trailer);
+
+    const bays = getDepotBays(job.from);
+    if (job.mode === "freight") {
+      // Freight Market: spawn matching job GLB trailer parked on extended landing gear in origin pickup bay,
+      // and place player's own upgraded bobtail tractor ~7.5 m ahead facing forward (ready to reverse & press T)!
+      const fwd = worldForwardFromYaw(bays.pickupBay.yaw);
+      const bobX = bays.pickupBay.idealKingpinX + fwd.x * 6.8;
+      const bobZ = bays.pickupBay.idealKingpinZ + fwd.z * 6.8;
+      truck.setPose(bobX, bobZ, bays.pickupBay.yaw, false);
+      truck.placeTrailerUncoupled(bays.pickupBay.idealKingpinX, bays.pickupBay.idealKingpinZ, bays.pickupBay.yaw);
+      world.setActiveDockingBay(bays.pickupBay, "#eef5ff");
+      hud.toast(`📋 已承接貨運市場：${job.cargoZh} (${job.cargoMassTonnes}t) — 請倒車對準拖車按 T 實體連結！`, "good");
+    } else {
+      // Quick Job: employer-supplied rig starts coupled cleanly at origin depot ready to roll!
+      truck.setPose(bays.pickupBay.idealKingpinX, bays.pickupBay.idealKingpinZ, bays.pickupBay.yaw, false);
+      world.setActiveDockingBay(null);
+      hud.toast(`⚡ 已承接快速任務：${job.cargoZh} (${job.cargoMassTonnes}t) — 前往 ${job.to.nameZh}！`, "good");
+    }
+
+    this.syncCargoMass();
+    this.recomputeActiveRoute(true);
+    cameraRig.snapChase(this.cameraAnchor());
+    renderPipeline.shadowManager.markDirty();
+    mirrorSystem.markDirty();
+    return true;
+  }
+
+  toggleGarage(force?: boolean, tab?: GarageTab): boolean {
+    const next = force ?? !this.garageOpen;
+    if (next) {
+      if (this.paused) this.setPaused(false);
+      if (this.worldMapOpen) this.toggleWorldMap(false);
+      if (this.freightMarketOpen) this.toggleFreightMarket(false);
+      if (this.seatAdjustOpen) this.toggleSeatAdjust(false);
+      if (this.photoMode) this.togglePhotoMode(false);
+      this.deps.hud.hideSummary();
+    }
+    this.garageOpen = next;
+    this.deps.hud.garageModal.setOpen(next, this.deps.profile.data, tab);
+    return next;
+  }
+
+  purchaseOrEquipEngine(id: EngineId): boolean {
+    const { profile, hud, audio } = this.deps;
+    const res = buyOrEquipEngine(profile.data.garage, profile.data.money, id);
+    if (!res.ok) {
+      hud.toast("⚠ 餘額不足，無法購買此引擎 — Insufficient NT$", "warn");
+      return false;
+    }
+    this.setMoneyNT(res.moneyAfter);
+    this.applyGarageToTruck();
+    profile.save();
+    hud.refreshSettings(profile.data);
+    const spec = getEngineSpec(id);
+    if (res.costNT > 0) audio.playSfx("deliver");
+    hud.toast(`⚡ 已裝備引擎：${spec.nameZh} (${spec.hp} hp / ${spec.torqueNm} Nm)`, "good");
+    return true;
+  }
+
+  purchaseOrEquipGearbox(id: GearboxId): boolean {
+    const { profile, hud, audio } = this.deps;
+    const res = buyOrEquipGearbox(profile.data.garage, profile.data.money, id);
+    if (!res.ok) {
+      hud.toast("⚠ 餘額不足，無法購買此變速箱 — Insufficient NT$", "warn");
+      return false;
+    }
+    this.setMoneyNT(res.moneyAfter);
+    this.applyGarageToTruck();
+    profile.save();
+    hud.refreshSettings(profile.data);
+    if (res.costNT > 0) audio.playSfx("deliver");
+    hud.toast(`⚙ 已裝備變速箱：${id === "gb_16" ? "16 速重載密齒副箱" : "12 速標準變速箱"}`, "good");
+    return true;
+  }
+
+  purchaseOrEquipPaint(id: PaintId): boolean {
+    const { profile, hud, audio } = this.deps;
+    const res = buyOrEquipPaint(profile.data.garage, profile.data.money, id);
+    if (!res.ok) {
+      hud.toast("⚠ 餘額不足，無法購買此塗裝 — Insufficient NT$", "warn");
+      return false;
+    }
+    this.setMoneyNT(res.moneyAfter);
+    this.applyGarageToTruck();
+    profile.save();
+    hud.refreshSettings(profile.data);
+    if (res.costNT > 0) audio.playSfx("deliver");
+    hud.toast(`🎨 已套用新塗裝 Paint livery applied: ${id}`, "good");
+    return true;
+  }
+
+  purchaseOrToggleAccessory(id: AccessoryId): boolean {
+    const { profile, hud, audio } = this.deps;
+    const res = buyOrToggleAccessory(profile.data.garage, profile.data.money, id);
+    if (!res.ok) {
+      hud.toast("⚠ 餘額不足，無法購買此套件 — Insufficient NT$", "warn");
+      return false;
+    }
+    this.setMoneyNT(res.moneyAfter);
+    this.applyGarageToTruck();
+    profile.save();
+    hud.refreshSettings(profile.data);
+    if (res.costNT > 0) audio.playSfx("deliver");
+    hud.toast(res.equippedNow ? `✨ 已安裝 3D 套件：${id}` : `🔧 已卸除 3D 套件：${id}`, "good");
+    return true;
+  }
+
+  upgradeDriverSkill(id: SkillId): boolean {
+    const { profile, hud } = this.deps;
+    const cur = profile.data.career.skills[id] ?? 0;
+    if (profile.data.career.skillPoints <= 0 || cur >= MAX_SKILL_RANK) {
+      hud.toast("⚠ 無可用技能點或已達最高等級", "warn");
+      return false;
+    }
+    profile.data.career.skillPoints -= 1;
+    profile.data.career.skills[id] = cur + 1;
+    profile.save();
+    this.jobs.refreshMarket();
+    hud.refreshSettings(profile.data);
+    const def = SKILL_DEFS.find((s) => s.id === id);
+    hud.toast(`⭐ 技能升級：${def?.nameZh ?? id} Lv.${cur + 1}/${MAX_SKILL_RANK}`, "good");
+    return true;
+  }
+
+  chooseDockingTier(tier: DockingTier): boolean {
+    const ok = this.jobs.chooseDockingTier(tier, this.simSnapshotForJob());
+    if (ok) {
+      this.deps.hud.dockingModal.setChoiceOpen(false);
+    }
+    return ok;
+  }
+
+  dismissDockingChoice(): void {
+    this.jobs.dismissDeliveryChoice();
+    this.deps.hud.dockingModal.setChoiceOpen(false);
+  }
+
+  /**
+   * Align coupled rig cleanly into the active pickup or delivery dock bay
+   * (used by automated QA & reverse-docking showcase verification!).
+   */
+  alignRigToActiveBay(yawErrorDeg = 0): boolean {
+    const bay = this.jobs.getState().activeDockBay;
+    if (!bay) return false;
+    const yawRad = wrapAngle(bay.yaw + (yawErrorDeg * Math.PI) / 180);
+    const fwd = worldForwardFromYaw(yawRad);
+    // Tractor rear axle sits 0.50 m behind kingpin along -fwd
+    const tx = bay.idealKingpinX - fwd.x * 0.50;
+    const tz = bay.idealKingpinZ - fwd.z * 0.50;
+    this.deps.world.ensureLoadedAround(tx, tz);
+    this.deps.truck.setPose(tx, tz, yawRad, false);
+    this.deps.truck.speed = 0;
+    // Immediately evaluate alignment so HUD brackets & dockingEval turn bright green!
+    this.jobs.update(0.016, this.deps.truck.x, this.deps.truck.z, 0, this.simSnapshotForJob(), {
+      coupled: this.deps.truck.coupled,
+      autopilotActive: false,
+      trailerKingpinX: this.deps.truck.physics.trailerKingpinX,
+      trailerKingpinZ: this.deps.truck.physics.trailerKingpinZ,
+      trailerYaw: this.deps.truck.trailerYaw,
+    });
+    this.deps.cameraRig.snapChase(this.cameraAnchor());
+    return true;
+  }
+
+  cycleRouteAdvisorMode(): RouteAdvisorMode {
+    const next = this.deps.hud.cycleRouteAdvisorMode();
+    this.deps.hud.toast(`🧭 路線導航模式 Route Advisor: ${next.toUpperCase()}`);
+    return next;
+  }
+
+  cycleRouteAdvisorTab(): RouteAdvisorTab {
+    return this.deps.hud.cycleRouteAdvisorTab();
   }
 
   setTransmissionMode(mode: TransmissionMode, notify = true): void {
@@ -476,6 +790,8 @@ export class SimSession {
     if (this.photoMode && v) this.togglePhotoMode(false);
     if (this.worldMapOpen && v) this.toggleWorldMap(false);
     if (this.seatAdjustOpen && v) this.toggleSeatAdjust(false);
+    if (this.freightMarketOpen && v) this.toggleFreightMarket(false);
+    if (this.garageOpen && v) this.toggleGarage(false);
     this.paused = v;
     this.deps.hud.setPaused(v);
     if (v) {
@@ -491,6 +807,8 @@ export class SimSession {
     const next = force ?? !this.worldMapOpen;
     if (next && this.photoMode) this.togglePhotoMode(false);
     if (next && this.paused) this.setPaused(false);
+    if (next && this.freightMarketOpen) this.toggleFreightMarket(false);
+    if (next && this.garageOpen) this.toggleGarage(false);
     this.worldMapOpen = next;
     if (next) this.recomputeActiveRoute(true);
     this.deps.hud.setWorldMapOpen(next);
@@ -584,6 +902,8 @@ export class SimSession {
     this.deps.cameraRig.resetCabSeat();
     this.jobs.money = profile.data.money;
     this.jobs.state.deliveriesCompleted = 0;
+    this.exploredEdgeSet.clear();
+    this.applyGarageToTruck();
     this.applySimReset();
     hud.setCapturing(null);
     this.applyCameraMode(profile.data.settings.defaultCamera);
@@ -601,6 +921,7 @@ export class SimSession {
     this.parkingBrakeLatched = false;
     truck.setPose(x, z, yaw);
     truck.speed = 0;
+    world.clearTrafficSpawnBubble(x, z, yaw);
     this.recomputeActiveRoute(true);
     cameraRig.snapChase(this.cameraAnchor());
     renderPipeline.shadowManager.markDirty();
@@ -818,7 +1139,7 @@ export class SimSession {
 
       // Keep active A* route synced with target depot & player progress
       const jobPhase = this.jobs.getState().phase;
-      const targetDep = jobPhase === "toDeliver" || jobPhase === "unloading"
+      const targetDep = jobPhase === "toDeliver" || jobPhase === "docking" || jobPhase === "unloading"
         ? this.jobs.getState().to
         : this.jobs.getState().from;
       if (targetDep.id !== this.routeTargetDepotId) {
@@ -829,13 +1150,23 @@ export class SimSession {
       if (this.routeCheckAccum >= 0.12) {
         this.routeCheckAccum = 0;
         this.updateRouteProgress(true);
+        if (this.started && !offroad && Math.abs(truck.speed) > 1.0) {
+          this.recordExploredEdgeAt(truck.x, truck.z, true);
+        }
       }
 
       this.syncCargoMass();
       if (this.autopilot) this.parkingBrakeLatched = false;
 
       let input = this.gatherInput();
-      if (!this.started || jobPhase === "summary" || this.worldMapOpen) {
+      const modalBlockingDrive =
+        !this.started ||
+        jobPhase === "summary" ||
+        this.worldMapOpen ||
+        this.freightMarketOpen ||
+        this.garageOpen ||
+        this.jobs.getState().deliveryChoiceOpen;
+      if (modalBlockingDrive) {
         input = { throttle: 0, brake: 0, steer: 0, handbrake: true };
       }
       this.lastInputSnapshot.throttle = input.throttle;
@@ -857,13 +1188,25 @@ export class SimSession {
           if (snap.shiftEvent) audio.playSfx("shift");
           if (snap.blinkerTickEvent) audio.playSfx("blinker");
         }
-        if (truck.coupled) {
-          this.jobs.update(dt, truck.x, truck.z, truck.speed, this.simSnapshotForJob());
-        }
+        this.jobs.update(dt, truck.x, truck.z, truck.speed, this.simSnapshotForJob(), {
+          coupled: truck.coupled,
+          autopilotActive: this.autopilot,
+          trailerKingpinX: truck.physics.trailerKingpinX,
+          trailerKingpinZ: truck.physics.trailerKingpinZ,
+          trailerYaw: truck.trailerYaw,
+        });
         this.stepSim(dt, input, truck.telemetry());
       }
 
-      world.update(dt, truck.x, truck.z, truck.speed, truck.yaw, cameraRig.camera.position);
+      world.update(dt, truck.x, truck.z, truck.speed, truck.yaw, cameraRig.camera.position, {
+        x: truck.x,
+        z: truck.z,
+        yaw: truck.yaw,
+        speedMps: truck.speed,
+        trailerX: truck.trailerX,
+        trailerZ: truck.trailerZ,
+        coupled: truck.coupled,
+      });
       tele = truck.telemetry();
       tele.offroad = offroad;
       tele.wrongWay = wrongWay;
@@ -929,30 +1272,50 @@ export class SimSession {
     const tele = truck.telemetry();
     const chunkStats = world.chunkStreamer.getStats();
 
-    // Verify all active AI traffic vehicles are strictly in their right-hand lane
+    // Verify all active AI traffic vehicles are strictly in their right-hand lane on their travel edge
     let trafficRightLaneCount = 0;
     let trafficDirPos = 0;
     let trafficDirNeg = 0;
     for (const v of world.traffic) {
       if (v.direction === 1) trafficDirPos++;
       else trafficDirNeg++;
-      const vq = world.graph.queryNearestRoad(v.pos.x, v.pos.z, 20);
-      if (vq) {
-        // If traveling along edge (+1), right lane has lateralOffset < 0; if opposite (-1), lateralOffset > 0
-        const onRight = v.direction === 1 ? vq.lateralOffset < -0.3 : vq.lateralOffset > 0.3;
-        if (onRight) trafficRightLaneCount++;
-      }
+      const samp = world.graph.sampleEdgeAtS(v.edge, clamp(v.s, 0, v.edge.length));
+      const signedLeft = (v.pos.x - samp.x) * samp.lx + (v.pos.z - samp.z) * samp.lz;
+      const onRight = v.direction === 1 ? signedLeft < -0.3 : signedLeft > 0.3;
+      if (onRight) trafficRightLaneCount++;
     }
+    const trafficStats = world.trafficSystem.getStats();
+    const exploration = this.getExplorationStats();
+    const pt = truck.getPowertrainSpec();
+    const neonDiscCount = scene.meshes.filter((m) => /^zone_|^beaconArrow_/i.test(m.name) && !m.isDisposed()).length;
 
     return {
       started: this.started,
       paused: this.paused,
       worldMapOpen: this.worldMapOpen,
+      freightMarketOpen: this.freightMarketOpen,
+      garageOpen: this.garageOpen,
       cameraMode: cameraRig.getMode(),
       autopilot: this.autopilot,
       havokEnabled,
       havokError,
       money: profile.data.money,
+      career: { ...profile.data.career },
+      garage: { ...profile.data.garage, engineHp: pt.peakHp, gearCount: pt.gearCount },
+      exploration,
+      marketCount: this.jobs.market.length,
+      neonDiscCount,
+      routeAdvisor: {
+        mode: this.deps.hud.routeAdvisorMode,
+        tab: this.deps.hud.routeAdvisorTab,
+      },
+      trafficLights: world.trafficLights.controller.getSummary(),
+      docking: {
+        choiceOpen: job.deliveryChoiceOpen,
+        tier: job.dockingTier,
+        activeBay: job.activeDockBay,
+        eval: job.dockingEval,
+      },
       truck: {
         x: truck.x, y: truck.y, z: truck.z,
         yaw: truck.yaw, pitch: truck.pitch, roll: truck.roll,
@@ -1012,15 +1375,24 @@ export class SimSession {
         rightLaneCount: trafficRightLaneCount,
         dirPos: trafficDirPos,
         dirNeg: trafficDirNeg,
+        byClass: trafficStats.byClass,
+        brakingCount: trafficStats.brakingCount,
+        turningCount: trafficStats.turningCount,
+        stoppedAtLightCount: trafficStats.stoppedAtLightCount,
+        sameLaneOverlapCount: trafficStats.sameLaneOverlapCount,
+        minSameLaneGapM: trafficStats.minSameLaneGapM,
       },
       job: {
+        contractId: job.contractId, mode: job.mode,
         phase: job.phase, cargoZh: job.cargoZh, cargoEn: job.cargoEn,
+        trailer: job.trailer, cargoMassTonnes: job.cargoMassTonnes, modifiers: job.modifiers,
         from: job.from.id, fromZh: job.from.nameZh, to: job.to.id, toZh: job.to.nameZh,
         payment: job.payment, lastPayment: job.lastPayment, distanceM: job.distanceM,
         grossPay: job.lastGrossPay, cargoPenaltyNT: job.lastCargoPenaltyNT,
         fatiguePenaltyNT: job.lastFatiguePenaltyNT, finesNT: job.lastFinesNT, netPay: job.lastNetPay,
+        dockingBonusNT: job.lastDockingBonusNT, xpEarned: job.lastXpEarned, perfectDock: job.lastPerfectDock,
         elapsed: job.elapsed, zoneTimer: job.zoneTimer, deliveriesCompleted: job.deliveriesCompleted,
-        targetId: (job.phase === "toDeliver" ? job.to : job.from).id,
+        targetId: (job.phase === "toDeliver" || job.phase === "docking" ? job.to : job.from).id,
       },
       depots: world.depots.map((d) => ({ id: d.id, zh: d.nameZh, corridor: d.corridor, x: d.zoneCenter.x, y: d.elevation, z: d.zoneCenter.z })),
       conesKnocked: world.cones.filter((c) => c.knocked).length,
@@ -1146,7 +1518,30 @@ export class SimSession {
       onCaptureStart: () => { /* capture state lives in Hud */ },
       onRoutePreference: (pref) => this.setRoutePreference(pref),
       onToggleWorldMap: (open) => this.toggleWorldMap(open),
+      onOpenFreightMarket: (originId) => this.toggleFreightMarket(true, originId),
+      onOpenGarage: () => this.toggleGarage(true),
     };
+    hud.freightMarket.setCallbacks({
+      onAcceptContract: (id) => this.acceptFreightContract(id),
+      onRefreshMarket: () => {
+        const list = this.jobs.refreshMarket();
+        hud.freightMarket.setContracts(list, this.jobs.getState().contractId);
+        hud.toast(`🔄 貨運市場已刷新（共 ${list.length} 筆合約）`);
+      },
+      onClose: () => this.toggleFreightMarket(false),
+    });
+    hud.garageModal.setCallbacks({
+      onSelectEngine: (id) => this.purchaseOrEquipEngine(id),
+      onSelectGearbox: (id) => this.purchaseOrEquipGearbox(id),
+      onSelectPaint: (id) => this.purchaseOrEquipPaint(id),
+      onToggleAccessory: (id) => this.purchaseOrToggleAccessory(id),
+      onUpgradeSkill: (id) => this.upgradeDriverSkill(id),
+      onClose: () => this.toggleGarage(false),
+    });
+    hud.dockingModal.setCallbacks({
+      onChooseTier: (tier) => this.chooseDockingTier(tier),
+      onDismiss: () => this.dismissDockingChoice(),
+    });
     hud.refreshSettings(profile.data);
     this.updateLowfxNote();
 
@@ -1262,7 +1657,7 @@ export class SimSession {
       this.updateRouteProgress();
       const poly = route.polyline;
       const curPt = poly[this.routeCursor];
-      const lookDist = clamp(16 + Math.abs(truck.speed) * 1.15, 16, 32);
+      const lookDist = clamp(13 + Math.abs(truck.speed) * 0.65, 13, 22);
       const targetDist = curPt.distAlongRouteM + lookDist;
 
       let lookIdx = this.routeCursor;
@@ -1296,7 +1691,7 @@ export class SimSession {
     // Ease off throttle in tight turns
     if (Math.abs(diff) > 0.55) desiredSpeed = Math.min(desiredSpeed, 8.5);
 
-    // Adaptive forward headway: smoothly follow slower AI vehicles in our lane without rear-ending them!
+    // Adaptive forward headway: smoothly follow slower AI vehicles in OUR lane (ignoring opposite lane & outer slow-lane scooters!)
     const fwdX = Math.sin(truck.yaw);
     const fwdZ = Math.cos(truck.yaw);
     const rightX = Math.cos(truck.yaw);
@@ -1305,16 +1700,40 @@ export class SimSession {
       const rx = v.pos.x - truck.x;
       const rz = v.pos.z - truck.z;
       const ahead = rx * fwdX + rz * fwdZ;
-      if (ahead < 2 || ahead > 48) continue;
+      if (ahead < 2 || ahead > 58) continue;
       const lat = Math.abs(rx * rightX + rz * rightZ);
-      if (lat > 3.8) continue;
-      const sameDir = Math.cos(wrapAngle(v.yaw - truck.yaw)) > 0.35;
+      const laneThresh = v.vehicleClass === "scooter" ? 1.55 : 2.35;
+      if (lat > laneThresh) continue;
+      const sameDir = Math.cos(wrapAngle(v.yaw - truck.yaw)) > 0.45;
+      const bumperGap = ahead - 3.9 - v.len * 0.5;
       if (sameDir) {
-        if (ahead < 17) desiredSpeed = 0;
-        else if (ahead < 34) desiredSpeed = Math.min(desiredSpeed, v.speed * ((ahead - 15) / 19));
-        else desiredSpeed = Math.min(desiredSpeed, v.speed * 0.96);
-      } else if (ahead < 22 && lat < 2.8) {
+        const closingMps = Math.max(0, truck.speed - v.speed);
+        const stopMargin = 10.5 + (closingMps * closingMps) / 8.0;
+        if (bumperGap < 10.5) {
+          desiredSpeed = 0;
+        } else if (bumperGap < stopMargin) {
+          desiredSpeed = Math.min(desiredSpeed, Math.max(0, v.speed * 0.35));
+        } else if (bumperGap < 34) {
+          desiredSpeed = Math.min(desiredSpeed, Math.max(0, v.speed * ((bumperGap - 9.5) / 24.5)));
+        } else {
+          desiredSpeed = Math.min(desiredSpeed, v.speed * 0.98);
+        }
+      } else if (bumperGap < 18 && lat < 1.85) {
         desiredSpeed = Math.min(desiredSpeed, 4.0);
+      }
+    }
+
+    // Obey active signalized red/amber traffic lights cleanly during autopilot!
+    const rqAp = this.deps.world.queryRoadGraph(truck.x, truck.z);
+    if (rqAp && distZone > 24) {
+      const fwdEdgeDot = fwdX * rqAp.tangent.x + fwdZ * rqAp.tangent.z;
+      const apDir: 1 | -1 = fwdEdgeDot >= 0 ? 1 : -1;
+      const sig = this.deps.world.trafficLights.controller.getApproachForEdgeTravel(rqAp.edge, apDir);
+      if (sig && (sig.aspect === "red" || sig.aspect === "amber")) {
+        const distToBar = (sig.approach.stopBarS - rqAp.s) * apDir - 4.5;
+        if (distToBar > 0.5 && distToBar < 46) {
+          desiredSpeed = distToBar < 6.5 ? 0 : Math.min(desiredSpeed, (distToBar - 4.5) * 0.38);
+        }
       }
     }
 
@@ -1325,8 +1744,8 @@ export class SimSession {
       handbrake = true;
     } else if (truck.speed < desiredSpeed - 0.35) {
       throttle = 1;
-    } else if (truck.speed > desiredSpeed + 0.9) {
-      brake = clamp((truck.speed - desiredSpeed) / 3.2, 0.35, 1);
+    } else if (truck.speed > desiredSpeed + 0.45) {
+      brake = clamp((truck.speed - desiredSpeed) / 2.8, 0.35, 1);
     }
     if (distZone < 22 && truck.speed > 2.6) brake = 1;
     return { throttle, brake, steer, handbrake };
@@ -1366,11 +1785,17 @@ export class SimSession {
   }
 
   private isLoadedNow(): boolean {
-    return this.jobs.getState().phase === "toDeliver";
+    const p = this.jobs.getState().phase;
+    return p === "toDeliver" || p === "docking";
   }
 
   private simSnapshotForJob() {
-    return { cargoDamagePct: this.cargoDamagePct, fatiguePct: this.fatiguePct, jobFinesNT: this.jobFinesNT };
+    return {
+      cargoDamagePct: this.cargoDamagePct,
+      fatiguePct: this.fatiguePct,
+      jobFinesNT: this.jobFinesNT,
+      quickJobReimbursedNT: this.quickJobSpentNT,
+    };
   }
 
   private simStateValues() {
@@ -1448,8 +1873,9 @@ export class SimSession {
       if (this.holdKind !== "") this.endHold();
       return;
     }
+    const fuelPriceNow = ecoFuelPriceNTperLitre(profile.data.career.skills);
     this.servicePromptCurrent = desired === "fuel"
-      ? `⛽ 按住 ${keyTxt} 加油 NT$${SIM_CONFIG.fuelPriceNTperLitre}/L（${Math.round(this.fuelLitres)}L）— Hold to refuel`
+      ? `⛽ 按住 ${keyTxt} 加油 NT$${fuelPriceNow}/L（${Math.round(this.fuelLitres)}L）— Hold to refuel`
       : desired === "repair"
         ? `🔧 按住 ${keyTxt} 維修 NT$${SIM_CONFIG.repairPriceNTperPct}/%（車損 ${this.truckDamagePct.toFixed(1)}%）— Hold to repair`
         : `😴 按住 ${keyTxt} 休息 ${SIM_CONFIG.restDurationSec} 秒（疲勞 ${Math.round(this.fatiguePct)}%）— Hold to rest`;
@@ -1469,10 +1895,15 @@ export class SimSession {
     }
     if (desired === "fuel") {
       let add = Math.min(SIM_CONFIG.refuelRateLitresPerSec * dt, SIM_CONFIG.tankCapacityLitres - this.fuelLitres);
-      let cost = add * SIM_CONFIG.fuelPriceNTperLitre;
+      let cost = add * fuelPriceNow;
       const affordableNT = profile.data.money + this.cashCarrierNT;
-      if (cost > affordableNT) { add = Math.max(0, affordableNT / SIM_CONFIG.fuelPriceNTperLitre); cost = add * SIM_CONFIG.fuelPriceNTperLitre; }
-      if (add > 0.0001) { this.fuelLitres += add; this.holdCostNT += this.spendNT(cost); }
+      if (cost > affordableNT) { add = Math.max(0, affordableNT / fuelPriceNow); cost = add * fuelPriceNow; }
+      if (add > 0.0001) {
+        this.fuelLitres += add;
+        const paid = this.spendNT(cost);
+        this.holdCostNT += paid;
+        if (this.jobs.getState().mode === "quick") this.quickJobSpentNT += paid;
+      }
       this.serviceProgressCurrent = this.holdStartMissing > 0.01
         ? clamp((this.holdStartMissing - (SIM_CONFIG.tankCapacityLitres - this.fuelLitres)) / this.holdStartMissing, 0, 1) : 1;
       this.servicePromptCurrent = add > 0.0001
@@ -1487,7 +1918,12 @@ export class SimSession {
       let cost = fix * SIM_CONFIG.repairPriceNTperPct;
       const affordableNT = profile.data.money + this.cashCarrierNT;
       if (cost > affordableNT) { fix = Math.max(0, affordableNT / SIM_CONFIG.repairPriceNTperPct); cost = fix * SIM_CONFIG.repairPriceNTperPct; }
-      if (fix > 0.0001) { this.truckDamagePct -= fix; this.holdCostNT += this.spendNT(cost); }
+      if (fix > 0.0001) {
+        this.truckDamagePct -= fix;
+        const paid = this.spendNT(cost);
+        this.holdCostNT += paid;
+        if (this.jobs.getState().mode === "quick") this.quickJobSpentNT += paid;
+      }
       this.serviceProgressCurrent = this.holdStartMissing > 0.01
         ? clamp((this.holdStartMissing - this.truckDamagePct) / this.holdStartMissing, 0, 1) : 1;
       this.servicePromptCurrent = fix > 0.0001
@@ -1524,7 +1960,11 @@ export class SimSession {
         this.damageCooldownSec = 1;
         let extra = "";
         if (this.isLoadedNow()) {
-          const cd = Math.min(12, dmg * 0.75);
+          const fragMult = fragileDamageMultiplier(
+            this.deps.profile.data.career.skills,
+            this.jobs.getState().modifiers,
+          );
+          const cd = Math.min(12, dmg * 0.75 * fragMult);
           this.cargoDamagePct = clampPct(this.cargoDamagePct + cd);
           extra = ` · 貨損 +${cd.toFixed(1)}%`;
         }
@@ -1534,8 +1974,11 @@ export class SimSession {
 
     const loaded = this.isLoadedNow();
     if (this.fuelLitres > 0) {
+      const ecoMult = ecoFuelConsumptionMultiplier(this.deps.profile.data.career.skills);
+      const engMult = getEngineSpec(this.deps.profile.data.garage.equippedEngine).fuelMult;
       this.fuelLitres = Math.max(0, this.fuelLitres - fuelLitresPerSec({
         speedMps: truck.speed, throttle: input.throttle, rpm: teleNow.rpm, loaded,
+        fuelMultiplier: ecoMult * engMult,
       }) * dt);
     }
     const fuelPctNow = (this.fuelLitres / SIM_CONFIG.tankCapacityLitres) * 100;
@@ -1572,32 +2015,52 @@ export class SimSession {
       pad.rumble(220, 0.5, 0.5);
       audio.playSfx("fine");
     }
+
+    // Signalized intersection red-light violation enforcement (-NT$ 1,800)
+    const redLightFine = world.trafficLights.controller.checkPlayerRedLight(
+      truck.x, truck.z, truck.yaw, truck.speed, this.simTimeSec,
+    );
+    if (redLightFine) {
+      this.jobFinesNT += redLightFine.fineNT;
+      this.lastFineInfo = {
+        cameraId: `redlight_${redLightFine.nodeId}`,
+        limitKmh: 0,
+        speedKmh: redLightFine.speedKmh,
+        fineNT: redLightFine.fineNT,
+        simTimeSec: Math.round(this.simTimeSec * 10) / 10,
+      };
+      hud.toast(`🚦 闖紅燈罰單 Red-light violation (${redLightFine.nodeNameZh}) -NT$ ${redLightFine.fineNT.toLocaleString()}`, "warn");
+      pad.rumble(240, 0.55, 0.55);
+      audio.playSfx("fine");
+    }
     this.stepServices(dt);
     this.syncVehicleToProfile();
   }
 
   private updateHud(tele: TruckTelemetry): void {
-    const { world, truck, hud, cameraRig } = this.deps;
+    const { world, truck, hud, cameraRig, profile } = this.deps;
     const job = this.jobs.getState();
-    const target = job.phase === "toDeliver" || job.phase === "unloading" ? job.to : job.from;
+    const target = job.phase === "toDeliver" || job.phase === "docking" || job.phase === "unloading" ? job.to : job.from;
     const dx = target.zoneCenter.x - truck.x, dz = target.zoneCenter.z - truck.z;
     const distM = Math.hypot(dx, dz);
     const stopped = Math.abs(truck.speed) < 0.6;
     const inZoneNow = this.jobs.inZone(target, truck.x, truck.z);
     let prompt = "";
     if (this.started && job.phase !== "summary") {
-      if (tele.couplingStatus.canCouple) {
+      if (job.phase === "docking") {
+        prompt = ""; // #dockHudMeter renders dedicated reverse-bay alignment status cleanly without duplication
+      } else if (tele.couplingStatus.canCouple) {
         prompt = "🔗 按 T 連結拖車 — Press T to couple";
       } else if (this.parkingBrakeLatched && this.lastInputSnapshot.throttle > 0.1 && stopped) {
         prompt = "🅿 手煞車拉起中 — 按 Space 釋放手煞車";
       } else if (inZoneNow && !truck.coupled && stopped) {
-        prompt = "🔗 請先按 T 連結拖車再裝卸貨 — Couple trailer first";
+        prompt = "🔗 請倒車對準拖車並按 T 連結 — Reverse & press T to couple";
       } else if (inZoneNow && !stopped) {
-        prompt = job.phase === "toPickup" ? "🅿 慢下來並停在綠色區內裝貨 — Stop in the zone" : "🅿 慢下來並停在卸貨區內 — Stop in the delivery zone";
+        prompt = job.phase === "toPickup" ? "🅿 慢下來並停進裝貨車格 — Stop in bay" : "🅿 抵達目的地廣場 — 減速選擇停靠方式";
       } else if (inZoneNow && stopped && job.zoneTimer > 0) {
         prompt = job.phase === "toPickup" ? "裝貨中… Loading — stay stopped" : "卸貨中… Unloading — stay stopped";
       } else if (distM < 45) {
-        prompt = job.phase === "toPickup" ? "裝貨區就在前方 ▸ Depot ahead" : "卸貨區就在前方 ▸ Delivery ahead";
+        prompt = job.phase === "toPickup" ? "裝貨貨運站就在前方 ▸ Pickup depot ahead" : "卸貨貨運站就在前方 ▸ Delivery depot ahead";
       }
     }
     if (this.servicePromptCurrent) prompt = this.servicePromptCurrent;
@@ -1607,6 +2070,7 @@ export class SimSession {
 
     const rq = world.queryRoadGraph(truck.x, truck.z);
     const routeDistM = this.activeRoute?.found ? this.remainingRouteDistM : distM;
+    const pt = truck.getPowertrainSpec();
 
     hud.update({
       speedKmh: tele.speedKmh, gear: tele.gear, rpm: tele.rpm,
@@ -1644,6 +2108,14 @@ export class SimSession {
       trailerVariant: tele.trailerVariant,
       wiperMode: tele.wiperMode,
       hudMirrorMode: this.deps.mirrorSystem.getHudMode(),
+      engineHp: pt.peakHp,
+      gearCount: pt.gearCount,
+      driverLevel: profile.data.career.level,
+      driverXp: profile.data.career.xp,
+      skillPoints: profile.data.career.skillPoints,
+      exploredEdges: this.exploredEdgeSet,
+      exploration: this.getExplorationStats(),
+      marketContracts: this.jobs.market,
     });
   }
 }
