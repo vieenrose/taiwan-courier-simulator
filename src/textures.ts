@@ -1,5 +1,6 @@
 import {
   DynamicTexture, Scene, Texture, StandardMaterial, PBRMaterial, Color3,
+  Mesh, VertexData, Vector3,
 } from "@babylonjs/core";
 import { USE_PBR, USE_DENSE_SCENERY } from "./quality";
 
@@ -535,9 +536,24 @@ export function asphaltMaterial(scene: Scene): SurfaceMaterial {
     ctx.fillRect(w - 19, 0, 9, h);
     ctx.fillStyle = "rgba(52,56,60,0.35)";
     for (let i = 0; i < 260; i++) ctx.fillRect(r() < 0.5 ? 10 + r() * 9 : w - 19 + r() * 9, r() * h, 3, 4);
-    // centre dashed line: ~1.7 m dash per 512px tile (tiles are 14 m in V)
+    // asphalt patch repairs: defined dark rectangles with tar-sealed edges
+    for (let i = 0; i < 4; i++) {
+      const px = 40 + r() * (w - 160), py = r() * h, pw = 60 + r() * 110, ph = 40 + r() * 80;
+      ctx.fillStyle = "rgba(20,21,24,0.32)";
+      ctx.fillRect(px, py, pw, ph);
+      ctx.strokeStyle = "rgba(10,10,12,0.55)"; ctx.lineWidth = 3;
+      ctx.strokeRect(px, py, pw, ph);
+    }
+    // centre dashed line: ~2.9 m dash per 512px tile (tiles are 14 m in V)
     ctx.fillStyle = "#eec33e";
-    ctx.fillRect(w / 2 - 5, 20, 10, 62);
+    ctx.fillRect(w / 2 - 5, 24, 10, 106);
+    // worn paint: asphalt-coloured speckle eaten through dash + edge lines
+    for (let i = 0; i < 420; i++) {
+      ctx.fillStyle = `rgba(52,56,60,${0.25 + r() * 0.4})`;
+      const zone = r();
+      const wx = zone < 0.45 ? w / 2 - 5 + r() * 10 : (zone < 0.72 ? 10 + r() * 9 : w - 19 + r() * 9);
+      ctx.fillRect(wx, zone < 0.45 ? 24 + r() * 106 : r() * h, 2.5, 3);
+    }
   });
   albedo.wrapU = Texture.WRAP_ADDRESSMODE;
   albedo.wrapV = Texture.WRAP_ADDRESSMODE;
@@ -597,6 +613,16 @@ export function grassMaterial(scene: Scene): SurfaceMaterial {
       ctx.fillStyle = shades[Math.floor(r() * shades.length)];
       ctx.fillRect(r() * w, r() * h, 2, 4);
     }
+    // v7 fine detail-noise layer: dense 1-2 px flecks (dark soil shadow,
+    // blade tips, dry straw) so the grass ground keeps grain at chase
+    // distance instead of reading as flat green between the tuft cards
+    for (let i = 0; i < 15000; i++) {
+      const shades = ["#4d6330", "#5c7439", "#718a44", "#85964e", "#a8a468", "#3f5527"];
+      ctx.fillStyle = shades[Math.floor(r() * shades.length)];
+      ctx.globalAlpha = 0.35 + r() * 0.45;
+      ctx.fillRect(r() * w, r() * h, 1 + r() * 1.6, 1 + r() * 2.2);
+    }
+    ctx.globalAlpha = 1;
   });
   albedo.wrapU = Texture.WRAP_ADDRESSMODE;
   albedo.wrapV = Texture.WRAP_ADDRESSMODE;
@@ -776,7 +802,7 @@ export function rockMaterial(scene: Scene, name = "rock"): SurfaceMaterial {
   return mat;
 }
 
-export function corrugatedMaterial(scene: Scene, name: string, base: string, mark?: string): SurfaceMaterial {
+export function corrugatedMaterial(scene: Scene, name: string, base: string, mark?: string, rustWeeps = 14): SurfaceMaterial {
   const r = rng(9101 + name.length * 77);
   const albedo = canvasTexture(scene, name, 512, 256, (ctx, w, h) => {
     ctx.fillStyle = base;
@@ -795,9 +821,20 @@ export function corrugatedMaterial(scene: Scene, name: string, base: string, mar
       ctx.fillStyle = r() < 0.6 ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.07)";
       ctx.fillRect(r() * w, r() * h, 3, 3);
     }
-    for (let i = 0; i < 14; i++) { // rust weeps
+    for (let i = 0; i < rustWeeps; i++) { // rust weeps (per-unit variation)
       ctx.fillStyle = "rgba(120,64,32,0.20)";
       ctx.fillRect(r() * w, r() * h * 0.5, 2 + r() * 4, 30 + r() * 90);
+    }
+    // container/wall frame: darker top+bottom rails, corner castings and
+    // edge posts so a box face reads as a framed panel, not flat siding
+    ctx.fillStyle = "rgba(0,0,0,0.28)";
+    ctx.fillRect(0, 0, w, 14); ctx.fillRect(0, h - 14, w, 14);
+    ctx.fillRect(0, 0, 10, h); ctx.fillRect(w - 10, 0, 10, h);
+    ctx.fillStyle = "rgba(255,255,255,0.13)";
+    ctx.fillRect(0, 14, w, 3); ctx.fillRect(10, 0, 3, h); ctx.fillRect(w - 13, 0, 3, h);
+    ctx.fillStyle = "rgba(20,20,22,0.55)";
+    for (const [cx, cy] of [[5, 7], [w - 5, 7], [5, h - 7], [w - 5, h - 7]] as [number, number][]) {
+      ctx.fillRect(cx - 6, cy - 6, 12, 12);
     }
     if (mark) {
       ctx.fillStyle = "rgba(255,255,255,0.85)";
@@ -1013,8 +1050,20 @@ export function oceanMaterial(scene: Scene): SurfaceMaterial {
   return mat;
 }
 
-export function buildingMaterial(scene: Scene, name: string, base: string, floors = 4, cols = 5): SurfaceMaterial {
-  const r = rng(13101 + floors * 17 + cols * 31 + name.length * 101);
+export interface BuildingMaterialOpts {
+  /**
+   * printed = windows/door painted into the texture (every non-road face,
+   * and every face on Low). blank = aged wall only (pipes/stains/conduit),
+   * used on the road-facing side at Medium/High where scenery.ts builds
+   * real recessed window boxes proud of the wall — printing windows there
+   * too ghosted behind the boxes (the v5 defect).
+   */
+  printed?: boolean;
+}
+
+export function buildingMaterial(scene: Scene, name: string, base: string, floors = 4, cols = 5, opts: BuildingMaterialOpts = {}): SurfaceMaterial {
+  const printed = opts.printed ?? true;
+  const r = rng(13101 + floors * 17 + cols * 31 + name.length * 101 + (printed ? 733 : 191));
   const tex = canvasTexture(scene, name, 512, 512, (ctx, w, h) => {
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, w, h);
@@ -1022,6 +1071,21 @@ export function buildingMaterial(scene: Scene, name: string, base: string, floor
       ctx.fillStyle = "rgba(0,0,0,0.04)";
       ctx.fillRect(r() * w, r() * h, 4, 4);
     }
+    // ageing: repaired patches, rain streaks, grime at the foot of the wall
+    for (let i = 0; i < 10; i++) {
+      ctx.fillStyle = r() < 0.5 ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.05)";
+      ctx.fillRect(r() * w * 0.85, r() * h * 0.8, 30 + r() * 90, 24 + r() * 70);
+    }
+    for (let i = 0; i < 18; i++) {
+      ctx.fillStyle = `rgba(58,56,50,${0.05 + r() * 0.1})`;
+      const x = r() * w;
+      ctx.fillRect(x, r() * h * 0.35, 2 + r() * 5, 60 + r() * 180);
+    }
+    const grime = ctx.createLinearGradient(0, h - 90, 0, h);
+    grime.addColorStop(0, "rgba(52,48,40,0)");
+    grime.addColorStop(1, "rgba(52,48,40,0.34)");
+    ctx.fillStyle = grime;
+    ctx.fillRect(0, h - 90, w, 90);
     // windows at double density so they stay small at building scale
     const mx = 26, my = 26;
     const cols2 = cols + 1, floors2 = floors + 1;
@@ -1031,21 +1095,79 @@ export function buildingMaterial(scene: Scene, name: string, base: string, floor
       ctx.fillStyle = "rgba(0,0,0,0.10)";
       ctx.fillRect(mx, my + f * ch - 1, w - mx * 2, 2);
     }
+    // vertical rainwater pipes + a horizontal conduit run (both variants:
+    // the blank road face still reads as a finished wall behind the
+    // geometric window boxes, AC units and signs mounted on it)
+    for (const pxFrac of [0.07, 0.93]) {
+      const px = w * pxFrac;
+      ctx.fillStyle = "rgba(66,68,64,0.85)";
+      ctx.fillRect(px - 3, my, 6, h - my * 2);
+      ctx.fillStyle = "rgba(255,255,255,0.28)";
+      ctx.fillRect(px - 3, my, 2, h - my * 2);
+    }
+    ctx.fillStyle = "rgba(60,62,60,0.55)";
+    ctx.fillRect(mx, h * 0.3, w - mx * 2, 4);
+    if (!printed) return;
+    const glassTones = ["#33424e", "#3d5566", "#2b3a47", "#46586a", "#526576", "#3a4c5a"];
+    const doorCol = Math.floor(cols2 / 2);
     for (let f = 0; f < floors2; f++) {
       for (let c = 0; c < cols2; c++) {
-        const lit = r() < 0.06;
         const x = mx + c * cw + cw * 0.18, y = my + f * ch + ch * 0.16;
         const ww = cw * 0.5, hh = ch * 0.55;
-        // Medium/High: the road-facing facade carries real recessed window
-        // boxes; printing window rectangles here would ghost through above
-        // them (the v5 "flat printed facade" defect).
-        if (USE_DENSE_SCENERY) continue;
-        ctx.fillStyle = "rgba(60,66,70,0.30)";
-        ctx.fillRect(x - 2, y - 2, ww + 4, hh + 4);
-        ctx.fillStyle = lit ? "#e3c98f" : (r() < 0.5 ? "#71828e" : "#7d8f9c");
+        const isDoor = f === floors2 - 1 && c === doorCol;
+        if (isDoor) {
+          // ground-floor personnel door: dark recess, panelled slab, step
+          const dw = cw * 0.44, dh = ch * 0.86;
+          const dx = mx + c * cw + (cw - dw) / 2, dy = my + f * ch + ch * 0.14;
+          ctx.fillStyle = "rgba(28,30,30,0.75)";
+          ctx.fillRect(dx - 4, dy - 2, dw + 8, dh + 6);
+          ctx.fillStyle = "#3c4443";
+          ctx.fillRect(dx, dy, dw, dh);
+          ctx.strokeStyle = "rgba(0,0,0,0.4)"; ctx.lineWidth = 2;
+          ctx.strokeRect(dx + 5, dy + 8, dw - 10, dh * 0.38);
+          ctx.strokeRect(dx + 5, dy + dh * 0.55, dw - 10, dh * 0.34);
+          ctx.fillStyle = "#b9bfc2";
+          ctx.fillRect(dx + dw - 9, dy + dh * 0.52, 5, 3);
+          ctx.fillStyle = "rgba(90,88,80,0.8)";
+          ctx.fillRect(dx - 5, dy + dh + 3, dw + 10, 5);
+          continue;
+        }
+        // recessed frame: dark reveal, then glass with per-pane sky
+        // reflection (gradient + diagonal streak, clipped to the pane),
+        // mullion cross, and a pale sill with a drop shadow
+        ctx.fillStyle = "rgba(26,28,30,0.62)";
+        ctx.fillRect(x - 3, y - 3, ww + 6, hh + 7);
+        const lit = r() < 0.05;
+        const tone = lit ? "#7a622f" : glassTones[Math.floor(r() * glassTones.length)];
+        const gg = ctx.createLinearGradient(x, y, x, y + hh);
+        gg.addColorStop(0, tone === "#7a622f" ? "#9a7c3e" : "#7e9cb2");
+        gg.addColorStop(0.45, tone);
+        gg.addColorStop(1, tone === "#7a622f" ? "#66501f" : "#1f2c38");
+        ctx.save();
+        ctx.beginPath(); ctx.rect(x, y, ww, hh); ctx.clip();
+        ctx.fillStyle = gg;
         ctx.fillRect(x, y, ww, hh);
-        ctx.fillStyle = "rgba(255,255,255,0.25)";
-        ctx.fillRect(x, y, ww, 2);
+        ctx.globalAlpha = 0.16 + r() * 0.16;
+        ctx.fillStyle = "#eef8ff";
+        ctx.beginPath();
+        ctx.moveTo(x + ww * (0.12 + r() * 0.3), y);
+        ctx.lineTo(x + ww * (0.38 + r() * 0.3), y);
+        ctx.lineTo(x + ww * 0.72, y + hh);
+        ctx.lineTo(x + ww * 0.42, y + hh);
+        ctx.closePath(); ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = "rgba(16,20,24,0.7)";
+        ctx.fillRect(x + ww / 2 - 1, y, 2, hh);
+        ctx.fillRect(x, y + hh * 0.48, ww, 2);
+        if (r() < 0.35) { // half curtain on some panes
+          ctx.fillStyle = "rgba(214,208,192,0.5)";
+          ctx.fillRect(x, y, ww * (0.3 + r() * 0.25), hh);
+        }
+        ctx.restore();
+        ctx.fillStyle = "rgba(255,255,255,0.34)";
+        ctx.fillRect(x - 3, y + hh + 5, ww + 6, 3);
+        ctx.fillStyle = "rgba(0,0,0,0.22)";
+        ctx.fillRect(x - 3, y + hh + 8, ww + 6, 3);
       }
     }
   });
@@ -1059,14 +1181,309 @@ export function buildingMaterial(scene: Scene, name: string, base: string, floor
     roughness: 0.82, roughContrast: 0.28, normalStrength: 3.2, bumpLevel: 0.85, envIntensity: 0.7,
   });
   mat.name = name + "Mat";
-  // Use the delivered facade on a subset so the procedural palette variety
-  // survives (and a non-tiling delivery cannot hit every block).
-  if (/(bldA|bldC|bldE)$/.test(name) || /(depotWallB|depotWallD)$/.test(name)) {
-    void attachGeneratedPbrAlbedo(scene, mat, ["building-facade", "facade"], {
-      roughness: 0.82, roughContrast: 0.3, normalStrength: 3.4, bumpLevel: 0.9,
-    });
-  }
+  // NOTE (v7): no building-facade Carbon file has arrived in
+  // public/textures/generated/ yet, and the per-face printed/blank variants
+  // above are the design (a single delivered facade image cannot serve the
+  // blank road face and the printed side faces at once), so there is
+  // deliberately no generated-albedo probe here.
   return mat;
+}
+
+/**
+ * Flat roof surface (v7): light concrete / standing-seam metal with panel
+ * joints, a darker perimeter edge-trim band painted at the texture border
+ * (the box top face maps the whole tile), stains and sparse rust weeps at
+ * seams. Used on warehouse roofs, town roof slabs and the trailer roof.
+ * Rock texture never goes on a roof (cliffs/boulders only).
+ */
+export function roofMaterial(scene: Scene, name: string, base = "#8f8c84"): SurfaceMaterial {
+  const r = rng(21101 + name.length * 57);
+  const albedo = canvasTexture(scene, name, 512, 512, (ctx, w, h) => {
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 7000; i++) { // gravel/concrete speckle
+      ctx.fillStyle = r() < 0.5 ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.045)";
+      ctx.fillRect(r() * w, r() * h, 2, 2);
+    }
+    for (let i = 0; i < 20; i++) { // weather stains
+      ctx.fillStyle = r() < 0.6 ? "rgba(62,60,54,0.10)" : "rgba(255,255,255,0.05)";
+      ctx.beginPath();
+      ctx.ellipse(r() * w, r() * h, 14 + r() * 50, 10 + r() * 30, r() * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // standing seams: raised ribs every 64 px (highlight + shadow pair)
+    for (let x = 0; x <= w; x += 64) {
+      ctx.fillStyle = "rgba(255,255,255,0.20)";
+      ctx.fillRect(x, 0, 3, h);
+      ctx.fillStyle = "rgba(30,30,30,0.30)";
+      ctx.fillRect(x + 3, 0, 3, h);
+    }
+    // panel joints across the seams every 128 px
+    for (let y = 0; y <= h; y += 128) {
+      ctx.fillStyle = "rgba(28,28,28,0.38)";
+      ctx.fillRect(0, y, w, 3);
+      ctx.fillStyle = "rgba(255,255,255,0.12)";
+      ctx.fillRect(0, y + 3, w, 2);
+    }
+    for (let i = 0; i < 12; i++) { // rust weeps at seam lines
+      ctx.fillStyle = "rgba(122,68,34,0.22)";
+      const x = Math.floor(r() * 8) * 64 + 3;
+      ctx.fillRect(x, r() * h * 0.6, 3, 26 + r() * 70);
+    }
+    // perimeter edge trim (maps to the roof slab edge on every face)
+    ctx.strokeStyle = "rgba(38,38,40,0.55)";
+    ctx.lineWidth = 22;
+    ctx.strokeRect(11, 11, w - 22, h - 22);
+    ctx.strokeStyle = "rgba(255,255,255,0.16)";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(24, 24, w - 48, h - 48);
+  });
+  albedo.wrapU = Texture.WRAP_ADDRESSMODE; albedo.wrapV = Texture.WRAP_ADDRESSMODE;
+  if (!USE_PBR) {
+    const mat = new StandardMaterial(name + "Mat", scene);
+    mat.diffuseTexture = albedo;
+    mat.specularColor = new Color3(0.10, 0.10, 0.10);
+    const bump = noiseBump(scene, name + "Bump", 21102 + name.length, 128, 30, 3200);
+    bump.wrapU = Texture.WRAP_ADDRESSMODE; bump.wrapV = Texture.WRAP_ADDRESSMODE;
+    mat.bumpTexture = bump;
+    return mat;
+  }
+  const mat = pbrFromCanvas(scene, name, albedo, {
+    metallic: 0.22, roughness: 0.62, roughContrast: 0.28, normalStrength: 3.0, bumpLevel: 0.8, envIntensity: 0.8,
+  });
+  mat.name = name + "Mat";
+  // A delivered metal-roof tile (when it arrives) is used as a fine detail
+  // overlay only, so the painted seams/edge trim above always survive.
+  void attachGeneratedPbrDetail(scene, mat, ["metal-roof", "metal-roof-seamless", "corrugated-metal"], {
+    metallic: 0.3, roughness: 0.55, roughContrast: 0.3, normalStrength: 3.2, bumpLevel: 0.85,
+    uScale: 3, vScale: 3, scale: 3, alpha: 0.4, blendMode: "soft-light",
+  });
+  return mat;
+}
+
+/**
+ * Depot concrete apron (v7): one tile per pad top face — expansion-joint
+ * grid, oil spots, tire arcs, cracks, worn painted bay markings flush with
+ * the surface (corner ticks + a hatched no-park box; no floating decals).
+ * The pad top UV maps the whole texture once (26 m x 48 m), so the joint
+ * grid is drawn in canvas proportion to land at ~5 m physical spacing.
+ */
+export function depotApronMaterial(scene: Scene, name = "depotApronA"): SurfaceMaterial {
+  const r = rng(22101 + name.length * 97);
+  const albedo = canvasTexture(scene, name, 1024, 1024, (ctx, w, h) => {
+    ctx.fillStyle = "#a2a29b";
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 26000; i++) {
+      ctx.fillStyle = r() < 0.5 ? "rgba(0,0,0,0.045)" : "rgba(255,255,255,0.04)";
+      ctx.fillRect(r() * w, r() * h, 2, 2);
+    }
+    for (let i = 0; i < 46; i++) { // broad tonal patches / stains
+      ctx.fillStyle = r() < 0.55 ? `rgba(70,68,60,${0.04 + r() * 0.08})` : `rgba(255,255,255,${0.03 + r() * 0.05})`;
+      ctx.beginPath();
+      ctx.ellipse(r() * w, r() * h, 26 + r() * 110, 18 + r() * 70, r() * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // oil spots: dark soft ellipses with a darker core
+    for (let i = 0; i < 16; i++) {
+      const x = r() * w, y = r() * h, rad = 12 + r() * 42;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, rad);
+      g.addColorStop(0, "rgba(18,18,20,0.5)");
+      g.addColorStop(0.6, "rgba(24,24,26,0.28)");
+      g.addColorStop(1, "rgba(24,24,26,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.ellipse(x, y, rad, rad * (0.5 + r() * 0.5), r() * 3, 0, Math.PI * 2); ctx.fill();
+    }
+    // tire arcs (slow-speed yard manoeuvring marks)
+    ctx.lineCap = "round";
+    for (let i = 0; i < 9; i++) {
+      ctx.strokeStyle = `rgba(30,30,32,${0.10 + r() * 0.14})`;
+      ctx.lineWidth = 7 + r() * 6;
+      ctx.beginPath();
+      const cx = r() * w, cy = r() * h, rad = 90 + r() * 240, a0 = r() * Math.PI * 2;
+      ctx.arc(cx, cy, rad, a0, a0 + 0.5 + r() * 0.9);
+      ctx.stroke();
+    }
+    // hairline cracks
+    ctx.strokeStyle = "rgba(40,40,38,0.4)"; ctx.lineWidth = 1.6;
+    for (let i = 0; i < 10; i++) {
+      ctx.beginPath();
+      let x = r() * w, y = r() * h;
+      ctx.moveTo(x, y);
+      for (let k = 0; k < 5; k++) { x += (r() - 0.5) * 90; y += (r() - 0.5) * 90; ctx.lineTo(x, y); }
+      ctx.stroke();
+    }
+    // expansion joints: 6 slabs across (X, 26 m -> ~4.3 m), 10 along (Z, 48 m -> ~4.8 m)
+    ctx.strokeStyle = "rgba(36,36,34,0.55)"; ctx.lineWidth = 3;
+    for (let i = 1; i < 6; i++) { ctx.beginPath(); ctx.moveTo((w / 6) * i, 0); ctx.lineTo((w / 6) * i, h); ctx.stroke(); }
+    for (let i = 1; i < 10; i++) { ctx.beginPath(); ctx.moveTo(0, (h / 10) * i); ctx.lineTo(w, (h / 10) * i); ctx.stroke(); }
+    ctx.strokeStyle = "rgba(255,255,255,0.10)"; ctx.lineWidth = 1;
+    for (let i = 1; i < 6; i++) { ctx.beginPath(); ctx.moveTo((w / 6) * i + 3, 0); ctx.lineTo((w / 6) * i + 3, h); ctx.stroke(); }
+    // painted bay markings along the warehouse edge (canvas left band):
+    // worn yellow corner ticks per bay, flush paint (speckle-eroded)
+    ctx.strokeStyle = "#c9a227"; ctx.lineWidth = 9; ctx.lineCap = "square";
+    const bayX = w * 0.3;
+    for (let b = 0; b < 6; b++) {
+      const y0 = h * 0.08 + b * h * 0.145;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.05, y0); ctx.lineTo(bayX, y0);
+      ctx.moveTo(bayX, y0); ctx.lineTo(bayX, y0 + h * 0.09);
+      ctx.moveTo(bayX, y0 + h * 0.145); ctx.lineTo(w * 0.05, y0 + h * 0.145);
+      ctx.stroke();
+    }
+    // hatched no-park box near the weighbridge end (canvas bottom-right)
+    ctx.save();
+    ctx.beginPath(); ctx.rect(w * 0.62, h * 0.82, w * 0.3, h * 0.13); ctx.clip();
+    ctx.strokeStyle = "rgba(201,162,39,0.85)"; ctx.lineWidth = 8;
+    ctx.strokeRect(w * 0.62, h * 0.82, w * 0.3, h * 0.13);
+    for (let i = -2; i < 12; i++) {
+      ctx.beginPath();
+      ctx.moveTo(w * 0.62 + i * 34, h * 0.97);
+      ctx.lineTo(w * 0.62 + i * 34 + 44, h * 0.82);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // worn paint: erase speckle over the whole tile (hits paint hardest
+    // visually because the paint is saturated) + dark scuffs
+    for (let i = 0; i < 2400; i++) {
+      ctx.fillStyle = `rgba(162,162,155,${0.15 + r() * 0.3})`;
+      ctx.fillRect(r() * w * 0.95, r() * h, 3, 3);
+    }
+  });
+  albedo.wrapU = Texture.WRAP_ADDRESSMODE; albedo.wrapV = Texture.WRAP_ADDRESSMODE;
+  if (!USE_PBR) {
+    const mat = new StandardMaterial(name + "Mat", scene);
+    mat.diffuseTexture = albedo;
+    mat.specularColor = new Color3(0.06, 0.06, 0.06);
+    const bump = noiseBump(scene, name + "Bump", 22102 + name.length, 128, 22, 4000);
+    bump.wrapU = Texture.WRAP_ADDRESSMODE; bump.wrapV = Texture.WRAP_ADDRESSMODE;
+    mat.bumpTexture = bump;
+    return mat;
+  }
+  const mat = pbrFromCanvas(scene, name, albedo, {
+    roughness: 0.9, roughContrast: 0.24, normalStrength: 2.4, bumpLevel: 0.65, envIntensity: 0.45,
+  });
+  mat.name = name + "Mat";
+  void attachGeneratedPbrDetail(scene, mat, ["concrete-wall", "concrete-wall-seamless", "concrete"], {
+    roughness: 0.92, roughContrast: 0.2, normalStrength: 2.2, bumpLevel: 0.6,
+    uScale: 4, vScale: 4, scale: 4, alpha: 0.35, blendMode: "soft-light",
+  });
+  return mat;
+}
+
+/**
+ * Weathered wood planks (v7): pallet deck boards, crates. Horizontal
+ * planks with grain streaks, knots, gaps, nail heads and grey weathering,
+ * so pallets/crates never read as flat painted boxes.
+ */
+export function woodMaterial(scene: Scene, name: string, base = "#9c7a52"): SurfaceMaterial {
+  const r = rng(23101 + name.length * 41);
+  const albedo = canvasTexture(scene, name, 512, 512, (ctx, w, h) => {
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, w, h);
+    const planks = 6;
+    const ph = h / planks;
+    for (let p = 0; p < planks; p++) {
+      const y0 = p * ph;
+      const tone = 0.82 + r() * 0.36;
+      ctx.fillStyle = `rgba(${Math.floor(70 * tone)},${Math.floor(48 * tone)},${Math.floor(26 * tone)},0.28)`;
+      ctx.fillRect(0, y0, w, ph);
+      // grain streaks along the plank
+      for (let i = 0; i < 34; i++) {
+        ctx.strokeStyle = r() < 0.5 ? `rgba(74,52,30,${0.10 + r() * 0.22})` : `rgba(214,182,134,${0.08 + r() * 0.16})`;
+        ctx.lineWidth = 1 + r() * 1.6;
+        const gy = y0 + r() * ph;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        for (let x = 0; x <= w; x += 42) ctx.lineTo(x, gy + Math.sin(x * 0.05 + p * 3 + i) * 2.2);
+        ctx.stroke();
+      }
+      // a knot or two per plank
+      for (let i = 0; i < 2; i++) {
+        const kx = r() * w, ky = y0 + ph * (0.3 + r() * 0.4);
+        ctx.strokeStyle = "rgba(66,44,24,0.55)"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(kx, ky, 4 + r() * 6, 3 + r() * 4, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = "rgba(58,38,20,0.7)";
+        ctx.beginPath(); ctx.ellipse(kx, ky, 2.4, 1.8, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      // grey weather patches
+      if (r() < 0.7) {
+        ctx.fillStyle = `rgba(138,134,122,${0.10 + r() * 0.16})`;
+        ctx.beginPath();
+        ctx.ellipse(r() * w, y0 + ph / 2, 30 + r() * 80, ph * 0.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // plank gap shadow + top highlight
+      ctx.fillStyle = "rgba(24,16,8,0.65)";
+      ctx.fillRect(0, y0 + ph - 3, w, 3);
+      ctx.fillStyle = "rgba(255,240,210,0.14)";
+      ctx.fillRect(0, y0, w, 2);
+    }
+    // board-end joints + nail heads at plank ends
+    ctx.fillStyle = "rgba(24,16,8,0.5)";
+    for (let p = 0; p < planks; p++) {
+      const jx = r() * w;
+      ctx.fillRect(jx, p * ph, 3, ph);
+    }
+    ctx.fillStyle = "rgba(38,34,30,0.85)";
+    for (const nx of [14, w - 14]) {
+      for (let p = 0; p < planks; p++) {
+        ctx.beginPath(); ctx.arc(nx, p * ph + ph / 2, 3, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  });
+  albedo.wrapU = Texture.WRAP_ADDRESSMODE; albedo.wrapV = Texture.WRAP_ADDRESSMODE;
+  if (!USE_PBR) {
+    const mat = new StandardMaterial(name + "Mat", scene);
+    mat.diffuseTexture = albedo;
+    mat.specularColor = new Color3(0.03, 0.03, 0.03);
+    const bump = noiseBump(scene, name + "Bump", 23102 + name.length, 128, 30, 3000);
+    bump.wrapU = Texture.WRAP_ADDRESSMODE; bump.wrapV = Texture.WRAP_ADDRESSMODE;
+    mat.bumpTexture = bump;
+    return mat;
+  }
+  const mat = pbrFromCanvas(scene, name, albedo, {
+    roughness: 0.85, roughContrast: 0.26, normalStrength: 2.8, bumpLevel: 0.75, envIntensity: 0.45,
+  });
+  mat.name = name + "Mat";
+  return mat;
+}
+
+/**
+ * Bent palm-frond geometry (v7): a 3-column strip whose centreline arcs
+ * from vertical (base at origin, crown) to drooping (tip), bending toward
+ * local +Z. Placed with rotation.set(lean, yaw, roll) it radiates from the
+ * crown and arches/droops like a real frond — unlike a rigid plane or box
+ * blade. UV v runs base(0)->tip(1) to match the frond canvas texture.
+ */
+export function bentFrondMesh(scene: Scene, name: string, width: number, length: number, bend = 1.5): Mesh {
+  const rows = 7, cols = 3;
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const R = length / Math.max(0.2, bend);
+  for (let i = 0; i < rows; i++) {
+    const t = i / (rows - 1);
+    const phi = t * bend;
+    const y = R * Math.sin(phi);
+    const z = R * (1 - Math.cos(phi));
+    const taper = 1 - 0.5 * t * t;
+    for (let c = 0; c < cols; c++) {
+      const u = c / (cols - 1);
+      pos.push((u - 0.5) * width * taper, y, z);
+      uv.push(u, t);
+    }
+  }
+  for (let i = 0; i < rows - 1; i++) {
+    for (let c = 0; c < cols - 1; c++) {
+      const a = i * cols + c, b = a + 1, cc = a + cols, d = cc + 1;
+      idx.push(a, b, cc, b, d, cc);
+    }
+  }
+  const nrm: number[] = [];
+  VertexData.ComputeNormals(pos, idx, nrm);
+  const m = new Mesh(name, scene);
+  const vd = new VertexData();
+  vd.positions = pos; vd.normals = nrm; vd.uvs = uv; vd.indices = idx;
+  vd.applyToMesh(m);
+  return m;
 }
 
 export function signMaterial(scene: Scene, name: string, lines: string[], sub?: string): StandardMaterial {
@@ -1151,11 +1568,11 @@ export function grassTuftMaterial(scene: Scene, dry = false): StandardMaterial {
   const r = rng(dry ? 20202 : 20201);
   const tex = canvasTexture(scene, dry ? "grassTuftDry" : "grassTuft", 128, 128, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
-    const shades = dry ? ["#c4b06a", "#d6c27a", "#a89350", "#e2d08c"] : ["#5c8c3a", "#6f9c48", "#7fae52", "#4d7a30", "#93bb62"];
-    for (let i = 0; i < 46; i++) {
+    const shades = dry ? ["#c4b06a", "#d6c27a", "#a89350", "#e2d08c", "#bfae72"] : ["#5c8c3a", "#6f9c48", "#7fae52", "#4d7a30", "#93bb62", "#86a84e", "#678f3e"];
+    for (let i = 0; i < 78; i++) {
       const x0 = 8 + r() * (w - 16);
       const lean = (r() - 0.5) * 22;
-      const hgt = 28 + r() * 88;
+      const hgt = 26 + r() * 96;
       ctx.strokeStyle = shades[Math.floor(r() * shades.length)];
       ctx.lineWidth = 1.6 + r() * 2.4;
       ctx.beginPath();
@@ -1197,25 +1614,31 @@ export function foliageCardMaterial(scene: Scene, kind: "broadleaf" | "acacia" |
       ctx.moveTo(w * 0.5, h * 0.99);
       ctx.quadraticCurveTo(w * 0.52, h * 0.55, w * 0.5, h * 0.035);
       ctx.stroke();
-      const leafSet = ["#4c7d2c", "#5a8c34", "#699b3d", "#78a848", "#86b454", "#3f6d27"];
-      for (let i = 0; i < 46; i++) {
-        const t = i / 45;
+      const leafSet = ["#4c7d2c", "#5a8c34", "#699b3d", "#78a848", "#86b454", "#3f6d27", "#93c05e"];
+      // v7: 64 dense, wider leaflet pairs (v6's 46 thin ellipses read as a
+      // few sticks at distance). Leaflets angle further outward toward the
+      // tip and overlap the rachis, so even a single card reads as a frond.
+      for (let i = 0; i < 64; i++) {
+        const t = i / 63;
         const by = h * 0.985 - (h * 0.94) * t;
         const bend = Math.sin(t * Math.PI) * w * 0.02;
         const bx = w * 0.5 + bend;
-        const len = (0.20 + 0.23 * Math.sin(Math.PI * t)) * w;
+        const len = (0.24 + 0.26 * Math.sin(Math.PI * (0.12 + 0.82 * t))) * w;
         for (const side of [-1, 1]) {
-          const ang = side * (0.95 - 0.38 * t) + 0.16;
-          ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
-          ctx.fillStyle = leafSet[(i + (side > 0 ? 2 : 0)) % leafSet.length];
-          ctx.globalAlpha = 0.86 + r() * 0.14;
-          ctx.beginPath();
-          ctx.ellipse(len * 0.52, 0, len * 0.55, 2.0 + 2.8 * (1 - t), 0, 0, Math.PI * 2);
-          ctx.fill();
-          // sun catch-light on the upper edge of the leaflet
-          ctx.fillStyle = "rgba(196,215,126,0.32)";
-          ctx.beginPath(); ctx.ellipse(len * 0.6, -1.3, len * 0.28, 0.9, 0, 0, Math.PI * 2); ctx.fill();
-          ctx.restore();
+          for (let layer = 0; layer < 2; layer++) {
+            const ang = side * (1.02 - 0.30 * t) + 0.16 + side * layer * 0.16;
+            ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
+            ctx.fillStyle = leafSet[(i + (side > 0 ? 2 : 0) + layer * 3) % leafSet.length];
+            ctx.globalAlpha = 0.82 + r() * 0.18;
+            const llen = len * (1 - layer * 0.22);
+            ctx.beginPath();
+            ctx.ellipse(llen * 0.52, 0, llen * 0.56, 3.4 + 3.4 * (1 - t) * (1 - layer * 0.3), 0, 0, Math.PI * 2);
+            ctx.fill();
+            // sun catch-light on the upper edge of the leaflet
+            ctx.fillStyle = "rgba(196,215,126,0.30)";
+            ctx.beginPath(); ctx.ellipse(llen * 0.6, -1.6, llen * 0.28, 1.1, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.restore();
+          }
         }
       }
       // a couple of dead/brown lower leaflets for age
@@ -1229,23 +1652,23 @@ export function foliageCardMaterial(scene: Scene, kind: "broadleaf" | "acacia" |
       return;
     }
     const leafSet = kind === "broadleaf"
-      ? ["#2f5f25", "#3d7530", "#4c8638", "#5c9642", "#6aa54b", "#7cb356", "#356b2a"]
-      : ["#4c7a30", "#5a8a38", "#6b9a44", "#7daa4e", "#8fb85a", "#3f6927"];
+      ? ["#3d7030", "#4c8638", "#5c9642", "#6aa54b", "#7cb356", "#8fc063", "#356b2a", "#487d38"]
+      : ["#57843a", "#679644", "#7aa84e", "#8aba58", "#9cc468", "#4c7530"];
     // A leaf MASS, not a miniature tree: the trunk/branches are geometry, so
     // the card only needs overlapping clusters and sky holes. This is what
     // stops several cards from reading as several little lollipops.
     const tips: [number, number][] = kind === "broadleaf"
-      ? [[0.20, 0.34], [0.42, 0.20], [0.64, 0.20], [0.82, 0.36], [0.36, 0.50], [0.68, 0.52], [0.50, 0.64]]
-      : [[0.20, 0.42], [0.40, 0.26], [0.62, 0.24], [0.82, 0.40], [0.52, 0.50]];
+      ? [[0.16, 0.30], [0.34, 0.18], [0.55, 0.16], [0.76, 0.22], [0.88, 0.38], [0.30, 0.44], [0.58, 0.42], [0.46, 0.62], [0.72, 0.60]]
+      : [[0.18, 0.40], [0.38, 0.24], [0.60, 0.22], [0.82, 0.38], [0.50, 0.46], [0.30, 0.56]];
     for (const [cx, cy] of tips) {
-      const rad = (kind === "broadleaf" ? 0.17 : 0.14) * (0.8 + r() * 0.5);
-      const count = kind === "broadleaf" ? 130 : 150;
+      const rad = (kind === "broadleaf" ? 0.16 : 0.14) * (0.8 + r() * 0.5);
+      const count = kind === "broadleaf" ? 165 : 175;
       for (let i = 0; i < count; i++) {
         const a = r() * Math.PI * 2;
         const rr = Math.sqrt(r()) * rad * w;
         const x = cx * w + Math.cos(a) * rr;
         const y = cy * h + Math.sin(a) * rr * 0.85;
-        const size = (kind === "broadleaf" ? 9 : 6) + r() * (kind === "broadleaf" ? 13 : 9);
+        const size = (kind === "broadleaf" ? 10 : 7) + r() * (kind === "broadleaf" ? 15 : 10);
         ctx.save(); ctx.translate(x, y); ctx.rotate(a + 0.6);
         ctx.fillStyle = leafSet[Math.floor(r() * leafSet.length)];
         ctx.globalAlpha = 0.8 + r() * 0.2;
@@ -1258,21 +1681,26 @@ export function foliageCardMaterial(scene: Scene, kind: "broadleaf" | "acacia" |
         ctx.restore();
       }
     }
-    // a couple of short twigs at the crown base (the long limbs are geometry)
-    ctx.strokeStyle = "#5a4028"; ctx.lineCap = "round";
-    for (const [tx, ty] of [[0.42, 0.72], [0.58, 0.7], [0.5, 0.82]] as [number, number][]) {
-      ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(w * 0.5, h * 0.98);
-      ctx.quadraticCurveTo(w * 0.5, h * 0.86, w * tx, h * ty); ctx.stroke();
+    // branch structure inside the card: limbs fan from the crown base into
+    // the clusters (the long trunk/branch cylinders are geometry)
+    ctx.strokeStyle = "#54402a"; ctx.lineCap = "round";
+    for (const [tx, ty] of [[0.30, 0.46], [0.44, 0.34], [0.62, 0.30], [0.78, 0.44], [0.50, 0.66]] as [number, number][]) {
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(w * 0.5, h * 0.99);
+      ctx.quadraticCurveTo(w * (0.5 + tx * 0.3), h * 0.82, w * tx, h * ty); ctx.stroke();
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(w * tx, h * ty);
+      ctx.lineTo(w * (tx + (tx - 0.5) * 0.25), h * (ty - 0.09)); ctx.stroke();
     }
     // punch sky holes across the whole card so the alpha-test silhouette is
-    // airy and overlapping cards read as one crown
+    // airy and overlapping cards read as one crown (v7: fewer/smaller than
+    // v6, which shredded the crown into sparse speckle)
     ctx.globalCompositeOperation = "destination-out";
-    for (let i = 0; i < 46; i++) {
-      const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * 0.42 * w;
-      ctx.globalAlpha = 0.45 + r() * 0.55;
+    for (let i = 0; i < 26; i++) {
+      const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * 0.40 * w;
+      ctx.globalAlpha = 0.30 + r() * 0.45;
       ctx.beginPath();
-      ctx.ellipse(w * 0.5 + Math.cos(a) * rr, h * 0.4 + Math.sin(a) * rr * 0.85, 2 + r() * 10, 1.5 + r() * 6, r() * 3, 0, Math.PI * 2);
+      ctx.ellipse(w * 0.5 + Math.cos(a) * rr, h * 0.4 + Math.sin(a) * rr * 0.85, 2 + r() * 7, 1.5 + r() * 4.5, r() * 3, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalCompositeOperation = "source-over";
@@ -1288,7 +1716,7 @@ export function foliageCardMaterial(scene: Scene, kind: "broadleaf" | "acacia" |
   mat.twoSidedLighting = true;
   mat.specularColor = new Color3(0.05, 0.06, 0.04);
   // a little emissive stands in for leaf translucency (golden-hour rim)
-  mat.emissiveColor = new Color3(0.055, 0.065, 0.03);
+  mat.emissiveColor = new Color3(0.075, 0.085, 0.045);
   return mat;
 }
 
@@ -1323,45 +1751,50 @@ export function windowGlassMaterial(scene: Scene, name = "facadeGlassMat"): Stan
 
 /** Soft foam / wash ribbon for the shoreline. */
 export function foamMaterial(scene: Scene, name = "shoreFoam", tint = "#eef6f4"): StandardMaterial {
-  const r = rng(30303);
+  const r = rng(30303 + name.length * 131);
   const tex = canvasTexture(scene, name, 256, 256, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
-    // Wavy vertical bands: the box strip is long in Z and narrow in X, so
-    // vertical canvas bands map to continuous foam lines parallel to the
-    // shoreline (the old horizontal bands were stretched into invisibility).
-    const bands = [42, 128, 214];
-    for (let bi = 0; bi < bands.length; bi++) {
-      const baseX = bands[bi];
-      const width = 7 + r() * 13;
-      ctx.strokeStyle = `rgba(255,255,255,${0.55 + r() * 0.4})`;
-      ctx.lineWidth = width;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      for (let y = -12; y <= h + 12; y += 10) {
-        const x = baseX + Math.sin(y * 0.055 + bi * 1.7) * (5 + r() * 4) + (r() - 0.5) * 2.5;
-        if (y < 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-      // broken edge foam
-      for (let k = 0; k < 34; k++) {
-        const y = r() * h;
-        const x = baseX + (r() - 0.5) * (width + 22) + Math.sin(y * 0.055 + bi * 1.7) * 5;
-        ctx.fillStyle = `rgba(255,255,255,${0.2 + r() * 0.55})`;
+    // v7 foam LACE: irregular blotches concentrated at the band centre and
+    // fading to transparent at both u edges (tile-safe across the wash),
+    // elongated along canvas Y (the along-shore direction after the plane
+    // rotation), wrapped in v by drawing every blotch at y, y-h and y+h.
+    // Two planes with two independent textures/offsets animate as separate
+    // wash bands in world.ts (v6 shared one texture across all bands).
+    const blotch = (x: number, y: number, rx: number, ry: number, a: number, warm: boolean) => {
+      for (const oy of [-h, 0, h]) {
+        ctx.fillStyle = warm ? `rgba(255,255,255,${a})` : `rgba(214,232,238,${a})`;
         ctx.beginPath();
-        ctx.ellipse(x, y, 2 + r() * 7, 1 + r() * 3, r() * 0.6, 0, Math.PI * 2);
+        ctx.ellipse(x, y + oy, rx, ry, (r() - 0.5) * 0.4, 0, Math.PI * 2);
         ctx.fill();
       }
+    };
+    for (let i = 0; i < 850; i++) {
+      const u = (r() + r() + r()) / 3; // centre-weighted across the band
+      const edgeFade = Math.pow(Math.max(0, 1 - Math.abs(u - 0.5) * 2), 1.3);
+      if (edgeFade <= 0.02) continue;
+      const x = u * w;
+      const y = r() * h;
+      blotch(x, y, 2 + r() * 10, 3 + r() * 15, edgeFade * (0.18 + r() * 0.55), r() < 0.8);
     }
-    // fine spray speckle between the wash lines
-    for (let i = 0; i < 420; i++) {
-      ctx.fillStyle = `rgba(255,255,255,${0.12 + r() * 0.4})`;
-      ctx.fillRect(r() * w, r() * h, 1 + r() * 5, 1 + r() * 1.6);
+    // a few soft sinuous wash lines through the lace
+    for (const [bx, bw, ba] of [[0.34, 5, 0.20], [0.52, 7, 0.28], [0.68, 5, 0.18]] as [number, number, number][]) {
+      ctx.strokeStyle = `rgba(255,255,255,${ba})`;
+      ctx.lineWidth = bw;
+      ctx.lineCap = "round";
+      for (const oy of [-h, 0, h]) {
+        ctx.beginPath();
+        for (let y = -10; y <= h + 10; y += 9) {
+          const x = bx * w + Math.sin(y * 0.05 + bx * 20) * 7;
+          if (y < 0) ctx.moveTo(x, y + oy); else ctx.lineTo(x, y + oy);
+        }
+        ctx.stroke();
+      }
     }
   });
   tex.wrapU = Texture.WRAP_ADDRESSMODE;
   tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  tex.uScale = 0.8;
-  tex.vScale = 90;
+  tex.uScale = 1;
+  tex.vScale = 64;
   tex.hasAlpha = true;
   const mat = new StandardMaterial(name + "Mat", scene);
   mat.diffuseTexture = tex;
@@ -1533,9 +1966,10 @@ export function wetSandMaterial(scene: Scene, name = "wetSand"): StandardMateria
     ctx.clearRect(0, 0, w, h);
     const g = ctx.createLinearGradient(0, 0, w, 0);
     g.addColorStop(0.0, "rgba(72,62,46,0)");
-    g.addColorStop(0.45, "rgba(62,53,40,0.55)");
-    g.addColorStop(0.75, "rgba(48,41,31,0.92)");
-    g.addColorStop(1.0, "rgba(40,35,27,0.98)");
+    g.addColorStop(0.32, "rgba(66,56,42,0.55)");
+    g.addColorStop(0.62, "rgba(52,44,33,0.88)");
+    g.addColorStop(0.85, "rgba(40,35,27,0.97)");
+    g.addColorStop(1.0, "rgba(34,30,24,0.99)");
     ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
     // damp mottling + glints along the wash
     for (let i = 0; i < 240; i++) {
@@ -1556,7 +1990,7 @@ export function wetSandMaterial(scene: Scene, name = "wetSand"): StandardMateria
   mat.diffuseTexture = tex;
   mat.opacityTexture = tex;
   mat.useAlphaFromDiffuseTexture = true;
-  mat.diffuseColor = new Color3(0.55, 0.48, 0.37);
+  mat.diffuseColor = new Color3(0.48, 0.42, 0.32);
   mat.specularColor = new Color3(0.38, 0.4, 0.38);
   mat.specularPower = 48;
   mat.emissiveColor = new Color3(0.02, 0.018, 0.012);
