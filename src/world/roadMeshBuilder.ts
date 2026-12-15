@@ -128,6 +128,31 @@ export function getRoadAsphaltMaterial(
       ctx.fillRect(x, y, r() > 0.8 ? 3 : 2, r() > 0.8 ? 3 : 2);
     }
 
+    // Phase-5b oil stains: dark elongated drips along the travel direction
+    for (let i = 0; i < 9; i++) {
+      const ox = r() * W, oy = r() * H;
+      const og = ctx.createRadialGradient(ox, oy, 1, ox, oy, 26 + r() * 44);
+      og.addColorStop(0, `rgba(16,18,21,${0.20 + r() * 0.14})`);
+      og.addColorStop(1, "rgba(16,18,21,0)");
+      ctx.fillStyle = og;
+      ctx.beginPath(); ctx.ellipse(ox, oy, 9 + r() * 15, 30 + r() * 64, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    // Phase-5b edge grime: dark moisture/dirt wash creeping in from both
+    // asphalt edges + green moss speckle on the outer shoulder bands
+    for (const edgeX of [0, W]) {
+      const eg = ctx.createLinearGradient(edgeX, 0, edgeX === 0 ? 42 : W - 42, 0);
+      eg.addColorStop(0, "rgba(24,26,24,0.40)");
+      eg.addColorStop(1, "rgba(24,26,24,0)");
+      ctx.fillStyle = eg;
+      ctx.fillRect(edgeX === 0 ? 0 : W - 42, 0, 42, H);
+    }
+    for (let i = 0; i < 900; i++) {
+      const onLeft = r() < 0.5;
+      const mx = onLeft ? r() * 34 : W - r() * 34;
+      ctx.fillStyle = `rgba(${38 + r() * 20 | 0},${58 + r() * 26 | 0},${30 + r() * 16 | 0},${0.12 + r() * 0.22})`;
+      ctx.fillRect(mx, r() * H, 2 + r() * 3, 2 + r() * 3);
+    }
+
     // Subtle patched tarmac repairs & hairline tar-sealed cracks
     for (let i = 0; i < 12; i++) {
       ctx.fillStyle = r() > 0.5 ? "rgba(52,56,62,0.22)" : "rgba(86,91,96,0.14)";
@@ -243,6 +268,8 @@ export function getShoulderMaterial(scene: Scene): StandardMaterial {
     m.diffuseTexture = t;
     m.diffuseColor = new Color3(0.68, 0.67, 0.62);
     m.specularColor = new Color3(0.05, 0.05, 0.05);
+    m.bumpTexture = t;
+    m.bumpTexture.level = 0.4;
     m.maxSimultaneousLights = 6;
     return m;
   });
@@ -327,6 +354,24 @@ export function getShotcreteRetainingMaterial(scene: Scene): StandardMaterial {
         ctx.fillStyle = "rgba(32,36,28,0.38)";
         ctx.fillRect(cx - 5, cy + 6, 10, 34); // dark moisture drip streak below weep pipe
       }
+    }
+    // Phase-5b wall-foot moss gradient (canvas left = u near 0 = wall base in
+    // the retaining-wall UV layout) + horizontal rain drip streaks running
+    // down-face from the lattice beams toward the footing.
+    const mossGrad = ctx.createLinearGradient(0, 0, S * 0.30, 0);
+    mossGrad.addColorStop(0, "rgba(26,44,20,0.55)");
+    mossGrad.addColorStop(1, "rgba(26,44,20,0)");
+    ctx.fillStyle = mossGrad;
+    ctx.fillRect(0, 0, S * 0.30, S);
+    for (let i = 0; i < 1500; i++) {
+      const mx = Math.pow(r(), 1.6) * S * 0.42;
+      ctx.fillStyle = `rgba(${30 + r() * 22 | 0},${56 + r() * 30 | 0},${24 + r() * 18 | 0},${0.15 + r() * 0.3})`;
+      ctx.fillRect(mx, r() * S, 2 + r() * 4, 2 + r() * 4);
+    }
+    for (let i = 0; i < 26; i++) {
+      const dy0 = r() * S;
+      ctx.fillStyle = `rgba(28,32,28,${0.10 + r() * 0.16})`;
+      ctx.fillRect(S * (0.25 + r() * 0.3), dy0, S * (0.3 + r() * 0.45), 2 + r() * 4);
     }
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.WRAP_ADDRESSMODE;
@@ -459,8 +504,45 @@ export function getTunnelVaultMaterial(scene: Scene): StandardMaterial {
 /** Lower tiled concrete tunnel dado wall with realistic lower exhaust grime. */
 export function getTunnelDadoMaterial(scene: Scene): StandardMaterial {
   return MaterialRegistry.forScene(scene).getOrCreate("tunnelDadoMat", () => {
+    const S = 256;
+    const tex = new DynamicTexture("tunnelDadoTex", { width: S, height: S }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const r = mulberry32(88123);
+    ctx.fillStyle = "#565c60";
+    ctx.fillRect(0, 0, S, S);
+    // Glazed tile joints (2 rows per tile) + tonal variation per tile
+    for (let ty = 0; ty < 2; ty++) {
+      for (let tx = 0; tx < 2; tx++) {
+        ctx.fillStyle = `rgba(${70 + r() * 22 | 0},${76 + r() * 22 | 0},${80 + r() * 20 | 0},0.35)`;
+        ctx.fillRect(tx * (S / 2) + 2, ty * (S / 2) + 2, S / 2 - 4, S / 2 - 4);
+      }
+    }
+    ctx.strokeStyle = "rgba(22,26,30,0.65)";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(1, 1, S - 2, S - 2);
+    ctx.beginPath(); ctx.moveTo(0, S / 2); ctx.lineTo(S, S / 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(S / 2, 0); ctx.lineTo(S / 2, S); ctx.stroke();
+    // Exhaust soot wash rising from the roadway (canvas bottom = v0 = wall base)
+    const soot = ctx.createLinearGradient(0, S * 0.45, 0, S);
+    soot.addColorStop(0, "rgba(14,15,17,0)");
+    soot.addColorStop(1, "rgba(14,15,17,0.62)");
+    ctx.fillStyle = soot;
+    ctx.fillRect(0, S * 0.45, S, S * 0.55);
+    for (let i = 0; i < 260; i++) {
+      ctx.fillStyle = `rgba(18,20,20,${0.10 + r() * 0.25})`;
+      ctx.fillRect(r() * S, S * 0.55 + r() * S * 0.45, 2 + r() * 5, 2 + r() * 5);
+    }
+    // Faint vertical water drips down the glazed tiles
+    for (let i = 0; i < 18; i++) {
+      ctx.fillStyle = `rgba(30,34,32,${0.12 + r() * 0.15})`;
+      ctx.fillRect(r() * S, r() * S * 0.3, 2, 40 + r() * 110);
+    }
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.update();
     const m = new StandardMaterial("tunnelDadoMat", scene);
-    m.diffuseColor = Color3.FromHexString("#5c6266");
+    m.diffuseTexture = tex;
+    m.diffuseColor = Color3.FromHexString("#9aa0a4");
     m.emissiveColor = new Color3(0.025, 0.026, 0.024);
     m.specularColor = new Color3(0.22, 0.22, 0.24);
     m.specularPower = 38;
@@ -1541,6 +1623,7 @@ export function buildTunnelBundle(
     const pos: number[] = [];
     const norm: number[] = [];
     const idx: number[] = [];
+    const uvs: number[] = [];
     let vOff = 0;
 
     for (const side of [-1, 1] as const) {
@@ -1551,6 +1634,7 @@ export function buildTunnelBundle(
         [side * innerHW, 0.36],
         [side * innerHW, springY + 0.05],
       ];
+      const profV = [0.0, 0.16, 0.18, 1.0];
       const P = prof.length;
       for (let i = 0; i < n; i++) {
         const s = samples[i];
@@ -1558,6 +1642,7 @@ export function buildTunnelBundle(
           const [lx, ly] = prof[p];
           pos.push(s.x + s.rx * lx, s.y + ly, s.z + s.rz * lx);
           norm.push(-s.rx * side * 0.85, 0.45, -s.rz * side * 0.85);
+          uvs.push(s.s * 0.09, profV[p]);
         }
         if (i < n - 1) {
           const a = vOff + i * P;
@@ -1575,6 +1660,7 @@ export function buildTunnelBundle(
     const vd = new VertexData();
     vd.positions = pos;
     vd.normals = norm;
+    vd.uvs = uvs;
     vd.indices = idx;
     vd.applyToMesh(dado, false);
     dado.material = dadoMat;

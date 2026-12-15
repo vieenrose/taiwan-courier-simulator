@@ -772,6 +772,23 @@ export function concreteMaterial(scene: Scene, name: string, base = "#9a9a94"): 
         const x = r() * w;
         ctx.fillRect(x, r() * h * 0.4, 3 + r() * 8, 60 + r() * 220);
       }
+      // Phase-5b drip masks + foot moss: dark rain runs from panel joints and
+      // a damp algae/splash gradient rising from the wall base (canvas bottom)
+      for (let i = 0; i < 22; i++) {
+        const x = r() * w;
+        ctx.fillStyle = `rgba(34,38,34,${0.12 + r() * 0.18})`;
+        ctx.fillRect(x, r() * h * 0.25, 2 + r() * 5, 90 + r() * 260);
+      }
+      const footMoss = ctx.createLinearGradient(0, h * 0.62, 0, h);
+      footMoss.addColorStop(0, "rgba(32,52,26,0)");
+      footMoss.addColorStop(1, "rgba(32,52,26,0.5)");
+      ctx.fillStyle = footMoss;
+      ctx.fillRect(0, h * 0.62, w, h * 0.38);
+      for (let i = 0; i < 1400; i++) {
+        const my = h - Math.pow(r(), 1.7) * h * 0.4;
+        ctx.fillStyle = `rgba(${34 + r() * 24 | 0},${62 + r() * 32 | 0},${28 + r() * 18 | 0},${0.14 + r() * 0.28})`;
+        ctx.fillRect(r() * w, my, 2 + r() * 4, 2 + r() * 4);
+      }
       // formwork panel seams + tie holes
       ctx.strokeStyle = "rgba(40,40,38,0.4)";
       ctx.lineWidth = 2;
@@ -1368,8 +1385,16 @@ export function depotApronMaterial(scene: Scene, name = "depotApronA"): SurfaceM
       ctx.ellipse(r() * w, r() * h, 26 + r() * 110, 18 + r() * 70, r() * 3, 0, Math.PI * 2);
       ctx.fill();
     }
+    // Phase-5b edge moss creeping in from the apron borders
+    for (let i = 0; i < 2600; i++) {
+      const sideSel = r();
+      const ex = sideSel < 0.3 ? r() * w * 0.06 : sideSel < 0.6 ? w - r() * w * 0.06 : r() * w;
+      const ey = sideSel < 0.6 ? r() * h : (r() < 0.5 ? r() * h * 0.06 : h - r() * h * 0.06);
+      ctx.fillStyle = `rgba(${40 + r() * 22 | 0},${64 + r() * 30 | 0},${30 + r() * 16 | 0},${0.10 + r() * 0.22})`;
+      ctx.fillRect(ex, ey, 2 + r() * 4, 2 + r() * 4);
+    }
     // subtle weathered oil drips (irregular low-opacity patches, never giant blurry discs)
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 30; i++) {
       const x = r() * w, y = r() * h, rad = 8 + r() * 18;
       const g = ctx.createRadialGradient(x, y, 1, x, y, rad);
       g.addColorStop(0, "rgba(22,22,24,0.26)");
@@ -1380,7 +1405,7 @@ export function depotApronMaterial(scene: Scene, name = "depotApronA"): SurfaceM
     }
     // tire arcs (slow-speed yard manoeuvring marks)
     ctx.lineCap = "round";
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 13; i++) {
       ctx.strokeStyle = `rgba(30,30,32,${0.10 + r() * 0.14})`;
       ctx.lineWidth = 7 + r() * 6;
       ctx.beginPath();
