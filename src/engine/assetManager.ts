@@ -101,6 +101,11 @@ export class AssetManager {
     return this.spawnedInstanceTotal;
   }
 
+  /** Count manually thin-instanced GLB placements (e.g. merged km posts) in the same telemetry total. */
+  noteExternalInstances(count: number): void {
+    this.spawnedInstanceTotal += Math.max(0, Math.floor(count));
+  }
+
   /**
    * Load a binary glTF 2.0 `.glb` asset as a reusable Babylon `AssetContainer`.
    * Resolves relative to `import.meta.env.BASE_URL` so `--base ./` deployments work cleanly.

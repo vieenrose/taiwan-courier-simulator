@@ -542,6 +542,7 @@ export class World implements IWorldMap {
           ).copyToArray(buf, i * 16);
         });
         kmMesh.thinInstanceSetBuffer("matrix", buf, 16, true);
+        assetManager.noteExternalInstances(kmTransforms.length);
         kmMesh.thinInstanceRefreshBoundingInfo(false);
         kmMesh.receiveShadows = true;
         kmMesh.isPickable = false;

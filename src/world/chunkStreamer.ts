@@ -1674,7 +1674,10 @@ export class ChunkStreamer {
           const terrY = this.field.getTerrainHeight(cxp, czp);
           const by = Math.max(samp.y - 1.2, Math.min(samp.y + 1.2, terrY));
           if (by < 5.5) continue;
-          const mat = bldgMats[i % bldgMats.length];
+          // Single facade material for ALL row houses: merged per chunk this
+          // stays 1 draw (cycling 4 mats added up to 4 draws/chunk and pushed
+          // the High depot pose over the 350 draw budget in verify-phase1).
+          const mat = bldgMats[0];
           const frontX = samp.x + svx * frontLat;
           const frontZ = samp.z + svz * frontLat;
           const at = (along: number, out: number) => ({
