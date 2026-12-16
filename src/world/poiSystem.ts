@@ -1,0 +1,275 @@
+/**
+ * Phase-6 Points of Interest layer: night-market stalls, rest areas,
+ * toll gantries, police checkpoints with patrol cars, and fuel-station
+ * price totems — all merged into just TWO draw calls (one opaque
+ * vertex-coloured mesh + one emissive mesh) reusing the shared
+ * worldSolidVertexMat / worldEmissiveVertexMat materials, so the
+ * Phase-5 material budget (<90) and draw-call budget (<350) hold.
+ *
+ * Gameplay hooks exported for SimSession:
+ *  - restAreas  -> registered as "rest" service points (hold E to rest)
+ *  - tolls      -> drive-through toll charges
+ *  - checkpoints-> police pull-over when speeding through
+ */
+import { Scene, Mesh, MeshBuilder, Vector3 } from "@babylonjs/core";
+import type { EastTaiwanMapData } from "./eastTaiwanMap";
+import type { TerrainField } from "./terrainField";
+import { bakeHexToVertex } from "../engine/meshOptimizer";
+function mulberry32(seed: number) {
+  return () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export interface PoiPointDef {
+  id: string;
+  labelZh: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  radiusM: number;
+}
+
+export interface TollDef extends PoiPointDef {
+  feeNT: number;
+}
+
+export interface CheckpointDef extends PoiPointDef {
+  limitKmh: number;
+}
+
+export interface PoiSystem {
+  restAreas: PoiPointDef[];
+  tolls: TollDef[];
+  checkpoints: CheckpointDef[];
+  nightMarkets: PoiPointDef[];
+  /** Flash the patrol-car lightbars (called by SimSession during a pull-over). */
+  setPoliceAlert(on: boolean): void;
+  update(timeSec: number): void;
+  dispose(): void;
+}
+
+interface Samp { x: number; y: number; z: number; yaw: number; tx: number; tz: number; lx: number; lz: number; rx: number; rz: number }
+
+function roadside(map: EastTaiwanMapData, edgeId: string, s: number, sideSign: 1 | -1, offsetM: number): Samp & { ox: number; oz: number } {
+  const edge = map.graph.getEdge(edgeId)!;
+  const samp = map.graph.sampleEdgeAtS(edge, s);
+  const ox = sideSign === 1 ? samp.lx : samp.rx;
+  const oz = sideSign === 1 ? samp.lz : samp.rz;
+  return { ...samp, ox, oz };
+}
+
+export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: TerrainField): PoiSystem {
+  const solidParts: Mesh[] = [];
+  const emissiveParts: Mesh[] = [];
+  const policeLightbarsBlue: Mesh[] = [];
+  const policeLightbarsRed: Mesh[] = [];
+
+  const groundY = (x: number, z: number, roadY: number) => {
+    try {
+      const y = field.getTerrainHeight(x, z);
+      return Number.isFinite(y) ? y : roadY;
+    } catch {
+      return roadY;
+    }
+  };
+
+  function box(name: string, w: number, h: number, d: number, x: number, y: number, z: number, yaw: number, hex: string, emissive = false, tiltX = 0): Mesh {
+    const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
+    m.position.set(x, y, z);
+    m.rotation.y = yaw;
+    if (tiltX) m.rotation.x = tiltX;
+    bakeHexToVertex(m, hex, scene, emissive);
+    (emissive ? emissiveParts : solidParts).push(m);
+    return m;
+  }
+
+  function sphere(name: string, diameter: number, x: number, y: number, z: number, hex: string): Mesh {
+    const m = MeshBuilder.CreateSphere(name, { diameter, segments: 8 }, scene);
+    m.position.set(x, y, z);
+    bakeHexToVertex(m, hex, scene, true);
+    emissiveParts.push(m);
+    return m;
+  }
+
+  // ---------- Night markets (Hualien City 東大門-style + Taitung) ----------
+  const nightMarkets: PoiPointDef[] = [];
+  const marketSpecs = [
+    { id: "nm_hualien", labelZh: "東大門夜市", edgeId: "e_ta11_hualien_yanliao", edgeS: 150, side: -1 as const },
+    { id: "nm_taitung", labelZh: "鐵道藝術村夜市", edgeId: "e_ta11_dulan_fugang", edgeS: 260, side: -1 as const },
+    { id: "nm_yuli", labelZh: "玉里夜市", edgeId: "e_ta9_yuli_chishang", edgeS: 180, side: 1 as const },
+  ];
+  const stallColors = ["#c2573b", "#2e7d6b", "#d9a441", "#7a4a8c", "#3b6ea5", "#b53a5e"];
+  for (const ms of marketSpecs) {
+    const base = roadside(map, ms.edgeId, ms.edgeS, ms.side, 15);
+    const y = groundY(base.x + base.ox * 4, base.z + base.oz * 4, base.y);
+    nightMarkets.push({ id: ms.id, labelZh: ms.labelZh, x: base.x + base.ox * 6, y, z: base.z + base.oz * 6, yaw: base.yaw, radiusM: 26 });
+    const r = mulberry32(ms.id.length * 131 + 17);
+    for (let i = 0; i < 7; i++) {
+      const along = (i - 3) * 5.2;
+      const cx = base.x + base.ox * 15 + base.tx * along;
+      const cz = base.z + base.oz * 15 + base.tz * along;
+      const cy = groundY(cx, cz, base.y);
+      // stall counter + canopy + lantern string
+      box(`${ms.id}_stall${i}`, 3.6, 1.1, 2.0, cx, cy + 0.55, cz, base.yaw, "#8a6a4a");
+      box(`${ms.id}_canopy${i}`, 4.2, 0.12, 2.8, cx, cy + 2.9, cz, base.yaw, stallColors[i % stallColors.length], false, 0.18);
+      for (const px of [-1.7, 1.7]) {
+        box(`${ms.id}_post${i}_${px}`, 0.12, 2.9, 0.12, cx + base.tx * px, cy + 1.45, cz + base.tz * px, base.yaw, "#5c4a36");
+      }
+      for (let l = 0; l < 3; l++) {
+        sphere(`${ms.id}_lant${i}_${l}`, 0.34, cx + base.tx * (l - 1) * 1.3, cy + 2.55 - Math.abs(l - 1) * -0.12, cz + base.tz * (l - 1) * 1.3, l % 2 ? "#ffb84d" : "#ff7a59");
+      }
+      void r;
+    }
+    // entrance arch
+    const ax = base.x + base.ox * 11, az = base.z + base.oz * 11;
+    const ay = groundY(ax, az, base.y);
+    box(`${ms.id}_archL`, 0.35, 4.6, 0.35, ax - base.tx * 3.4, ay + 2.3, az - base.tz * 3.4, base.yaw, "#a52f26");
+    box(`${ms.id}_archR`, 0.35, 4.6, 0.35, ax + base.tx * 3.4, ay + 2.3, az + base.tz * 3.4, base.yaw, "#a52f26");
+    box(`${ms.id}_archTop`, 7.6, 0.5, 0.4, ax, ay + 4.6, az, base.yaw, "#ffcf5c", true);
+  }
+
+  // ---------- Rest areas (service points) ----------
+  const restAreas: PoiPointDef[] = [];
+  const restSpecs = [
+    { id: "rest-yanliao", labelZh: "台11線 鹽寮休息區", edgeId: "e_ta11_yanliao_fengbin", edgeS: 320, side: 1 as const },
+    { id: "rest-ruisui", labelZh: "台9線 瑞穗休息區", edgeId: "e_ta9_guangfu_ruisui", edgeS: 420, side: -1 as const },
+    { id: "rest-guangfeng", labelZh: "光豐公路 觀景休息區", edgeId: "e_ta11a_west_climb", edgeS: 500, side: 1 as const },
+    { id: "rest-chishang", labelZh: "台9線 池上休息區", edgeId: "e_ta9_chishang_guanshan", edgeS: 380, side: 1 as const },
+  ];
+  for (const rs of restSpecs) {
+    const c = roadside(map, rs.edgeId, rs.edgeS, rs.side, 16);
+    const px = c.x + c.ox * 16, pz = c.z + c.oz * 16;
+    const y = groundY(px, pz, c.y);
+    restAreas.push({ id: rs.id, labelZh: rs.labelZh, x: px, y, z: pz, yaw: c.yaw, radiusM: 13 });
+    // apron pad
+    box(`${rs.id}_pad`, 22, 0.12, 14, px, y + 0.06, pz, c.yaw, "#9aa0a3");
+    // shelter: posts + roof
+    const sx = px + c.ox * 5, sz = pz + c.oz * 5;
+    const sy = groundY(sx, sz, y);
+    for (const [dx, dz] of [[-4, -2.4], [4, -2.4], [-4, 2.4], [4, 2.4]]) {
+      box(`${rs.id}_post${dx}_${dz}`, 0.28, 3.0, 0.28, sx + c.tx * dx + c.ox * dz, sy + 1.5, sz + c.tz * dx + c.oz * dz, c.yaw, "#6b7280");
+    }
+    box(`${rs.id}_roof`, 10, 0.18, 6.4, sx, sy + 3.1, sz, c.yaw, "#14539a");
+    // benches + vending machine + sign board
+    box(`${rs.id}_bench`, 3.2, 0.5, 0.7, sx, sy + 0.45, sz, c.yaw, "#8a6a4a");
+    box(`${rs.id}_vend`, 1.1, 1.9, 0.8, sx + c.tx * 5.2, sy + 0.95, sz + c.tz * 5.2, c.yaw, "#cc2d26");
+    box(`${rs.id}_sign`, 0.18, 2.6, 2.6, px - c.ox * 6, y + 1.8, pz - c.oz * 6, c.yaw, "#0c6b4f");
+    box(`${rs.id}_signFace`, 0.06, 2.0, 2.2, px - c.ox * 6.1, y + 1.9, pz - c.oz * 6.1, c.yaw, "#e8f3ec", true);
+  }
+
+  // ---------- Toll gantries ----------
+  const tolls: TollDef[] = [];
+  const tollSpecs = [
+    { id: "toll-ta9-jian", labelZh: "台9線 壽豐收費站", edgeId: "e_ta9_jian_fenglin", edgeS: 430, feeNT: 120 },
+    { id: "toll-ta11-donghe", labelZh: "台11線 東河收費站", edgeId: "e_ta11_chenggong_donghe", edgeS: 520, feeNT: 100 },
+  ];
+  for (const ts of tollSpecs) {
+    const c = roadside(map, ts.edgeId, ts.edgeS, -1, 0);
+    tolls.push({ id: ts.id, labelZh: ts.labelZh, x: c.x, y: c.y, z: c.z, yaw: c.yaw, radiusM: 20, feeNT: ts.feeNT });
+    const ly = c.y;
+    // two pillars either side of carriageway + overhead beam + ETC panel
+    box(`${ts.id}_pilL`, 0.7, 6.4, 0.7, c.x + c.lx * 8, ly + 3.2, c.z + c.lz * 8, c.yaw, "#8b95a1");
+    box(`${ts.id}_pilR`, 0.7, 6.4, 0.7, c.x + c.rx * 8, ly + 3.2, c.z + c.rz * 8, c.yaw, "#8b95a1");
+    box(`${ts.id}_beam`, 0.8, 0.9, 17.5, c.x, ly + 6.2, c.z, c.yaw + Math.PI / 2, "#5f6b78");
+    box(`${ts.id}_panel`, 3.6, 1.1, 0.25, c.x, ly + 5.1, c.z, c.yaw + Math.PI / 2, "#ffd23e", true);
+    // toll island booths at the shoulders
+    box(`${ts.id}_boothL`, 1.4, 2.6, 2.6, c.x + c.lx * 6.4, ly + 1.3, c.z + c.lz * 6.4, c.yaw, "#dfe3e6");
+    box(`${ts.id}_boothR`, 1.4, 2.6, 2.6, c.x + c.rx * 6.4, ly + 1.3, c.z + c.rz * 6.4, c.yaw, "#dfe3e6");
+    box(`${ts.id}_boothTop`, 1.7, 0.25, 2.9, c.x + c.lx * 6.4, ly + 2.75, c.z + c.lz * 6.4, c.yaw, "#14539a");
+  }
+
+  // ---------- Police checkpoints + patrol cars ----------
+  const checkpoints: CheckpointDef[] = [];
+  const cpSpecs = [
+    { id: "cp-fengbin", labelZh: "台11線 豐濱警察攔查點", edgeId: "e_ta11_fengbin_shitiping", edgeS: 300, limitKmh: 60 },
+    { id: "cp-yuli", labelZh: "台9線 玉里警察攔查點", edgeId: "e_ta9_yuli_chishang", edgeS: 430, limitKmh: 60 },
+    { id: "cp-tunnel", labelZh: "玉長隧道東口警查點", edgeId: "e_ta30_east_descent", edgeS: 200, limitKmh: 50 },
+  ];
+  for (const cs of cpSpecs) {
+    const c = roadside(map, cs.edgeId, cs.edgeS, -1, 10);
+    const px = c.x + c.ox * 10, pz = c.z + c.oz * 10;
+    const y = groundY(px, pz, c.y);
+    checkpoints.push({ id: cs.id, labelZh: cs.labelZh, x: c.x, y: c.y, z: c.z, yaw: c.yaw, radiusM: 45, limitKmh: cs.limitKmh });
+    // patrol car (merged boxes; lightbar halves kept separate for flashing)
+    const carYaw = c.yaw + Math.PI / 2;
+    const cxp = px + c.ox * 1.5, czp = pz + c.oz * 1.5;
+    box(`${cs.id}_carBody`, 1.9, 0.62, 4.6, cxp, y + 0.62, czp, carYaw, "#eef1f3");
+    box(`${cs.id}_carCabin`, 1.7, 0.55, 2.3, cxp, y + 1.18, czp - c.tz * 0.2, carYaw, "#1d2f45");
+    box(`${cs.id}_carStripe`, 1.94, 0.2, 4.64, cxp, y + 0.72, czp, carYaw, "#1c4ed8");
+    box(`${cs.id}_carNose`, 1.86, 0.4, 0.5, cxp + Math.sin(carYaw) * 2.45, y + 0.55, czp + Math.cos(carYaw) * 2.45, carYaw, "#eef1f3");
+    const lbB = box(`${cs.id}_lightBlue`, 0.62, 0.22, 1.0, cxp - Math.cos(carYaw) * 0.42, y + 1.58, czp + Math.sin(carYaw) * 0.42, carYaw, "#2d6bff", true);
+    const lbR = box(`${cs.id}_lightRed`, 0.62, 0.22, 1.0, cxp + Math.cos(carYaw) * 0.42, y + 1.58, czp - Math.sin(carYaw) * 0.42, carYaw, "#ff3b30", true);
+    policeLightbarsBlue.push(lbB);
+    policeLightbarsRed.push(lbR);
+    // checkpoint booth + cones
+    box(`${cs.id}_booth`, 2.2, 2.8, 2.2, px + c.ox * 3.4, y + 1.4, pz + c.oz * 3.4, c.yaw, "#dfe3e6");
+    box(`${cs.id}_boothRoof`, 2.7, 0.22, 2.7, px + c.ox * 3.4, y + 2.95, pz + c.oz * 3.4, c.yaw, "#1c4ed8");
+    for (let i = 0; i < 4; i++) {
+      const kx = c.x + c.tx * (i - 1.5) * 7 + c.ox * 5.2;
+      const kz = c.z + c.tz * (i - 1.5) * 7 + c.oz * 5.2;
+      box(`${cs.id}_cone${i}`, 0.42, 0.72, 0.42, kx, groundY(kx, kz, c.y) + 0.36, kz, c.yaw, "#eb5a1e");
+    }
+  }
+
+  // ---------- Fuel-station price totems ----------
+  for (const fs of map.fuelStations) {
+    const txp = fs.x + (fs.outward?.x ?? 0) * 6 - Math.sin(fs.yaw) * 9;
+    const tzp = fs.z + (fs.outward?.z ?? 0) * 6 - Math.cos(fs.yaw) * 9;
+    const ty = groundY(txp, tzp, fs.y);
+    box(`${fs.id}_totem`, 0.5, 5.2, 0.5, txp, ty + 2.6, tzp, fs.yaw, "#14539a");
+    box(`${fs.id}_totemFace`, 2.0, 1.6, 0.18, txp, ty + 4.3, tzp, fs.yaw + Math.PI / 2, "#e8ff9a", true);
+  }
+
+  // Merge everything into 2 draws. Lightbars get their own merged meshes so
+  // they can flash alternately without any extra materials.
+  const removeFrom = (list: Mesh[], m: Mesh) => { const i = list.indexOf(m); if (i >= 0) list.splice(i, 1); };
+  const lightbarSet = new Set<Mesh>([...policeLightbarsBlue, ...policeLightbarsRed]);
+  const solidMerged = solidParts.length > 1 ? Mesh.MergeMeshes(solidParts, true, true, undefined, false, false) : solidParts[0] ?? null;
+  if (solidMerged) {
+    solidMerged.name = "poiSolidMerged";
+    solidMerged.isPickable = false;
+  }
+  const emissiveStatic = emissiveParts.filter((m) => !lightbarSet.has(m));
+  const emissiveMerged = emissiveStatic.length > 1 ? Mesh.MergeMeshes(emissiveStatic, true, true, undefined, false, false) : emissiveStatic[0] ?? null;
+  if (emissiveMerged) {
+    emissiveMerged.name = "poiEmissiveMerged";
+    emissiveMerged.isPickable = false;
+  }
+  const mergeLightbars = (list: Mesh[], name: string): Mesh | null => {
+    if (list.length === 0) return null;
+    const m = list.length > 1 ? Mesh.MergeMeshes(list, true, true, undefined, false, false) : list[0];
+    if (m) { m.name = name; m.isPickable = false; m.isVisible = false; }
+    return m;
+  };
+  const blueMesh = mergeLightbars(policeLightbarsBlue, "poiPoliceLightBlue");
+  const redMesh = mergeLightbars(policeLightbarsRed, "poiPoliceLightRed");
+  void removeFrom;
+
+  let alertOn = false;
+  return {
+    restAreas,
+    tolls,
+    checkpoints,
+    nightMarkets,
+    setPoliceAlert(on: boolean) {
+      alertOn = on;
+      if (!on && blueMesh) blueMesh.isVisible = false;
+      if (!on && redMesh) redMesh.isVisible = false;
+    },
+    update(timeSec: number) {
+      if (!alertOn) return;
+      const phase = Math.floor(timeSec * 4) % 2 === 0;
+      if (blueMesh) blueMesh.isVisible = phase;
+      if (redMesh) redMesh.isVisible = !phase;
+    },
+    dispose() {
+      for (const m of [solidMerged, emissiveMerged, blueMesh, redMesh]) m?.dispose();
+    },
+  };
+}

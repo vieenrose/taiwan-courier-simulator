@@ -712,6 +712,11 @@ export function getEastTaiwanMap(): EastTaiwanMapData {
     { id: "town_yuli", nameZh: "玉里鎮", nameEn: "Yuli", edgeId: "e_ta9_yuli_chishang", edgeS: 100, radiusM: 180, density: 0.9 },
     { id: "town_chishang", nameZh: "池上鄉", nameEn: "Chishang", edgeId: "e_ta9_chishang_guanshan", edgeS: 90, radiusM: 160, density: 0.75 },
     { id: "town_guanshan", nameZh: "關山鎮", nameEn: "Guanshan", edgeId: "e_ta9_guanshan_taitung", edgeS: 80, radiusM: 140, density: 0.7 },
+    // Phase-6: 4 additional small towns (modular shophouse clusters via the chunk town builder)
+    { id: "town_xincheng", nameZh: "新城鄉", nameEn: "Xincheng", edgeId: "e_ta11_hualien_yanliao", edgeS: 420, radiusM: 150, density: 0.7 },
+    { id: "town_shoufeng", nameZh: "壽豐鄉", nameEn: "Shoufeng", edgeId: "e_ta9_jian_fenglin", edgeS: 300, radiusM: 150, density: 0.75 },
+    { id: "town_fuli", nameZh: "富里鄉", nameEn: "Fuli", edgeId: "e_ta9_yuli_chishang", edgeS: 700, radiusM: 140, density: 0.65 },
+    { id: "town_beinan", nameZh: "卑南鄉", nameEn: "Beinan", edgeId: "e_ta9_guanshan_taitung", edgeS: 650, radiusM: 140, density: 0.65 },
   ];
 
   const towns: TownZoneDef[] = townSpecs.map((ts) => {

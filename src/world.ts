@@ -36,6 +36,8 @@ import { buildOceanSystem, type OceanSystem } from "./world/oceanSystem";
 import { ChunkStreamer } from "./world/chunkStreamer";
 import { TrafficSystem, type GraphTrafficVehicle, type PlayerObstacleInfo } from "./world/trafficSystem";
 import { TrafficLightSystem } from "./world/trafficLights";
+import { buildPoiSystem, type PoiSystem } from "./world/poiSystem";
+import { stationFuelPriceNTperLitre } from "./career/phase6";
 import type { DockingBayPose } from "./career/dockingController";
 
 export interface DepotDef {
@@ -64,7 +66,9 @@ export interface Collider {
 export interface ServicePointDef {
   id: string;
   labelZh: string;
-  kind: "depot" | "fuel";
+  kind: "depot" | "fuel" | "rest";
+  /** Phase-6 per-station diesel price (NT$/L); depots use the eco-discounted base price. */
+  fuelPriceNTperLitre?: number;
   depotId?: string;
   x: number;
   y: number;
@@ -132,6 +136,7 @@ export class World implements IWorldMap {
   readonly chunkStreamer: ChunkStreamer;
   readonly trafficLights: TrafficLightSystem;
   readonly trafficSystem: TrafficSystem;
+  readonly poiSystem: PoiSystem;
 
   readonly totalLength: number;
   readonly depots: DepotDef[] = [];
@@ -212,6 +217,7 @@ export class World implements IWorldMap {
         id: fs.id,
         labelZh: fs.labelZh,
         kind: "fuel",
+        fuelPriceNTperLitre: stationFuelPriceNTperLitre(fs.id),
         x: fs.x,
         y: fs.y,
         z: fs.z,
@@ -243,6 +249,17 @@ export class World implements IWorldMap {
     this.chunkStreamer = new ChunkStreamer(scene, this.map, this.terrainField, {
       onShadowCastersChanged: (casters) => this.emitShadowCasters(casters),
     });
+
+    // Phase-6 POI layer: night markets, rest areas, tolls, police checkpoints (2 merged draws)
+    this.poiSystem = buildPoiSystem(scene, this.map, this.terrainField);
+    for (const ra of this.poiSystem.restAreas) {
+      this.servicePoints.push({
+        id: ra.id,
+        labelZh: `${ra.labelZh}（休息）`,
+        kind: "rest",
+        x: ra.x, y: ra.y, z: ra.z, radiusM: ra.radiusM, yaw: ra.yaw,
+      });
+    }
 
     // Spawn initial chunks synchronously around Hualien Port depot so boot frame is 100% populated
     const spawn = this.depots[0];
