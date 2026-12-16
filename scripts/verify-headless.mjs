@@ -449,9 +449,12 @@ try {
     after = await st();
     const litres = after.fuelLitres - before.fuelLitres;
     const spent = before.money - after.money;
-    const expected = litres * 30;
-    refuelInfo = { litres: +litres.toFixed(1), spent, expected: Math.round(expected) };
-    check("refuel zone restores litres and deducts NT$30/L", litres > 80 && Math.abs(spent - expected) <= 90, JSON.stringify(refuelInfo));
+    // Phase-6: roadside stations charge their own per-station price (±12% of NT$30 base,
+    // Eco-Driving discount applied) — the debug state exposes the effective price.
+    const stationPrice = before.servicePoints.find((x) => x.id === "fuel-roadside")?.fuelPriceNTperLitre ?? 30;
+    const expected = litres * stationPrice;
+    refuelInfo = { litres: +litres.toFixed(1), spent, expected: Math.round(expected), stationPrice };
+    check("refuel zone restores litres and deducts the station fuel price/L", litres > 80 && Math.abs(spent - expected) <= 90, JSON.stringify(refuelInfo));
   }
 
   // ---- collision damage (unloaded), then repair ---------------------------
@@ -517,10 +520,12 @@ try {
     await ev(`window.__tts.setAutopilot(false)`);
     sEnd = await st();
     const j = sEnd.job;
-    dirtyInfo.delivery = { gross: j.grossPay, cargoPen: j.cargoPenaltyNT, fatPen: j.fatiguePenaltyNT, fines: j.finesNT, net: j.netPay, moneyStart, moneyEnd: sEnd.money, lastFine: sEnd.lastFine };
-    check("itemised NET = gross - cargo - fatigue - fines (profile credited NET only)",
+    dirtyInfo.delivery = { gross: j.grossPay, cargoPen: j.cargoPenaltyNT, fatPen: j.fatiguePenaltyNT, fines: j.finesNT, claim: j.damageClaimNT, net: j.netPay, moneyStart, moneyEnd: sEnd.money, lastFine: sEnd.lastFine };
+    // Phase-6 settlement adds a cargo-damage CLAIM line on top of the %-of-pay penalty;
+    // NET identity now includes it (strict equality retained).
+    check("itemised NET = gross - cargo - fatigue - fines - claim (profile credited NET only)",
       sEnd.job.phase === "summary"
-      && j.netPay === Math.max(0, j.grossPay - j.cargoPenaltyNT - j.fatiguePenaltyNT - j.finesNT)
+      && j.netPay === Math.max(0, j.grossPay - j.cargoPenaltyNT - j.fatiguePenaltyNT - j.finesNT - (j.damageClaimNT ?? 0))
       && j.fatiguePenaltyNT === Math.round(j.grossPay * 0.10)
       && sEnd.money === moneyStart + j.netPay,
       JSON.stringify(dirtyInfo.delivery));

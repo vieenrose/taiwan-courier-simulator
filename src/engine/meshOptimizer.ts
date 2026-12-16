@@ -3,7 +3,7 @@ import {
 } from "@babylonjs/core";
 import { MaterialRegistry } from "./materialRegistry";
 
-function getWorldSolidVertexMat(scene: Scene, doubleSided: boolean): StandardMaterial {
+export function getWorldSolidVertexMat(scene: Scene, doubleSided: boolean): StandardMaterial {
   const key = doubleSided ? "worldSolidVertexMat_ds" : "worldSolidVertexMat";
   return MaterialRegistry.forScene(scene).getOrCreate(key, () => {
     const m = new StandardMaterial(key, scene);

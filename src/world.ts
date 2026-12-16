@@ -9,12 +9,13 @@ import {
   PhysicsShapeType,
   Matrix,
   Quaternion,
+  VertexBuffer,
 } from "@babylonjs/core";
 import { getContactBlobMaterial } from "./textures";
 import { wrapAngle, worldForwardFromYaw, worldRightFromYaw } from "./engine/coords";
 import type { AssetManager, SpawnGlbTransform } from "./engine/assetManager";
 import { MaterialRegistry } from "./engine/materialRegistry";
-import { bakeSolidColorToVertex } from "./engine/meshOptimizer";
+import { bakeHexToVertex, bakeSolidColorToVertex, getWorldSolidVertexMat } from "./engine/meshOptimizer";
 import type { IWorldMap, MinimapGeometry, RoadQueryResult } from "./systems/interfaces";
 import type { Obb2D } from "./physics/obbCollision";
 import type { DynamicPropCollider, PropHitEvent } from "./physics/vehiclePhysics";
@@ -492,15 +493,65 @@ export class World implements IWorldMap {
     }
 
     const kmAsset = await assetManager.loadGlb("models/taiwan-kilometre-post.glb");
-    const spawnedKm = assetManager.spawnGlbInstances(kmAsset, kmTransforms, {
-      namePrefix: "glbKmPost",
-      mode: "thin",
-      receiveShadows: true,
-      freezeWorldMatrix: true,
-    });
-    for (const m of spawnedKm.meshes) {
-      m.alwaysSelectAsActiveMesh = true;
-      this.glbPropMeshes.push(m);
+    // Phase-6 budget pack: the km-post GLB has NO materials (vertex colours +
+    // UVs only), so assign the shared vertex-colour material (preserving the
+    // baked per-part colours) and merge into ONE thin-instanced mesh
+    // (was 4 separate always-selected thin draws at every pose).
+    {
+      const proto = kmAsset.instantiateModelsToScene((n) => `glbKmPost_${n}`, false);
+      const protoRoot = new TransformNode("glbKmPost_thinRoot", this.scene);
+      for (const r of proto.rootNodes) r.parent = protoRoot;
+      protoRoot.setEnabled(true);
+      protoRoot.computeWorldMatrix(true);
+      const vertexMat = getWorldSolidVertexMat(this.scene, false);
+      const assignKmPart = (m: Mesh) => {
+        if (m.isVerticesDataPresent(VertexBuffer.ColorKind)) {
+          m.useVertexColors = true;
+          m.material = vertexMat;
+        } else {
+          bakeHexToVertex(m, "#cccccc", this.scene);
+        }
+      };
+      for (const r of proto.rootNodes) {
+        for (const m of r.getChildMeshes(false)) assignKmPart(m as Mesh);
+        if ((r as Mesh).getTotalVertices?.() > 0) assignKmPart(r as Mesh);
+      }
+      // Manual merge (mergeNodeChildrenByMaterial only sees DIRECT children
+      // of protoRoot; GLB parts are grandchildren under __root__).
+      const kmParts: Mesh[] = [];
+      for (const r of proto.rootNodes) {
+        if (r instanceof Mesh && r.getTotalVertices() > 0) kmParts.push(r);
+        for (const m of r.getChildMeshes(false)) kmParts.push(m as Mesh);
+      }
+      for (const m of kmParts) { m.computeWorldMatrix(true); m.parent = null; }
+      const kmMesh = kmParts.length > 0
+        ? Mesh.MergeMeshes(kmParts, true, true, undefined, false, true)
+        : null;
+      if (kmMesh) {
+        kmMesh.name = "glbKmPostMerged";
+        kmMesh.material = vertexMat;
+        kmMesh.useVertexColors = true;
+      }
+      if (kmMesh && kmTransforms.length > 0) {
+        const buf = new Float32Array(kmTransforms.length * 16);
+        kmTransforms.forEach((t, i) => {
+          Matrix.Compose(
+            new Vector3(1, 1, 1),
+            Quaternion.FromEulerAngles(0, t.ry ?? 0, 0),
+            new Vector3(t.x, t.y, t.z),
+          ).copyToArray(buf, i * 16);
+        });
+        kmMesh.thinInstanceSetBuffer("matrix", buf, 16, true);
+        kmMesh.thinInstanceRefreshBoundingInfo(false);
+        kmMesh.receiveShadows = true;
+        kmMesh.isPickable = false;
+        kmMesh.freezeWorldMatrix();
+        this.glbPropMeshes.push(kmMesh);
+        kmMesh.parent = null;
+      } else if (!kmMesh) {
+        for (const m of kmParts) m.dispose(false, false);
+      }
+      protoRoot.dispose(false, false);
     }
 
     this.emitShadowCasters(this.chunkStreamer.getActiveShadowCasters());
