@@ -167,18 +167,35 @@ try {
   await shot("p6-gas-station.jpg");
   await ev(`window.__tts.clearCamOverride()`);
 
-  // Night-market town pose (camera height sampled from the terrain field so it never sinks underground)
-  await ev(`window.__tts.teleportToPoi('nightMarket', 'nm_hualien')`);
-  await sleep(1200);
-  await ev(`(() => { const n = window.__tts.phase6().poi.nightMarkets.find(x=>x.id==='nm_hualien'); const tf = window.__tts.world.terrainField; const cx = n.x-18, cz = n.z+30; const cy = tf.getTerrainHeight(cx,cz)+7; const ty = tf.getTerrainHeight(n.x,n.z)+1.5; window.__tts.setCamOverride(cx, cy, cz, n.x+4, ty, n.z-2); })()`);
+  // Shophouse street pose: camera on the carriageway looking along the
+  // 玉里 town rows (arcade awnings + sign bands both sides)
+  await ev(`(() => { const e = window.__tts.world.graph.getEdge('e_ta9_yuli_chishang'); window.__tts.teleportToEdge('e_ta9_yuli_chishang', 85 / e.length, 1); })()`);
+  await sleep(1500);
+  await ev(`(() => { const w = window.__tts.world; const e = w.graph.getEdge('e_ta9_yuli_chishang'); const a = w.graph.sampleEdgeAtS(e, 62); const b = w.graph.sampleEdgeAtS(e, 150); window.__tts.setCamOverride(a.x - a.rx*4, a.y + 3.4, a.z - a.rz*4, b.x, b.y + 3.2, b.z); })()`);
   await sleep(900);
   await shot("p6-town.jpg");
+  await ev(`window.__tts.clearCamOverride(); window.__tts.snapCamera()`);
+
+  // Night-market pose (truck parked upstream so it cannot occlude the stalls)
+  await ev(`(() => { const e = window.__tts.world.graph.getEdge('e_ta11_hualien_yanliao'); window.__tts.teleportToEdge('e_ta11_hualien_yanliao', 60 / e.length, -1); })()`);
+  await sleep(1400);
+  await ev(`(() => { const w = window.__tts.world; const e = w.graph.getEdge('e_ta11_hualien_yanliao'); const s = w.graph.sampleEdgeAtS(e, 150); window.__tts.setCamOverride(s.x - s.tx*16 - s.lx*6, s.y + 5.5, s.z - s.tz*16 - s.lz*6, s.x + s.rx*13 + s.tx*4, s.y + 1.6, s.z + s.rz*13 + s.tz*4); })()`);
+  await sleep(900);
+  await shot("p6-night-market.jpg");
+  await ev(`window.__tts.clearCamOverride(); window.__tts.snapCamera()`);
+
+  // Speed-camera gantry pose (pole + warning sign + arm + housing over lane)
+  await ev(`(() => { const e = window.__tts.world.graph.getEdge('e_ta11_yanliao_fengbin'); window.__tts.teleportToEdge('e_ta11_yanliao_fengbin', (880 - 45) / e.length, 1); })()`);
+  await sleep(1200);
+  await ev(`(() => { const w = window.__tts.world; const e = w.graph.getEdge('e_ta11_yanliao_fengbin'); const s = w.graph.sampleEdgeAtS(e, 880); const cam = w.speedCameras.find(c=>c.id==='hwy-0'); window.__tts.setCamOverride(s.x - s.tx*20 + s.rx*9, s.y + 4.5, s.z - s.tz*20 + s.rz*9, cam.x, cam.y + 3, cam.z); })()`);
+  await sleep(900);
+  await shot("p6-speed-camera.jpg");
   await ev(`window.__tts.clearCamOverride(); window.__tts.snapCamera()`);
 
   // Police stop pose (lightbars flashing)
   await ev(`window.__tts.setTimeOfDay(10); window.__tts.teleportToPoi('checkpoint', 'cp-fengbin')`);
   await sleep(1200);
-  await ev(`(() => { const g = window.__tts.world.graph; const e = g.getEdge('e_ta11_fengbin_shitiping'); const smp = g.sampleEdgeAtS(e, 300); const tf = window.__tts.world.terrainField; const carX = smp.x + smp.rx*11.5, carZ = smp.z + smp.rz*11.5; const cx = carX - smp.tx*24 + smp.rx*11, cz = carZ - smp.tz*24 + smp.rz*11; const cy = tf.getTerrainHeight(cx,cz)+6; window.__tts.setPoliceAlert(true); window.__tts.setCamOverride(cx, cy, cz, carX + smp.tx*2, tf.getTerrainHeight(carX,carZ)+1, carZ + smp.tz*2); })()`);
+  await ev(`(() => { const g = window.__tts.world.graph; const e = g.getEdge('e_ta11_fengbin_shitiping'); const smp = g.sampleEdgeAtS(e, 300); const carX = smp.x + smp.rx*8.4, carZ = smp.z + smp.rz*8.4; window.__tts.setPoliceAlert(true); window.__tts.setCamOverride(smp.x - smp.tx*19 - smp.lx*2, smp.y + 4, smp.z - smp.tz*19 - smp.lz*2, carX, smp.y + 1.2, carZ); })()`);
   await sleep(500);
   await shot("p6-police-stop.jpg");
   await ev(`window.__tts.setPoliceAlert(false); window.__tts.clearCamOverride(); window.__tts.snapCamera()`);
