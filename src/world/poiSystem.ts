@@ -199,17 +199,20 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     // patrol car (merged boxes; lightbar halves kept separate for flashing)
     const carYaw = c.yaw + Math.PI / 2;
     const cxp = px + c.ox * 1.5, czp = pz + c.oz * 1.5;
-    box(`${cs.id}_carBody`, 1.9, 0.62, 4.6, cxp, y + 0.62, czp, carYaw, "#eef1f3");
-    box(`${cs.id}_carCabin`, 1.7, 0.55, 2.3, cxp, y + 1.18, czp - c.tz * 0.2, carYaw, "#1d2f45");
-    box(`${cs.id}_carStripe`, 1.94, 0.2, 4.64, cxp, y + 0.72, czp, carYaw, "#1c4ed8");
-    box(`${cs.id}_carNose`, 1.86, 0.4, 0.5, cxp + Math.sin(carYaw) * 2.45, y + 0.55, czp + Math.cos(carYaw) * 2.45, carYaw, "#eef1f3");
-    const lbB = box(`${cs.id}_lightBlue`, 0.62, 0.22, 1.0, cxp - Math.cos(carYaw) * 0.42, y + 1.58, czp + Math.sin(carYaw) * 0.42, carYaw, "#2d6bff", true);
-    const lbR = box(`${cs.id}_lightRed`, 0.62, 0.22, 1.0, cxp + Math.cos(carYaw) * 0.42, y + 1.58, czp - Math.sin(carYaw) * 0.42, carYaw, "#ff3b30", true);
+    box(`${cs.id}_carBody`, 1.9, 0.62, 4.6, cxp, y + 0.92, czp, carYaw, "#eef1f3");
+    box(`${cs.id}_carCabin`, 1.7, 0.55, 2.3, cxp, y + 1.48, czp - c.tz * 0.2, carYaw, "#1d2f45");
+    box(`${cs.id}_carStripe`, 1.94, 0.2, 4.64, cxp, y + 1.02, czp, carYaw, "#1c4ed8");
+    box(`${cs.id}_carNose`, 1.86, 0.4, 0.5, cxp + Math.sin(carYaw) * 2.45, y + 0.85, czp + Math.cos(carYaw) * 2.45, carYaw, "#eef1f3");
+    for (const [wx, wz] of [[-0.85, -1.5], [0.85, -1.5], [-0.85, 1.5], [0.85, 1.5]]) {
+      box(`${cs.id}_wheel${wx}_${wz}`, 0.34, 0.62, 0.34, cxp + Math.cos(carYaw) * wx + Math.sin(carYaw) * wz, y + 0.42, czp - Math.sin(carYaw) * wx + Math.cos(carYaw) * wz, carYaw, "#14171c");
+    }
+    const lbB = box(`${cs.id}_lightBlue`, 0.62, 0.22, 1.0, cxp - Math.cos(carYaw) * 0.42, y + 1.88, czp + Math.sin(carYaw) * 0.42, carYaw, "#2d6bff", true);
+    const lbR = box(`${cs.id}_lightRed`, 0.62, 0.22, 1.0, cxp + Math.cos(carYaw) * 0.42, y + 1.88, czp - Math.sin(carYaw) * 0.42, carYaw, "#ff3b30", true);
     policeLightbarsBlue.push(lbB);
     policeLightbarsRed.push(lbR);
-    // checkpoint booth + cones
-    box(`${cs.id}_booth`, 2.2, 2.8, 2.2, px + c.ox * 3.4, y + 1.4, pz + c.oz * 3.4, c.yaw, "#dfe3e6");
-    box(`${cs.id}_boothRoof`, 2.7, 0.22, 2.7, px + c.ox * 3.4, y + 2.95, pz + c.oz * 3.4, c.yaw, "#1c4ed8");
+    // checkpoint booth + cones (booth sits downstream of the car so the patrol car reads first)
+    box(`${cs.id}_booth`, 2.2, 2.8, 2.2, px + c.ox * 3.4 + c.tx * 7.5, y + 1.4, pz + c.oz * 3.4 + c.tz * 7.5, c.yaw, "#dfe3e6");
+    box(`${cs.id}_boothRoof`, 2.7, 0.22, 2.7, px + c.ox * 3.4 + c.tx * 7.5, y + 2.95, pz + c.oz * 3.4 + c.tz * 7.5, c.yaw, "#1c4ed8");
     for (let i = 0; i < 4; i++) {
       const kx = c.x + c.tx * (i - 1.5) * 7 + c.ox * 5.2;
       const kz = c.z + c.tz * (i - 1.5) * 7 + c.oz * 5.2;

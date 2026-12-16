@@ -38,14 +38,14 @@ export interface CareerModalCallbacks {
 type AnyDebug = Record<string, any>;
 
 export const CAREER_MODAL_CSS = `
-#careerModal{position:fixed;top:16px;left:16px;bottom:16px;width:min(520px,94vw);display:none;flex-direction:column;background:rgba(10,18,26,.95);border:1px solid rgba(240,200,90,.45);border-radius:14px;padding:14px 16px;color:#edf5fb;box-shadow:0 18px 54px rgba(0,0,0,.64);backdrop-filter:blur(8px);pointer-events:auto;z-index:27}
+#careerModal{position:fixed;top:16px;left:16px;bottom:16px;width:min(520px,94vw);box-sizing:border-box;display:none;flex-direction:column;background:rgba(10,18,26,.95);border:1px solid rgba(240,200,90,.45);border-radius:14px;padding:14px 16px;color:#edf5fb;box-shadow:0 18px 54px rgba(0,0,0,.64);backdrop-filter:blur(8px);pointer-events:auto;z-index:27}
 #cmHeader{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
 #cmHeader h2{margin:0;font-size:16px;letter-spacing:.3px}
 #cmSummary{display:flex;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:9px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);margin-bottom:9px;font-size:12px;flex-wrap:wrap}
 #cmMoney{font-size:15px;font-weight:800;color:#9df2c0;font-variant-numeric:tabular-nums}
 .cmTabBtn{padding:6px 4px;border-radius:7px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#cbe0ee;font-size:11.5px;font-weight:700;cursor:pointer;text-align:center}
 .cmTabBtn.active{background:#8a6420;border-color:#f0c85a;color:#fff}
-#cmBody{overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:8px;padding-right:2px}
+#cmBody{overflow-y:auto;overflow-x:hidden;flex:1;display:flex;flex-direction:column;gap:8px;padding-right:2px;min-width:0}
 .cmCard{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 11px;border-radius:9px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.11)}
 .cmCard.equipped{border-color:#f0c85a;background:rgba(160,120,30,.16)}
 .cmCard.locked{opacity:.62}
@@ -58,7 +58,7 @@ export const CAREER_MODAL_CSS = `
 .cmBtn:disabled{opacity:.42;cursor:not-allowed}
 .cmSectionLabel{font-size:11px;font-weight:800;color:#f0c85a;letter-spacing:.7px;margin:8px 0 2px;text-transform:uppercase}
 .cmRowBtns{display:flex;gap:6px;flex-wrap:wrap}
-#cmImportText{width:100%;height:74px;background:rgba(0,0,0,.35);color:#cfe8d8;border:1px solid rgba(255,255,255,.18);border-radius:8px;font-size:10.5px;padding:6px}
+#cmImportText{width:100%;box-sizing:border-box;height:74px;background:rgba(0,0,0,.35);color:#cfe8d8;border:1px solid rgba(255,255,255,.18);border-radius:8px;font-size:10.5px;padding:6px}
 `;
 
 const nt = (v: number) => `NT$ ${Math.round(v).toLocaleString()}`;
