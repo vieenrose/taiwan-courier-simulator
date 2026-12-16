@@ -268,7 +268,8 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     if (!inTunnel) {
       // cantilever arm from pole over the right lane + camera housing under it
       const armLen = poleOff + edge!.laneWidth * 0.56;
-      box(`${cam.id}_scArm`, 0.22, 0.22, armLen + 1.2, poleX - c.rx * ((armLen + 1.2) / 2 - 0.2), baseY + poleH - 0.15, poleZ - c.rz * ((armLen + 1.2) / 2 - 0.2), c.yaw, "#9aa4ae");
+      // arm spans LATERALLY (local X at road yaw) from pole over the lane
+      box(`${cam.id}_scArm`, armLen + 1.2, 0.22, 0.22, poleX - c.rx * ((armLen + 1.2) / 2 - 0.2), baseY + poleH - 0.15, poleZ - c.rz * ((armLen + 1.2) / 2 - 0.2), c.yaw, "#9aa4ae");
       const camX = c.x + c.rx * edge!.laneWidth * 0.56, camZ = c.z + c.rz * edge!.laneWidth * 0.56;
       box(`${cam.id}_scHousing`, 0.55, 0.38, 1.0, camX, baseY + poleH - 0.55, camZ, c.yaw, "#e8ebee");
       box(`${cam.id}_scLens`, 0.4, 0.26, 0.1, camX - c.tx * 0.52, baseY + poleH - 0.55, camZ - c.tz * 0.52, c.yaw, "#14181f", true);

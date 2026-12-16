@@ -1571,6 +1571,9 @@ export class SimSession {
         payment: job.payment, lastPayment: job.lastPayment, distanceM: job.distanceM,
         grossPay: job.lastGrossPay, cargoPenaltyNT: job.lastCargoPenaltyNT,
         fatiguePenaltyNT: job.lastFatiguePenaltyNT, finesNT: job.lastFinesNT, netPay: job.lastNetPay,
+        damageClaimNT: job.lastSettlement?.damageClaimNT ?? 0,
+        expressBonusNT: job.lastSettlement?.expressBonusNT ?? 0,
+        deadlineLatePenaltyNT: job.lastSettlement?.deadlineLatePenaltyNT ?? 0,
         dockingBonusNT: job.lastDockingBonusNT, xpEarned: job.lastXpEarned, perfectDock: job.lastPerfectDock,
         elapsed: job.elapsed, zoneTimer: job.zoneTimer, deliveriesCompleted: job.deliveriesCompleted,
         targetId: (job.phase === "toDeliver" || job.phase === "docking" ? job.to : job.from).id,
@@ -1597,6 +1600,10 @@ export class SimSession {
       servicePoints: world.servicePoints.map((s) => ({
         id: s.id, labelZh: s.labelZh, kind: s.kind, depotId: s.depotId ?? null,
         x: s.x, y: s.y, z: s.z, radiusM: s.radiusM, yaw: s.yaw,
+        // Effective charged price (Phase-6 per-station base × Eco-Driving discount)
+        fuelPriceNTperLitre: s.kind === "fuel" && s.fuelPriceNTperLitre
+          ? Math.round(s.fuelPriceNTperLitre * (ecoFuelPriceNTperLitre(profile.data.career.skills) / SIM_CONFIG.fuelPriceNTperLitre) * 10) / 10
+          : ecoFuelPriceNTperLitre(profile.data.career.skills),
       })),
       speedCameras: world.speedCameras.map((c) => ({
         id: c.id, labelZh: c.labelZh, edgeId: c.edgeId, edgeS: c.edgeS,
@@ -1925,6 +1932,9 @@ export class SimSession {
 
     // Ease off throttle in tight turns
     if (Math.abs(diff) > 0.55) desiredSpeed = Math.min(desiredSpeed, 8.5);
+    // Target behind us (wrong-way start / U-turn): crawl so the rig pivots
+    // tightly instead of swinging wide across lanes into guardrails/traffic.
+    if (Math.abs(diff) > 1.9) desiredSpeed = Math.min(desiredSpeed, 3.2);
 
     // Adaptive forward headway: smoothly follow slower AI vehicles in OUR lane (ignoring opposite lane & outer slow-lane scooters!)
     const fwdX = Math.sin(truck.yaw);
@@ -1975,7 +1985,7 @@ export class SimSession {
         const vfZ = Math.cos(v.yaw);
         const aheadOfAi = rx * vfX + rz * vfZ;
         const latFromAiPath = Math.abs(rx * vfZ - rz * vfX);
-        if (aheadOfAi > -2 && latFromAiPath < 7.5) {
+        if (aheadOfAi > 0.5 && latFromAiPath < 7.5) {
           desiredSpeed = 0;
           break;
         }
