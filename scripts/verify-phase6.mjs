@@ -172,9 +172,9 @@ try {
     check("autopilot runs at all 8 depots without wedging", apOk === 8, `apOk=${apOk}/8`);
   }
 
-  // ---- Bump driver level to 6 via the real import path (sanitize keeps level) ----------
+  // ---- Bump driver level to 6 via the real import path (delete Phase-7 checksum since fixture mutates XP/level) ----------
   {
-    const okImp = await ev(`(() => { const p = JSON.parse(window.__tts.exportProfile()); p.career.level = 6; p.career.xp = 999999; return window.__tts.importProfile(JSON.stringify(p)); })()`);
+    const okImp = await ev(`(() => { const p = JSON.parse(window.__tts.exportProfile()); p.career.level = 6; p.career.xp = 999999; delete p.checksum; return window.__tts.importProfile(JSON.stringify(p)); })()`);
     await sleep(400);
     const lvl = await ev(`window.__tts.state().profile.career.level`);
     check("driver level 6 via profile import", okImp && lvl >= 6, `level=${lvl}`);

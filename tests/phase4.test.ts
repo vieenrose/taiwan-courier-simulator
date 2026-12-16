@@ -39,7 +39,7 @@ import { TrafficLightController, SIGNALIZED_JUNCTION_IDS } from "../src/world/tr
 import { worldForwardFromYaw, worldRightFromYaw } from "../src/engine/coords";
 
 describe("Phase 4: Freight Market & 16 Authentic East Taiwan Cargos", () => {
-  it("generates >= 12 valid contracts spanning all 8 depots & all 4 GLB trailers with fair NT$ 8,000–38,000 pay", () => {
+  it("generates >= 12 valid contracts spanning all 8 depots & all 4 GLB trailers with uncapped ETS2 multiplicative pay", () => {
     const map = getEastTaiwanMap();
     assert.ok(EAST_TAIWAN_CARGOS.length >= 16, `Expected >= 16 cargos, got ${EAST_TAIWAN_CARGOS.length}`);
 
@@ -78,7 +78,7 @@ describe("Phase 4: Freight Market & 16 Authentic East Taiwan Cargos", () => {
     for (const c of contracts) {
       assert.ok(TRAILER_VARIANT_LIST.includes(c.trailer));
       assert.ok(c.distanceM >= 1000 && c.distanceKmShown > 5, `Invalid A* distance for ${c.id}`);
-      assert.ok(c.basePayNT >= 8000 && c.basePayNT <= 38000, `Out-of-range base pay ${c.basePayNT} for ${c.cargoZh}`);
+      assert.ok(c.basePayNT >= 8000 && c.basePayNT <= 500000, `Out-of-range base pay ${c.basePayNT} for ${c.cargoZh}`);
       assert.ok(c.cargoMassTonnes >= 10 && c.cargoMassTonnes <= 35);
       assert.ok(c.baseXp >= 50);
     }
