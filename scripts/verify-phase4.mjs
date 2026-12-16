@@ -457,7 +457,8 @@ try {
     const reloaded = await st();
     const storedV2 = await ev(`JSON.parse(localStorage.getItem('tts-profile-v2') || 'null')`);
     check("Profile v2 persists money, XP/career, 540 hp engine, Pacific Navy paint & 3D lightbar across reload",
-      storedV2?.version === 2 &&
+      // Phase-6: profile format is v3, mirrored into the legacy v2 key on every save
+      storedV2?.version >= 2 && !!storedV2?.phase6 &&
       reloaded.garage.equippedEngine === "eng_540" &&
       reloaded.garage.engineHp === 540 &&
       reloaded.garage.equippedPaint === "pacific_navy" &&
