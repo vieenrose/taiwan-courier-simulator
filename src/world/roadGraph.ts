@@ -412,6 +412,33 @@ export class RoadGraph {
       }
     }
 
+    // Phase 7: realistic grade slew limiter (runs AFTER junction flattening). Catmull-Rom
+    // + apron flattening can overshoot near endpoints; cap every dense segment at a
+    // drivable safe grade (<= 8.8%) while pinning both node endpoints exactly.
+    if (dense.length > 2) {
+      const MAX_DENSE_GRADE = 0.086;
+      for (let pass = 0; pass < 6; pass++) {
+        dense[0] = { ...dense[0], y: from.position.y };
+        dense[dense.length - 1] = { ...dense[dense.length - 1], y: to.position.y };
+        for (let i = 1; i < dense.length - 1; i++) {
+          const a = dense[i - 1], b = dense[i];
+          const ds = Math.hypot(b.x - a.x, b.z - a.z) || 0.001;
+          const maxDy = MAX_DENSE_GRADE * ds;
+          const dy = b.y - a.y;
+          if (dy > maxDy) dense[i] = { ...b, y: a.y + maxDy };
+          else if (dy < -maxDy) dense[i] = { ...b, y: a.y - maxDy };
+        }
+        for (let i = dense.length - 2; i >= 1; i--) {
+          const a = dense[i + 1], b = dense[i];
+          const ds = Math.hypot(a.x - b.x, a.z - b.z) || 0.001;
+          const maxDy = MAX_DENSE_GRADE * ds;
+          const dy = b.y - a.y;
+          if (dy > maxDy) dense[i] = { ...b, y: a.y + maxDy };
+          else if (dy < -maxDy) dense[i] = { ...b, y: a.y - maxDy };
+        }
+      }
+    }
+
     // Recompute exact arc lengths after junction flattening
     denseCum[0] = 0;
     for (let i = 1; i < dense.length; i++) {

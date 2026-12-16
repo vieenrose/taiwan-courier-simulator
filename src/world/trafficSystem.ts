@@ -208,8 +208,8 @@ export class TrafficSystem {
     const classCounts: Record<TrafficVehicleClass, number> = IS_LOW
       ? { sedan: 14, blue_truck: 8, bus: 4, dump_truck: 4, scooter: 10 }
       : IS_HIGH
-        ? { sedan: 19, blue_truck: 10, bus: 5, dump_truck: 5, scooter: 15 }
-        : { sedan: 17, blue_truck: 9, bus: 5, dump_truck: 4, scooter: 13 };
+        ? { sedan: 16, blue_truck: 9, bus: 6, dump_truck: 4, scooter: 18 }
+        : { sedan: 15, blue_truck: 9, bus: 6, dump_truck: 4, scooter: 17 };
 
     let nextId = 0;
     const classes: TrafficVehicleClass[] = ["sedan", "blue_truck", "bus", "dump_truck", "scooter"];

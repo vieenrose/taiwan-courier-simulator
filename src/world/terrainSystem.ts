@@ -405,13 +405,16 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.055, 0.013, macroMix);
           vec3 bioTint = mix(vec3(0.76, 0.94, 0.68), vec3(0.50, 0.78, 0.52), macroLo);
           colGrass *= bioTint * hueDrift * (0.80 + 0.38 * macroMd);
-          // Rich multi-toned tropical canopy clumping on mountain hillsides (> 35 m) so ridges read forested!
-          float hillCanopy = smoothstep(28.0, 120.0, vPositionW.y);
+          // Rift Valley spatial mask: keeps elevated valley terraces (~270 m) as bright rice plain
+          // instead of darkening them with the mountain-canopy / high-altitude shader.
+          float valleyMaskShader = smoothstep(-2640.0, -2280.0, wXZ.x) * (1.0 - smoothstep(-1700.0, -1380.0, wXZ.x));
+          // Rich multi-toned tropical canopy clumping on mountain hillsides (outside the valley floor)
+          float hillCanopy = smoothstep(28.0, 120.0, vPositionW.y) * (1.0 - valleyMaskShader * 0.92);
           float canopyPatch = ttsNoise2(wXZ * 0.022 + vec2(4.7, -9.1));
           vec3 deepJungle = mix(vec3(0.11, 0.24, 0.11), vec3(0.22, 0.37, 0.16), canopyPatch);
           colGrass = mix(colGrass, deepJungle * (0.86 + 0.30 * macroHi), hillCanopy * 0.54);
-          // High-altitude alpine ridges (>260 m) cool into deep cypress blue-green
-          float altTint = smoothstep(220.0, 720.0, vPositionW.y);
+          // High-altitude alpine ridges (>360 m, outside valley) cool into deep cypress blue-green
+          float altTint = smoothstep(360.0, 860.0, vPositionW.y) * (1.0 - valleyMaskShader * 0.85);
           colGrass = mix(colGrass, colGrass * vec3(0.72, 0.88, 0.90), altTint * 0.52);
 
           // 2) Red-brown Taiwanese laterite soil / weathered cut-slope clay (24°–40° transition)
@@ -468,16 +471,16 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
 
             // Authentic Chishang / Yuli patchwork: flooded / young-shoot /
             // mature / golden parcels, each with its own crop state.
-            vec3 cFlood  = vec3(0.17, 0.30, 0.26);
-            vec3 cYoung  = vec3(0.35, 0.63, 0.22);
-            vec3 cMature = vec3(0.21, 0.47, 0.19);
-            vec3 cGolden = vec3(0.52, 0.54, 0.22);
+            vec3 cFlood  = vec3(0.16, 0.31, 0.27);
+            vec3 cYoung  = vec3(0.42, 0.72, 0.20);
+            vec3 cMature = vec3(0.25, 0.52, 0.18);
+            vec3 cGolden = vec3(0.70, 0.64, 0.20);
             float stateRnd = mix(pRnd, subRnd, step(0.5, pRnd2) * 0.55);
-            vec3 paddyCol = stateRnd < 0.34
-              ? mix(cFlood, cYoung, stateRnd / 0.34)
-              : stateRnd < 0.78
-                ? mix(cYoung, cMature, (stateRnd - 0.34) / 0.44)
-                : mix(cMature, cGolden, (stateRnd - 0.78) / 0.22);
+            vec3 paddyCol = stateRnd < 0.30
+              ? mix(cFlood, cYoung, stateRnd / 0.30)
+              : stateRnd < 0.62
+                ? mix(cYoung, cMature, (stateRnd - 0.30) / 0.32)
+                : mix(cMature, cGolden, clamp((stateRnd - 0.62) / 0.24, 0.0, 1.0));
             float isFloodedRaw = 1.0 - smoothstep(0.0, 0.34, stateRnd);
 
             // Young-shoot rows: wavy planting stripes along the parcel's long

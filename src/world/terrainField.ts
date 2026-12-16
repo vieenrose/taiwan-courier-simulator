@@ -82,9 +82,50 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
  */
 export class TerrainField {
   readonly map: EastTaiwanMapData;
+  /** Sorted (z, roadY) profile sampled from 台9線 Rift Valley so the valley floor follows real terraces. */
+  private readonly valleyProfile: { z: number; y: number }[] = [];
 
   constructor(map: EastTaiwanMapData) {
     this.map = map;
+    // Build a north→south valley elevation profile from 台9線 road samples (Phase 7 real profiles:
+    // Hualien ~15 m → Fenglin ~95 → Guangfu ~130 → Ruisui ~220 → Yuli ~140 → Chishang ~270 → Taitung ~20).
+    const pts: { z: number; y: number }[] = [];
+    for (const e of map.graph.edges) {
+      if (e.routeCode !== "台9線") continue;
+      for (const sm of e.samples) pts.push({ z: sm.z, y: sm.y });
+    }
+    pts.sort((a, b) => a.z - b.z);
+    // Downsample into 12 m z-bins averaging y to avoid road-wiggle artifacts
+    const bins = new Map<number, { sum: number; n: number }>();
+    for (const p of pts) {
+      const k = Math.round(p.z / 12);
+      const b = bins.get(k);
+      if (b) { b.sum += p.y; b.n += 1; } else bins.set(k, { sum: p.y, n: 1 });
+    }
+    const sorted = [...bins.entries()].sort((a, b) => a[0] - b[0]);
+    let lastY = 20;
+    for (const [k, b] of sorted) {
+      lastY = b.sum / b.n;
+      this.valleyProfile.push({ z: k * 12, y: lastY });
+    }
+    if (this.valleyProfile.length === 0) this.valleyProfile.push({ z: 0, y: lastY });
+  }
+
+  /** Smooth Rift Valley floor elevation as a function of z (interpolated from the 台9線 profile). */
+  valleyProfileY(z: number): number {
+    const p = this.valleyProfile;
+    if (p.length === 1) return p[0].y;
+    if (z <= p[0].z) return p[0].y;
+    if (z >= p[p.length - 1].z) return p[p.length - 1].y;
+    let lo = 0, hi = p.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (p[mid].z <= z) lo = mid; else hi = mid;
+    }
+    const a = p[lo], b = p[hi];
+    const t = b.z > a.z ? (z - a.z) / (b.z - a.z) : 0;
+    const st = t * t * (3 - 2 * t);
+    return a.y + (b.y - a.y) * st;
   }
 
   /**
@@ -166,11 +207,13 @@ export class TerrainField {
     // --- Hualien-Taitung Rift Valley (花東縱谷): X in [-2520, -1520] ---
     const valleyMask = smoothstep(-2640, -2300, x) * (1 - smoothstep(-1720, -1380, x));
     if (valleyMask > 0.001) {
-      // Gentle fertile plain (~19-25 m, subtly sloping south & north toward Hualien/Taitung coasts)
+      // Phase 7 real Rift Valley terraces: Hualien ~15 m → Fenglin ~95 → Guangfu ~130 →
+      // Ruisui/Wuhe ~220 → Yuli ~140 → Chishang ~270 → Guanshan → Taitung ~20 m.
+      // The floor follows the 台9線 profile with subtle natural micro-relief.
       const valleyFloor =
-        21.5 +
-        Math.cos(z * 0.00065) * 2.5 +
-        (fbm2(x * 0.003, z * 0.003, 2) - 0.5) * 2.2;
+        this.valleyProfileY(z) +
+        (fbm2(x * 0.003, z * 0.003, 2) - 0.5) * 2.0 -
+        smoothstep(-1800, -1400, x) * 0; // keep lateral flatness
       h = h * (1 - valleyMask) + valleyFloor * valleyMask;
     }
 
@@ -459,11 +502,12 @@ export class TerrainField {
       }
     }
 
-    // 3. Rift Valley rice paddies & lowland grass (flat-to-gentle slopes in valley & coastal plains)
-    const inValley = smoothstep(-2650, -2300, x) * (1 - smoothstep(-1680, -1350, x));
-    const flatMask = 1 - smoothstep(7, 16, slopeDeg);
-    const lowElevationMask = 1 - smoothstep(20, 38, y);
-    let valley = Math.max(inValley * flatMask * 0.96, lowElevationMask * flatMask * 0.65);
+    // 3. Rift Valley rice paddies & lowland grass (Phase 7: follows real terraces up to ~270 m!)
+    const inValley = smoothstep(-2660, -2300, x) * (1 - smoothstep(-1680, -1350, x));
+    const flatMask = 1 - smoothstep(9, 20, slopeDeg);
+    // Coastal plain lowlands only near the shore (east of the valley)
+    const lowElevationMask = (1 - smoothstep(20, 38, y)) * (1 - inValley);
+    let valley = Math.max(inValley * flatMask * 0.97, lowElevationMask * flatMask * 0.65);
     valley *= 1 - beach;
     valley *= 1 - rock;
 

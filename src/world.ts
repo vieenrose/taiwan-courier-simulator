@@ -39,6 +39,7 @@ import { TrafficSystem, type GraphTrafficVehicle, type PlayerObstacleInfo } from
 import { TrafficLightSystem } from "./world/trafficLights";
 import { buildPoiSystem, type PoiSystem } from "./world/poiSystem";
 import { stationFuelPriceNTperLitre } from "./career/phase6";
+import { SignAtlas } from "./engine/signAtlas";
 import type { DockingBayPose } from "./career/dockingController";
 
 export interface DepotDef {
@@ -251,7 +252,7 @@ export class World implements IWorldMap {
       onShadowCastersChanged: (casters) => this.emitShadowCasters(casters),
     });
 
-    // Phase-6 POI layer: night markets, rest areas, tolls, police checkpoints (2 merged draws)
+    // Phase-6/7 POI layer: night markets, rest areas, tolls, police checkpoints
     this.poiSystem = buildPoiSystem(scene, this.map, this.terrainField);
     for (const ra of this.poiSystem.restAreas) {
       this.servicePoints.push({
@@ -260,6 +261,49 @@ export class World implements IWorldMap {
         kind: "rest",
         x: ra.x, y: ra.y, z: ra.z, radiusM: ra.radiusM, yaw: ra.yaw,
       });
+      // Rest-area pads are paved (keep grass/trees off them)
+      this.chunkStreamer.pavingMask.stampExternalRect(ra.x, ra.z, Math.sin(ra.yaw), Math.cos(ra.yaw), 12, 11);
+    }
+    // Phase 7: night markets are rest/food fatigue-recovery points on paved side streets
+    for (const nm of this.poiSystem.nightMarkets) {
+      this.servicePoints.push({
+        id: `svc-${nm.id}`,
+        labelZh: `${nm.labelZh}（夜市美食・休息）`,
+        kind: "rest",
+        x: nm.x, y: nm.y, z: nm.z, radiusM: 26, yaw: nm.yaw,
+      });
+      const pad = nm.pad;
+      this.chunkStreamer.pavingMask.stampExternalRect(pad.cx, pad.cz, pad.outX, pad.outZ, pad.length * 0.5 + 3, pad.width * 0.5 + 3.2);
+    }
+
+    // Phase 7: keep roadside vegetation from overhanging enforcement signs, police stops
+    // & fuel price totems so every key prop stays readable from the driving lane.
+    {
+      const pm = this.chunkStreamer.pavingMask;
+      for (const sw of this.poiSystem.speedWarnings) {
+        const camSpec = this.map.speedCameras.find((c) => c.id === sw.cameraId);
+        const edge = camSpec ? this.map.graph.getEdge(camSpec.edgeId) : undefined;
+        const sideOff = (edge ? edge.asphaltHalfWidth + edge.shoulderWidth : 7.2) + 1.15;
+        const signX = sw.x + Math.cos(sw.yaw) * sideOff;
+        const signZ = sw.z - Math.sin(sw.yaw) * sideOff;
+        pm.stampClearSightline(signX, signZ, 8.0);
+      }
+      for (const cp of this.poiSystem.checkpoints) {
+        const rx = Math.cos(cp.yaw), rz = -Math.sin(cp.yaw);
+        const tx = Math.sin(cp.yaw), tz = Math.cos(cp.yaw);
+        pm.stampClearSightline(cp.x + rx * 10.5 + tx * 4, cp.z + rz * 10.5 + tz * 4, 12.0);
+      }
+      for (const az of this.poiSystem.avgSpeedZones) {
+        pm.stampClearSightline(az.entryX, az.entryZ, 9.0);
+        pm.stampClearSightline(az.exitX, az.exitZ, 9.0);
+      }
+      for (const fs of this.map.fuelStations) {
+        const edge = this.map.graph.getEdge(fs.edgeId);
+        const shoulderLat = edge ? edge.asphaltHalfWidth + edge.shoulderWidth + 1.6 : 8.2;
+        const inward = Math.max(2.0, (fs.offsetM ?? 17.5) - shoulderLat);
+        const tx = Math.sin(fs.yaw), tz = Math.cos(fs.yaw);
+        pm.stampClearSightline(fs.x - fs.outward.x * inward + tx * 12, fs.z - fs.outward.z * inward + tz * 12, 6.0);
+      }
     }
 
     // Spawn initial chunks synchronously around Hualien Port depot so boot frame is 100% populated
@@ -674,6 +718,22 @@ export class World implements IWorldMap {
     return r.found && r.totalLengthM > 10 ? r.totalLengthM : 1500;
   }
 
+  /** Phase 7: town speed drops to 50 km/h inside any town zone. */
+  townSpeedLimitAt(x: number, z: number): number | null {
+    for (const t of this.map.towns) {
+      const dx = x - t.x, dz = z - t.z;
+      if (dx * dx + dz * dz <= t.radiusM * t.radiusM) return 50;
+    }
+    return null;
+  }
+
+  /** Effective speed limit at a position: 50 km/h inside town zones, else the road edge limit. */
+  effectiveSpeedLimitAt(x: number, z: number, edgeLimit: number | null | undefined): number | null {
+    const town = this.townSpeedLimitAt(x, z);
+    if (town !== null) return Math.min(town, edgeLimit ?? town);
+    return edgeLimit ?? null;
+  }
+
   /** Return 0..1 proximity to the Pacific Ocean shoreline along 東海岸 台11線 (for ocean surf audio). */
   getCoastalProximity(x: number, z: number): number {
     const coastX = this.map.coastXAtZ(z);
@@ -707,8 +767,10 @@ export class World implements IWorldMap {
 
   /** Return a deterministic clean straight-road pose in the right-hand lane (for testing & resets). */
   getStraightHighwayPose(): { x: number; y: number; z: number; yaw: number; edgeId: string } {
-    const edge = this.graph.getEdge("e_ta9_yuli_chishang") ?? this.graph.edges[0];
-    const samp = this.graph.sampleEdgeAtS(edge, edge.length * 0.42);
+    // Phase 7: e_ta9_yuli_chishang is now a real +8% Rift Valley climb; pick the dead-flat,
+    // straight coastal highway stretch (e_ta11_changbin_chenggong: grade ~-0.5%, zero cameras/towns).
+    const edge = this.graph.getEdge("e_ta11_changbin_chenggong") ?? this.graph.edges[0];
+    const samp = this.graph.sampleEdgeAtS(edge, edge.length * 0.45);
     const r = worldRightFromYaw(samp.yaw);
     const laneOff = edge.laneWidth * 0.56;
     return {
@@ -720,12 +782,21 @@ export class World implements IWorldMap {
     };
   }
 
+  /** Phase 7: propagate compressed game-clock hours to time-dependent POI systems. */
+  setClockHours(hours: number): void {
+    this.poiSystem.setClockHours(hours);
+  }
+
   setActiveDepot(depotId: string | null): void {
     this.chunkStreamer.setActiveDepot(depotId);
   }
 
-  setActiveDockingBay(bay: DockingBayPose | null, colorHex = "#eef5ff"): void {
-    this.chunkStreamer.setActiveDockingBay(bay, colorHex);
+  setActiveDockingBay(bay: DockingBayPose | null, colorHex = "#ffb32c", aligned = false): void {
+    this.chunkStreamer.setActiveDockingBay(bay, colorHex, aligned);
+  }
+
+  getActiveBayTriggerState() {
+    return this.chunkStreamer.getActiveBayTriggerState();
   }
 
   reseedTrafficAround(x: number, z: number): void {
@@ -907,6 +978,7 @@ export class World implements IWorldMap {
     this.lastAtmosphere = atmo;
     const night01 = Math.max(0, Math.min(1, 1 - atmo.dayFactor * 1.25));
     this.chunkStreamer.setNightFactor(night01);
+    SignAtlas.forScene(this.scene).setNightGlow(night01);
     setRoadSurfaceWetness(this.scene, rainIntensity);
   }
 
@@ -939,7 +1011,7 @@ export class World implements IWorldMap {
 
     this.time += dt;
     this.chunkStreamer.updateStreaming(vx, vz, false);
-    this.chunkStreamer.animateZones(this.time);
+    this.chunkStreamer.animateZones(this.time, vx, vz);
 
     const cam = cameraPos ?? this.scene.activeCamera?.position ?? new Vector3(vx, 20, vz);
     this.ocean.update(this.time, cam, this.lastAtmosphere);
@@ -948,6 +1020,9 @@ export class World implements IWorldMap {
 
     // Fallback animation for knocked safety cones/crates ONLY when Havok dynamic body is absent
     for (const c of this.cones) {
+      // Phase 7: distance-cull loose physics props owned by far-away depots (frees draws at every pose)
+      const nearProp = Math.hypot(c.x - vx, c.z - vz) < 320;
+      if (c.node.isEnabled() !== nearProp) c.node.setEnabled(nearProp);
       if (!c.havokAgg && c.knocked && c.fallAmt < 1) {
         c.fallAmt = Math.min(1, c.fallAmt + dt * 4.5);
         c.node.rotation.y = c.fallDir;

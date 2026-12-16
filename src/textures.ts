@@ -1393,49 +1393,16 @@ export function depotApronMaterial(scene: Scene, name = "depotApronA"): SurfaceM
       ctx.fillStyle = `rgba(${40 + r() * 22 | 0},${64 + r() * 30 | 0},${30 + r() * 16 | 0},${0.10 + r() * 0.22})`;
       ctx.fillRect(ex, ey, 2 + r() * 4, 2 + r() * 4);
     }
-    // Phase-5c stronger oil stains: dark glossy cores with feathered halos
-    // clustered near bay centres (parked-truck drip zones), not uniform dust.
-    for (let i = 0; i < 42; i++) {
-      const x = r() * w, y = r() * h, rad = 10 + r() * 30;
-      const g = ctx.createRadialGradient(x, y, 1, x, y, rad);
-      g.addColorStop(0, "rgba(16,16,18,0.44)");
-      g.addColorStop(0.45, "rgba(24,24,26,0.26)");
-      g.addColorStop(1, "rgba(28,28,30,0)");
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.ellipse(x, y, rad, rad * (0.45 + r() * 0.45), r() * 3, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "rgba(12,12,14,0.5)";
-      ctx.beginPath(); ctx.ellipse(x, y, rad * 0.3, rad * 0.18, r() * 3, 0, Math.PI * 2); ctx.fill();
-    }
-    // Phase-5c skid marks: paired tyre arcs (dual-wheel tracks ~26 px apart)
-    // plus a few straight acceleration streaks out of the bays.
-    ctx.lineCap = "round";
-    for (let i = 0; i < 16; i++) {
-      const cx = r() * w, cy = r() * h, rad = 90 + r() * 260, a0 = r() * Math.PI * 2;
-      const a1 = a0 + 0.5 + r() * 0.9;
-      for (const off of [0, 26]) {
-        ctx.strokeStyle = `rgba(24,24,26,${0.16 + r() * 0.16})`;
-        ctx.lineWidth = 8 + r() * 5;
-        ctx.beginPath();
-        ctx.arc(cx, cy, rad + off, a0, a1);
-        ctx.stroke();
-      }
-    }
-    for (let i = 0; i < 10; i++) { // straight worn polish streaks along bay exits
-      const y = r() * h;
-      ctx.strokeStyle = `rgba(28,28,30,${0.12 + r() * 0.14})`;
-      ctx.lineWidth = 10 + r() * 8;
-      ctx.beginPath();
-      ctx.moveTo(r() * w * 0.3, y);
-      ctx.lineTo(w * (0.55 + r() * 0.4), y + (r() - 0.5) * 40);
-      ctx.stroke();
-    }
-    // hairline cracks (Phase-5c: bolder, branching)
-    ctx.strokeStyle = "rgba(36,34,32,0.58)"; ctx.lineWidth = 2.6;
-    for (let i = 0; i < 14; i++) {
+    // Phase 7: oil stains & tyre skids are seeded deterministically per depot as 3–6 varied
+    // yard quads in chunkStreamer.ts rather than baked identically onto every concrete apron.
+    // Keep only subtle concrete grain, tonal patches, edge moss, cracks, drains & expansion joints.
+    // hairline cracks (subtle weathering)
+    ctx.strokeStyle = "rgba(36,34,32,0.42)"; ctx.lineWidth = 2.0;
+    for (let i = 0; i < 10; i++) {
       ctx.beginPath();
       let x = r() * w, y = r() * h;
       ctx.moveTo(x, y);
-      for (let k = 0; k < 5; k++) { x += (r() - 0.5) * 90; y += (r() - 0.5) * 90; ctx.lineTo(x, y); }
+      for (let k = 0; k < 4; k++) { x += (r() - 0.5) * 80; y += (r() - 0.5) * 80; ctx.lineTo(x, y); }
       ctx.stroke();
     }
     // Phase-5c drain grates + channel drain: dark slatted grates along the

@@ -599,8 +599,8 @@ export function getTunnelLightPoolMaterial(scene: Scene): StandardMaterial {
     const ctx = tex.getContext() as CanvasRenderingContext2D;
     ctx.clearRect(0, 0, S, S);
     const g = ctx.createRadialGradient(S * 0.5, S * 0.5, 2, S * 0.5, S * 0.5, S * 0.48);
-    g.addColorStop(0.0, "rgba(255,214,130,0.85)");
-    g.addColorStop(0.45, "rgba(255,190,95,0.38)");
+    g.addColorStop(0.0, "rgba(255,224,150,0.96)");
+    g.addColorStop(0.45, "rgba(255,196,104,0.52)");
     g.addColorStop(1.0, "rgba(255,175,70,0)");
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, S, S);
@@ -610,14 +610,14 @@ export function getTunnelLightPoolMaterial(scene: Scene): StandardMaterial {
     m.diffuseTexture = tex;
     m.opacityTexture = tex;
     m.useAlphaFromDiffuseTexture = true;
-    m.diffuseColor = new Color3(1, 0.82, 0.52);
-    m.emissiveColor = new Color3(0.55, 0.38, 0.16);
+    m.diffuseColor = new Color3(1, 0.86, 0.58);
+    m.emissiveColor = new Color3(0.96, 0.69, 0.32);
     m.specularColor = new Color3(0, 0, 0);
     m.disableLighting = true;
     m.disableDepthWrite = true;
     m.backFaceCulling = false;
     m.alpha = 0.62;
-    m.alpha = 0.8;
+    m.alpha = 0.9;
     m.alphaMode = Constants.ALPHA_ADD;
     return m;
   });
@@ -2030,8 +2030,8 @@ export function buildSanxiantaiBridge(
     pier.material = concMat;
     parts.push(pier);
 
-    // Stepped arch deck segments
-    const steps = 6;
+    // Stepped arch deck segments (Phase 7: 4 steps keeps 8 arches well under 500 tris)
+    const steps = 4;
     for (let k = 0; k < steps; k++) {
       const t0 = k / steps;
       const t1 = (k + 1) / steps;

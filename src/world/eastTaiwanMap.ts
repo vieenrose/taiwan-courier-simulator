@@ -83,34 +83,34 @@ export interface EastTaiwanMapData {
 
 const NODE_INPUTS: Omit<RoadNode, "elevation" | "junctionRadius">[] = [
   // ---- East Corridor: 台11線 東海岸公路 (North -> South, X ≈ +960..+1450) ----
-  { id: "n_hualien_port", nameZh: "花蓮港", nameEn: "Hualien Port", position: { x: 1020, y: 12, z: 4220 }, kind: "junction_y" },
-  { id: "n_yanliao", nameZh: "鹽寮・磯崎", nameEn: "Yanliao / Jiqi", position: { x: 1290, y: 20, z: 2880 }, kind: "town" },
-  { id: "n_fengbin", nameZh: "豐濱路口", nameEn: "Fengbin Jct", position: { x: 1260, y: 14, z: 1650 }, kind: "junction_t" },
-  { id: "n_shitiping", nameZh: "石梯坪", nameEn: "Shitiping", position: { x: 1410, y: 16, z: 380 }, kind: "town" },
-  { id: "n_changbin", nameZh: "長濱路口", nameEn: "Changbin Jct", position: { x: 1200, y: 14, z: -900 }, kind: "junction_t" },
-  { id: "n_chenggong", nameZh: "成功漁港", nameEn: "Chenggong Harbour", position: { x: 1410, y: 12, z: -2060 }, kind: "town" },
+  { id: "n_hualien_port", nameZh: "花蓮港", nameEn: "Hualien Port", position: { x: 1020, y: 15, z: 4220 }, kind: "junction_y" },
+  { id: "n_yanliao", nameZh: "鹽寮・磯崎", nameEn: "Yanliao / Jiqi", position: { x: 1290, y: 42, z: 2880 }, kind: "town" },
+  { id: "n_fengbin", nameZh: "豐濱路口", nameEn: "Fengbin Jct", position: { x: 1260, y: 16, z: 1650 }, kind: "junction_t" },
+  { id: "n_shitiping", nameZh: "石梯坪", nameEn: "Shitiping", position: { x: 1410, y: 24, z: 380 }, kind: "town" },
+  { id: "n_changbin", nameZh: "長濱路口", nameEn: "Changbin Jct", position: { x: 1200, y: 20, z: -900 }, kind: "junction_t" },
+  { id: "n_chenggong", nameZh: "成功漁港", nameEn: "Chenggong Harbour", position: { x: 1410, y: 14, z: -2060 }, kind: "town" },
   { id: "n_donghe_n", nameZh: "東河橋北", nameEn: "Donghe Bridge N", position: { x: 1240, y: 18, z: -2800 }, kind: "bridge_abutment" },
   { id: "n_donghe_s", nameZh: "東河橋南", nameEn: "Donghe Bridge S", position: { x: 1200, y: 18, z: -3060 }, kind: "bridge_abutment" },
-  { id: "n_dulan", nameZh: "都蘭", nameEn: "Dulan", position: { x: 1130, y: 15, z: -3580 }, kind: "town" },
-  { id: "n_fugang", nameZh: "富岡・臺東", nameEn: "Fugang / Taitung", position: { x: 960, y: 12, z: -4180 }, kind: "junction_y" },
+  { id: "n_dulan", nameZh: "都蘭", nameEn: "Dulan", position: { x: 1130, y: 22, z: -3580 }, kind: "town" },
+  { id: "n_fugang", nameZh: "富岡・臺東", nameEn: "Fugang / Taitung", position: { x: 960, y: 20, z: -4180 }, kind: "junction_y" },
 
   // ---- West Corridor: 台9線 花東縱谷公路 (North -> South, X ≈ -2080..-1720) ----
-  { id: "n_jian", nameZh: "吉安・花蓮北", nameEn: "Ji'an / Hualien N", position: { x: -1880, y: 18, z: 4140 }, kind: "junction_y" },
-  { id: "n_fenglin", nameZh: "鳳林", nameEn: "Fenglin", position: { x: -1980, y: 22, z: 2920 }, kind: "town" },
-  { id: "n_guangfu", nameZh: "光復路口", nameEn: "Guangfu Jct", position: { x: -2020, y: 22, z: 1580 }, kind: "junction_t" },
-  { id: "n_ruisui_n", nameZh: "秀姑巒溪橋北", nameEn: "Xiuguluan Bridge N", position: { x: -2040, y: 26, z: 440 }, kind: "bridge_abutment" },
-  { id: "n_ruisui_s", nameZh: "秀姑巒溪橋南", nameEn: "Xiuguluan Bridge S", position: { x: -2050, y: 26, z: 200 }, kind: "bridge_abutment" },
-  { id: "n_yuli", nameZh: "玉里路口", nameEn: "Yuli Jct", position: { x: -2060, y: 24, z: -1020 }, kind: "junction_t" },
-  { id: "n_chishang", nameZh: "池上", nameEn: "Chishang", position: { x: -1920, y: 22, z: -2520 }, kind: "town" },
-  { id: "n_guanshan", nameZh: "關山", nameEn: "Guanshan", position: { x: -1830, y: 19, z: -3420 }, kind: "town" },
-  { id: "n_taitung_v", nameZh: "臺東縱谷口", nameEn: "Taitung Valley Jct", position: { x: -1720, y: 14, z: -4200 }, kind: "junction_y" },
+  { id: "n_jian", nameZh: "吉安・花蓮北", nameEn: "Ji'an / Hualien N", position: { x: -1880, y: 30, z: 4140 }, kind: "junction_y" },
+  { id: "n_fenglin", nameZh: "鳳林", nameEn: "Fenglin", position: { x: -1980, y: 95, z: 2920 }, kind: "town" },
+  { id: "n_guangfu", nameZh: "光復路口", nameEn: "Guangfu Jct", position: { x: -2020, y: 130, z: 1580 }, kind: "junction_t" },
+  { id: "n_ruisui_n", nameZh: "秀姑巒溪橋北", nameEn: "Xiuguluan Bridge N", position: { x: -2040, y: 220, z: 440 }, kind: "bridge_abutment" },
+  { id: "n_ruisui_s", nameZh: "秀姑巒溪橋南", nameEn: "Xiuguluan Bridge S", position: { x: -2050, y: 220, z: 200 }, kind: "bridge_abutment" },
+  { id: "n_yuli", nameZh: "玉里路口", nameEn: "Yuli Jct", position: { x: -2060, y: 140, z: -1020 }, kind: "junction_t" },
+  { id: "n_chishang", nameZh: "池上", nameEn: "Chishang", position: { x: -1920, y: 270, z: -2520 }, kind: "town" },
+  { id: "n_guanshan", nameZh: "關山", nameEn: "Guanshan", position: { x: -1830, y: 150, z: -3420 }, kind: "town" },
+  { id: "n_taitung_v", nameZh: "臺東縱谷口", nameEn: "Taitung Valley Jct", position: { x: -1720, y: 45, z: -4200 }, kind: "junction_y" },
 
   // ---- Cross-Corridor 1: 台11甲 光豐公路 Summit ----
-  { id: "n_guangfeng_pass", nameZh: "光豐公路制高點", nameEn: "Guangfeng Pass", position: { x: -380, y: 118, z: 1760 }, kind: "town" },
+  { id: "n_guangfeng_pass", nameZh: "光豐公路制高點", nameEn: "Guangfeng Pass", position: { x: -380, y: 210, z: 1760 }, kind: "town" },
 
   // ---- Cross-Corridor 2: 台30線 玉長公路 + 玉長隧道 Portals ----
-  { id: "n_yuchang_w", nameZh: "玉長隧道西口", nameEn: "Yuchang Tunnel W", position: { x: -540, y: 90, z: -960 }, kind: "tunnel_portal" },
-  { id: "n_yuchang_e", nameZh: "玉長隧道東口", nameEn: "Yuchang Tunnel E", position: { x: 80, y: 86, z: -960 }, kind: "tunnel_portal" },
+  { id: "n_yuchang_w", nameZh: "玉長隧道西口", nameEn: "Yuchang Tunnel W", position: { x: -540, y: 152, z: -960 }, kind: "tunnel_portal" },
+  { id: "n_yuchang_e", nameZh: "玉長隧道東口", nameEn: "Yuchang Tunnel E", position: { x: 80, y: 150, z: -960 }, kind: "tunnel_portal" },
 ];
 
 const EDGE_INPUTS: RoadEdgeInput[] = [
@@ -126,10 +126,10 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 0.14, z: -0.99 },
     endTangent: { x: 0.08, z: -0.997 },
     waypoints: [
-      { x: 1055, y: 12, z: 3980 }, // flat Hualien depot stretch
-      { x: 1088, y: 12, z: 3820 },
-      { x: 1155, y: 17, z: 3500 },
-      { x: 1255, y: 24, z: 3200 }, // scenic coastal headland rise
+      { x: 1055, y: 15, z: 3980 },
+      { x: 1088, y: 15, z: 3820 },
+      { x: 1155, y: 24, z: 3500 },
+      { x: 1255, y: 34, z: 3200 },
     ],
     speedLimitKmh: 70,
     style: "coastal",
@@ -143,10 +143,10 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 0.08, z: -0.997 },
     endTangent: { x: 0, z: -1 },
     waypoints: [
-      { x: 1340, y: 26, z: 2560 }, // Jiqi bluff vista
-      { x: 1315, y: 21, z: 2220 },
-      { x: 1275, y: 14, z: 1920 }, // flat Fengbin approach
-      { x: 1262, y: 14, z: 1770 },
+      { x: 1340, y: 35.2, z: 2560 },
+      { x: 1315, y: 28, z: 2220 },
+      { x: 1275, y: 21.7, z: 1920 },
+      { x: 1262, y: 18.5, z: 1770 },
     ],
     speedLimitKmh: 80,
     style: "coastal",
@@ -160,10 +160,10 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 0, z: -1 },
     endTangent: { x: 0.04, z: -0.999 },
     waypoints: [
-      { x: 1264, y: 14, z: 1470 }, // flat Fengbin depot terrace
-      { x: 1276, y: 14, z: 1320 },
-      { x: 1355, y: 19, z: 980 },
-      { x: 1430, y: 20, z: 680 },
+      { x: 1264, y: 17.1, z: 1470 },
+      { x: 1276, y: 18.1, z: 1320 },
+      { x: 1355, y: 20.2, z: 980 },
+      { x: 1430, y: 22.1, z: 680 },
     ],
     speedLimitKmh: 70,
     style: "coastal",
@@ -177,10 +177,10 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 0.04, z: -0.999 },
     endTangent: { x: 0, z: -1 },
     waypoints: [
-      { x: 1390, y: 18, z: 60 },
+      { x: 1390, y: 23, z: 60 },
       { x: 1320, y: 22, z: -260 },
-      { x: 1235, y: 17, z: -580 },
-      { x: 1204, y: 14, z: -780 },
+      { x: 1235, y: 21, z: -580 },
+      { x: 1204, y: 20.4, z: -780 },
     ],
     speedLimitKmh: 80,
     style: "coastal",
@@ -194,10 +194,10 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 0, z: -1 },
     endTangent: { x: -0.05, z: -0.999 },
     waypoints: [
-      { x: 1218, y: 14, z: -1150 },
-      { x: 1310, y: 17, z: -1460 },
-      { x: 1415, y: 14, z: -1760 },
-      { x: 1416, y: 12, z: -1930 }, // flat Chenggong approach
+      { x: 1218, y: 18.7, z: -1150 },
+      { x: 1310, y: 17.1, z: -1460 },
+      { x: 1415, y: 15.5, z: -1760 },
+      { x: 1416, y: 14.7, z: -1930 },
     ],
     speedLimitKmh: 70,
     style: "coastal",
@@ -211,9 +211,9 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: -0.05, z: -0.999 },
     endTangent: { x: -0.15, z: -0.988 },
     waypoints: [
-      { x: 1405, y: 12, z: -2220 }, // flat Chenggong depot stretch
-      { x: 1378, y: 12, z: -2370 },
-      { x: 1315, y: 15, z: -2590 },
+      { x: 1405, y: 14.8, z: -2220 },
+      { x: 1378, y: 15.6, z: -2370 },
+      { x: 1315, y: 16.8, z: -2590 },
     ],
     speedLimitKmh: 50,
     style: "town",
@@ -227,7 +227,7 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: -0.15, z: -0.988 },
     endTangent: { x: -0.15, z: -0.988 },
     waypoints: [
-      { x: 1220, y: 20.5, z: -2930 }, // gentle bridge arch crown over river mouth
+      { x: 1220, y: 18, z: -2930 },
     ],
     speedLimitKmh: 60,
     style: "bridge",
@@ -242,7 +242,7 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: -0.15, z: -0.988 },
     endTangent: { x: -0.14, z: -0.99 },
     waypoints: [
-      { x: 1170, y: 16, z: -3310 },
+      { x: 1170, y: 19.9, z: -3310 },
     ],
     speedLimitKmh: 70,
     style: "coastal",
@@ -256,9 +256,9 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: -0.14, z: -0.99 },
     endTangent: { x: -0.35, z: -0.936 },
     waypoints: [
-      { x: 1090, y: 13, z: -3780 },
-      { x: 1042, y: 12, z: -3920 }, // flat Fugang depot stretch
-      { x: 1005, y: 12, z: -4040 },
+      { x: 1090, y: 21.3, z: -3780 },
+      { x: 1042, y: 20.9, z: -3920 },
+      { x: 1005, y: 20.5, z: -4040 },
     ],
     speedLimitKmh: 50,
     style: "town",
@@ -276,9 +276,9 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: -0.06, z: -0.998 },
     endTangent: { x: -0.04, z: -0.999 },
     waypoints: [
-      { x: -1910, y: 19, z: 3740 },
-      { x: -1955, y: 21, z: 3340 },
-      { x: -1974, y: 22, z: 3090 },
+      { x: -1910, y: 51.3, z: 3740 },
+      { x: -1955, y: 72.7, z: 3340 },
+      { x: -1974, y: 86, z: 3090 },
     ],
     speedLimitKmh: 80,
     style: "valley",
@@ -292,10 +292,10 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: -0.04, z: -0.999 },
     endTangent: { x: 0, z: -1 },
     waypoints: [
-      { x: -1986, y: 22, z: 2740 }, // flat Fenglin depot stretch
-      { x: -1992, y: 22, z: 2560 },
-      { x: -2018, y: 23, z: 2140 },
-      { x: -2022, y: 22, z: 1780 },
+      { x: -1986, y: 99.7, z: 2740 },
+      { x: -1992, y: 104.4, z: 2560 },
+      { x: -2018, y: 115.4, z: 2140 },
+      { x: -2022, y: 124.8, z: 1780 },
     ],
     speedLimitKmh: 70,
     style: "valley",
@@ -309,9 +309,9 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 0, z: -1 },
     endTangent: { x: -0.04, z: -0.999 },
     waypoints: [
-      { x: -2020, y: 22, z: 1380 }, // flat Guangfu depot stretch
-      { x: -2022, y: 22, z: 1200 },
-      { x: -2032, y: 24, z: 820 },
+      { x: -2020, y: 145.8, z: 1380 },
+      { x: -2022, y: 160, z: 1200 },
+      { x: -2032, y: 190, z: 820 },
     ],
     speedLimitKmh: 70,
     style: "valley",
@@ -325,7 +325,7 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: -0.04, z: -0.999 },
     endTangent: { x: -0.04, z: -0.999 },
     waypoints: [
-      { x: -2045, y: 28, z: 320 }, // gentle bridge arch over Xiuguluan river
+      { x: -2045, y: 222, z: 320 },
     ],
     speedLimitKmh: 60,
     style: "bridge",
@@ -340,9 +340,9 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: -0.04, z: -0.999 },
     endTangent: { x: 0, z: -1 },
     waypoints: [
-      { x: -2065, y: 25, z: -180 },
-      { x: -2072, y: 24, z: -560 },
-      { x: -2062, y: 24, z: -860 },
+      { x: -2065, y: 195.1, z: -180 },
+      { x: -2072, y: 170.2, z: -560 },
+      { x: -2062, y: 150.5, z: -860 },
     ],
     speedLimitKmh: 80,
     style: "valley",
@@ -356,10 +356,11 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 0, z: -1 },
     endTangent: { x: 0.08, z: -0.997 },
     waypoints: [
-      { x: -2060, y: 24, z: -1240 }, // flat Yuli depot stretch
-      { x: -2056, y: 24, z: -1420 },
-      { x: -2010, y: 23, z: -1840 },
-      { x: -1955, y: 22, z: -2220 },
+      { x: -2160, y: 158.9, z: -1240 },
+      { x: -2120, y: 179.6, z: -1500 },
+      { x: -1960, y: 199.6, z: -1700 },
+      { x: -2080, y: 221.4, z: -1950 },
+      { x: -1900, y: 248.8, z: -2250 },
     ],
     speedLimitKmh: 80,
     style: "valley",
@@ -373,9 +374,12 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 0.08, z: -0.997 },
     endTangent: { x: 0.1, z: -0.995 },
     waypoints: [
-      { x: -1908, y: 22, z: -2700 }, // flat Chishang rice-paddy depot stretch
-      { x: -1894, y: 22, z: -2860 },
-      { x: -1862, y: 20, z: -3140 },
+      { x: -2140, y: 248.7, z: -2640 },
+      { x: -2240, y: 229.6, z: -2840 },
+      { x: -2160, y: 211.3, z: -3040 },
+      { x: -1960, y: 191.8, z: -3150 },
+      { x: -1780, y: 173.9, z: -3260 },
+      { x: -1700, y: 161.6, z: -3380 },
     ],
     speedLimitKmh: 70,
     style: "town",
@@ -389,8 +393,12 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 0.1, z: -0.995 },
     endTangent: { x: 0.25, z: -0.968 },
     waypoints: [
-      { x: -1795, y: 17, z: -3780 },
-      { x: -1755, y: 15, z: -4020 },
+      { x: -2050, y: 129.3, z: -3540 },
+      { x: -2140, y: 111.1, z: -3740 },
+      { x: -2080, y: 93.9, z: -3940 },
+      { x: -1880, y: 75, z: -4050 },
+      { x: -1690, y: 58.3, z: -4120 },
+      { x: -1640, y: 51.8, z: -4180 },
     ],
     speedLimitKmh: 80,
     style: "valley",
@@ -408,9 +416,9 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 0.99, z: 0.12 },
     endTangent: { x: 0.99, z: -0.1 },
     waypoints: [
-      { x: -1200, y: 18, z: 4290 },
-      { x: -420, y: 20, z: 4380 },
-      { x: 340, y: 15, z: 4330 },
+      { x: -1200, y: 26.4, z: 4290 },
+      { x: -420, y: 22.4, z: 4380 },
+      { x: 340, y: 18.5, z: 4330 },
     ],
     speedLimitKmh: 70,
     style: "town",
@@ -424,9 +432,9 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 0.99, z: -0.08 },
     endTangent: { x: 0.99, z: 0.1 },
     waypoints: [
-      { x: -1060, y: 14, z: -4310 },
-      { x: -340, y: 15, z: -4360 },
-      { x: 360, y: 13, z: -4290 },
+      { x: -1060, y: 40, z: -4310 },
+      { x: -340, y: 33, z: -4360 },
+      { x: 360, y: 26, z: -4290 },
     ],
     speedLimitKmh: 70,
     style: "town",
@@ -444,11 +452,11 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 1, z: 0 },
     endTangent: { x: 0.98, z: -0.15 },
     waypoints: [
-      { x: -1820, y: 26, z: 1595 },
-      { x: -1540, y: 42, z: 1715 },
-      { x: -1280, y: 60, z: 1530 }, // scenic mountain bend
-      { x: -960, y: 81, z: 1775 },
-      { x: -670, y: 102, z: 1640 },
+      { x: -1820, y: 140, z: 1595 },
+      { x: -1540, y: 158, z: 1715 },
+      { x: -1280, y: 180, z: 1530 },
+      { x: -960, y: 198, z: 1775 },
+      { x: -670, y: 206, z: 1640 },
     ],
     speedLimitKmh: 60,
     style: "mountain_pass",
@@ -463,11 +471,12 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 0.98, z: -0.15 },
     endTangent: { x: 1, z: 0 },
     waypoints: [
-      { x: -80, y: 106, z: 1630 },
-      { x: 210, y: 84, z: 1845 }, // sweeping switchback overlooking ocean
-      { x: 520, y: 61, z: 1585 },
-      { x: 840, y: 38, z: 1765 },
-      { x: 1070, y: 20, z: 1655 },
+      { x: -60, y: 190, z: 1540 },
+      { x: 250, y: 170, z: 1840 },
+      { x: 540, y: 142, z: 1520 },
+      { x: 830, y: 108, z: 1860 },
+      { x: 1080, y: 66, z: 1560 },
+      { x: 1180, y: 40, z: 1740 },
     ],
     speedLimitKmh: 60,
     style: "mountain_pass",
@@ -486,11 +495,11 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 1, z: 0 },
     endTangent: { x: 1, z: 0 },
     waypoints: [
-      { x: -1840, y: 27, z: -1020 },
-      { x: -1560, y: 42, z: -910 },
-      { x: -1240, y: 58, z: -1095 },
-      { x: -920, y: 76, z: -945 },
-      { x: -700, y: 87, z: -960 }, // clean straight alignment into West Portal
+      { x: -1840, y: 142, z: -1020 },
+      { x: -1560, y: 146, z: -910 },
+      { x: -1240, y: 149, z: -1095 },
+      { x: -920, y: 151, z: -945 },
+      { x: -700, y: 152, z: -960 },
     ],
     speedLimitKmh: 60,
     style: "mountain_pass",
@@ -505,8 +514,8 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 1, z: 0 },
     endTangent: { x: 1, z: 0 },
     waypoints: [
-      { x: -340, y: 92, z: -960 },
-      { x: -140, y: 91, z: -960 },
+      { x: -340, y: 151.5, z: -960 },
+      { x: -140, y: 150.5, z: -960 },
     ],
     speedLimitKmh: 60,
     style: "tunnel",
@@ -521,10 +530,11 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     startTangent: { x: 1, z: 0 },
     endTangent: { x: 1, z: 0 },
     waypoints: [
-      { x: 240, y: 78, z: -960 }, // clean straight exit from East Portal
-      { x: 470, y: 62, z: -1115 }, // sweeping ocean-vista hairpin
-      { x: 740, y: 42, z: -855 },
-      { x: 990, y: 21, z: -910 },
+      { x: 240, y: 138, z: -960 },
+      { x: 470, y: 118, z: -1160 },
+      { x: 760, y: 98, z: -960 },
+      { x: 980, y: 76, z: -1180 },
+      { x: 1140, y: 52, z: -1000 },
     ],
     speedLimitKmh: 60,
     style: "mountain_pass",
@@ -546,15 +556,15 @@ interface DepotSpec {
 
 const DEPOT_SPECS: DepotSpec[] = [
   // East Corridor (台11線) — 4 depots (keeping exact Phase-0 IDs hualien, fengbin, chenggong, taitung!)
-  { id: "hualien", nameZh: "花蓮港", nameEn: "Hualien Port", nodeId: "n_hualien_port", edgeId: "e_ta11_hualien_yanliao", edgeS: 260, sideSign: -1, corridor: "台11線" },
+  { id: "hualien", nameZh: "花蓮港", nameEn: "Hualien Port", nodeId: "n_hualien_port", edgeId: "e_ta11_hualien_yanliao", edgeS: 140, sideSign: -1, corridor: "台11線" },
   { id: "fengbin", nameZh: "豐濱", nameEn: "Fengbin", nodeId: "n_fengbin", edgeId: "e_ta11_fengbin_shitiping", edgeS: 200, sideSign: -1, corridor: "台11線" },
   { id: "chenggong", nameZh: "成功漁港", nameEn: "Chenggong Harbour", nodeId: "n_chenggong", edgeId: "e_ta11_chenggong_donghe", edgeS: 210, sideSign: -1, corridor: "台11線" },
   { id: "taitung", nameZh: "富岡・臺東", nameEn: "Fugang / Taitung", nodeId: "n_fugang", edgeId: "e_ta11_dulan_fugang", edgeS: 360, sideSign: -1, corridor: "台11線" },
   // West Corridor (台9線) — 4 Rift Valley depots
   { id: "fenglin", nameZh: "鳳林", nameEn: "Fenglin", nodeId: "n_fenglin", edgeId: "e_ta9_fenglin_guangfu", edgeS: 220, sideSign: -1, corridor: "台9線" },
-  { id: "guangfu", nameZh: "光復", nameEn: "Guangfu", nodeId: "n_guangfu", edgeId: "e_ta9_guangfu_ruisui", edgeS: 240, sideSign: -1, corridor: "台9線" },
-  { id: "yuli", nameZh: "玉里", nameEn: "Yuli", nodeId: "n_yuli", edgeId: "e_ta9_yuli_chishang", edgeS: 260, sideSign: -1, corridor: "台9線" },
-  { id: "chishang", nameZh: "池上", nameEn: "Chishang", nodeId: "n_chishang", edgeId: "e_ta9_chishang_guanshan", edgeS: 220, sideSign: -1, corridor: "台9線" },
+  { id: "guangfu", nameZh: "光復", nameEn: "Guangfu", nodeId: "n_guangfu", edgeId: "e_ta9_guangfu_ruisui", edgeS: 70, sideSign: -1, corridor: "台9線" },
+  { id: "yuli", nameZh: "玉里", nameEn: "Yuli", nodeId: "n_yuli", edgeId: "e_ta9_yuli_chishang", edgeS: 70, sideSign: -1, corridor: "台9線" },
+  { id: "chishang", nameZh: "池上", nameEn: "Chishang", nodeId: "n_chishang", edgeId: "e_ta9_chishang_guanshan", edgeS: 50, sideSign: -1, corridor: "台9線" },
 ];
 
 let cachedMap: EastTaiwanMapData | null = null;

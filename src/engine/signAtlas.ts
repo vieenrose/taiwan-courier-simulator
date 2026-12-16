@@ -15,10 +15,11 @@ const ATLAS_BY_SCENE = new WeakMap<Scene, SignAtlas>();
 export class SignAtlas {
   readonly material: StandardMaterial;
   readonly texture: DynamicTexture;
+  private nightGlow01 = 0;
   private readonly cols = 8;
-  private readonly rows = 8;
+  private readonly rows = 16;
   private readonly texW = 2048;
-  private readonly texH = 1024;
+  private readonly texH = 2048;
   private readonly cellW = 256;
   private readonly cellH = 128;
   private readonly slots = new Map<string, number>();
@@ -54,11 +55,14 @@ export class SignAtlas {
   private getOrDrawSlot(
     key: string,
     draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+    redraw = false,
   ): number {
     const existing = this.slots.get(key);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined && !redraw) return existing;
 
-    const slot = this.nextSlot < this.cols * this.rows ? this.nextSlot++ : this.cols * this.rows - 1;
+    const slot = existing !== undefined
+      ? existing
+      : (this.nextSlot < this.cols * this.rows ? this.nextSlot++ : this.cols * this.rows - 1);
     this.slots.set(key, slot);
 
     const col = slot % this.cols;
@@ -77,13 +81,31 @@ export class SignAtlas {
     return slot;
   }
 
+  /** Apply (or redraw into the SAME slot) a dynamic atlas texture block — used by cargo/company decals. */
+  applyDynamicSlot(
+    mesh: Mesh,
+    key: string,
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  ): void {
+    this.applySlotInternal(mesh, key, draw, true);
+  }
+
   /** Assign the shared atlas material to `mesh` and remap its UVs to the allocated slot. */
   applySlot(
     mesh: Mesh,
     key: string,
     draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
   ): void {
-    const slot = this.getOrDrawSlot(key, draw);
+    this.applySlotInternal(mesh, key, draw, false);
+  }
+
+  private applySlotInternal(
+    mesh: Mesh,
+    key: string,
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+    redraw: boolean,
+  ): void {
+    const slot = this.getOrDrawSlot(key, draw, redraw);
     const col = slot % this.cols;
     const row = Math.floor(slot / this.cols);
     // Inset 2 px to prevent linear/mipmap bleeding across neighbouring tiles
@@ -104,6 +126,23 @@ export class SignAtlas {
       mesh.setVerticesData(VertexBuffer.UVKind, remapped);
     }
     mesh.material = this.material;
+  }
+
+  getStats(): { usedSlots: number; capacity: number; keys: string[] } {
+    return {
+      usedSlots: this.slots.size,
+      capacity: this.cols * this.rows,
+      keys: Array.from(this.slots.keys()),
+    };
+  }
+
+  /** Phase 7: emissive night mask for every sign/decal in the atlas (0 day -> 0.95 night). */
+  setNightGlow(night01: number): void {
+    const n = Math.max(0, Math.min(1, night01));
+    this.nightGlow01 = n;
+    const base = 0.24;
+    const v = base + (1 - base) * n * 0.9;
+    this.material.emissiveColor.set(v, v, v);
   }
 
   /** Draw a green Taiwan highway/depot sign (white border + bilingual text) onto `mesh`. */
@@ -138,7 +177,12 @@ export class SignAtlas {
       ctx.lineWidth = 5;
       ctx.strokeRect(5, 5, w - 10, h - 10);
       ctx.fillStyle = fg;
-      ctx.font = 'bold 54px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+      let fs = 54;
+      ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+      while (ctx.measureText(text).width > w - 26 && fs > 18) {
+        fs -= 2;
+        ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+      }
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(text, w / 2, h / 2 + 3);

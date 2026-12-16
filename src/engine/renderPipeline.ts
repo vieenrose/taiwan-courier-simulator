@@ -294,7 +294,8 @@ export async function createRenderPipeline(
 ): Promise<RenderPipelineBundle> {
   // Initial humid subtropical Pacific morning atmosphere (10:15 AM)
   let timeOfDayHours = 10.25;
-  let timeScale = 0; // frozen at 10:15 AM unless player/hook enables day/night progression
+  // Phase 7: compressed dynamic game clock — 1 real second = 1 game minute (24h in 24 min).
+  let timeScale = 1;
   let rainIntensity = 0;
   let curAtmo = computeSkyAtmosphere(timeOfDayHours, rainIntensity);
 
@@ -367,8 +368,8 @@ export async function createRenderPipeline(
   }
 
   const shadowManager = new ShadowCasterManager(csm, {
-    cullRadius: IS_HIGH ? 255 : 205,
-    maxActiveCasters: IS_HIGH ? 60 : 48,
+    cullRadius: IS_HIGH ? 235 : 195,
+    maxActiveCasters: IS_HIGH ? 30 : 28,
   });
 
   // Post-processing: ACES Filmic + subtle Bloom + 3D Subtropical Color Grading LUT + FXAA (Medium/High); SSAO2 (High)
