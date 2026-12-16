@@ -17,6 +17,7 @@ import type { FreightContract } from "./career/freightMarket";
 import { FreightMarketModal, FREIGHT_MARKET_CSS } from "./ui/freightMarketModal";
 import { GarageModal, GARAGE_MODAL_CSS } from "./ui/garageModal";
 import { DockingModal, DOCKING_MODAL_CSS } from "./ui/dockingModal";
+import { CareerModal, CAREER_MODAL_CSS } from "./ui/careerModal";
 import {
   ROUTE_ADVISOR_CSS,
   nextRouteAdvisorMode,
@@ -51,6 +52,7 @@ export interface HudSettingsHandlers {
   onToggleWorldMap?(open: boolean): void;
   onOpenFreightMarket?(originDepotId?: string): void;
   onOpenGarage?(): void;
+  onOpenCareer?(): void;
 }
 
 export const BIND_ACTIONS: { id: keyof Keybinds; label: string }[] = [
@@ -88,6 +90,7 @@ export const BIND_ACTIONS: { id: keyof Keybinds; label: string }[] = [
   { id: "photo", label: "照片模式 Photo" },
   { id: "reset", label: "重置回馬路 Reset" },
   { id: "pause", label: "暫停設定 Pause" },
+  { id: "career", label: "生涯銀行 Career·Bank (7)" },
 ];
 
 export interface TouchInput { left: boolean; right: boolean; up: boolean; down: boolean; handbrake: boolean }
@@ -284,6 +287,7 @@ body.tts-touch #dash{bottom:140px}
 ${ROUTE_ADVISOR_CSS}
 ${FREIGHT_MARKET_CSS}
 ${GARAGE_MODAL_CSS}
+${CAREER_MODAL_CSS}
 ${DOCKING_MODAL_CSS}
 `;
 
@@ -292,6 +296,7 @@ export class Hud {
   touch: TouchInput = { left: false, right: false, up: false, down: false, handbrake: false };
   readonly freightMarket: FreightMarketModal;
   readonly garageModal: GarageModal;
+  readonly careerModal: CareerModal;
   readonly dockingModal: DockingModal;
 
   routeAdvisorMode: RouteAdvisorMode = "full";
@@ -494,6 +499,7 @@ export class Hud {
           <button class="setBtn" id="pauseMarketBtn" type="button">📋 貨運市場 Jobs (J)</button>
           <button class="setBtn" id="pauseGarageBtn" type="button">🔧 卡車車庫與技能 Garage (F5)</button>
           <button class="setBtn" id="pauseMapBtn" type="button">🗺 花東公路地圖 Map (M)</button>
+          <button class="setBtn" id="pauseCareerBtn" type="button">🏦 生涯・銀行・車隊 Career &amp; Bank (7)</button>
         </div>
         <h3>⚙ 偏好與操控 SETTINGS &amp; DRIVING</h3>
         <div class="setGrid">
@@ -515,6 +521,13 @@ export class Hud {
         <div id="lowfxNote"></div>
         <h3>⌨ 鍵位綁定 ETS2 KEYBINDINGS <span style="font-weight:400;opacity:.8">— J 貨運 · F5 車庫 · F3/Tab 導航 · 1-6 鏡頭 · F2 後視鏡 · F4 座椅</span></h3>
         <div class="bindGrid" id="bindList"></div>
+        <h3>🎮 手把對照 GAMEPAD MAPPING <span style="font-weight:400;opacity:.8">— W3C standard（Xbox / DualShock）</span></h3>
+        <div style="font-size:12px;line-height:1.75;opacity:.92">
+          左搖桿 = 轉向（D-Pad ←/→ 直達）· 右搖桿 = 視角看四周 · RT(7) 油門 · LT(6) 煞車/倒車<br>
+          Ⓐ/✕(0) 互動（裝卸・加油・休息，按住）· Ⓑ/◎(1) 手煞車 · Ⓧ/□(2) 減速器循環 · Ⓨ/△(3) 鏡頭<br>
+          LB(4)/RB(5) 方向燈 · L3(10) 喇叭 · Select(8) 重置回馬路 · Start(9) 暫停 · R3(11) 視角置中 · D-Pad ↑/↓(12/13) 定速 +/−<br>
+          <span style="opacity:.75">Left stick steer · Right stick look · RT throttle · LT brake · A interact (hold) · B handbrake · X retarder · Y camera · bumpers signals · Start pause</span>
+        </div>
         <div class="setBtnRow"><button class="setBtn" id="seatAdjOpenBtn" type="button">💺 座椅/FOV調整 Seat (F4)</button><button class="setBtn" id="photoBtn" type="button">📸 照片模式 Photo mode (F)</button><button class="setBtn danger" id="resetProfileBtn" type="button">🗑 重置檔案 Reset profile</button></div>
         <div style="text-align:center;margin-top:8px;font-size:12px;opacity:.85">按 P / Esc 繼續駕駛 · Resume</div>
       </div></div>
@@ -555,6 +568,7 @@ export class Hud {
     // Mount modular Phase-4 overlays
     this.freightMarket = new FreightMarketModal(root, world.depots);
     this.garageModal = new GarageModal(root);
+    this.careerModal = new CareerModal(root);
     this.dockingModal = new DockingModal(root);
 
     const ids = [
@@ -586,6 +600,7 @@ export class Hud {
     (root.querySelector("#pauseMarketBtn") as HTMLButtonElement).addEventListener("click", () => { this.handlers?.onOpenFreightMarket?.(); });
     (root.querySelector("#pauseGarageBtn") as HTMLButtonElement).addEventListener("click", () => { this.handlers?.onOpenGarage?.(); });
     (root.querySelector("#pauseMapBtn") as HTMLButtonElement).addEventListener("click", () => { this.handlers?.onToggleWorldMap?.(true); });
+    (root.querySelector("#pauseCareerBtn") as HTMLButtonElement).addEventListener("click", () => { this.handlers?.onOpenCareer?.(); });
 
     // Route Advisor controls
     root.querySelectorAll(".raTab").forEach((btn) => {
@@ -798,6 +813,7 @@ export class Hud {
       btn.textContent = isCap ? "按任意鍵… (Esc 取消)" : keyLabel(p.keybinds[a.id]);
     }
     this.garageModal.refresh(p);
+    this.careerModal.refresh(p);
   }
 
   setCapturing(action: keyof Keybinds | null) {
@@ -883,16 +899,20 @@ export class Hud {
       if (st.dockingBonusNT > 0) lines.push(`停靠獎金 ${st.dockingLabelZh}：<b style="color:#ffd978">+${nt(st.dockingBonusNT)} (+25%)</b>`);
       else lines.push(`停靠方式 Docking：${st.dockingLabelZh}`);
       if (st.onTimeBonusNT > 0) lines.push(`準時獎金 On-time bonus：<b style="color:#8ef5b5">+${nt(st.onTimeBonusNT)}</b>`);
+      if (st.expressBonusNT > 0) lines.push(`特急準時獎金 Express bonus：<b style="color:#8ef5b5">+${nt(st.expressBonusNT)}</b>`);
+      if (st.deadlineLatePenaltyNT > 0) lines.push(`逾限扣款 Late penalty：<span style="color:#ff9e85">-${nt(st.deadlineLatePenaltyNT)}</span>`);
       if (st.urgentLatePenaltyNT > 0) lines.push(`急件逾時扣減 Urgent late：<span style="color:#ff9e85">-${nt(st.urgentLatePenaltyNT)}</span>`);
       if (st.reimbursedNT > 0) lines.push(`快速任務油修報銷 Reimbursed：<b style="color:#9ee0ff">+${nt(st.reimbursedNT)}</b>`);
       lines.push(`毛運費 Gross pay：<b>${nt(gross)}</b>`);
     } else {
       lines.push(`毛運費 Gross pay：<b>${nt(gross)}</b>`);
     }
+    if (st && st.damageClaimNT > 0) lines.push(`貨損索賠 Cargo claim (${job.cargoDamagePct.toFixed(0)}%)：<span style="color:#ff9e85">-${nt(st.damageClaimNT)}</span>`);
+    if (job.legCount > 1) lines.push(`多段合約 Multi-leg ${job.legCount} 段合計實領：<b>${nt(job.contractEarnedNT)}</b>（含本段）`);
     if (cargoPen > 0) lines.push(`貨損扣款 Cargo damage (${job.cargoDamagePct.toFixed(0)}%)：-${nt(cargoPen)}`);
     if (fines > 0) lines.push(`交通罰單 Traffic fines：-${nt(fines)}`);
     if (fatPen > 0) lines.push(`疲勞扣款 Fatigue penalty：-${nt(fatPen)}`);
-    if (cargoPen === 0 && fatPen === 0 && fines === 0) {
+    if (cargoPen === 0 && fatPen === 0 && fines === 0 && !(st && st.damageClaimNT > 0)) {
       lines.push(`<b style="color:#8fd6a0">✓ 完美無扣款 — NET = 毛運費 No deductions</b>`);
     } else {
       lines.push(`<b>實領 NET credited：${nt(net)}</b>`);
@@ -1040,8 +1060,10 @@ export class Hud {
       this.el.jobPhase.textContent = phaseZh[job.phase] ?? job.phase;
       this.el.jobTitle.textContent = `${job.cargoZh}（${job.cargoMassTonnes} t）`;
       this.el.jobSub.textContent = job.phase === "summary"
-        ? `${job.from.nameZh} → ${job.to.nameZh} 完成！`
-        : `${job.mode === "freight" ? "貨運市場" : "快速任務"} · ${job.from.nameZh} → ${job.to.nameZh}`;
+        ? `${job.from.nameZh} → ${job.finalDepot?.nameZh ?? job.to.nameZh} 完成！`
+        : `${job.mode === "freight" ? "貨運市場" : "快速任務"} · ${job.from.nameZh} → ${job.to.nameZh}` +
+          (job.legCount > 1 ? `（多段 ${job.legIndex + 1}/${job.legCount} · 終點 ${job.finalDepot?.nameZh ?? job.to.nameZh}）` : "") +
+          (job.express ? " · ⚡特急限時" : "");
       const modsHtml = job.modifiers
         .map((m) => `<span class="fmModChip" style="background:${MODIFIER_LABELS[m].color}">${MODIFIER_LABELS[m].zh}</span>`)
         .join("");
@@ -1050,12 +1072,13 @@ export class Hud {
         (modsHtml ? `<div style="margin-top:3px">${modsHtml}</div>` : "");
     }
 
-    if (job.urgentDeadlineSec !== null && (job.phase === "toDeliver" || job.phase === "docking")) {
-      const remSec = Math.max(0, Math.ceil(job.urgentDeadlineSec - job.elapsed));
+    const effDeadline = job.deadlineSec ?? job.urgentDeadlineSec;
+    if (effDeadline !== null && (job.phase === "toDeliver" || job.phase === "docking")) {
+      const remSec = Math.max(0, Math.ceil(effDeadline - job.elapsed));
       const mm = Math.floor(remSec / 60);
       const ss = String(remSec % 60).padStart(2, "0");
       this.el.raUrgentRow.style.display = "block";
-      this.el.raUrgentTimer.textContent = remSec > 0 ? `${mm}:${ss}` : "逾時 OVERDUE";
+      this.el.raUrgentTimer.textContent = remSec > 0 ? `${job.express ? "⚡" : "⏱"} ${mm}:${ss}` : "逾時 OVERDUE";
     } else {
       this.el.raUrgentRow.style.display = "none";
     }

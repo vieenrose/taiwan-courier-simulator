@@ -111,6 +111,7 @@ async function init(): Promise<void> {
     if (session.worldMapOpen && (e.code === b.worldMap || e.code === "Escape")) { session.toggleWorldMap(false); return; }
     if (session.freightMarketOpen && (e.code === b.freightMarket || e.code === "Escape")) { session.toggleFreightMarket(false); return; }
     if (session.garageOpen && (e.code === b.garage || e.code === "Escape")) { session.toggleGarage(false); return; }
+    if (session.careerOpen && (e.code === b.career || e.code === "Escape")) { session.toggleCareer(false); return; }
     if (session.seatAdjustOpen && (e.code === b.seatAdjust || e.code === "Escape")) { session.toggleSeatAdjust(false); return; }
 
     // 3-Tier Delivery Parking Choice priority keys ([1] Skilled Reverse, [2] Easy Pull-Through, [3] Auto-Skip)
@@ -136,6 +137,10 @@ async function init(): Promise<void> {
     }
     if (e.code === b.garage && !isPrimaryDriveKey && session.started) {
       session.toggleGarage(true);
+      return;
+    }
+    if (e.code === b.career && !isPrimaryDriveKey && session.started) {
+      session.toggleCareer(true);
       return;
     }
     if (e.code === b.routeAdvisorMode && !isPrimaryDriveKey && session.started && !session.paused) {
@@ -355,6 +360,27 @@ async function init(): Promise<void> {
     getShadowDiagnostics: () => renderPipeline.getShadowDiagnostics(),
     toggleCabHud: (v?: boolean) => hud.toggleCabHudOverlay(v),
     toggleLegacyDash: (v?: boolean) => hud.toggleLegacyDash(v),
+    // Phase-6 Career Depth hooks
+    toggleCareer: (v?: boolean) => session.toggleCareer(v),
+    takeLoan: (amt: number) => session.takeLoanNT(amt),
+    repayLoan: (amt?: number) => session.repayLoanNT(amt),
+    buyTruckModel: (id: string) => session.buyTruckModelById(id as never),
+    buyGarage: (depotId: string) => session.buyGarageAtDepot(depotId),
+    hireDriver: (id: string) => session.hireDriverById(id),
+    fireDriver: (id: string) => session.fireDriver(id),
+    advanceEconomyDays: (n: number) => session.advanceEconomyDaysForDebug(n),
+    chargeMonth: () => session.chargeMonth(),
+    checkAchievements: () => session.checkAchievements(),
+    teleportToPoi: (kind: string, id?: string) => session.teleportToPoi(kind as never, id),
+    phase6: () => session.getPhase6Debug(),
+    setPoliceAlert: (on: boolean) => world.poiSystem.setPoliceAlert(on),
+    exportProfile: () => profile.exportJSON(),
+    importProfile: (json: string) => profile.importJSON(json),
+    listProfiles: () => profile.listSlots(),
+    createProfileSlot: (name: string) => profile.createSlot(name),
+    loadProfileSlot: (id: string) => profile.loadSlot(id),
+    deleteProfileSlot: (id: string) => profile.deleteSlot(id),
+    activeProfileSlot: () => profile.activeSlotId,
     state: () => session.getDebugState(),
     truck, jobs: session.jobs, world, scene, engine,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,

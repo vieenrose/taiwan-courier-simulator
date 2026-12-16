@@ -183,7 +183,10 @@ export class FreightMarketModal {
     if (open) this.renderRows();
   }
 
-  setContracts(contracts: readonly FreightContract[], activeContractId: string): void {
+  driverLevel = 99;
+
+  setContracts(contracts: readonly FreightContract[], activeContractId: string, driverLevel = 99): void {
+    this.driverLevel = driverLevel;
     this.contracts = [...contracts];
     this.activeContractId = activeContractId;
     if (this.open) this.renderRows();
@@ -219,12 +222,20 @@ export class FreightMarketModal {
         })
         .join("");
       const isAct = c.id === this.activeContractId;
+      const locked = (c.requiredLevel ?? 1) > this.driverLevel;
+      const legsLine = c.legs && c.legs.length >= 2
+        ? `<div style="font-size:11px;margin-top:2px">🧭 多段 ${c.legs.length} 段：${[c.fromZh, ...c.legs.map((l) => l.toZh)].join(" → ")}</div>`
+        : "";
+      const deadlineLine = c.deadlineSec
+        ? `<div style="font-size:11px;margin-top:2px">${c.express ? "⚡ 特急限時" : "⏱ 時限"} ${Math.floor(c.deadlineSec / 60)}:${String(c.deadlineSec % 60).padStart(2, "0")}</div>`
+        : "";
       html.push(`
-        <tr class="${isAct ? "activeContract" : ""}" data-contract-id="${c.id}">
+        <tr class="${isAct ? "activeContract" : ""}" data-contract-id="${c.id}" style="${locked ? "opacity:.62" : ""}">
           <td>
             <div class="fmCargoZh">${modeChip}${c.cargoZh}</div>
             <div class="fmCargoEn">${c.cargoEn}</div>
             ${modsHtml ? `<div>${modsHtml}</div>` : ""}
+            ${legsLine}${deadlineLine}
           </td>
           <td><b>${c.fromZh}</b> → <b>${c.toZh}</b></td>
           <td style="font-variant-numeric:tabular-nums">${c.distanceKmShown.toFixed(1)} km</td>
@@ -237,7 +248,9 @@ export class FreightMarketModal {
             <div class="fmXpSub">NT$ ${c.payPerKmNT}/km · +${c.baseXp} XP</div>
           </td>
           <td>
-            <button class="fmAcceptBtn" type="button" data-id="${c.id}">承接任務 Accept</button>
+            ${locked
+              ? `<button class="fmAcceptBtn" type="button" disabled title="需要等級 ${c.requiredLevel}">🔒 需 Lv.${c.requiredLevel}</button>`
+              : `<button class="fmAcceptBtn" type="button" data-id="${c.id}">承接任務 Accept</button>`}
           </td>
         </tr>
       `);

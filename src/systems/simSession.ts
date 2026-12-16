@@ -49,6 +49,18 @@ import {
   type PaintId,
 } from "../career/garage";
 import { getDepotBays } from "../career/dockingController";
+import {
+  ACHIEVEMENTS,
+  HIRABLE_DRIVERS,
+  buyTruckModel as buyTruckModelP6,
+  computeMonthlyCosts,
+  getTruckModel,
+  newlyUnlockedAchievements,
+  repayLoan as repayLoanP6,
+  simulateHiredDriversMonth,
+  takeLoan as takeLoanP6,
+  type TruckModelId,
+} from "../career/phase6";
 import type { GarageTab } from "../ui/garageModal";
 import type { RouteAdvisorMode, RouteAdvisorTab } from "../hud";
 import { worldForwardFromYaw } from "../engine/coords";
@@ -98,6 +110,7 @@ export class SimSession {
   seatAdjustOpen = false;
   freightMarketOpen = false;
   garageOpen = false;
+  careerOpen = false;
   routePreference: RoutePreference = "fastest";
   activeRoute: RouteResult | null = null;
   padState: PadState | null = null;
@@ -139,6 +152,14 @@ export class SimSession {
   private debugCargoMassTonnes: number | null = null;
   private trailerVariantOverride: TrailerVariant | null = null;
   private exploredEdgeSet: Set<string>;
+  // Phase-6: police pull-over, tolls, economy months, tutorial
+  private policeStopTimerSec = 0;
+  private policeOverSec = new Map<string, number>();
+  private tollCooldownUntilSec = new Map<string, number>();
+  private economyDayAccumSec = 0;
+  private economyDayProgress = 0; // days into current month (persisted via profile.phase6)
+  private tutorialStep = -1;
+  private fatigueTipShown = false;
 
   constructor(deps: SimSessionDeps) {
     this.deps = deps;
@@ -147,6 +168,8 @@ export class SimSession {
     this.fuelLitres = profile.data.vehicle.fuelLitres;
     this.truckDamagePct = profile.data.vehicle.truckDamagePct;
     this.fatiguePct = profile.data.vehicle.fatiguePct;
+    this.economyDayProgress = profile.data.phase6.economyDayProgress;
+    this.tutorialStep = profile.data.phase6.tutorialDone ? 99 : 0;
     this.exploredEdgeSet = new Set<string>(profile.data.exploredEdges);
     this.weatherRain = new WeatherRainSystem(deps.scene, truck.cabGroup);
 
@@ -192,8 +215,13 @@ export class SimSession {
       onDelivered: (job, settlement) => {
         profile.data.money = this.jobs.money;
         profile.data.lifetime.deliveries = job.deliveriesCompleted;
+        // Phase-6: lifetime earnings count every leg's net (final leg included here)
         profile.data.lifetime.totalEarningsNT += job.lastPayment;
         profile.data.lifetime.totalDistanceKm += job.distanceKmShown;
+        const clean = settlement.cargoPenaltyNT === 0 && settlement.finesNT === 0 && settlement.damageClaimNT === 0;
+        if (clean) profile.data.phase6.cleanDeliveries += 1;
+        if (job.legCount > 1) profile.data.phase6.multiLegTripsCompleted += 1;
+        if (job.express && settlement.expressBonusNT > 0) profile.data.phase6.expressOnTimeDeliveries += 1;
         const xpProg = applyXpAward(
           profile.data.career.xp,
           profile.data.career.level,
@@ -206,11 +234,41 @@ export class SimSession {
         this.quickJobSpentNT = 0;
         this.syncCargoMass();
         this.syncVehicleToProfile();
-        profile.save();
+        profile.save(); // Phase-6: auto-save at every delivery
+        this.checkAchievements();
         hud.dockingModal.setChoiceOpen(false);
         hud.refreshSettings(profile.data);
         hud.showSummary(job, this.jobs.money, xpProg);
+        hud.toast("💾 已自動存檔 — Auto-saved at delivery");
         pad.rumble(420, 0.55, 0.75);
+        audio.playSfx("deliver");
+      },
+      onLegDelivered: (job, settlement) => {
+        // Phase-6 multi-leg intermediate stop: credit XP/money, autosave, keep rolling (no summary)
+        profile.data.money = this.jobs.money;
+        profile.data.lifetime.totalEarningsNT += settlement.netPayNT;
+        profile.data.lifetime.totalDistanceKm += job.distanceKmShown;
+        if (settlement.cargoPenaltyNT === 0 && settlement.finesNT === 0 && settlement.damageClaimNT === 0) {
+          profile.data.phase6.cleanDeliveries += 1;
+        }
+        const xpProg = applyXpAward(
+          profile.data.career.xp,
+          profile.data.career.level,
+          profile.data.career.skillPoints,
+          settlement.totalXp,
+        );
+        profile.data.career.xp = xpProg.xp;
+        profile.data.career.level = xpProg.level;
+        profile.data.career.skillPoints = xpProg.skillPoints;
+        this.jobs.refreshMarket();
+        this.syncCargoMass();
+        this.syncVehicleToProfile();
+        profile.save(); // Phase-6: auto-save at every leg delivery
+        this.checkAchievements();
+        hud.dockingModal.setChoiceOpen(false);
+        hud.refreshSettings(profile.data);
+        this.recomputeActiveRoute(true);
+        pad.rumble(320, 0.5, 0.6);
         audio.playSfx("deliver");
       },
       onDeliveryChoiceOpen: (job) => {
@@ -221,6 +279,7 @@ export class SimSession {
       },
     });
     this.jobs.setSkillsProvider(() => profile.data.career.skills);
+    this.jobs.setDriverLevelProvider(() => profile.data.career.level);
     this.jobs.money = profile.data.money;
     this.jobs.state.deliveriesCompleted = profile.data.lifetime.deliveries;
     this.syncCargoMass();
@@ -285,7 +344,14 @@ export class SimSession {
   applyGarageToTruck(): void {
     const { truck, profile, mirrorSystem } = this.deps;
     const g = profile.data.garage;
-    truck.setPowertrainSpec(buildPowertrainSpec(g.equippedEngine, g.equippedGearbox));
+    // Phase-6: whole-truck model scales torque (Formosa 460 baseline = 1.0, unchanged)
+    const model = getTruckModel(profile.data.phase6.currentTruckModel);
+    const baseSpec = buildPowertrainSpec(g.equippedEngine, g.equippedGearbox);
+    truck.setPowertrainSpec({
+      ...baseSpec,
+      torqueScale: baseSpec.torqueScale * model.torqueScale,
+      peakTorqueNm: Math.round(baseSpec.peakTorqueNm * model.torqueScale),
+    });
     truck.applyCabPaint(g.equippedPaint);
     truck.setCabAccessories(g.equippedAccessories);
     mirrorSystem.markDirty();
@@ -378,10 +444,11 @@ export class SimSession {
       if (this.paused) this.setPaused(false);
       if (this.worldMapOpen) this.toggleWorldMap(false);
       if (this.garageOpen) this.toggleGarage(false);
+      if (this.careerOpen) this.toggleCareer(false);
       if (this.seatAdjustOpen) this.toggleSeatAdjust(false);
       if (this.photoMode) this.togglePhotoMode(false);
       this.deps.hud.hideSummary();
-      this.deps.hud.freightMarket.setContracts(this.jobs.market, this.jobs.getState().contractId);
+      this.deps.hud.freightMarket.setContracts(this.jobs.market, this.jobs.getState().contractId, this.deps.profile.data.career.level);
     }
     this.freightMarketOpen = next;
     this.deps.hud.freightMarket.setOpen(
@@ -435,12 +502,29 @@ export class SimSession {
     return true;
   }
 
+  toggleCareer(force?: boolean): boolean {
+    const next = force ?? !this.careerOpen;
+    if (next) {
+      if (this.paused) this.setPaused(false);
+      if (this.worldMapOpen) this.toggleWorldMap(false);
+      if (this.freightMarketOpen) this.toggleFreightMarket(false);
+      if (this.garageOpen) this.toggleGarage(false);
+      if (this.seatAdjustOpen) this.toggleSeatAdjust(false);
+      if (this.photoMode) this.togglePhotoMode(false);
+      this.deps.hud.hideSummary();
+    }
+    this.careerOpen = next;
+    this.deps.hud.careerModal.setOpen(next, this.deps.profile.data, this.getPhase6Debug() as never);
+    return next;
+  }
+
   toggleGarage(force?: boolean, tab?: GarageTab): boolean {
     const next = force ?? !this.garageOpen;
     if (next) {
       if (this.paused) this.setPaused(false);
       if (this.worldMapOpen) this.toggleWorldMap(false);
       if (this.freightMarketOpen) this.toggleFreightMarket(false);
+      if (this.careerOpen) this.toggleCareer(false);
       if (this.seatAdjustOpen) this.toggleSeatAdjust(false);
       if (this.photoMode) this.togglePhotoMode(false);
       this.deps.hud.hideSummary();
@@ -797,6 +881,7 @@ export class SimSession {
     if (this.seatAdjustOpen && v) this.toggleSeatAdjust(false);
     if (this.freightMarketOpen && v) this.toggleFreightMarket(false);
     if (this.garageOpen && v) this.toggleGarage(false);
+    if (this.careerOpen && v) this.toggleCareer(false);
     this.paused = v;
     this.deps.hud.setPaused(v);
     if (v) {
@@ -1203,6 +1288,8 @@ export class SimSession {
         this.worldMapOpen ||
         this.freightMarketOpen ||
         this.garageOpen ||
+        this.careerOpen ||
+        this.policeStopTimerSec > 0 ||
         this.jobs.getState().deliveryChoiceOpen;
       if (modalBlockingDrive) {
         input = { throttle: 0, brake: 0, steer: 0, handbrake: true };
@@ -1541,6 +1628,8 @@ export class SimSession {
       },
       mirrors: this.deps.mirrorSystem.getTelemetry(),
       audio: this.deps.audio.getTelemetry ? this.deps.audio.getTelemetry() : null,
+      phase6: this.getPhase6Debug(),
+      careerOpen: this.careerOpen,
     };
   }
 
@@ -1619,12 +1708,13 @@ export class SimSession {
       onToggleWorldMap: (open) => this.toggleWorldMap(open),
       onOpenFreightMarket: (originId) => this.toggleFreightMarket(true, originId),
       onOpenGarage: () => this.toggleGarage(true),
+      onOpenCareer: () => this.toggleCareer(true),
     };
     hud.freightMarket.setCallbacks({
       onAcceptContract: (id) => this.acceptFreightContract(id),
       onRefreshMarket: () => {
         const list = this.jobs.refreshMarket();
-        hud.freightMarket.setContracts(list, this.jobs.getState().contractId);
+        hud.freightMarket.setContracts(list, this.jobs.getState().contractId, profile.data.career.level);
         hud.toast(`🔄 貨運市場已刷新（共 ${list.length} 筆合約）`);
       },
       onClose: () => this.toggleFreightMarket(false),
@@ -1640,6 +1730,38 @@ export class SimSession {
     hud.dockingModal.setCallbacks({
       onChooseTier: (tier) => this.chooseDockingTier(tier),
       onDismiss: () => this.dismissDockingChoice(),
+    });
+    hud.careerModal.setCallbacks({
+      onTakeLoan: (amt) => this.takeLoanNT(amt),
+      onRepayLoan: (amt) => this.repayLoanNT(amt),
+      onBuyTruck: (id) => this.buyTruckModelById(id),
+      onBuyGarage: (depotId) => this.buyGarageAtDepot(depotId),
+      onHireDriver: (id) => this.hireDriverById(id),
+      onFireDriver: (id) => this.fireDriver(id),
+      onCreateSlot: (name) => {
+        // Switch slots live is disruptive mid-drive; create + report (takes effect via load slot in pause menu)
+        const id = profile.createSlot(name);
+        hud.toast(`💾 已建立新存檔槽「${profile.activeSlotName}」— 重新整理後以新司機生涯開始 (reload to play)`);
+        return id;
+      },
+      onLoadSlot: (id) => {
+        const ok = profile.loadSlot(id);
+        hud.toast(ok ? "💾 存檔槽已切換 — 重新整理後以該生涯開始 (reload to play)" : "💾 存檔槽不存在", ok ? "good" : "warn");
+        return ok;
+      },
+      onDeleteSlot: (id) => {
+        const ok = profile.deleteSlot(id);
+        hud.toast(ok ? "💾 存檔槽已刪除" : "💾 無法刪除（至少保留一個存檔槽）", ok ? "good" : "warn");
+        return ok;
+      },
+      onExport: () => profile.exportJSON(),
+      onImport: (json) => {
+        const ok = profile.importJSON(json);
+        if (ok) { hud.toast("💾 存檔匯入完成 — 重新整理後套用 (reload to apply)", "good"); hud.refreshSettings(profile.data); }
+        else hud.toast("💾 匯入失敗：JSON 格式無效", "warn");
+        return ok;
+      },
+      onClose: () => this.toggleCareer(false),
     });
     hud.refreshSettings(profile.data);
     this.updateLowfxNote();
@@ -1946,6 +2068,7 @@ export class SimSession {
 
   private serviceDesiredKind(sp: ReturnType<SimSession["currentServicePoint"]>): "" | "fuel" | "repair" | "rest" {
     if (!sp) return "";
+    if (sp.kind === "rest") return this.fatiguePct > 0.05 ? "rest" : "";
     if (sp.kind === "fuel") return this.fuelLitres < SIM_CONFIG.tankCapacityLitres - 0.05 ? "fuel" : "";
     if (this.truckDamagePct > 0.05) return "repair";
     if (this.fuelLitres < SIM_CONFIG.tankCapacityLitres - 0.05) return "fuel";
@@ -1990,13 +2113,20 @@ export class SimSession {
     const desired = this.serviceDesiredKind(sp);
     const keyTxt = keyLabel(this.binds().interact);
     if (!desired) {
-      this.servicePromptCurrent = sp.kind === "fuel"
+      this.servicePromptCurrent = sp.kind === "rest"
+        ? `😴 休息區 Rest area — 疲勞 ${Math.round(this.fatiguePct)}%（按住 ${keyTxt} 休息）`
+        : sp.kind === "fuel"
         ? `⛽ 加油站 Fuel station — 油已滿 (${Math.round(this.fuelLitres)}L)`
         : `🔧 維修/休息站 Service point — 無需維修/加油，疲勞 ${Math.round(this.fatiguePct)}%`;
       if (this.holdKind !== "") this.endHold();
       return;
     }
-    const fuelPriceNow = ecoFuelPriceNTperLitre(profile.data.career.skills);
+    // Phase-6: per-station diesel prices (roadside stations vary ±12% around the NT$30 base,
+    // then the Eco-Driving skill discount applies on top)
+    const ecoPrice = ecoFuelPriceNTperLitre(profile.data.career.skills);
+    const fuelPriceNow = sp.kind === "fuel" && sp.fuelPriceNTperLitre
+      ? Math.max(1, Math.round(sp.fuelPriceNTperLitre * (ecoPrice / SIM_CONFIG.fuelPriceNTperLitre) * 10) / 10)
+      : ecoPrice;
     this.servicePromptCurrent = desired === "fuel"
       ? `⛽ 按住 ${keyTxt} 加油 NT$${fuelPriceNow}/L（${Math.round(this.fuelLitres)}L）— Hold to refuel`
       : desired === "repair"
@@ -2063,10 +2193,294 @@ export class SimSession {
       this.servicePromptCurrent = `😴 休息中 Resting… ${Math.ceil(Math.max(0, SIM_CONFIG.restDurationSec - this.restProgressSec))}s`;
       if (this.restProgressSec >= SIM_CONFIG.restDurationSec) {
         this.fatiguePct = 0;
-        hud.toast("😴 休息完畢！精神飽滿 — Fatigue reset to 0%", "good");
-        this.endHold();
+        hud.toast("😴 休息完畢！精神飽滿，已自動存檔 — Fatigue reset · auto-saved", "good");
+        this.endHold(); // endHold syncs vehicle state + saves (Phase-6: auto-save at rest stops)
       }
     }
+  }
+
+  // ---- Phase-6: police pull-over, tolls, economy months, tutorial, achievements ----
+
+  private stepPhase6(dt: number): void {
+    const { world, truck, hud, pad, audio, profile } = this.deps;
+    const poi = world.poiSystem;
+    poi.update(this.simTimeSec);
+    const speedKmh = Math.abs(truck.speed * 3.6);
+
+    // Police pull-over: sustained speeding through a checkpoint zone
+    if (this.policeStopTimerSec > 0) {
+      this.policeStopTimerSec -= dt;
+      if (this.policeStopTimerSec <= 0) {
+        poi.setPoliceAlert(false);
+        hud.toast("🚔 警察登記完成 — 可以繼續上路，注意限速！Drive safe", "good");
+      }
+    } else {
+      for (const cp of poi.checkpoints) {
+        const d2 = (truck.x - cp.x) ** 2 + (truck.z - cp.z) ** 2;
+        const inside = d2 <= cp.radiusM * cp.radiusM;
+        const over = inside && speedKmh > cp.limitKmh + 12;
+        const acc = (this.policeOverSec.get(cp.id) ?? 0) + (over ? dt : -dt * 2);
+        this.policeOverSec.set(cp.id, Math.max(0, acc));
+        if (acc >= 1.2) {
+          this.policeOverSec.set(cp.id, 0);
+          const fineNT = 2500;
+          this.jobFinesNT += fineNT;
+          this.lastFineInfo = { cameraId: `police_${cp.id}`, limitKmh: cp.limitKmh, speedKmh: Math.round(speedKmh), fineNT, simTimeSec: Math.round(this.simTimeSec * 10) / 10 };
+          this.policeStopTimerSec = 4;
+          poi.setPoliceAlert(true);
+          hud.toast(`🚔 警察攔查！超速（限速 ${cp.limitKmh} · 時速 ${Math.round(speedKmh)}）— 請靠邊停車受檢，罰款 NT$ ${fineNT.toLocaleString()}`, "warn");
+          pad.rumble(300, 0.7, 0.6);
+          audio.playSfx("fine");
+          break;
+        }
+      }
+    }
+
+    // Toll gantries: drive-through charge (once per pass)
+    for (const toll of poi.tolls) {
+      if (this.simTimeSec < (this.tollCooldownUntilSec.get(toll.id) ?? 0)) continue;
+      const d2 = (truck.x - toll.x) ** 2 + (truck.z - toll.z) ** 2;
+      if (d2 <= toll.radiusM * toll.radiusM) {
+        this.tollCooldownUntilSec.set(toll.id, this.simTimeSec + 90);
+        const paid = this.spendNT(toll.feeNT);
+        hud.toast(`🛣 收費站 ${toll.labelZh} — ETC 自動扣款 NT$ ${paid.toLocaleString()}`, "info");
+      }
+    }
+
+    // Contextual fatigue tip
+    if (this.fatiguePct >= SIM_CONFIG.fatigueWarningPct && !this.fatigueTipShown) {
+      this.fatigueTipShown = true;
+      hud.toast("😴 疲勞警告！前往休息區或貨運站按住 E 休息 — Find a rest area and hold E to rest", "warn");
+    }
+    if (this.fatiguePct < 50) this.fatigueTipShown = false;
+
+    // Guided tutorial (first career only, edge-triggered toasts)
+    if (this.tutorialStep !== 99 && this.started) {
+      const job = this.jobs.getState();
+      if (this.tutorialStep === 0) {
+        this.tutorialStep = 1;
+        hud.toast("🎓 教學：按住 W 前進、A/D 轉向、S 煞車 — 沿 GPS 路線開往裝貨區（綠圈）", "info");
+      } else if (this.tutorialStep === 1 && Math.abs(truck.speed) > 3) {
+        this.tutorialStep = 2;
+        hud.toast("🎓 教學：跟隨右下角路線顧問與路口提示；接近測速時放慢車速避免罰單", "info");
+      } else if (this.tutorialStep === 2 && (job.phase === "toDeliver" || job.phase === "docking")) {
+        this.tutorialStep = 3;
+        hud.toast("🎓 教學：已裝貨！注意貨損與限速；疲勞時去休息區按住 E 休息即可自動存檔", "info");
+      } else if (this.tutorialStep === 3 && job.phase === "summary") {
+        this.tutorialStep = 99;
+        profile.data.phase6.tutorialDone = true;
+        profile.save();
+        hud.toast("🎓 教學完成！按 J 開貨運市場、F5 開車庫，Digit7 開銀行/生涯 — 祝行車平安！", "good");
+      }
+    }
+
+    // Economy calendar: 1 driving-day = 180 s real driving; 30 days = 1 month of costs
+    this.economyDayAccumSec += dt;
+    if (this.economyDayAccumSec >= 180) {
+      this.economyDayAccumSec -= 180;
+      this.advanceEconomyDay();
+    }
+  }
+
+  private advanceEconomyDay(): void {
+    const { profile } = this.deps;
+    this.economyDayProgress += 1;
+    profile.data.phase6.economyDayProgress = this.economyDayProgress;
+    if (this.economyDayProgress >= 30) {
+      this.economyDayProgress = 0;
+      profile.data.phase6.economyDayProgress = 0;
+      this.chargeMonth();
+    } else {
+      profile.save();
+    }
+  }
+
+  /** Charge one month: insurance + depot fees + loan interest + hired-driver wages − hired income. */
+  chargeMonth(): void {
+    const { profile, hud } = this.deps;
+    const p6 = profile.data.phase6;
+    const bank = p6.bank;
+    const hired = simulateHiredDriversMonth(p6.hiredDrivers, bank.monthsElapsed);
+    const costs = computeMonthlyCosts({
+      ownedTrucks: p6.trucksOwned.length,
+      ownedGarages: p6.ownedGarages.length,
+      loanPrincipalNT: bank.loanPrincipalNT,
+      driverWagesNT: hired.wagesNT,
+    });
+    const netNT = hired.grossNT - costs.totalNT;
+    this.setMoneyNT(profile.data.money + netNT);
+    bank.totalInterestPaidNT += costs.loanInterestNT;
+    bank.monthsElapsed += 1;
+    p6.monthsCharged += 1;
+    profile.save();
+    hud.toast(
+      `🏦 第 ${bank.monthsElapsed} 個月結算：保險 -NT$ ${costs.insuranceNT.toLocaleString()} · 車庫費 -NT$ ${costs.depotFeesNT.toLocaleString()} · 利息 -NT$ ${costs.loanInterestNT.toLocaleString()} · 司機薪資 -NT$ ${costs.driverWagesNT.toLocaleString()} · 僱用收入 +NT$ ${hired.grossNT.toLocaleString()}（淨 ${netNT >= 0 ? "+" : ""}NT$ ${netNT.toLocaleString()}）`,
+      netNT >= 0 ? "good" : "warn",
+    );
+    this.checkAchievements();
+  }
+
+  /** Debug/QA hook: fast-forward the economy calendar by whole driving-days. */
+  advanceEconomyDaysForDebug(n: number): void {
+    const days = Math.max(0, Math.min(365, Math.floor(n)));
+    for (let i = 0; i < days; i++) this.advanceEconomyDay();
+  }
+
+  checkAchievements(): string[] {
+    const { profile, hud } = this.deps;
+    const stats = computeRoadExploration(this.exploredEdgeSet, this.deps.world.graph.edges);
+    const unlocked = new Set(profile.data.phase6.achievements);
+    const fresh = newlyUnlockedAchievements({
+      deliveries: profile.data.lifetime.deliveries,
+      lifetimeEarningsNT: profile.data.lifetime.totalEarningsNT,
+      moneyNT: profile.data.money,
+      level: profile.data.career.level,
+      exploredPercent: stats.exploredPercent,
+      cleanDeliveries: profile.data.phase6.cleanDeliveries,
+      multiLegTripsCompleted: profile.data.phase6.multiLegTripsCompleted,
+      expressOnTimeDeliveries: profile.data.phase6.expressOnTimeDeliveries,
+      ownedTrucks: profile.data.phase6.trucksOwned.length,
+      totalDistanceKm: profile.data.lifetime.totalDistanceKm,
+    }, unlocked);
+    if (fresh.length > 0) {
+      for (const id of fresh) {
+        profile.data.phase6.achievements.push(id);
+        const def = ACHIEVEMENTS.find((a) => a.id === id);
+        hud.toast(`🏆 成就解鎖 Achievement：${def?.nameZh ?? id} — ${def?.nameEn ?? ""}`, "good");
+      }
+      profile.save();
+    }
+    return fresh;
+  }
+
+  // ---- Phase-6 career APIs (bank / trucks / garages / hired drivers) ----
+
+  takeLoanNT(amountNT: number): boolean {
+    const { profile, hud } = this.deps;
+    const res = takeLoanP6(profile.data.phase6.bank, amountNT);
+    if (!res.ok) { hud.toast(`🏦 貸款失敗：${res.reason === "credit_limit" ? "已達信用額度上限 NT$ 2,000,000" : "金額無效"}`, "warn"); return false; }
+    this.setMoneyNT(profile.data.money + res.creditedNT);
+    profile.save();
+    hud.toast(`🏦 銀行貸款撥款 NT$ ${res.creditedNT.toLocaleString()}（未償本金 NT$ ${profile.data.phase6.bank.loanPrincipalNT.toLocaleString()} · 月息 1.5%）`, "good");
+    hud.refreshSettings(profile.data);
+    return true;
+  }
+
+  repayLoanNT(amountNT?: number): boolean {
+    const { profile, hud } = this.deps;
+    const res = repayLoanP6(profile.data.phase6.bank, profile.data.money, amountNT);
+    if (res.paidNT <= 0) { hud.toast("🏦 無可償還的貸款或餘額不足", "warn"); return false; }
+    this.setMoneyNT(res.moneyAfterNT);
+    profile.save();
+    hud.toast(`🏦 已償還貸款 NT$ ${res.paidNT.toLocaleString()}（剩餘本金 NT$ ${profile.data.phase6.bank.loanPrincipalNT.toLocaleString()}）`, "good");
+    hud.refreshSettings(profile.data);
+    return true;
+  }
+
+  buyTruckModelById(id: TruckModelId): boolean {
+    const { profile, hud } = this.deps;
+    const p6 = profile.data.phase6;
+    const res = buyTruckModelP6(p6.trucksOwned, p6.currentTruckModel, profile.data.money, id, profile.data.lifetime.deliveries);
+    if (!res.ok) {
+      hud.toast(res.reason === "insufficient_funds"
+        ? `🚛 資金不足：${getTruckModel(id).nameZh} 需 NT$ ${res.costNT.toLocaleString()}（含以舊換新抵 NT$ ${res.tradeInNT.toLocaleString()}）`
+        : res.reason === "already_owned" ? "🚛 已擁有此車型 — 已切換為目前車輛" : "🚛 無效車型",
+        "warn");
+      if (res.reason === "already_owned") { p6.currentTruckModel = id; this.applyGarageToTruck(); profile.save(); }
+      return false;
+    }
+    p6.currentTruckModel = res.modelId;
+    this.setMoneyNT(res.moneyAfterNT);
+    this.applyGarageToTruck();
+    profile.save();
+    hud.toast(`🚛 購入 ${getTruckModel(id).nameZh}！以舊換新抵 NT$ ${res.tradeInNT.toLocaleString()}，實付 NT$ ${res.costNT.toLocaleString()}`, "good");
+    hud.refreshSettings(profile.data);
+    this.checkAchievements();
+    return true;
+  }
+
+  buyGarageAtDepot(depotId: string): boolean {
+    const { profile, hud } = this.deps;
+    const p6 = profile.data.phase6;
+    const COST = 300_000;
+    if (p6.ownedGarages.includes(depotId)) { hud.toast("🏭 已在該據點擁有車庫", "warn"); return false; }
+    if (profile.data.money < COST) { hud.toast(`🏭 資金不足：在此設立車庫需 NT$ ${COST.toLocaleString()}（另有每月 NT$ 3,000 維護費）`, "warn"); return false; }
+    p6.ownedGarages.push(depotId);
+    this.setMoneyNT(profile.data.money - COST);
+    profile.save();
+    const dep = this.deps.world.depots.find((d) => d.id === depotId);
+    hud.toast(`🏭 已於 ${dep?.nameZh ?? depotId} 設立車庫！每月維護費 NT$ 3,000`, "good");
+    hud.refreshSettings(profile.data);
+    return true;
+  }
+
+  hireDriverById(id: string): boolean {
+    const { profile, hud } = this.deps;
+    const spec = HIRABLE_DRIVERS.find((d) => d.id === id);
+    if (!spec) return false;
+    const p6 = profile.data.phase6;
+    if (p6.hiredDrivers.some((d) => d.id === id)) { hud.toast("🧑‍✈️ 該駕駛已聘用", "warn"); return false; }
+    if (profile.data.money < spec.wagePerMonthNT) { hud.toast(`🧑‍✈️ 資金不足：需先付 NT$ ${spec.wagePerMonthNT.toLocaleString()} 首月薪資`, "warn"); return false; }
+    p6.hiredDrivers.push({ ...spec });
+    this.setMoneyNT(profile.data.money - spec.wagePerMonthNT);
+    profile.save();
+    hud.toast(`🧑‍✈️ 已聘用 ${spec.nameZh}（技能 ${spec.skill} · 月薪 NT$ ${spec.wagePerMonthNT.toLocaleString()}，每月自動帶來收入）`, "good");
+    hud.refreshSettings(profile.data);
+    return true;
+  }
+
+  fireDriver(id: string): boolean {
+    const { profile, hud } = this.deps;
+    const before = profile.data.phase6.hiredDrivers.length;
+    profile.data.phase6.hiredDrivers = profile.data.phase6.hiredDrivers.filter((d) => d.id !== id);
+    const done = profile.data.phase6.hiredDrivers.length < before;
+    if (done) { profile.save(); hud.toast("🧑‍✈️ 已解除聘用（ stub：下個月起不再發薪）", "info"); hud.refreshSettings(profile.data); }
+    return done;
+  }
+
+  teleportToPoi(kind: "checkpoint" | "toll" | "rest" | "nightMarket", id?: string): void {
+    const { world } = this.deps;
+    const poi = world.poiSystem;
+    const lists = { checkpoint: poi.checkpoints, toll: poi.tolls, rest: poi.restAreas, nightMarket: poi.nightMarkets };
+    const list = lists[kind];
+    const p = list.find((x) => x.id === id) ?? list[0];
+    if (!p) return;
+    this.placeTruckAndRefresh(p.x, p.z, p.yaw);
+  }
+
+  getPhase6Debug() {
+    const { profile, world } = this.deps;
+    const p6 = profile.data.phase6;
+    const job = this.jobs.getState();
+    return {
+      bank: { ...p6.bank },
+      trucksOwned: [...p6.trucksOwned],
+      currentTruckModel: p6.currentTruckModel,
+      ownedGarages: [...p6.ownedGarages],
+      hiredDrivers: p6.hiredDrivers.map((d) => ({ ...d })),
+      achievements: [...p6.achievements],
+      cleanDeliveries: p6.cleanDeliveries,
+      multiLegTripsCompleted: p6.multiLegTripsCompleted,
+      expressOnTimeDeliveries: p6.expressOnTimeDeliveries,
+      tutorialDone: p6.tutorialDone,
+      tutorialStep: this.tutorialStep,
+      monthsCharged: p6.monthsCharged,
+      economyDayProgress: this.economyDayProgress,
+      policeStopActive: this.policeStopTimerSec > 0,
+      slots: profile.listSlots(),
+      activeSlotId: profile.activeSlotId,
+      poi: {
+        tolls: world.poiSystem.tolls.map((t) => ({ id: t.id, labelZh: t.labelZh, feeNT: t.feeNT, x: t.x, z: t.z })),
+        checkpoints: world.poiSystem.checkpoints.map((c) => ({ id: c.id, labelZh: c.labelZh, limitKmh: c.limitKmh, x: c.x, z: c.z })),
+        restAreas: world.poiSystem.restAreas.map((r) => ({ id: r.id, labelZh: r.labelZh, x: r.x, z: r.z })),
+        nightMarkets: world.poiSystem.nightMarkets.map((n) => ({ id: n.id, labelZh: n.labelZh, x: n.x, z: n.z })),
+      },
+      jobLegs: job.legs ? job.legs.map((l) => ({ fromId: l.fromId, toId: l.toId, basePayNT: l.basePayNT, deadlineSec: l.deadlineSec, express: l.express })) : null,
+      legIndex: job.legIndex,
+      legCount: job.legCount,
+      deadlineSec: job.deadlineSec,
+      express: job.express,
+    };
   }
 
   private stepSim(dt: number, input: DriveInput, teleNow: TruckTelemetry): void {
@@ -2098,7 +2512,8 @@ export class SimSession {
     const loaded = this.isLoadedNow();
     if (this.fuelLitres > 0) {
       const ecoMult = ecoFuelConsumptionMultiplier(this.deps.profile.data.career.skills);
-      const engMult = getEngineSpec(this.deps.profile.data.garage.equippedEngine).fuelMult;
+      const modelMult = getTruckModel(this.deps.profile.data.phase6.currentTruckModel).fuelMult;
+      const engMult = getEngineSpec(this.deps.profile.data.garage.equippedEngine).fuelMult * modelMult;
       this.fuelLitres = Math.max(0, this.fuelLitres - fuelLitresPerSec({
         speedMps: truck.speed, throttle: input.throttle, rpm: teleNow.rpm, loaded,
         fuelMultiplier: ecoMult * engMult,
@@ -2156,6 +2571,7 @@ export class SimSession {
       pad.rumble(240, 0.55, 0.55);
       audio.playSfx("fine");
     }
+    this.stepPhase6(dt);
     this.stepServices(dt);
     this.syncVehicleToProfile();
   }

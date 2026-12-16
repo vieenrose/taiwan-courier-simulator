@@ -97,6 +97,7 @@ export interface Phase6ProfileData {
   expressOnTimeDeliveries: number;
   tutorialDone: boolean;
   monthsCharged: number;
+  economyDayProgress: number; // driving-days into the current month (30 = month end)
 }
 
 export function defaultPhase6(): Phase6ProfileData {
@@ -112,6 +113,7 @@ export function defaultPhase6(): Phase6ProfileData {
     expressOnTimeDeliveries: 0,
     tutorialDone: false,
     monthsCharged: 0,
+    economyDayProgress: 0,
   };
 }
 
@@ -349,6 +351,7 @@ export function sanitizeProfile(raw: unknown): ProfileData {
   d.phase6.expressOnTimeDeliveries = Math.floor(num(p6.expressOnTimeDeliveries, 0, 0, 1e9));
   d.phase6.tutorialDone = bool(p6.tutorialDone, false);
   d.phase6.monthsCharged = Math.floor(num(p6.monthsCharged, 0, 0, 100000));
+  d.phase6.economyDayProgress = Math.floor(num(p6.economyDayProgress, 0, 0, 29));
   return d;
 }
 
