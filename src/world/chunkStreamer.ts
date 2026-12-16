@@ -1638,6 +1638,97 @@ export class ChunkStreamer {
     );
     const rMat = reg.getOrCreate("chunkDepotRoofMat", () => roofMaterial(scene, "depotRoofShared", "#3f534c"));
 
+    // ---- Phase-6 shophouse street rows (騎樓透天厝) ----
+    // The scattered blocks below keep 11 m clear of the carriageway, so
+    // towns had no street frontage at all. Row houses now line the town's
+    // edge on both sides: narrow frontage, 2-3 floors, ground-floor arcade
+    // (awning slab on pilasters) + dark sign band, all reusing the existing
+    // facade/roof materials (merged per chunk: 0 extra draws/materials).
+    {
+      const edge = this.map.graph.getEdge(town.edgeId);
+      if (edge) {
+        const rr = mulberry32(hashSeed(town.id.length * 7 + 1, 99, 9137));
+        const rowCount = Math.round((IS_LOW ? 5 : 9) * town.density);
+        const span = Math.max(60, town.radiusM * 1.1);
+        const lo = edge.trimStart + 20;
+        const hi = Math.max(lo + 10, edge.length - edge.trimEnd - 20);
+        for (let i = 0; i < rowCount; i++) {
+          const sPos = town.edgeS - span / 2 + (i + 0.5) * (span / rowCount) + (rr() - 0.5) * 6;
+          const s = Math.max(lo, Math.min(hi, sPos));
+          const samp = this.map.graph.sampleEdgeAtS(edge, s);
+          const side = i % 2 === 0 ? 1 : -1;
+          const svx = side === 1 ? samp.lx : samp.rx;
+          const svz = side === 1 ? samp.lz : samp.rz;
+          const bw = 6.5 + rr() * 3; // frontage along road
+          const bd = 7 + rr() * 3.5; // depth away from road
+          const floors = 2 + Math.floor(rr() * 2);
+          const bh = floors * 3.35;
+          const frontLat = edge.asphaltHalfWidth + edge.shoulderWidth + 2.2;
+          const cxp = samp.x + svx * (frontLat + bd / 2);
+          const czp = samp.z + svz * (frontLat + bd / 2);
+          if (Math.floor(cxp / CHUNK_SIZE_M) !== cx || Math.floor(czp / CHUNK_SIZE_M) !== cz) continue;
+          if (cxp > this.map.coastXAtZ(czp) - 55) continue;
+          if (this.field.queryDepotOrServicePad(cxp, czp)) continue;
+          const norm = this.field.getTerrainNormal(cxp, czp, 5);
+          if (norm.slopeDeg > 18) continue;
+          const terrY = this.field.getTerrainHeight(cxp, czp);
+          const by = Math.max(samp.y - 1.2, Math.min(samp.y + 1.2, terrY));
+          if (by < 5.5) continue;
+          const mat = bldgMats[i % bldgMats.length];
+          const frontX = samp.x + svx * frontLat;
+          const frontZ = samp.z + svz * frontLat;
+          const at = (along: number, out: number) => ({
+            x: frontX + samp.tx * along + svx * out,
+            z: frontZ + samp.tz * along + svz * out,
+          });
+          // main block (width = lateral depth, depth = along-road frontage at yaw)
+          const main = MeshBuilder.CreateBox(`townShop_${town.id}_${i}`, { width: bd, height: bh, depth: bw }, scene);
+          main.position.set(cxp, by + bh * 0.5 - 0.6, czp);
+          main.rotation.y = samp.yaw;
+          main.material = mat;
+          main.receiveShadows = true;
+          meshes.push(main);
+          shadowCasters.push(main);
+          // plinth/foundation bridging shoulder grade to terrain
+          const found = MeshBuilder.CreateBox(`townShopFound_${town.id}_${i}`, { width: bd + 0.3, height: 1.6, depth: bw + 0.3 }, scene);
+          found.position.set(cxp, by - 0.75, czp);
+          found.rotation.y = samp.yaw;
+          found.material = mat;
+          meshes.push(found);
+          // roof slab
+          const rf = MeshBuilder.CreateBox(`townShopRoof_${town.id}_${i}`, { width: bd + 0.4, height: 0.45, depth: bw + 0.4 }, scene);
+          rf.position.set(cxp, by + bh - 0.35, czp);
+          rf.rotation.y = samp.yaw;
+          rf.material = rMat;
+          meshes.push(rf);
+          // arcade awning slab projecting toward the road over the walkway
+          const awnC = at(0, -0.95);
+          const awn = MeshBuilder.CreateBox(`townShopAwn_${town.id}_${i}`, { width: 2.1, height: 0.16, depth: bw + 0.5 }, scene);
+          awn.position.set(awnC.x, by + 2.95, awnC.z);
+          awn.rotation.y = samp.yaw;
+          awn.material = rMat;
+          meshes.push(awn);
+          shadowCasters.push(awn);
+          // dark-green sign band across the shopfront
+          const signC = at(0, -0.14);
+          const sign = MeshBuilder.CreateBox(`townShopSign_${town.id}_${i}`, { width: 0.24, height: 0.8, depth: bw * 0.94 }, scene);
+          sign.position.set(signC.x, by + 3.7, signC.z);
+          sign.rotation.y = samp.yaw;
+          sign.material = rMat;
+          meshes.push(sign);
+          // arcade pilasters at the outer awning corners
+          for (const along of [-(bw / 2 - 0.35), bw / 2 - 0.35]) {
+            const pC = at(along, -1.75);
+            const pil = MeshBuilder.CreateBox(`townShopPil_${town.id}_${i}_${along > 0 ? 1 : 0}`, { width: 0.35, height: 2.95, depth: 0.35 }, scene);
+            pil.position.set(pC.x, by + 1.47, pC.z);
+            pil.rotation.y = samp.yaw;
+            pil.material = mat;
+            meshes.push(pil);
+          }
+        }
+      }
+    }
+
     for (let i = 0; i < count; i++) {
       const ang = r() * Math.PI * 2;
       const rad = 24 + r() * (town.radiusM - 24);
