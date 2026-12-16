@@ -79,6 +79,18 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     }
   };
 
+  /**
+   * Terrain height clamped to within `tol` of the adjacent road level.
+   * POI pads sit on road shoulders/embankments where raw terrain can fall
+   * >1 m away within a few metres — unclamped placement buried the police
+   * cars and night-market stalls (seen in the first p6 stills). Foundation
+   * skirts on stalls/cars bridge any remaining gap.
+   */
+  const clampedY = (x: number, z: number, roadY: number, tol = 0.9) => {
+    const y = groundY(x, z, roadY);
+    return Math.max(roadY - tol, Math.min(roadY + tol, y));
+  };
+
   function box(name: string, w: number, h: number, d: number, x: number, y: number, z: number, yaw: number, hex: string, emissive = false, tiltX = 0): Mesh {
     const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
     m.position.set(x, y, z);
@@ -107,14 +119,16 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   const stallColors = ["#c2573b", "#2e7d6b", "#d9a441", "#7a4a8c", "#3b6ea5", "#b53a5e"];
   for (const ms of marketSpecs) {
     const base = roadside(map, ms.edgeId, ms.edgeS, ms.side, 15);
-    const y = groundY(base.x + base.ox * 4, base.z + base.oz * 4, base.y);
+    const y = clampedY(base.x + base.ox * 4, base.z + base.oz * 4, base.y);
     nightMarkets.push({ id: ms.id, labelZh: ms.labelZh, x: base.x + base.ox * 6, y, z: base.z + base.oz * 6, yaw: base.yaw, radiusM: 26 });
     const r = mulberry32(ms.id.length * 131 + 17);
     for (let i = 0; i < 7; i++) {
       const along = (i - 3) * 5.2;
-      const cx = base.x + base.ox * 15 + base.tx * along;
-      const cz = base.z + base.oz * 15 + base.tz * along;
-      const cy = groundY(cx, cz, base.y);
+      const cx = base.x + base.ox * 11.5 + base.tx * along;
+      const cz = base.z + base.oz * 11.5 + base.tz * along;
+      const cy = clampedY(cx, cz, base.y, 1.0);
+      // stone foundation skirt (bridges downhill terrain so stalls never sink/float)
+      box(`${ms.id}_found${i}`, 3.4, 1.8, 1.8, cx, cy - 0.8, cz, base.yaw, "#6e6257");
       // stall counter + canopy + lantern string
       box(`${ms.id}_stall${i}`, 3.6, 1.1, 2.0, cx, cy + 0.55, cz, base.yaw, "#8a6a4a");
       box(`${ms.id}_canopy${i}`, 4.2, 0.12, 2.8, cx, cy + 2.9, cz, base.yaw, stallColors[i % stallColors.length], false, 0.18);
@@ -127,8 +141,8 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       void r;
     }
     // entrance arch
-    const ax = base.x + base.ox * 11, az = base.z + base.oz * 11;
-    const ay = groundY(ax, az, base.y);
+    const ax = base.x + base.ox * 9, az = base.z + base.oz * 9;
+    const ay = clampedY(ax, az, base.y, 1.0);
     box(`${ms.id}_archL`, 0.35, 4.6, 0.35, ax - base.tx * 3.4, ay + 2.3, az - base.tz * 3.4, base.yaw, "#a52f26");
     box(`${ms.id}_archR`, 0.35, 4.6, 0.35, ax + base.tx * 3.4, ay + 2.3, az + base.tz * 3.4, base.yaw, "#a52f26");
     box(`${ms.id}_archTop`, 7.6, 0.5, 0.4, ax, ay + 4.6, az, base.yaw, "#ffcf5c", true);
@@ -145,13 +159,13 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   for (const rs of restSpecs) {
     const c = roadside(map, rs.edgeId, rs.edgeS, rs.side, 16);
     const px = c.x + c.ox * 16, pz = c.z + c.oz * 16;
-    const y = groundY(px, pz, c.y);
+    const y = clampedY(px, pz, c.y, 1.1);
     restAreas.push({ id: rs.id, labelZh: rs.labelZh, x: px, y, z: pz, yaw: c.yaw, radiusM: 13 });
     // apron pad
     box(`${rs.id}_pad`, 22, 0.12, 14, px, y + 0.06, pz, c.yaw, "#9aa0a3");
     // shelter: posts + roof
     const sx = px + c.ox * 5, sz = pz + c.oz * 5;
-    const sy = groundY(sx, sz, y);
+    const sy = clampedY(sx, sz, c.y, 1.1);
     for (const [dx, dz] of [[-4, -2.4], [4, -2.4], [-4, 2.4], [4, 2.4]]) {
       box(`${rs.id}_post${dx}_${dz}`, 0.28, 3.0, 0.28, sx + c.tx * dx + c.ox * dz, sy + 1.5, sz + c.tz * dx + c.oz * dz, c.yaw, "#6b7280");
     }
@@ -193,30 +207,70 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   ];
   for (const cs of cpSpecs) {
     const c = roadside(map, cs.edgeId, cs.edgeS, -1, 10);
-    const px = c.x + c.ox * 10, pz = c.z + c.oz * 10;
-    const y = groundY(px, pz, c.y);
+    // Patrol car sits just off the shoulder (~8.4 m from centreline) where
+    // graded terrain tracks road level; 11.5 m put it half-buried in the
+    // embankment slope in the first p6 stills.
+    const px = c.x + c.ox * 8.4, pz = c.z + c.oz * 8.4;
+    const y = clampedY(px, pz, c.y, 0.6);
     checkpoints.push({ id: cs.id, labelZh: cs.labelZh, x: c.x, y: c.y, z: c.z, yaw: c.yaw, radiusM: 45, limitKmh: cs.limitKmh });
     // patrol car (merged boxes; lightbar halves kept separate for flashing)
     const carYaw = c.yaw + Math.PI / 2;
-    const cxp = px + c.ox * 1.5, czp = pz + c.oz * 1.5;
+    const cxp = px, czp = pz;
     box(`${cs.id}_carBody`, 1.9, 0.62, 4.6, cxp, y + 0.92, czp, carYaw, "#eef1f3");
     box(`${cs.id}_carCabin`, 1.7, 0.55, 2.3, cxp, y + 1.48, czp - c.tz * 0.2, carYaw, "#1d2f45");
     box(`${cs.id}_carStripe`, 1.94, 0.2, 4.64, cxp, y + 1.02, czp, carYaw, "#1c4ed8");
     box(`${cs.id}_carNose`, 1.86, 0.4, 0.5, cxp + Math.sin(carYaw) * 2.45, y + 0.85, czp + Math.cos(carYaw) * 2.45, carYaw, "#eef1f3");
     for (const [wx, wz] of [[-0.85, -1.5], [0.85, -1.5], [-0.85, 1.5], [0.85, 1.5]]) {
-      box(`${cs.id}_wheel${wx}_${wz}`, 0.34, 0.62, 0.34, cxp + Math.cos(carYaw) * wx + Math.sin(carYaw) * wz, y + 0.42, czp - Math.sin(carYaw) * wx + Math.cos(carYaw) * wz, carYaw, "#14171c");
+      box(`${cs.id}_wheel${wx}_${wz}`, 0.34, 0.95, 0.34, cxp + Math.cos(carYaw) * wx + Math.sin(carYaw) * wz, y + 0.38, czp - Math.sin(carYaw) * wx + Math.cos(carYaw) * wz, carYaw, "#14171c");
     }
     const lbB = box(`${cs.id}_lightBlue`, 0.62, 0.22, 1.0, cxp - Math.cos(carYaw) * 0.42, y + 1.88, czp + Math.sin(carYaw) * 0.42, carYaw, "#2d6bff", true);
     const lbR = box(`${cs.id}_lightRed`, 0.62, 0.22, 1.0, cxp + Math.cos(carYaw) * 0.42, y + 1.88, czp - Math.sin(carYaw) * 0.42, carYaw, "#ff3b30", true);
     policeLightbarsBlue.push(lbB);
     policeLightbarsRed.push(lbR);
     // checkpoint booth + cones (booth sits downstream of the car so the patrol car reads first)
-    box(`${cs.id}_booth`, 2.2, 2.8, 2.2, px + c.ox * 3.4 + c.tx * 7.5, y + 1.4, pz + c.oz * 3.4 + c.tz * 7.5, c.yaw, "#dfe3e6");
-    box(`${cs.id}_boothRoof`, 2.7, 0.22, 2.7, px + c.ox * 3.4 + c.tx * 7.5, y + 2.95, pz + c.oz * 3.4 + c.tz * 7.5, c.yaw, "#1c4ed8");
+    const bx = px + c.ox * 1.6 + c.tx * 7.5, bz = pz + c.oz * 1.6 + c.tz * 7.5;
+    const by = clampedY(bx, bz, c.y, 0.6);
+    box(`${cs.id}_booth`, 2.2, 2.8, 2.2, bx, by + 1.4, bz, c.yaw, "#dfe3e6");
+    box(`${cs.id}_boothRoof`, 2.7, 0.22, 2.7, bx, by + 2.95, bz, c.yaw, "#1c4ed8");
     for (let i = 0; i < 4; i++) {
-      const kx = c.x + c.tx * (i - 1.5) * 7 + c.ox * 5.2;
-      const kz = c.z + c.tz * (i - 1.5) * 7 + c.oz * 5.2;
-      box(`${cs.id}_cone${i}`, 0.42, 0.72, 0.42, kx, groundY(kx, kz, c.y) + 0.36, kz, c.yaw, "#eb5a1e");
+      const kx = c.x + c.tx * (i - 1.5) * 7 + c.ox * 7.4;
+      const kz = c.z + c.tz * (i - 1.5) * 7 + c.oz * 7.4;
+      box(`${cs.id}_cone${i}`, 0.42, 0.72, 0.42, kx, clampedY(kx, kz, c.y, 0.5) + 0.36, kz, c.yaw, "#eb5a1e");
+    }
+  }
+
+  // ---------- Speed cameras (gantry/pole + housing + warning sign) ----------
+  // Fines existed since Phase 1 but the cameras themselves had NO meshes —
+  // players were ticketed by invisible cameras. These merge into the same
+  // 2 POI draws (0 extra draws/materials). Tunnel unit is a compact
+  // wall-side mount (clearance < gantry height).
+  for (const cam of map.speedCameras) {
+    const c = roadside(map, cam.edgeId, cam.edgeS, -1, 0);
+    const edge = map.graph.getEdge(cam.edgeId);
+    const halfW = edge ? edge.asphaltHalfWidth : 6.6;
+    const inTunnel = cam.edgeId.includes("tunnel");
+    const poleOff = halfW + 1.4;
+    const poleX = c.x + c.rx * poleOff, poleZ = c.z + c.rz * poleOff;
+    const baseY = c.y - 0.3; // pole foot buried 0.3 m into the shoulder
+    const poleH = inTunnel ? 3.6 : 5.6;
+    box(`${cam.id}_scPole`, 0.34, poleH, 0.34, poleX, baseY + poleH / 2, poleZ, c.yaw, "#9aa4ae");
+    // vertical warning board on the pole, facing approaching right-lane traffic (-tangent)
+    const signYaw = c.yaw + Math.PI;
+    box(`${cam.id}_scSignBg`, 1.15, 1.15, 0.08, poleX - c.tx * 0.28, baseY + 2.45, poleZ - c.tz * 0.28, signYaw, "#f7c948", true);
+    box(`${cam.id}_scSignCore`, 0.78, 0.78, 0.1, poleX - c.tx * 0.3, baseY + 2.45, poleZ - c.tz * 0.3, signYaw, "#22252a", true);
+    box(`${cam.id}_scSignCam`, 0.5, 0.3, 0.12, poleX - c.tx * 0.31, baseY + 2.5, poleZ - c.tz * 0.31, signYaw, "#f2f4f6", true);
+    if (!inTunnel) {
+      // cantilever arm from pole over the right lane + camera housing under it
+      const armLen = poleOff + edge!.laneWidth * 0.56;
+      box(`${cam.id}_scArm`, 0.22, 0.22, armLen + 1.2, poleX - c.rx * ((armLen + 1.2) / 2 - 0.2), baseY + poleH - 0.15, poleZ - c.rz * ((armLen + 1.2) / 2 - 0.2), c.yaw, "#9aa4ae");
+      const camX = c.x + c.rx * edge!.laneWidth * 0.56, camZ = c.z + c.rz * edge!.laneWidth * 0.56;
+      box(`${cam.id}_scHousing`, 0.55, 0.38, 1.0, camX, baseY + poleH - 0.55, camZ, c.yaw, "#e8ebee");
+      box(`${cam.id}_scLens`, 0.4, 0.26, 0.1, camX - c.tx * 0.52, baseY + poleH - 0.55, camZ - c.tz * 0.52, c.yaw, "#14181f", true);
+    } else {
+      // compact wall-side mount inside the tunnel
+      const camX = poleX - c.rx * 0.9, camZ = poleZ - c.rz * 0.9;
+      box(`${cam.id}_scHousing`, 0.55, 0.38, 1.0, camX, baseY + poleH - 0.3, camZ, c.yaw, "#e8ebee");
+      box(`${cam.id}_scLens`, 0.4, 0.26, 0.1, camX - c.tx * 0.52, baseY + poleH - 0.3, camZ - c.tz * 0.52, c.yaw, "#14181f", true);
     }
   }
 
@@ -224,7 +278,7 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   for (const fs of map.fuelStations) {
     const txp = fs.x + (fs.outward?.x ?? 0) * 6 - Math.sin(fs.yaw) * 9;
     const tzp = fs.z + (fs.outward?.z ?? 0) * 6 - Math.cos(fs.yaw) * 9;
-    const ty = groundY(txp, tzp, fs.y);
+    const ty = clampedY(txp, tzp, fs.y, 0.8);
     box(`${fs.id}_totem`, 0.5, 5.2, 0.5, txp, ty + 2.6, tzp, fs.yaw, "#14539a");
     box(`${fs.id}_totemFace`, 2.0, 1.6, 0.18, txp, ty + 4.3, tzp, fs.yaw + Math.PI / 2, "#e8ff9a", true);
   }
