@@ -512,6 +512,7 @@ export class Hud {
           <div class="setRow"><label>🎯 轉向非線性 Steer curve</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setSteerNL" min="1.0" max="2.5" step="0.05"><span class="valTag" id="valSteerNL">1.80×</span></div></div>
           <div class="setRow"><label>🎮 手把死區 Pad deadzone</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setPadDZ" min="0.06" max="0.25" step="0.01"><span class="valTag" id="valPadDZ">12%</span></div></div>
           <div class="setRow"><label>🖼 畫質 Quality <span style="opacity:.7;font-size:11px">(reload)</span></label><select id="setQuality"><option value="low">低 Low</option><option value="medium">中 Medium (PBR)</option><option value="high">高 High (+SSAO)</option></select></div>
+          <div class="setRow"><label>↻ 套用畫質 Apply preset</label><button class="setBtn" id="applyQualityBtn" type="button">套用並重新整理 Apply &amp; Reload</button></div>
           <div class="setRow"><label>✨ 低特效 Low FX <span style="opacity:.7;font-size:11px">(legacy)</span></label><input type="checkbox" id="setLowfx"></div>
           <div class="setRow"><label>🚛 拖車款式 Trailer GLB</label><select id="setTrailerVariant"><option value="reefer">冷凍冷藏廂式 Reefer</option><option value="container">40呎貨櫃板架 Container</option><option value="flatbed">綁帶平板車 Flatbed</option><option value="tipper">砂石傾卸車 Tipper</option></select></div>
           <div class="setRow"><label>📐 駕駛室視角 Cab FOV (F4)</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabFov" min="50" max="85" step="1"><span class="valTag" id="valCabFov">72°</span></div></div>
@@ -522,12 +523,19 @@ export class Hud {
         <h3>⌨ 鍵位綁定 ETS2 KEYBINDINGS <span style="font-weight:400;opacity:.8">— J 貨運 · F5 車庫 · F3/Tab 導航 · 1-6 鏡頭 · F2 後視鏡 · F4 座椅</span></h3>
         <div class="bindGrid" id="bindList"></div>
         <h3>🎮 手把對照 GAMEPAD MAPPING <span style="font-weight:400;opacity:.8">— W3C standard（Xbox / DualShock）</span></h3>
-        <div style="font-size:12px;line-height:1.75;opacity:.92">
-          左搖桿 = 轉向（D-Pad ←/→ 直達）· 右搖桿 = 視角看四周 · RT(7) 油門 · LT(6) 煞車/倒車<br>
-          Ⓐ/✕(0) 互動（裝卸・加油・休息，按住）· Ⓑ/◎(1) 手煞車 · Ⓧ/□(2) 減速器循環 · Ⓨ/△(3) 鏡頭<br>
-          LB(4)/RB(5) 方向燈 · L3(10) 喇叭 · Select(8) 重置回馬路 · Start(9) 暫停 · R3(11) 視角置中 · D-Pad ↑/↓(12/13) 定速 +/−<br>
-          <span style="opacity:.75">Left stick steer · Right stick look · RT throttle · LT brake · A interact (hold) · B handbrake · X retarder · Y camera · bumpers signals · Start pause</span>
-        </div>
+        <div id="padLiveStatus" style="font-size:12px;opacity:.92;margin-bottom:4px">🎮 未偵測到手把 — 按下任意手把按鍵即可連接 · No gamepad detected — press any pad button</div>
+        <table style="width:100%;font-size:12px;line-height:1.7;border-collapse:collapse;opacity:.95">
+          <tr><td style="width:38%">左搖桿 / D-Pad ←→</td><td>轉向 Steer（D-Pad 直達 full lock）</td></tr>
+          <tr><td>右搖桿 + R3(11)</td><td>視角看四周 Look around · 置中 Center</td></tr>
+          <tr><td>RT / R2 (7)</td><td>油門 Throttle（類比）</td></tr>
+          <tr><td>LT / L2 (6)</td><td>煞車 / 倒車 Brake · Reverse（類比）</td></tr>
+          <tr><td>Ⓐ / ✕ (0)</td><td>互動 Interact（裝卸・加油・休息，按住有效）</td></tr>
+          <tr><td>Ⓑ / ◎ (1) · Ⓧ / □ (2) · Ⓨ / △ (3)</td><td>手煞車 Handbrake · 減速器循環 Retarder · 鏡頭 Camera</td></tr>
+          <tr><td>LB (4) / RB (5)</td><td>左 / 右方向燈 Signals</td></tr>
+          <tr><td>L3 (10) · Select (8) · Start (9)</td><td>喇叭 Horn · 重置回馬路 Reset · 暫停 Pause</td></tr>
+          <tr><td>D-Pad ↑ / ↓ (12/13)</td><td>定速 +/− Cruise（序列手排時改為升降檔 Shift）</td></tr>
+        </table>
+        <div style="font-size:11.5px;opacity:.75;margin-top:3px">死區與轉向曲線在上方「手把死區 / 轉向非線性」調整 · Tuning: deadzone &amp; steer curve above. 按鍵配置固定（W3C standard），鍵盤鍵位可在下方改鍵。</div>
         <div class="setBtnRow"><button class="setBtn" id="seatAdjOpenBtn" type="button">💺 座椅/FOV調整 Seat (F4)</button><button class="setBtn" id="photoBtn" type="button">📸 照片模式 Photo mode (F)</button><button class="setBtn danger" id="resetProfileBtn" type="button">🗑 重置檔案 Reset profile</button></div>
         <div style="text-align:center;margin-top:8px;font-size:12px;opacity:.85">按 P / Esc 繼續駕駛 · Resume</div>
       </div></div>
@@ -733,6 +741,11 @@ export class Hud {
     q<HTMLSelectElement>("#setCamera").addEventListener("change", (e) => this.handlers?.onDefaultCamera((e.target as HTMLSelectElement).value));
     q<HTMLInputElement>("#setLowfx").addEventListener("change", (e) => this.handlers?.onLowfx((e.target as HTMLInputElement).checked));
     q<HTMLSelectElement>("#setQuality").addEventListener("change", (e) => this.handlers?.onQuality((e.target as HTMLSelectElement).value as "low" | "medium" | "high"));
+    q<HTMLButtonElement>("#applyQualityBtn").addEventListener("click", () => {
+      const sel = q<HTMLSelectElement>("#setQuality").value as "low" | "medium" | "high";
+      this.handlers?.onQuality(sel);
+      location.reload();
+    });
     q<HTMLInputElement>("#setShowFps").addEventListener("change", (e) => this.handlers?.onShowFps((e.target as HTMLInputElement).checked));
     q<HTMLSelectElement>("#setTransMode").addEventListener("change", (e) => {
       this.handlers?.onTransmissionMode?.((e.target as HTMLSelectElement).value as TransmissionMode);
@@ -877,7 +890,11 @@ export class Hud {
   }
 
   hideStart() { this.el.startScreen.style.display = "none"; this.root.classList.add("started"); }
-  setPadStatus(text: string) { if (this.el.padStatus) this.el.padStatus.textContent = text; }
+  setPadStatus(text: string) {
+    if (this.el.padStatus) this.el.padStatus.textContent = text;
+    const live = this.root.querySelector("#padLiveStatus") as HTMLElement | null;
+    if (live) live.textContent = text;
+  }
 
   showSummary(job: JobState, money: number, xpProg?: XpProgress) {
     const st = job.lastSettlement;

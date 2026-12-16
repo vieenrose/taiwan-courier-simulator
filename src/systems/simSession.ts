@@ -1739,26 +1739,40 @@ export class SimSession {
       onHireDriver: (id) => this.hireDriverById(id),
       onFireDriver: (id) => this.fireDriver(id),
       onCreateSlot: (name) => {
-        // Switch slots live is disruptive mid-drive; create + report (takes effect via load slot in pause menu)
+        // Switching careers live would leak the old session's cached
+        // vehicle/money state into the new slot on the next autosave, so
+        // persist the switch and reload (the slot index is already saved).
         const id = profile.createSlot(name);
-        hud.toast(`💾 已建立新存檔槽「${profile.activeSlotName}」— 重新整理後以新司機生涯開始 (reload to play)`);
+        hud.toast(`💾 已建立新存檔槽「${profile.activeSlotName}」— 重新整理中… (reloading as new career)`);
+        window.setTimeout(() => location.reload(), 650);
         return id;
       },
       onLoadSlot: (id) => {
         const ok = profile.loadSlot(id);
-        hud.toast(ok ? "💾 存檔槽已切換 — 重新整理後以該生涯開始 (reload to play)" : "💾 存檔槽不存在", ok ? "good" : "warn");
+        if (ok) {
+          hud.toast("💾 存檔槽已切換 — 重新整理中… (reloading career)");
+          window.setTimeout(() => location.reload(), 650);
+        } else hud.toast("💾 存檔槽不存在", "warn");
         return ok;
       },
       onDeleteSlot: (id) => {
+        const activeBefore = profile.activeSlotId;
         const ok = profile.deleteSlot(id);
-        hud.toast(ok ? "💾 存檔槽已刪除" : "💾 無法刪除（至少保留一個存檔槽）", ok ? "good" : "warn");
+        if (ok && profile.activeSlotId !== activeBefore) {
+          hud.toast("💾 存檔槽已刪除 — 重新整理以新作用中生涯開始 (reloading)");
+          window.setTimeout(() => location.reload(), 650);
+        } else {
+          hud.toast(ok ? "💾 存檔槽已刪除" : "💾 無法刪除（至少保留一個存檔槽）", ok ? "good" : "warn");
+        }
         return ok;
       },
       onExport: () => profile.exportJSON(),
       onImport: (json) => {
         const ok = profile.importJSON(json);
-        if (ok) { hud.toast("💾 存檔匯入完成 — 重新整理後套用 (reload to apply)", "good"); hud.refreshSettings(profile.data); }
-        else hud.toast("💾 匯入失敗：JSON 格式無效", "warn");
+        if (ok) {
+          hud.toast("💾 存檔匯入完成 — 重新整理中套用 (reloading)", "good");
+          window.setTimeout(() => location.reload(), 650);
+        } else hud.toast("💾 匯入失敗：JSON 格式無效", "warn");
         return ok;
       },
       onClose: () => this.toggleCareer(false),

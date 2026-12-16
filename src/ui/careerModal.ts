@@ -256,7 +256,7 @@ export class CareerModal {
         </div></div>`;
     }).join("");
     this.bodyEl.innerHTML = `
-      <div class="cmSectionLabel">生涯存檔槽 Profiles（切換/匯入後重新整理生效）</div>
+      <div class="cmSectionLabel">生涯存檔槽 Profiles（切換/匯入後自動重新整理）</div>
       ${slotCards}
       <div class="cmRowBtns"><button class="cmBtn" data-act="newSlot" type="button">＋ 新生涯存檔槽</button></div>
       <div class="cmSectionLabel">匯出 / 匯入 JSON Export · Import</div>
@@ -265,7 +265,7 @@ export class CareerModal {
         <button class="cmBtn" data-act="import" type="button">⬆ 匯入下方 JSON</button>
       </div>
       <textarea id="cmImportText" placeholder="貼上匯出的存檔 JSON 後按「匯入」… Paste exported profile JSON here, then Import."></textarea>
-      <div class="cmCard"><div><div class="cmSub">自動存檔：每次送達、每段多腿送達、休息完成、每月結算與探索新路段時。本頁切換存檔槽需重新整理頁面才會以該生涯重開。</div></div></div>
+      <div class="cmCard"><div><div class="cmSub">自動存檔：每次送達、每段多腿送達、休息完成、每月結算與探索新路段時。切換/匯入存檔槽成功後頁面會自動重新整理，並以該生涯開始（切換前未存檔的臨時狀態會被捨棄）。</div></div></div>
     `;
     void p;
   }

@@ -16,7 +16,7 @@ function resolveQuality(): Quality {
   const lowfxParam = params?.get("lowfx");
   if (lowfxParam !== null) return lowfxParam === "1" ? "low" : "high";
   try {
-    const raw = localStorage.getItem("tts-profile-v2") ?? localStorage.getItem("tts-profile-v1");
+    const raw = localStorage.getItem("tts-profile-v3") ?? localStorage.getItem("tts-profile-v2") ?? localStorage.getItem("tts-profile-v1");
     if (raw) {
       const parsed = JSON.parse(raw);
       const q = parsed?.settings?.quality;
