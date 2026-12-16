@@ -15,7 +15,9 @@ import {
   EAST_TAIWAN_CARGOS,
   generateFreightMarket,
   type FreightContract,
+  type FreightLeg,
 } from "./career/freightMarket";
+import { cargoDamageClaimNT, requiredLevelForModifiers } from "./career/phase6";
 import {
   evaluateDocking,
   getDepotBays,
@@ -78,12 +80,23 @@ export interface JobState {
   jobFinesNT: number;
   targetDepot: DepotDef;
   deliveriesCompleted: number;
+  // Phase-6 multi-leg / deadline state (single-leg jobs: legs=null, legIndex=0)
+  legs: readonly FreightLeg[] | null;
+  legIndex: number;
+  legCount: number;
+  legPaymentsNT: number[];
+  contractEarnedNT: number;
+  finalDepot: DepotDef;
+  deadlineSec: number | null;
+  express: boolean;
 }
 
 export interface JobEvents {
   onMessage: (msg: string, kind?: "info" | "good" | "warn") => void;
   onLoaded: (job: JobState) => void;
   onDelivered: (job: JobState, settlement: DeliverySettlement) => void;
+  /** Phase-6: an intermediate multi-leg delivery (job continues to the next leg). */
+  onLegDelivered?: (job: JobState, settlement: DeliverySettlement) => void;
   onDeliveryChoiceOpen?: (job: JobState) => void;
   onDockingBayChanged?: (bay: DockingBayPose | null, evalRes: DockingEvaluation | null) => void;
 }
@@ -102,6 +115,7 @@ export class Jobs {
   private rngState = 987654321;
   private hintCooldown = 0;
   private skillsProvider: () => SkillRanks = () => defaultSkillRanks();
+  private driverLevelProvider: () => number = () => 99;
   private choiceDismissedUntilExit = false;
 
   constructor(world: World, events: JobEvents) {
@@ -115,6 +129,14 @@ export class Jobs {
     this.skillsProvider = fn;
     this.refreshMarket(this.marketSeed);
   }
+
+  /** Phase-6: driver level gates cargo classes (fragile 2 · cold-chain 3 · heavy 2 · oversize 6). */
+  setDriverLevelProvider(fn: () => number): void {
+    this.driverLevelProvider = fn;
+    this.refreshMarket(this.marketSeed);
+  }
+
+  driverLevel(): number { return this.driverLevelProvider(); }
 
   private rand(): number {
     this.rngState = (this.rngState * 1103515245 + 12345) & 0x7fffffff;
@@ -130,14 +152,18 @@ export class Jobs {
       skills: this.skillsProvider(),
       seed: this.marketSeed,
       count: 16,
+      driverLevel: this.driverLevelProvider(),
     });
     return this.market;
   }
 
   /** Build a Quick Job or Freight Market JobState cleanly. */
   private buildJobStateFromContract(contract: FreightContract, startInDeliver = false): JobState {
-    const from = this.world.depots.find((d) => d.id === contract.fromId) ?? this.world.depots[0];
-    const to = this.world.depots.find((d) => d.id === contract.toId) ?? this.world.depots[1];
+    const legs = contract.legs && contract.legs.length >= 2 ? contract.legs : null;
+    const leg0 = legs?.[0] ?? null;
+    const from = this.world.depots.find((d) => d.id === (leg0?.fromId ?? contract.fromId)) ?? this.world.depots[0];
+    const to = this.world.depots.find((d) => d.id === (leg0?.toId ?? contract.toId)) ?? this.world.depots[1];
+    const finalDepot = this.world.depots.find((d) => d.id === contract.toId) ?? to;
     const completed = this.state?.deliveriesCompleted ?? 0;
     const phase: JobPhase = startInDeliver ? "toDeliver" : "toPickup";
     const pickupBay = getDepotBays(from).pickupBay;
@@ -152,14 +178,15 @@ export class Jobs {
       modifiers: [...contract.modifiers],
       from,
       to,
-      payment: contract.estimatedPayNT,
-      basePayNT: contract.basePayNT,
-      skillBonusNT: contract.skillBonusNT,
-      baseXp: contract.baseXp,
-      urgentDeadlineSec: contract.urgentDeadlineSec,
+      payment: leg0?.estimatedPayNT ?? contract.estimatedPayNT,
+      basePayNT: leg0?.basePayNT ?? contract.basePayNT,
+      skillBonusNT: leg0?.skillBonusNT ?? contract.skillBonusNT,
+      baseXp: leg0?.baseXp ?? contract.baseXp,
+      // Phase-6 general deadline takes over from the legacy urgent path when present (no double penalty)
+      urgentDeadlineSec: (leg0?.deadlineSec ?? contract.deadlineSec) != null ? null : contract.urgentDeadlineSec,
       requiresPhysicalCoupling: contract.mode === "freight",
-      distanceM: contract.distanceM,
-      distanceKmShown: contract.distanceKmShown,
+      distanceM: leg0?.distanceM ?? contract.distanceM,
+      distanceKmShown: leg0?.distanceKmShown ?? contract.distanceKmShown,
       elapsed: 0,
       zoneTimer: 0,
       deliveryChoiceOpen: false,
@@ -182,6 +209,14 @@ export class Jobs {
       jobFinesNT: 0,
       targetDepot: phase === "toDeliver" ? to : from,
       deliveriesCompleted: completed,
+      legs,
+      legIndex: 0,
+      legCount: legs?.length ?? 1,
+      legPaymentsNT: [],
+      contractEarnedNT: 0,
+      finalDepot,
+      deadlineSec: leg0?.deadlineSec ?? contract.deadlineSec ?? null,
+      express: leg0?.express ?? !!contract.express,
     };
   }
 
@@ -193,6 +228,11 @@ export class Jobs {
   acceptContract(contractId: string): JobState | null {
     const contract = this.market.find((c) => c.id === contractId);
     if (!contract) return null;
+    const needLvl = contract.requiredLevel ?? requiredLevelForModifiers(contract.modifiers);
+    if (needLvl > this.driverLevelProvider()) {
+      this.events.onMessage(`🔒 ${contract.cargoZh} 需要駕駛等級 ${needLvl}（目前等級 ${this.driverLevelProvider()}）— Level ${needLvl} required`, "warn");
+      return null;
+    }
     this.choiceDismissedUntilExit = false;
     this.hintCooldown = 4;
     // Quick Jobs start already loaded & coupled at origin when accepted from board!
@@ -353,7 +393,8 @@ export class Jobs {
     return true;
   }
 
-  private completeDelivery(tier: DockingTier, perfectDock: boolean, sim?: SimSnapshotForJob): void {
+  /** Returns true when this was the FINAL delivery (summary); false for an intermediate multi-leg stop. */
+  private completeDelivery(tier: DockingTier, perfectDock: boolean, sim?: SimSnapshotForJob): boolean {
     const s = this.state;
     const parTime = Math.max(45, s.distanceM / 10.5);
     const simCargo = sim?.cargoDamagePct ?? s.cargoDamagePct;
@@ -374,6 +415,9 @@ export class Jobs {
       fatiguePct: sim?.fatiguePct ?? 0,
       finesNT: fines,
       quickJobReimbursedNT: sim?.quickJobReimbursedNT ?? 0,
+      deadlineSec: s.deadlineSec,
+      express: s.express,
+      damageClaimNT: cargoDamageClaimNT(s.basePayNT, s.modifiers, simCargo),
     });
 
     s.lastTime = s.elapsed;
@@ -395,6 +439,45 @@ export class Jobs {
     s.dockingEval = null;
 
     this.money += settlement.netPayNT;
+    s.legPaymentsNT.push(settlement.netPayNT);
+    s.contractEarnedNT += settlement.netPayNT;
+
+    // Phase-6 multi-leg: intermediate stop — cargo stays coupled, roll to the next leg.
+    if (s.legs && s.legIndex < s.legs.length - 1) {
+      const nextLeg = s.legs[s.legIndex + 1];
+      const nextTo = this.world.depots.find((d) => d.id === nextLeg.toId) ?? s.to;
+      const dockNote = settlement.dockingBonusNT > 0
+        ? `（含倒車獎金 +NT$ ${settlement.dockingBonusNT.toLocaleString()}）`
+        : "";
+      this.events.onMessage(
+        `✅ 第 ${s.legIndex + 1}/${s.legCount} 段送達 ${s.to.nameZh}！實領 NT$ ${settlement.netPayNT.toLocaleString()} ${dockNote} — 繼續前往 ${nextTo.nameZh}（第 ${s.legIndex + 2} 段）`,
+        "good",
+      );
+      s.legIndex += 1;
+      s.to = nextTo;
+      s.from = this.world.depots.find((d) => d.id === nextLeg.fromId) ?? s.from;
+      s.basePayNT = nextLeg.basePayNT;
+      s.skillBonusNT = nextLeg.skillBonusNT;
+      s.payment = nextLeg.estimatedPayNT;
+      s.baseXp = nextLeg.baseXp;
+      s.distanceM = nextLeg.distanceM;
+      s.distanceKmShown = nextLeg.distanceKmShown;
+      s.deadlineSec = nextLeg.deadlineSec;
+      s.express = nextLeg.express;
+      s.urgentDeadlineSec = null;
+      s.elapsed = 0;
+      s.zoneTimer = 0;
+      s.phase = "toDeliver";
+      s.targetDepot = nextTo;
+      s.lastSettlement = settlement;
+      this.choiceDismissedUntilExit = false;
+      this.hintCooldown = 4;
+      this.world.setActiveDepot(nextTo.id);
+      this.events.onDockingBayChanged?.(null, null);
+      this.events.onLegDelivered?.(s, settlement);
+      return false;
+    }
+
     s.deliveriesCompleted += 1;
     s.phase = "summary";
     s.zoneTimer = 0;
@@ -404,11 +487,13 @@ export class Jobs {
     const dockNote = settlement.dockingBonusNT > 0
       ? `（含倒車獎金 +NT$ ${settlement.dockingBonusNT.toLocaleString()} · +${settlement.totalXp} XP）`
       : `（+${settlement.totalXp} XP）`;
+    const legNote = s.legCount > 1 ? `（${s.legCount} 段合計 NT$ ${s.contractEarnedNT.toLocaleString()}） ` : "";
     this.events.onMessage(
-      `✅ 送達 ${s.to.nameZh}！實領 NT$ ${settlement.netPayNT.toLocaleString()} ${dockNote}`,
+      `✅ 送達 ${s.finalDepot.nameZh}！實領 NT$ ${settlement.netPayNT.toLocaleString()} ${legNote}${dockNote}`,
       "good",
     );
     this.events.onDelivered(s, settlement);
+    return true;
   }
 
   /**
@@ -495,8 +580,7 @@ export class Jobs {
           if (stopped) {
             s.zoneTimer += dt;
             if (s.zoneTimer >= LOAD_TIME) {
-              this.completeDelivery("auto_skip", false, sim);
-              return true;
+              return this.completeDelivery("auto_skip", false, sim);
             }
           } else {
             s.zoneTimer = 0;
