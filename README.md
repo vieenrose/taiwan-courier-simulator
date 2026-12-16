@@ -1,653 +1,377 @@
 # Taiwan Truck Simulator — 臺灣貨運模擬器
 
-An original, ETS2-*style* 3D truck-driving game set on a Taiwan-inspired
-east-coast highway (台11線 style: 花蓮 → 豐濱 → 成功 → 臺東), built with
-**Babylon.js + TypeScript + Vite**. All content is procedural (meshes and
-canvas textures generated in code) plus a small synthesized Carbon texture
-set under `public/textures/generated/` — no external art assets, no real
-truck brands, no real logistics-company logos, no ETS2 assets. Invented livery:
-**榮聯貨運 RONGLIAN FREIGHT · 東海岸冷鏈運輸**.
+An original, ETS2-*inspired* 3D truck-driving game set in East Taiwan,
+built with **Babylon.js + TypeScript + Vite**. You haul freight between
+eight depots on two real corridors — the 台11線 Pacific-coast highway and
+the 台9線 Rift Valley highway, joined by mountain cross-links — for a
+fictional carrier （榮聯貨運 RONGLIAN FREIGHT). All trucks are fictional
+COE tractors (no real brands or logos); the world, trucks, audio and
+textures are procedural or generated in-repo.
 
-![Start screen](docs/screenshots/01-start-screen.jpg)
+![Ta11 coast, Phase 5c still](docs/screenshots/p5c-world-01-ta11-coast.jpg)
 
-## How to run
+## Run it
 
 ```sh
 npm install
-npm run dev        # development server
+npm run dev -- --port 5174   # dev server → http://127.0.0.1:5174/
 ```
 
-Then open **http://127.0.0.1:5173/** in your browser (Vite prints the URL;
-the port is pinned to 5173 in `vite.config.ts`).
+The committed `vite.config.ts` defaults to port 5173 (preview 4173); the
+`--port 5174` flag above overrides it for a single run.
 
-Production build (also used for headless verification):
+Production build, unit tests and verification:
 
 ```sh
-npm run build      # type-check (tsc --noEmit) + vite build -> dist/
-npm run preview    # serves dist/ at http://127.0.0.1:4173/
+npm run build        # tsc --noEmit + vite build → dist/ (Babylon triggers the usual >500 kB chunk warning)
+npm test             # node:test suites under tests/ (tsx)
 ```
+
+Headless browser verification (system Chrome via CDP; each harness starts
+its own server on a free port, never 5173):
+
+```sh
+node scripts/verify-headless.mjs   # Phase 0+1 core loop, Low preset, port 4173 preview
+node scripts/verify-phase0.mjs     # multi-preset budgets + rebuild stills
+node scripts/verify-phase1.mjs     # road graph / terrain / traffic budgets + stills
+node scripts/verify-phase2.mjs     # physics / drivetrain / coupling QA + stills
+node scripts/verify-phase3.mjs     # GLB rig, cockpit, RTT mirrors, subpath check + stills
+node scripts/verify-phase4.mjs     # career, docking, traffic, signals QA + stills
+node scripts/verify-phase5.mjs     # lighting / day-night / rain QA + stills
+node scripts/verify-phase6.mjs     # multi-leg career, bank, POI, saves QA
+node scripts/playtest-phase6.mjs   # first-hour playtest: drives every depot, full job, remap, pad, quality cycle
+```
+
+**`/subpath/tts/` serving check:** phases 3–5 harnesses build with
+`vite build --base ./` and serve `dist/` strictly under `/subpath/tts/`,
+asserting zero HTTP 404s for every GLB, WAV, ENV, JS and WASM asset. To
+check manually: build with `--base ./`, place `dist/` at
+`<server-root>/subpath/tts/`, serve `<server-root>`, and open
+`/subpath/tts/` — relative asset paths must resolve with no 404s.
 
 Optional URL parameters:
 
 | Parameter | Effect |
 |---|---|
-| `?quality=low / medium / high` | Graphics preset for this boot (overrides the persisted setting). Medium is the default: PBR materials + environment + 2048 shadows. High adds SSAO2 + 4096 shadows. |
-| `?lowfx=1` | Legacy alias for `?quality=low` (the old lowfx path: no shadows/post/PBR, 2.2× render scale). The headless suite runs at this preset. |
-| `?autopilot=1` | Starts the game and enables the debug autopilot (drives the current job). |
-| `?cam=cab` | Start in cab camera. |
-| `?start=1` | Skip the start screen. |
-| `?depot=taitung` | Teleport the truck to a depot zone (`hualien`, `fengbin`, `chenggong`, `taitung`). |
+| `?quality=low\|medium\|high` | Graphics preset for this boot (overrides the persisted setting) |
+| `?lowfx=1` | Legacy alias for `?quality=low` |
+| `?start=1` | Skip the start screen |
+| `?autopilot=1` | Start game with the debug autopilot driving the current job |
+| `?cam=cab` | Start in a named camera (e.g. `cab`, `chase`, `leanout`) |
+| `?depot=hualien` | Teleport to a depot (`hualien`, `fengbin`, `chenggong`, `taitung`, `fenglin`, `guangfu`, `yuli`, `chishang`) |
+
+## Graphics presets & performance budgets
+
+Presets resolve once at boot: `?quality=` → legacy `?lowfx=` → persisted
+profile → **Medium** (`src/quality.ts`). Changing the preset in Settings
+persists it and takes effect on reload (**Apply & Reload** button).
+
+| | Low | Medium (default) | High |
+|---|---|---|---|
+| Materials | legacy non-PBR path | PBR + environment reflections | PBR + environment |
+| Shadows | none | CSM, 2 cascades, 1024² | CSM, 3 cascades, 1536² |
+| Post | none, 2.2× hardware scaling | ACES + bloom + 3D LUT + FXAA | + half-res SSAO2 |
+| Scenery | sparse | dense (foliage, furniture, props) | dense |
+
+Budgets enforced by the verify harnesses at checked poses: **< 350 draw
+calls** and **< 90 materials**; hero tractor+trailer rig ≤ 25 draws;
+at most one mirror RTT pass per frame. Final Phase-6 tree measurements:
+80–86 materials across presets/poses, 209–275 draws at typical checked
+Medium/High poses, High depot pose under 350. Headless/software-GPU FPS
+is not representative of real hardware — use Low on weak GPUs.
+
+## What's in the game
+
+### World — road graph & terrain
+
+- A measured **29,987 m (22 nodes, 24 edges)** directed road graph
+  (`src/world/roadGraph.ts`, `src/world/eastTaiwanMap.ts`) with an A*
+  router: 台11線 coast (Pacific on your left heading south), 台9線 Rift
+  Valley, north/south connectors, the 台11甲 Guangfeng mountain pass and
+  台30線 Yuchang highway with the 620 m 玉長隧道. Per-edge speed limits
+  (50–80 km/h), elevation grades, bridges and junction geometry included.
+- **8 depots** — Hualien Port, Fengbin, Chenggong Harbour, Fugang/Taitung
+  （花蓮港/豐濱/成功漁港/富岡・臺東） on 台11線 and Fenglin, Guangfu, Yuli,
+  Chishang （鳳林/光復/玉里/池上） on 台9線 — plus 4 roadside fuel stations.
+- Terrain is generated per **360 m chunk** (`chunkStreamer.ts`) from an
+  analytic terrain field: splat terrain, paddies, rocky coast, procedural
+  ocean and shoreline, tunnel cutouts, landmarks （三仙台 bridge,
+  東河橋， 秀姑巒溪橋， Chishang rice valley, Shitiping terrace).
+- **15 towns** with street-front shophouse rows (arcade awning,
+  pilasters, sign band, plinth) along each town edge; scattered blocks
+  keep ≥ 11 m road clearance. 3 night markets, 4 rest areas.
+- Route Advisor (F3/Tab), GPS minimap and a world map (M) with
+  explored-road tracking (`exploredEdges` in the profile).
+
+### Truck — physics, drivetrain, GLB rig, cockpit
+
+- **Fixed-120 Hz sprung vehicle physics** (`vehiclePhysics.ts`):
+  suspension and cab air-ride, speed-sensitive steering, SAT-OBB
+  collision, physical fifth-wheel coupling (**T** couples/uncouples —
+  bobtail driving works), trailer articulation/off-tracking/jackknife.
+  Havok (WASM, `@babylonjs/havok`) is genuinely loaded for world bodies
+  and knockable props (cones, crates, barrels); the vehicle itself uses
+  the documented custom constraint solver — see Limitations.
+- **Drivetrain** (`drivetrainModel.ts`): baseline 13 L turbo-diesel,
+  460 hp / 2,250 Nm, 625 RPM idle, 2,200 RPM redline, ~90 km/h governor;
+  12-speed box (14.94 crawler → 0.78 overdrive, 2 reverse, 3.42 final
+  drive), 3-stage retarder/exhaust brake, air-brake reservoir with
+  low-pressure warning, parking brake, brake-hold latch (no creep),
+  cruise control, auto / sequential transmission modes.
+- **GLB hero rig** (`public/models/`, 8 GLBs, hero rig = 22 draws):
+  `coe-tractor`, `coe-cab-interior`, four 40 ft trailers — reefer,
+  container, flatbed, tipper (cargo-matched, overridable in Settings) —
+  plus freight-container and kilometre-post props. The tractor is
+  LHD (left-hand drive, Taiwan spec).
+- **3D cockpit & mirrors:** full interior with working displays
+  (gauges, GPS — `cockpitDisplays.ts`), ETS2 cameras **1–6**
+  (cab / chase / parking / roof / hood / lean-out reverse cam) plus a
+  **C** cycle, ±110° look-around (mouse drag / right stick, **R**
+  re-centre), seat position + FOV adjustment (F4, persisted). Exterior
+  mirrors are real **render-target (RTT)** textures (main + wide, both
+  sides, staggered scheduler ≤ 1 pass/frame); **F2** toggles virtual HUD
+  mirrors reusing the same textures. On Low, 3D RTT mirrors fall back to
+  a reflective material unless F2 HUD mirrors are on.
+- **Audio** (`AudioEngine`, 12 generated WAVs in `public/audio/`):
+  layered sampled diesel loop bank (idle/low/mid/high/load by RPM and
+  throttle), retarder growl, shift clunk, fifth-wheel clank, air-brake
+  hiss, air horn, speed-scaled road hum, coastal ocean surf, tunnel
+  low-pass/echo. Volume + mute (persisted) in Settings.
+
+### Career — jobs, docking, garage, economy
+
+- **Freight Market (J):** browse/filter contracts (freight vs quick-job
+  boards vary by depot) from a 20-cargo East-Taiwan catalog, with
+  modifiers (cold-chain, fragile, urgent, heavy, high-value, oversize),
+  masses, distances and pay estimates. **Multi-leg contracts** chain
+  2–4 legs through successive depots with per-leg deadlines — express
+  legs pay a bonus for beating the deadline, late legs are penalised,
+  and cargo damage is settled as an insurance-style claim on top of the
+  legacy pay penalty. Cargo classes are **level-gated** (fragile/heavy
+  L2, cold-chain L3, oversize L6). XP, driver level and a 5-tree skill
+  system (long-distance, high-value, fragile, urgent, eco-driving).
+- **Docking:** at delivery choose ① skilled reverse-bay (physical
+  alignment tolerances, perfect-dock bonus), ② easy pull-through, or
+  ③ auto-skip; Esc dismisses the choice. Loading/unloading requires
+  being stopped in the correct depot zone — driving through never counts.
+- **Garage (F5):** engine upgrades (380 eco / 460 stock / 540 / 620 hp,
+  up to 3,050 Nm), optional 16-speed splitter gearbox, 5 cab paints,
+  3 accessories (roof lightbar, bullbar, sun visor); torque/fuel effects
+  are applied live. Whole-truck models (key **7**, Career modal):
+  Formosa 460 (stock), Valley Runner 380, Alishan 540, Pacific King 620
+  with trade-in (65% of list, age-adjusted). All models share the same
+  COE cab mesh — they differ in specs only.
+- **Bank & monthly economy (7):** loans up to NT$2,000,000 at
+  1.5%/month; every 30 driving-days a month-end bill lands — insurance
+  NT$4,500/truck, depot fees NT$3,000/owned garage, loan interest, hired
+  driver wages. Hire up to 4 drivers (a monthly income/wage simulation
+  stub — hired drivers do not appear on the road). 14 achievements.
+- **Sim consequences** (`src/sim.ts`, all tunables in `SIM_CONFIG`):
+  350 L tank (base NT$30/L, ±12% deterministic per-station price),
+  hold-to-refuel/repair/rest at service zones (incl. rest areas),
+  tow NT$1,500 with 60 L when empty, truck/cargo damage from impacts,
+  fatigue (100% per 20 min; −10% pay at 100% until rested). Delivery
+  summaries itemise gross − damage claim − fines − fatigue = NET.
+
+### Traffic, police, enforcement
+
+- **Living two-way traffic** (`trafficSystem.ts`, IDM car-following):
+  40 (Low) / 48 (Medium) / 54 (High) vehicles — sedans, blue trucks,
+  buses, dump trucks and helmeted scooters in the slow lane — with brake
+  lights and turn signals. **6 signalised junctions**
+  (`trafficLights.ts`); running a red light costs NT$1,800.
+- **Speed cameras (6)** with visible gantries (wall-mounted inside the
+  tunnel): limits 80/80/50 （都蘭）/80/80/60 （玉長隧道）. Exceeding a limit
+  by >10 km/h sustained >2 s inside the 58 m zone draws one fine per
+  pass: NT$1,200 + NT$60 per km/h over, capped at NT$2,500.
+- **Police checkpoints (3)** — Fengbin & Yuli (60 km/h), Yuchang east
+  portal (50 km/h) — sustained speeding through triggers a pull-over
+  with flashing lightbars. Two drive-through **toll** gantries charge
+  NT$120 （壽豐） / NT$100 （東河） on entry. POI structures are merged
+  vertex-colour draws to protect the budgets. HUD shows the speed-limit
+  badge; there are no physical limit-disc sign meshes (see Limitations).
+
+### Day/night & weather
+
+- 24-hour sky with moving sun/moon, star dome and dusk colours
+  (`src/sky.ts`); cycle presets Day/Dusk/Night/Dawn (hard-coded **N**).
+  Headlamps (**L**) are real spotlights. **Rain (F6)** adds a falling
+  rain curtain, windshield droplets swept by the working wipers (**U**
+  cycles off/intermittent/low/high), dimmed light, and wet grip down to
+  0.80× at heavy rain; rain is suppressed inside the tunnel.
+
+### Save profiles
+
+- **Profile v3** in `localStorage`: `tts-profile-v3` (mirrored to the v2/v1
+  keys for legacy tooling), slot index `tts-profiles-index-v3`, slots at
+  `tts-profile-slot-<id>`. v1/v2 saves migrate into the default slot;
+  corrupt data sanitises field-by-field and can never brick the game.
+- Multiple named career slots, created/switched/deleted from the Career
+  modal's **Saves** tab; switching, creating or importing a slot persists
+  and auto-reloads. **JSON export/import** (download + paste) lives there too.
+- Auto-saves at every delivery and every multi-leg stop, on rest
+  completion, at month-end, and on settings/vehicle changes — not per frame.
+- Stored: money (new career NT$5,000), lifetime stats, XP/level/skills,
+  garage, explored roads, vehicle state, settings, keybinds, and Phase-6
+  bank/trucks/hired-drivers/achievements/tutorial progress.
 
 ## Controls
 
-Keyboard and gamepad can be used **at the same time**; inputs are merged
-each frame (stronger pedal demand / keyboard steering wins).
+Defaults below are the shipped `DEFAULT_KEYBINDS` (`src/profile.ts`);
+**arrow keys always work** for throttle/brake/steering regardless of
+rebinding. Keyboard and gamepad inputs merge each frame.
 
-| Action | Keyboard | Xbox controller | PlayStation (PS4/PS5) |
-|---|---|---|---|
-| Steer | `A`/`D` or `←`/`→` | Left stick ←/→, or D-Pad ←/→ | Left stick ←/→, or D-Pad ←/→ |
-| Throttle | `W` / `↑` | **RT** (button 7, analog) | **R2** (button 7, analog) |
-| Brake / reverse | `S` / `↓` | **LT** (button 6, analog) | **L2** (button 6, analog) |
-| Handbrake | `Space` | **B** (button 1, hold) | **Circle** (button 1, hold) |
-| Interact (start game, confirm load/unload, next job) | `Enter` / `E` | **A** (button 0, tap) | **Cross** (button 0, tap) |
-| Camera chase/cab toggle | `C` | **Y** (button 3, tap) | **Triangle** (button 3, tap) |
-| Pause | `P` / `Esc` | **Menu** (button 9, tap) | **Options** (button 9, tap) |
-| Reset truck to road | `R` | **Back** (button 8, tap) | **Share/Create** (button 8, tap) |
-| Horn | `H` | **L3** (button 10, hold) | **L3** (button 10, hold) |
-| Engine sound on/off | `M` | — | — |
-| Photo mode (clean HUD + snapshot in pause menu) | `F` | — | — |
-| Hold to refuel / repair / rest at a service zone | hold `E` / `Enter` | hold **A** / Cross | hold **Cross** |
-
-**Steering direction is screen-relative.** `DriveInput.steer` is `+1` for
-player LEFT (A / ← / stick left / D-Pad left) and `-1` for player RIGHT,
-and `Truck.update` negates it into the front-wheel pivot angle: the front
-wheel pivots use Babylon `rotation.y`, where positive points the wheels
-screen-**right** in the chase view (Babylon is left-handed, so increasing
-yaw rotates the nose toward camera-right); the steering-wheel rim applies
-`-steerAngle` to `rotation.z`, so the rim turns the same way as the road
-wheels. So a left key gives a **negative** `steerAngle` and a
-**decreasing** yaw. Reverse is not a special case: the wheel angle still
-follows the input, so backing up with left steer swings the nose right —
-that is real-vehicle behaviour, not the playtest inversion (fixed
-2026-12-14; see Verification).
-
-Gamepad details (W3C *standard* mapping, `navigator.getGamepads()` —
-Xbox controllers and DualShock 4 / DualSense all report this mapping):
-
-- Steering stick has a ~0.18 radial deadzone, smoothing, and auto-centre;
-  D-Pad ←/→ also steers. Steering angle is speed-sensitive (less lock at
-  highway speed), like a real truck.
-- Triggers are **analog** (progressive pedals), not on/off. Holding
-  LT/L2 brakes progressively; **holding LT/L2 while stopped (or at very
-  low speed) drives in reverse** — you will not get stuck.
-- `gamepadconnected` / `gamepaddisconnected` show a short HUD notice with
-  the pad id. If several pads are connected, the first one producing
-  input is used.
-- Rumble is attempted (guarded `try/catch`, silently skipped where
-  unsupported) on collisions and on delivery success — works on Xbox and
-  DualSense in Chrome.
-- Touch controls (on-screen ◀ ▶ ▲ ▼ + handbrake) appear automatically on
-  touch devices.
-
-## Settings, save profile & photo mode (Phase 0)
-
-Press `P`/`Esc` to pause — the pause panel is now a full **Settings**
-panel. Everything below is stored in `localStorage` under the versioned
-key **`tts-profile-v1`** (loaded defensively at boot: corrupt/partial data
-falls back to per-field defaults, so a bad save can never brick the game)
-and saved on delivery, purchases/repairs/refuels (Phase 1), settings
-changes, and when the tab is hidden/closed — not every frame.
-
-Profile contents:
-
-- **Money (NT$)** — deliveries credit NET pay (Phase 1 itemises this);
-  a fresh profile starts with NT$ 5,000. Reloading the page keeps your
-  balance. Fuel, repairs and tow fees are deducted at the point of use.
-- **Lifetime stats** — deliveries completed, total earnings, total
-  distance (km, shown-scale) — summarised at the top of the Settings panel.
-- **Settings** — volume slider + mute, default camera (chase/cab, applied
-  next boot and immediately), **Graphics quality Low / Medium / High**
-  (persisted; applies on reload, and the panel notes when it differs from
-  the running preset). The legacy Low FX checkbox is kept and maps onto
-  the same preset (Low = the old lowfx path); `?quality=` / `?lowfx=1`
-  override the persisted value for one boot. Default is **Medium**.
-  FPS counter on/off (small top-centre current/avg readout).
-- **Keybinds** — click any binding in Settings, press a key to set it
-  (`Esc` cancels; `KeyboardEvent.code` values are stored). Defaults are
-  the original WASD layout, and the **arrow keys always work** for
-  throttle/brake/steering regardless of rebinding. Actions: throttle,
-  brake/reverse, steer left/right, handbrake, interact, camera, pause,
-  reset-to-road, horn, mute, photo mode. Gamepad mapping stays the fixed
-  standard mapping; the `__tts` test hooks are unaffected.
-- **Vehicle state** — fuel litres, truck damage %, fatigue % (Phase 1).
-- **Reset profile** — two-click confirm in Settings; restores all of the
-  above to defaults.
-
-**Photo mode:** press `F` (rebindable) or the Settings button to hide the
-HUD/minimap/prompts for a clean shot; the on-screen bar offers a
-**Snapshot PNG** download (canvas capture), `F`/`Esc` exits.
-
-### Owner real-GPU baseline (Phase-0 acceptance input — please fill in)
-
-Headless/SwiftShader FPS numbers cannot represent your machine. After
-playing a few minutes, enable the FPS counter in Settings and record:
-
-| Field | Your value |
-|---|---|
-| Device / CPU | |
-| GPU | |
-| Browser (+ version) | |
-| Window resolution | |
-| Low FX on/off | |
-| FPS in town (depot area) | |
-| FPS on open highway | |
-| Gamepad model (if any) | |
-
-## The job loop (ETS2 core)
-
-1. You spawn parked in the pickup depot zone (花蓮貨運站). Stay stopped in
-   the green zone for ~1.4 s (or press `E`/`Enter`/pad **A**) to load.
-2. A destination depot is marked with a green beacon pillar, a minimap
-   marker, a distance readout and a navigation arrow. Drive there.
-3. Stop inside the destination's green zone for ~1.4 s (or confirm with
-   Interact) to unload. **Wrong-depot zones and moving through a zone
-   never complete a delivery** — you must be stopped in the right zone.
-4. A delivery summary shows the cargo, route, payment in **NT$** (base +
-   distance rate, plus a 準時獎金 on-time bonus if you are fast).
-   Press `Enter`/`E` (or pad **A**) to accept the next job; the loop
-   repeats with a new cargo （冷凍漁獲， 水泥， 砂石建材， 稻米， 冷鏈民生箱貨…),
-   a new pickup depot and a new destination.
-
-HUD: speed (km/h), gear + RPM, current job （phase, cargo, route,
-distance), NT$ earned, minimap with depots/truck/target, directional
-arrow to the target, off-road / wrong-way / collision warnings, and a
-loading progress bar. Press `Esc`/`P` to pause, `C` (or pad **Y**) to
-switch between chase camera and cab camera (cab camera hides the cab).
-
-## Simulation consequences (Phase 1)
-
-All tunables live in one block, `SIM_CONFIG` in `src/sim.ts` (also exposed
-at `window.__tts.state().simConfig`):
-
-| System | Tuning | Rules |
+| Action | Keyboard (default) | Gamepad (W3C standard) |
 |---|---|---|
-| Fuel | 350 L tank · NT$30/L · refuel 25 L/s | Consumption ≈28–38 L/100 km (shown-scale) at cruise, rising with RPM/throttle and heavier loaded. HUD shows litres + bar by the speed cluster; warning under 15%. Refuel by stopping in a marked service zone (every depot, plus the roadside 加油站） and **holding** Interact （`E`/Enter/pad A) — charged immediately. Empty tank: no acceleration; when stopped you are towed to the nearest depot for **NT$1,500** with 60 L. |
-| Damage | NT$30 per truck-% · repair 25%/s | Collision closing speed → damage ( <5 km/h ≈0, hard hits up to 12%/hit, 1 s anti-scrape cooldown). Cargo damage accumulates (75% of truck damage) only while loaded. Repair by holding Interact at a depot service point, charged immediately, damage → 0. HUD shows 🔧 truck % + cargo % when >0. Cargo damage cuts that job's pay by that % (max 50%). |
-| Fines | NT$600 + NT$80 per km/h over the limit | Signed 測速照相 + 速限 zones: town/depot approaches **40 km/h**, open highway **80 km/h**. Exceeding by >10 km/h sustained >2 s = one ticket per camera per pass (20 s cooldown, re-arms on exit), accrued to the current job. No police chase. |
-| Fatigue | 100% per 20 min driving · rest 4 s | Driving accumulates fatigue % (thin bar under the speed cluster; LOWFX test boots run 2×). Rest at a depot service point by holding Interact 4 s → 0. ≥80%: subtle pulsing screen-edge vignette. At 100%: −10% on the next delivery until rested. |
+| Steer | `A`/`D` or `←`/`→` | Left stick ←/→, D-Pad ←/→ |
+| Throttle | `W` / `↑` | RT/R2 (7, analog) |
+| Brake / reverse | `S` / `↓` (hold at standstill = reverse) | LT/L2 (6, analog) |
+| Handbrake | `Space` | B/Circle (1, hold) |
+| Couple / uncouple trailer | `T` | — |
+| Retarder stage +/− | `B` / `V` | X/Square (2, cycle) |
+| Cruise control (toggle / +5 / −5) | `K` / `=` / `-` (`PgUp`/`PgDn` too) | D-Pad ↑/↓ (12/13) |
+| Transmission auto/seq · shift up/down | `G` · `LShift`/`L-Ctrl` (`RShift`/`R-Ctrl` too) | D-Pad ↑/↓ in sequential mode |
+| Signals L/R · hazards | `[` / `]` · `X` | LB/L1 (4) / RB/R1 (5) |
+| Lights · wipers | `L` · `U` | — |
+| Cameras 1–6 · cycle · look centre | `1`–`6` · `C` · `R` (mouse-drag / right-stick look) | Y/Triangle (3) · R3 (11) |
+| HUD mirrors · seat/FOV · photo | `F2` · `F4` · `F` | — |
+| Time-of-day preset · rain on/off | `N` · `F6` (hard-coded) | — |
+| Freight Market · Garage · Career/Bank | `J` · `F5` · `7` | — |
+| Route Advisor mode/tab · world map | `F3` / `Tab` · `M` | — |
+| Interact (load/unload, hold = fuel/repair/rest) · start/confirm | `E`/`Enter` (hold) | A/Cross (0, tap or hold) |
+| Horn (hold) · mute | `H` · `N` (rebindable) | L3 (10, hold) |
+| Reset truck to road · pause/settings | `Backspace` · `P`/`Esc` | Back/Share (8) · Start/Menu (9) |
 
-**Itemised delivery summary:** gross pay (base + distance + any on-time
-bonus) − cargo-damage penalty − fatigue penalty − speeding fines =
-**NET credited to your profile money**. Fuel/repair/tow are already paid
-at point of use, so nothing is double-counted. A clean run shows all
-penalty lines as NT$0 with NET = gross.
+Note the two shipped overlaps: `N` is both the default mute bind and the
+hard-coded time-of-day cycle, and `H` is horn (held) yet also toggles the
+simplified cab HUD on key-down (restore button appears on screen). Both
+are rebindable/recoverable in Settings.
 
-Test-only debug hook (not gameplay):
-`window.__tts.debugSetSim({fuel, dmg, cargoDmg, fatigue, money, speedKmh})`
-sets sim values directly; `__tts.state()` reports `fuelLitres`,
-`truckDamagePct`, `cargoDamagePct`, `fatiguePct`, `jobFinesNT`,
-`accruedPenaltyNT`, `speedLimitKmh`, the service points and cameras.
-`__tts.teleportToService(id)` / `__tts.teleportToSpeedCamera(id)` place
-the truck at those points for testing.
+**Remap:** pause (`P`/`Esc`) → Settings → click any binding → press a key
+(`Esc` cancels; `KeyboardEvent.code` stored). The gamepad mapping is a
+fixed W3C-standard layout (shown as a table with live pad status in
+Settings) and is **not** remappable; pad deadzone (0.06–0.25, default
+0.12) and steering-curve sliders are the tuning surface. Touch controls
+appear automatically on touch devices.
 
-Phase 0+1 screenshots (headless SwiftShader, `?lowfx=1` — not a real GPU):
+## Screenshot gallery
 
-![Settings panel with profile summary and keybindings](docs/screenshots/p0-settings.jpg)
-![HUD fuel and fatigue bars, damage line, service prompt](docs/screenshots/p1-hud-fuel-fatigue.jpg)
-![Roadside fuel station zone with hold-to-refuel prompt](docs/screenshots/p1-fuel-station.jpg)
-![Itemised delivery summary: gross, cargo/fine/fatigue penalties, NET](docs/screenshots/p1-summary-itemised.jpg)
-![Photo mode: clean HUD](docs/screenshots/p1-photo-mode.jpg)
+Phase 5c final stills (same-pose set, `scripts/capture-phase5c.mjs`):
 
-Headless verification harness: `scripts/verify-headless.mjs` (system
-Chrome via CDP against a 4173 preview; see Verification below).
+![Coastal Ta11](docs/screenshots/p5c-world-01-ta11-coast.jpg)
+![Ta9 valley](docs/screenshots/p5c-world-02-ta9-valley.jpg)
+![Mountain pass](docs/screenshots/p5c-world-04-mountain-pass.jpg)
+![Tunnel](docs/screenshots/p5c-world-05-tunnel.jpg)
+![Bridge](docs/screenshots/p5c-world-06-bridge.jpg)
+![Depot](docs/screenshots/p5c-world-07-depot.jpg)
+![Cab interior & mirrors](docs/screenshots/p5c-view-01-cab-interior-mirrors.jpg)
+![Tractor front 3/4](docs/screenshots/p5c-view-02-tractor-front34.jpg)
+![Container trailer](docs/screenshots/p5c-view-05-trailer-container.jpg)
+![Flatbed trailer](docs/screenshots/p5c-view-06-trailer-flatbed.jpg)
+![Ocean shore](docs/screenshots/p5c-extra-ocean-shore.jpg)
+![Tunnel interior](docs/screenshots/p5c-extra-tunnel-interior.jpg)
 
-## v6 graphics follow-up (current)
+Phase 6 (`scripts/capture-phase6.mjs`, `scripts/playtest-phase6.mjs`):
 
-Neon judged the v5 stills "KEEP IMPROVING" and flagged: invisible cast
-shadows, guardrail across the depot driveway, flat printed facades,
-lollipop trees, oval cloud meshes, no readable shoreline, and several
-props that were claimed but never photographed. v6 fixes those in
-priority order; every claim below points at a committed screenshot.
+![Menu](docs/screenshots/p6-menu.jpg)
+![Tutorial](docs/screenshots/p6-tutorial.jpg)
+![Multi-leg job board](docs/screenshots/p6-job-board-multi-leg.jpg)
+![Gas station](docs/screenshots/p6-gas-station.jpg)
+![Shophouse town street](docs/screenshots/p6-playtest-shophouses.jpg)
+![Night market](docs/screenshots/p6-night-market.jpg)
+![Speed camera gantry](docs/screenshots/p6-speed-camera.jpg)
+![Police stop](docs/screenshots/p6-police-stop.jpg)
+![Save screen](docs/screenshots/p6-save-screen.jpg)
 
-**Shadows (the contradicted v5 claim).** The shadow map, caster
-registration (1,887 meshes including thin-instanced trees) and receivers
-were actually correct — a top-down experiment showed clear directional
-shadows. They were invisible because the ambient stack (hemispheric +
-environment + two fills) was as bright on horizontal surfaces as the sun,
-and `shadowGen.darkness` was only 0.16. v6 makes the sun dominant
-(intensity 4.0, hemi 0.30, environment 0.22, fills 0.18/0.10, darkness
-0.07 High / 0.11 Medium; the 156 m truck-following ortho box in main.ts is
-unchanged and was verified correct). Evidence: container, palm, bin and
-truck shadows on the Fengbin apron in `v6-06-depot.jpg` (and at Medium in
-`v6-15-medium-depot.jpg`), pole/yard shadows raking across the road in
-`v6-08-low-sun.jpg`. SSAO2 is **kept and visible**: compare
-`v6-13-ssao-on.jpg` vs `v6-13-ssao-off.jpg` — the container/deck contact
-and the crate stack corners darken only with SSAO on (High only).
+Earlier phases have their own still sets in `docs/screenshots/`
+(`p1-`…`p4-`, `p5-`/`p5b-`, v2–v7 graphics sets).
 
-**Vegetation & terrain.** Sphere/disc/wedge canopies and box palm fronds
-are gone at Medium/High: thin-instanced species now use alpha-tested
-canvas foliage cards (leaf clusters with sky holes, two-sided lighting)
-on tapered trunks with branch cylinders; the palm crown radiates nine
-frond cards from a collar. Grass tufts, shrubs and boulders now respect
-exclusion zones (road centreline lateral ≥ 8.6–10 m, depot pads, building
-footprints, harbour quays, street-prop footprints), so nothing grows on
-asphalt or aprons or through signs. The three delivered Carbon textures
-are integrated (see Verification for seam notes).
-
-**Buildings & placement.** Window modules are proud boxes with dark
-reveal frames and separate sills (no coplanar planes); printed windows
-are suppressed on the dense presets so facades are not flat prints;
-shop signs snap to their building's local facade axis (the v5 sign sat
-around the corner and was clipped) and window rows skip the sign band.
-The guardrail now breaks at every depot driveway (`v6-06-depot.jpg`).
-The green "riceCoast" boxes on the beach are deleted; inland paddies use
-a planted-row paddy texture with earth bunds.
-
-**Sky & shoreline.** The oval cloud meshes are deleted (cirrus is baked
-into the sky texture). The shoreline now has a dark alpha-gradient
-wet-sand band and thin alpha-blended foam ribbons at the waterline
-(`v6-05-coastal-road.jpg`). Note: v6 found that `StandardMaterial.clone()`
-cloned the foam DynamicTexture into an empty canvas, which is why the
-v5 foam was invisible; the bands now share the source texture.
-
-**Truck finish.** Cab-corner bevel strips and steer-fender lips, a
-brighter emissive cabin (dash/seats/dome light behind the glass), and
-additive brake-light halos. The windshield itself needed a real fix:
-as a PBRMaterial the painted interior-hint panel rendered pure black in
-backlit angles on every preset despite a light texture and emissive map
-(measured in-page); it is now an unlit StandardMaterial sampling the same
-canvas, so the seats/wheel/dash hint reads in `v6-01-cabfront.jpg`.
-Brake lamps glow under held brakes in `v6-12-brake.jpg`.
-
-**Props integrity.** Bus shelter （公車站 sign), betel-nut stand （檳榔
-sign), both vending machines (lit faces), produce stalls, harbour
-quay/boats/fish crates/nets/buoys and temple lions/lanterns/burner are
-staged where the capture script actually photographs them:
-`v6-10-street-props.jpg`, `v6-14-street-props-close.jpg`,
-`v6-09-harbour.jpg`, `v6-11-temple.jpg`.
-
-Same-angle comparisons (left: v4, right: v6 — v4 camera offsets and
-locations reproduced, including the 五金 shop and the Fengbin rear 3/4):
-
-![v4 vs v6 cab front](docs/screenshots/v6-compare-front.jpg)
-![v4 vs v6 front 3/4](docs/screenshots/v6-compare-front34.jpg)
-![v4 vs v6 side profile](docs/screenshots/v6-compare-side.jpg)
-![v4 vs v6 rear 3/4](docs/screenshots/v6-compare-rear34.jpg)
-
-v6 scenery (High unless noted, real-GPU headless Chrome, HUD/traffic
-hidden; capture script `scripts/capture-v6.mjs`):
-
-![Coastal road, wet sand and foam](docs/screenshots/v6-05-coastal-road.jpg)
-![Fengbin depot: shadows, open driveway](docs/screenshots/v6-06-depot.jpg)
-![Village 五金 facade: sign unclipped, recessed windows](docs/screenshots/v6-07-village.jpg)
-![Low-sun street shadows](docs/screenshots/v6-08-low-sun.jpg)
-![Harbour quay, boats, crates, nets](docs/screenshots/v6-09-harbour.jpg)
-![Street props](docs/screenshots/v6-10-street-props.jpg)
-![Temple props](docs/screenshots/v6-11-temple.jpg)
-![Brake lights held](docs/screenshots/v6-12-brake.jpg)
-![SSAO on (High)](docs/screenshots/v6-13-ssao-on.jpg)
-![SSAO off (High)](docs/screenshots/v6-13-ssao-off.jpg)
-![Depot at Medium](docs/screenshots/v6-15-medium-depot.jpg)
-
-Truck beauty angles: `docs/screenshots/v6-01-cabfront.jpg`,
-`v6-02-front34.jpg`, `v6-03-side.jpg`, `v6-04-rear34.jpg`. The capture
-script is `scripts/capture-v6.mjs` (real-GPU headless Chrome on port
-4185/9388, HUD hidden, traffic and gameplay zone beacons disabled). It is
-documentation only and does not affect gameplay.
-
-## v5 graphics pass (superseded by v6)
-
-
-The v5 pass targets a visible quality jump at the same camera angles while
-keeping the Low preset identical to the old lowfx path (the headless suite
-still runs there). Highlights: a procedural PBR pipeline (Sobel luminance →
-normal map, luminance/mask → ORM roughness) on the major surfaces, generated
-Carbon albedos integrated with downsizing/seam blending and procedural
-fallbacks, ~3× denser roadside scenery via thin instances, real shadow maps
-(the missing Babylon `ShadowGeneratorSceneComponent` import was the reason
-v1–v4 rendered none), a procedural sky + sun disc + cube environment, SSAO2
-on High, and PBR truck paint/glass/chrome/tyres with a closed cab front,
-shut-line/grime decals and a visible cabin interior. See the Verification
-section for counts, FPS and the 35-check suite result.
-
-Same-angle comparisons (left: v4, right: v5):
-
-![v4 vs v5 cab front](docs/screenshots/v5-compare-front.jpg)
-![v4 vs v5 front 3/4](docs/screenshots/v5-compare-front34.jpg)
-![v4 vs v5 side profile](docs/screenshots/v5-compare-side.jpg)
-![v4 vs v5 rear 3/4](docs/screenshots/v5-compare-rear34.jpg)
-
-v5 scenery (High, real-GPU headless Chrome, HUD/traffic hidden):
-
-![Coastal road with density, guardrails and sea](docs/screenshots/v5-05-coastal-road.jpg)
-![Chenggong depot with facade detail and yard](docs/screenshots/v5-06-depot.jpg)
-![Village storefront: window recesses, awnings, shop sign](docs/screenshots/v5-07-village.jpg)
-![Low-sun mood: sun disc, water reflection and shore](docs/screenshots/v5-08-low-sun.jpg)
-
-Truck beauty angles: `docs/screenshots/v5-01-cabfront.jpg`,
-`v5-02-front34.jpg`, `v5-03-side.jpg`, `v5-04-rear34.jpg`. The capture
-script is `scripts/capture-v5.mjs` (real-GPU headless Chrome on port
-4185/9388, HUD hidden, traffic and gameplay zone beacons disabled). It is
-documentation only and does not affect gameplay.
-
-## The world
-
-A closed-loop circuit based on the 台11線 east-coast highway sequence
-southbound （花蓮/吉安 → 鹽寮 → 磯崎 → 豐濱 → 石梯 → 長濱 → 三仙台 → 成功 →
-東河 → 都蘭 → 富岡/臺東； distances/scenery compressed, order and names
-kept, Traditional Chinese + pinyin on signs, 台11線 route badging and
-里程牌 km posts). Right-hand traffic: heading south the Pacific is on
-your left (east) and the coastal mountains on your right (west).
-
-Procedural scenery includes: curved asphalt road with edge lines and a
-dashed centre line, W-beam guardrail on the ocean-side shoulder, utility
-poles, warning signs （落石注意 / 測速照相 / 彎路注意）, ocean and sand shore,
-rice paddies, green coastal mountains, trees and coastal rocks, town
-buildings with Traditional-Chinese shop signs （麵店， 書店， 雜貨， 藥局…),
-a convenience store （便利商店， generic), a red-and-gold temple （媽祖廟）
-with lanterns, a generic fuel stop （加油站）, and a 三仙台-style multi-arch
-bridge landmark over the water. The v5 pass adds thin-instanced broadleaf /
-acacia / betel-palm species, roadside grass and dry-weed tufts, coastal
-boulders, white delineator posts with red reflectors, lane reflector studs,
-two bus shelters, a betel-nut stand, vending machines, produce stalls,
-harbour quays/boats/crates/nets/buoys near 成功 and 富岡, and window
-recesses/AC units/awnings/water tanks on the town facades. Four freight depots （花蓮 / 豐濱 / 成功 /
-臺東貨運站） each have a warehouse with roller door and name sign, concrete
-apron, weighbridge （地磅）, loading zone, pallets, crates, barrels,
-containers, and (at the fishing depots) a forklift.
-
-Traffic: four cars/vans drive the loop in the opposite lane and slow
-behind you; parked cars and scooters sit in towns; a taper of traffic
-cones narrows one lane on the route (cones can be knocked over).
-
-![台11線磯崎 sign](docs/screenshots/02-road-sign.jpg)
-![Trailer livery](docs/screenshots/03-trailer-livery.jpg)
-![Fengbin depot](docs/screenshots/04-depot.jpg)
-![Temple](docs/screenshots/05-temple.jpg)
-![Delivery summary](docs/screenshots/06-delivered.png)
-
-## The truck
-
-A fictional Japanese cab-over （平頭/COE) tractor in the proportions of
-the Hino 700 / FUSO Super Great / UD Quon class — flat tall cab, big
-windshield, mirrors, sun visor, roof air deflector, sleeper pod, roof
-marker lights, **no badges or brand names anywhere** — pulling a
-semi-trailer （聯結車） with fictional 榮聯貨運 livery. Front wheels steer
-visually and all wheels spin; the trailer articulates naturally (it
-off-tracks in corners and can jackknife if you reverse carelessly).
-
-### Physics: Havok + documented vehicle fallback
-
-- **Havok is genuinely loaded and used**: the WASM is loaded from the
-  `@babylonjs/havok` npm package (`src/havok.ts`, fetched via Vite's
-  `?url` handling of the package's `.wasm` export; it is emitted to
-  `dist/assets/HavokPhysics-*.wasm` by the build) and Babylon Physics V2
-  is enabled for the scene. Havok powers the static ground body and
-  dynamic props (depot crates, barrels and the road-work cones, which
-  can be knocked over and tumble).
-- The **vehicle itself uses a documented custom arcade constraint**
-  (`src/truck.ts`): a kinematic bicycle model for the tractor
-  (speed-sensitive steering, heavy-truck engine/brake/drag curves,
-  trailer-friendly top speed) plus an articulated-trailer constraint
-  (trailer axle held a fixed kingpin distance from the fifth wheel,
-  rolling along its own heading). A full Havok joining/wheel-raycast
-  vehicle with an articulated trailer proved impractical to make
-  stable and drivable for this MVP, so Havok handles the world/props
-  and the truck uses the constraint model. If Havok fails to load, the
-  game logs a warning and continues with the custom vehicle physics
-  (props then fall back to simple animation).
-
-## Project layout
+## Project structure
 
 ```
-index.html          canvas + page shell
-src/main.ts         engine/scene/camera/lights, main loop, input merge, autopilot, debug hooks
-src/world.ts        台11線 loop road, terrain/ocean, depots, towns, temple, signs, traffic, cones, bridge
-src/truck.ts        COE tractor + articulated semi-trailer meshes and vehicle model
-src/jobs.ts         job loop state machine (pickup -> deliver -> summary), payments, wrong-zone guards
-src/hud.ts          DOM HUD: start screen, job panel, dashboard, minimap, summary, touch controls
-src/gamepad.ts      Gamepad API reader (standard mapping, deadzone, edge actions, rumble, sim hook)
-src/havok.ts        Havok WASM loading + Physics V2 enablement (with fallback)
-src/textures.ts     procedural canvas textures (asphalt, grass, buildings, signs, trailer livery)
-docs/taiwan-realism-research.md   Taiwan realism research brief used for the route/culture details
-docs/screenshots/   verification screenshots
+index.html                  canvas + page shell
+vite.config.ts              dev 5173 / preview 4173 (build target es2020)
+src/main.ts                 engine/scene boot, pipeline, Havok, GLB load, key handling, __tts hooks
+src/systems/simSession.ts   gameplay session: input merge, autopilot, sim, POI/economy wiring
+src/systems/interfaces.ts   subsystem interfaces
+src/world.ts                world assembly/glue (terrain, ocean, roadside kit)
+src/world/                  roadGraph, eastTaiwanMap, chunkStreamer (360 m), terrainField/System,
+                            roadMeshBuilder, foliageSystem, oceanSystem, trafficSystem,
+                            trafficLights, poiSystem
+src/truck.ts                COE tractor + articulated trailer meshes, coupling, wipers/lights
+src/truck/                  mirrorSystem (RTT + F2 HUD), cockpitDisplays, trailerVariants
+src/physics/                vehiclePhysics (120 Hz sprung model), drivetrainModel, obbCollision,
+                            steeringCurve
+src/career/                 economy, freightMarket, garage, dockingController, phase6 (bank/trucks/…)
+src/ui/                     freightMarketModal, garageModal, careerModal, dockingModal, routeAdvisor
+src/jobs.ts                 job state machine incl. multi-leg contracts & settlement
+src/hud.ts                  DOM HUD, settings/keybind UI, minimap, world map, touch controls
+src/gamepad.ts              W3C standard-mapping gamepad reader (+ simulated-pad hook)
+src/audio/audioEngine.ts    layered diesel/ambience sample mixer
+src/engine/                 assetManager (GLB), cameraRig (1–6 + C), renderPipeline (CSM/ACES/SSAO),
+                            materialRegistry, meshOptimizer, signAtlas, weatherSystem, coords, drivetrain
+src/sky.ts, src/textures.ts, src/sim.ts, src/quality.ts, src/profile.ts, src/havok.ts
+public/models/              8 GLBs (tractor, cab interior, 4 trailers, container, km-post)
+public/audio/               12 generated WAV loops/effects   public/env/  .env IBL + LUT
+public/textures/generated/  Carbon texture set (+ procedural fallbacks in src/textures.ts)
+scripts/                    verify-headless, verify-phase0…6, capture-phase5b/5c/6, playtest-phase6,
+                            probe-wedge/probe-p6, generate-{audio-bank,env-assets,hero-glbs,p0-glb}
+tests/                      coords, roadGraph, physics, drivetrain, materialRegistry, phase3…6
+docs/screenshots/           all verification stills        docs/*.md  realism research + graphics reports
 ```
 
-## Verification (actually run)
+## Verification (final Phase-6 tree, HEAD `a3653b3`)
 
-- `npm install` ✅, `npm run build` ✅ (type-checks clean; note the
-  expected "chunk larger than 500 kB" Vite warning from Babylon.js).
-- Browser-tested in headless Chrome (SwiftShader WebGL2) against the
-  production preview build:
-  - **Full job loop driven end-to-end by the debug autopilot**
-    (pure-pursuit lane following in the normal input path — not a
-    teleport): spawned at 華蓮， loaded, drove the loop to 豐濱 staying
-    in lane (lateral ≈ −2 to −4 m), stopped in the delivery zone,
-    earned **NT$ 2,430**, summary shown, `Enter` accepted the next job.
-  - Manual keyboard driving （起動/accelerate/stop/reverse), cab camera
-    toggle, pause — all work. Wrong-depot stops do **not** complete a
-    delivery (asserted in the pad test below).
-  - **Gamepad**: no physical Xbox/PlayStation pad was available in the
-    test environment, so the mapping is verified in code plus with the
-    built-in **simulated-pad hook** (`window.__tts.simulatePad(...)`,
-    documented below): pad A/Cross starts the game and accepts the next
-    job, analog RT drives (0.65 → accelerating), left stick steers,
-    LT/L2 at a standstill reverses, B/Circle handbrake flag, Y/Triangle
-    toggles camera, Menu/Options pauses, Back/Share resets the truck to
-    the road, L3 horn flag — all passed headlessly with keyboard input
-    working simultaneously. Connect/disconnect notices were tested by
-    dispatching `gamepadconnected`/`gamepaddisconnected` events; the
-    notices work, though my deliberately incomplete fake pad object also
-    tripped two errors inside Babylon's own internal device-input
-    listener (real pads always send complete spec objects) — a
-    test-harness artifact, not a game bug. **Please test with real
-    Xbox / DualShock 4 / DualSense hardware** — polling uses the raw
-    Gamepad API standard indices, which those pads report in
-    Chrome/Firefox.
-  - Console: no game errors in normal play (only benign WebGL
-    performance warnings from SwiftShader, and the synthetic-event
-    artifact noted above). The v2 functional re-run (wrong-depot,
-    keyboard, simulatePad RT + steering, autopilot delivery
-    NT$ 2,430) reported **zero** page errors, so the two Babylon
-    synthetic-pad errors from v1 did not reproduce.
-  - **Steering direction (screen-relative) — regression suite**, added
-    with the 2026-12-14 bugfix (owner playtest: A turned the truck
-    right, D left; the pre-fix headless check only compared raw yaw
-    deltas, which have the opposite sign convention in Babylon's
-    left-handed space, so it passed while the player saw reversed
-    steering). The harness now places the truck on the straightest road
-    segment, chase camera snapped behind it, presets 25 km/h via
-    `debugSetSim` and steers through the **real** input paths while
-    logging `screenTurnAngle = atan2(F1·R0, F1·F0)` — angle from the
-    pre-steer forward `F0` to the new forward `F1`, measured against the
-    initial chase-camera right vector `R0 = camera.getDirection(Right())`
-    (horizontal). Positive = nose swung toward **screen-right**,
-    negative = screen-left. Asserted (all pass): keyboard A = left,
-    D = right, ← = left, → = right, pad stick left/right, D-Pad
-    left/right, rebound steer keys J/L = left/right, plus wheel-pivot and
-    steering-wheel sign agreement with each (`steerAngle`,
-    `frontWheelPivots[0].rotation.y`; `steeringSpin.rotation.z` is the
-    inverse by design), and a reverse case (left wheel angle, heading
-    mirrors to screen-right = physical). Screenshots
-    `docs/screenshots/fix-steer-start.jpg`, `fix-steer-pressing-left.jpg`,
-    `fix-steer-pressing-right.jpg` are captured from one fixed elevated
-    three-quarter camera (the default chase camera follows the truck's yaw,
-    which hides the cab behind the trailer): straight, mid-left-turn and
-    mid-right-turn show the nose swinging the correct way against an
-    unchanged lane. Every measured assertion above still uses the real
-    chase camera. Autopilot was re-verified after the fix: full clean
-    delivery NET == gross (NT$ 2,430), with `|road.lateral|` sampled on the
-    open-road leg at mean 1.97 m / max 2.03 m — well inside the 7 m paved
-    half-width, so the negated autopilot still tracks the lane.
-
-Debug/test hooks are exposed as `window.__tts` (used by the headless
-tests): `state()`, `start()`, `setAutopilot(bool)`, `setCamera(mode)`,
-`teleportToDepot(id)`, `teleportNearDepot(id, metres)`,
-`teleportToService(id)`, `teleportToSpeedCamera(id)`,
-`debugSetSim({...})` (test-only Phase-1 sim setter), `snapshot()`,
-`togglePhotoMode(bool)`, `resetProfile()`, `saveProfile()`,
-`resetTruckToRoad()`, `snapCamera()`, `simulatePad(partial|null)`
-(feeds a fake standard-mapping pad: `{axes:[x,y,...], buttons:{7:0.65}}`),
-`padState()`, and direct `truck`/`jobs`/`world`/`scene` references.
+Unit tests: **64/64** (`npm test`, 25 suites). Browser harnesses on the
+final tree: verify-headless 41/41 · verify-phase1 61/61 · verify-phase2
+28/28 · verify-phase3 24/24 (incl. `/subpath/tts/` zero-404) ·
+verify-phase4 26/26 · verify-phase5 17/17 · verify-phase6 33/33 ·
+playtest-phase6 27/27 — 0 page errors throughout. `verify-phase0.mjs`
+ships with the harness set but was not part of the Phase-6 sign-off run.
+Debug/test hooks live at `window.__tts` (`state()`, `start()`,
+`setAutopilot`, `teleportToDepot/Service/SpeedCamera/Poi`,
+`debugSetSim`, `simulatePad`, `sampleMirrors`, `snapshot`, …).
 
 ## Known limitations
 
-- The route is a closed loop (the return leg is the mountain/Rift-Valley
-  side roads back to 花蓮） rather than a point-to-point 台11線； places,
-  order and landmarks follow the real southbound sequence, distances are
-  compressed.
-- Physics: see "Physics" above — Havok for world/props, custom arcade
-  constraint for the vehicle. Collisions with buildings/vehicles/props
-  are circle-based approximations.
-- Performance: scene content was 1,872 meshes / 411 materials in the v4
-  baseline (Low or full; the truck dominates). v6 Low: 1,901 meshes /
-  426 materials, no thin instances. v6 Medium/High: 2,006 meshes /
-  524 materials, 4,615 thin instances. Measured at 1280×720 on this
-  machine's Intel Arc iGPU (headless Chrome, ANGLE/GL) at the Fengbin
-  depot pose, counting rAF frames over a steady 6 s window: Low
-  27.5 fps / 705 draws; Medium 11.9 fps / 2,361 draws; High 10.2 fps /
-  2,366 draws (draws include the shadow map pass; High also runs SSAO2).
-  **Headless numbers are not representative of a discrete-GPU desktop**
-  and vary with pose/hardware; the automated suite runs Low. Use Low on
-  weak/software GPUs; Medium is the default for real GPUs, High for a
-  discrete GPU.
-- v6 graphics follow-up (Neon-ranked defects): sun-dominant lighting so
-  the proven shadow map actually reads (ambient stack was washing it out);
-  alpha-card foliage species replacing sphere canopies, texture/prop
-  exclusion zones; proud window modules + facade-snapped shop signs,
-  guardrail breaks at depot driveways, beach paddies deleted; sky-baked
-  cirrus (cloud meshes deleted), wet-sand band + shared-texture foam
-  ribbons (Material.clone() had emptied the foam texture); cab bevels,
-  emissive cabin, brake halos, and the windshield rebuilt as an unlit
-  impostor after the PBR version measured pure black backlit. Carbon
-  rock-cliff / gravel-dirt / grass-field integrated (Verification);
-  `concrete-wall-seamless.png` had only its meta file delivered, so it
-  and later Carbon files are pending. Screenshots `v6-01..15` +
-  `v6-compare-*`; capture script `scripts/capture-v6.mjs`.
-- v5 graphics pass (owner-prioritised visible quality jump; gameplay,
-  physics, controls, the `__tts` hooks and the 35-check suite preserved):
-  procedural PBR normal/ORM pipeline on the major surfaces (asphalt,
-  shoulder/terrain, gravel, sand, rock/cliff, concrete/seawall, facades,
-  containers, roller doors, corrugated metal, trailer sides, water, truck
-  paint/glass/chrome/tyres), generated texture integration with seam
-  blending + fallback; dense three-species vegetation, 3,200 grass/weed
-  tufts, boulders, delineators, reflector studs, bus shelters, a
-  betel-nut stand, vending machines, produce stalls, harbour props and
-  temple detailing (thin instances/merges); new sky + sun disc + cube
-  environment, two fill lights, fixed shadow maps (2048/4096, PCF),
-  SSAO2 on High, ACES retained; water fresnel + animated shore foam;
-  truck front panel closed, clearcoat paint, tinted reflective glass with
-  visible cabin, shut-line/grime decals, readable plate, brake/indicator
-  glow, contact/arch shadows. Persisted Graphics Quality setting
-  (Low/Medium/High, default Medium; Low = old lowfx). Screenshots
-  `docs/screenshots/v5-01..08` + `v5-compare-*`; capture script
-  `scripts/capture-v5.mjs`. Mesh/material/FPS counts and the suite result
-  are in Verification/Performance below.
+- **Physics split:** Havok powers world bodies and props; the truck uses
+  the custom fixed-step constraint/spring-damper solver (a full Havok
+  wheel-raycast articulated-trailer vehicle was not stable enough).
+  Collisions are OBB/circle approximations — no deformation.
+- **Shared cab mesh:** all four buyable truck models and all garage
+  engines share the one COE cab GLB; differences are specs (hp, torque,
+  fuel, price), not bodywork.
+- **Fixed gamepad layout** (W3C standard, not remappable); graphics
+  presets apply at boot/reload (Apply & Reload button guides this).
+- **Stubs by design:** insurance is a monthly premium line (no separate
+  policy purchase); hired drivers are a monthly income/wage simulation,
+  not road AI; autopilot is a debug/QA aid with no player-facing button,
+  and a wrong-way U-turn start is still slow (mitigated, not solved).
+- **No physical speed-limit discs** — limits are shown by the HUD badge
+  and road signs; cameras themselves have visible gantries.
+- Freight/quick board availability varies by depot (depot-index parity),
+  so not every depot lists quick jobs.
+- Distances are compressed: the graph is 29,987 world metres presented
+  on a shown-km scale. Foliage cards read flat at close range.
+- Two default-key overlaps (`N`, `H`) — see Controls.
 
-Verified: `npm run build` passes; `node scripts/verify-headless.mjs`
-reports **35/35 PASS, 0 page errors** at the Low preset (`?lowfx=1`), the
-same path as the old lowfx mode (run on the final v6 tree; port 4173,
-never the owner dev server on 5173).
+## Phase history
 
-Carbon textures integrated in v6 (2048×2048 deliveries downsized to
-512×512 JPEG, edge-blended to be tile-safe; measured seam luminance
-differences 14–23/255, i.e. not perfectly seamless, hence the blending):
-`rock-cliff.jpg` as the cliff/boulder albedo (`rockMaterial`),
-`gravel-dirt.jpg` as a small-scale soft-light detail overlay on the
-shoulder gravel, `grass-field.jpg` as a jittered multi-pass soft-light
-detail overlay on the terrain base. `concrete-wall-seamless.png` was
-**not** delivered (only its `.meta.json` exists in the answers folder),
-so concrete/seawall still uses the procedural texture; remaining Carbon
-deliveries will be integrated the same way when they arrive.
+Earlier v2–v7 graphics passes (`b221ddb`…`d9da525`) predate the phased
+rebuild below and were superseded in places by Phases 3/5.
 
-`applyMaps` audit (v6): metallic is **not** derived from luminance — the
-ORM blue channel and `mat.metallic` both come from the caller's explicit
-`opts.metallic` (paint 0.06, trailer side 0.08, rims 0.75, ocean 0.04;
-surfaces that pass none default to 0, which is correct for terrain,
-facades and rock). Chrome/steel/glass use `pbrSolid`/`pbrGlass` with
-explicit metallic/roughness, bypassing `applyMaps`. Roughness is written
-per-pixel from the caller's `roughness` base ± luminance contrast, with
-`mat.roughness = 1` as the ORM sentinel. The one material that broke
-under this path was the windshield (roughness 0.035 request became an
-ORM-driven ≈1 surface and rendered black); it no longer uses PBR.
+| Phase | What landed | Commits |
+|---|---|---|
+| 0 | Profiles/settings/rebind/photo (`355eef8`), then rebuild: LH coords + LHD cab (`5c91092`), GLB/PBR pipeline (`8e84170`), ACES/CSM pipeline (`21eeabc`), modular decomposition (`62e2792`), sign atlas + batching (`ed3c092`) | `355eef8`, `5c91092`–`ed3c092` |
+| 1 | Fuel/damage/fines/fatigue sim (`a7049d0`); East-Taiwan RoadGraph + A* + tunnel/bridges (`924c302`), 360 m chunk streaming, 8 depots, GPS/world map (`0710d8f`), terrain polish + QA (`aed145e`) | `a7049d0`, `924c302`–`aed145e` |
+| 2 | 120 Hz sprung physics + 12-speed drivetrain + SAT OBB (`3090e0a`), coupling/retarder/Havok props (`327bc73`), QA (`a92ace0`) | `3090e0a`–`a92ace0` |
+| 3 | Hero GLBs + audio bank (`875fb4d`), 3D cockpit + RTT/F2 mirrors + ETS2 cams (`67f6657`), QA + subpath harness (`afc901c`) | `875fb4d`–`afc901c` |
+| 4 | Freight Market, docking, garage, profile v2 (`853fc48`), IDM traffic + signals + Route Advisor (`80e3670`), QA (`0d6fd86`) | `853fc48`–`0d6fd86` |
+| 5 | 24 h sky + CSM/ACES/SSAO (`e605ea2`), foliage/terrain/roads kit (`16dfc8d`), truck/weather remodel (`71bff35`), QA (`76a76d3`); 5b polish (`59d0979`–`810020d`); 5c polish incl. re-shot stills (`d486fc5`–`386eede`) | `e605ea2`–`386eede` |
+| 6 | Core logic (`b525b52`), profile v3 + multi-slot saves (`a398c09`), multi-leg jobs (`23b9120`), POI world (`51287b4`), career/bank UI + police/tolls (`3969fff`), tests/harness (`6c796a4`, `4de3ebb`), POI/speedcam/shophouse fixes (`64868d9`–`9d9eac4`), playtest (`b3384b6`), final stills (`a3653b3`) | `b525b52`–`a3653b3` |
 
-Remaining limits (honest): foliage cards are still billboard geometry —
-readable at chase distance, clearly flat up close, with alpha-test
-aliasing; foam footprints are thin lines, not a wash cycle; harbour
-boats are stylised boxes; the windshield is a painted impostor over a
-low-detail emissive cabin, not a transparent view of a modelled cab;
-headless FPS above is iGPU/ANGLE-bound and will differ substantially on
-real hardware.
-- v4 truck remodel round 2 (supersedes the v3 front/cab construction;
-  dimensions, 6x4 layout, physics constants, hitch points and test
-  hooks unchanged): cab shell rebuilt as a lofted rounded-rectangle
-  profile (front corners r0.30→0.42 wrapping the glass, raked front
-  above the windshield base, crowned roof edge — envelope still
-  6.80 m × 2.50 m, roof 3.36 m class), nearly full-width curved
-  cylinder-segment windshield (R3.4 m) with interior-hint canvas
-  (dash band, headrests, driver-seat wheel), thin tinted visor strip
-  with end markers, large blank front panel, trapezoidal centre
-  grille (3 alu bars over dark slots, plain dark badge recess — no
-  coloured plate, corner intake slots), low flush bumper-corner
-  headlights (~0.45×0.30 m, one projector + indicator strip) in a
-  full-width body-colour bumper with black plate recess. Loop-tube
-  mirrors with visible cab connections + round kerb mirror, two-part
-  door glass quads, 5-segment arch trim, extruded-profile sculpted
-  roof deflector, lathed bulge-sidewall tyres with recessed dished
-  steel rims (tractor + trailer bogie), subtle trailer posts,
-  smaller fleet livery with thin low green stripe, off-white
-  `#eef0ee` canvas-shaded paint (green only as thin lower band/
-  stripe + door name). Scene meshes 1,830 → 1,779. Screenshots:
-  `docs/screenshots/v4-01..04` + `v4-compare-*` (game vs reference).
-  Verified: build passes; cab camera, keyboard drive, simulatePad
-  (RT + stick steer), wrong-depot interact (phase unchanged) and a
-  full autopilot delivery (NT$2,430) pass with 0 page errors.
-- v3 truck remodel (supersedes the v2 truck): fictional Japanese
-  wide-cab COE 6x4 at real Super Great-class proportions — tractor
-  6.80 m long / 2.5 m cab / roof 3.36 m, bogie axles 3.15 m + 4.52 m
-  behind the steer axle (1.37 m spread), Ø1.05 m tyres (295/80R22.5
-  class) with recessed steel rims, hubs and lug nuts, horizontal
-  under-cab muffler/DPF (no vertical stack), one-piece curved
-  windshield, integrated LED headlight clusters, slatted grille with
-  blank badge plate, curved roof deflector + side extenders, big
-  COE mirrors, 3 access steps, aluminium fuel tank. Trailer: 12.75 m
-  box (tri-axle midpoint unchanged at the 7.4 m physics reference),
-  panelled sides, level fifth-wheel stance. Combination ≈16.5 m;
-  physics constants, hitch points and colliders updated to match.
-  Scene mesh count ≈1,830 (was ~1,460; incl. the v3 audit
-  pass against generated COE reference views: larger corner lamp
-  clusters + bumper corner lamps, smoked visor, smoother deflector,
-  two-part door glass, rim vent-hole faces, 4-rod rear doors). Screenshots (traffic hidden,
-  staged on the road): `docs/screenshots/v3-*`.
-- v2 graphics: remodelled COE tractor (7.5 m long, 2.5 m cab, roof
-  3.53 m, wheelbase 3.9 m, front overhang 0.72 m) + 11.1 m tri-axle
-  semi-trailer (combination ≈15.3 m), white/green 榮聯貨運 fleet livery,
-  LHD cab interior, golden-hour lighting with ACES pipeline, and six
-  synthesized Carbon textures under `public/textures/generated/`
-  (downscaled: asphalt bump, coastal-terrain shoulder, concrete seawall,
-  tinted corrugated containers, warehouse roller door, start-screen key
-  art) with procedural fallbacks. Screenshots: `docs/screenshots/v2-*`
-  (headless SwiftShader, not a real GPU).
-- Audio is a simple synthesized engine hum + horn (WebAudio, no assets);
-  there is no traffic AI beyond following the loop and queueing behind
-  the player, and no multiplayer/save system.
+## Tech stack
 
-## Realism points applied / deferred
-
-Applied from `docs/taiwan-realism-research.md`: 台11線 southbound
-sequence with place names （鹽寮， 磯崎， 豐濱， 石梯， 長濱， 三仙台， 成功， 東河，
-都蘭， 富岡， 臺東）, ocean-left/mountains-right geography, right-hand
-traffic, fictional COE tractor proportions + fictional 榮聯貨運 livery
-(right proportions, no badges), heavy acceleration/long braking and
-trailer off-tracking, realistic east-coast cargo list, depot details
-(roller doors, dock apron, weighbridge, pallets, forklift, container
-yard), bilingual Traditional-Chinese signs with 台11線 badging and km
-posts, 落石/測速/彎路 warning signs, guardrails, utility poles, generic
-fuel stop and convenience store, temple, fishing-harbour crates/barrels,
-parked scooters.
-
-Deferred: generated key art / synthesized textures (procedural canvas
-art used instead), moving scooters and richer traffic vocations
-（砂石車/攪拌車/槽車…), overhead power-line wires, 機慢車道/槽化線/hatch
-markings and crosswalks, tunnels/cliffs and the 台9線/國道 corridors,
-full Havok vehicle joints.
+Babylon.js core/loaders 7.x + `@babylonjs/havok` 1.3, TypeScript 5.5,
+Vite 5 (`package.json`). No runtime assets beyond `public/`; fonts and
+textures are system/procedural.
