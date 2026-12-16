@@ -101,7 +101,7 @@ export class CameraRig {
   private mode: CameraMode = "chase";
   private camYaw = 0;
   private camPos = new Vector3(0, 8, -20);
-  private menuAngle = 0;
+  private menuAngle = -0.58;
   private lookYawOffset = 0;
   private lookPitchOffset = 0;
   private smoothLookYaw = 0;
@@ -232,10 +232,14 @@ export class CameraRig {
     }
   }
 
-  setOverride(px: number, py: number, pz: number, tx: number, ty: number, tz: number): void {
+  setOverride(px: number, py: number, pz: number, tx: number, ty: number, tz: number, fovRad?: number): void {
+    // Guard against bad debug/eval coordinates: a single NaN poisons the camera
+    // rotation permanently and blanks the whole WebGL scene.
+    if (![px, py, pz, tx, ty, tz].every((n) => Number.isFinite(n))) return;
     this.override = { pos: new Vector3(px, py, pz), tgt: new Vector3(tx, ty, tz) };
-    this.camera.fov = EXTERIOR_FOV_RAD;
+    this.camera.fov = typeof fovRad === "number" && Number.isFinite(fovRad) ? Math.max(0.18, Math.min(1.4, fovRad)) : EXTERIOR_FOV_RAD;
     this.camera.position.copyFrom(this.override.pos);
+    this.camera.rotation.z = 0;
     this.camera.setTarget(this.override.tgt);
   }
 
@@ -299,11 +303,12 @@ export class CameraRig {
 
     if (!opts.started || this.mode === "orbit") {
       this.camera.fov = EXTERIOR_FOV_RAD;
-      this.menuAngle += dt * 0.12;
-      const cx = anchor.x + Math.cos(this.menuAngle) * 26;
-      const cz = anchor.z + Math.sin(this.menuAngle) * 26;
-      this.camera.position.set(cx, anchor.y + 9.2, cz);
-      this.camera.setTarget(new Vector3(anchor.x, anchor.y + 2.3, anchor.z));
+      // Phase 7 Career Launchpad: slow cinematic orbit around the parked home-garage truck
+      this.menuAngle += dt * 0.085;
+      const cx = anchor.x + Math.cos(this.menuAngle) * 17.8;
+      const cz = anchor.z + Math.sin(this.menuAngle) * 17.8;
+      this.camera.position.set(cx, anchor.y + 5.6, cz);
+      this.camera.setTarget(new Vector3(anchor.x, anchor.y + 2.25, anchor.z));
       return;
     }
 

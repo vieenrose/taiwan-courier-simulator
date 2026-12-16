@@ -16,6 +16,7 @@ import {
   type TruckModelId,
 } from "../career/phase6";
 import { getEastTaiwanMap } from "../world/eastTaiwanMap";
+import { validateProfileJson, type ProfileSlotSummary } from "../profile";
 
 export type CareerTab = "bank" | "trucks" | "hire" | "achievements" | "saves";
 
@@ -45,7 +46,15 @@ export const CAREER_MODAL_CSS = `
 #cmMoney{font-size:15px;font-weight:800;color:#9df2c0;font-variant-numeric:tabular-nums}
 .cmTabBtn{padding:6px 4px;border-radius:7px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#cbe0ee;font-size:11.5px;font-weight:700;cursor:pointer;text-align:center}
 .cmTabBtn.active{background:#8a6420;border-color:#f0c85a;color:#fff}
-#cmBody{overflow-y:auto;overflow-x:hidden;flex:1;display:flex;flex-direction:column;gap:8px;padding-right:2px;min-width:0}
+#cmBody{overflow-y:auto;overflow-x:hidden;flex:1;display:flex;flex-direction:column;gap:8px;padding-right:4px;min-width:0;scrollbar-color:#3d6a86 #0c1620;scrollbar-width:thin}
+#cmBody::-webkit-scrollbar{width:9px}
+#cmBody::-webkit-scrollbar-track{background:#0c1620;border-radius:6px}
+#cmBody::-webkit-scrollbar-thumb{background:#3d6a86;border-radius:6px;border:2px solid #0c1620}
+#cmImportStatus{font-size:11.5px;min-height:16px;margin-top:2px;color:#9df2c0}
+#cmImportStatus.err{color:#ffb0a0}
+.cmSlotStats{display:flex;flex-wrap:wrap;gap:3px 8px;margin-top:4px;font-size:10.5px;color:#b8d4e6;font-variant-numeric:tabular-nums}
+.cmSlotStats b{color:#ffe08a}
+.cmActiveBadge{display:inline-block;padding:2px 7px;border-radius:5px;background:rgba(46,196,120,.18);border:1px solid rgba(100,224,162,.5);color:#9bf2c6;font-size:10.5px;font-weight:800;white-space:nowrap}
 .cmCard{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 11px;border-radius:9px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.11)}
 .cmCard.equipped{border-color:#f0c85a;background:rgba(160,120,30,.16)}
 .cmCard.locked{opacity:.62}
@@ -58,10 +67,10 @@ export const CAREER_MODAL_CSS = `
 .cmBtn:disabled{opacity:.42;cursor:not-allowed}
 .cmSectionLabel{font-size:11px;font-weight:800;color:#f0c85a;letter-spacing:.7px;margin:8px 0 2px;text-transform:uppercase}
 .cmRowBtns{display:flex;gap:6px;flex-wrap:wrap}
-#cmImportText{width:100%;box-sizing:border-box;height:74px;background:rgba(0,0,0,.35);color:#cfe8d8;border:1px solid rgba(255,255,255,.18);border-radius:8px;font-size:10.5px;padding:6px}
 `;
 
-const nt = (v: number) => `NT$ ${Math.round(v).toLocaleString()}`;
+const comma = (v: number) => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+const nt = (v: number) => `NT$ ${comma(v)}`;
 
 export class CareerModal {
   readonly root: HTMLDivElement;
@@ -106,6 +115,33 @@ export class CareerModal {
     this.tabBtns.forEach((btn) => btn.addEventListener("click", () => this.setTab((btn.dataset.tab as CareerTab) ?? "bank")));
     (el.querySelector("#cmCloseBtn") as HTMLButtonElement).addEventListener("click", () => this.callbacks?.onClose());
     this.bodyEl.addEventListener("click", (e) => this.onBodyClick(e));
+    this.root.addEventListener("change", (e) => {
+      const input = e.target as HTMLInputElement;
+      if (!input || input.id !== "cmImportFile") return;
+      const file = input.files?.[0];
+      const status = this.root.querySelector("#cmImportStatus") as HTMLElement | null;
+      if (!file) return;
+      if (file.size > 512 * 1024) {
+        if (status) { status.textContent = "❌ 檔案過大（上限 512 KB）File too large"; status.className = "err"; }
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = String(reader.result ?? "");
+        const res = validateProfileJson(text);
+        if (!res.ok) {
+          if (status) { status.textContent = `❌ 驗證失敗：${res.error ?? "Invalid profile file"}`; status.className = "err"; }
+          return;
+        }
+        if (status) { status.textContent = "✅ 存檔格式與校驗碼通過 — 正在匯入並重新整理…"; status.className = ""; }
+        this.callbacks?.onImport(text);
+      };
+      reader.onerror = () => {
+        if (status) { status.textContent = "❌ 讀取檔案失敗 Failed to read file"; status.className = "err"; }
+      };
+      reader.readAsText(file);
+      input.value = "";
+    });
   }
 
   setCallbacks(cb: CareerModalCallbacks): void { this.callbacks = cb; }
@@ -244,15 +280,32 @@ export class CareerModal {
   }
 
   private renderSaves(p: ProfileData): void {
-    const slots = (this.lastDebug?.slots as Array<{ id: string; name: string; updatedAt: number }> | undefined) ?? [];
+    const slots = (this.lastDebug?.slots as Array<Partial<ProfileSlotSummary> & { id: string; name: string; updatedAt: number }> | undefined) ?? [];
+    const fmtPlay = (sec: number) => {
+      const s = Math.max(0, Math.floor(sec));
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+      return h > 0 ? `${h}h ${m}m` : `${m}m`;
+    };
     const slotCards = slots.map((s) => {
-      const active = s.id === this.lastDebug?.activeSlotId;
+      const active = s.active ?? (s.id === this.lastDebug?.activeSlotId);
       const when = s.updatedAt ? new Date(s.updatedAt).toLocaleString() : "—";
-      return `<div class="cmCard ${active ? "equipped" : ""}">
-        <div><div class="cmTitle">${s.name}</div><div class="cmSub">${when}${active ? " · 目前作用中" : ""}</div></div>
+      const stats = s.money !== undefined
+        ? `<div class="cmSlotStats">
+            <span>Lv.<b>${s.level ?? 1}</b></span>
+            <span>💰 <b>${nt(s.money ?? 0)}</b></span>
+            <span>📦 送達 <b>${s.deliveries ?? 0}</b> 趟</span>
+            <span>🚛 <b>${getTruckModel((s.currentTruckModel ?? "formosa_460") as TruckModelId).nameZh}</b></span>
+            <span>🏭 車庫 <b>${s.garageCount ?? 0}</b> 座</span>
+            <span>⏱ 遊玩 <b>${fmtPlay(s.playTimeSec ?? 0)}</b></span>
+          </div>`
+        : "";
+      return `<div class="cmCard ${active ? "equipped" : ""}" data-slot-id="${s.id}">
+        <div><div class="cmTitle">${s.name}</div><div class="cmSub">${when}${active ? " · 目前作用中" : ""}</div>${stats}</div>
         <div class="cmRowBtns">
-          ${active ? "" : `<button class="cmBtn alt" data-act="loadSlot" data-id="${s.id}" type="button">載入</button>`}
-          <button class="cmBtn danger" data-act="delSlot" data-id="${s.id}" type="button">刪除</button>
+          ${active
+            ? `<span class="cmActiveBadge">目前使用中 · 不可刪除</span>`
+            : `<button class="cmBtn alt" data-act="loadSlot" data-id="${s.id}" type="button">載入</button>
+               <button class="cmBtn danger" data-act="delSlot" data-id="${s.id}" type="button">刪除</button>`}
         </div></div>`;
     }).join("");
     this.bodyEl.innerHTML = `
@@ -261,11 +314,12 @@ export class CareerModal {
       <div class="cmRowBtns"><button class="cmBtn" data-act="newSlot" type="button">＋ 新生涯存檔槽</button></div>
       <div class="cmSectionLabel">匯出 / 匯入 JSON Export · Import</div>
       <div class="cmRowBtns">
-        <button class="cmBtn alt" data-act="export" type="button">⬇ 匯出 JSON（下載）</button>
-        <button class="cmBtn" data-act="import" type="button">⬆ 匯入下方 JSON</button>
+        <button class="cmBtn alt" data-act="export" type="button">⬇ 下載 JSON 存檔</button>
+        <button class="cmBtn" data-act="importFile" type="button">⬆ 上傳 JSON 存檔（.json）</button>
       </div>
-      <textarea id="cmImportText" placeholder="貼上匯出的存檔 JSON 後按「匯入」… Paste exported profile JSON here, then Import."></textarea>
-      <div class="cmCard"><div><div class="cmSub">自動存檔：每次送達、每段多腿送達、休息完成、每月結算與探索新路段時。切換/匯入存檔槽成功後頁面會自動重新整理，並以該生涯開始（切換前未存檔的臨時狀態會被捨棄）。</div></div></div>
+      <input type="file" id="cmImportFile" accept=".json,application/json" style="display:none" />
+      <div id="cmImportStatus" aria-live="polite"></div>
+      <div class="cmCard"><div><div class="cmSub">存檔驗證：上傳檔案會先檢查 JSON 語法、存檔結構與內嵌校驗碼（FNV-1a checksum）；目前作用中的生涯存檔受保護，無法刪除。自動存檔：每次送達、每段多腿送達、休息完成、每月結算與探索新路段時。</div></div></div>
     `;
     void p;
   }
@@ -298,9 +352,9 @@ export class CareerModal {
         setTimeout(() => URL.revokeObjectURL(url), 4000);
         break;
       }
-      case "import": {
-        const ta = this.root.querySelector("#cmImportText") as HTMLTextAreaElement | null;
-        if (ta) cb.onImport(ta.value);
+      case "importFile": {
+        const inp = this.root.querySelector("#cmImportFile") as HTMLInputElement | null;
+        inp?.click();
         break;
       }
       default: break;

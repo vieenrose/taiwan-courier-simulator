@@ -98,6 +98,7 @@ export interface JobEvents {
   /** Phase-6: an intermediate multi-leg delivery (job continues to the next leg). */
   onLegDelivered?: (job: JobState, settlement: DeliverySettlement) => void;
   onDeliveryChoiceOpen?: (job: JobState) => void;
+  onDeliveryChoiceClose?: () => void;
   onDockingBayChanged?: (bay: DockingBayPose | null, evalRes: DockingEvaluation | null) => void;
 }
 
@@ -343,7 +344,7 @@ export class Jobs {
   /**
    * Player chooses one of the 3 ETS2 delivery parking tiers at the destination depot:
    *  - `skilled_reverse` ([1]): Reverse-Bay Warehouse Loading Dock (+90 XP & +25% NT$ + Perfect Dock +30 XP)
-   *  - `easy_pull`       ([2]): Easy Pull-Through Bay (+20 XP)
+   *  - `easy_pull`       ([2]): Easy Pull-Through Bay (+25 XP)
    *  - `auto_skip`       ([3]): Instant auto-park delivery (+0 XP)
    */
   chooseDockingTier(tier: DockingTier, sim?: SimSnapshotForJob): boolean {
@@ -368,7 +369,7 @@ export class Jobs {
     this.events.onMessage(
       tier === "skilled_reverse"
         ? "🔄 專業倒車入庫模式 (+90 XP · +25% NT$) — 對準綠色月台方框後按 T 脫鉤交貨！"
-        : "🚚 簡易停靠模式 (+20 XP) — 駛入指定車格對正後按 T 脫鉤交貨！",
+        : "🚚 簡易停靠模式 (+25 XP) — 駛入指定車格對正後按 T 脫鉤交貨！",
       "info",
     );
     return true;
@@ -563,6 +564,10 @@ export class Jobs {
       s.targetDepot = s.to;
       const inside = this.inZone(s.to, x, z);
       if (!inside) {
+        if (s.deliveryChoiceOpen) {
+          s.deliveryChoiceOpen = false;
+          this.events.onDeliveryChoiceClose?.();
+        }
         this.choiceDismissedUntilExit = false;
         s.zoneTimer = 0;
         if (stopped) {

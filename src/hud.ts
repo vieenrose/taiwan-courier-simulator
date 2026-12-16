@@ -3,7 +3,7 @@ import type { JobState } from "./jobs";
 import type { RoutePreference, RouteResult, RoadRouteCode } from "./world/roadGraph";
 import type { NextTurnHint } from "./systems/simSession";
 import { keyLabel, type ProfileData, type Keybinds } from "./profile";
-import { relativeBearingRad } from "./engine/coords";
+import { relativeBearingRad, worldForwardFromYaw, compassHeadingFromForward, compassCardinalFromHeading } from "./engine/coords";
 import { resolveAssetUrl } from "./engine/assetManager";
 import type { TransmissionMode } from "./physics/drivetrainModel";
 import type { BlinkerState } from "./physics/vehiclePhysics";
@@ -18,6 +18,8 @@ import { FreightMarketModal, FREIGHT_MARKET_CSS } from "./ui/freightMarketModal"
 import { GarageModal, GARAGE_MODAL_CSS } from "./ui/garageModal";
 import { DockingModal, DOCKING_MODAL_CSS } from "./ui/dockingModal";
 import { CareerModal, CAREER_MODAL_CSS } from "./ui/careerModal";
+import { CitationModal, CITATION_MODAL_CSS, type CitationDetails } from "./ui/citationModal";
+import { getTruckModel } from "./career/phase6";
 import {
   ROUTE_ADVISOR_CSS,
   nextRouteAdvisorMode,
@@ -27,6 +29,7 @@ import {
 } from "./ui/routeAdvisor";
 
 export type { RouteAdvisorMode, RouteAdvisorTab };
+export type PauseTab = "gameplay" | "graphics" | "controls";
 
 export interface HudSettingsHandlers {
   onVolume(v: number): void;
@@ -53,6 +56,7 @@ export interface HudSettingsHandlers {
   onOpenFreightMarket?(originDepotId?: string): void;
   onOpenGarage?(): void;
   onOpenCareer?(): void;
+  onOpenPause?(): void;
 }
 
 export const BIND_ACTIONS: { id: keyof Keybinds; label: string }[] = [
@@ -145,12 +149,20 @@ export interface HudSnapshot {
   // Phase-5 Time of Day & Rain telemetry
   timeOfDayHours?: number;
   rainIntensity?: number;
+  timePhase?: string;
+  // Phase-7 average-speed zone, refuel modal telemetry
+  avgSpeedZone?: { active: boolean; avgKmh: number; limitKmh: number; remainingM: number } | null;
+  refuel?: { active: boolean; litres: number; capacity: number; costNT: number; priceNT: number; stationZh: string } | null;
 }
 
 interface WorldMapDepotHit {
   depotId: string;
   mx: number;
   my: number;
+}
+
+function fmtNT(v: number): string {
+  return String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
 const CSS = `
@@ -196,12 +208,22 @@ const CSS = `
 #jobTitle{font-size:14px;font-weight:800;margin:2px 0;color:#fff}
 #jobSub{font-size:11.5px;opacity:.9;line-height:1.35}
 #jobDist{font-size:11.5px;color:#ffd98a;font-weight:700;margin-top:2px}
-#money{font-size:13px;font-weight:800;color:#ffd98a;font-variant-numeric:tabular-nums}
+#money{font-size:13px;font-weight:800;color:#ffd98a;font-variant-numeric:tabular-nums;white-space:nowrap}
+#raMinMoney{white-space:nowrap;font-variant-numeric:tabular-nums}
+#compassBadge{font-size:10px;font-weight:800;color:#bfe8ff;white-space:nowrap;font-variant-numeric:tabular-nums}
+#legBadge{margin-top:5px;padding:4px 7px;border-radius:6px;background:rgba(18,52,72,.82);border:1px solid rgba(110,196,238,.4);font-size:10.5px;font-weight:800;color:#ffe29a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#raStatusStrip{margin-top:5px;padding:5px 7px;border-radius:7px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.09);display:flex;flex-direction:column;gap:3px}
+.raStatusRow{display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#cde4f2;font-variant-numeric:tabular-nums}
+.raStatusRow b{font-weight:800;color:#fff}
+.raStatusRow.warn b{color:#ffbd44}
+.raStatusRow.danger b{color:#ff8b7a}
+#routeAdvisor.mode-compact #raStatusStrip,#routeAdvisor.mode-minimal #raStatusStrip{display:none}
 
 #fatigueVignette{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 140px 40px rgba(10,5,2,.92);opacity:0}
 #centerMsg{position:absolute;left:50%;top:16%;transform:translateX(-50%);font-size:20px;font-weight:800;text-align:center;text-shadow:0 2px 10px rgba(0,0,0,.7);max-width:80vw}
 #prompt{position:absolute;left:50%;bottom:18%;transform:translateX(-50%);font-size:15.5px;font-weight:700;background:rgba(10,22,32,.84);padding:7px 15px;border-radius:10px;border:1px solid rgba(255,255,255,.22)}
-#warn{position:absolute;left:50%;top:52px;transform:translateX(-50%);font-size:16px;font-weight:800;color:#ff8066;text-shadow:0 2px 10px rgba(0,0,0,.85)}
+#warn{position:absolute;left:50%;top:104px;transform:translateX(-50%);font-size:16px;font-weight:800;color:#ff8066;text-shadow:0 2px 10px rgba(0,0,0,.85)}
+#tutorialBanner{position:absolute;left:50%;top:56px;transform:translateX(-50%);max-width:min(620px,88vw);padding:7px 14px;border-radius:9px;background:rgba(12,34,48,.92);border:1px solid rgba(110,220,165,.55);color:#e9f8f1;font-size:13px;font-weight:700;text-align:center;line-height:1.4;box-shadow:0 6px 20px rgba(0,0,0,.4);display:none;z-index:19}
 #loadWrap{position:absolute;left:50%;bottom:25%;transform:translateX(-50%);width:240px;height:10px;background:rgba(0,0,0,.55);border-radius:6px;overflow:hidden;border:1px solid rgba(255,255,255,.35);display:none}
 #loadBar{height:100%;width:0%;background:linear-gradient(90deg,#38d986,#8ef5b5)}
 #toast{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:rgba(12,34,48,.92);border:1px solid rgba(110,220,165,.45);border-radius:10px;padding:7px 14px;font-size:13.5px;font-weight:700;opacity:0;transition:opacity .25s;max-width:min(680px,90vw);text-align:center;z-index:20}
@@ -289,6 +311,63 @@ ${FREIGHT_MARKET_CSS}
 ${GARAGE_MODAL_CSS}
 ${CAREER_MODAL_CSS}
 ${DOCKING_MODAL_CSS}
+${CITATION_MODAL_CSS}
+#cameraFlash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:70;transition:opacity 50ms linear}
+#refuelModal{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);display:none;pointer-events:none;z-index:23}
+#refuelCard{min-width:330px;max-width:440px;background:rgba(8,20,30,.94);border:1px solid rgba(110,220,165,.55);border-radius:12px;padding:11px 15px;color:#eaf7f1;box-shadow:0 12px 34px rgba(0,0,0,.55);backdrop-filter:blur(7px)}
+#refuelCard .rfTitle{font-size:13.5px;font-weight:900;color:#ffd978;margin-bottom:4px}
+.rfRow{display:flex;justify-content:space-between;font-size:11.5px;color:#bde3f2;margin-bottom:5px;font-variant-numeric:tabular-nums}
+#rfGaugeWrap{height:11px;background:rgba(255,255,255,.14);border-radius:6px;overflow:hidden;border:1px solid rgba(255,255,255,.18)}
+#rfGaugeFill{height:100%;width:0%;background:linear-gradient(90deg,#2eab6a,#7ef5b5);transition:width .08s linear}
+.rfStats{display:flex;justify-content:space-between;font-size:12.5px;margin-top:6px;font-variant-numeric:tabular-nums}
+.rfStats b{color:#9df2c0;font-size:14px}
+.rfHint{font-size:10px;opacity:.74;margin-top:4px;text-align:center}
+/* Phase 7: dark styled scrollbars everywhere (no unstyled white OS scrollbars) */
+#tts-ui *{scrollbar-color:#3d6a86 #0c1620;scrollbar-width:thin}
+#tts-ui *::-webkit-scrollbar{width:9px;height:9px}
+#tts-ui *::-webkit-scrollbar-track{background:#0c1620;border-radius:6px}
+#tts-ui *::-webkit-scrollbar-thumb{background:#3d6a86;border-radius:6px;border:2px solid #0c1620}
+#tts-ui *::-webkit-scrollbar-thumb:hover{background:#4f88a8}
+
+/* ---- Phase 7 Career Launchpad (ETS2-style orbiting truck start overlay) ---- */
+#tts-ui:not(.started) #routeAdvisor{display:none}
+#startScreen{background:linear-gradient(90deg,rgba(4,12,20,.88) 0%,rgba(4,12,20,.46) 24%,rgba(4,12,20,.02) 40%,rgba(4,12,20,.02) 60%,rgba(4,12,20,.46) 76%,rgba(4,12,20,.88) 100%);align-items:stretch;justify-content:center;padding:0;box-sizing:border-box}
+#startCard{width:100%;max-width:none;box-sizing:border-box;background:transparent;border:0;box-shadow:none;display:grid;grid-template-columns:minmax(270px,350px) 1fr minmax(270px,350px);gap:16px;align-items:stretch;padding:20px 24px;max-height:none;overflow:hidden}
+#lpLeft,#lpRight{box-sizing:border-box;display:flex;flex-direction:column;gap:10px;min-height:0;overflow-y:auto;padding:14px 15px;background:rgba(8,18,28,.82);border:1px solid rgba(120,200,240,.24);border-radius:14px;backdrop-filter:blur(7px);box-shadow:0 16px 44px rgba(0,0,0,.5)}
+#lpCenterHint{align-self:end;justify-self:center;margin-bottom:16px;padding:6px 14px;border-radius:99px;background:rgba(8,18,28,.66);border:1px solid rgba(255,255,255,.16);font-size:11.5px;color:#d8eaf6;text-shadow:0 1px 6px #000;white-space:nowrap;pointer-events:none}
+#startCard h1{margin:0;font-size:25px;letter-spacing:.02em;line-height:1.15}
+#startCard h2{margin:0;font-size:12.5px;color:#8fd6a0;font-weight:700}
+.lpSectionLabel{font-size:10px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:#f0c85a;margin-top:2px}
+#lpCompanyName{font-size:14px;font-weight:900;color:#fff}
+#lpCompanyStats{display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:11.5px}
+.lpStat{padding:6px 8px;border-radius:8px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.09);font-variant-numeric:tabular-nums}
+.lpStat span{display:block;font-size:9.5px;opacity:.68;letter-spacing:.04em}
+.lpStat b{font-size:13px;color:#ffe29a}
+#lpTruckCard{padding:10px 11px;border-radius:10px;background:linear-gradient(160deg,rgba(30,64,92,.55),rgba(12,26,40,.7));border:1px solid rgba(120,200,240,.28)}
+#lpTruckName{font-size:15px;font-weight:900;color:#fff}
+#lpTruckSub{font-size:11px;color:#b8d6ea;margin-top:3px;line-height:1.45}
+.lpSpecs{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.lpSpecs span{padding:2px 6px;border-radius:5px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.14);font-size:10px;font-weight:700;color:#dcecf8}
+#lpQuickNav{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.lpNavBtn{pointer-events:auto;padding:8px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:#e8f3fb;font-size:11.5px;font-weight:800;cursor:pointer;text-align:left;line-height:1.25}
+.lpNavBtn:hover{background:rgba(90,170,225,.22);border-color:#7cc8ff}
+#lpDriveRow{display:flex;flex-direction:column;gap:6px;margin-top:2px}
+#lpRecent{font-size:10.5px;color:#a9c9dc;line-height:1.55}
+#lpControls{font-size:10.5px;line-height:1.6;display:grid;grid-template-columns:auto 1fr;gap:2px 8px;opacity:.86}
+#lpControls b{color:#ffd98a;white-space:nowrap}
+@media (max-width:1050px){#startCard{grid-template-columns:1fr;overflow-y:auto;gap:10px}#lpCenterHint{display:none}#lpLeft,#lpRight{overflow:visible}}
+
+/* ---- Phase 7 Tabbed Pause / Settings ---- */
+#pauseTabs{display:flex;gap:6px;margin:4px 0 10px}
+.pauseTabBtn{flex:1;pointer-events:auto;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#cbe0ee;font-size:12.5px;font-weight:800;cursor:pointer}
+.pauseTabBtn.active{background:#1b7d53;border-color:#5ee09e;color:#fff}
+.pausePane{display:none}
+.pausePane.active{display:block}
+.setGrid{display:grid;grid-template-columns:1fr 1fr;gap:7px 14px;font-size:12.5px}
+#pauseCard{max-width:760px;width:min(760px,95vw)}
+#pauseCard h3{margin:12px 0 6px;font-size:12px;letter-spacing:.06em;color:#8fd6a0;text-transform:uppercase}
+.bindGrid{max-height:240px;overflow-y:auto}
+#pauseCard .setBtnRow{margin-top:10px}
 `;
 
 export class Hud {
@@ -298,6 +377,10 @@ export class Hud {
   readonly garageModal: GarageModal;
   readonly careerModal: CareerModal;
   readonly dockingModal: DockingModal;
+  readonly citationModal: CitationModal;
+  cameraFlashCount = 0;
+  private cameraFlashTimer = 0;
+  private refuelVisible = false;
 
   routeAdvisorMode: RouteAdvisorMode = "full";
   routeAdvisorTab: RouteAdvisorTab = "gps";
@@ -324,6 +407,8 @@ export class Hud {
   private resetTimer = 0;
   private photoMode = false;
   private world: World;
+  compassHeadingDeg = 0;
+  compassCardinal = "N";
 
   constructor(world: World) {
     this.world = world;
@@ -360,6 +445,7 @@ export class Hud {
       <div id="routeAdvisor" class="mode-full">
         <div id="raMiniTelemetry">
           <div style="display:flex;align-items:baseline;gap:5px"><span id="raTelSpeed">0</span><span style="font-size:9.5px;opacity:.75">km/h</span><span id="raTelGear">N</span></div>
+          <span id="compassBadge">🧭 N 北 000°</span>
           <div id="raTelMeta"><span id="raTelFuel">⛽ 350L</span><span id="raTelClock">10:15 ☀</span></div>
         </div>
         <div id="raTopBar">
@@ -396,6 +482,7 @@ export class Hud {
                 <span id="raExploreTag">探索 0.0%</span>
               </div>
             </div>
+            <div id="legBadge">Leg 1/1 → 花蓮港 (Hualien Port)</div>
             <div id="minimapWrap" title="按 M 開啟完整花東公路地圖"><canvas id="minimap" width="228" height="114"></canvas><span id="mapHintPill">M 地圖</span></div>
             <div id="gpsTurn" style="display:none"><span id="gpsTurnIcon">↑</span><span id="gpsTurnText">—</span></div>
             <div id="raEtaRow"><span id="raRemKm">距離 0.0 km</span><span id="raEtaTxt">ETA --:--</span></div>
@@ -423,6 +510,12 @@ export class Hud {
             </div>
           </div>
         </div>
+        <div id="raStatusStrip" class="raHideCompact">
+          <div class="raStatusRow" id="raStatusFatigueRow"><span>😴 疲勞 Fatigue</span><b id="raStatusFatigue">0%</b></div>
+          <div class="raStatusRow" id="raStatusCargoRow"><span>📦 貨損 Cargo Damage</span><b id="raStatusCargo">0%</b></div>
+          <div class="raStatusRow" id="raStatusDeadlineRow"><span>⏱ 截止 Deadline</span><b id="raStatusDeadline">—</b></div>
+          <div class="raStatusRow" id="raStatusAvgRow" style="display:none"><span>🚦 區間測速 平均 Avg</span><b id="raStatusAvg">-- km/h</b></div>
+        </div>
         <div id="raShortcuts">
           <button class="raQuickBtn" id="raBtnJobs" type="button">J 貨運</button>
           <button class="raQuickBtn" id="raBtnGarage" type="button">F5 車庫</button>
@@ -436,6 +529,15 @@ export class Hud {
       <div id="fpsCounter" class="panel">FPS --</div>
       <div id="centerMsg"></div>
       <div id="warn"></div>
+      <div id="tutorialBanner"></div>
+      <div id="refuelModal"><div id="refuelCard">
+        <div class="rfTitle">⛽ 加油中 REFUELING — <span id="rfStation">—</span></div>
+        <div class="rfRow"><span>超級柴油 Super Diesel</span><span>NT$ <b id="rfPrice">30.0</b> / L</span></div>
+        <div id="rfGaugeWrap"><div id="rfGaugeFill"></div></div>
+        <div class="rfStats"><span>油量 Fuel <b id="rfLitres">0.0 L</b> / <span id="rfCap">350 L</span></span><span>本次消費 Cost <b id="rfCost">NT$ 0</b></span></div>
+        <div class="rfHint">按住 E / Enter / 手把 A 持續加油，放開即停止 · Hold to refuel</div>
+      </div></div>
+      <div id="cameraFlash"></div>
       <div id="prompt" style="display:none"></div>
       <div id="loadWrap"><div id="loadBar"></div></div>
       <div id="toast"></div>
@@ -491,7 +593,7 @@ export class Hud {
         </div>
       </div></div>
 
-      <!-- Pause & Settings -->
+      <!-- Pause & Settings (Phase 7 tabbed: Gameplay / Graphics / Controls) -->
       <div id="paused"><div id="pauseCard">
         <h2>⏸ 遊戲暫停與設定 PAUSED · SETTINGS</h2>
         <div id="profileSummary">—</div>
@@ -501,42 +603,59 @@ export class Hud {
           <button class="setBtn" id="pauseMapBtn" type="button">🗺 花東公路地圖 Map (M)</button>
           <button class="setBtn" id="pauseCareerBtn" type="button">🏦 生涯・銀行・車隊 Career &amp; Bank (7)</button>
         </div>
-        <h3>⚙ 偏好與操控 SETTINGS &amp; DRIVING</h3>
-        <div class="setGrid">
-          <div class="setRow"><label>🔊 音量 Volume</label><input type="range" id="setVolume" min="0" max="1" step="0.05"></div>
-          <div class="setRow"><label>🔇 靜音 Muted</label><input type="checkbox" id="setMuted"></div>
-          <div class="setRow"><label>🎥 預設鏡頭 Default cam</label><select id="setCamera"><option value="chase">追逐 Chase</option><option value="cab">駕駛艙 Cab</option></select></div>
-          <div class="setRow"><label>📊 顯示 FPS / Draw Calls</label><input type="checkbox" id="setShowFps"></div>
-          <div class="setRow"><label>⚙ 變速箱模式 Gearbox (G)</label><select id="setTransMode"><option value="auto">自動手排 Auto</option><option value="sequential">序列手排 Sequential</option></select></div>
-          <div class="setRow"><label>👀 轉向跟隨視角 Follow look</label><input type="checkbox" id="setSteerFollow"></div>
-          <div class="setRow"><label>🎯 轉向非線性 Steer curve</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setSteerNL" min="1.0" max="2.5" step="0.05"><span class="valTag" id="valSteerNL">1.80×</span></div></div>
-          <div class="setRow"><label>🎮 手把死區 Pad deadzone</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setPadDZ" min="0.06" max="0.25" step="0.01"><span class="valTag" id="valPadDZ">12%</span></div></div>
-          <div class="setRow"><label>🖼 畫質 Quality <span style="opacity:.7;font-size:11px">(reload)</span></label><select id="setQuality"><option value="low">低 Low</option><option value="medium">中 Medium (PBR)</option><option value="high">高 High (+SSAO)</option></select></div>
-          <div class="setRow"><label>↻ 套用畫質 Apply preset</label><button class="setBtn" id="applyQualityBtn" type="button">套用並重新整理 Apply &amp; Reload</button></div>
-          <div class="setRow"><label>✨ 低特效 Low FX <span style="opacity:.7;font-size:11px">(legacy)</span></label><input type="checkbox" id="setLowfx"></div>
-          <div class="setRow"><label>🚛 拖車款式 Trailer GLB</label><select id="setTrailerVariant"><option value="reefer">冷凍冷藏廂式 Reefer</option><option value="container">40呎貨櫃板架 Container</option><option value="flatbed">綁帶平板車 Flatbed</option><option value="tipper">砂石傾卸車 Tipper</option></select></div>
-          <div class="setRow"><label>📐 駕駛室視角 Cab FOV (F4)</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabFov" min="50" max="85" step="1"><span class="valTag" id="valCabFov">72°</span></div></div>
-          <div class="setRow"><label>💺 座椅前後 Seat Fore/Aft</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabSeatZ" min="-0.20" max="0.20" step="0.01"><span class="valTag" id="valCabSeatZ">0.00m</span></div></div>
-          <div class="setRow"><label>💺 座椅高低 Seat Height</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabSeatY" min="-0.15" max="0.15" step="0.01"><span class="valTag" id="valCabSeatY">0.00m</span></div></div>
+        <div id="pauseTabs">
+          <button class="pauseTabBtn active" data-ptab="gameplay" type="button">🎮 遊戲 Gameplay</button>
+          <button class="pauseTabBtn" data-ptab="graphics" type="button">🖼 畫面 Graphics</button>
+          <button class="pauseTabBtn" data-ptab="controls" type="button">⌨ 操控 Controls</button>
         </div>
-        <div id="lowfxNote"></div>
-        <h3>⌨ 鍵位綁定 ETS2 KEYBINDINGS <span style="font-weight:400;opacity:.8">— J 貨運 · F5 車庫 · F3/Tab 導航 · 1-6 鏡頭 · F2 後視鏡 · F4 座椅</span></h3>
-        <div class="bindGrid" id="bindList"></div>
-        <h3>🎮 手把對照 GAMEPAD MAPPING <span style="font-weight:400;opacity:.8">— W3C standard（Xbox / DualShock）</span></h3>
-        <div id="padLiveStatus" style="font-size:12px;opacity:.92;margin-bottom:4px">🎮 未偵測到手把 — 按下任意手把按鍵即可連接 · No gamepad detected — press any pad button</div>
-        <table style="width:100%;font-size:12px;line-height:1.7;border-collapse:collapse;opacity:.95">
-          <tr><td style="width:38%">左搖桿 / D-Pad ←→</td><td>轉向 Steer（D-Pad 直達 full lock）</td></tr>
-          <tr><td>右搖桿 + R3(11)</td><td>視角看四周 Look around · 置中 Center</td></tr>
-          <tr><td>RT / R2 (7)</td><td>油門 Throttle（類比）</td></tr>
-          <tr><td>LT / L2 (6)</td><td>煞車 / 倒車 Brake · Reverse（類比）</td></tr>
-          <tr><td>Ⓐ / ✕ (0)</td><td>互動 Interact（裝卸・加油・休息，按住有效）</td></tr>
-          <tr><td>Ⓑ / ◎ (1) · Ⓧ / □ (2) · Ⓨ / △ (3)</td><td>手煞車 Handbrake · 減速器循環 Retarder · 鏡頭 Camera</td></tr>
-          <tr><td>LB (4) / RB (5)</td><td>左 / 右方向燈 Signals</td></tr>
-          <tr><td>L3 (10) · Select (8) · Start (9)</td><td>喇叭 Horn · 重置回馬路 Reset · 暫停 Pause</td></tr>
-          <tr><td>D-Pad ↑ / ↓ (12/13)</td><td>定速 +/− Cruise（序列手排時改為升降檔 Shift）</td></tr>
-        </table>
-        <div style="font-size:11.5px;opacity:.75;margin-top:3px">死區與轉向曲線在上方「手把死區 / 轉向非線性」調整 · Tuning: deadzone &amp; steer curve above. 按鍵配置固定（W3C standard），鍵盤鍵位可在下方改鍵。</div>
-        <div class="setBtnRow"><button class="setBtn" id="seatAdjOpenBtn" type="button">💺 座椅/FOV調整 Seat (F4)</button><button class="setBtn" id="photoBtn" type="button">📸 照片模式 Photo mode (F)</button><button class="setBtn danger" id="resetProfileBtn" type="button">🗑 重置檔案 Reset profile</button></div>
+
+        <div class="pausePane active" id="pausePane-gameplay">
+          <div class="setGrid">
+            <div class="setRow"><label>🔊 音量 Volume</label><input type="range" id="setVolume" min="0" max="1" step="0.05"></div>
+            <div class="setRow"><label>🔇 靜音 Muted</label><input type="checkbox" id="setMuted"></div>
+            <div class="setRow"><label>🎥 預設鏡頭 Default cam</label><select id="setCamera"><option value="chase">追逐 Chase</option><option value="cab">駕駛艙 Cab</option></select></div>
+            <div class="setRow"><label>⚙ 變速箱模式 Gearbox (G)</label><select id="setTransMode"><option value="auto">自動手排 Auto</option><option value="sequential">序列手排 Sequential</option></select></div>
+            <div class="setRow"><label>👀 轉向跟隨視角 Follow look</label><input type="checkbox" id="setSteerFollow"></div>
+            <div class="setRow"><label>🎯 轉向非線性 Steer curve</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setSteerNL" min="1.0" max="2.5" step="0.05"><span class="valTag" id="valSteerNL">1.80×</span></div></div>
+            <div class="setRow"><label>🎮 手把死區 Pad deadzone</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setPadDZ" min="0.06" max="0.25" step="0.01"><span class="valTag" id="valPadDZ">12%</span></div></div>
+            <div class="setRow"><label>📐 駕駛室視角 Cab FOV (F4)</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabFov" min="50" max="85" step="1"><span class="valTag" id="valCabFov">72°</span></div></div>
+            <div class="setRow"><label>💺 座椅前後 Seat Fore/Aft</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabSeatZ" min="-0.20" max="0.20" step="0.01"><span class="valTag" id="valCabSeatZ">0.00m</span></div></div>
+            <div class="setRow"><label>💺 座椅高低 Seat Height</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabSeatY" min="-0.15" max="0.15" step="0.01"><span class="valTag" id="valCabSeatY">0.00m</span></div></div>
+          </div>
+          <div class="setBtnRow"><button class="setBtn" id="seatAdjOpenBtn" type="button">💺 座椅/FOV調整 Seat (F4)</button></div>
+        </div>
+
+        <div class="pausePane" id="pausePane-graphics">
+          <div class="setGrid">
+            <div class="setRow"><label>🖼 畫質 Quality <span style="opacity:.7;font-size:11px">(reload)</span></label><select id="setQuality"><option value="low">低 Low</option><option value="medium">中 Medium (PBR)</option><option value="high">高 High (+SSAO)</option></select></div>
+            <div class="setRow"><label>↻ 套用畫質 Apply preset</label><button class="setBtn" id="applyQualityBtn" type="button">套用並重新整理 Apply &amp; Reload</button></div>
+            <div class="setRow"><label>📊 顯示 FPS / Draw Calls</label><input type="checkbox" id="setShowFps"></div>
+            <div class="setRow"><label>✨ 低特效 Low FX <span style="opacity:.7;font-size:11px">(legacy)</span></label><input type="checkbox" id="setLowfx"></div>
+            <div class="setRow" id="trailerGlbRow" style="display:none"><label>🚛 拖車款式 Trailer GLB <span style="opacity:.65;font-size:10px">(QA ?debug=1)</span></label><select id="setTrailerVariant"><option value="reefer">冷凍冷藏廂式 Reefer</option><option value="container">40呎貨櫃板架 Container</option><option value="flatbed">綁帶平板車 Flatbed</option><option value="tipper">砂石傾卸車 Tipper</option></select></div>
+          </div>
+          <div id="lowfxNote"></div>
+          <div style="font-size:11.5px;opacity:.72;margin-top:8px">ℹ 拖車款式由目前合約或自有拖車決定；玩家設定不再提供手動切換（QA 請使用 <b>?debug=1</b>）。畫質變更於重新整理後套用。</div>
+        </div>
+
+        <div class="pausePane" id="pausePane-controls">
+          <h3>⌨ 鍵位綁定 ETS2 KEYBINDINGS <span style="font-weight:400;opacity:.8">— J 貨運 · F5 車庫 · F3/Tab 導航 · 1-6 鏡頭 · F2 後視鏡 · F4 座椅</span></h3>
+          <div class="bindGrid" id="bindList"></div>
+          <h3>🎮 手把對照 GAMEPAD MAPPING <span style="font-weight:400;opacity:.8">— W3C standard（Xbox / DualShock）</span></h3>
+          <div id="padLiveStatus" style="font-size:12px;opacity:.92;margin-bottom:4px">🎮 未偵測到手把 — 按下任意手把按鍵即可連接 · No gamepad detected — press any pad button</div>
+          <table style="width:100%;font-size:12px;line-height:1.7;border-collapse:collapse;opacity:.95">
+            <tr><td style="width:38%">左搖桿 / D-Pad ←→</td><td>轉向 Steer（D-Pad 直達 full lock）</td></tr>
+            <tr><td>右搖桿 + R3(11)</td><td>視角看四周 Look around · 置中 Center</td></tr>
+            <tr><td>RT / R2 (7)</td><td>油門 Throttle（類比）</td></tr>
+            <tr><td>LT / L2 (6)</td><td>煞車 / 倒車 Brake · Reverse（類比）</td></tr>
+            <tr><td>Ⓐ / ✕ (0)</td><td>互動 Interact（裝卸・加油・休息，按住有效）</td></tr>
+            <tr><td>Ⓑ / ◎ (1) · Ⓧ / □ (2) · Ⓨ / △ (3)</td><td>手煞車 Handbrake · 減速器循環 Retarder · 鏡頭 Camera</td></tr>
+            <tr><td>LB (4) / RB (5)</td><td>左 / 右方向燈 Signals</td></tr>
+            <tr><td>L3 (10) · Select (8) · Start (9)</td><td>喇叭 Horn · 重置回馬路 Reset · 暫停 Pause</td></tr>
+            <tr><td>D-Pad ↑ / ↓ (12/13)</td><td>定速 +/− Cruise（序列手排時改為升降檔 Shift）</td></tr>
+          </table>
+          <div style="font-size:11.5px;opacity:.75;margin-top:3px">死區與轉向曲線在「遊戲 Gameplay」分頁調整 · Tuning: deadzone &amp; steer curve in Gameplay. 按鍵配置固定（W3C standard），鍵盤鍵位可在上方改鍵。</div>
+          <div class="setBtnRow"><button class="setBtn" id="photoBtn" type="button">📸 照片模式 Photo mode (F)</button><button class="setBtn danger" id="resetProfileBtn" type="button">🗑 重置檔案 Reset profile</button></div>
+        </div>
         <div style="text-align:center;margin-top:8px;font-size:12px;opacity:.85">按 P / Esc 繼續駕駛 · Resume</div>
       </div></div>
 
@@ -552,22 +671,57 @@ export class Hud {
       </div>
 
       <div id="startScreen"><div id="startCard">
-        <h1>🚛 臺灣貨運模擬器</h1>
-        <h2>Taiwan Truck Simulator · 花東雙走廊貨運生涯</h2>
-        <p>駕駛 380–620 hp 12/16 速重型聯結車縱橫花東 30 km 真實雙走廊路網：承接 16 種花東貨運合約、<br>實體廣場連結拖車與專業倒車入庫、升級引擎塗裝與五大技能樹，在雙向車流與慢車道機車間平安送達！<br>
-        Drive an upgradable heavy rig across living East Taiwan highways with Freight Market, reverse docking &amp; AI traffic.</p>
-        <div id="controlsGrid">
-          <b>W / S / A / D</b><span>油門 / 煞車 / 轉向 Drive</span>
-          <b>Space / T</b><span>手煞車 / 連結脫鉤拖車</span>
-          <b>J / F5 / M</b><span>貨運市場 / 卡車車庫技能 / 花東地圖</span>
-          <b>F3 / Tab · F2 / F4</b><span>路線導航 / 分頁 · 虛擬後視鏡 / 座椅</span>
-          <b>B / V · K / = / -</b><span>液壓減速器 · 定速巡航</span>
-          <b>G · Shift / Ctrl</b><span>自排/序列手排 · 升降檔</span>
-          <b>[ / ] / X · L / U</b><span>方向燈 / 雙黃燈 · 車燈 / 雨刷</span>
-          <b>1–6 / C · 滑鼠 / R</b><span>ETS2 六視角 · 轉頭觀察 / 置中</span>
+        <div id="lpLeft">
+          <div>
+            <h1>🚛 臺灣貨運模擬器</h1>
+            <h2>Taiwan Truck Simulator · 花東雙走廊貨運生涯</h2>
+          </div>
+          <div class="lpSectionLabel">公司摘要 Company Summary</div>
+          <div id="lpCompanyName">榮聯貨運 · 花東車隊 Rong-Lian Freight</div>
+          <div id="lpCompanyStats">
+            <div class="lpStat"><span>駕駛等級 LEVEL</span><b id="lpStatLevel">Lv.1</b></div>
+            <div class="lpStat"><span>帳戶現金 CASH</span><b id="lpStatMoney">NT$ 5,000</b></div>
+            <div class="lpStat"><span>完成趟次 DELIVERIES</span><b id="lpStatDeliveries">0 趟</b></div>
+            <div class="lpStat"><span>累計里程 DISTANCE</span><b id="lpStatDistance">0.0 km</b></div>
+            <div class="lpStat"><span>自有車庫 GARAGES</span><b id="lpStatGarages">0 座</b></div>
+            <div class="lpStat"><span>遊玩時間 PLAYTIME</span><b id="lpStatPlay">0m</b></div>
+          </div>
+          <div class="lpSectionLabel">主車庫 Home Garage</div>
+          <div id="lpHome" class="lpStat" style="padding:8px 10px">🏭 花蓮港貨運站 · 台11線 0K · Hualien Port Depot</div>
+          <div class="lpSectionLabel">操作速查 Controls</div>
+          <div id="lpControls">
+            <b>W / S / A / D</b><span>油門 / 煞車 / 轉向 Drive</span>
+            <b>Space · T</b><span>手煞車 · 連結/脫鉤拖車</span>
+            <b>E · Enter</b><span>裝卸・加油・休息・確認 Interact</span>
+            <b>J · F5 · 7 · M</b><span>貨運市場 · 車庫 · 生涯 · 地圖</span>
+            <b>F3/Tab · F2 · F4</b><span>路線顧問 · 虛擬鏡 · 座椅FOV</span>
+            <b>1–6 / C · R</b><span>ETS2 六視角 · 視角置中</span>
+            <b>K = - · B V · G</b><span>定速 · 減速器 · 自/手排</span>
+          </div>
         </div>
-        <button class="bigBtn" id="startBtn" type="button">開始駕駛 START DRIVING</button>
-        <div id="padStatus">支援鍵盤、滑鼠視角與遊戲手把（Xbox / PS）· Keyboard, Mouse Look &amp; Gamepad supported</div>
+        <div id="lpCenterHint">🚛 鏡頭正緩慢環繞您停泊於花蓮港車庫的卡車 — 按「開始駕駛」出發</div>
+        <div id="lpRight">
+          <div class="lpSectionLabel">愛車展示 Truck Showcase</div>
+          <div id="lpTruckCard">
+            <div id="lpTruckName">福爾摩沙 460</div>
+            <div id="lpTruckSub">Formosa 460 COE · 台灣花東主力曳引車</div>
+            <div class="lpSpecs" id="lpTruckSpecs">
+              <span>460 hp</span><span>2,250 Nm</span><span>12 速</span><span>LHD 左駕</span>
+            </div>
+          </div>
+          <div id="lpRecent">—</div>
+          <div class="lpSectionLabel">快速導航 Quick Navigation</div>
+          <div id="lpQuickNav">
+            <button class="lpNavBtn" id="lpJobsBtn" type="button">📋 貨運市場<br><span style="opacity:.72">Freight Market (J)</span></button>
+            <button class="lpNavBtn" id="lpGarageBtn" type="button">🔧 車庫技能<br><span style="opacity:.72">Garage (F5)</span></button>
+            <button class="lpNavBtn" id="lpCareerBtn" type="button">🏦 生涯銀行<br><span style="opacity:.72">Career &amp; Bank (7)</span></button>
+            <button class="lpNavBtn" id="lpSettingsBtn" type="button">⚙ 設定<br><span style="opacity:.72">Settings (P)</span></button>
+          </div>
+          <div id="lpDriveRow">
+            <button class="bigBtn" id="startBtn" type="button">▶ 開始駕駛 START DRIVING</button>
+            <div id="padStatus">支援鍵盤、滑鼠視角與遊戲手把（Xbox / PS）· Keyboard, Mouse Look &amp; Gamepad supported</div>
+          </div>
+        </div>
       </div></div>
     `;
     document.body.appendChild(root);
@@ -578,6 +732,7 @@ export class Hud {
     this.garageModal = new GarageModal(root);
     this.careerModal = new CareerModal(root);
     this.dockingModal = new DockingModal(root);
+    this.citationModal = new CitationModal(root);
 
     const ids = [
       "routeAdvisor", "raCompactStrip", "raMinInfo", "raMinMoney", "raSpeedLimit", "raExploreTag",
@@ -585,7 +740,7 @@ export class Hud {
       "raEngVal", "raGbVal", "raRangeVal", "raAirVal", "raDmgVal", "raLvlVal",
       "jobPhase", "jobTitle", "jobSub", "jobDist", "navArrow", "gpsTurn", "gpsTurnIcon", "gpsTurnText",
       "gpsRoadBadge", "gpsGradeText", "money", "speed", "gear", "rpm", "rpmBar", "camMode", "centerMsg",
-      "warn", "prompt", "loadWrap", "loadBar", "toast", "startScreen", "summary", "sumCargo", "sumPay",
+      "warn", "prompt", "tutorialBanner", "loadWrap", "loadBar", "toast", "startScreen", "summary", "sumCargo", "sumPay",
       "sumDetail", "sumXpHead", "sumXpFill", "paused", "padStatus", "profileSummary", "lowfxNote", "fpsCounter",
       "fuelText", "fuelBar", "fatigueText", "fatigueBar", "fatigueVignette", "dmgRow", "dmgText", "cargoDmgText",
       "worldMapModal", "wmStats", "wmExploreBadge",
@@ -594,6 +749,12 @@ export class Hud {
       "valCabFov", "valCabSeatZ", "valCabSeatY",
       "seatAdjustModal", "f4ValX", "f4ValY", "f4ValZ", "f4ValFov",
       "raTelSpeed", "raTelGear", "raTelFuel", "raTelClock", "cabHudRestoreBtn",
+      "compassBadge", "legBadge", "raStatusStrip", "raStatusFatigue", "raStatusCargo", "raStatusDeadline",
+      "raStatusFatigueRow", "raStatusCargoRow", "raStatusDeadlineRow",
+      "raStatusAvgRow", "raStatusAvg", "refuelModal", "rfStation", "rfPrice", "rfGaugeFill", "rfLitres", "rfCap", "rfCost", "cameraFlash",
+      "lpCompanyName", "lpStatLevel", "lpStatMoney", "lpStatDeliveries", "lpStatDistance",
+      "lpStatGarages", "lpStatPlay", "lpHome", "lpTruckName", "lpTruckSub", "lpTruckSpecs", "lpRecent",
+      "lpJobsBtn", "lpGarageBtn", "lpCareerBtn", "lpSettingsBtn",
     ];
     for (const id of ids) this.el[id] = root.querySelector("#" + id) as HTMLElement;
     this.el.cabHudRestoreBtn?.addEventListener("click", () => this.toggleCabHudOverlay());
@@ -609,6 +770,27 @@ export class Hud {
     (root.querySelector("#pauseGarageBtn") as HTMLButtonElement).addEventListener("click", () => { this.handlers?.onOpenGarage?.(); });
     (root.querySelector("#pauseMapBtn") as HTMLButtonElement).addEventListener("click", () => { this.handlers?.onToggleWorldMap?.(true); });
     (root.querySelector("#pauseCareerBtn") as HTMLButtonElement).addEventListener("click", () => { this.handlers?.onOpenCareer?.(); });
+
+    // Phase 7: tabbed Pause/Settings (Gameplay / Graphics / Controls)
+    root.querySelectorAll(".pauseTabBtn").forEach((btn) => {
+      btn.addEventListener("click", () => this.setPauseTab((btn as HTMLElement).dataset.ptab as PauseTab));
+    });
+    // Player settings no longer expose manual trailer GLB swap; keep QA override behind ?debug=1
+    try {
+      const dbg = new URLSearchParams(location.search).get("debug") === "1";
+      const trailerRow = root.querySelector("#trailerGlbRow") as HTMLElement | null;
+      if (trailerRow) trailerRow.style.display = dbg ? "flex" : "none";
+    } catch { /* ignore */ }
+
+    // Phase 7: Career Launchpad quick navigation (starts career then opens chosen panel)
+    const navAfterStart = (fn: () => void) => {
+      if (!this.root.classList.contains("started")) this.onStart?.();
+      window.setTimeout(fn, 30);
+    };
+    (root.querySelector("#lpJobsBtn") as HTMLButtonElement)?.addEventListener("click", () => navAfterStart(() => this.handlers?.onOpenFreightMarket?.()));
+    (root.querySelector("#lpGarageBtn") as HTMLButtonElement)?.addEventListener("click", () => navAfterStart(() => this.handlers?.onOpenGarage?.()));
+    (root.querySelector("#lpCareerBtn") as HTMLButtonElement)?.addEventListener("click", () => navAfterStart(() => this.handlers?.onOpenCareer?.()));
+    (root.querySelector("#lpSettingsBtn") as HTMLButtonElement)?.addEventListener("click", () => navAfterStart(() => this.handlers?.onOpenPause?.()));
 
     // Route Advisor controls
     root.querySelectorAll(".raTab").forEach((btn) => {
@@ -656,13 +838,8 @@ export class Hud {
 
     this.wireSettings(root);
 
-    {
-      const url = resolveAssetUrl("textures/generated/key-art-taiwan-coast.jpg");
-      const screen = this.el.startScreen;
-      screen.style.backgroundImage = `linear-gradient(180deg, rgba(6,18,28,.42), rgba(6,18,28,.8)), url("${url}")`;
-      screen.style.backgroundSize = "cover";
-      screen.style.backgroundPosition = "center";
-    }
+    // Phase 7 Career Launchpad intentionally keeps #startScreen transparent in the
+    // center so the live 3D camera slowly orbiting the parked home-garage truck shows through.
 
     if ("ontouchstart" in window) document.body.classList.add("tts-touch");
     root.querySelectorAll(".tbtn").forEach((btn) => {
@@ -702,6 +879,19 @@ export class Hud {
 
   cycleRouteAdvisorMode(): RouteAdvisorMode {
     return this.setRouteAdvisorMode(nextRouteAdvisorMode(this.routeAdvisorMode));
+  }
+
+  pauseTab: PauseTab = "gameplay";
+  setPauseTab(tab: PauseTab): PauseTab {
+    this.pauseTab = tab;
+    this.root.querySelectorAll(".pauseTabBtn").forEach((b) => {
+      b.classList.toggle("active", (b as HTMLElement).dataset.ptab === tab);
+    });
+    for (const t of ["gameplay", "graphics", "controls"] as const) {
+      const pane = this.root.querySelector(`#pausePane-${t}`);
+      if (pane) pane.classList.toggle("active", t === tab);
+    }
+    return tab;
   }
 
   setRouteAdvisorTab(tab: RouteAdvisorTab): RouteAdvisorTab {
@@ -817,7 +1007,7 @@ export class Hud {
       fovDeg: p.settings.cabFovDeg,
     });
     this.el.profileSummary.textContent =
-      `Lv.${p.career.level} (${p.career.xp} XP) · NT$ ${Math.round(p.money).toLocaleString()} · 送達 ${p.lifetime.deliveries} 趟 · 里程 ${p.lifetime.totalDistanceKm.toFixed(1)} km`;
+      `Lv.${p.career.level} (${p.career.xp} XP) · NT$ ${fmtNT(p.money)} · 送達 ${p.lifetime.deliveries} 趟 · 里程 ${p.lifetime.totalDistanceKm.toFixed(1)} km`;
     for (const a of BIND_ACTIONS) {
       const btn = this.root.querySelector("#bind-" + a.id) as HTMLButtonElement | null;
       if (!btn) continue;
@@ -827,6 +1017,51 @@ export class Hud {
     }
     this.garageModal.refresh(p);
     this.careerModal.refresh(p);
+    this.refreshLaunchpad(p);
+  }
+
+  /** Phase 7 ETS2 Career Launchpad: company summary, active truck showcase & quick nav. */
+  private refreshLaunchpad(p: ProfileData): void {
+    const set = (id: string, text: string) => { if (this.el[id]) this.el[id].textContent = text; };
+    const model = getTruckModel(p.phase6.currentTruckModel);
+    const play = Math.max(0, Math.floor(p.lifetime.playTimeSec ?? 0));
+    const ph = Math.floor(play / 3600), pm = Math.floor((play % 3600) / 60);
+    set("lpStatLevel", `Lv.${p.career.level}`);
+    set("lpStatMoney", `NT$ ${fmtNT(p.money)}`);
+    set("lpStatDeliveries", `${p.lifetime.deliveries} 趟`);
+    set("lpStatDistance", `${p.lifetime.totalDistanceKm.toFixed(1)} km`);
+    set("lpStatGarages", `${p.phase6.ownedGarages.length} 座`);
+    set("lpStatPlay", ph > 0 ? `${ph}h ${pm}m` : `${pm}m`);
+    set("lpCompanyName", `榮聯貨運 · 花東車隊 Rong-Lian Freight${p.phase6.ownedGarages.length > 0 ? " · 自營車庫" : ""}`);
+    set("lpTruckName", model.nameZh);
+    set("lpTruckSub", `${model.nameEn} · ${model.descZh}`);
+    if (this.el.lpTruckSpecs) {
+      const acc = p.garage.equippedAccessories.length;
+      this.el.lpTruckSpecs.innerHTML =
+        `<span>${model.hp} hp</span><span>${model.torqueNm.toLocaleString()} Nm</span>` +
+        `<span>${p.garage.equippedGearbox === "gb_16" ? "16 速" : "12 速"}</span><span>LHD 左駕</span>` +
+        `<span>🎨 ${p.garage.equippedPaint}</span>` +
+        (acc > 0 ? `<span>✨ ${acc} 套件</span>` : "") +
+        (p.phase6.ownedGarages.length > 0 ? `<span>🏭 車庫 ${p.phase6.ownedGarages.join(" · ")}</span>` : "");
+    }
+    if (this.el.lpHome) {
+      const home = p.phase6.ownedGarages.includes("hualien")
+        ? "🏭 花蓮港貨運站 · 自有車庫已啟用（台11線 0K）· Hualien Port Home Garage"
+        : "🏛 花蓮港貨運站 · 台11線 0K · Hualien Port Depot（可於生涯分頁設立自有車庫）";
+      this.el.lpHome.textContent = home;
+    }
+    if (this.el.lpRecent) {
+      const ach = p.phase6.achievements.length;
+      this.el.lpRecent.innerHTML =
+        `📦 已送達 <b>${p.lifetime.deliveries}</b> 趟 · 累計收入 <b>NT$ ${Math.round(p.lifetime.totalEarningsNT).toLocaleString()}</b> · 🏆 成就 ${ach} 項<br>` +
+        (p.lifetime.deliveries > 0
+          ? `最新車隊配置：${model.nameZh}（${model.hp} hp）`
+          : `尚未出發 — 承接第一份貨運合約，展開花東雙走廊貨運生涯！`);
+    }
+  }
+
+  getCompassInfo(): { headingDeg: number; cardinal: string } {
+    return { headingDeg: +this.compassHeadingDeg.toFixed(1), cardinal: this.compassCardinal };
   }
 
   setCapturing(action: keyof Keybinds | null) {
@@ -835,6 +1070,32 @@ export class Hud {
   }
   getCapturing() { return this.capturing; }
   setLowfxNote(text: string) { if (this.el.lowfxNote) this.el.lowfxNote.textContent = text; }
+  /** Phase 7: 60 ms white screen-flash when a speed camera / average-speed zone fires. */
+  triggerCameraFlash(): void {
+    this.cameraFlashCount++;
+    const el = this.el.cameraFlash;
+    if (!el) return;
+    el.style.opacity = "0.82";
+    window.clearTimeout(this.cameraFlashTimer);
+    this.cameraFlashTimer = window.setTimeout(() => { el.style.opacity = "0"; }, 60);
+  }
+
+  getCitationInfo(): { open: boolean; acknowledged: boolean } {
+    return { open: this.citationModal.open, acknowledged: this.citationModal.lastAcknowledged };
+  }
+
+  setTutorial(step: number, text: string): void {
+    const el = this.el.tutorialBanner;
+    if (!el) return;
+    if (step >= 99 || !text) {
+      el.style.display = "none";
+      el.textContent = "";
+      return;
+    }
+    el.style.display = "block";
+    el.textContent = text;
+  }
+
   setFps(text: string | null) {
     const el = this.el.fpsCounter;
     el.style.display = text ? "block" : "none";
@@ -898,7 +1159,7 @@ export class Hud {
 
   showSummary(job: JobState, money: number, xpProg?: XpProgress) {
     const st = job.lastSettlement;
-    const nt = (v: number) => `NT$ ${Math.round(v).toLocaleString()}`;
+    const nt = (v: number) => `NT$ ${fmtNT(v)}`;
     const modeTag = job.mode === "freight" ? "貨運市場 Freight Market" : "快速任務 Quick Job";
     this.el.sumCargo.textContent = `[${modeTag}] ${job.cargoZh} (${job.cargoMassTonnes} t) · ${job.from.nameZh} → ${job.to.nameZh}`;
 
@@ -975,9 +1236,23 @@ export class Hud {
     this.el.gear.textContent = s.gear;
     this.el.rpm.textContent = String(s.rpm);
     this.el.rpmBar.style.width = `${Math.max(4, Math.min(100, ((s.rpm - 550) / 1700) * 100))}%`;
-    const moneyText = `NT$ ${Math.round(s.money).toLocaleString()}`;
+    const moneyText = `NT$ ${fmtNT(s.money)}`;
     this.el.money.textContent = moneyText;
     this.el.raMinMoney.textContent = moneyText;
+
+    // Phase 7: compass heading from the truck CHASSIS WORLD FORWARD VECTOR
+    // (Math.atan2(fwd.x, fwd.z), matching LH map N=+Z / E=+X / S=-Z / W=-X).
+    // Never derived from velocity, so a stopped south-facing truck reads S, not N.
+    const chassisFwd = worldForwardFromYaw(s.truckYaw);
+    const headingDeg = compassHeadingFromForward(chassisFwd.x, chassisFwd.z);
+    this.compassHeadingDeg = headingDeg;
+    this.compassCardinal = compassCardinalFromHeading(headingDeg);
+    const cardIdx = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"].indexOf(this.compassCardinal);
+    const dirsZh = ["北", "東北", "東", "東南", "南", "西南", "西", "西北"];
+    if (this.el.compassBadge) {
+      this.el.compassBadge.textContent = `🧭 ${this.compassCardinal} ${dirsZh[Math.max(0, cardIdx)]} ${String(Math.round(headingDeg) % 360).padStart(3, "0")}°`;
+      this.el.compassBadge.title = `車頭方位 Chassis forward heading: ${headingDeg.toFixed(1)}° ${this.compassCardinal}`;
+    }
 
     // Compact ETS2 bottom-right micro-telemetry ribbon + auto-hide duplicate HUD panels in Cab View!
     const cleanCab = s.cameraMode === "cab" && !this.cabHudOverride;
@@ -991,8 +1266,9 @@ export class Hud {
       const h = ((s.timeOfDayHours % 24) + 24) % 24;
       const hh = String(Math.floor(h)).padStart(2, "0");
       const mm = String(Math.floor((h % 1) * 60)).padStart(2, "0");
-      const icon = (s.rainIntensity ?? 0) > 0.25 ? "🌧" : (h >= 6 && h < 18.5) ? "☀" : "🌙";
+      const icon = (s.rainIntensity ?? 0) > 0.25 ? "🌧" : (s.timePhase === "Night" || h < 5.5 || h >= 19.5) ? "🌙" : (s.timePhase === "Golden Hour" || s.timePhase === "Dusk" || s.timePhase === "Dawn") ? "🌅" : "☀";
       this.el.raTelClock.textContent = `${hh}:${mm} ${icon}`;
+      this.el.raTelClock.title = `動態遊戲時鐘 Game clock: ${hh}:${mm} · ${s.timePhase ?? ""}（1 real sec = 1 game min）`;
     }
 
     const camLabels: Record<string, string> = {
@@ -1100,8 +1376,12 @@ export class Hud {
       this.el.raUrgentRow.style.display = "none";
     }
 
+    const fmtKm = (km: number) => {
+      const v = Math.max(0, km);
+      return v < 1 ? `${Math.round(v * 1000)} m` : `${v.toFixed(1)} km`;
+    };
     const etaMin = Math.max(1, Math.round((s.distanceKmShown / Math.max(35, Math.abs(s.speedKmh) || 55)) * 60));
-    this.el.raRemKm.textContent = `剩餘 ${s.distanceKmShown.toFixed(1)} km`;
+    this.el.raRemKm.textContent = `剩餘 ${fmtKm(s.distanceKmShown)}`;
     this.el.raEtaTxt.textContent = `ETA ~${etaMin} min · NT$${job.payment.toLocaleString()}`;
 
     const expPct = s.exploration?.exploredPercent ?? 0;
@@ -1114,7 +1394,7 @@ export class Hud {
     } else if (s.loadingProgress > 0) {
       this.el.jobDist.textContent = job.phase === "toPickup" ? "裝貨中… Loading cargo" : "卸貨中… Unloading";
     } else {
-      this.el.jobDist.textContent = `距離 ${s.distanceKmShown.toFixed(1)} km · 預估 NT$ ${job.payment.toLocaleString()}`;
+      this.el.jobDist.textContent = `距離 ${fmtKm(s.distanceKmShown)} · 預估 NT$ ${job.payment.toLocaleString()}`;
       if (s.nextTurn) {
         this.el.gpsTurn.style.display = "flex";
         const iconMap = { straight: "↑", left: "↰", right: "↱", arrive: "🏁" };
@@ -1122,11 +1402,14 @@ export class Hud {
         this.el.gpsTurnIcon.textContent = iconMap[s.nextTurn.action];
         const dStr = s.nextTurn.distM >= 1000
           ? `${(s.nextTurn.distM / 1000).toFixed(1)} km`
-          : `${Math.round(s.nextTurn.distM / 10) * 10}m`;
+          : `${Math.max(10, Math.round(s.nextTurn.distM / 10) * 10)} m`;
         const routeStr = s.nextTurn.nextRouteCode === "connector" ? "聯絡道" : s.nextTurn.nextRouteCode;
-        this.el.gpsTurnText.textContent = s.nextTurn.action === "arrive"
-          ? `前方 ${dStr} 抵達 ${s.nextTurn.nodeNameZh}`
-          : `前方 ${dStr} ${labelMap[s.nextTurn.action]} ${routeStr}（${s.nextTurn.nodeNameZh}）`;
+        const arrivedNow = s.nextTurn.distM < 12 && s.nextTurn.action === "arrive";
+        this.el.gpsTurnText.textContent = arrivedNow
+          ? `已抵達 ${s.nextTurn.nodeNameZh} — 請停靠車格`
+          : s.nextTurn.action === "arrive"
+            ? `前方 ${dStr} 抵達 ${s.nextTurn.nodeNameZh}`
+            : `前方 ${dStr} ${labelMap[s.nextTurn.action]} ${routeStr}（${s.nextTurn.nodeNameZh}）`;
       } else {
         this.el.gpsTurn.style.display = "none";
       }
@@ -1142,11 +1425,83 @@ export class Hud {
     const grSign = gr >= 0.3 ? `+${gr.toFixed(1)}%` : gr <= -0.3 ? `${gr.toFixed(1)}%` : "0.0%";
     this.el.gpsGradeText.textContent = `海拔 ${elev}m · 坡度 ${grSign}`;
 
+    // Phase 7: compact active leg/destination badge above minimap
+    if (this.el.legBadge) {
+      const dest = job.phase === "summary"
+        ? (job.finalDepot ?? job.to)
+        : (job.phase === "toPickup" || job.phase === "loading" ? job.from : job.to);
+      this.el.legBadge.textContent = job.phase === "summary"
+        ? `✅ 已完成 ${dest.nameZh} (${dest.nameEn})`
+        : `Leg ${job.legIndex + 1}/${job.legCount} → ${dest.nameZh} (${dest.nameEn})`;
+    }
+
+    // Phase 7: 3-row F3 status strip (Fatigue % / Cargo Damage % / Deadline Remaining)
+    if (this.el.raStatusStrip) {
+      const fat = Math.round(s.fatiguePct ?? 0);
+      const cd = (s.cargoDamagePct ?? 0);
+      this.el.raStatusFatigue.textContent = `${fat}%`;
+      this.el.raStatusFatigueRow.className = `raStatusRow${fat >= 80 ? " danger" : fat >= 50 ? " warn" : ""}`;
+      this.el.raStatusCargo.textContent = `${cd.toFixed(1)}%`;
+      this.el.raStatusCargoRow.className = `raStatusRow${cd >= 10 ? " danger" : cd > 0.05 ? " warn" : ""}`;
+      const stripDeadline = job.deadlineSec ?? job.urgentDeadlineSec;
+      let dlText = "— 無時限";
+      let dlCls = "raStatusRow";
+      if (job.phase === "summary") {
+        dlText = "✅ 已送達";
+      } else if (stripDeadline !== null && (job.phase === "toDeliver" || job.phase === "docking")) {
+        const rem = Math.ceil(stripDeadline - job.elapsed);
+        if (rem <= 0) { dlText = "⚠ 逾時 OVERDUE"; dlCls = "raStatusRow danger"; }
+        else {
+          const hh = Math.floor(rem / 3600);
+          const mm = Math.floor((rem % 3600) / 60);
+          const ss = String(rem % 60).padStart(2, "0");
+          dlText = `${job.express ? "⚡ " : ""}${hh > 0 ? `${hh}:` : ""}${String(mm).padStart(2, "0")}:${ss}`;
+          dlCls = `raStatusRow${rem < 60 ? " danger" : rem < 180 ? " warn" : ""}`;
+        }
+      } else if (stripDeadline !== null) {
+        const mm = Math.floor(stripDeadline / 60);
+        const ss = String(stripDeadline % 60).padStart(2, "0");
+        dlText = `尚未開始 ${mm}:${ss}`;
+      }
+      this.el.raStatusDeadline.textContent = dlText;
+      this.el.raStatusDeadlineRow.className = dlCls;
+    }
+
+    // Phase 7: live average-speed zone (區間測速) readout
+    if (this.el.raStatusAvgRow) {
+      const az = s.avgSpeedZone;
+      if (az && az.active) {
+        this.el.raStatusAvgRow.style.display = "flex";
+        this.el.raStatusAvgRow.className = `raStatusRow${az.avgKmh > az.limitKmh + 10 ? " danger" : az.avgKmh > az.limitKmh ? " warn" : ""}`;
+        this.el.raStatusAvg.textContent = `${az.avgKmh.toFixed(1)} km/h · 限 ${az.limitKmh}（剩 ${Math.max(0, Math.round(az.remainingM))} m）`;
+      } else {
+        this.el.raStatusAvgRow.style.display = "none";
+      }
+    }
+
+    // Phase 7: tactile hold-to-refuel modal telemetry
+    if (this.el.refuelModal) {
+      const rf = s.refuel;
+      const on = !!rf?.active;
+      if (on !== this.refuelVisible) {
+        this.refuelVisible = on;
+        this.el.refuelModal.style.display = on ? "block" : "none";
+      }
+      if (on && rf) {
+        this.el.rfStation.textContent = rf.stationZh;
+        this.el.rfPrice.textContent = rf.priceNT.toFixed(1);
+        this.el.rfLitres.textContent = `${rf.litres.toFixed(1)} L`;
+        this.el.rfCap.textContent = `${Math.round(rf.capacity)} L`;
+        this.el.rfCost.textContent = `NT$ ${fmtNT(rf.costNT)}`;
+        this.el.rfGaugeFill.style.width = `${Math.max(0, Math.min(100, (rf.litres / rf.capacity) * 100))}%`;
+      }
+    }
+
     // Compact & Minimal Route Advisor summaries
     this.el.raCompactStrip.innerHTML =
-      `<b>${roadCodeStr}</b> (限速 ${s.currentRoadSpeedLimit ?? 80}) · 剩餘 <b>${s.distanceKmShown.toFixed(1)} km</b> · 探索 ${expPct.toFixed(1)}%<br>` +
+      `<b>${roadCodeStr}</b> (限速 ${s.currentRoadSpeedLimit ?? 80}) · 剩餘 <b>${fmtKm(s.distanceKmShown)}</b> · 探索 ${expPct.toFixed(1)}%<br>` +
       `${job.cargoZh} (${job.from.nameZh}→${job.to.nameZh})`;
-    this.el.raMinInfo.textContent = `${roadCodeStr} · ${s.distanceKmShown.toFixed(1)} km · 探索 ${expPct.toFixed(1)}%`;
+    this.el.raMinInfo.textContent = `${roadCodeStr} · ${fmtKm(s.distanceKmShown)} · 探索 ${expPct.toFixed(1)}%`;
 
     // Truck Tab live values
     const fuelL = Math.round(s.fuelLitres ?? 350);
@@ -1158,9 +1513,14 @@ export class Hud {
     this.el.raDmgVal.textContent = `${dmg.toFixed(1)}% / ${cdmg.toFixed(1)}%`;
     this.el.raLvlVal.textContent = `Lv.${s.driverLevel ?? 1} · 疲勞 ${Math.round(s.fatiguePct ?? 0)}%`;
 
-    // Live Docking alignment meter
+    // Live Docking alignment meter (only while actually within sight of the active bay — never as a
+    // stray huge-offset overlay when far away on the highway)
+    const activeBay = job.activeDockBay;
+    const nearDockBay = activeBay
+      ? Math.hypot(activeBay.centerX - s.truckX, activeBay.centerZ - s.truckZ) < 55
+      : false;
     this.dockingModal.updateAlignmentMeter(
-      job.phase === "docking" && !job.deliveryChoiceOpen,
+      job.phase === "docking" && !job.deliveryChoiceOpen && nearDockBay,
       job.dockingTier,
       job.dockingEval,
     );

@@ -279,6 +279,12 @@ export interface FreightContract {
   readonly requiredLevel?: number;
   /** Phase-6: multi-leg route (2–4 legs); undefined = single direct leg. */
   readonly legs?: readonly FreightLeg[];
+  /** Phase-7: locked high-level aspiration job shown at the bottom of the Freight Market. */
+  readonly lockedTeaser?: boolean;
+  /** Phase-7: explicit unlock requirement badge (e.g. `需 Lv.8 · 危險品證照`). */
+  readonly unlockBadge?: string;
+  /** Phase-7: short teaser specialization label. */
+  readonly teaserTagZh?: string;
 }
 
 export interface FreightMarketFilter {
@@ -366,7 +372,8 @@ export function generateFreightMarket(opts: {
     }
     usedPairs.add(`${mode}:${fromDep.id}->${toDep.id}`);
 
-    // Phase-6: every 4th contract is a multi-leg tour (2–4 legs through several depots)
+    // Phase-6/7: every 4th contract is a multi-leg tour (2–4 legs through several depots)
+    // routed monotonically along 台9線 / 台11線 with at most one legal Coastal Range crossing.
     const wantMultiLeg = idx % 4 === 3;
     const routeLegs = wantMultiLeg
       ? generateMultiLegRoute({
@@ -383,12 +390,14 @@ export function generateFreightMarket(opts: {
       ? routeLegs.reduce((s, l) => s + l.distanceM, 0)
       : Math.max(1000, getRouteDistanceM(fromDep.id, effectiveToDep.id));
     const distanceKmShown = +(distanceM * DISTANCE_SCALE_KM).toFixed(1);
+    const effLegCount = routeLegs.length >= 2 ? routeLegs.length : 1;
     const pay = computeContractPay({
       distanceKmShown,
       cargoMassTonnes: cargo.massTonnes,
       mode,
       modifiers: cargo.modifiers,
       skills,
+      legCount: effLegCount,
     });
 
     const isUrgent = cargo.modifiers.includes("urgent");
@@ -493,6 +502,80 @@ export function generateFreightMarket(opts: {
         urgentDeadlineSec: sample.modifiers.includes("urgent") ? Math.max(95, Math.round(distanceM / 11.5)) : null,
       };
     }
+  }
+
+  // Phase 7: 4 locked higher-level high-paying aspiration jobs at the bottom of
+  // the Freight Market (greyed-out buttons + explicit unlock requirement badges).
+  const teaserSpecs: {
+    id: string; tag: string; cargoZh: string; cargoEn: string; trailer: TrailerVariant;
+    mass: number; modifiers: CargoModifier[]; lvl: number; badge: string; fromId: string; toId: string;
+  }[] = [
+    {
+      id: "teaser_hazmat", tag: "危險品運輸 Hazardous", cargoZh: "工業區溶劑槽櫃", cargoEn: "Industrial Solvent ISO Tank",
+      trailer: "container", mass: 22, modifiers: ["heavy", "highValue"], lvl: 8,
+      badge: "需 Lv.8 · 危險品證照", fromId: "hualien", toId: "taitung",
+    },
+    {
+      id: "teaser_oversize", tag: "超限大件 Oversize", cargoZh: "離岸風機塔筒", cargoEn: "Offshore Wind Tower Section",
+      trailer: "flatbed", mass: 34, modifiers: ["heavy", "oversize", "fragile"], lvl: 10,
+      badge: "需 Lv.10 · 超限運輸許可", fromId: "hualien", toId: "chishang",
+    },
+    {
+      id: "teaser_coldchain", tag: "國際冷鏈 Cold Chain", cargoZh: "外銷頂級黑鮪魚", cargoEn: "Export Bluefin Tuna Cold Chain",
+      trailer: "reefer", mass: 16, modifiers: ["coldChain", "highValue", "urgent"], lvl: 12,
+      badge: "需 Lv.12 · 國際冷鏈認證", fromId: "chenggong", toId: "hualien",
+    },
+    {
+      id: "teaser_heavyhaul", tag: "重件專案 Heavy Haul", cargoZh: "電廠變壓器重件", cargoEn: "Power Plant Transformer Heavy Haul",
+      trailer: "flatbed", mass: 35, modifiers: ["heavy", "oversize", "highValue", "fragile"], lvl: 15,
+      badge: "需 Lv.15 · 重件專案車隊", fromId: "taitung", toId: "yuli",
+    },
+  ];
+  const knownDepotIds = new Set(depots.map((d) => d.id));
+  for (let ti = 0; ti < teaserSpecs.length; ti++) {
+    const ts = teaserSpecs[ti];
+    const fromDep = depots.find((d) => d.id === ts.fromId) ?? depots[ti % depots.length];
+    const toDep = depots.find((d) => d.id === ts.toId) ?? depots[(ti + 1) % depots.length];
+    if (!knownDepotIds.has(fromDep.id) && depots.every((d) => d.id.length <= 1)) continue;
+    const distanceM = Math.max(1200, getRouteDistanceM(fromDep.id, toDep.id));
+    const distanceKmShown = +(distanceM * DISTANCE_SCALE_KM).toFixed(1);
+    const pay = computeContractPay({
+      distanceKmShown,
+      cargoMassTonnes: ts.mass,
+      mode: "freight",
+      modifiers: ts.modifiers,
+      skills,
+      legCount: 3,
+      requiredLevel: ts.lvl,
+    });
+    contracts.push({
+      id: `locked_${ts.id}`,
+      mode: "freight",
+      cargoId: ts.id,
+      cargoZh: ts.cargoZh,
+      cargoEn: ts.cargoEn,
+      trailer: ts.trailer,
+      cargoMassTonnes: ts.mass,
+      modifiers: [...ts.modifiers],
+      fromId: fromDep.id,
+      fromZh: fromDep.nameZh,
+      toId: toDep.id,
+      toZh: toDep.nameZh,
+      distanceM: Math.round(distanceM),
+      distanceKmShown,
+      basePayNT: pay.basePayNT,
+      skillBonusNT: pay.skillBonusNT,
+      estimatedPayNT: pay.estimatedPayNT,
+      payPerKmNT: pay.payPerKmNT,
+      baseXp: pay.baseXp,
+      urgentDeadlineSec: null,
+      deadlineSec: deadlineSecFor(distanceM, false),
+      express: false,
+      requiredLevel: ts.lvl,
+      lockedTeaser: true,
+      unlockBadge: ts.badge,
+      teaserTagZh: ts.tag,
+    });
   }
 
   return contracts;

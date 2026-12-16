@@ -146,16 +146,28 @@ export const MODIFIER_LABELS: Readonly<Record<CargoModifier, { zh: string; en: s
     oversize: { zh: "超限大件", en: "Oversize", color: "#d94f70", payRate: 0.22 },
   });
 
+/** Required driver level implied by cargo modifiers (mirrors Phase-6 cargo-class table). */
+export function requiredLevelForModifierList(modifiers: readonly CargoModifier[]): number {
+  if ((modifiers as readonly string[]).includes("oversize")) return 6;
+  if (modifiers.includes("coldChain")) return 3;
+  if (modifiers.includes("fragile") || modifiers.includes("heavy")) return 2;
+  return 1;
+}
+
 export interface ContractPayInput {
   distanceKmShown: number;
   cargoMassTonnes: number;
   mode: JobMode;
   modifiers: readonly CargoModifier[];
   skills?: SkillRanks;
+  /** Number of legs (multi-leg contracts earn a per-leg routing bonus). Default 1. */
+  legCount?: number;
+  /** Minimum driver level required by the cargo class (drives B_level). Derived from modifiers if omitted. */
+  requiredLevel?: number;
 }
 
 export interface ContractPayEstimate {
-  /** Base contract pay before skill & docking bonuses (NT$ 8,000 – NT$ 38,000). */
+  /** Base contract pay before skill & docking bonuses (uncapped ETS2 multiplicative formula). */
   basePayNT: number;
   /** Additional NT$ from driver skills. */
   skillBonusNT: number;
@@ -168,25 +180,33 @@ export interface ContractPayEstimate {
 }
 
 /**
- * Rebalanced realistic East Taiwan freight payout model:
- * Produces fair NT$ 8,000 – NT$ 38,000 contracts based on A* distance,
- * cargo mass, job mode (Quick Job 0.85x vs Freight Market 1.15x), modifiers,
- * and driver skills — so a single NT$ 1,800–2,500 fine is meaningful without
- * wiping out the entire haul!
+ * ETS2-style multiplicative contract payout model (Phase 7 — NT$ 38,000 cap removed):
+ *   Pay = (Base + km * Rate) * M_market * (1 + B_legs + B_urgent + B_fragile + B_level)
+ *
+ *  - Base = NT$ 6,000 dispatch fee, Rate = NT$ 320 per displayed km
+ *  - M_market: Freight Market 1.15× / Quick Job 0.85×
+ *  - B_legs: +20% per extra leg (2 legs +20%, 3 legs +40%, 4 legs +60%)
+ *  - B_urgent: +22% urgent/express; B_fragile: +15% fragile
+ *  - B_level: cargo-class tier bonus (+12% Lv.2 fragile/heavy, +24% Lv.3 cold-chain, +60% Lv.6 oversize)
+ *  - Mass adds a small sublinear payload adjustment inside the base line so a short 1-leg
+ *    haul never out-earns a long 4-leg urgent contract.
  */
 export function computeContractPay(input: ContractPayInput): ContractPayEstimate {
   const distKm = Math.max(4, input.distanceKmShown);
   const massT = Math.max(8, input.cargoMassTonnes);
-  const rawBase = 6800 + distKm * 335 + massT * 110;
+  const legs = Math.max(1, Math.min(6, Math.floor(input.legCount ?? 1)));
+  const base = 6000 + distKm * 320 + massT * 35;
   const modeMult = input.mode === "freight" ? 1.15 : 0.85;
 
-  let modRate = 0;
-  for (const m of input.modifiers) {
-    modRate += MODIFIER_LABELS[m]?.payRate ?? 0;
-  }
+  const bLegs = (legs - 1) * 0.28;
+  const bUrgent = input.modifiers.includes("urgent") ? 0.22 : 0;
+  const bFragile = input.modifiers.includes("fragile") ? 0.15 : 0;
+  const derivedLevel = requiredLevelForModifierList(input.modifiers);
+  const lvl = Math.max(derivedLevel, Math.floor(input.requiredLevel ?? derivedLevel));
+  const bLevel = Math.max(0, lvl - 1) * 0.12;
 
-  const baseUnclamped = rawBase * modeMult * (1 + modRate);
-  const basePayNT = Math.round(Math.max(8000, Math.min(38000, baseUnclamped)) / 50) * 50;
+  const baseUnclamped = base * modeMult * (1 + bLegs + bUrgent + bFragile + bLevel);
+  const basePayNT = Math.round(Math.max(8000, baseUnclamped) / 50) * 50;
 
   const skillRate = input.skills ? computeSkillBonusRate(input.skills, distKm, input.modifiers) : 0;
   const skillBonusNT = Math.round((basePayNT * skillRate) / 50) * 50;
@@ -326,7 +346,7 @@ export function computeDeliverySettlement(inp: DeliverySettlementInput): Deliver
   const dockingXp = inp.dockingTier === "skilled_reverse"
     ? 90
     : inp.dockingTier === "easy_pull"
-      ? 20
+      ? 25
       : 0;
   const perfectDockXp = inp.dockingTier === "skilled_reverse" && inp.perfectDock ? 30 : 0;
 

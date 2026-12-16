@@ -211,3 +211,19 @@ export function evaluateDocking(
     guidanceZh,
   };
 }
+
+/**
+ * Phase 7 3D bay trigger green tolerance: the glowing ground frame flips from
+ * amber (approaching) to bright green only when the trailer center is aligned
+ * within ±0.4 m laterally and ±5° heading of the bay.
+ */
+export const BAY_TRIGGER_TOLERANCE_X_M = 0.4;
+export const BAY_TRIGGER_TOLERANCE_YAW_DEG = 5.0;
+export const BAY_TRIGGER_TOLERANCE_Z_M = 1.6;
+
+export function isDockingTriggerAligned(ev: { localX: number; localZ: number; yawDiffDeg: number } | null | undefined): boolean {
+  if (!ev) return false;
+  return Math.abs(ev.localX) <= BAY_TRIGGER_TOLERANCE_X_M
+    && Math.abs(ev.localZ) <= BAY_TRIGGER_TOLERANCE_Z_M
+    && ev.yawDiffDeg <= BAY_TRIGGER_TOLERANCE_YAW_DEG;
+}

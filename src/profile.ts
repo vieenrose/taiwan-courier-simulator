@@ -122,7 +122,7 @@ export interface ProfileData {
   /** Phase-6 career depth (bank, trucks, hired drivers, achievements). */
   phase6: Phase6ProfileData;
   money: number; // NT$, may go slightly negative from tow fees in debt
-  lifetime: { deliveries: number; totalEarningsNT: number; totalDistanceKm: number };
+  lifetime: { deliveries: number; totalEarningsNT: number; totalDistanceKm: number; playTimeSec: number };
   career: CareerProfile;
   garage: GarageState;
   /** Unique visited RoadEdge IDs across the ~30 km East Taiwan RoadGraph. */
@@ -155,7 +155,7 @@ export function defaultProfile(): ProfileData {
     version: PROFILE_VERSION,
     phase6: defaultPhase6(),
     money: 5000, // starting float so a new driver can pay for fuel/repairs
-    lifetime: { deliveries: 0, totalEarningsNT: 0, totalDistanceKm: 0 },
+    lifetime: { deliveries: 0, totalEarningsNT: 0, totalDistanceKm: 0, playTimeSec: 0 },
     career: {
       xp: 0,
       level: 1,
@@ -230,14 +230,19 @@ export function sanitizeProfile(raw: unknown): ProfileData {
   d.lifetime.deliveries = Math.floor(num(life.deliveries, 0, 0, 1e9));
   d.lifetime.totalEarningsNT = Math.round(num(life.totalEarningsNT, 0, -1e9, 1e12));
   d.lifetime.totalDistanceKm = num(life.totalDistanceKm, 0, 0, 1e9);
+  d.lifetime.playTimeSec = num(life.playTimeSec, 0, 0, 1e9);
 
   // Career XP / Level / 5 Skill Trees (supports clean v1 -> v2 migration: grant starter XP from v1 deliveries!)
-  const rawXp = typeof car.xp === "number" && Number.isFinite(car.xp)
+  const hasRawXp = typeof car.xp === "number" && Number.isFinite(car.xp);
+  const rawXp = hasRawXp
     ? Math.max(0, Math.round(car.xp))
     : Math.max(0, d.lifetime.deliveries * 120);
   const prog = getXpProgress(rawXp, 0);
   d.career.xp = prog.xp;
-  d.career.level = Math.max(prog.level, Math.floor(num(car.level, prog.level, 1, 99)));
+  // Phase 7: level is ALWAYS derived from XP so stale/desynced saves can never
+  // show "Lv.13 · 0 deliveries · NT$5,000". Legacy saves without an xp field
+  // get XP back-computed from their delivery count (above).
+  d.career.level = prog.level;
   const rawSkills = (car.skills ?? {}) as Record<string, unknown>;
   const skillKeys: SkillId[] = ["longDistance", "highValue", "fragile", "urgent", "ecoDriving"];
   let spentPoints = 0;
@@ -361,6 +366,73 @@ export interface ProfileSlotInfo {
   updatedAt: number;
 }
 
+export interface ProfileSlotSummary extends ProfileSlotInfo {
+  active: boolean;
+  money: number;
+  deliveries: number;
+  level: number;
+  currentTruckModel: TruckModelId;
+  garageCount: number;
+  playTimeSec: number;
+}
+
+/** Lightweight FNV-1a checksum used to validate exported/imported profile JSON. */
+export function profileChecksum(obj: unknown): string {
+  const text = JSON.stringify(obj);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+export interface ProfileJsonValidation {
+  ok: boolean;
+  error?: string;
+  data?: ProfileData;
+}
+
+/**
+ * Validate a raw profile JSON string: JSON syntax, basic v1-v3 schema shape,
+ * and optional embedded `checksum` (FNV-1a over the payload without checksum).
+ * Legacy raw exports without a checksum are still accepted after schema checks.
+ */
+export function validateProfileJson(json: string): ProfileJsonValidation {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return { ok: false, error: "JSON 語法錯誤 Invalid JSON syntax" };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, error: "存檔格式錯誤：必須為物件 Profile must be a JSON object" };
+  }
+  const rec = parsed as Record<string, unknown>;
+  if (typeof rec.version !== "number" && typeof rec.money !== "number" && !rec.lifetime) {
+    return { ok: false, error: "存檔缺少必要欄位（version/money/lifetime）Missing profile fields" };
+  }
+  if (rec.version !== undefined && (typeof rec.version !== "number" || rec.version < 1 || rec.version > 3)) {
+    return { ok: false, error: `不支援的存檔版本 Unsupported profile version: ${String(rec.version)}` };
+  }
+  if (rec.money !== undefined && (typeof rec.money !== "number" || !Number.isFinite(rec.money))) {
+    return { ok: false, error: "存檔金額欄位無效 Invalid money field" };
+  }
+  if (rec.lifetime !== undefined && (typeof rec.lifetime !== "object" || rec.lifetime === null)) {
+    return { ok: false, error: "存檔 lifetime 欄位無效" };
+  }
+  if (rec.phase6 !== undefined && (typeof rec.phase6 !== "object" || rec.phase6 === null)) {
+    return { ok: false, error: "存檔 phase6 欄位無效" };
+  }
+  if (typeof rec.checksum === "string") {
+    const { checksum, ...payload } = rec;
+    if (profileChecksum(payload) !== checksum) {
+      return { ok: false, error: "存檔校驗碼不符（檔案可能損毀或被修改）Checksum mismatch" };
+    }
+  }
+  return { ok: true, data: sanitizeProfile(parsed) };
+}
+
 interface SlotsIndex {
   slots: ProfileSlotInfo[];
   activeId: string;
@@ -409,6 +481,28 @@ export class ProfileStore {
 
   listSlots(): ProfileSlotInfo[] {
     return this.readIndex().slots;
+  }
+
+  /** Phase-7: ETS2-style per-slot summary stats (cash, deliveries, truck model, garages, playtime). */
+  listSlotSummaries(): ProfileSlotSummary[] {
+    const idx = this.readIndex();
+    return idx.slots.map((slot) => {
+      let data = defaultProfile();
+      try {
+        const raw = localStorage.getItem(profileSlotKey(slot.id));
+        if (raw) data = sanitizeProfile(JSON.parse(raw));
+      } catch { /* fall back to defaults */ }
+      return {
+        ...slot,
+        active: slot.id === this.activeSlotId,
+        money: data.money,
+        deliveries: data.lifetime.deliveries,
+        level: data.career.level,
+        currentTruckModel: data.phase6.currentTruckModel,
+        garageCount: data.phase6.ownedGarages.length,
+        playTimeSec: data.lifetime.playTimeSec,
+      };
+    });
   }
 
   load(): ProfileData {
@@ -487,29 +581,27 @@ export class ProfileStore {
     const idx = this.readIndex();
     if (!idx.slots.some((s) => s.id === id)) return false;
     if (idx.slots.length <= 1) return false;
+    // Phase 7: NEVER allow deleting the currently active career profile.
+    if (id === this.activeSlotId || id === idx.activeId) return false;
     idx.slots = idx.slots.filter((s) => s.id !== id);
-    if (idx.activeId === id) idx.activeId = idx.slots[0].id;
     this.writeIndex(idx);
     try { localStorage.removeItem(profileSlotKey(id)); } catch { /* ignore */ }
-    if (this.activeSlotId === id) return this.loadSlot(idx.activeId);
     return true;
   }
 
+  /** Export JSON with an embedded FNV-1a checksum for upload validation. */
   exportJSON(): string {
-    return JSON.stringify(this.data, null, 2);
+    const payload = this.data;
+    return JSON.stringify({ ...payload, checksum: profileChecksum(payload) }, null, 2);
   }
 
-  /** Import (sanitized) profile JSON — the exact same path as a v1/v2 migration. */
+  /** Import (schema + checksum validated, sanitized) profile JSON — same path as v1/v2 migration. */
   importJSON(json: string): boolean {
-    try {
-      const parsed = JSON.parse(json);
-      if (!parsed || typeof parsed !== "object") return false;
-      this.data = sanitizeProfile(parsed);
-      this.save();
-      return true;
-    } catch {
-      return false;
-    }
+    const res = validateProfileJson(json);
+    if (!res.ok || !res.data) return false;
+    this.data = res.data;
+    this.save();
+    return true;
   }
 
   reset(): ProfileData {

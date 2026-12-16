@@ -124,6 +124,28 @@ export interface DepotLike {
   readonly id: string;
   readonly nameZh: string;
   readonly nameEn: string;
+  /** Optional corridor hint (`台9線` / `台11線`); the real East Taiwan depots also resolve via id table. */
+  readonly corridor?: string;
+}
+
+/** North→south depot ordering along each East Taiwan corridor (Phase 7 monotonic routing). */
+export const CORRIDOR_DEPOT_ORDER: Readonly<Record<"east" | "west", readonly string[]>> = Object.freeze({
+  east: Object.freeze(["hualien", "fengbin", "chenggong", "taitung"]),
+  west: Object.freeze(["fenglin", "guangfu", "yuli", "chishang"]),
+});
+
+/** Legal single Coastal Mountain Range crossings (台11甲 光豐公路 / 台30線 玉長公路). */
+export const CORRIDOR_CROSSING_PAIRS: readonly (readonly [string, string])[] = Object.freeze([
+  Object.freeze(["guangfu", "fengbin"] as const),
+  Object.freeze(["yuli", "chenggong"] as const),
+]);
+
+function corridorOfDepotId(id: string): { corridor: "east" | "west"; index: number } | null {
+  for (const c of ["east", "west"] as const) {
+    const i = CORRIDOR_DEPOT_ORDER[c].indexOf(id);
+    if (i >= 0) return { corridor: c, index: i };
+  }
+  return null;
 }
 
 export interface ContractLegSpec {
@@ -163,6 +185,102 @@ export function generateMultiLegRoute(opts: {
     ? depots.find((d) => d.id === opts.startDepotId) ?? depots[0]
     : depots[Math.floor(rand() * depots.length)];
 
+  // ---- Phase 7: monotonic corridor routing for the real East Taiwan depot set ----
+  // Multi-leg contracts along 台9線 / 台11線 must visit stops in sorted north→south
+  // (or south→north) order and may cross the Coastal Mountain Range at most once,
+  // only via a legal 台11甲 / 台30線 crossing pair (no zig-zag bouncing across the range).
+  const depotById = new Map(depots.map((d) => [d.id, d]));
+  const startPos = corridorOfDepotId(start.id);
+  const allKnown = depots.every((d) => corridorOfDepotId(d.id) !== null);
+  if (startPos && allKnown) {
+    const tryCorridor = (dir: 1 | -1, allowCross: boolean): ContractLegSpec[] => {
+      const legs: ContractLegSpec[] = [];
+      const visited = new Set<string>([start.id]);
+      let curCorridor: "east" | "west" = startPos.corridor;
+      let curIdx = startPos.index;
+      let current = start;
+      let crossed = false;
+      const addLeg = (to: DepotLike): boolean => {
+        const dist = getRouteDistanceM(current.id, to.id);
+        if (dist < 1000) return false;
+        legs.push({
+          fromId: current.id,
+          toId: to.id,
+          distanceM: Math.round(dist),
+          express: !!opts.express,
+          deadlineSec: deadlineSecFor(dist, !!opts.express),
+        });
+        visited.add(to.id);
+        current = to;
+        return true;
+      };
+      while (legs.length < legCount) {
+        const order = CORRIDOR_DEPOT_ORDER[curCorridor];
+        // Collect same-corridor stops further along in the travel direction (sorted monotonic).
+        const same: { depot: DepotLike; idx: number }[] = [];
+        for (let i = curIdx + dir; i >= 0 && i < order.length; i += dir) {
+          const d = depotById.get(order[i]);
+          if (d && !visited.has(d.id)) same.push({ depot: d, idx: i });
+        }
+        // Optionally cross the Coastal Mountain Range once at a legal crossing depot.
+        let crossing: { depot: DepotLike; corridor: "east" | "west"; idx: number } | null = null;
+        if (allowCross && !crossed) {
+          for (const [a, b] of CORRIDOR_CROSSING_PAIRS) {
+            const partnerId = current.id === a ? b : current.id === b ? a : null;
+            if (!partnerId) continue;
+            const p = corridorOfDepotId(partnerId);
+            const pDep = depotById.get(partnerId);
+            if (!p || !pDep || visited.has(partnerId)) continue;
+            // Cross only when it continues the same general north/south direction
+            // (or when no same-corridor stop remains ahead).
+            if (dir === 1 && p.index < curIdx) continue;
+            if (dir === -1 && p.index > curIdx) continue;
+            crossing = { depot: pDep, corridor: p.corridor, idx: p.index };
+            if (same.length === 0) break;
+          }
+        }
+        // Prefer same-corridor stop (sorted); use the single legal crossing when the
+        // remaining same-corridor stops cannot satisfy the requested leg count, or when
+        // the current corridor runs out ahead. This still crosses at most once and keeps
+        // stop order strictly monotonic (no zig-zags).
+        const needCrossForLength = crossing !== null && (legs.length + same.length < legCount);
+        if (same.length > 0 && !needCrossForLength) {
+          const pick = same[0];
+          if (!addLeg(pick.depot)) break;
+          curIdx = pick.idx;
+        } else if (crossing) {
+          if (!addLeg(crossing.depot)) break;
+          crossed = true;
+          curCorridor = crossing.corridor;
+          curIdx = crossing.idx;
+        } else if (same.length > 0) {
+          const pick = same[0];
+          if (!addLeg(pick.depot)) break;
+          curIdx = pick.idx;
+        } else {
+          break;
+        }
+      }
+      return legs;
+    };
+
+    // Try both directions and pick the longest valid monotonic chain (prefer southbound
+    // on ties, matching the real 花蓮→臺東 freight flow). Short-circuit as soon as a
+    // full-length chain is found to keep market generation fast.
+    const south = tryCorridor(1, true);
+    if (south.length >= legCount) return south;
+    const north = tryCorridor(-1, true);
+    const chosen = south.length >= north.length ? south : north;
+    if (chosen.length >= 2) return chosen;
+    // Fall back to a shorter crossing-free monotonic route if crossings were the only option.
+    const southNoCross = tryCorridor(1, false);
+    if (southNoCross.length >= legCount) return southNoCross;
+    const northNoCross = tryCorridor(-1, false);
+    const bestNoCross = southNoCross.length >= northNoCross.length ? southNoCross : northNoCross;
+    if (bestNoCross.length >= 2) return bestNoCross;
+  }
+
+  // ---- Legacy random fallback for synthetic/unknown depot sets (unit tests) ----
   const legs: ContractLegSpec[] = [];
   const visited = new Set<string>([start.id]);
   let current = start;

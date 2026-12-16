@@ -70,7 +70,7 @@ export class DockingModal {
               <div style="font-size:11.5px;opacity:.82">直接前進駛入廣場車格並對準停妥後按 T 脫鉤</div>
             </div>
           </div>
-          <div class="dcReward">+20 XP<small>標準酬勞</small></div>
+          <div class="dcReward">+25 XP<small>標準酬勞</small></div>
         </button>
         <button class="dcOpt" type="button" data-tier="auto_skip" id="dcBtnSkip">
           <div style="display:flex;align-items:center">
@@ -140,7 +140,7 @@ export class DockingModal {
     this.meterRoot.classList.toggle("ready", ev.readyToUncouple);
     this.meterTitleEl.textContent = tier === "skilled_reverse"
       ? "🔄 專業倒車入庫導引 (+90 XP · +25% NT$)"
-      : "🚚 簡易停靠車格導引 (+20 XP)";
+      : "🚚 簡易停靠車格導引 (+25 XP)";
     this.meterGuideEl.textContent = ev.guidanceZh;
     this.meterGuideEl.style.color = ev.colorHex;
 

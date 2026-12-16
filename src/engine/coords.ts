@@ -124,3 +124,18 @@ export function vehicleLocalToWorldXZ(
     z: originZ + fwd.z * localZ + right.z * localX,
   };
 }
+
+
+/**
+ * Phase 7 compass heading (degrees clockwise from North) derived from the truck
+ * CHASSIS forward vector in Babylon LH world coords: N=+Z, E=+X, S=-Z, W=-X.
+ * `Math.atan2(fwd.x, fwd.z)` maps a stopped south-facing truck (fwd = (0,-1)) to 180° => S.
+ */
+export function compassHeadingFromForward(fwdX: number, fwdZ: number): number {
+  return ((Math.atan2(fwdX, fwdZ) * 180) / Math.PI + 360) % 360;
+}
+
+export function compassCardinalFromHeading(deg: number): string {
+  const idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
+  return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][idx];
+}
