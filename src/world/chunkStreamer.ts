@@ -1584,17 +1584,18 @@ export class ChunkStreamer {
     const canopy = MeshBuilder.CreateBox(`fuelCanopy_${fs.id}`, { width: 11.5, height: 1.0, depth: 15.5 }, scene);
     canopy.position.set(fs.x, y + 5.7, fs.z);
     canopy.rotation.y = fs.yaw;
-    canopy.material = reg.getSolid("cpcBlue", "#14539a");
+    // Phase-6: bake solids to the shared vertex-colour material (frees 4 registry materials vs the <90 budget)
+    bakeHexToVertex(canopy, "#14539a", scene);
     meshes.push(canopy);
     shadowCasters.push(canopy);
 
     const stripe = MeshBuilder.CreateBox(`fuelStripe_${fs.id}`, { width: 11.7, height: 0.34, depth: 15.7 }, scene);
     stripe.position.set(fs.x, y + 5.2, fs.z);
     stripe.rotation.y = fs.yaw;
-    stripe.material = reg.getSolid("cpcRed", "#cc2d26");
+    bakeHexToVertex(stripe, "#cc2d26", scene);
     meshes.push(stripe);
 
-    const colMat = reg.getSolid("cpcWhite", "#e6e8ea");
+    const colMat = null; // (baked per-column below)
     const fx = Math.sin(fs.yaw), fz = Math.cos(fs.yaw);
     const rx = Math.cos(fs.yaw), rz = -Math.sin(fs.yaw);
     for (const df of [-4.6, 4.6]) {
@@ -1602,7 +1603,8 @@ export class ChunkStreamer {
         const col = MeshBuilder.CreateBox(`fuelCol_${fs.id}`, { width: 0.55, height: 5.2, depth: 0.55 }, scene);
         col.position.set(fs.x + fx * df + rx * dr, y + 2.6, fs.z + fz * df + rz * dr);
         col.rotation.y = fs.yaw;
-        col.material = colMat;
+        void colMat;
+        bakeHexToVertex(col, "#e6e8ea", scene);
         meshes.push(col);
       }
     }
@@ -1610,7 +1612,7 @@ export class ChunkStreamer {
     const pump = MeshBuilder.CreateBox(`fuelPump_${fs.id}`, { width: 0.9, height: 1.7, depth: 2.2 }, scene);
     pump.position.set(fs.x + rx * 3.2, y + 0.85, fs.z + rz * 3.2);
     pump.rotation.y = fs.yaw;
-    pump.material = reg.getSolid("fuelPumpGreen", "#26824a");
+    bakeHexToVertex(pump, "#26824a", scene);
     meshes.push(pump);
 
     const sign = MeshBuilder.CreatePlane(`fuelSign_${fs.id}`, { width: 5.5, height: 1.1 }, scene);

@@ -155,7 +155,7 @@ export class SimSession {
   // Phase-6: police pull-over, tolls, economy months, tutorial
   private policeStopTimerSec = 0;
   private policeOverSec = new Map<string, number>();
-  private tollCooldownUntilSec = new Map<string, number>();
+  private tollInside = new Set<string>(); // edge-triggered: charge on entry, re-arm on exit
   private economyDayAccumSec = 0;
   private economyDayProgress = 0; // days into current month (persisted via profile.phase6)
   private tutorialStep = -1;
@@ -2236,14 +2236,16 @@ export class SimSession {
       }
     }
 
-    // Toll gantries: drive-through charge (once per pass)
+    // Toll gantries: drive-through charge on entry (re-arms after leaving the gate zone)
     for (const toll of poi.tolls) {
-      if (this.simTimeSec < (this.tollCooldownUntilSec.get(toll.id) ?? 0)) continue;
       const d2 = (truck.x - toll.x) ** 2 + (truck.z - toll.z) ** 2;
-      if (d2 <= toll.radiusM * toll.radiusM) {
-        this.tollCooldownUntilSec.set(toll.id, this.simTimeSec + 90);
+      const inside = d2 <= toll.radiusM * toll.radiusM;
+      if (inside && !this.tollInside.has(toll.id)) {
+        this.tollInside.add(toll.id);
         const paid = this.spendNT(toll.feeNT);
         hud.toast(`🛣 收費站 ${toll.labelZh} — ETC 自動扣款 NT$ ${paid.toLocaleString()}`, "info");
+      } else if (!inside) {
+        this.tollInside.delete(toll.id);
       }
     }
 
