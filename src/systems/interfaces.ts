@@ -85,7 +85,7 @@ export interface IJobSystem {
   accruedPenaltyNT(sim?: SimSnapshotForJob): number;
 }
 
-export type AudioSfxKind = "collision" | "ui" | "fine" | "deliver" | "airBrake" | "couple" | "shift" | "blinker";
+export type AudioSfxKind = "collision" | "ui" | "fine" | "deliver" | "airBrake" | "couple" | "shift" | "blinker" | "gpsChime" | "shutter";
 
 export interface AudioEngineUpdateExtra {
   turboBar?: number;
@@ -108,6 +108,7 @@ export interface IAudioEngine {
     extra?: AudioEngineUpdateExtra,
   ): void;
   playSfx(kind: AudioSfxKind): void;
+  setFuelPump?(active: boolean): void;
   setVolume(volume: number): void;
   setMuted(muted: boolean): void;
   isMuted(): boolean;

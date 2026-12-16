@@ -74,6 +74,7 @@ export interface AudioTelemetrySnapshot {
   turboGain: number;
   retarderGain: number;
   ambience: AmbienceMix;
+  pumpActive?: boolean;
 }
 
 function smoothstep01(t: number): number {
@@ -179,6 +180,11 @@ export class AudioEngine implements IAudioEngine {
   private turboBandpass: BiquadFilterNode | null = null;
   private turboGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  // Phase 7: tactile Web Audio fuel-pump loop (motor hum + fluid nozzle hiss)
+  private pumpSrc: AudioBufferSourceNode | null = null;
+  private pumpOsc: OscillatorNode | null = null;
+  private pumpGain: GainNode | null = null;
+  private pumpActive = false;
 
   private volume: number;
   private muted: boolean;
@@ -416,6 +422,7 @@ export class AudioEngine implements IAudioEngine {
       turboGain: +turboGain.toFixed(4),
       retarderGain: +retarderGain.toFixed(3),
       ambience: amb,
+      pumpActive: this.pumpActive,
     };
 
     if (!this.ctx || !this.masterGain) return;
@@ -527,6 +534,63 @@ export class AudioEngine implements IAudioEngine {
     } catch { /* ignore */ }
   }
 
+  /** Phase 7: continuous audible fuel pump + nozzle fluid loop while holding E to refuel. */
+  setFuelPump(active: boolean): void {
+    const on = !!active;
+    this.pumpActive = on;
+    this.lastTelemetry.pumpActive = on;
+    const ctx = this.ctx;
+    const master = this.masterGain;
+    if (!ctx || !master) return;
+    try {
+      if (on && !this.pumpGain) {
+        const g = ctx.createGain();
+        g.gain.value = 0;
+        g.connect(master);
+        this.pumpGain = g;
+        // Low motor hum
+        const osc = ctx.createOscillator();
+        osc.type = "sawtooth";
+        osc.frequency.value = 58;
+        const oscLp = ctx.createBiquadFilter();
+        oscLp.type = "lowpass";
+        oscLp.frequency.value = 240;
+        const oscG = ctx.createGain();
+        oscG.gain.value = 0.10;
+        osc.connect(oscLp); oscLp.connect(oscG); oscG.connect(g);
+        osc.start();
+        this.pumpOsc = osc;
+        // Fluid/nozzle hiss from looping noise
+        if (this.noiseBuffer) {
+          const src = ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          src.loop = true;
+          const bp = ctx.createBiquadFilter();
+          bp.type = "bandpass";
+          bp.frequency.value = 520;
+          bp.Q.value = 0.9;
+          const ng = ctx.createGain();
+          ng.gain.value = 0.16;
+          src.connect(bp); bp.connect(ng); ng.connect(g);
+          src.start();
+          this.pumpSrc = src;
+        }
+      }
+      if (this.pumpGain) {
+        const now = ctx.currentTime;
+        this.pumpGain.gain.cancelScheduledValues(now);
+        this.pumpGain.gain.setTargetAtTime(on ? 0.42 : 0, now, 0.06);
+        if (!on) {
+          const oldSrc = this.pumpSrc, oldOsc = this.pumpOsc, oldG = this.pumpGain;
+          this.pumpSrc = null; this.pumpOsc = null; this.pumpGain = null;
+          window.setTimeout(() => {
+            try { oldSrc?.stop(); oldOsc?.stop(); oldG?.disconnect(); } catch { /* ignore */ }
+          }, 220);
+        }
+      }
+    } catch { /* ignore audio errors */ }
+  }
+
   playSfx(kind: AudioSfxKind): void {
     if (!this.ctx || !this.masterGain || this.muted || this.volume <= 0.01) return;
     try {
@@ -553,6 +617,47 @@ export class AudioEngine implements IAudioEngine {
         g.connect(this.masterGain);
         osc.start(now);
         osc.stop(now + 0.032);
+        return;
+      }
+
+      if (kind === "gpsChime") {
+        // Clean ETS2-style two-tone GPS proximity chime (880 Hz -> 1174.7 Hz)
+        for (const [freq, off, dur] of [[880, 0, 0.16], [1174.66, 0.14, 0.26]] as [number, number, number][]) {
+          const o = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          o.type = "sine";
+          o.frequency.setValueAtTime(freq, now + off);
+          g.gain.setValueAtTime(0.0001, now + off);
+          g.gain.exponentialRampToValueAtTime(0.16, now + off + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.0008, now + off + dur);
+          o.connect(g); g.connect(this.masterGain);
+          o.start(now + off); o.stop(now + off + dur + 0.02);
+        }
+        return;
+      }
+      if (kind === "shutter") {
+        // 60 ms camera shutter click: sharp filtered noise burst + mechanical tick
+        if (this.noiseBuffer) {
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const bp = this.ctx.createBiquadFilter();
+          bp.type = "bandpass";
+          bp.frequency.value = 2400;
+          bp.Q.value = 1.6;
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.16, now);
+          g.gain.exponentialRampToValueAtTime(0.0008, now + 0.07);
+          src.connect(bp); bp.connect(g); g.connect(this.masterGain);
+          src.start(now, 0, 0.08);
+        }
+        const tick = this.ctx.createOscillator();
+        const tg = this.ctx.createGain();
+        tick.type = "square";
+        tick.frequency.setValueAtTime(1750, now);
+        tg.gain.setValueAtTime(0.05, now);
+        tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.03);
+        tick.connect(tg); tg.connect(this.masterGain);
+        tick.start(now); tick.stop(now + 0.035);
         return;
       }
 

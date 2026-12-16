@@ -97,6 +97,14 @@ async function init(): Promise<void> {
       return;
     }
     const b = session.binds();
+    // Phase 7: citation/inspection slip modal captures [Enter/E/Esc] acknowledgement first
+    if (session.citationOpen) {
+      if (e.code === "Enter" || e.code === b.interact || e.code === "KeyE" || e.code === "Escape") {
+        e.preventDefault();
+        session.acknowledgeCitation();
+      }
+      return;
+    }
     const gameKeys = [
       b.throttle, b.brake, b.steerLeft, b.steerRight, b.handbrake,
       b.hudMirrors, b.seatAdjust, b.freightMarket, b.garage, b.routeAdvisorMode, b.routeAdvisorTab,
@@ -322,8 +330,8 @@ async function init(): Promise<void> {
     setLookOffset: (yawRad: number, pitchRad: number, immediate = true) => cameraRig.setLookOffset(yawRad, pitchRad, immediate),
     resetLook: () => cameraRig.resetLook(true),
     snapCamera: () => cameraRig.snapChase(session.cameraAnchor()),
-    setCamOverride: (px: number, py: number, pz: number, tx: number, ty: number, tz: number) =>
-      cameraRig.setOverride(px, py, pz, tx, ty, tz),
+    setCamOverride: (px: number, py: number, pz: number, tx: number, ty: number, tz: number, fovRad?: number) =>
+      cameraRig.setOverride(px, py, pz, tx, ty, tz, fovRad),
     clearCamOverride: () => cameraRig.clearOverride(),
     simulatePad: (partial: Parameters<GamepadReader["simulate"]>[0]) => pad.simulate(partial ?? null),
     padState: () => session.padState,
@@ -374,6 +382,8 @@ async function init(): Promise<void> {
     teleportToPoi: (kind: string, id?: string) => session.teleportToPoi(kind as never, id),
     phase6: () => session.getPhase6Debug(),
     setPoliceAlert: (on: boolean) => world.poiSystem.setPoliceAlert(on),
+    acknowledgeCitation: () => session.acknowledgeCitation(),
+    setClockHours: (h: number) => { session.setTimeOfDay(h); return world.poiSystem.getState(); },
     exportProfile: () => profile.exportJSON(),
     importProfile: (json: string) => profile.importJSON(json),
     listProfiles: () => profile.listSlots(),
