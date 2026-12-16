@@ -214,17 +214,19 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     const y = clampedY(px, pz, c.y, 0.6);
     checkpoints.push({ id: cs.id, labelZh: cs.labelZh, x: c.x, y: c.y, z: c.z, yaw: c.yaw, radiusM: 45, limitKmh: cs.limitKmh });
     // patrol car (merged boxes; lightbar halves kept separate for flashing)
-    const carYaw = c.yaw + Math.PI / 2;
+    // NOTE: yaw = road yaw (length along the road). The original +90° put
+    // the car broadside across the shoulder — a flat slab in stills.
+    const carYaw = c.yaw;
     const cxp = px, czp = pz;
     box(`${cs.id}_carBody`, 1.9, 0.62, 4.6, cxp, y + 0.92, czp, carYaw, "#eef1f3");
     box(`${cs.id}_carCabin`, 1.7, 0.55, 2.3, cxp, y + 1.48, czp - c.tz * 0.2, carYaw, "#1d2f45");
     box(`${cs.id}_carStripe`, 1.94, 0.2, 4.64, cxp, y + 1.02, czp, carYaw, "#1c4ed8");
     box(`${cs.id}_carNose`, 1.86, 0.4, 0.5, cxp + Math.sin(carYaw) * 2.45, y + 0.85, czp + Math.cos(carYaw) * 2.45, carYaw, "#eef1f3");
-    for (const [wx, wz] of [[-0.85, -1.5], [0.85, -1.5], [-0.85, 1.5], [0.85, 1.5]]) {
-      box(`${cs.id}_wheel${wx}_${wz}`, 0.34, 0.95, 0.34, cxp + Math.cos(carYaw) * wx + Math.sin(carYaw) * wz, y + 0.38, czp - Math.sin(carYaw) * wx + Math.cos(carYaw) * wz, carYaw, "#14171c");
+    for (const [wx, wz] of [[-1.0, -1.5], [1.0, -1.5], [-1.0, 1.5], [1.0, 1.5]]) {
+      box(`${cs.id}_wheel${wx}_${wz}`, 0.36, 0.8, 0.36, cxp + Math.cos(carYaw) * wx + Math.sin(carYaw) * wz, y + 0.4, czp - Math.sin(carYaw) * wx + Math.cos(carYaw) * wz, carYaw, "#14171c");
     }
-    const lbB = box(`${cs.id}_lightBlue`, 0.62, 0.22, 1.0, cxp - Math.cos(carYaw) * 0.42, y + 1.88, czp + Math.sin(carYaw) * 0.42, carYaw, "#2d6bff", true);
-    const lbR = box(`${cs.id}_lightRed`, 0.62, 0.22, 1.0, cxp + Math.cos(carYaw) * 0.42, y + 1.88, czp - Math.sin(carYaw) * 0.42, carYaw, "#ff3b30", true);
+    const lbB = box(`${cs.id}_lightBlue`, 0.58, 0.22, 0.42, cxp - Math.cos(carYaw) * 0.31, y + 1.88, czp + Math.sin(carYaw) * 0.31, carYaw, "#2d6bff", true);
+    const lbR = box(`${cs.id}_lightRed`, 0.58, 0.22, 0.42, cxp + Math.cos(carYaw) * 0.31, y + 1.88, czp - Math.sin(carYaw) * 0.31, carYaw, "#ff3b30", true);
     policeLightbarsBlue.push(lbB);
     policeLightbarsRed.push(lbR);
     // checkpoint booth + cones (booth sits downstream of the car so the patrol car reads first)
@@ -235,7 +237,11 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     for (let i = 0; i < 4; i++) {
       const kx = c.x + c.tx * (i - 1.5) * 7 + c.ox * 7.4;
       const kz = c.z + c.tz * (i - 1.5) * 7 + c.oz * 7.4;
-      box(`${cs.id}_cone${i}`, 0.42, 0.72, 0.42, kx, clampedY(kx, kz, c.y, 0.5) + 0.36, kz, c.yaw, "#eb5a1e");
+      const cone = MeshBuilder.CreateCylinder(`${cs.id}_cone${i}`, { diameterTop: 0.14, diameterBottom: 0.52, height: 0.75, tessellation: 10 }, scene);
+      cone.position.set(kx, clampedY(kx, kz, c.y, 0.5) + 0.37, kz);
+      cone.rotation.y = c.yaw;
+      bakeHexToVertex(cone, "#eb5a1e", scene);
+      solidParts.push(cone);
     }
   }
 
