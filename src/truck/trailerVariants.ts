@@ -98,6 +98,15 @@ export function trailerVariantForCargo(cargoZh: string, cargoEn = ""): TrailerVa
     text.includes("原木") ||
     text.includes("板材") ||
     text.includes("木材") ||
+    text.includes("大梁") ||
+    text.includes("混凝土") ||
+    text.includes("玻璃") ||
+    text.includes("葉片") ||
+    text.includes("風機") ||
+    text.includes("glass") ||
+    text.includes("turbine") ||
+    text.includes("blade") ||
+    text.includes("oversize") ||
     text.includes("marble") ||
     text.includes("timber") ||
     text.includes("lumber") ||

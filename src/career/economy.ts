@@ -8,7 +8,7 @@
 
 import { cargoPenaltyNT, fatiguePenaltyNT, SIM_CONFIG } from "../sim";
 
-export type CargoModifier = "coldChain" | "fragile" | "urgent" | "heavy" | "highValue";
+export type CargoModifier = "coldChain" | "fragile" | "urgent" | "heavy" | "highValue" | "oversize";
 
 export type JobMode = "freight" | "quick";
 
@@ -143,6 +143,7 @@ export const MODIFIER_LABELS: Readonly<Record<CargoModifier, { zh: string; en: s
     urgent: { zh: "急件", en: "Urgent", color: "#e84c3d", payRate: 0.16 },
     heavy: { zh: "重載", en: "Heavy", color: "#9c6fe4", payRate: 0.12 },
     highValue: { zh: "高價值", en: "High-Value", color: "#e0b532", payRate: 0.18 },
+    oversize: { zh: "超限大件", en: "Oversize", color: "#d94f70", payRate: 0.22 },
   });
 
 export interface ContractPayInput {
@@ -286,6 +287,12 @@ export interface DeliverySettlementInput {
   finesNT: number;
   /** Quick Jobs reimburse fuel/repair spent during the trip. */
   quickJobReimbursedNT?: number;
+  /** Phase-6: general (all-modes) delivery deadline in seconds; null = no deadline. */
+  deadlineSec?: number | null;
+  /** Phase-6: express leg — beating the deadline pays a bonus. */
+  express?: boolean;
+  /** Phase-6: cargo-damage claim (NT$) deducted on top of the %-of-pay penalty. */
+  damageClaimNT?: number;
 }
 
 export interface DeliverySettlement {
@@ -299,6 +306,10 @@ export interface DeliverySettlement {
   cargoPenaltyNT: number;
   fatiguePenaltyNT: number;
   finesNT: number;
+  /** Phase-6 lines (0 unless the phase-6 inputs above are supplied). */
+  expressBonusNT: number;
+  deadlineLatePenaltyNT: number;
+  damageClaimNT: number;
   netPayNT: number;
   baseXp: number;
   dockingXp: number;
@@ -329,16 +340,27 @@ export function computeDeliverySettlement(inp: DeliverySettlementInput): Deliver
 
   const reimbursedNT = inp.mode === "quick" ? Math.max(0, Math.round(inp.quickJobReimbursedNT ?? 0)) : 0;
 
+  // Phase-6: express bonus / general deadline late penalty (legacy calls omit
+  // these inputs, so both stay 0 and old NET invariants hold exactly).
+  const deadlineSec = inp.deadlineSec ?? null;
+  const expressBonusNT = inp.express && deadlineSec !== null && inp.elapsedSec <= deadlineSec
+    ? Math.round((inp.basePayNT * 0.12) / 50) * 50
+    : 0;
+  const deadlineLatePenaltyNT = deadlineSec !== null && inp.elapsedSec > deadlineSec
+    ? Math.min(Math.round(inp.basePayNT * 0.2), Math.round((inp.elapsedSec - deadlineSec) * 15))
+    : 0;
+  const damageClaimNT = Math.max(0, Math.round(inp.damageClaimNT ?? 0));
+
   // Keep grossPayNT exact sum of credited pay lines so itemised NET matches legacy invariants:
-  // NET = max(0, gross - cargoPenalty - fatiguePenalty - fines)
+  // NET = max(0, gross - cargoPenalty - fatiguePenalty - fines - damageClaim)
   const grossPayNT = Math.max(
     0,
-    Math.round(inp.basePayNT + inp.skillBonusNT + dockingBonusNT + onTimeBonusNT + reimbursedNT - urgentLatePenaltyNT),
+    Math.round(inp.basePayNT + inp.skillBonusNT + dockingBonusNT + onTimeBonusNT + reimbursedNT + expressBonusNT - urgentLatePenaltyNT - deadlineLatePenaltyNT),
   );
   const cargoPen = cargoPenaltyNT(grossPayNT, inp.cargoDamagePct);
   const fatiguePen = fatiguePenaltyNT(grossPayNT, inp.fatiguePct);
   const fines = Math.max(0, Math.round(inp.finesNT));
-  const netPayNT = Math.max(0, grossPayNT - cargoPen - fatiguePen - fines);
+  const netPayNT = Math.max(0, grossPayNT - cargoPen - fatiguePen - fines - damageClaimNT);
 
   const cleanHaulXp = inp.cargoDamagePct < 0.5 && fines === 0 ? 35 : 0;
   const totalXp = Math.max(10, Math.round(inp.baseXp + dockingXp + perfectDockXp + cleanHaulXp));
@@ -360,6 +382,9 @@ export function computeDeliverySettlement(inp: DeliverySettlementInput): Deliver
     cargoPenaltyNT: cargoPen,
     fatiguePenaltyNT: fatiguePen,
     finesNT: fines,
+    expressBonusNT,
+    deadlineLatePenaltyNT,
+    damageClaimNT,
     netPayNT,
     baseXp: inp.baseXp,
     dockingXp,

@@ -14,6 +14,12 @@
 import type { TrailerVariant } from "../truck/trailerVariants";
 import { DISTANCE_SCALE_KM } from "../sim";
 import {
+  deadlineSecFor,
+  generateMultiLegRoute,
+  isCargoUnlocked,
+  requiredLevelForModifiers,
+} from "./phase6";
+import {
   computeContractPay,
   urgentDeadlineMultiplier,
   type CargoModifier,
@@ -182,7 +188,60 @@ export const EAST_TAIWAN_CARGOS: readonly CargoCatalogItem[] = Object.freeze([
     modifiers: ["heavy"],
     preferredOrigins: ["fengbin", "chenggong", "yuli"],
   },
+
+  // ---- Phase-6 level-gated classes (fragile Lv2 · cold-chain premium Lv4 · oversize Lv6) ----
+  {
+    id: "cargo_glass_panels",
+    cargoZh: "建築玻璃帷幕板",
+    cargoEn: "Architectural Glass Curtain Panels",
+    trailer: "flatbed",
+    massTonnes: 16,
+    modifiers: ["fragile", "highValue"],
+    preferredOrigins: ["hualien", "taitung"],
+  },
+  {
+    id: "cargo_premium_seafood",
+    cargoZh: "成功特級海鮮冷鏈",
+    cargoEn: "Premium Seafood Cold-Chain Export",
+    trailer: "reefer",
+    massTonnes: 18,
+    modifiers: ["coldChain", "highValue", "urgent"],
+    preferredOrigins: ["chenggong", "hualien"],
+  },
+  {
+    id: "cargo_turbine_blade",
+    cargoZh: "風機葉片超限大件",
+    cargoEn: "Wind Turbine Blade Oversize Load",
+    trailer: "flatbed",
+    massTonnes: 26,
+    modifiers: ["heavy", "oversize", "fragile"],
+    preferredOrigins: ["hualien", "taitung"],
+  },
+  {
+    id: "cargo_prestressed_girder",
+    cargoZh: "預力混凝土大梁",
+    cargoEn: "Prestressed Concrete Girder",
+    trailer: "flatbed",
+    massTonnes: 34,
+    modifiers: ["heavy", "oversize"],
+    preferredOrigins: ["hualien", "fenglin", "yuli"],
+  },
 ]);
+
+export interface FreightLeg {
+  readonly fromId: string;
+  readonly toId: string;
+  readonly fromZh: string;
+  readonly toZh: string;
+  readonly distanceM: number;
+  readonly distanceKmShown: number;
+  readonly basePayNT: number;
+  readonly skillBonusNT: number;
+  readonly estimatedPayNT: number;
+  readonly baseXp: number;
+  readonly deadlineSec: number;
+  readonly express: boolean;
+}
 
 export interface MarketDepotLike {
   readonly id: string;
@@ -212,6 +271,14 @@ export interface FreightContract {
   readonly baseXp: number;
   /** Urgent deadline in sim seconds (null for non-urgent contracts). */
   readonly urgentDeadlineSec: number | null;
+  /** Phase-6: general delivery deadline (seconds from leg start; null = none). */
+  readonly deadlineSec?: number | null;
+  /** Phase-6: express contract (tighter deadline, on-time bonus). */
+  readonly express?: boolean;
+  /** Phase-6: minimum driver level for this cargo class. */
+  readonly requiredLevel?: number;
+  /** Phase-6: multi-leg route (2–4 legs); undefined = single direct leg. */
+  readonly legs?: readonly FreightLeg[];
 }
 
 export interface FreightMarketFilter {
@@ -247,8 +314,13 @@ export function generateFreightMarket(opts: {
   skills?: SkillRanks;
   seed?: number;
   count?: number;
+  /** Phase-6: informational — contracts carry requiredLevel; Jobs rejects locked accepts. Board shows locks. */
+  driverLevel?: number;
 }): FreightContract[] {
   const { depots, getRouteDistanceM, skills } = opts;
+  void isCargoUnlocked;
+  const cargoPool = EAST_TAIWAN_CARGOS;
+  const depotZh = new Map(depots.map((d) => [d.id, d.nameZh]));
   if (depots.length < 2) return [];
 
   const targetCount = Math.max(12, opts.count ?? 16);
@@ -256,8 +328,8 @@ export function generateFreightMarket(opts: {
   const contracts: FreightContract[] = [];
   const usedPairs = new Set<string>();
 
-  // Guarantee all 16 authentic cargos & all 8 depots & all 4 trailers appear cleanly
-  const shuffledCargos = [...EAST_TAIWAN_CARGOS];
+  // Shuffle the (level-filtered) cargo pool so all unlocked cargos & trailers appear
+  const shuffledCargos = [...cargoPool];
   for (let i = shuffledCargos.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
     const tmp = shuffledCargos[i];
@@ -294,7 +366,22 @@ export function generateFreightMarket(opts: {
     }
     usedPairs.add(`${mode}:${fromDep.id}->${toDep.id}`);
 
-    const distanceM = Math.max(1000, getRouteDistanceM(fromDep.id, toDep.id));
+    // Phase-6: every 4th contract is a multi-leg tour (2–4 legs through several depots)
+    const wantMultiLeg = idx % 4 === 3;
+    const routeLegs = wantMultiLeg
+      ? generateMultiLegRoute({
+          depots,
+          getRouteDistanceM,
+          seed: (opts.seed ?? 42024) * 31 + idx * 977,
+          legCount: 2 + (idx % 3),
+          startDepotId: fromDep.id,
+          express: cargo.modifiers.includes("urgent"),
+        })
+      : [];
+    const effectiveToDep = routeLegs.length >= 2 ? depots.find((d) => d.id === routeLegs[routeLegs.length - 1].toId) ?? toDep : toDep;
+    const distanceM = routeLegs.length >= 2
+      ? routeLegs.reduce((s, l) => s + l.distanceM, 0)
+      : Math.max(1000, getRouteDistanceM(fromDep.id, effectiveToDep.id));
     const distanceKmShown = +(distanceM * DISTANCE_SCALE_KM).toFixed(1);
     const pay = computeContractPay({
       distanceKmShown,
@@ -310,8 +397,38 @@ export function generateFreightMarket(opts: {
       ? Math.round(baseUrgentSec * (skills ? urgentDeadlineMultiplier(skills) : 1))
       : null;
 
+    // Per-leg pay split for multi-leg contracts (sum of legs == contract estimate)
+    let legs: FreightLeg[] | undefined;
+    let legBaseTotal = pay.basePayNT;
+    let legSkillTotal = pay.skillBonusNT;
+    if (routeLegs.length >= 2) {
+      legs = routeLegs.map((l, li) => {
+        const last = li === routeLegs.length - 1;
+        const legKm = +(l.distanceM * DISTANCE_SCALE_KM).toFixed(1);
+        const frac = distanceM > 0 ? l.distanceM / distanceM : 0;
+        const legPay = last
+          ? { basePayNT: Math.max(0, legBaseTotal), skillBonusNT: Math.max(0, legSkillTotal) }
+          : {
+              basePayNT: Math.round((pay.basePayNT * frac) / 50) * 50,
+              skillBonusNT: Math.round((pay.skillBonusNT * frac) / 50) * 50,
+            };
+        legBaseTotal -= legPay.basePayNT;
+        legSkillTotal -= legPay.skillBonusNT;
+        const legXp = Math.round(45 + legKm * 4.2 + cargo.massTonnes * 1.4 + cargo.modifiers.length * 18 + (mode === "freight" ? 25 : 0));
+        return {
+          fromId: l.fromId, toId: l.toId,
+          fromZh: depotZh.get(l.fromId) ?? l.fromId, toZh: depotZh.get(l.toId) ?? l.toId,
+          distanceM: l.distanceM, distanceKmShown: legKm,
+          basePayNT: legPay.basePayNT, skillBonusNT: legPay.skillBonusNT,
+          estimatedPayNT: legPay.basePayNT + legPay.skillBonusNT,
+          baseXp: legXp, deadlineSec: l.deadlineSec, express: l.express,
+        };
+      });
+    }
+    const isExpress = !!legs?.[0]?.express || cargo.modifiers.includes("urgent");
     contracts.push({
-      id: `ct_${(opts.seed ?? 1)}_${idx}_${fromDep.id}_${toDep.id}`,
+      id: `ct_${(opts.seed ?? 1)}_${idx}_${fromDep.id}_${effectiveToDep.id}`,
+      legs,
       mode,
       cargoId: cargo.id,
       cargoZh: cargo.cargoZh,
@@ -321,8 +438,8 @@ export function generateFreightMarket(opts: {
       modifiers: [...cargo.modifiers],
       fromId: fromDep.id,
       fromZh: fromDep.nameZh,
-      toId: toDep.id,
-      toZh: toDep.nameZh,
+      toId: effectiveToDep.id,
+      toZh: effectiveToDep.nameZh,
       distanceM: Math.round(distanceM),
       distanceKmShown,
       basePayNT: pay.basePayNT,
@@ -331,6 +448,9 @@ export function generateFreightMarket(opts: {
       payPerKmNT: pay.payPerKmNT,
       baseXp: pay.baseXp,
       urgentDeadlineSec,
+      deadlineSec: deadlineSecFor(distanceM, isExpress),
+      express: isExpress,
+      requiredLevel: requiredLevelForModifiers(cargo.modifiers),
     });
   }
 
@@ -338,7 +458,7 @@ export function generateFreightMarket(opts: {
   const requiredTrailers: TrailerVariant[] = ["reefer", "container", "flatbed", "tipper"];
   for (const tv of requiredTrailers) {
     if (!contracts.some((c) => c.trailer === tv)) {
-      const sample = EAST_TAIWAN_CARGOS.find((c) => c.trailer === tv)!;
+      const sample = cargoPool.find((c) => c.trailer === tv) ?? EAST_TAIWAN_CARGOS.find((c) => c.trailer === tv)!;
       const fromDep = depots[0];
       const toDep = depots[depots.length - 1];
       const distanceM = Math.max(1200, getRouteDistanceM(fromDep.id, toDep.id));
