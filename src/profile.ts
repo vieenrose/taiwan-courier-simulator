@@ -30,10 +30,20 @@ import {
   type PaintId,
   type AccessoryId,
 } from "./career/garage";
+import {
+  defaultBankState,
+  ACHIEVEMENTS,
+  TRUCK_MODELS,
+  type BankState,
+  type HiredDriver,
+  type TruckModelId,
+} from "./career/phase6";
 
 export const LEGACY_PROFILE_KEY = "tts-profile-v1";
-export const PROFILE_KEY = "tts-profile-v2";
-export const PROFILE_VERSION = 2;
+export const PROFILE_V2_KEY = "tts-profile-v2";
+export const PROFILE_KEY = "tts-profile-v3";
+export const PROFILE_SLOTS_INDEX_KEY = "tts-profiles-index-v3";
+export const PROFILE_VERSION = 3;
 export { TANK_CAPACITY_LITRES };
 
 export type CameraModePref = "chase" | "cab";
@@ -50,6 +60,7 @@ export interface Keybinds {
   freightMarket: string; garage: string; routeAdvisorMode: string; routeAdvisorTab: string;
   interact: string; camera: string; worldMap: string; pause: string;
   reset: string; horn: string; mute: string; photo: string;
+  career: string;
 }
 
 export const DEFAULT_KEYBINDS: Keybinds = {
@@ -64,6 +75,7 @@ export const DEFAULT_KEYBINDS: Keybinds = {
   freightMarket: "KeyJ", garage: "F5", routeAdvisorMode: "F3", routeAdvisorTab: "Tab",
   interact: "KeyE", camera: "KeyC", worldMap: "KeyM", pause: "KeyP",
   reset: "Backspace", horn: "KeyH", mute: "KeyN", photo: "KeyF",
+  career: "Digit7",
 };
 
 export interface CareerProfile {
@@ -73,8 +85,40 @@ export interface CareerProfile {
   skills: SkillRanks;
 }
 
+export interface Phase6ProfileData {
+  bank: BankState;
+  ownedGarages: string[]; // depot ids where a garage/depot base is owned (monthly depot fees)
+  trucksOwned: TruckModelId[];
+  currentTruckModel: TruckModelId;
+  hiredDrivers: HiredDriver[];
+  achievements: string[];
+  cleanDeliveries: number;
+  multiLegTripsCompleted: number;
+  expressOnTimeDeliveries: number;
+  tutorialDone: boolean;
+  monthsCharged: number;
+}
+
+export function defaultPhase6(): Phase6ProfileData {
+  return {
+    bank: defaultBankState(),
+    ownedGarages: [],
+    trucksOwned: ["formosa_460"],
+    currentTruckModel: "formosa_460",
+    hiredDrivers: [],
+    achievements: [],
+    cleanDeliveries: 0,
+    multiLegTripsCompleted: 0,
+    expressOnTimeDeliveries: 0,
+    tutorialDone: false,
+    monthsCharged: 0,
+  };
+}
+
 export interface ProfileData {
   version: number;
+  /** Phase-6 career depth (bank, trucks, hired drivers, achievements). */
+  phase6: Phase6ProfileData;
   money: number; // NT$, may go slightly negative from tow fees in debt
   lifetime: { deliveries: number; totalEarningsNT: number; totalDistanceKm: number };
   career: CareerProfile;
@@ -107,6 +151,7 @@ export interface ProfileData {
 export function defaultProfile(): ProfileData {
   return {
     version: PROFILE_VERSION,
+    phase6: defaultPhase6(),
     money: 5000, // starting float so a new driver can pay for fuel/repairs
     lifetime: { deliveries: 0, totalEarningsNT: 0, totalDistanceKm: 0 },
     career: {
@@ -266,30 +311,118 @@ export function sanitizeProfile(raw: unknown): ProfileData {
   d.vehicle.fuelLitres = num(veh.fuelLitres, TANK_CAPACITY_LITRES, 0, TANK_CAPACITY_LITRES);
   d.vehicle.truckDamagePct = num(veh.truckDamagePct, 0, 0, 100);
   d.vehicle.fatiguePct = num(veh.fatiguePct, 0, 0, 100);
+
+  // Phase-6 career depth (v2 -> v3 migration: all defaults, zero data loss above)
+  const p6 = (r.phase6 ?? {}) as Record<string, any>;
+  const bank = (p6.bank ?? {}) as Record<string, any>;
+  d.phase6.bank.loanPrincipalNT = Math.round(num(bank.loanPrincipalNT, 0, 0, 2_000_000));
+  d.phase6.bank.monthsElapsed = Math.floor(num(bank.monthsElapsed, 0, 0, 100000));
+  d.phase6.bank.totalInterestPaidNT = Math.round(num(bank.totalInterestPaidNT, 0, 0, 1e12));
+  const validTruckIds = new Set<string>(TRUCK_MODELS.map((t) => t.id));
+  const ownedTrucks = filterValidUnique<TruckModelId>(p6.trucksOwned, validTruckIds, ["formosa_460"]);
+  d.phase6.trucksOwned = ownedTrucks;
+  d.phase6.currentTruckModel = typeof p6.currentTruckModel === "string" && ownedTrucks.includes(p6.currentTruckModel as TruckModelId)
+    ? (p6.currentTruckModel as TruckModelId)
+    : "formosa_460";
+  if (Array.isArray(p6.ownedGarages)) {
+    d.phase6.ownedGarages = [...new Set(p6.ownedGarages.filter((g: unknown) => typeof g === "string" && /^[a-z0-9_]+$/.test(g as string)))].slice(0, 16);
+  }
+  if (Array.isArray(p6.hiredDrivers)) {
+    d.phase6.hiredDrivers = (p6.hiredDrivers as any[])
+      .filter((x) => x && typeof x === "object")
+      .slice(0, 8)
+      .map((x, i) => ({
+        id: typeof x.id === "string" && x.id ? x.id : `drv_custom_${i}`,
+        nameZh: typeof x.nameZh === "string" && x.nameZh ? x.nameZh.slice(0, 16) : "駕駛",
+        nameEn: typeof x.nameEn === "string" && x.nameEn ? x.nameEn.slice(0, 24) : "Driver",
+        wagePerMonthNT: Math.round(num(x.wagePerMonthNT, 50000, 0, 1e7)),
+        skill: Math.floor(num(x.skill, 2, 1, 5)),
+        active: typeof x.active === "boolean" ? x.active : true,
+      }));
+  }
+  const validAch = new Set<string>(ACHIEVEMENTS.map((a) => a.id));
+  if (Array.isArray(p6.achievements)) {
+    d.phase6.achievements = [...new Set(p6.achievements.filter((a: unknown) => typeof a === "string" && validAch.has(a as string)))] as string[];
+  }
+  d.phase6.cleanDeliveries = Math.floor(num(p6.cleanDeliveries, 0, 0, 1e9));
+  d.phase6.multiLegTripsCompleted = Math.floor(num(p6.multiLegTripsCompleted, 0, 0, 1e9));
+  d.phase6.expressOnTimeDeliveries = Math.floor(num(p6.expressOnTimeDeliveries, 0, 0, 1e9));
+  d.phase6.tutorialDone = bool(p6.tutorialDone, false);
+  d.phase6.monthsCharged = Math.floor(num(p6.monthsCharged, 0, 0, 100000));
   return d;
 }
 
+export interface ProfileSlotInfo {
+  id: string;
+  name: string;
+  updatedAt: number;
+}
+
+interface SlotsIndex {
+  slots: ProfileSlotInfo[];
+  activeId: string;
+}
+
+export function profileSlotKey(id: string): string {
+  return `tts-profile-slot-${id}`;
+}
+
+/**
+ * Multi-profile store (Phase 6): several named career slots in localStorage,
+ * v1/v2 single-save migration into the default slot, JSON export/import.
+ * The active slot is mirrored to the v3/v2/v1 keys for legacy tooling.
+ */
 export class ProfileStore {
   data: ProfileData;
+  activeSlotId = "default";
+  activeSlotName = "我的生涯 My Career";
 
   constructor() {
     this.data = this.load();
   }
 
+  private readIndex(): SlotsIndex {
+    try {
+      const raw = localStorage.getItem(PROFILE_SLOTS_INDEX_KEY);
+      if (raw) {
+        const idx = JSON.parse(raw) as SlotsIndex;
+        if (idx && Array.isArray(idx.slots) && idx.slots.length > 0) {
+          return {
+            slots: idx.slots.filter((s) => s && typeof s.id === "string").map((s) => ({
+              id: s.id, name: typeof s.name === "string" && s.name ? s.name : s.id,
+              updatedAt: typeof s.updatedAt === "number" ? s.updatedAt : 0,
+            })),
+            activeId: typeof idx.activeId === "string" ? idx.activeId : idx.slots[0].id,
+          };
+        }
+      }
+    } catch { /* fall through */ }
+    return { slots: [{ id: "default", name: "我的生涯 My Career", updatedAt: 0 }], activeId: "default" };
+  }
+
+  private writeIndex(idx: SlotsIndex): void {
+    try { localStorage.setItem(PROFILE_SLOTS_INDEX_KEY, JSON.stringify(idx)); } catch { /* ignore */ }
+  }
+
+  listSlots(): ProfileSlotInfo[] {
+    return this.readIndex().slots;
+  }
+
   load(): ProfileData {
     try {
-      const rawV2 = localStorage.getItem(PROFILE_KEY);
-      if (rawV2) {
-        return sanitizeProfile(JSON.parse(rawV2));
-      }
-      // Clean v1 -> v2 migration when legacy save exists
-      const rawV1 = localStorage.getItem(LEGACY_PROFILE_KEY);
-      if (rawV1) {
-        const migrated = sanitizeProfile(JSON.parse(rawV1));
-        try {
-          localStorage.setItem(PROFILE_KEY, JSON.stringify(migrated));
-        } catch { /* ignore */ }
-        return migrated;
+      const idx = this.readIndex();
+      this.activeSlotId = idx.slots.some((s) => s.id === idx.activeId) ? idx.activeId : idx.slots[0].id;
+      this.activeSlotName = idx.slots.find((s) => s.id === this.activeSlotId)?.name ?? this.activeSlotId;
+      const rawSlot = localStorage.getItem(profileSlotKey(this.activeSlotId));
+      if (rawSlot) return sanitizeProfile(JSON.parse(rawSlot));
+      // v3 single-save, then v2, then v1 — all sanitize-migrate to v3 cleanly.
+      for (const key of [PROFILE_KEY, PROFILE_V2_KEY, LEGACY_PROFILE_KEY]) {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const migrated = sanitizeProfile(JSON.parse(raw));
+          try { localStorage.setItem(profileSlotKey(this.activeSlotId), JSON.stringify(migrated)); } catch { /* ignore */ }
+          return migrated;
+        }
       }
       return defaultProfile();
     } catch {
@@ -300,16 +433,88 @@ export class ProfileStore {
   save(): void {
     try {
       const serialized = JSON.stringify(this.data);
+      localStorage.setItem(profileSlotKey(this.activeSlotId), serialized);
       localStorage.setItem(PROFILE_KEY, serialized);
-      // Mirror to legacy key for backward compatibility with Phase 0-3 tools/tests
+      localStorage.setItem(PROFILE_V2_KEY, serialized);
       localStorage.setItem(LEGACY_PROFILE_KEY, serialized);
+      const idx = this.readIndex();
+      const slot = idx.slots.find((s) => s.id === this.activeSlotId);
+      if (slot) { slot.updatedAt = Date.now(); slot.name = this.activeSlotName; }
+      else idx.slots.push({ id: this.activeSlotId, name: this.activeSlotName, updatedAt: Date.now() });
+      idx.activeId = this.activeSlotId;
+      this.writeIndex(idx);
     } catch { /* private mode etc. */ }
+  }
+
+  /** Create a fresh slot and switch to it. Returns the new slot id. */
+  createSlot(name: string): string {
+    const clean = (name || "新生涯 New Career").trim().slice(0, 32) || "新生涯 New Career";
+    const id = `slot_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`;
+    this.activeSlotId = id;
+    this.activeSlotName = clean;
+    this.data = defaultProfile();
+    const idx = this.readIndex();
+    idx.slots.push({ id, name: clean, updatedAt: Date.now() });
+    idx.activeId = id;
+    this.writeIndex(idx);
+    this.save();
+    return id;
+  }
+
+  /** Switch to an existing slot, loading its save. Returns false if unknown. */
+  loadSlot(id: string): boolean {
+    const idx = this.readIndex();
+    const slot = idx.slots.find((s) => s.id === id);
+    if (!slot) return false;
+    this.activeSlotId = id;
+    this.activeSlotName = slot.name;
+    idx.activeId = id;
+    this.writeIndex(idx);
+    try {
+      const raw = localStorage.getItem(profileSlotKey(id));
+      this.data = raw ? sanitizeProfile(JSON.parse(raw)) : defaultProfile();
+    } catch {
+      this.data = defaultProfile();
+    }
+    this.save();
+    return true;
+  }
+
+  deleteSlot(id: string): boolean {
+    const idx = this.readIndex();
+    if (!idx.slots.some((s) => s.id === id)) return false;
+    if (idx.slots.length <= 1) return false;
+    idx.slots = idx.slots.filter((s) => s.id !== id);
+    if (idx.activeId === id) idx.activeId = idx.slots[0].id;
+    this.writeIndex(idx);
+    try { localStorage.removeItem(profileSlotKey(id)); } catch { /* ignore */ }
+    if (this.activeSlotId === id) return this.loadSlot(idx.activeId);
+    return true;
+  }
+
+  exportJSON(): string {
+    return JSON.stringify(this.data, null, 2);
+  }
+
+  /** Import (sanitized) profile JSON — the exact same path as a v1/v2 migration. */
+  importJSON(json: string): boolean {
+    try {
+      const parsed = JSON.parse(json);
+      if (!parsed || typeof parsed !== "object") return false;
+      this.data = sanitizeProfile(parsed);
+      this.save();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   reset(): ProfileData {
     this.data = defaultProfile();
     try {
+      localStorage.removeItem(profileSlotKey(this.activeSlotId));
       localStorage.removeItem(PROFILE_KEY);
+      localStorage.removeItem(PROFILE_V2_KEY);
       localStorage.removeItem(LEGACY_PROFILE_KEY);
     } catch { /* ignore */ }
     this.save();
