@@ -5,7 +5,7 @@ import { Truck } from "./truck";
 import { Hud } from "./hud";
 import { GamepadReader } from "./gamepad";
 import { ProfileStore, keyLabel } from "./profile";
-import { HARDWARE_SCALING } from "./quality";
+import { HARDWARE_SCALING, QUALITY } from "./quality";
 import { AssetManager } from "./engine/assetManager";
 import { createRenderPipeline } from "./engine/renderPipeline";
 import { CameraRig, ETS2_CAMERA_BY_DIGIT, type CabSeatConfig } from "./engine/cameraRig";
@@ -24,7 +24,12 @@ const profile = new ProfileStore();
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true });
 const scene = new Scene(engine);
-if (HARDWARE_SCALING !== 1) engine.setHardwareScalingLevel(HARDWARE_SCALING);
+// Phase-8: High preset renders at the display's true DPR (capped 2×) for crisp 3D
+// behind sharp DOM HUD, multiplied by the persisted 0.75×–1.5× live render scale.
+const bootDpr = Math.min(window.devicePixelRatio || 1, 2);
+const bootBaseScaling = QUALITY === "high" ? 1 / bootDpr : HARDWARE_SCALING;
+const bootRenderScale = Math.max(0.75, Math.min(1.5, profile.data.settings.renderScale || 1.0));
+engine.setHardwareScalingLevel(bootBaseScaling / bootRenderScale);
 
 init().catch((e) => console.error("[TTS] fatal", e));
 
@@ -366,6 +371,14 @@ async function init(): Promise<void> {
     toggleRain: () => session.toggleRain(),
     setShadowsEnabled: (v: boolean) => renderPipeline.setShadowsEnabled(v),
     getShadowDiagnostics: () => renderPipeline.getShadowDiagnostics(),
+    // Phase-8 live render scale / mirror / shadow / traffic / 90 km/h limiter hooks
+    setRenderScale: (v: number) => session.setRenderScale(v),
+    setMirrorResolution: (v: number) => session.setMirrorResolution(v),
+    setMirrorDistance: (v: number) => session.setMirrorDistance(v),
+    setShadowDistance: (v: number) => session.setShadowDistance(v),
+    setTrafficDensity: (v: number) => session.setTrafficDensity(v),
+    setSpeedLimiter: (on: boolean) => session.setSpeedLimiter(on),
+    getPerformanceSettings: () => session.getPerformanceSettings(),
     toggleCabHud: (v?: boolean) => hud.toggleCabHudOverlay(v),
     toggleLegacyDash: (v?: boolean) => hud.toggleLegacyDash(v),
     // Phase-6 Career Depth hooks

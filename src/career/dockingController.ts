@@ -15,6 +15,7 @@
 
 import { wrapAngle, worldForwardFromYaw, worldRightFromYaw } from "../engine/coords";
 import { TRAILER_OBB_LOCAL_Z_FROM_KINGPIN } from "../physics/vehiclePhysics";
+import { getDepotLayoutSpec } from "./depotLayout";
 
 export type DockingAlignState = "outside" | "partial" | "aligned" | "perfect";
 
@@ -106,15 +107,29 @@ export function getDepotBays(dep: DepotPoseLike): {
   easyBay: DockingBayPose;
   skilledBay: DockingBayPose;
 } {
-  // Bay A (Apron Pull-Through / Pickup): centered right on the wide concrete yard apron
-  const pickupBay = makeDepotBay(dep, "pickup", 1.5, -1.8, dep.yaw, 3.8, 14.2);
-  const easyBay = makeDepotBay(dep, "easy_pull", 1.5, -1.8, dep.yaw, 4.0, 14.6);
-
-  // Bay B (Skilled Reverse-Bay Warehouse Loading Dock):
-  // Facing `-tangent` (dep.yaw + PI) so reversing the trailer backwards puts the rear doors
-  // flush against the dock bumper wall at localFwd = +23.2 m, cleanly parallel to the warehouse
-  // (localOut = +2.9 -> trailer edge at +4.22, safely clear of warehouse OBB at +6.1)!
-  const skilledBay = makeDepotBay(dep, "skilled_reverse", 15.6, 2.9, wrapAngle(dep.yaw + Math.PI), 3.9, 14.2);
+  // Phase 8: each of the 8 depots has its own distinct footprint and a true
+  // 90° perpendicular dock bay derived from the dock face / open door spec in
+  // `depotLayout.ts`. The trailer backs straight into an open recessed dock
+  // doorway fitted with rubber bumpers and a steel dock leveler.
+  const spec = getDepotLayoutSpec(dep.id);
+  const pickupBay = makeDepotBay(
+    dep, "pickup",
+    spec.bays.pickup.f, spec.bays.pickup.o,
+    wrapAngle(dep.yaw + spec.bays.pickup.yawOff),
+    3.8, 14.2,
+  );
+  const easyBay = makeDepotBay(
+    dep, "easy_pull",
+    spec.bays.easy.f, spec.bays.easy.o,
+    wrapAngle(dep.yaw + spec.bays.easy.yawOff),
+    4.0, 14.6,
+  );
+  const skilledBay = makeDepotBay(
+    dep, "skilled_reverse",
+    spec.bays.skilled.f, spec.bays.skilled.o,
+    wrapAngle(dep.yaw + spec.bays.skilled.yawOff),
+    3.9, 14.2,
+  );
   return { pickupBay, easyBay, skilledBay };
 }
 

@@ -512,7 +512,7 @@ export function generateFreightMarket(opts: {
   }[] = [
     {
       id: "teaser_hazmat", tag: "危險品運輸 Hazardous", cargoZh: "工業區溶劑槽櫃", cargoEn: "Industrial Solvent ISO Tank",
-      trailer: "container", mass: 22, modifiers: ["heavy", "highValue"], lvl: 8,
+      trailer: "iso_tank", mass: 22, modifiers: ["heavy", "highValue"], lvl: 8,
       badge: "需 Lv.8 · 危險品證照", fromId: "hualien", toId: "taitung",
     },
     {

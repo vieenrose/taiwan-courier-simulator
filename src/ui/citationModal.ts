@@ -7,6 +7,7 @@
 
 export interface CitationDetails {
   checkpointZh: string;
+  jurisdictionZh?: string;
   limitKmh: number;
   speedKmh: number;
   fineNT: number;
@@ -77,7 +78,7 @@ export class CitationModal {
           <div id="citEmblem">警</div>
           <div>
             <div id="citTitle">舉發違反道路交通管理事件通知單</div>
-            <div id="citSubtitle">TAIWAN TRAFFIC CITATION &amp; ROADSIDE INSPECTION SLIP · 花東警察局交通隊</div>
+            <div id="citSubtitle">TAIWAN TRAFFIC CITATION &amp; ROADSIDE INSPECTION SLIP · 花蓮縣警察局交通隊</div>
           </div>
         </div>
         <div class="citMetaRow">
@@ -116,28 +117,49 @@ export class CitationModal {
       this.lastAcknowledged = false;
       const q = (sel: string) => this.root.querySelector(sel) as HTMLElement;
       q("#citLocation").textContent = details.checkpointZh;
+      const jur = details.jurisdictionZh ?? "花蓮縣警察局";
+      const subEl = q("#citSubtitle");
+      if (subEl) subEl.textContent = `TAIWAN TRAFFIC CITATION & ROADSIDE INSPECTION SLIP · ${jur}交通隊`;
       const totalSec = Math.max(0, Math.round(details.issueTimeSec));
       const hh = String(Math.floor((10.25 * 3600 + totalSec) / 3600) % 24).padStart(2, "0");
       const mm = String(Math.floor(((10.25 * 3600 + totalSec) % 3600) / 60)).padStart(2, "0");
-      q("#citTime").textContent = `${hh}:${mm} · 台東縣警察局`;
+      q("#citTime").textContent = `${hh}:${mm} · ${jur}`;
       const over = Math.max(0, Math.round(details.speedKmh - details.limitKmh));
-      const base = 1200;
+      const article = over > 40 ? 43 : 40;
+      const isArt43 = article === 43;
+      const base = isArt43 ? 12000 : 1200;
       const perKm = 60;
       const excessCharge = Math.min(Math.max(0, details.fineNT - base), over * perKm);
-      const capped = base + excessCharge > 2500;
+      const capped = !isArt43 && base + excessCharge > 2500;
+      const art43Extra = Math.max(0, details.fineNT - base);
+      const art43Capped = isArt43 && base + Math.max(0, over - 40) * 600 > 36000;
       this.bodyEl.innerHTML = `
-        <div class="citViolationLine"><span>違規事實 Violation</span><b>超速行駛 Speeding（第40條）</b></div>
+        <div class="citViolationLine"><span>違規事實 Violation</span><b>${isArt43 ? "嚴重超速行駛 Severe Speeding（第43條）" : "超速行駛 Speeding（第40條）"}</b></div>
         <div class="citViolationLine"><span>限速 / 實測 Speed Limit / Recorded</span><b>${details.limitKmh} km/h · ${Math.round(details.speedKmh)} km/h（+${over}）</b></div>
         <div class="citViolationLine"><span>查核狀態 Inspection Status</span><b>${details.kind === "inspection" ? "路檢攔查 · 已核對駕照與行照" : "測速/攔查舉發 · 證件核對完成"}</b></div>
-        <div class="citViolationLine"><span>記點 Points</span><b>違規記點 1 點 · 需參加道安講習（1 年內 2 次以上）</b></div>
+        <div class="citViolationLine"><span>記點 Points</span><b>${isArt43 ? "違規記點 3 點 · 吊扣牌照 6 個月（第43條）" : "違規記點 1 點 · 需參加道安講習（1 年內 2 次以上）"}</b></div>
       `;
-      q("#citTbody").innerHTML = `
-        <tr><td>第40條 超速行駛基本罰鍰 Base fine</td><td>NT$ ${base.toLocaleString()}</td></tr>
-        <tr><td>超速 ${over} km/h × NT$ ${perKm}/km</td><td>NT$ ${Math.round(excessCharge).toLocaleString()}</td></tr>
-        ${capped ? `<tr><td>法定罰鍰上限調整 Statutory cap</td><td>—</td></tr>` : ""}
-        <tr><td>本趟罰單扣款 Job fines total</td><td>NT$ ${Math.round(details.fineNT).toLocaleString()}</td></tr>
-        <tr id="citTotalRow"><td>應繳總額 TOTAL</td><td>NT$ ${Math.round(details.fineNT).toLocaleString()}</td></tr>
-      `;
+      q("#citTbody").innerHTML = isArt43
+        ? `
+          <tr><td>第43條 嚴重超速（>+40 km/h）基本罰鍰 Base fine</td><td>NT$ ${base.toLocaleString()}</td></tr>
+          <tr><td>超出 40 km/h 部分 +${Math.max(0, over - 40)} km/h × NT$ 600/km</td><td>NT$ ${Math.round(art43Extra).toLocaleString()}</td></tr>
+          ${art43Capped ? `<tr><td>第43條法定上限調整 Statutory cap</td><td>NT$ 36,000</td></tr>` : ""}
+          <tr><td>本趟罰單扣款 Job fines total</td><td>NT$ ${Math.round(details.fineNT).toLocaleString()}</td></tr>
+          <tr id="citTotalRow"><td>應繳總額 TOTAL</td><td>NT$ ${Math.round(details.fineNT).toLocaleString()}</td></tr>
+        `
+        : `
+          <tr><td>第40條 超速行駛基本罰鍰 Base fine</td><td>NT$ ${base.toLocaleString()}</td></tr>
+          <tr><td>超速 ${over} km/h × NT$ ${perKm}/km</td><td>NT$ ${Math.round(excessCharge).toLocaleString()}</td></tr>
+          ${capped ? `<tr><td>第40條法定罰鍰上限調整 Statutory cap</td><td>NT$ 2,500</td></tr>` : ""}
+          <tr><td>本趟罰單扣款 Job fines total</td><td>NT$ ${Math.round(details.fineNT).toLocaleString()}</td></tr>
+          <tr id="citTotalRow"><td>應繳總額 TOTAL</td><td>NT$ ${Math.round(details.fineNT).toLocaleString()}</td></tr>
+        `;
+      const noteEl = this.root.querySelector(".citNote");
+      if (noteEl) {
+        noteEl.textContent = isArt43
+          ? "依《道路交通管理處罰條例》第 43 條第 1 項第 2 款（行車速度超過規定之最高時速 40 公里以上）及第 92 條規定舉發。請於 30 日內持本單至指定金融機構繳納罰鍰；本趟酬勞結算時將自動扣除罰鍰總額。如對舉發事實有異議，得於到案日前提出陳述。"
+          : "依《道路交通管理處罰條例》第 40 條（超速行駛）及第 92 條規定舉發。請於 30 日內持本單至指定金融機構繳納罰鍰；本趟酬勞結算時將自動扣除罰鍰總額。如對舉發事實有異議，得於到案日前提出陳述。";
+      }
     }
   }
 

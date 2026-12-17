@@ -3,6 +3,7 @@ import type { JobState } from "./jobs";
 import type { RoutePreference, RouteResult, RoadRouteCode } from "./world/roadGraph";
 import type { NextTurnHint } from "./systems/simSession";
 import { keyLabel, type ProfileData, type Keybinds } from "./profile";
+import { getPaintSpec } from "./career/garage";
 import { relativeBearingRad, worldForwardFromYaw, compassHeadingFromForward, compassCardinalFromHeading } from "./engine/coords";
 import { resolveAssetUrl } from "./engine/assetManager";
 import type { TransmissionMode } from "./physics/drivetrainModel";
@@ -57,6 +58,13 @@ export interface HudSettingsHandlers {
   onOpenGarage?(): void;
   onOpenCareer?(): void;
   onOpenPause?(): void;
+  /** Phase-8 live graphics & gameplay tuning (applied immediately without reload). */
+  onRenderScale?(v: number): void;
+  onMirrorResolution?(v: number): void;
+  onMirrorDistance?(v: number): void;
+  onShadowDistance?(v: number): void;
+  onTrafficDensity?(v: number): void;
+  onSpeedLimiter?(enabled: boolean): void;
 }
 
 export const BIND_ACTIONS: { id: keyof Keybinds; label: string }[] = [
@@ -159,6 +167,14 @@ interface WorldMapDepotHit {
   depotId: string;
   mx: number;
   my: number;
+}
+
+export function formatPlaytime(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (m > 0) return `${m}m ${String(sec).padStart(2, "0")}s`;
+  return `${sec}s`;
 }
 
 function fmtNT(v: number): string {
@@ -268,9 +284,17 @@ const CSS = `
 #pauseCard h2{margin:0 0 6px;font-size:20px}
 #profileSummary{font-size:12.5px;color:#ffd98a;margin-bottom:10px}
 #pauseCard h3{margin:12px 0 6px;font-size:12px;letter-spacing:.06em;color:#8fd6a0;text-transform:uppercase}
-.setGrid{display:grid;grid-template-columns:1fr 1fr;gap:7px 14px;font-size:12.5px}
-.setRow{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.setRow select{background:#122534;color:#fff;border:1px solid rgba(255,255,255,.24);border-radius:6px;padding:3px 6px;font-size:12px}
+.setGrid{display:grid;grid-template-columns:1fr 1fr;gap:7px 14px;font-size:12.5px;align-items:stretch}
+.setRow{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;padding:3px 8px;border-radius:7px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.07)}
+.setRow>label{display:flex;align-items:center;gap:4px;line-height:1.25;flex:1 1 auto;min-width:0}
+.setRow select{background:#122534;color:#fff;border:1px solid rgba(255,255,255,.24);border-radius:6px;padding:3px 6px;font-size:12px;max-width:52%}
+.setRow input[type=range]{width:104px;flex:0 0 auto;accent-color:#42d68b}
+.setRow input[type=checkbox]{appearance:none;-webkit-appearance:none;width:40px;height:22px;border-radius:11px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);position:relative;cursor:pointer;flex:0 0 40px;margin:0;transition:background .15s,border-color .15s}
+.setRow input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#cfdde8;transition:transform .15s,background .15s}
+.setRow input[type=checkbox]:checked{background:#1e9f63;border-color:#7ef5b5}
+.setRow input[type=checkbox]:checked::after{transform:translateX(18px);background:#fff}
+.setRow input[type=checkbox]:focus-visible{outline:2px solid #7ef5b5;outline-offset:2px}
+@media (max-width:760px){.setGrid{grid-template-columns:1fr}}
 .valTag{font-size:11px;color:#8ef5b5;font-weight:700;min-width:38px;text-align:right;font-variant-numeric:tabular-nums}
 .bindGrid{display:grid;grid-template-columns:1fr auto 1fr auto;gap:5px 10px;align-items:center;font-size:12px;max-height:180px;overflow-y:auto;padding-right:4px}
 .bindBtn{pointer-events:auto;background:rgba(255,255,255,.1);color:#ffd98a;border:1px solid rgba(255,255,255,.25);border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;min-width:62px}
@@ -306,6 +330,9 @@ body.tts-touch #dash{bottom:140px}
 #wmLegend{display:flex;gap:13px;flex-wrap:wrap;align-items:center}
 .wmDot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:middle}
 @media (max-width:640px){#routeAdvisor{width:236px}#speed{font-size:28px}}
+/* Phase 8: hide Route Advisor whenever any modal overlay is open */
+#tts-ui.modals-open #routeAdvisor{display:none!important}
+#tts-ui.modals-open #dash{opacity:.35;pointer-events:none}
 ${ROUTE_ADVISOR_CSS}
 ${FREIGHT_MARKET_CSS}
 ${GARAGE_MODAL_CSS}
@@ -353,6 +380,7 @@ ${CITATION_MODAL_CSS}
 .lpNavBtn:hover{background:rgba(90,170,225,.22);border-color:#7cc8ff}
 #lpDriveRow{display:flex;flex-direction:column;gap:6px;margin-top:2px}
 #lpRecent{font-size:10.5px;color:#a9c9dc;line-height:1.55}
+.lpHomePhrase{display:inline-block;white-space:nowrap;font-size:10px;opacity:.82;margin-top:2px}
 #lpControls{font-size:10.5px;line-height:1.6;display:grid;grid-template-columns:auto 1fr;gap:2px 8px;opacity:.86}
 #lpControls b{color:#ffd98a;white-space:nowrap}
 @media (max-width:1050px){#startCard{grid-template-columns:1fr;overflow-y:auto;gap:10px}#lpCenterHint{display:none}#lpLeft,#lpRight{overflow:visible}}
@@ -615,6 +643,7 @@ export class Hud {
             <div class="setRow"><label>🔇 靜音 Muted</label><input type="checkbox" id="setMuted"></div>
             <div class="setRow"><label>🎥 預設鏡頭 Default cam</label><select id="setCamera"><option value="chase">追逐 Chase</option><option value="cab">駕駛艙 Cab</option></select></div>
             <div class="setRow"><label>⚙ 變速箱模式 Gearbox (G)</label><select id="setTransMode"><option value="auto">自動手排 Auto</option><option value="sequential">序列手排 Sequential</option></select></div>
+            <div class="setRow"><label>🚛 90 km/h 商業速限 Speed limiter</label><input type="checkbox" id="setSpeedLimiter" checked></div>
             <div class="setRow"><label>👀 轉向跟隨視角 Follow look</label><input type="checkbox" id="setSteerFollow"></div>
             <div class="setRow"><label>🎯 轉向非線性 Steer curve</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setSteerNL" min="1.0" max="2.5" step="0.05"><span class="valTag" id="valSteerNL">1.80×</span></div></div>
             <div class="setRow"><label>🎮 手把死區 Pad deadzone</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setPadDZ" min="0.06" max="0.25" step="0.01"><span class="valTag" id="valPadDZ">12%</span></div></div>
@@ -627,14 +656,19 @@ export class Hud {
 
         <div class="pausePane" id="pausePane-graphics">
           <div class="setGrid">
-            <div class="setRow"><label>🖼 畫質 Quality <span style="opacity:.7;font-size:11px">(reload)</span></label><select id="setQuality"><option value="low">低 Low</option><option value="medium">中 Medium (PBR)</option><option value="high">高 High (+SSAO)</option></select></div>
-            <div class="setRow"><label>↻ 套用畫質 Apply preset</label><button class="setBtn" id="applyQualityBtn" type="button">套用並重新整理 Apply &amp; Reload</button></div>
+            <div class="setRow"><label>🖼 畫質 Quality <span style="opacity:.7;font-size:11px">(重新整理 reload)</span></label><select id="setQuality"><option value="low">低 Low</option><option value="medium">中 Medium (PBR)</option><option value="high">高 High (+SSAO)</option></select></div>
+            <div class="setRow"><label>↻ 套用畫質 Apply preset</label><button class="setBtn" id="applyQualityBtn" type="button" style="padding:4px 9px;font-size:11.5px">套用並重新整理 Apply &amp; Reload</button></div>
+            <div class="setRow"><label>🔍 渲染縮放 Render Scale</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setRenderScale" min="0.75" max="1.5" step="0.05"><span class="valTag" id="valRenderScale">1.00×</span></div></div>
+            <div class="setRow"><label>🪞 後視鏡解析度 Mirror Res.</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setMirrorRes" min="0.5" max="1.5" step="0.05"><span class="valTag" id="valMirrorRes">100%</span></div></div>
+            <div class="setRow"><label>📏 後視鏡距離 Mirror Dist.</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setMirrorDist" min="800" max="3500" step="100"><span class="valTag" id="valMirrorDist">2800m</span></div></div>
+            <div class="setRow"><label>🌤 陰影距離 Shadow Dist.</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setShadowDist" min="100" max="420" step="10"><span class="valTag" id="valShadowDist">280m</span></div></div>
+            <div class="setRow"><label>🚗 車流密度 Traffic Density</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setTrafficDensity" min="0.4" max="1.5" step="0.05"><span class="valTag" id="valTrafficDensity">100%</span></div></div>
             <div class="setRow"><label>📊 顯示 FPS / Draw Calls</label><input type="checkbox" id="setShowFps"></div>
-            <div class="setRow"><label>✨ 低特效 Low FX <span style="opacity:.7;font-size:11px">(legacy)</span></label><input type="checkbox" id="setLowfx"></div>
-            <div class="setRow" id="trailerGlbRow" style="display:none"><label>🚛 拖車款式 Trailer GLB <span style="opacity:.65;font-size:10px">(QA ?debug=1)</span></label><select id="setTrailerVariant"><option value="reefer">冷凍冷藏廂式 Reefer</option><option value="container">40呎貨櫃板架 Container</option><option value="flatbed">綁帶平板車 Flatbed</option><option value="tipper">砂石傾卸車 Tipper</option></select></div>
+            <div class="setRow"><label>✨ 低特效 Low FX</label><input type="checkbox" id="setLowfx"></div>
+            <div class="setRow" id="trailerGlbRow" style="display:none"><label>🚛 拖車款式 Trailer GLB <span style="opacity:.65;font-size:10px">(QA ?debug=1)</span></label><select id="setTrailerVariant"><option value="reefer">冷凍冷藏廂式 Reefer</option><option value="container">40呎貨櫃板架 Container</option><option value="flatbed">綁帶平板車 Flatbed</option><option value="tipper">砂石傾卸車 Tipper</option><option value="iso_tank">ISO 不鏽鋼槽車 Tank</option></select></div>
           </div>
           <div id="lowfxNote"></div>
-          <div style="font-size:11.5px;opacity:.72;margin-top:8px">ℹ 拖車款式由目前合約或自有拖車決定；玩家設定不再提供手動切換（QA 請使用 <b>?debug=1</b>）。畫質變更於重新整理後套用。</div>
+          <div style="font-size:11.5px;opacity:.72;margin-top:8px">ℹ 渲染縮放、後視鏡解析度/距離、陰影距離、車流密度與駕駛 90 km/h 速限皆<b>即時套用</b>無需重新整理；畫質預設於重新整理後套用。拖車款式由目前合約決定（QA 請使用 <b>?debug=1</b>）。</div>
         </div>
 
         <div class="pausePane" id="pausePane-controls">
@@ -747,6 +781,7 @@ export class Hud {
       "sigLeft", "sigRight", "pillAir", "pillRet", "pillCruise", "pillPark", "pillLights",
       "coupleBadge", "cargoMassText", "valSteerNL", "valPadDZ",
       "valCabFov", "valCabSeatZ", "valCabSeatY",
+      "valRenderScale", "valMirrorRes", "valMirrorDist", "valShadowDist", "valTrafficDensity",
       "seatAdjustModal", "f4ValX", "f4ValY", "f4ValZ", "f4ValFov",
       "raTelSpeed", "raTelGear", "raTelFuel", "raTelClock", "cabHudRestoreBtn",
       "compassBadge", "legBadge", "raStatusStrip", "raStatusFatigue", "raStatusCargo", "raStatusDeadline",
@@ -937,6 +972,34 @@ export class Hud {
       location.reload();
     });
     q<HTMLInputElement>("#setShowFps").addEventListener("change", (e) => this.handlers?.onShowFps((e.target as HTMLInputElement).checked));
+    q<HTMLInputElement>("#setRenderScale").addEventListener("input", (e) => {
+      const v = (e.target as HTMLInputElement).valueAsNumber;
+      this.el.valRenderScale.textContent = `${v.toFixed(2)}×`;
+      this.handlers?.onRenderScale?.(v);
+    });
+    q<HTMLInputElement>("#setMirrorRes").addEventListener("input", (e) => {
+      const v = (e.target as HTMLInputElement).valueAsNumber;
+      this.el.valMirrorRes.textContent = `${Math.round(v * 100)}%`;
+      this.handlers?.onMirrorResolution?.(v);
+    });
+    q<HTMLInputElement>("#setMirrorDist").addEventListener("input", (e) => {
+      const v = (e.target as HTMLInputElement).valueAsNumber;
+      this.el.valMirrorDist.textContent = `${Math.round(v)}m`;
+      this.handlers?.onMirrorDistance?.(v);
+    });
+    q<HTMLInputElement>("#setShadowDist").addEventListener("input", (e) => {
+      const v = (e.target as HTMLInputElement).valueAsNumber;
+      this.el.valShadowDist.textContent = `${Math.round(v)}m`;
+      this.handlers?.onShadowDistance?.(v);
+    });
+    q<HTMLInputElement>("#setTrafficDensity").addEventListener("input", (e) => {
+      const v = (e.target as HTMLInputElement).valueAsNumber;
+      this.el.valTrafficDensity.textContent = `${Math.round(v * 100)}%`;
+      this.handlers?.onTrafficDensity?.(v);
+    });
+    q<HTMLInputElement>("#setSpeedLimiter").addEventListener("change", (e) => {
+      this.handlers?.onSpeedLimiter?.((e.target as HTMLInputElement).checked);
+    });
     q<HTMLSelectElement>("#setTransMode").addEventListener("change", (e) => {
       this.handlers?.onTransmissionMode?.((e.target as HTMLSelectElement).value as TransmissionMode);
     });
@@ -994,6 +1057,17 @@ export class Hud {
     (q<HTMLInputElement>("#setLowfx")).checked = p.settings.lowfx;
     (q<HTMLSelectElement>("#setQuality")).value = p.settings.quality;
     (q<HTMLInputElement>("#setShowFps")).checked = p.settings.showFps;
+    (q<HTMLInputElement>("#setSpeedLimiter")).checked = p.settings.speedLimiterEnabled;
+    (q<HTMLInputElement>("#setRenderScale")).value = String(p.settings.renderScale);
+    this.el.valRenderScale.textContent = `${p.settings.renderScale.toFixed(2)}×`;
+    (q<HTMLInputElement>("#setMirrorRes")).value = String(p.settings.mirrorResolution);
+    this.el.valMirrorRes.textContent = `${Math.round(p.settings.mirrorResolution * 100)}%`;
+    (q<HTMLInputElement>("#setMirrorDist")).value = String(p.settings.mirrorDistance);
+    this.el.valMirrorDist.textContent = `${Math.round(p.settings.mirrorDistance)}m`;
+    (q<HTMLInputElement>("#setShadowDist")).value = String(p.settings.shadowDistance);
+    this.el.valShadowDist.textContent = `${Math.round(p.settings.shadowDistance)}m`;
+    (q<HTMLInputElement>("#setTrafficDensity")).value = String(p.settings.trafficDensity);
+    this.el.valTrafficDensity.textContent = `${Math.round(p.settings.trafficDensity * 100)}%`;
     (q<HTMLSelectElement>("#setTransMode")).value = p.settings.transmissionMode;
     (q<HTMLInputElement>("#setSteerNL")).value = String(p.settings.steeringNonLinearity);
     this.el.valSteerNL.textContent = `${p.settings.steeringNonLinearity.toFixed(2)}×`;
@@ -1031,7 +1105,7 @@ export class Hud {
     set("lpStatDeliveries", `${p.lifetime.deliveries} 趟`);
     set("lpStatDistance", `${p.lifetime.totalDistanceKm.toFixed(1)} km`);
     set("lpStatGarages", `${p.phase6.ownedGarages.length} 座`);
-    set("lpStatPlay", ph > 0 ? `${ph}h ${pm}m` : `${pm}m`);
+    set("lpStatPlay", formatPlaytime(play));
     set("lpCompanyName", `榮聯貨運 · 花東車隊 Rong-Lian Freight${p.phase6.ownedGarages.length > 0 ? " · 自營車庫" : ""}`);
     set("lpTruckName", model.nameZh);
     set("lpTruckSub", `${model.nameEn} · ${model.descZh}`);
@@ -1040,15 +1114,15 @@ export class Hud {
       this.el.lpTruckSpecs.innerHTML =
         `<span>${model.hp} hp</span><span>${model.torqueNm.toLocaleString()} Nm</span>` +
         `<span>${p.garage.equippedGearbox === "gb_16" ? "16 速" : "12 速"}</span><span>LHD 左駕</span>` +
-        `<span>🎨 ${p.garage.equippedPaint}</span>` +
+        `<span>🎨 ${getPaintSpec(p.garage.equippedPaint).nameZh}</span>` +
         (acc > 0 ? `<span>✨ ${acc} 套件</span>` : "") +
         (p.phase6.ownedGarages.length > 0 ? `<span>🏭 車庫 ${p.phase6.ownedGarages.join(" · ")}</span>` : "");
     }
     if (this.el.lpHome) {
       const home = p.phase6.ownedGarages.includes("hualien")
-        ? "🏭 花蓮港貨運站 · 自有車庫已啟用（台11線 0K）· Hualien Port Home Garage"
-        : "🏛 花蓮港貨運站 · 台11線 0K · Hualien Port Depot（可於生涯分頁設立自有車庫）";
-      this.el.lpHome.textContent = home;
+        ? "🏭 花蓮港貨運站 · 台11線 0K<br><span class=\"lpHomePhrase\">自有車庫已啟用 · Hualien Port Home Garage</span>"
+        : "🏛 花蓮港貨運站 · 台11線 0K<br><span class=\"lpHomePhrase\">Hualien Depot（可於生涯分頁設立自有車庫）</span>";
+      this.el.lpHome.innerHTML = home;
     }
     if (this.el.lpRecent) {
       const ach = p.phase6.achievements.length;
@@ -1058,6 +1132,28 @@ export class Hud {
           ? `最新車隊配置：${model.nameZh}（${model.hp} hp）`
           : `尚未出發 — 承接第一份貨運合約，展開花東雙走廊貨運生涯！`);
     }
+  }
+
+  /** Phase-8: live playtime readout (called ~2 Hz while driving so Launchpad/Saves never show stale 0m). */
+  updateLivePlaytime(totalSec: number): void {
+    if (this.lastProfile?.lifetime) this.lastProfile.lifetime.playTimeSec = totalSec;
+    if (this.el.lpStatPlay) this.el.lpStatPlay.textContent = formatPlaytime(totalSec);
+  }
+
+  /** Phase-8: hide Route Advisor while any blocking modal is visible. */
+  refreshModalMask(): void {
+    const selectors = ["#paused", "#worldMapModal", "#freightMarketModal", "#garageModal", "#careerModal", "#citationModal", "#seatAdjustModal", "#summary", "#dockChoiceModal"];
+    let anyOpen = false;
+    for (const sel of selectors) {
+      const el = this.root.querySelector(sel) as HTMLElement | null;
+      if (!el) continue;
+      const inline = el.style.display;
+      if (inline && inline !== "none") { anyOpen = true; break; }
+      if (!inline) {
+        try { if (window.getComputedStyle(el).display !== "none") { anyOpen = true; break; } } catch { /* ignore */ }
+      }
+    }
+    this.root.classList.toggle("modals-open", anyOpen);
   }
 
   getCompassInfo(): { headingDeg: number; cardinal: string } {
@@ -1113,12 +1209,14 @@ export class Hud {
     if (v && this.lastSnapshot) {
       this.drawWorldMap(this.lastSnapshot);
     }
+    this.refreshModalMask();
   }
 
   setSeatAdjustOpen(v: boolean) {
     if (this.el.seatAdjustModal) {
       this.el.seatAdjustModal.style.display = v ? "flex" : "none";
     }
+    this.refreshModalMask();
   }
 
   syncSeatControls(seat: CabSeatConfig) {
@@ -1150,7 +1248,7 @@ export class Hud {
     this.root.classList.toggle("hud-mirrors-right", mode === "right");
   }
 
-  hideStart() { this.el.startScreen.style.display = "none"; this.root.classList.add("started"); }
+  hideStart() { this.el.startScreen.style.display = "none"; this.root.classList.add("started"); this.refreshModalMask(); }
   setPadStatus(text: string) {
     if (this.el.padStatus) this.el.padStatus.textContent = text;
     const live = this.root.querySelector("#padLiveStatus") as HTMLElement | null;
@@ -1214,10 +1312,15 @@ export class Hud {
 
     this.el.summary.style.display = "flex";
     this.el.centerMsg.textContent = "";
+    this.refreshModalMask();
   }
 
-  hideSummary() { this.el.summary.style.display = "none"; }
-  setPaused(v: boolean) { this.el.paused.style.display = v ? "flex" : "none"; this.el.paused.style.flexDirection = "column"; }
+  hideSummary() { this.el.summary.style.display = "none"; this.refreshModalMask(); }
+  setPaused(v: boolean) {
+    this.el.paused.style.display = v ? "flex" : "none";
+    this.el.paused.style.flexDirection = "column";
+    this.refreshModalMask();
+  }
 
   toast(msg: string, kind: "info" | "good" | "warn" = "info") {
     const t = this.el.toast;
@@ -1380,9 +1483,21 @@ export class Hud {
       const v = Math.max(0, km);
       return v < 1 ? `${Math.round(v * 1000)} m` : `${v.toFixed(1)} km`;
     };
-    const etaMin = Math.max(1, Math.round((s.distanceKmShown / Math.max(35, Math.abs(s.speedKmh) || 55)) * 60));
-    this.el.raRemKm.textContent = `剩餘 ${fmtKm(s.distanceKmShown)}`;
-    this.el.raEtaTxt.textContent = `ETA ~${etaMin} min · NT$${job.payment.toLocaleString()}`;
+    const distKmNow = Math.max(0, s.distanceKmShown ?? 0);
+    const atDestination = job.phase === "summary" || job.phase === "docking" || distKmNow < 0.05;
+    const etaMin = distKmNow < 0.05
+      ? 0
+      : Math.max(1, Math.round((distKmNow / Math.max(35, Math.abs(s.speedKmh) || 55)) * 60));
+    this.el.raRemKm.textContent = job.phase === "summary"
+      ? "已完成送達"
+      : atDestination
+        ? (job.phase === "docking" ? "已抵達停靠車格" : "已抵達目的地")
+        : `剩餘 ${fmtKm(distKmNow)}`;
+    this.el.raEtaTxt.textContent = job.phase === "summary"
+      ? `已結算 · NT$${job.lastPayment.toLocaleString()}`
+      : atDestination
+        ? (job.phase === "docking" ? "停靠中 DOCKING" : "ETA 0 min")
+        : `ETA ~${etaMin} min · NT$${job.payment.toLocaleString()}`;
 
     const expPct = s.exploration?.exploredPercent ?? 0;
     this.el.raExploreTag.textContent = `探索 ${expPct.toFixed(1)}%`;
@@ -1394,22 +1509,29 @@ export class Hud {
     } else if (s.loadingProgress > 0) {
       this.el.jobDist.textContent = job.phase === "toPickup" ? "裝貨中… Loading cargo" : "卸貨中… Unloading";
     } else {
-      this.el.jobDist.textContent = `距離 ${fmtKm(s.distanceKmShown)} · 預估 NT$ ${job.payment.toLocaleString()}`;
+      this.el.jobDist.textContent = atDestination
+        ? (job.phase === "docking" ? "停靠中 — 對準車格後按 T 脫鉤" : `已抵達目的地 — 請停靠車格 · NT$${job.payment.toLocaleString()}`)
+        : `距離 ${fmtKm(distKmNow)} · 預估 NT$ ${job.payment.toLocaleString()}`;
       if (s.nextTurn) {
         this.el.gpsTurn.style.display = "flex";
         const iconMap = { straight: "↑", left: "↰", right: "↱", arrive: "🏁" };
         const labelMap = { straight: "直行", left: "左轉", right: "右轉", arrive: "抵達" };
-        this.el.gpsTurnIcon.textContent = iconMap[s.nextTurn.action];
-        const dStr = s.nextTurn.distM >= 1000
-          ? `${(s.nextTurn.distM / 1000).toFixed(1)} km`
-          : `${Math.max(10, Math.round(s.nextTurn.distM / 10) * 10)} m`;
         const routeStr = s.nextTurn.nextRouteCode === "connector" ? "聯絡道" : s.nextTurn.nextRouteCode;
-        const arrivedNow = s.nextTurn.distM < 12 && s.nextTurn.action === "arrive";
-        this.el.gpsTurnText.textContent = arrivedNow
-          ? `已抵達 ${s.nextTurn.nodeNameZh} — 請停靠車格`
-          : s.nextTurn.action === "arrive"
-            ? `前方 ${dStr} 抵達 ${s.nextTurn.nodeNameZh}`
-            : `前方 ${dStr} ${labelMap[s.nextTurn.action]} ${routeStr}（${s.nextTurn.nodeNameZh}）`;
+        if (s.nextTurn.uTurn) {
+          this.el.gpsTurnIcon.textContent = "↺";
+          this.el.gpsTurnText.textContent = `請迴轉 U-turn 返回路線（${routeStr} · ${s.nextTurn.nodeNameZh}）`;
+        } else {
+          this.el.gpsTurnIcon.textContent = iconMap[s.nextTurn.action];
+          const dStr = s.nextTurn.distM >= 1000
+            ? `${(s.nextTurn.distM / 1000).toFixed(1)} km`
+            : `${Math.max(10, Math.round(s.nextTurn.distM / 10) * 10)} m`;
+          const arrivedNow = s.nextTurn.distM < 12 && s.nextTurn.action === "arrive";
+          this.el.gpsTurnText.textContent = arrivedNow
+            ? `已抵達 ${s.nextTurn.nodeNameZh} — 請停靠車格`
+            : s.nextTurn.action === "arrive"
+              ? `前方 ${dStr} 抵達 ${s.nextTurn.nodeNameZh}`
+              : `前方 ${dStr} ${labelMap[s.nextTurn.action]} ${routeStr}（${s.nextTurn.nodeNameZh}）`;
+        }
       } else {
         this.el.gpsTurn.style.display = "none";
       }

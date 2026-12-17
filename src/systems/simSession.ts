@@ -4,7 +4,7 @@ import type { RoutePreference, RouteResult, TurnAction, RoadRouteCode, RoadGraph
 import { Truck, type DriveInput, type TruckTelemetry } from "../truck";
 import type { TransmissionMode } from "../physics/drivetrainModel";
 import type { BlinkerState } from "../physics/vehiclePhysics";
-import { Jobs } from "../jobs";
+import { Jobs, type JobState } from "../jobs";
 import type { Hud } from "../hud";
 import type { GamepadReader, PadState } from "../gamepad";
 import { ProfileStore, keyLabel, validateProfileJson, type Keybinds } from "../profile";
@@ -12,7 +12,7 @@ import {
   SIM_CONFIG, DISTANCE_SCALE_KM, clampPct, fuelLitresPerSec, damageFromImpact, SpeedTrapTracker, fineForSpeed,
 } from "../sim";
 import { atmospherePhaseName } from "../sky";
-import { QUALITY, IS_LOW, USE_ENV, qualityLabel, type Quality } from "../quality";
+import { QUALITY, HARDWARE_SCALING, IS_LOW, USE_ENV, qualityLabel, type Quality } from "../quality";
 import { clamp, wrapAngle, worldRightFromYaw } from "../engine/coords";
 import type { CameraRig, CameraMode, CabSeatConfig } from "../engine/cameraRig";
 import type { IAudioEngine, VehicleCameraAnchor } from "./interfaces";
@@ -92,6 +92,8 @@ export interface NextTurnHint {
   readonly nodeNameZh: string;
   readonly nextRouteCode: RoadRouteCode;
   readonly nextEdgeNameZh: string;
+  /** Phase 8: truck currently faces against the route's initial travel direction. */
+  readonly uTurn?: boolean;
 }
 
 /**
@@ -172,6 +174,9 @@ export class SimSession {
   private avgZoneRemainingM = 0;
   private lastFuelPriceNow = 30;
   private lastFuelStationZh = "";
+  private renderScale = 1.0;
+  private playtimeNotifyAccum = 0;
+  private playtimeSaveAccum = 0;
 
   constructor(deps: SimSessionDeps) {
     this.deps = deps;
@@ -196,6 +201,15 @@ export class SimSession {
       seatZ: profile.data.settings.cabSeatZ,
       fovDeg: profile.data.settings.cabFovDeg,
     });
+    // Phase-8: apply all persisted live graphics/gameplay tunings immediately at boot
+    this.applyRenderScale(profile.data.settings.renderScale);
+    deps.mirrorSystem.setQualityTuning({
+      resolutionScale: profile.data.settings.mirrorResolution,
+      distance: profile.data.settings.mirrorDistance,
+    });
+    renderPipeline.setShadowDistance(profile.data.settings.shadowDistance);
+    world.setTrafficDensity(profile.data.settings.trafficDensity);
+    truck.physics.drivetrain.speedLimiterEnabled = profile.data.settings.speedLimiterEnabled;
 
     // Bind dynamic chunk & trailer-swap shadow casters into RenderPipeline's ShadowCasterManager
     world.setShadowCasterCallback((casters) => {
@@ -285,9 +299,11 @@ export class SimSession {
       },
       onDeliveryChoiceOpen: (job) => {
         hud.dockingModal.setChoiceOpen(true, job.to.nameZh, job.basePayNT);
+        hud.refreshModalMask();
       },
       onDeliveryChoiceClose: () => {
         hud.dockingModal.setChoiceOpen(false);
+        hud.refreshModalMask();
       },
       onDockingBayChanged: (bay, evRes) => {
         world.setActiveDockingBay(bay, evRes?.colorHex ?? "#ffb32c", isDockingTriggerAligned(evRes));
@@ -477,6 +493,7 @@ export class SimSession {
       next,
       originDepotId ? { originId: originDepotId } : undefined,
     );
+    this.deps.hud.refreshModalMask();
     return next;
   }
 
@@ -550,6 +567,7 @@ export class SimSession {
     }
     this.careerOpen = next;
     this.deps.hud.careerModal.setOpen(next, this.deps.profile.data, this.getPhase6Debug() as never);
+    this.deps.hud.refreshModalMask();
     return next;
   }
 
@@ -566,6 +584,7 @@ export class SimSession {
     }
     this.garageOpen = next;
     this.deps.hud.garageModal.setOpen(next, this.deps.profile.data, tab);
+    this.deps.hud.refreshModalMask();
     return next;
   }
 
@@ -673,6 +692,7 @@ export class SimSession {
     const { hud } = this.deps;
     if (!hud.citationModal.open) return false;
     hud.citationModal.markAcknowledged();
+    hud.refreshModalMask();
     this.policeStopTimerSec = 0;
     this.deps.world.poiSystem.setPoliceAlert(false);
     hud.toast("✅ 已簽收舉發通知單 — 可繼續上路，請注意速限！Citation acknowledged", "info");
@@ -846,6 +866,83 @@ export class SimSession {
       hud.toast(`🚛 拖車切換：${sp.labelZh} (${sp.labelEn})`);
     }
     return applied;
+  }
+
+  // ---- Phase-8 Live Performance & Gameplay Tunables (no reload) ----
+
+  /** Apply High-DPR-aware hardware scaling times the user's 0.75x–1.5x render-scale slider. */
+  applyRenderScale(scale: number): number {
+    const clamped = clamp(Number.isFinite(scale) ? scale : 1.0, 0.75, 1.5);
+    this.renderScale = clamped;
+    const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    const baseScaling = QUALITY === "high" ? 1 / dpr : HARDWARE_SCALING;
+    this.deps.engine.setHardwareScalingLevel(baseScaling / clamped);
+    this.deps.engine.resize();
+    return clamped;
+  }
+
+  setRenderScale(scale: number): number {
+    const v = this.applyRenderScale(scale);
+    this.deps.profile.data.settings.renderScale = v;
+    this.deps.profile.save();
+    return v;
+  }
+
+  setMirrorResolution(scale: number): number {
+    const v = clamp(Number.isFinite(scale) ? scale : 1.0, 0.5, 1.5);
+    this.deps.profile.data.settings.mirrorResolution = v;
+    this.deps.mirrorSystem.setQualityTuning({ resolutionScale: v });
+    this.deps.profile.save();
+    return v;
+  }
+
+  setMirrorDistance(metres: number): number {
+    const v = clamp(Number.isFinite(metres) ? metres : 2800, 800, 3500);
+    this.deps.profile.data.settings.mirrorDistance = v;
+    this.deps.mirrorSystem.setQualityTuning({ distance: v });
+    this.deps.profile.save();
+    return v;
+  }
+
+  setShadowDistance(metres: number): number {
+    const v = this.deps.renderPipeline.setShadowDistance(metres);
+    this.deps.profile.data.settings.shadowDistance = v;
+    this.deps.profile.save();
+    return v;
+  }
+
+  setTrafficDensity(mult: number): number {
+    const v = this.deps.world.setTrafficDensity(mult);
+    this.deps.profile.data.settings.trafficDensity = v;
+    this.deps.profile.save();
+    return v;
+  }
+
+  setSpeedLimiter(enabled: boolean): boolean {
+    const on = Boolean(enabled);
+    this.deps.truck.physics.drivetrain.speedLimiterEnabled = on;
+    if (!on) {
+      // Keep cruise target achievable when the commercial limiter is switched off
+    } else if (this.deps.truck.physics.drivetrain.cruiseTargetKmh > 90) {
+      this.deps.truck.physics.drivetrain.cruiseTargetKmh = 90;
+    }
+    this.deps.profile.data.settings.speedLimiterEnabled = on;
+    this.deps.profile.save();
+    return on;
+  }
+
+  getPerformanceSettings(): Record<string, unknown> {
+    const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    return {
+      renderScale: this.renderScale,
+      hardwareScalingLevel: this.deps.engine.getHardwareScalingLevel(),
+      devicePixelRatio: dpr,
+      mirrorResolution: this.deps.profile.data.settings.mirrorResolution,
+      mirrorDistance: this.deps.profile.data.settings.mirrorDistance,
+      shadowDistance: this.deps.renderPipeline.getShadowDistance(),
+      trafficDensity: this.deps.world.getTrafficDensity(),
+      speedLimiterEnabled: this.deps.truck.physics.drivetrain.speedLimiterEnabled,
+    };
   }
 
   cycleWipers(): WiperMode {
@@ -1044,6 +1141,17 @@ export class SimSession {
     this.deps.pad.setTuning(profile.data.settings.gamepadDeadzone, profile.data.settings.steeringNonLinearity);
     this.deps.cameraRig.setSteeringFollowLook(profile.data.settings.steeringFollowLook);
     this.deps.cameraRig.resetCabSeat();
+    this.applyRenderScale(profile.data.settings.renderScale);
+    this.deps.mirrorSystem.setQualityTuning({
+      resolutionScale: profile.data.settings.mirrorResolution,
+      distance: profile.data.settings.mirrorDistance,
+    });
+    this.deps.renderPipeline.setShadowDistance(profile.data.settings.shadowDistance);
+    this.deps.world.setTrafficDensity(profile.data.settings.trafficDensity);
+    this.deps.truck.physics.drivetrain.speedLimiterEnabled = profile.data.settings.speedLimiterEnabled;
+    this.playtimeNotifyAccum = 0;
+    this.playtimeSaveAccum = 0;
+    hud.updateLivePlaytime(0);
     this.jobs.money = profile.data.money;
     this.jobs.state.deliveriesCompleted = 0;
     this.exploredEdgeSet.clear();
@@ -1214,11 +1322,17 @@ export class SimSession {
     return this.simStateValues();
   }
 
+  /** Destination-side phases (delivery/docking/unloading/summary) target `job.to`; pickup targets `job.from`. */
+  private targetDepotFor(job: JobState): typeof job.from {
+    const onDelivery = job.phase === "toDeliver" || job.phase === "docking" || job.phase === "unloading" || job.phase === "summary";
+    return onDelivery ? job.to : job.from;
+  }
+
   /** Recompute the active A* route from the truck's current position to the current job target depot. */
   recomputeActiveRoute(force = false): void {
     const { world, truck } = this.deps;
     const job = this.jobs.getState();
-    const target = job.phase === "toDeliver" || job.phase === "unloading" ? job.to : job.from;
+    const target = this.targetDepotFor(job);
     if (!force && this.activeRoute && this.routeTargetDepotId === target.id) return;
     this.routeTargetDepotId = target.id;
     this.activeRoute = world.findRouteFromPosToDepot(truck.x, truck.z, target.id, this.routePreference);
@@ -1231,7 +1345,7 @@ export class SimSession {
     const { truck } = this.deps;
     const route = this.activeRoute;
     const job = this.jobs.getState();
-    const target = job.phase === "toDeliver" || job.phase === "unloading" ? job.to : job.from;
+    const target = this.targetDepotFor(job);
     const straightDist = Math.hypot(target.zoneCenter.x - truck.x, target.zoneCenter.z - truck.z);
 
     if (!route || !route.found || route.polyline.length === 0) {
@@ -1272,6 +1386,17 @@ export class SimSession {
     const progressM = poly[bestIdx].distAlongRouteM;
     this.remainingRouteDistM = Math.max(straightDist < 85 ? straightDist : 0, route.totalLengthM - progressM);
 
+    // During docking / after delivery summary, guide by the active bay (or stop
+    // nagging with a stale highway arrival instruction).
+    if (job.phase === "docking" && job.activeDockBay) {
+      const bay = job.activeDockBay;
+      this.remainingRouteDistM = Math.hypot(bay.centerX - truck.x, bay.centerZ - truck.z);
+    }
+    if (job.phase === "docking" || job.phase === "summary") {
+      this.nextTurnHint = null;
+      return;
+    }
+
     // Find next upcoming turn instruction ahead of current progressM
     let hint: NextTurnHint | null = null;
     for (const inst of route.instructions) {
@@ -1286,6 +1411,21 @@ export class SimSession {
         };
         break;
       }
+    }
+    // Phase 8: if the truck is facing opposite the route's initial travel direction
+    // (e.g. parked facing South while the pickup depot lies North), show an explicit
+    // U-turn prompt instead of the misleading "ahead X km arrive ..." text.
+    const routeDirYaw = poly[Math.min(poly.length - 1, bestIdx + 1)].yaw;
+    const facingAgainstRoute = Math.cos(wrapAngle(truck.yaw - routeDirYaw)) < -0.35;
+    if (facingAgainstRoute) {
+      hint = {
+        action: hint?.action ?? "straight",
+        distM: 0,
+        nodeNameZh: hint?.nodeNameZh ?? target.nameZh,
+        nextRouteCode: hint?.nextRouteCode ?? route.steps[0]?.edge.routeCode ?? "台11線",
+        nextEdgeNameZh: hint?.nextEdgeNameZh ?? target.nameZh,
+        uTurn: true,
+      };
     }
     this.nextTurnHint = hint;
 
@@ -1335,6 +1475,16 @@ export class SimSession {
       this.syncCargoMass();
       if (this.started && this.deps.profile.data.lifetime) {
         this.deps.profile.data.lifetime.playTimeSec = (this.deps.profile.data.lifetime.playTimeSec ?? 0) + dt;
+        this.playtimeNotifyAccum += dt;
+        if (this.playtimeNotifyAccum >= 0.5) {
+          this.playtimeNotifyAccum = 0;
+          this.deps.hud.updateLivePlaytime(this.deps.profile.data.lifetime.playTimeSec);
+        }
+        this.playtimeSaveAccum += dt;
+        if (this.playtimeSaveAccum >= 10) {
+          this.playtimeSaveAccum = 0;
+          this.deps.profile.save();
+        }
       }
       if (this.autopilot) this.parkingBrakeLatched = false;
 
@@ -1417,7 +1567,7 @@ export class SimSession {
 
     // Update live 3D cockpit gauges & embedded in-dash GPS satnav
     const jobNow = this.jobs.getState();
-    const destDepot = jobNow.phase === "toDeliver" || jobNow.phase === "unloading" ? jobNow.to : jobNow.from;
+    const destDepot = this.targetDepotFor(jobNow);
     const rqHud = world.queryRoadGraph(truck.x, truck.z);
     const fuelPctNow = (this.fuelLitres / SIM_CONFIG.tankCapacityLitres) * 100;
     const remDistM = this.activeRoute?.found
@@ -1622,6 +1772,8 @@ export class SimSession {
         stoppedAtLightCount: trafficStats.stoppedAtLightCount,
         sameLaneOverlapCount: trafficStats.sameLaneOverlapCount,
         minSameLaneGapM: trafficStats.minSameLaneGapM,
+        visibleCount: trafficStats.visibleCount,
+        density: trafficStats.density,
       },
       job: {
         contractId: job.contractId, mode: job.mode,
@@ -1636,7 +1788,7 @@ export class SimSession {
         deadlineLatePenaltyNT: job.lastSettlement?.deadlineLatePenaltyNT ?? 0,
         dockingBonusNT: job.lastDockingBonusNT, xpEarned: job.lastXpEarned, perfectDock: job.lastPerfectDock,
         elapsed: job.elapsed, zoneTimer: job.zoneTimer, deliveriesCompleted: job.deliveriesCompleted,
-        targetId: (job.phase === "toDeliver" || job.phase === "docking" ? job.to : job.from).id,
+        targetId: this.targetDepotFor(job).id,
       },
       depots: world.depots.map((d) => ({ id: d.id, zh: d.nameZh, corridor: d.corridor, x: d.zoneCenter.x, y: d.elevation, z: d.zoneCenter.z })),
       conesKnocked: world.cones.filter((c) => c.knocked).length,
@@ -1721,8 +1873,11 @@ export class SimSession {
         paving: world.chunkStreamer.getPavingStats(),
         signAtlas: SignAtlas.forScene(scene).getStats(),
         speedLimitKmh: this.currentSpeedLimitKmh,
+        fuelStations: Array.from(world.chunkStreamer.fuelDebug.entries()).map(([id, v]) => ({ id, ...v })),
       },
       careerOpen: this.careerOpen,
+      performance: this.getPerformanceSettings(),
+      modalMaskActive: this.deps.hud.root.classList.contains("modals-open"),
     };
   }
 
@@ -1767,6 +1922,15 @@ export class SimSession {
         profile.data.settings.showFps = v;
         profile.save();
         if (!v) hud.setFps(null);
+      },
+      onRenderScale: (v) => { this.setRenderScale(v); },
+      onMirrorResolution: (v) => { this.setMirrorResolution(v); },
+      onMirrorDistance: (v) => { this.setMirrorDistance(v); },
+      onShadowDistance: (v) => { this.setShadowDistance(v); },
+      onTrafficDensity: (v) => { this.setTrafficDensity(v); },
+      onSpeedLimiter: (on) => {
+        this.setSpeedLimiter(on);
+        hud.toast(on ? "🚛 已啟用 90 km/h 商業速限 Speed limiter ON" : "🚛 已停用 90 km/h 速限 Speed limiter OFF（自然風阻/滾阻限速）");
       },
       onTransmissionMode: (m) => {
         this.setTransmissionMode(m, true);
@@ -2432,12 +2596,14 @@ export class SimSession {
           poi.setPoliceAlert(true);
           hud.citationModal.setOpen(true, {
             checkpointZh: cp.labelZh,
+            jurisdictionZh: cp.jurisdictionZh,
             limitKmh: cp.limitKmh,
             speedKmh,
             fineNT,
             issueTimeSec: this.simTimeSec,
             kind: "speeding",
           });
+          hud.refreshModalMask();
           hud.toast(`🚔 警察攔查！超速（限速 ${cp.limitKmh} · 時速 ${Math.round(speedKmh)}）— 請靠邊停車受檢，罰款 NT$ ${fineNT.toLocaleString()}`, "warn");
           pad.rumble(300, 0.7, 0.6);
           audio.playSfx("fine");
@@ -2667,7 +2833,7 @@ export class SimSession {
       activeSlotId: profile.activeSlotId,
       poi: {
         tolls: world.poiSystem.tolls.map((t) => ({ id: t.id, labelZh: t.labelZh, feeNT: t.feeNT, x: t.x, z: t.z })),
-        checkpoints: world.poiSystem.checkpoints.map((c) => ({ id: c.id, labelZh: c.labelZh, limitKmh: c.limitKmh, x: c.x, z: c.z })),
+        checkpoints: world.poiSystem.checkpoints.map((c) => ({ id: c.id, labelZh: c.labelZh, limitKmh: c.limitKmh, jurisdictionZh: c.jurisdictionZh, x: c.x, z: c.z })),
         restAreas: world.poiSystem.restAreas.map((r) => ({ id: r.id, labelZh: r.labelZh, x: r.x, z: r.z })),
         nightMarkets: world.poiSystem.nightMarkets.map((n) => ({ id: n.id, labelZh: n.labelZh, x: n.x, z: n.z })),
       },
@@ -2835,7 +3001,7 @@ export class SimSession {
   private updateHud(tele: TruckTelemetry): void {
     const { world, truck, hud, cameraRig, profile } = this.deps;
     const job = this.jobs.getState();
-    const target = job.phase === "toDeliver" || job.phase === "docking" || job.phase === "unloading" ? job.to : job.from;
+    const target = this.targetDepotFor(job);
     const dx = target.zoneCenter.x - truck.x, dz = target.zoneCenter.z - truck.z;
     const distM = Math.hypot(dx, dz);
     const stopped = Math.abs(truck.speed) < 0.6;
@@ -2881,7 +3047,9 @@ export class SimSession {
 
     const rq = world.queryRoadGraph(truck.x, truck.z);
     let routeDistM = this.activeRoute?.found ? this.remainingRouteDistM : distM;
-    if (job.phase === "toPickup" && bayNow && !overlapsBay) {
+    if (job.phase === "docking" && bayNow) {
+      routeDistM = Math.hypot(bayNow.centerX - truck.x, bayNow.centerZ - truck.z);
+    } else if (job.phase === "toPickup" && bayNow && !overlapsBay) {
       const bayD = Math.hypot(bayNow.centerX - truck.x, bayNow.centerZ - truck.z);
       if (routeDistM < 6) routeDistM = Math.max(routeDistM, bayD);
     }

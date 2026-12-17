@@ -145,6 +145,14 @@ export interface ProfileData {
     cabSeatY: number;             // -0.15..+0.15 m
     cabSeatZ: number;             // -0.20..+0.20 m
     cabFovDeg: number;            // 50..85 deg (default 72)
+    /** Phase-8 live graphics tuning (applied immediately without reload). */
+    renderScale: number;          // 0.75..1.50 (multiplies High DPR & Low/Med base scaling)
+    mirrorResolution: number;     // 0.50..1.50 (scales RTT mirror pixel dimensions)
+    mirrorDistance: number;       // 800..3500 m (mirror camera far plane / visible traffic)
+    shadowDistance: number;       // 100..420 m (CSM shadowMaxZ)
+    trafficDensity: number;       // 0.40..1.50 (fraction of pooled AI vehicles drawn)
+    /** Phase-8: 90 km/h commercial road-speed limiter (default ON). */
+    speedLimiterEnabled: boolean;
   };
   keybinds: Keybinds;
   vehicle: { fuelLitres: number; truckDamagePct: number; fatiguePct: number };
@@ -179,6 +187,12 @@ export function defaultProfile(): ProfileData {
       cabSeatY: 0,
       cabSeatZ: 0,
       cabFovDeg: 72,
+      renderScale: 1.0,
+      mirrorResolution: 1.0,
+      mirrorDistance: 2800,
+      shadowDistance: 280,
+      trafficDensity: 1.0,
+      speedLimiterEnabled: true,
     },
     keybinds: { ...DEFAULT_KEYBINDS },
     vehicle: { fuelLitres: TANK_CAPACITY_LITRES, truckDamagePct: 0, fatiguePct: 0 },
@@ -300,6 +314,12 @@ export function sanitizeProfile(raw: unknown): ProfileData {
   d.settings.cabSeatY = num(set.cabSeatY, 0, -0.15, 0.15);
   d.settings.cabSeatZ = num(set.cabSeatZ, 0, -0.20, 0.20);
   d.settings.cabFovDeg = num(set.cabFovDeg, 72, 50, 85);
+  d.settings.renderScale = num(set.renderScale, 1.0, 0.75, 1.5);
+  d.settings.mirrorResolution = num(set.mirrorResolution, 1.0, 0.5, 1.5);
+  d.settings.mirrorDistance = num(set.mirrorDistance, 2800, 800, 3500);
+  d.settings.shadowDistance = num(set.shadowDistance, 280, 100, 420);
+  d.settings.trafficDensity = num(set.trafficDensity, 1.0, 0.4, 1.5);
+  d.settings.speedLimiterEnabled = bool(set.speedLimiterEnabled, true);
 
   (Object.keys(DEFAULT_KEYBINDS) as (keyof Keybinds)[]).forEach((k) => {
     d.keybinds[k] = code(binds[k], DEFAULT_KEYBINDS[k]);
@@ -488,12 +508,20 @@ export class ProfileStore {
     const idx = this.readIndex();
     return idx.slots.map((slot) => {
       let data = defaultProfile();
-      try {
-        const raw = localStorage.getItem(profileSlotKey(slot.id));
-        if (raw) data = sanitizeProfile(JSON.parse(raw));
-      } catch { /* fall back to defaults */ }
+      if (slot.id === this.activeSlotId && this.data) {
+        // Active slot must reflect the LIVE in-memory profile (playtime/XP/cash)
+        // rather than only the last localStorage flush.
+        data = this.data;
+      } else {
+        try {
+          const raw = localStorage.getItem(profileSlotKey(slot.id));
+          if (raw) data = sanitizeProfile(JSON.parse(raw));
+        } catch { /* fall back to defaults */ }
+      }
+      const updatedAt = slot.id === this.activeSlotId ? Math.max(slot.updatedAt || 0, Date.now()) : slot.updatedAt;
       return {
         ...slot,
+        updatedAt,
         active: slot.id === this.activeSlotId,
         money: data.money,
         deliveries: data.lifetime.deliveries,

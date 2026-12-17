@@ -61,7 +61,7 @@ export class ShadowCasterManager {
   private readonly globalThinCasters = new Set<AbstractMesh>();
   private readonly staticCandidates: StaticShadowEntry[] = [];
   private readonly activeStatics = new Set<AbstractMesh>();
-  private readonly cullRadius: number;
+  private cullRadius: number;
   private readonly maxActiveCasters: number;
 
   private lastX = Number.NaN;
@@ -158,6 +158,14 @@ export class ShadowCasterManager {
     if (!this.shadowGen) return;
     this.staticCandidates.length = 0;
     this.registerStaticCandidates(meshes);
+  }
+
+  /** Phase-8: live shadow-distance tuning updates static caster culling radius. */
+  setCullRadius(radius: number): void {
+    const r = Math.max(60, Math.min(500, radius));
+    if (Math.abs(r - this.cullRadius) < 0.5) return;
+    this.cullRadius = r;
+    this.forceDirty = true;
   }
 
   /** Force an immediate re-evaluation on next update (e.g. after teleporting or spawning GLB props). */
@@ -260,6 +268,9 @@ export interface RenderPipelineBundle {
   getAtmosphere: () => SkyAtmosphereState;
   setSSAO: (enabled: boolean) => boolean;
   setShadowsEnabled: (enabled: boolean) => boolean;
+  /** Phase-8: live CSM shadow distance in metres (100..450, no reload). */
+  setShadowDistance: (metres: number) => number;
+  getShadowDistance: () => number;
   getShadowDiagnostics: () => ShadowDiagnostics;
   update: (
     truckX: number,
@@ -346,6 +357,7 @@ export async function createRenderPipeline(
 
   // Stabilized Cascaded Shadow Generator (2 cascades Medium 1024px, 3 cascades High 1536px — crisp & fast!)
   let csm: CascadedShadowGenerator | null = null;
+  let shadowDistanceM = IS_HIGH ? 280 : 225;
   const mapSize = IS_HIGH ? 1536 : 1024;
   if (USE_SHADOWS) {
     csm = new CascadedShadowGenerator(mapSize, sun);
@@ -355,7 +367,7 @@ export async function createRenderPipeline(
     // with a softer blend band so shadows fade out instead of popping at the edge.
     csm.lambda = 0.85;
     csm.cascadeBlendPercentage = 0.14;
-    csm.shadowMaxZ = IS_HIGH ? 280 : 225;
+    csm.shadowMaxZ = shadowDistanceM;
     csm.autoCalcDepthBounds = false;
     csm.depthClamp = true;
     csm.bias = 0.00045;
@@ -516,6 +528,14 @@ export async function createRenderPipeline(
     return true;
   };
 
+  const setShadowDistance = (metres: number): number => {
+    if (!Number.isFinite(metres)) return shadowDistanceM;
+    shadowDistanceM = Math.max(100, Math.min(450, metres));
+    if (csm) csm.shadowMaxZ = shadowDistanceM;
+    shadowManager.setCullRadius(shadowDistanceM * 0.84);
+    return shadowDistanceM;
+  };
+
   const setShadowsEnabled = (enabled: boolean): boolean => {
     const on = !!enabled;
     scene.shadowsEnabled = on;
@@ -610,6 +630,8 @@ export async function createRenderPipeline(
     getTunnelFactor: () => tunnelBlend,
     setSSAO,
     setShadowsEnabled,
+    setShadowDistance,
+    getShadowDistance: () => shadowDistanceM,
     getShadowDiagnostics,
     update,
   };

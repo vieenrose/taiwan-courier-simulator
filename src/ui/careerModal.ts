@@ -39,12 +39,20 @@ export interface CareerModalCallbacks {
 type AnyDebug = Record<string, any>;
 
 export const CAREER_MODAL_CSS = `
-#careerModal{position:fixed;top:16px;left:16px;bottom:16px;width:min(520px,94vw);box-sizing:border-box;display:none;flex-direction:column;background:rgba(10,18,26,.95);border:1px solid rgba(240,200,90,.45);border-radius:14px;padding:14px 16px;color:#edf5fb;box-shadow:0 18px 54px rgba(0,0,0,.64);backdrop-filter:blur(8px);pointer-events:auto;z-index:27}
-#cmHeader{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
-#cmHeader h2{margin:0;font-size:16px;letter-spacing:.3px}
-#cmSummary{display:flex;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:9px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);margin-bottom:9px;font-size:12px;flex-wrap:wrap}
-#cmMoney{font-size:15px;font-weight:800;color:#9df2c0;font-variant-numeric:tabular-nums}
-.cmTabBtn{padding:6px 4px;border-radius:7px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#cbe0ee;font-size:11.5px;font-weight:700;cursor:pointer;text-align:center}
+#careerModal{position:fixed;top:14px;left:50%;transform:translateX(-50%);bottom:14px;width:min(1120px,96vw);box-sizing:border-box;display:none;flex-direction:column;background:rgba(9,17,25,.965);border:1px solid rgba(240,200,90,.45);border-radius:16px;padding:16px 20px;color:#edf5fb;box-shadow:0 22px 64px rgba(0,0,0,.68);backdrop-filter:blur(10px);pointer-events:auto;z-index:27}
+#cmHeader{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+#cmHeader h2{margin:0;font-size:19px;letter-spacing:.3px}
+#cmSummary{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:11px 14px;border-radius:11px;background:linear-gradient(90deg,rgba(240,200,90,.12),rgba(255,255,255,.04));border:1px solid rgba(240,200,90,.24);margin-bottom:10px;font-size:12.5px;flex-wrap:wrap}
+#cmMoney{font-size:22px;font-weight:900;color:#9df2c0;font-variant-numeric:tabular-nums;letter-spacing:.3px}
+.cmDashGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:4px}
+.cmDashKpi{padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.1)}
+.cmDashKpi span{display:block;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:#8fb5cc;margin-bottom:3px}
+.cmDashKpi b{font-size:17px;color:#ffe29a;font-variant-numeric:tabular-nums}
+.cmSlotGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.cmSlotGrid .cmCard{align-items:flex-start;flex-direction:column;gap:8px}
+.cmSlotGrid .cmRowBtns{align-self:flex-end}
+@media (max-width:760px){.cmDashGrid{grid-template-columns:1fr 1fr}.cmSlotGrid{grid-template-columns:1fr}#careerModal{width:96vw;top:8px;bottom:8px}}
+.cmTabBtn{padding:8px 6px;border-radius:7px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#cbe0ee;font-size:11.5px;font-weight:700;cursor:pointer;text-align:center}
 .cmTabBtn.active{background:#8a6420;border-color:#f0c85a;color:#fff}
 #cmBody{overflow-y:auto;overflow-x:hidden;flex:1;display:flex;flex-direction:column;gap:8px;padding-right:4px;min-width:0;scrollbar-color:#3d6a86 #0c1620;scrollbar-width:thin}
 #cmBody::-webkit-scrollbar{width:9px}
@@ -71,6 +79,19 @@ export const CAREER_MODAL_CSS = `
 
 const comma = (v: number) => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const nt = (v: number) => `NT$ ${comma(v)}`;
+const pad2 = (n: number) => String(n).padStart(2, "0");
+function fmtPlay(sec: number): string {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  if (h > 0) return `${h}h ${pad2(m)}m`;
+  if (m > 0) return `${m}m ${pad2(r)}s`;
+  return `${r}s`;
+}
+function fmtYmdHm(ts: number): string {
+  if (!ts || !Number.isFinite(ts)) return "—";
+  const d = new Date(ts);
+  return `${d.getFullYear()}/${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
 
 export class CareerModal {
   readonly root: HTMLDivElement;
@@ -171,8 +192,9 @@ export class CareerModal {
     const p6 = p.phase6;
     this.moneyEl.textContent = nt(p.money);
     const month = p6.bank.monthsElapsed + 1;
+    this.bodyEl.classList.remove("cmDashboard");
     this.summaryEl.textContent =
-      `Lv.${p.career.level} · ${p.lifetime.deliveries} 趟 · 第 ${month} 個月（第 ${p6.economyDayProgress + 1}/30 天） · ` +
+      `Lv.${p.career.level} · ${p.lifetime.deliveries} 趟 · 遊玩 ${fmtPlay(p.lifetime.playTimeSec ?? 0)} · 第 ${month} 個月（第 ${p6.economyDayProgress + 1}/30 天） · ` +
       `本金 ${nt(p6.bank.loanPrincipalNT)} · 車輛 ${p6.trucksOwned.length} · 司機 ${p6.hiredDrivers.length}`;
     if (this.activeTab === "bank") this.renderBank(p);
     else if (this.activeTab === "trucks") this.renderTrucks(p);
@@ -280,15 +302,22 @@ export class CareerModal {
   }
 
   private renderSaves(p: ProfileData): void {
-    const slots = (this.lastDebug?.slots as Array<Partial<ProfileSlotSummary> & { id: string; name: string; updatedAt: number }> | undefined) ?? [];
-    const fmtPlay = (sec: number) => {
-      const s = Math.max(0, Math.floor(sec));
-      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
-      return h > 0 ? `${h}h ${m}m` : `${m}m`;
-    };
+    const rawSlots = (this.lastDebug?.slots as Array<Partial<ProfileSlotSummary> & { id: string; name: string; updatedAt: number }> | undefined) ?? [];
+    const activeId = this.lastDebug?.activeSlotId ?? "";
+    // Keep the active slot card in lockstep with the live dashboard (playtime / cash / XP aren't stale snapshots).
+    const slots = rawSlots.map((s) => (s.id === activeId ? {
+      ...s,
+      money: p.money,
+      deliveries: p.lifetime.deliveries,
+      level: p.career.level,
+      currentTruckModel: p.phase6.currentTruckModel,
+      garageCount: p.phase6.ownedGarages.length,
+      playTimeSec: p.lifetime.playTimeSec ?? 0,
+    } : s));
+    const fmtSlotPlay = fmtPlay;
     const slotCards = slots.map((s) => {
       const active = s.active ?? (s.id === this.lastDebug?.activeSlotId);
-      const when = s.updatedAt ? new Date(s.updatedAt).toLocaleString() : "—";
+      const when = s.updatedAt ? fmtYmdHm(s.updatedAt) : "—";
       const stats = s.money !== undefined
         ? `<div class="cmSlotStats">
             <span>Lv.<b>${s.level ?? 1}</b></span>
@@ -296,11 +325,11 @@ export class CareerModal {
             <span>📦 送達 <b>${s.deliveries ?? 0}</b> 趟</span>
             <span>🚛 <b>${getTruckModel((s.currentTruckModel ?? "formosa_460") as TruckModelId).nameZh}</b></span>
             <span>🏭 車庫 <b>${s.garageCount ?? 0}</b> 座</span>
-            <span>⏱ 遊玩 <b>${fmtPlay(s.playTimeSec ?? 0)}</b></span>
+            <span>⏱ 遊玩 <b>${fmtSlotPlay(s.playTimeSec ?? 0)}</b></span>
           </div>`
         : "";
       return `<div class="cmCard ${active ? "equipped" : ""}" data-slot-id="${s.id}">
-        <div><div class="cmTitle">${s.name}</div><div class="cmSub">${when}${active ? " · 目前作用中" : ""}</div>${stats}</div>
+        <div><div class="cmTitle">${s.name}</div><div class="cmSub">更新 ${when}${active ? " · 目前作用中" : ""}</div>${stats}</div>
         <div class="cmRowBtns">
           ${active
             ? `<span class="cmActiveBadge">目前使用中 · 不可刪除</span>`
@@ -308,9 +337,24 @@ export class CareerModal {
                <button class="cmBtn danger" data-act="delSlot" data-id="${s.id}" type="button">刪除</button>`}
         </div></div>`;
     }).join("");
+    const p6 = p.phase6;
+    const playSec = p.lifetime.playTimeSec ?? 0;
+    const activeSlotName = (this.lastDebug?.slots as Array<{ id: string; name: string }> | undefined)?.find?.((x) => x.id === this.lastDebug?.activeSlotId)?.name ?? "";
+    this.bodyEl.className = "cmDashboard";
     this.bodyEl.innerHTML = `
-      <div class="cmSectionLabel">生涯存檔槽 Profiles（切換/匯入後自動重新整理）</div>
-      ${slotCards}
+      <div class="cmSectionLabel">生涯總覽 Career Dashboard${activeSlotName ? ` — ${activeSlotName}` : ""}</div>
+      <div class="cmDashGrid">
+        <div class="cmDashKpi"><span>駕駛等級 LEVEL</span><b>Lv.${p.career.level}</b></div>
+        <div class="cmDashKpi"><span>完成趟次 DELIVERIES</span><b>${p.lifetime.deliveries}</b></div>
+        <div class="cmDashKpi"><span>累計里程 DISTANCE</span><b>${p.lifetime.totalDistanceKm.toFixed(1)} km</b></div>
+        <div class="cmDashKpi"><span>遊玩時間 PLAYTIME</span><b>${fmtSlotPlay(playSec)}</b></div>
+        <div class="cmDashKpi"><span>帳戶現金 CASH</span><b>${nt(p.money)}</b></div>
+        <div class="cmDashKpi"><span>累計收入 EARNINGS</span><b>${nt(p.lifetime.totalEarningsNT)}</b></div>
+        <div class="cmDashKpi"><span>自有車庫 GARAGES</span><b>${p6.ownedGarages.length} 座</b></div>
+        <div class="cmDashKpi"><span>成就 ACHIEVEMENTS</span><b>${p6.achievements.length} 項</b></div>
+      </div>
+      <div class="cmSectionLabel">生涯存檔槽 Profiles（切換/匯入後自動重新整理 · 日期 YYYY/MM/DD）</div>
+      <div class="cmSlotGrid">${slotCards}</div>
       <div class="cmRowBtns"><button class="cmBtn" data-act="newSlot" type="button">＋ 新生涯存檔槽</button></div>
       <div class="cmSectionLabel">匯出 / 匯入 JSON Export · Import</div>
       <div class="cmRowBtns">
@@ -321,7 +365,6 @@ export class CareerModal {
       <div id="cmImportStatus" aria-live="polite"></div>
       <div class="cmCard"><div><div class="cmSub">存檔驗證：上傳檔案會先檢查 JSON 語法、存檔結構與內嵌校驗碼（FNV-1a checksum）；目前作用中的生涯存檔受保護，無法刪除。自動存檔：每次送達、每段多腿送達、休息完成、每月結算與探索新路段時。</div></div></div>
     `;
-    void p;
   }
 
   private onBodyClick(e: MouseEvent): void {
@@ -340,7 +383,7 @@ export class CareerModal {
       case "fire": cb.onFireDriver(id); break;
       case "loadSlot": cb.onLoadSlot(id); break;
       case "delSlot": cb.onDeleteSlot(id); break;
-      case "newSlot": cb.onCreateSlot("生涯 " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })); break;
+      case "newSlot": cb.onCreateSlot("生涯 " + fmtYmdHm(Date.now())); break;
       case "export": {
         const json = cb.onExport();
         const blob = new Blob([json], { type: "application/json" });

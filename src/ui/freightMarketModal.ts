@@ -56,8 +56,16 @@ export const FREIGHT_MARKET_CSS = `
 #fmTable tbody tr:hover{background:rgba(82,174,230,.10)}
 #fmTable tbody tr.activeContract{background:rgba(46,196,120,.14)}
 #fmTable tbody tr.fmSelected{background:rgba(82,174,230,.16);box-shadow:inset 3px 0 0 #5cb8ff}
-#fmTable tbody tr.fmTeaserRow{cursor:default;background:rgba(255,255,255,.025);opacity:.78}
-#fmTable tbody tr.fmTeaserRow:hover{background:rgba(255,255,255,.045)}
+#fmTable tbody tr.fmTeaserRow{cursor:pointer;background:rgba(255,255,255,.025);opacity:.82}
+#fmTable tbody tr.fmTeaserRow:hover{background:rgba(255,255,255,.055)}
+#fmTable tbody tr.fmTeaserRow.fmSelected{background:rgba(156,111,228,.16);box-shadow:inset 3px 0 0 #c79bff;opacity:1}
+.fmCargoHead{display:flex;align-items:flex-start;gap:7px}
+.fmTrailerIcon{flex:0 0 34px;width:34px;height:24px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.13)}
+.fmTrailerIcon svg{width:30px;height:20px;display:block}
+#fmPreviewCargo{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:7px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.09);font-size:10.5px;color:#cfe4f2}
+#fmPreviewCargo .fmPreviewIcon{flex:0 0 62px;width:62px;height:42px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;background:rgba(120,190,230,.1);border:1px solid rgba(120,190,230,.25)}
+#fmPreviewCargo .fmPreviewIcon svg{width:58px;height:38px;display:block}
+#fmPreviewCargo b{color:#ffe29a;font-size:11.5px;display:block;margin-bottom:1px}
 #fmTable tbody tr.fmTeaserRow td{padding-top:9px;padding-bottom:9px}
 #fmTable tbody tr:last-child td{padding-bottom:14px}
 #fmTable tbody tr.fmBottomSpacer td{height:118px;padding:0;border:0;pointer-events:none}
@@ -109,6 +117,51 @@ const FALLBACK_DEPOT_POS: Record<string, DepotPos> = {
   chishang: { x: -1920, z: -2520, nameEn: "Chishang" },
 };
 
+/** Compact 2D vector trailer/cargo silhouette per contract trailer type (row + inspector). */
+export function cargoTrailerIconSvg(trailer: TrailerVariant, large = false): string {
+  const vb = large ? "0 0 58 38" : "0 0 30 20";
+  const cabCol = "#4d9ee0";
+  const wheel = "#0f1720";
+  const wheelRim = "#9fb6c6";
+  const wheels = (xs: number[], y: number, r: number) => xs.map((x) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${wheel}" stroke="${wheelRim}" stroke-width="${large ? 1.3 : 0.9}"/>`).join("");
+  let body = "";
+  if (trailer === "reefer") {
+    body = `
+      <rect x="3" y="8" width="21" height="12" rx="2" fill="#dcecf5" stroke="#7fc7ea" stroke-width="1"/>
+      <path d="M5 11.5h17M5 15h17" stroke="#8fb3c6" stroke-width="0.9" opacity="0.7"/>
+      <path d="M15 10v8M12 12l6 4M18 12l-6 4" stroke="#2f95d0" stroke-width="1.1" opacity="0.85"/>
+      <rect x="24" y="10" width="4.5" height="10" rx="1.2" fill="${cabCol}"/>
+      ${wheels([8, 18, 26], 20.4, 1.8)}`;
+  } else if (trailer === "container") {
+    body = `
+      <rect x="3" y="6.5" width="22" height="13" rx="1.2" fill="#4c84a8" stroke="#9dd7f4" stroke-width="1"/>
+      <path d="M6 7v12M9.5 7v12M13 7v12M16.5 7v12M20 7v12M23 7v12" stroke="#234b66" stroke-width="0.9" opacity="0.75"/>
+      <rect x="25.5" y="10.5" width="3.2" height="9" rx="1" fill="${cabCol}"/>
+      ${wheels([8, 18, 26.5], 20.4, 1.8)}`;
+  } else if (trailer === "flatbed") {
+    body = `
+      <rect x="2.5" y="14.5" width="25" height="3.2" rx="0.8" fill="#b8904c" stroke="#f0cb7a" stroke-width="0.9"/>
+      <path d="M5 14.5L8 8.5h10l3 6" fill="#7c9c5c" stroke="#c8e3a5" stroke-width="0.9"/>
+      <path d="M9 8.5v-2M15 8.5v-2" stroke="#d8b06a" stroke-width="1.2"/>
+      <rect x="27.5" y="10.5" width="2.4" height="9" rx="1" fill="${cabCol}"/>
+      ${wheels([8, 18, 27], 20.4, 1.8)}`;
+  } else if (trailer === "tipper") {
+    body = `
+      <path d="M3.5 9h19l2 8.5h-23z" fill="#b9852f" stroke="#f1c86a" stroke-width="1"/>
+      <path d="M6 11h14M7 14h13" stroke="#6e4c17" stroke-width="0.9" opacity="0.7"/>
+      <rect x="25.5" y="10" width="3.4" height="9.5" rx="1.1" fill="${cabCol}"/>
+      ${wheels([8, 18, 26.5], 20.4, 1.8)}`;
+  } else {
+    body = `
+      <rect x="3" y="9" width="21" height="10" rx="5" fill="#cfdde6" stroke="#9ec2d8" stroke-width="1"/>
+      <path d="M8.5 9v10M18.5 9v10" stroke="#7e9aab" stroke-width="1"/>
+      <path d="M11 12.5h6" stroke="#5a8299" stroke-width="0.9"/>
+      <rect x="25.5" y="10.5" width="3.3" height="9" rx="1.1" fill="${cabCol}"/>
+      ${wheels([8, 18, 26.5], 20.4, 1.8)}`;
+  }
+  return `<svg viewBox="${vb}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${trailer} trailer icon">${body}</svg>`;
+}
+
 export class FreightMarketModal {
   readonly root: HTMLDivElement;
   filter: FreightMarketFilter = { ...DEFAULT_MARKET_FILTER };
@@ -123,6 +176,8 @@ export class FreightMarketModal {
   private readonly previewTitleEl: HTMLElement;
   private readonly previewMetaEl: HTMLElement;
   private readonly previewSvgEl: HTMLElement;
+  private readonly previewCargoIconEl: HTMLElement;
+  private readonly previewCargoTextEl: HTMLElement;
   private contracts: FreightContract[] = [];
   private activeContractId = "";
   private selectedContractId = "";
@@ -162,6 +217,7 @@ export class FreightMarketModal {
             <option value="container">📦 40呎貨櫃 Container</option>
             <option value="flatbed">🪵 平板重載 Flatbed</option>
             <option value="tipper">🪨 砂石傾卸 Tipper</option>
+            <option value="iso_tank">🧪 ISO 槽車 Tank</option>
           </select>
           <select id="fmSortSel" aria-label="Sort By">
             <option value="pay">💰 依總酬勞 Pay (NT$)</option>
@@ -188,6 +244,7 @@ export class FreightMarketModal {
           </div>
           <aside id="fmPreviewPanel">
             <div id="fmPreviewTitle">🗺 路線預覽 ROUTE PREVIEW</div>
+            <div id="fmPreviewCargo"><span class="fmPreviewIcon" id="fmPreviewCargoIcon"></span><div id="fmPreviewCargoText">—</div></div>
             <div id="fmPreviewSvg"></div>
             <div id="fmPreviewMeta">點選任一合約即可檢視停靠站、空車里程與編號路線圖。</div>
             <div class="fmPreviewLegend">
@@ -215,6 +272,8 @@ export class FreightMarketModal {
     this.previewTitleEl = el.querySelector("#fmPreviewTitle") as HTMLElement;
     this.previewMetaEl = el.querySelector("#fmPreviewMeta") as HTMLElement;
     this.previewSvgEl = el.querySelector("#fmPreviewSvg") as HTMLElement;
+    this.previewCargoIconEl = el.querySelector("#fmPreviewCargoIcon") as HTMLElement;
+    this.previewCargoTextEl = el.querySelector("#fmPreviewCargoText") as HTMLElement;
 
     this.modeBtns.forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -241,31 +300,34 @@ export class FreightMarketModal {
     (el.querySelector("#fmCloseBtn") as HTMLButtonElement).addEventListener("click", () => {
       this.callbacks?.onClose();
     });
+    const selectRow = (row: HTMLTableRowElement | null, scroll = false) => {
+      if (!row) return;
+      const id = row.dataset.contractId ?? row.dataset.teaserId ?? "";
+      if (!id) return;
+      this.selectedContractId = id;
+      this.markSelectedRow();
+      this.renderPreview();
+      if (scroll) row.scrollIntoView({ block: "nearest" });
+    };
     this.tbody.addEventListener("click", (ev) => {
       const target = ev.target as HTMLElement;
       const btn = target.closest(".fmAcceptBtn") as HTMLButtonElement | null;
+      const row = target.closest("tr[data-contract-id], tr[data-teaser-id]") as HTMLTableRowElement | null;
       if (btn?.dataset.id && !btn.disabled) {
+        selectRow(row, false);
         this.callbacks?.onAcceptContract(btn.dataset.id);
         return;
       }
       if (btn?.disabled) {
         this.teaserUnlockHint = btn.dataset.unlock ?? "";
+        selectRow(row, false);
         return;
       }
-      const row = target.closest("tr[data-contract-id]") as HTMLTableRowElement | null;
-      if (row?.dataset.contractId) {
-        this.selectedContractId = row.dataset.contractId;
-        this.markSelectedRow();
-        this.renderPreview();
-      }
+      selectRow(row, false);
     });
     this.tbody.addEventListener("mouseover", (ev) => {
-      const row = (ev.target as HTMLElement).closest("tr[data-contract-id]") as HTMLTableRowElement | null;
-      if (row?.dataset.contractId) {
-        this.selectedContractId = row.dataset.contractId;
-        this.markSelectedRow();
-        this.renderPreview();
-      }
+      const row = (ev.target as HTMLElement).closest("tr[data-contract-id], tr[data-teaser-id]") as HTMLTableRowElement | null;
+      selectRow(row, false);
     });
   }
 
@@ -281,8 +343,38 @@ export class FreightMarketModal {
     }
     this.root.style.display = open ? "flex" : "none";
     if (open) {
-      if (!this.selectedContractId) this.selectedContractId = this.activeContractId;
+      const playable = this.contracts
+        .filter((c) => !(c.lockedTeaser || c.unlockBadge))
+        .sort((a, b) => {
+          const la = (a.requiredLevel ?? 1) > this.driverLevel ? 1 : 0;
+          const lb = (b.requiredLevel ?? 1) > this.driverLevel ? 1 : 0;
+          if (la !== lb) return la - lb;
+          return b.estimatedPayNT - a.estimatedPayNT;
+        });
+      const firstPlayable = playable.find((c) => (c.requiredLevel ?? 1) <= this.driverLevel) ?? playable[0];
+      // Always sync the inspector with a visible playable row when opening the board.
+      this.selectedContractId = firstPlayable?.id ?? "";
       this.renderRows();
+      this.focusSelectedRow();
+    }
+  }
+
+  /** Scroll the highlighted contract row into the table viewport so inspector and row match. */
+  private focusSelectedRow(): void {
+    const wrap = this.root.querySelector("#fmTableWrap") as HTMLElement | null;
+    if (!wrap) return;
+    const row = this.tbody.querySelector("tr.fmSelected") as HTMLTableRowElement | null;
+    if (!row) return;
+    const wr = wrap.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    const thead = wrap.querySelector("thead");
+    const headH = thead ? thead.getBoundingClientRect().height : 0;
+    const viewTop = wr.top + headH;
+    const viewBottom = wr.bottom;
+    if (rr.top < viewTop) {
+      wrap.scrollTop -= (viewTop - rr.top) + 4;
+    } else if (rr.bottom > viewBottom) {
+      wrap.scrollTop += (rr.bottom - viewBottom) + 8;
     }
   }
 
@@ -321,9 +413,11 @@ export class FreightMarketModal {
   }
 
   private markSelectedRow(): void {
-    const rows = this.tbody.querySelectorAll("tr[data-contract-id]");
+    const rows = this.tbody.querySelectorAll("tr[data-contract-id], tr[data-teaser-id]");
     rows.forEach((r) => {
-      (r as HTMLElement).classList.toggle("fmSelected", (r as HTMLElement).dataset.contractId === this.selectedContractId);
+      const el = r as HTMLElement;
+      const id = el.dataset.contractId ?? el.dataset.teaserId ?? "";
+      el.classList.toggle("fmSelected", id === this.selectedContractId);
     });
   }
 
@@ -331,15 +425,23 @@ export class FreightMarketModal {
     const all = filterAndSortContracts(this.contracts, this.filter);
     const teasers = this.contracts.filter((c) => c.lockedTeaser || c.unlockBadge);
     const rows = all.filter((c) => !(c.lockedTeaser || c.unlockBadge));
+    // Phase 8: ALWAYS list unlocked (playable at current driver level) jobs above
+    // locked high-level selectable jobs & the pinned Lv.8–15 teaser rows, preserving
+    // the user's chosen pay/km/distance/mass order inside each group.
+    rows.sort((a, b) => {
+      const la = (a.requiredLevel ?? 1) > this.driverLevel ? 1 : 0;
+      const lb = (b.requiredLevel ?? 1) > this.driverLevel ? 1 : 0;
+      if (la !== lb) return la - lb;
+      return 0;
+    });
+    const allSelectable = [...rows, ...teasers];
     this.countEl.textContent = `${rows.length} / ${this.contracts.length - teasers.length} 筆合約 · 🔒 ${teasers.length} 高階鎖定`;
     if (rows.length === 0 && teasers.length === 0) {
       this.tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:24px;opacity:.7">目前篩選條件無符合貨運合約 — 請調整篩選或點擊刷新市場</td></tr>`;
       return;
     }
-    if (!this.selectedContractId || !all.some((c) => c.id === this.selectedContractId)) {
-      this.selectedContractId = this.activeContractId && all.some((c) => c.id === this.activeContractId)
-        ? this.activeContractId
-        : (rows[0]?.id ?? "");
+    if (!this.selectedContractId || !allSelectable.some((c) => c.id === this.selectedContractId)) {
+      this.selectedContractId = rows[0]?.id ?? allSelectable[0]?.id ?? "";
     }
 
     const html: string[] = [];
@@ -384,10 +486,15 @@ export class FreightMarketModal {
         ? `<div style="font-size:11px;margin-top:2px">${c.express ? "⚡ 特急限時" : "⏱ 時限"} ${Math.floor(c.deadlineSec / 60)}:${String(c.deadlineSec % 60).padStart(2, "0")}</div>`
         : "";
       html.push(`
-        <tr class="${isAct ? "activeContract" : ""} ${c.id === this.selectedContractId ? "fmSelected" : ""}" data-contract-id="${c.id}" style="${locked ? "opacity:.62" : ""}">
+        <tr class="${isAct ? "activeContract" : ""} ${c.id === this.selectedContractId ? "fmSelected" : ""}" data-contract-id="${c.id}" style="${locked ? "opacity:.7" : ""}">
           <td>
-            <div class="fmCargoZh">${modeChip}${c.cargoZh}</div>
-            <div class="fmCargoEn">${c.cargoEn}</div>
+            <div class="fmCargoHead">
+              <span class="fmTrailerIcon" title="${tv.labelZh}">${cargoTrailerIconSvg(c.trailer)}</span>
+              <div style="min-width:0">
+                <div class="fmCargoZh">${modeChip}${c.cargoZh}</div>
+                <div class="fmCargoEn">${c.cargoEn}</div>
+              </div>
+            </div>
             ${modsHtml ? `<div>${modsHtml}</div>` : ""}
             ${stopsHtml}${deadlineLine}
           </td>
@@ -425,10 +532,15 @@ export class FreightMarketModal {
         })
         .join("");
       html.push(`
-        <tr class="fmTeaserRow" data-teaser-id="${c.id}">
+        <tr class="fmTeaserRow ${c.id === this.selectedContractId ? "fmSelected" : ""}" data-teaser-id="${c.id}">
           <td>
-            <div class="fmCargoZh"><span class="fmTeaserTag">${c.teaserTagZh ?? "高階專案"}</span>${c.cargoZh}</div>
-            <div class="fmCargoEn">${c.cargoEn}</div>
+            <div class="fmCargoHead">
+              <span class="fmTrailerIcon" title="${tv.labelZh}">${cargoTrailerIconSvg(c.trailer)}</span>
+              <div style="min-width:0">
+                <div class="fmCargoZh"><span class="fmTeaserTag">${c.teaserTagZh ?? "高階專案"}</span>${c.cargoZh}</div>
+                <div class="fmCargoEn">${c.cargoEn}</div>
+              </div>
+            </div>
             <div>${modsHtml}</div>
           </td>
           <td><div class="fmRouteCol">${c.fromZh} → ${c.toZh}</div>
@@ -459,7 +571,14 @@ export class FreightMarketModal {
       return;
     }
     const isTeaser = !!(c.lockedTeaser || c.unlockBadge);
+    const previewTv = TRAILER_VARIANT_SPECS[c.trailer];
     this.previewTitleEl.textContent = `${isTeaser ? "🔒" : "🗺"} ${c.cargoZh} · ${c.fromZh} → ${c.toZh}`;
+    if (this.previewCargoIconEl) this.previewCargoIconEl.innerHTML = cargoTrailerIconSvg(c.trailer, true);
+    if (this.previewCargoTextEl) {
+      this.previewCargoTextEl.innerHTML =
+        `<b>${previewTv.labelZh}</b>${c.cargoEn} · ⚖ ${c.cargoMassTonnes} t` +
+        (c.modifiers.length ? ` · ${c.modifiers.map((m) => MODIFIER_LABELS[m].zh).join(" / ")}` : "");
+    }
 
     const positions = this.depotPositions;
     const allPts = Object.values(positions);
@@ -506,18 +625,6 @@ export class FreightMarketModal {
     drawCross("guangfu", "fengbin");
     drawCross("yuli", "chenggong");
 
-    // All depot nodes
-    for (const [id, p] of Object.entries(positions)) {
-      const px = mapX(p.x), py = mapY(p.z);
-      svg.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="2.6" fill="#cfe5f2" opacity="0.65"/>`);
-      if (id === c.fromId || id === c.toId) {
-        const rightSide = px > W - 68;
-        const lx = rightSide ? px - 5 : px + 5;
-        const ly = Math.max(12, Math.min(H - 16, py - 4));
-        svg.push(`<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${rightSide ? "end" : "start"}" font-size="7" fill="#e9f5fc" font-family="system-ui,sans-serif">${id === c.fromId ? c.fromZh : c.toZh}</text>`);
-      }
-    }
-
     // Route stops = origin + intermediate + destination
     const stops: { id: string; zh: string; label: string }[] = [];
     if (c.legs && c.legs.length >= 2) {
@@ -537,37 +644,107 @@ export class FreightMarketModal {
       .map((s) => ({ ...s, p: positions[s.id] }))
       .filter((s) => !!s.p) as { id: string; zh: string; label: string; p: DepotPos }[];
 
+    // Small depot dots (names are carried by the stop labels below to avoid duplicate collisions)
+    for (const p of Object.values(positions)) {
+      const px = mapX(p.x), py = mapY(p.z);
+      svg.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="2.4" fill="#cfe5f2" opacity="0.6"/>`);
+    }
+
     // Deadhead dashed line from current truck pin to origin depot
     const originPos = stopPts[0]?.p;
+    const truckPx = mapX(this.ctx.truckX), truckPy = mapY(this.ctx.truckZ);
     if (originPos) {
-      const tx = mapX(this.ctx.truckX), ty = mapY(this.ctx.truckZ);
       const ox = mapX(originPos.x), oy = mapY(originPos.z);
-      svg.push(`<line x1="${tx.toFixed(1)}" y1="${ty.toFixed(1)}" x2="${ox.toFixed(1)}" y2="${oy.toFixed(1)}" stroke="#5cb8ff" stroke-width="1.8" stroke-dasharray="5 4" opacity="0.95"/>`);
+      svg.push(`<line x1="${truckPx.toFixed(1)}" y1="${truckPy.toFixed(1)}" x2="${ox.toFixed(1)}" y2="${oy.toFixed(1)}" stroke="#5cb8ff" stroke-width="1.8" stroke-dasharray="5 4" opacity="0.95"/>`);
       // Truck pin (red triangle with white stroke)
-      svg.push(`<g transform="translate(${tx.toFixed(1)},${ty.toFixed(1)})"><circle r="6.2" fill="rgba(255,91,74,0.22)"/><path d="M0,-5 L4.4,4 L0,2 L-4.4,4 Z" fill="#ff5b4a" stroke="#fff" stroke-width="1"/></g>`);
-      const truckRight = tx > W - 60;
-      svg.push(`<text x="${(truckRight ? tx - 8 : tx + 7).toFixed(1)}" y="${Math.max(12, Math.min(H - 14, ty + 8)).toFixed(1)}" text-anchor="${truckRight ? "end" : "start"}" font-size="6.8" fill="#ffd3cc" font-family="system-ui,sans-serif">目前位置</text>`);
+      svg.push(`<g transform="translate(${truckPx.toFixed(1)},${truckPy.toFixed(1)})"><circle r="6.2" fill="rgba(255,91,74,0.22)"/><path d="M0,-5 L4.4,4 L0,2 L-4.4,4 Z" fill="#ff5b4a" stroke="#fff" stroke-width="1"/></g>`);
     }
 
     // Route polyline connecting stops
     if (stopPts.length >= 2) {
       svg.push(`<polyline fill="none" stroke="#f6c445" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" points="${stopPts.map((s) => `${mapX(s.p.x).toFixed(1)},${mapY(s.p.z).toFixed(1)}`).join(" ")}"/>`);
     }
+
     // Numbered leg pins (destination pins numbered 1..n; origin has a small 起 badge)
+    const pinRects: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    const pinPositions: { px: number; py: number; r: number }[] = [];
     stopPts.forEach((s, idx) => {
       const px = mapX(s.p.x), py = mapY(s.p.z);
       const isDest = idx === stopPts.length - 1;
       const fill = isDest ? "#26d77a" : idx === 0 ? "#cfe5f2" : "#f6c445";
       const textFill = idx === 0 ? "#0a1720" : "#08161f";
-      svg.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${idx === 0 ? 7 : 8}" fill="${fill}" stroke="#0a1720" stroke-width="1.4"/>`);
+      const r = idx === 0 ? 7 : 8;
+      svg.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${r}" fill="${fill}" stroke="#0a1720" stroke-width="1.4"/>`);
       svg.push(`<text x="${px.toFixed(1)}" y="${(py + 2.8).toFixed(1)}" text-anchor="middle" font-size="8" font-weight="800" fill="${textFill}" font-family="system-ui,sans-serif">${s.label}</text>`);
-      if (idx > 0) {
-        const rightSide = px > W - 82;
-        const lx = rightSide ? px - 10 : px + 10;
-        const ly = Math.max(14, Math.min(H - 16, py + (rightSide ? -6 : 10)));
-        svg.push(`<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${rightSide ? "end" : "start"}" font-size="7" fill="#fff2c8" font-family="system-ui,sans-serif">第${idx}段 ${s.zh}</text>`);
-      }
+      pinRects.push({ x0: px - r - 1, y0: py - r - 1, x1: px + r + 1, y1: py + r + 1 });
+      pinPositions.push({ px, py, r });
     });
+    // Truck pin exclusion
+    pinRects.push({ x0: truckPx - 7, y0: truckPy - 6, x1: truckPx + 7, y1: truckPy + 6 });
+    pinPositions.push({ px: truckPx, py: truckPy, r: 6.5 });
+
+    // ---- Collision-free SVG label layout (halo/plate + candidate search) ----
+    const placedRects = [...pinRects];
+    const estTextW = (txt: string, fs: number) => {
+      let w = 0;
+      for (const ch of txt) {
+        if (/[\u2e80-\u9fff\uff00-\uffef]/.test(ch)) w += fs * 1.02;
+        else if (ch === " ") w += fs * 0.35;
+        else w += fs * 0.57;
+      }
+      return w + 7;
+    };
+    const rectOverlapArea = (
+      a: { x0: number; y0: number; x1: number; y1: number },
+      b: { x0: number; y0: number; x1: number; y1: number },
+    ) => {
+      const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+      const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+      return ox > 0 && oy > 0 ? ox * oy : 0;
+    };
+    const placeLabel = (text: string, px: number, py: number, fill: string, fs = 6.9, pinR = 8) => {
+      const tw = estTextW(text, fs), th = fs + 5.2;
+      const candidates: [number, number][] = [
+        [px + pinR + 3, py - th / 2],
+        [px - pinR - 3 - tw, py - th / 2],
+        [px - tw / 2, py - pinR - 3 - th],
+        [px - tw / 2, py + pinR + 3],
+        [px + pinR * 0.7, py - pinR * 0.7 - th],
+        [px + pinR * 0.7, py + pinR * 0.7],
+        [px - pinR * 0.7 - tw, py - pinR * 0.7 - th],
+        [px - pinR * 0.7 - tw, py + pinR * 0.7],
+      ];
+      let best: { x: number; y: number; score: number } | null = null;
+      for (const [cx0, cy0] of candidates) {
+        const x = Math.max(3, Math.min(W - tw - 3, cx0));
+        const y = Math.max(3, Math.min(H - th - 3, cy0));
+        const rect = { x0: x, y0: y, x1: x + tw, y1: y + th };
+        let score = 0;
+        for (const pr of placedRects) score += rectOverlapArea(rect, pr) * 8;
+        for (const pp of pinPositions) {
+          // Penalize labels sitting directly over any pin/route vertex
+          const dx = Math.max(rect.x0 - pp.px, 0, pp.px - rect.x1);
+          const dy = Math.max(rect.y0 - pp.py, 0, pp.py - rect.y1);
+          if (Math.hypot(dx, dy) < pp.r + 1.2) score += 90;
+        }
+        // Mild preference for staying inside the preview frame away from edges
+        score += (x <= 3.5 ? 20 : 0) + (x + tw >= W - 3.5 ? 20 : 0);
+        if (!best || score < best.score) best = { x, y, score };
+      }
+      const bx = best?.x ?? px + pinR + 3;
+      const by = best?.y ?? Math.max(3, Math.min(H - th - 3, py - th / 2));
+      placedRects.push({ x0: bx, y0: by, x1: bx + tw, y1: by + th });
+      svg.push(`<g><rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${tw.toFixed(1)}" height="${th.toFixed(1)}" rx="2.6" fill="rgba(6,16,26,0.86)" stroke="rgba(125,190,220,0.28)" stroke-width="0.6"/><text x="${(bx + 3.5).toFixed(1)}" y="${(by + th - 2.9).toFixed(1)}" font-size="${fs}" fill="${fill}" font-family="system-ui,sans-serif">${text}</text></g>`);
+    };
+
+    if (originPos) placeLabel("目前位置", truckPx, truckPy, "#ffd3cc", 6.8, 6.8);
+    stopPts.forEach((s, idx) => {
+      const px = mapX(s.p.x), py = mapY(s.p.z);
+      const isDest = idx === stopPts.length - 1;
+      const text = idx === 0 ? `起點 ${s.zh}` : `第${idx}段 ${s.zh}`;
+      placeLabel(text, px, py, isDest ? "#b8ffd6" : "#fff2c8", 6.9, idx === 0 ? 7 : 8);
+    });
+
     if (isTeaser) {
       svg.push(`<rect x="8" y="8" width="96" height="18" rx="4" fill="rgba(20,10,30,0.82)" stroke="rgba(186,150,255,0.6)"/>`);
       svg.push(`<text x="56" y="20" text-anchor="middle" font-size="8" fill="#e4d4ff" font-family="system-ui,sans-serif">🔒 ${c.unlockBadge ?? "高階鎖定"}</text>`);
