@@ -1,5 +1,6 @@
 import { clamp } from "../engine/coords";
 import type { EastTaiwanMapData } from "./eastTaiwanMap";
+import { getDepotLayoutSpec } from "../career/depotLayout";
 import type { RoadGraphQuery } from "./roadGraph";
 
 export interface SplatWeights {
@@ -289,25 +290,37 @@ export class TerrainField {
     for (const d of this.map.depots) {
       const dx = x - d.zoneCenter.x;
       const dz = z - d.zoneCenter.z;
-      if (Math.abs(dx) > 65 || Math.abs(dz) > 65) continue;
-      // Local coordinates relative to depot center: along highway (u) and outward from highway (v)
+      if (Math.abs(dx) > 92 || Math.abs(dz) > 92) continue;
+      // Local coordinates relative to depot center: along highway (u=f) and outward from highway (v=o)
       const u = dx * d.tangent.x + dz * d.tangent.z;
       const v = dx * d.outward.x + dz * d.outward.z;
-      // Flat rectangle covers highway seam (-offsetM + 4) all the way behind warehouse (+24 m)
-      const halfU = d.padWidthM * 0.5;
-      const minV = -d.offsetM + 3.5;
-      const maxV = d.padDepthM * 0.5 + 8;
-
-      const overU = Math.max(0, Math.abs(u) - halfU);
-      const overV = v < minV ? minV - v : v > maxV ? v - maxV : 0;
-      const distOut = Math.hypot(overU, overV);
-      if (distOut <= 0.001) {
+      const layout = getDepotLayoutSpec(d.id);
+      const rects = [
+        ...layout.padRects,
+        // Flat driveway corridor bridging the highway shoulder to the gate mouth
+        { f0: layout.gate.f - layout.gate.halfWidth, f1: layout.gate.f + layout.gate.halfWidth, o0: -d.offsetM - 3, o1: layout.padRects[0].o0 + 0.5 },
+      ];
+      let minDist = Infinity;
+      for (const r of rects) {
+        const overU = u < r.f0 ? r.f0 - u : u > r.f1 ? u - r.f1 : 0;
+        const overV = v < r.o0 ? r.o0 - v : v > r.o1 ? v - r.o1 : 0;
+        const dist = Math.hypot(overU, overV);
+        if (dist < minDist) minDist = dist;
+      }
+      // Harbor water basin is never a driveable pad surface (carved below in getTerrainHeight)
+      if (layout.basin) {
+        const b = layout.basin;
+        if (u >= b.f0 && u <= b.f1 && v >= b.o0 && v <= b.o1) {
+          continue;
+        }
+      }
+      if (minDist <= 0.001) {
         return { blend: 1, elevation: d.elevation, onSurface: true };
       }
-      if (distOut < 34) {
-        const b = 1 - smoothstep(0, 34, distOut);
-        if (b > bestBlend) {
-          bestBlend = b;
+      if (minDist < 34) {
+        const bl = 1 - smoothstep(0, 34, minDist);
+        if (bl > bestBlend) {
+          bestBlend = bl;
           bestElev = d.elevation;
         }
       }
@@ -316,13 +329,31 @@ export class TerrainField {
     for (const fs of this.map.fuelStations) {
       const dx = x - fs.x;
       const dz = z - fs.z;
-      if (Math.abs(dx) > 40 || Math.abs(dz) > 40) continue;
-      const d = Math.hypot(dx, dz);
-      if (d <= 15) {
-        return { blend: 1, elevation: fs.y, onSurface: true };
+      if (Math.abs(dx) > 48 || Math.abs(dz) > 48) continue;
+      const tx = Math.sin(fs.yaw), tz = Math.cos(fs.yaw);
+      const ox = fs.outward?.x ?? 0, oz = fs.outward?.z ?? 0;
+      const lf = dx * tx + dz * tz;
+      const lo = dx * ox + dz * oz;
+      // Phase 8: flatten the full main forecourt + adjacent rest-stop parking apron
+      // plus generous perimeter clearance so 8m terrain triangles never clip concrete edges.
+      const rects: [number, number, number, number][] = [
+        [-15.5, 15.5, -11.5, 12.0],
+        [21.5 - 10.5, 21.5 + 10.5, 2.0 - 7.5, 2.0 + 9.0],
+      ];
+      let dRect = Infinity;
+      for (const [f0, f1, o0, o1] of rects) {
+        const df = lf < f0 ? f0 - lf : lf > f1 ? lf - f1 : 0;
+        const dout = lo < o0 ? o0 - lo : lo > o1 ? lo - o1 : 0;
+        dRect = Math.min(dRect, Math.hypot(df, dout));
       }
-      if (d < 28) {
-        const b = 1 - smoothstep(15, 28, d);
+      if (dRect <= 0.001) {
+        if (bestBlend < 1) {
+          bestBlend = 1;
+          bestElev = fs.y;
+          onSurface = true;
+        }
+      } else if (dRect < 16) {
+        const b = 1 - smoothstep(0, 16, dRect);
         if (b > bestBlend) {
           bestBlend = b;
           bestElev = fs.y;
@@ -405,6 +436,25 @@ export class TerrainField {
     const pad = this.queryDepotOrServicePad(x, z);
     if (pad) {
       h = h * (1 - pad.blend) + (pad.elevation - 0.14) * pad.blend;
+    }
+
+    // 2b. Phase 8 harbor water basin carving below the quay wall for coastal ports
+    for (const d of this.map.depots) {
+      const layout = getDepotLayoutSpec(d.id);
+      if (!layout.basin) continue;
+      const dx = x - d.zoneCenter.x;
+      const dz = z - d.zoneCenter.z;
+      if (Math.abs(dx) > 120 || Math.abs(dz) > 120) continue;
+      const u = dx * d.tangent.x + dz * d.tangent.z;
+      const v = dx * d.outward.x + dz * d.outward.z;
+      const b = layout.basin;
+      if (u < b.f0 - 2 || u > b.f1 + 2 || v < b.o0 - 2 || v > b.o1 + 2) continue;
+      const dEdge = Math.min(u - b.f0, b.f1 - u, v - b.o0, b.o1 - v);
+      if (dEdge <= 0) continue;
+      // Keep the solid land pad (padRects[0]) intact; jetty arm slabs bridge above the carved basin.
+      const carve = smoothstep(0, 2.2, dEdge);
+      const basinFloor = d.elevation - 2.6;
+      h = h * (1 - carve) + Math.min(h, basinFloor) * carve;
     }
 
     return h;

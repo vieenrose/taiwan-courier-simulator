@@ -1307,11 +1307,9 @@ export function roofMaterial(scene: Scene, name: string, base = "#8f8c84"): Surf
       ctx.fillStyle = r() < 0.5 ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.045)";
       ctx.fillRect(r() * w, r() * h, 2, 2);
     }
-    for (let i = 0; i < 20; i++) { // weather stains
-      ctx.fillStyle = r() < 0.6 ? "rgba(62,60,54,0.10)" : "rgba(255,255,255,0.05)";
-      ctx.beginPath();
-      ctx.ellipse(r() * w, r() * h, 14 + r() * 50, 10 + r() * 30, r() * 3, 0, Math.PI * 2);
-      ctx.fill();
+    for (let i = 0; i < 42; i++) { // subtle horizontal sheet-metal tonal variation
+      ctx.fillStyle = r() < 0.6 ? "rgba(56,60,56,0.06)" : "rgba(255,255,255,0.04)";
+      ctx.fillRect(Math.floor(r() * 8) * 64 + 6, r() * h, 56, 8 + r() * 48);
     }
     // standing seams: raised ribs every 64 px (highlight + shadow pair)
     for (let x = 0; x <= w; x += 64) {
@@ -1379,11 +1377,10 @@ export function depotApronMaterial(scene: Scene, name = "depotApronA"): SurfaceM
       ctx.fillStyle = r() < 0.5 ? "rgba(0,0,0,0.045)" : "rgba(255,255,255,0.04)";
       ctx.fillRect(r() * w, r() * h, 2, 2);
     }
-    for (let i = 0; i < 46; i++) { // broad tonal patches / stains
-      ctx.fillStyle = r() < 0.55 ? `rgba(70,68,60,${0.04 + r() * 0.08})` : `rgba(255,255,255,${0.03 + r() * 0.05})`;
-      ctx.beginPath();
-      ctx.ellipse(r() * w, r() * h, 26 + r() * 110, 18 + r() * 70, r() * 3, 0, Math.PI * 2);
-      ctx.fill();
+    for (let i = 0; i < 64; i++) { // subtle concrete slab tonal variation (no circular patches!)
+      const sx = Math.floor(r() * 6) * (w / 6), sy = Math.floor(r() * 10) * (h / 10);
+      ctx.fillStyle = r() < 0.55 ? `rgba(72,70,64,${0.03 + r() * 0.05})` : `rgba(255,255,255,${0.025 + r() * 0.035})`;
+      ctx.fillRect(sx + 4, sy + 4, w / 6 - 8, h / 10 - 8);
     }
     // Phase-5b edge moss creeping in from the apron borders
     for (let i = 0; i < 2600; i++) {
@@ -1396,59 +1393,24 @@ export function depotApronMaterial(scene: Scene, name = "depotApronA"): SurfaceM
     // Phase 7: oil stains & tyre skids are seeded deterministically per depot as 3–6 varied
     // yard quads in chunkStreamer.ts rather than baked identically onto every concrete apron.
     // Keep only subtle concrete grain, tonal patches, edge moss, cracks, drains & expansion joints.
-    // hairline cracks (subtle weathering)
-    ctx.strokeStyle = "rgba(36,34,32,0.42)"; ctx.lineWidth = 2.0;
-    for (let i = 0; i < 10; i++) {
+    // subtle hairline weathering cracks
+    ctx.strokeStyle = "rgba(36,34,32,0.14)"; ctx.lineWidth = 1.1;
+    for (let i = 0; i < 8; i++) {
       ctx.beginPath();
       let x = r() * w, y = r() * h;
       ctx.moveTo(x, y);
-      for (let k = 0; k < 4; k++) { x += (r() - 0.5) * 80; y += (r() - 0.5) * 80; ctx.lineTo(x, y); }
+      for (let k = 0; k < 6; k++) { x += (r() - 0.5) * 26; y += (r() - 0.5) * 26; ctx.lineTo(x, y); }
       ctx.stroke();
     }
-    // Phase-5c drain grates + channel drain: dark slatted grates along the
-    // apron low edge and a grated channel crossing the yard.
-    const drainY = h * 0.86;
-    ctx.fillStyle = "rgba(30,30,30,0.85)";
-    ctx.fillRect(w * 0.04, drainY, w * 0.92, 14);
-    ctx.fillStyle = "rgba(150,150,144,0.85)";
-    for (let x = w * 0.04; x < w * 0.96; x += 22) ctx.fillRect(x, drainY + 2, 7, 10);
-    for (let i = 0; i < 6; i++) {
-      const gx = w * (0.08 + i * 0.15), gy = h * (0.12 + (i % 3) * 0.22);
-      ctx.fillStyle = "rgba(26,26,26,0.9)";
-      ctx.fillRect(gx, gy, 52, 20);
-      ctx.fillStyle = "rgba(158,158,150,0.9)";
-      for (let sx = gx + 5; sx < gx + 48; sx += 9) ctx.fillRect(sx, gy + 3, 4, 14);
-    }
+    // Phase 8: removed baked slatted drain grates / channel drain & repeated
+    // painted bay ticks — clean weathered concrete slabs with flush bay paint
+    // added per depot by chunkStreamer.ts (zero floating grates or ghost lines).
     // expansion joints: 6 slabs across (X, 26 m -> ~4.3 m), 10 along (Z, 48 m -> ~4.8 m)
     ctx.strokeStyle = "rgba(36,36,34,0.55)"; ctx.lineWidth = 3;
     for (let i = 1; i < 6; i++) { ctx.beginPath(); ctx.moveTo((w / 6) * i, 0); ctx.lineTo((w / 6) * i, h); ctx.stroke(); }
     for (let i = 1; i < 10; i++) { ctx.beginPath(); ctx.moveTo(0, (h / 10) * i); ctx.lineTo(w, (h / 10) * i); ctx.stroke(); }
     ctx.strokeStyle = "rgba(255,255,255,0.10)"; ctx.lineWidth = 1;
     for (let i = 1; i < 6; i++) { ctx.beginPath(); ctx.moveTo((w / 6) * i + 3, 0); ctx.lineTo((w / 6) * i + 3, h); ctx.stroke(); }
-    // painted bay markings along the warehouse edge (canvas left band):
-    // worn yellow corner ticks per bay, flush paint (speckle-eroded)
-    ctx.strokeStyle = "#c9a227"; ctx.lineWidth = 9; ctx.lineCap = "square";
-    const bayX = w * 0.3;
-    for (let b = 0; b < 6; b++) {
-      const y0 = h * 0.08 + b * h * 0.145;
-      ctx.beginPath();
-      ctx.moveTo(w * 0.05, y0); ctx.lineTo(bayX, y0);
-      ctx.moveTo(bayX, y0); ctx.lineTo(bayX, y0 + h * 0.09);
-      ctx.moveTo(bayX, y0 + h * 0.145); ctx.lineTo(w * 0.05, y0 + h * 0.145);
-      ctx.stroke();
-    }
-    // hatched no-park box near the weighbridge end (canvas bottom-right)
-    ctx.save();
-    ctx.beginPath(); ctx.rect(w * 0.62, h * 0.82, w * 0.3, h * 0.13); ctx.clip();
-    ctx.strokeStyle = "rgba(201,162,39,0.85)"; ctx.lineWidth = 8;
-    ctx.strokeRect(w * 0.62, h * 0.82, w * 0.3, h * 0.13);
-    for (let i = -2; i < 12; i++) {
-      ctx.beginPath();
-      ctx.moveTo(w * 0.62 + i * 34, h * 0.97);
-      ctx.lineTo(w * 0.62 + i * 34 + 44, h * 0.82);
-      ctx.stroke();
-    }
-    ctx.restore();
     // worn paint: erase speckle over the whole tile (hits paint hardest
     // visually because the paint is saturated) + dark scuffs
     for (let i = 0; i < 2400; i++) {

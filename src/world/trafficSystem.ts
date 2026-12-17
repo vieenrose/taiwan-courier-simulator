@@ -38,6 +38,8 @@ import { clamp, wrapAngle, worldRightFromYaw } from "../engine/coords";
 import type { RoadGraph, RoadEdge } from "./roadGraph";
 import type { TrafficLightController } from "./trafficLights";
 import { getContactBlobMaterial } from "../textures";
+import { getPhase8AtlasMaterial, bakeGltfMeshToLH } from "../engine/phase8Atlas";
+import type { AssetManager } from "../engine/assetManager";
 
 export type TrafficVehicleClass = "sedan" | "blue_truck" | "bus" | "dump_truck" | "scooter";
 
@@ -154,8 +156,8 @@ const CLASS_DIMS: Record<TrafficVehicleClass, { len: number; width: number; minG
 
 interface ClassRenderBucket {
   readonly vehicleClass: TrafficVehicleClass;
-  readonly bodyMaster: Mesh;
-  readonly trimMaster: Mesh;
+  bodyMaster: Mesh;
+  trimMaster: Mesh;
   readonly vehicles: GraphTrafficVehicle[];
   readonly matBuf: Float32Array;
   readonly colBuf: Float32Array;
@@ -192,6 +194,7 @@ export class TrafficSystem {
   private readonly zeroMat = Matrix.Scaling(0, 0, 0);
   private rngState = 135792468;
   private flashClock = 0;
+  private density = 1.0;
 
   constructor(
     scene: Scene,
@@ -274,6 +277,17 @@ export class TrafficSystem {
     this.syncThinInstanceBuffers();
   }
 
+  /** Phase-8 live traffic density multiplier (0.4..1.5) without reallocating ThinInstance buffers. */
+  setDensity(multiplier: number): number {
+    this.density = Math.max(0.4, Math.min(1.5, Number.isFinite(multiplier) ? multiplier : 1.0));
+    this.syncThinInstanceBuffers();
+    return this.density;
+  }
+
+  getDensity(): number {
+    return this.density;
+  }
+
   private rand(): number {
     this.rngState = (Math.imul(this.rngState, 1664525) + 1013904223) | 0;
     return (this.rngState >>> 0) / 4294967296;
@@ -312,14 +326,7 @@ export class TrafficSystem {
    */
   private buildClassMasters(cls: TrafficVehicleClass): { bodyMaster: Mesh; trimMaster: Mesh } {
     const scene = this.scene;
-    const reg = MaterialRegistry.forScene(scene);
-    const bodyPaintMat = reg.getOrCreate("aiSharedBodyMat", () => {
-      const m = new StandardMaterial("aiSharedBodyMat", scene);
-      m.diffuseColor = new Color3(1, 1, 1);
-      m.specularColor = new Color3(0.35, 0.37, 0.40);
-      m.specularPower = 36;
-      return m;
-    });
+    const bodyPaintMat = getPhase8AtlasMaterial(scene, "vehicle").material;
 
     const wheelMat = "#20242a";
     const glassMat = "#3a5469";
@@ -953,13 +960,92 @@ export class TrafficSystem {
     }
   }
 
+  /**
+   * Phase 8: replace procedural box masters with beveled 1.5k-2.5k-tri GLBs
+   * sharing ONE 2048² VehicleAtlasPBR material while preserving per-instance
+   * thinInstance color tinting and the <= 15 traffic draw-call budget.
+   */
+  async loadVehicleModels(assetManager: AssetManager): Promise<void> {
+    const files: Record<TrafficVehicleClass, string> = {
+      sedan: "assets/models/ai-sedan.glb",
+      blue_truck: "assets/models/ai-blue-truck.glb",
+      bus: "assets/models/ai-bus.glb",
+      dump_truck: "assets/models/ai-dump-truck.glb",
+      scooter: "assets/models/ai-scooter.glb",
+    };
+    const atlasMat = getPhase8AtlasMaterial(this.scene, "vehicle").material;
+    for (const bucket of this.buckets) {
+      const container = await assetManager.loadGlb(files[bucket.vehicleClass]);
+      const inst = container.instantiateModelsToScene((n) => `aiGlb_${bucket.vehicleClass}_${n}`, false);
+      let bodyGLB: Mesh | null = null;
+      let trimGLB: Mesh | null = null;
+      const walk = (nodes: typeof inst.rootNodes) => {
+        for (const r of nodes) {
+          const all = [r, ...r.getDescendants(false)];
+          for (const node of all) {
+            if (!(node instanceof Mesh) || node.getTotalVertices() === 0) continue;
+            const pname = node.parent?.name ?? "";
+            const isBody = node.name.includes("VehicleBody") || pname.includes("VehicleBody");
+            const isTrim = node.name.includes("VehicleTrim") || pname.includes("VehicleTrim");
+            if (isBody && !bodyGLB) bodyGLB = node;
+            else if (isTrim && !trimGLB) trimGLB = node;
+          }
+        }
+      };
+      walk(inst.rootNodes);
+      const adopt = (mesh: Mesh, name: string, isBody: boolean): Mesh => {
+        bakeGltfMeshToLH(mesh);
+        mesh.parent = null;
+        mesh.position.set(0, 0, 0);
+        mesh.rotation.set(0, 0, 0);
+        mesh.rotationQuaternion = null;
+        mesh.scaling.set(1, 1, 1);
+        mesh.name = name;
+        if (mesh.material && mesh.material !== atlasMat) mesh.material.dispose(false, false);
+        mesh.material = atlasMat;
+        mesh.useVertexColors = true;
+        mesh.isPickable = false;
+        mesh.receiveShadows = true;
+        mesh.alwaysSelectAsActiveMesh = true;
+        if (isBody) mesh.thinInstanceSetBuffer("color", bucket.colBuf, 4, true);
+        return mesh;
+      };
+      if (bodyGLB && trimGLB) {
+        const newBody = adopt(bodyGLB, `aiBody_${bucket.vehicleClass}`, true);
+        const newTrim = adopt(trimGLB, `aiTrim_${bucket.vehicleClass}`, false);
+        const oldBody = bucket.bodyMaster;
+        const oldTrim = bucket.trimMaster;
+        bucket.bodyMaster = newBody;
+        bucket.trimMaster = newTrim;
+        oldBody.dispose(false, false);
+        oldTrim.dispose(false, false);
+      }
+      // dispose remaining temporary instancer roots & wrapper meshes
+      const adopted = new Set<unknown>([bodyGLB, trimGLB]);
+      for (const r of inst.rootNodes) {
+        if (!adopted.has(r) && !r.isDisposed()) r.dispose();
+      }
+    }
+    this.enforceSameLaneSeparation();
+    this.syncThinInstanceBuffers();
+  }
+
   private syncThinInstanceBuffers(): void {
     const blinkerFlashOn = Math.floor(this.flashClock * 2.8) % 2 === 0;
     let globalIdx = 0;
 
     for (const bucket of this.buckets) {
       const vehs = bucket.vehicles;
+      const activeCount = Math.max(2, Math.min(vehs.length, Math.round(vehs.length * this.density)));
       for (let i = 0; i < vehs.length; i++) {
+        if (i >= activeCount) {
+          this.zeroMat.copyToArray(bucket.matBuf, i * 16);
+          this.zeroMat.copyToArray(this.brakeBuf, globalIdx * 16);
+          this.zeroMat.copyToArray(this.turnBuf, globalIdx * 16);
+          this.zeroMat.copyToArray(this.blobBuf, globalIdx * 16);
+          globalIdx++;
+          continue;
+        }
         const v = vehs[i];
         const rot = Quaternion.RotationYawPitchRoll(v.yaw, -v.pitch, 0);
         const m = Matrix.Compose(Vector3.One(), rot, v.pos);
@@ -1040,6 +1126,8 @@ export class TrafficSystem {
     stoppedAtLightCount: number;
     sameLaneOverlapCount: number;
     minSameLaneGapM: number;
+    visibleCount: number;
+    density: number;
   } {
     const byClass: Record<TrafficVehicleClass, number> = {
       sedan: 0,
@@ -1071,6 +1159,11 @@ export class TrafficSystem {
       }
     }
 
+    let visibleCount = 0;
+    for (const b of this.buckets) {
+      const n = b.vehicles.length;
+      visibleCount += Math.max(2, Math.min(n, Math.round(n * this.density)));
+    }
     return {
       total: this.vehicles.length,
       byClass,
@@ -1079,6 +1172,8 @@ export class TrafficSystem {
       stoppedAtLightCount,
       sameLaneOverlapCount,
       minSameLaneGapM: +(minSameLaneGapM === 999 ? 999 : minSameLaneGapM).toFixed(2),
+      visibleCount,
+      density: this.density,
     };
   }
 }

@@ -16,6 +16,7 @@
 
 import type { EastTaiwanMapData } from "./eastTaiwanMap";
 import type { TerrainField } from "./terrainField";
+import { getDepotLayoutSpec } from "../career/depotLayout";
 
 export const PAVED_ROAD = 1 << 0;
 export const PAVED_DEPOT = 1 << 1;
@@ -113,31 +114,29 @@ export class PavingMask {
       this.stampDisc(jn.position.x, jn.position.z, jn.junctionRadius + 3.5, PAVED_ROAD | PAVED_JUNCTION);
     }
 
-    // 3) Depot concrete pads + driveway aprons connecting to highway
+    // 3) Depot concrete pads, L-shaped quays/jetties, harbor water basins & gate driveways
     for (const d of depots) {
       const fwdX = d.tangent.x, fwdZ = d.tangent.z;
-      // Concrete apron covers localFwd ±27 m, localOut -11.5..+20.5 m
-      const latCenter = 4.5;
-      const latExtent = 16.0;
-      this.stampRotRect(
-        d.zoneCenter.x + d.outward.x * latCenter,
-        d.zoneCenter.z + d.outward.z * latCenter,
-        fwdX, fwdZ, 27.5, latExtent, PAVED_DEPOT,
-      );
-      // Asphalt driveway gap from apron edge to road edge (width 36 m along road)
-      const driveLat = -d.offsetM + 10.25; // midpoint between road edge and apron edge
-      const driveHalfLat = 9.5;
-      this.stampRotRect(
-        d.zoneCenter.x + d.outward.x * driveLat,
-        d.zoneCenter.z + d.outward.z * driveLat,
-        fwdX, fwdZ, 18.5, driveHalfLat, PAVED_DEPOT,
-      );
-      // Warehouse + loading dock footprint behind pad
-      this.stampRotRect(
-        d.zoneCenter.x + d.outward.x * 13.5 + fwdX * 2,
-        d.zoneCenter.z + d.outward.z * 13.5 + fwdZ * 2,
-        fwdX, fwdZ, 14.5, 8.5, PAVED_DEPOT,
-      );
+      const layout = getDepotLayoutSpec(d.id);
+      const stampLocalRect = (f0: number, f1: number, o0: number, o1: number, expand = 0) => {
+        const fMid = (f0 + f1) * 0.5, oMid = (o0 + o1) * 0.5;
+        this.stampRotRect(
+          d.zoneCenter.x + fwdX * fMid + d.outward.x * oMid,
+          d.zoneCenter.z + fwdZ * fMid + d.outward.z * oMid,
+          fwdX, fwdZ, (f1 - f0) * 0.5 + expand, (o1 - o0) * 0.5 + expand, PAVED_DEPOT,
+        );
+      };
+      for (const r of layout.padRects) stampLocalRect(r.f0, r.f1, r.o0, r.o1, 0.4);
+      if (layout.basin) stampLocalRect(layout.basin.f0, layout.basin.f1, layout.basin.o0, layout.basin.o1, 1.0);
+      // Driveway corridor from highway shoulder to pad gate mouth (flared at road edge)
+      const padO0 = layout.padRects[0].o0;
+      const roadStart = -d.offsetM - 2;
+      const g = layout.gate;
+      stampLocalRect(g.f - g.halfWidth - 1.6, g.f + g.halfWidth + 1.6, roadStart, roadStart + 9, 0.2);
+      stampLocalRect(g.f - g.halfWidth, g.f + g.halfWidth, roadStart + 6, padO0 + 0.6, 0.4);
+      // Warehouse footprint
+      const w = layout.warehouse;
+      stampLocalRect(w.f - w.wF * 0.5, w.f + w.wF * 0.5, w.o - w.wO * 0.5, w.o + w.wO * 0.5, 0.6);
     }
 
     // 4) Fuel station pads + slip lanes
@@ -149,6 +148,10 @@ export class PavingMask {
       const slipCx = fs.x - fs.outward.x * 8.5;
       const slipCz = fs.z - fs.outward.z * 8.5;
       this.stampRotRect(slipCx, slipCz, fwdX, fwdZ, 10.5, 5.5, PAVED_FUEL);
+      // Adjacent rest-stop concrete parking apron (pAlong=21.5, pOut=2.0, 15.5 x 10.5 m)
+      const parkCx = fs.x + fwdX * 21.5 + fs.outward.x * 2.0;
+      const parkCz = fs.z + fwdZ * 21.5 + fs.outward.z * 2.0;
+      this.stampRotRect(parkCx, parkCz, fwdX, fwdZ, 8.2, 5.8, PAVED_FUEL);
     }
 
     // 5) Town sidewalks / paved aprons along each town's street frontage

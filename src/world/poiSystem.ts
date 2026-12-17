@@ -14,13 +14,16 @@
  * emissive vertex-colour, SignAtlas DynamicTexture plane batch, additive glow
  * batch, lightbar halves) to stay inside the <350 draws / <90 materials budget.
  */
-import { Scene, Mesh, MeshBuilder, Vector3, VertexData, VertexBuffer, Color3, StandardMaterial } from "@babylonjs/core";
+import { Scene, Mesh, MeshBuilder, Vector3, VertexData, VertexBuffer, Color3, StandardMaterial, TransformNode, Quaternion } from "@babylonjs/core";
+import type { AssetManager } from "../engine/assetManager";
+import { getPhase8AtlasMaterial } from "../engine/phase8Atlas";
 import type { EastTaiwanMapData } from "./eastTaiwanMap";
 import type { TerrainField } from "./terrainField";
 import { bakeHexToVertex } from "../engine/meshOptimizer";
 import { MaterialRegistry } from "../engine/materialRegistry";
 import { SignAtlas } from "../engine/signAtlas";
 import { getTunnelLightMaterial, getTunnelLightPoolMaterial } from "./roadMeshBuilder";
+import { USE_PBR } from "../quality";
 import { stationFuelPriceNTperLitre } from "../career/phase6";
 
 function mulberry32(seed: number) {
@@ -61,6 +64,8 @@ export interface TollDef extends PoiPointDef {
 
 export interface CheckpointDef extends PoiPointDef {
   limitKmh: number;
+  /** Local police jurisdiction shown on Taiwanese citation slips. */
+  jurisdictionZh: string;
 }
 
 export interface SpeedWarningDef {
@@ -97,6 +102,10 @@ export interface PoiStateSnapshot {
   policeCarTriCount: number;
   policeLivery: string[];
   fuelTotemCount: number;
+  /** Phase-8: galvanized metal backing plates merged behind every sign / gantry. */
+  signBackCount: number;
+  /** Phase-8: double-sided 區間測速 gantry faces (entry front/reverse + exit front/reverse). */
+  avgGantrySignCount: number;
 }
 
 export interface PoiSystem {
@@ -111,6 +120,8 @@ export interface PoiSystem {
   setClockHours(hours: number): void;
   getState(): PoiStateSnapshot;
   update(timeSec: number): void;
+  /** Phase 8: async load of the beveled 1.5k-2.5k-tri police cruiser GLB at every checkpoint. */
+  loadPoliceCruiser(assetManager: AssetManager): Promise<void>;
   dispose(): void;
 }
 
@@ -167,9 +178,12 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   const nightLightParts: Mesh[] = [];
   const crowdParts: Mesh[] = [];
   const signPlanes: Mesh[] = [];
+  const signBackParts: Mesh[] = [];
+  const signBackMetalMat = MaterialRegistry.forScene(scene).getSignBackMetal(USE_PBR);
   const nightGlowParts: Mesh[] = [];
   const policeLightbarsBlue: Mesh[] = [];
   const policeLightbarsRed: Mesh[] = [];
+  const policeCarMeshes: Mesh[] = [];
   const atlas = SignAtlas.forScene(scene);
 
   let lanternCount = 0;
@@ -259,6 +273,18 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     }
     p.computeWorldMatrix(true);
     signPlanes.push(p);
+    // Phase 8: solid galvanized metal backing plate so signs are never hollow / backface-culled
+    // from behind (fixes empty gantry frames & see-through sign backs).
+    const backW = isDiamond ? w * 0.62 : w + 0.08;
+    const backH = isDiamond ? w * 0.62 : h + 0.08;
+    const back = MeshBuilder.CreateBox(`${name}_back`, { width: backW, height: backH, depth: 0.06 }, scene);
+    back.position.set(x + Math.sin(yaw) * 0.055, y, z + Math.cos(yaw) * 0.055);
+    back.rotation.set(0, yaw, isDiamond ? Math.PI * 0.25 : 0);
+    back.material = signBackMetalMat;
+    back.isPickable = false;
+    back.receiveShadows = true;
+    back.computeWorldMatrix(true);
+    signBackParts.push(back);
     return p;
   }
 
@@ -567,93 +593,59 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   }
 
   // =========================================================================
-  // 4) POLICE CHECKPOINTS + rebuilt ~250-tri sedan + DynamicTexture livery
+  // 4) POLICE CHECKPOINTS — flat shoulder pull-off pad, SignAtlas livery,
+  //    flush alternating red/blue LED lightbar & Phase-8 beveled cruiser GLB
   // =========================================================================
   const checkpoints: CheckpointDef[] = [];
   const policeLivery: string[] = [];
   let policeCarTriCount = 0;
+  const policeCarPoses: { id: string; x: number; y: number; z: number; yaw: number }[] = [];
   const cpSpecs = [
-    { id: "cp-fengbin", labelZh: "台11線 豐濱警察攔查點", edgeId: "e_ta11_fengbin_shitiping", edgeS: 300, limitKmh: 60, livery: "police" as const },
-    { id: "cp-yuli", labelZh: "台9線 玉里警察攔查點", edgeId: "e_ta9_yuli_chishang", edgeS: 430, limitKmh: 60, livery: "police" as const },
-    { id: "cp-tunnel", labelZh: "玉長隧道東口警查點", edgeId: "e_ta30_east_descent", edgeS: 200, limitKmh: 50, livery: "zebra" as const },
+    { id: "cp-fengbin", labelZh: "台11線 豐濱警察攔查點", edgeId: "e_ta11_fengbin_shitiping", edgeS: 300, limitKmh: 60, livery: "police" as const, jurisdictionZh: "花蓮縣警察局" },
+    { id: "cp-yuli", labelZh: "台9線 玉里警察攔查點", edgeId: "e_ta9_yuli_chishang", edgeS: 430, limitKmh: 60, livery: "police" as const, jurisdictionZh: "花蓮縣警察局" },
+    { id: "cp-tunnel", labelZh: "玉長隧道東口警查點", edgeId: "e_ta30_east_descent", edgeS: 200, limitKmh: 50, livery: "zebra" as const, jurisdictionZh: "臺東縣警察局" },
   ];
   for (const cs of cpSpecs) {
     const c = roadside(map, cs.edgeId, cs.edgeS, -1, 10);
-    const px = c.x + c.ox * 8.4, pz = c.z + c.oz * 8.4;
-    const y = clampedY(px, pz, c.y, 0.6);
-    checkpoints.push({ id: cs.id, labelZh: cs.labelZh, x: c.x, y: c.y, z: c.z, yaw: c.yaw, radiusM: 45, limitKmh: cs.limitKmh });
+    const carOff = 8.9;
+    const px = c.x + c.ox * carOff, pz = c.z + c.oz * carOff;
+    const carRootY = c.y + 0.055;
     const carYaw = c.yaw;
+    checkpoints.push({ id: cs.id, labelZh: cs.labelZh, x: c.x, y: c.y, z: c.z, yaw: c.yaw, radiusM: 45, limitKmh: cs.limitKmh, jurisdictionZh: cs.jurisdictionZh });
+    policeCarPoses.push({ id: cs.id, x: px, y: carRootY, z: pz, yaw: carYaw });
     const fwdX = Math.sin(carYaw), fwdZ = Math.cos(carYaw);
     const rgtX = Math.cos(carYaw), rgtZ = -Math.sin(carYaw);
     const at = (lx: number, ly: number, lz: number) => new Vector3(
       px + rgtX * lx + fwdX * lz,
-      y + ly,
+      carRootY + ly,
       pz + rgtZ * lx + fwdZ * lz,
     );
-    const carParts: Mesh[] = [];
-    const carBox = (tag: string, w: number, h: number, d: number, lx: number, ly: number, lz: number, hex: string, rx = 0) => {
-      const m = MeshBuilder.CreateBox(`${cs.id}_sedan_${tag}`, { width: w, height: h, depth: d }, scene);
-      m.position.copyFrom(at(lx, ly, lz));
-      m.rotation.y = carYaw;
-      m.rotation.x = rx;
-      bakeHexToVertex(m, hex, scene);
-      carParts.push(m);
-      return m;
-    };
-    // Sloped-windshield Taiwanese police sedan (~280 tris)
-    carBox("body", 1.86, 0.52, 4.46, 0, 0.78, 0, "#eef1f3");
-    carBox("hood", 1.78, 0.16, 1.34, 0, 1.07, 1.50, "#eef1f3", 0.08);
-    carBox("trunk", 1.80, 0.18, 1.04, 0, 1.07, -1.70, "#eef1f3", -0.06);
-    carBox("roof", 1.54, 0.12, 1.66, 0, 1.59, -0.15, "#f4f6f8");
-    // Solid tinted greenhouse core + flush sloped windshield & rear glass (Babylon LH +rx slopes front down)
-    carBox("cabinCore", 1.48, 0.50, 1.64, 0, 1.29, -0.15, "#1b2833");
-    carBox("windshield", 1.48, 0.08, 0.72, 0, 1.33, 0.905, "#1c2c3a", 0.78);
-    carBox("rearGlass", 1.48, 0.08, 0.68, 0, 1.34, -1.185, "#1c2c3a", -0.80);
-    // Wheel arches / cutouts & wheels
-    for (const sx of [-1, 1]) {
-      for (const wz of [-1.48, 1.48]) {
-        carBox(`arch${sx}_${wz}`, 0.14, 0.30, 1.02, sx * 0.94, 0.70, wz, "#20262c");
-        const wheel = MeshBuilder.CreateCylinder(`${cs.id}_sedan_wheel${sx}_${wz}`, { diameter: 0.70, height: 0.24, tessellation: 5 }, scene);
-        wheel.rotation.z = Math.PI * 0.5;
-        wheel.position.copyFrom(at(sx * 0.90, 0.36, wz));
-        bakeHexToVertex(wheel, "#171a1e", scene);
-        carParts.push(wheel);
-      }
-    }
-    // Bumpers, mirrors, headlamps & taillamps
-    carBox("bumperF", 1.92, 0.30, 0.32, 0, 0.68, 2.26, "#2f353b");
-    carBox("bumperR", 1.92, 0.30, 0.32, 0, 0.68, -2.26, "#2f353b");
-    for (const sx of [-1, 1]) {
-      carBox(`mirror${sx}`, 0.22, 0.14, 0.28, sx * 1.02, 1.24, 0.66, "#e4e8eb");
-      carBox(`headlamp${sx}`, 0.34, 0.14, 0.08, sx * 0.62, 0.92, 2.30, "#f3f1d8");
-      carBox(`taillamp${sx}`, 0.34, 0.13, 0.08, sx * 0.62, 0.92, -2.30, "#c82828");
-    }
-    const carTris = carParts.reduce((s, m) => s + Math.floor((m.getIndices()?.length ?? 0) / 3), 0);
-    policeCarTriCount = Math.max(policeCarTriCount, carTris);
-    // Merge sedan into the solid POI batch
-    for (const m of carParts) {
-      const i = solidParts.indexOf(m);
-      if (i >= 0) solidParts.splice(i, 1);
-      solidParts.push(m);
-    }
-    // Alternating roof lightbars seated cleanly on the roof (separate merged emissive meshes for flashing)
-    const lbB = box(`${cs.id}_lightBlue`, 0.52, 0.16, 0.32, at(-0.28, 1.73, -0.14).x, at(0, 1.73, -0.14).y, at(-0.28, 1.73, -0.14).z, carYaw, "#2d6bff", true);
-    const lbR = box(`${cs.id}_lightRed`, 0.52, 0.16, 0.32, at(0.28, 1.73, -0.14).x, at(0, 1.73, -0.14).y, at(0.28, 1.73, -0.14).z, carYaw, "#ff3b30", true);
-    // Remove lightbars from static emissive batch so they can flash independently
-    for (const m of [lbB, lbR]) {
-      const i = emissiveParts.indexOf(m);
-      if (i >= 0) emissiveParts.splice(i, 1);
-    }
-    policeLightbarsBlue.push(lbB);
-    policeLightbarsRed.push(lbR);
+    // Flat dark asphalt pull-off pad so wheels sit firmly on the road shoulder (zero curb float)
+    box(`${cs.id}_shoulderPad`, 3.3, 0.05, 6.6, px, c.y + 0.02, pz, carYaw, "#454b50", false);
+    // Yellow painted shoulder hatching edge strip
+    box(`${cs.id}_shoulderLine`, 0.12, 0.012, 5.6, px + rgtX * 1.52, c.y + 0.05, pz + rgtZ * 1.52, carYaw, "#d4b32c", false);
 
-    // DynamicTexture door livery planes (merged into SignAtlas batch)
+    // Flush roof LED lightbar base + alternating red/blue lens segments (animated in update())
+    box(`${cs.id}_lightbarBase`, 1.08, 0.035, 0.29, at(0, 1.515, -0.12).x, at(0, 1.515, -0.12).y, at(0, 1.515, -0.12).z, carYaw, "#1b2026", false);
+    for (let seg = 0; seg < 6; seg++) {
+      const lx = -0.425 + seg * 0.17;
+      const isBlue = seg % 2 === 0;
+      const bar = box(
+        `${cs.id}_lightSeg${seg}`, 0.15, 0.055, 0.25,
+        at(lx, 1.558, -0.12).x, at(lx, 1.558, -0.12).y, at(lx, 1.558, -0.12).z,
+        carYaw, isBlue ? "#2d6bff" : "#ff3b30", true,
+      );
+      const i = emissiveParts.indexOf(bar);
+      if (i >= 0) emissiveParts.splice(i, 1);
+      (isBlue ? policeLightbarsBlue : policeLightbarsRed).push(bar);
+    }
+
+    // DynamicTexture door livery planes (merged into SignAtlas batch) seated below window beltline
     const liveryText = cs.livery === "zebra" ? "紅斑馬 HIGHWAY" : "警察 POLICE";
     policeLivery.push(liveryText);
     for (const sx of [-1, 1]) {
-      const p = MeshBuilder.CreatePlane(`${cs.id}_livery${sx}`, { width: 1.72, height: 0.44 }, scene);
-      p.position.copyFrom(at(sx * 0.955, 1.02, -0.10));
-      // Outward-facing door decals: rotation +π/2 faces car-local -X (road side), -π/2 faces +X.
+      const p = MeshBuilder.CreatePlane(`${cs.id}_livery${sx}`, { width: 1.48, height: 0.24 }, scene);
+      p.position.copyFrom(at(sx * 0.934, 0.74, -0.12));
       p.rotation.y = carYaw + (sx > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
       atlas.applySlot(p, `police:${cs.livery}`, (ctx, w, h) => {
         ctx.fillStyle = cs.livery === "zebra" ? "#f4f6f8" : "#164a9e";
@@ -667,27 +659,27 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
           ctx.fillStyle = "#164a9e"; ctx.fillRect(0, 0, w * 0.5, h);
         }
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.font = 'bold 48px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+        ctx.font = 'bold 44px "Noto Sans TC","Microsoft JhengHei",sans-serif';
         ctx.fillStyle = cs.livery === "zebra" ? "#142c4c" : "#ffffff";
-        ctx.fillText(cs.livery === "zebra" ? "紅斑馬" : "警察", w * (cs.livery === "zebra" ? 0.3 : 0.25), h / 2);
-        ctx.font = "bold 30px system-ui,sans-serif";
+        ctx.fillText(cs.livery === "zebra" ? "紅斑馬" : "警察", w * (cs.livery === "zebra" ? 0.30 : 0.25), h / 2);
+        ctx.font = "bold 27px system-ui,sans-serif";
         ctx.fillStyle = cs.livery === "zebra" ? "#142c4c" : "#164a9e";
-        ctx.fillText(cs.livery === "zebra" ? "HIGHWAY" : "POLICE", w * 0.72, h / 2 + 2);
+        ctx.fillText(cs.livery === "zebra" ? "HIGHWAY" : "POLICE", w * 0.72, h / 2 + 1);
       });
       p.computeWorldMatrix(true);
       signPlanes.push(p);
     }
 
-    // Booth + cones
-    const bx = px + c.ox * 1.6 + c.tx * 7.5, bz = pz + c.oz * 1.6 + c.tz * 7.5;
-    const by = clampedY(bx, bz, c.y, 0.6);
+    // Booth + compact cones seated cleanly on the flat shoulder pad
+    const bx = px + c.ox * 1.9 + c.tx * 7.8, bz = pz + c.oz * 1.9 + c.tz * 7.8;
+    const by = clampedY(bx, bz, c.y, 0.5);
     box(`${cs.id}_booth`, 2.2, 2.8, 2.2, bx, by + 1.4, bz, c.yaw, "#dfe3e6");
     box(`${cs.id}_boothRoof`, 2.7, 0.22, 2.7, bx, by + 2.95, bz, c.yaw, "#1c4ed8");
     for (let i = 0; i < 4; i++) {
-      const kx = c.x + c.tx * (i - 1.5) * 7 + c.ox * 7.4;
-      const kz = c.z + c.tz * (i - 1.5) * 7 + c.oz * 7.4;
-      const cone = MeshBuilder.CreateCylinder(`${cs.id}_cone${i}`, { diameterTop: 0.14, diameterBottom: 0.52, height: 0.75, tessellation: 8 }, scene);
-      cone.position.set(kx, clampedY(kx, kz, c.y, 0.5) + 0.37, kz);
+      const lz = 2.4 + (i % 2) * 1.1;
+      const lx = (i < 2 ? -1 : 1) * 1.0;
+      const cone = MeshBuilder.CreateCylinder(`${cs.id}_cone${i}`, { diameterTop: 0.075, diameterBottom: 0.26, height: 0.40, tessellation: 8 }, scene);
+      cone.position.copyFrom(at(lx, 0.20, lz + 0.1));
       cone.rotation.y = c.yaw;
       bakeHexToVertex(cone, "#eb5a1e", scene);
       solidParts.push(cone);
@@ -827,9 +819,10 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
 
   // Signature 台11線 average-speed zone (區間測速): entry & exit gantries + signs
   const avgSpeedZones: AvgSpeedZoneDef[] = [];
+  let avgGantrySignCount = 0;
   {
     const zEdge = map.graph.getEdge("e_ta11_fengbin_shitiping") ?? map.graph.edges[0];
-    const entryS = Math.round(zEdge.length * 0.16);
+    const entryS = Math.round(zEdge.length * 0.29);
     const exitS = Math.round(zEdge.length * 0.84);
     const entrySamp = map.graph.sampleEdgeAtS(zEdge, entryS);
     const exitSamp = map.graph.sampleEdgeAtS(zEdge, exitS);
@@ -859,22 +852,34 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
         box(`${id}_${tag}Cam${lane}`, 0.50, 0.34, 0.9, cx, smp.y + 6.65, cz, smp.yaw, "#e5eaee");
         box(`${id}_${tag}Lens${lane}`, 0.34, 0.22, 0.08, cx + smp.tx * 0.48, smp.y + 6.65, cz + smp.tz * 0.48, smp.yaw, "#151a20", true);
       }
+      const drawAvgSign = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+        ctx.fillStyle = "#f6c51b"; ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = "#15181b"; ctx.lineWidth = 7; ctx.strokeRect(5, 5, w - 10, h - 10);
+        ctx.fillStyle = "#15181b"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        const zh = isEntry ? `區間測速 起點 · 速限 ${limitKmh}` : `區間測速 終點 · 平均 ${limitKmh}`;
+        fitFont(ctx, zh, w - 24, 26, 14, CJK_FONT);
+        ctx.fillText(zh, w / 2, h * 0.38);
+        const en = isEntry ? "AVERAGE SPEED CAMERA · ENTRY" : "AVERAGE SPEED CAMERA · EXIT";
+        fitFont(ctx, en, w - 24, 14, 9, "system-ui,sans-serif");
+        ctx.fillText(en, w / 2, h * 0.74);
+      };
+      // Double-sided gantry banners (front faces oncoming +tangent traffic; reverse faces -tangent traffic)
+      // with solid metal backing plates between so the gantry is never an empty signless black frame.
+      avgGantrySignCount++;
       signPlane(
-        `${id}_${tag}Sign`, 5.4, 1.25,
-        smp.x, smp.y + 7.95, smp.z,
+        `${id}_${tag}SignF`, 5.4, 1.25,
+        smp.x - smp.tx * 0.07, smp.y + 7.95, smp.z - smp.tz * 0.07,
         yawForNormal(-smp.tx, -smp.tz),
         `avgzone:${tag}:${limitKmh}`,
-        (ctx, w, h) => {
-          ctx.fillStyle = "#f6c51b"; ctx.fillRect(0, 0, w, h);
-          ctx.strokeStyle = "#15181b"; ctx.lineWidth = 7; ctx.strokeRect(5, 5, w - 10, h - 10);
-          ctx.fillStyle = "#15181b"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-          const zh = isEntry ? `區間測速 起點 · 速限 ${limitKmh}` : `區間測速 終點 · 平均 ${limitKmh}`;
-          fitFont(ctx, zh, w - 24, 26, 14, CJK_FONT);
-          ctx.fillText(zh, w / 2, h * 0.38);
-          const en = isEntry ? "AVERAGE SPEED CAMERA · ENTRY" : "AVERAGE SPEED CAMERA · EXIT";
-          fitFont(ctx, en, w - 24, 14, 9, "system-ui,sans-serif");
-          ctx.fillText(en, w / 2, h * 0.74);
-        },
+        drawAvgSign,
+      );
+      avgGantrySignCount++;
+      signPlane(
+        `${id}_${tag}SignR`, 5.4, 1.25,
+        smp.x + smp.tx * 0.07, smp.y + 7.95, smp.z + smp.tz * 0.07,
+        yawForNormal(smp.tx, smp.tz),
+        `avgzone:${tag}:${limitKmh}:rev`,
+        drawAvgSign,
       );
     }
   }
@@ -945,6 +950,8 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   const solidMerged = mergeList(solidParts, "poiSolidMerged");
   const emissiveMerged = mergeList(emissiveParts, "poiEmissiveMerged");
   const signsMerged = mergeList(signPlanes, "poiSignAtlasMerged");
+  const signBacksMerged = mergeList(signBackParts, "poiSignBacksMerged");
+  if (signBacksMerged) signBacksMerged.material = signBackMetalMat;
   const nightLightsMerged = mergeList(nightLightParts, "poiNightMarketLights");
   if (nightLightsMerged) {
     // Reuse the warm sodium ceiling-light material already owned by 玉長隧道 so
@@ -1003,6 +1010,8 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     policeCarTriCount,
     policeLivery: [...policeLivery],
     fuelTotemCount,
+    signBackCount: signBackParts.length,
+    avgGantrySignCount,
   });
 
   return {
@@ -1030,10 +1039,47 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       if (blueMesh) blueMesh.isVisible = phase;
       if (redMesh) redMesh.isVisible = !phase;
     },
+    async loadPoliceCruiser(assetManager: AssetManager) {
+      const container = await assetManager.loadGlb("assets/models/police-cruiser.glb");
+      const atlasMat = getPhase8AtlasMaterial(scene, "vehicle").material;
+      let maxTris = 0;
+      for (const pose of policeCarPoses) {
+        const inst = container.instantiateModelsToScene((n) => `policeGlb_${pose.id}_${n}`, false);
+        const carRoot = new TransformNode(`${pose.id}_policeCarRoot`, scene);
+        carRoot.position.set(pose.x, pose.y, pose.z);
+        carRoot.rotation.y = pose.yaw;
+        const wrap = new TransformNode(`${pose.id}_policeWrap`, scene);
+        wrap.rotationQuaternion = new Quaternion(0, 1, 0, 0);
+        wrap.scaling.set(1, 1, -1);
+        wrap.parent = carRoot;
+        let tris = 0;
+        for (const r of inst.rootNodes) {
+          const all = [r, ...r.getDescendants(false)];
+          for (const node of all) {
+            if (!(node instanceof Mesh) || node.getTotalVertices() === 0) continue;
+            const pname = node.parent?.name ?? "";
+            if (!(node.name.includes("VehicleBody") || node.name.includes("VehicleTrim") || pname.includes("VehicleBody") || pname.includes("VehicleTrim"))) continue;
+            if (node.material && node.material !== atlasMat) node.material.dispose(false, false);
+            node.material = atlasMat;
+            node.useVertexColors = true;
+            node.parent = wrap;
+            node.isPickable = false;
+            node.receiveShadows = true;
+            tris += Math.floor((node.getIndices()?.length ?? 0) / 3);
+            policeCarMeshes.push(node);
+          }
+        }
+        maxTris = Math.max(maxTris, tris);
+        for (const r of inst.rootNodes) {
+          if (!r.isDisposed() && r !== wrap) r.dispose(false, false);
+        }
+      }
+      policeCarTriCount = maxTris;
+    },
     dispose() {
       for (const m of [
-        solidMerged, emissiveMerged, signsMerged, nightLightsMerged, crowdMerged, glowMerged,
-        blueMesh, redMesh,
+        solidMerged, emissiveMerged, signsMerged, signBacksMerged, nightLightsMerged, crowdMerged, glowMerged,
+        blueMesh, redMesh, ...policeCarMeshes,
       ]) m?.dispose();
     },
   };

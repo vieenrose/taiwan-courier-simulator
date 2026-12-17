@@ -594,6 +594,7 @@ export function getTerrainSplatMaterial(scene: Scene): StandardMaterial {
     // Receives the time-of-day driven sky-bounce ambient (scene.ambientColor) so back-lit cliffs stay legible.
     mat.ambientColor = new Color3(1, 1, 1);
     mat.maxSimultaneousLights = 6;
+    mat.backFaceCulling = false;
 
     const loadTiled = (rel: string): Texture => {
       const t = new Texture(resolveAssetUrl(rel), scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
@@ -626,6 +627,12 @@ export interface BuildTerrainPatchOpts {
   readonly yOffset?: number;
   readonly cutTunnelPortals?: boolean;
   readonly receiveShadows?: boolean;
+  /** Vertical skirt drop around patch borders (closes coarse/fine chunk seams). */
+  readonly skirtDrop?: number;
+  /** Phase-8: linearly match selected patch border sides to a neighboring coarse mesh of this cell size.
+   *  mask bits: 1=minX, 2=maxX, 4=minZ, 8=maxZ. */
+  readonly edgeMatchCell?: number;
+  readonly edgeMatchSides?: number;
 }
 
 /**
@@ -659,6 +666,56 @@ export function buildTerrainPatchMesh(
     for (let c = -1; c <= N + 1; c++) {
       const x = opts.minX + c * dx;
       hGrid[pr + (c + 1)] = field.getTerrainHeight(x, z);
+    }
+  }
+
+  // Phase-8 stitch: force patch border vertices to follow the exact linear edge
+  // interpolation of a neighboring coarse terrain mesh (e.g. 90 m distant LOD)
+  // so no height gap / dark wedge can open at the LOD seam.
+  const edgeCell = opts.edgeMatchCell ?? 0;
+  if (edgeCell > 0) {
+    const interpAlongX = (x: number, z: number): number => {
+      const span = opts.maxX - opts.minX;
+      const x0 = opts.minX + Math.min(Math.floor((x - opts.minX) / edgeCell), Math.max(0, Math.ceil(span / edgeCell) - 1)) * edgeCell;
+      const x1 = Math.min(opts.maxX, x0 + edgeCell);
+      const h0 = field.getTerrainHeight(x0, z);
+      const h1 = field.getTerrainHeight(x1, z);
+      const t = x1 > x0 ? (x - x0) / (x1 - x0) : 0;
+      return h0 + (h1 - h0) * t;
+    };
+    const interpAlongZ = (x: number, z: number): number => {
+      const span = opts.maxZ - opts.minZ;
+      const z0 = opts.minZ + Math.min(Math.floor((z - opts.minZ) / edgeCell), Math.max(0, Math.ceil(span / edgeCell) - 1)) * edgeCell;
+      const z1 = Math.min(opts.maxZ, z0 + edgeCell);
+      const h0 = field.getTerrainHeight(x, z0);
+      const h1 = field.getTerrainHeight(x, z1);
+      const t = z1 > z0 ? (z - z0) / (z1 - z0) : 0;
+      return h0 + (h1 - h0) * t;
+    };
+    const mask = opts.edgeMatchSides ?? 15;
+    if (mask & 4) {
+      for (let c = 0; c <= N; c++) {
+        const x = opts.minX + c * dx;
+        hGrid[1 * pCols + (c + 1)] = interpAlongX(x, opts.minZ);
+      }
+    }
+    if (mask & 8) {
+      for (let c = 0; c <= N; c++) {
+        const x = opts.minX + c * dx;
+        hGrid[(N + 1) * pCols + (c + 1)] = interpAlongX(x, opts.maxZ);
+      }
+    }
+    if (mask & 1) {
+      for (let r = 0; r <= N; r++) {
+        const z = opts.minZ + r * dz;
+        hGrid[(r + 1) * pCols + 1] = interpAlongZ(opts.minX, z);
+      }
+    }
+    if (mask & 2) {
+      for (let r = 0; r <= N; r++) {
+        const z = opts.minZ + r * dz;
+        hGrid[(r + 1) * pCols + (N + 1)] = interpAlongZ(opts.maxX, z);
+      }
     }
   }
 
@@ -723,7 +780,7 @@ export function buildTerrainPatchMesh(
   const colList: number[] = Array.from(colors);
 
   const addSkirt = (edgeIndices: number[]) => {
-    const drop = 5.0;
+    const drop = opts.skirtDrop ?? 6.0;
     const base = posList.length / 3;
     for (let k = 0; k < edgeIndices.length; k++) {
       const vi = edgeIndices[k];

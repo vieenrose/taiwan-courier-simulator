@@ -41,6 +41,7 @@ import { buildPoiSystem, type PoiSystem } from "./world/poiSystem";
 import { stationFuelPriceNTperLitre } from "./career/phase6";
 import { SignAtlas } from "./engine/signAtlas";
 import type { DockingBayPose } from "./career/dockingController";
+import { getDepotLayoutSpec, getDepotContainerSlots } from "./career/depotLayout";
 
 export interface DepotDef {
   id: string;
@@ -193,20 +194,23 @@ export class World implements IWorldMap {
         yaw: d.yaw,
       });
 
-      // Warehouse building collider (legacy circle + exact oriented Phase-2 OBB!)
-      const whX = d.zoneCenter.x + d.outward.x * 13.5 + d.tangent.x * 2;
-      const whZ = d.zoneCenter.z + d.outward.z * 13.5 + d.tangent.z * 2;
+      // Warehouse building collider (legacy circle + exact oriented Phase-2 OBB)
+      // matched to this depot's distinct Phase-8 footprint.
+      const layout = getDepotLayoutSpec(d.id);
+      const wh = layout.warehouse;
+      const whX = d.zoneCenter.x + d.outward.x * wh.o + d.tangent.x * wh.f;
+      const whZ = d.zoneCenter.z + d.outward.z * wh.o + d.tangent.z * wh.f;
       this.colliders.push({
         x: whX,
         z: whZ,
-        r: 7.4,
+        r: Math.max(wh.wF, wh.wO) * 0.42,
         label: `${d.nameZh}倉庫`,
       });
       this.warehouseObbs.push({
         cx: whX,
         cz: whZ,
-        halfW: 7.4,
-        halfL: 10.5,
+        halfW: wh.wO * 0.5 + 0.45,
+        halfL: wh.wF * 0.5 + 0.45,
         yaw: d.yaw,
         kind: "building",
         label: `${d.nameZh}倉庫`,
@@ -318,10 +322,25 @@ export class World implements IWorldMap {
 
     // Safety cones at Hualien Port depot perimeter
     this.buildDepotSafetyCones();
+    this.chunkStreamer.pruneUnusedMaterials();
+  }
+
+  /** Phase 8: prune material cache entries baked away by chunk/merge passes. */
+  pruneUnusedMaterials(): number {
+    return this.chunkStreamer.pruneUnusedMaterials();
   }
 
   get traffic(): readonly GraphTrafficVehicle[] {
     return this.trafficSystem.vehicles;
+  }
+
+  /** Phase-8 live traffic density (0.4..1.5) without reload. */
+  setTrafficDensity(multiplier: number): number {
+    return this.trafficSystem.setDensity(multiplier);
+  }
+
+  getTrafficDensity(): number {
+    return this.trafficSystem.getDensity();
   }
 
   private buildDepotSafetyCones(): void {
@@ -476,35 +495,31 @@ export class World implements IWorldMap {
       const fx = d.tangent.x, fz = d.tangent.z;
       const ox = d.outward.x, oz = d.outward.z;
       const baseY = d.elevation + 0.03;
-      const place = (lf: number, lo: number, ly: number, dyaw = 0) => {
-        const cx = d.zoneCenter.x + fx * lf + ox * lo;
-        const cz = d.zoneCenter.z + fz * lf + oz * lo;
-        containerTransforms.push({ x: cx, y: baseY + ly, z: cz, ry: d.yaw + dyaw });
-        if (ly < 0.1) {
-          // Phase-5b soft contact blob under each ground-tier container
-          const rot = Quaternion.RotationYawPitchRoll(d.yaw + dyaw, 0, 0);
-          const m = Matrix.Compose(new Vector3(7.6, 1, 3.9), rot, new Vector3(cx, baseY + 0.045, cz));
+      for (const slot of getDepotContainerSlots(d.id)) {
+        const cx = d.zoneCenter.x + fx * slot.f + ox * slot.o;
+        const cz = d.zoneCenter.z + fz * slot.f + oz * slot.o;
+        containerTransforms.push({ x: cx, y: baseY + slot.ly, z: cz, ry: d.yaw + slot.yawOff });
+        if (slot.ly < 0.1) {
+          const rot = Quaternion.RotationYawPitchRoll(d.yaw + slot.yawOff, 0, 0);
+          const m = Matrix.Compose(new Vector3(3.8, 1, 7.2), rot, new Vector3(cx, baseY + 0.045, cz));
           for (let i = 0; i < 16; i++) containerBlobMats.push(m.m[i]);
         }
-      };
-      // Ground pair + 2nd-tier stacked freight container neatly inside each depot yard
-      place(-16, 13.5, 0, 0);
-      place(-16, 16.5, 0, 0.04);
-      place(-16, 13.5, 2.6, 0.02);
-      place(19, 13.5, 0, Math.PI * 0.5);
+      }
     }
 
     const containerAsset = await assetManager.loadGlb("models/taiwan-freight-container.glb");
-    const spawnedContainers = assetManager.spawnGlbInstances(containerAsset, containerTransforms, {
-      namePrefix: "glbFreightContainer",
-      mode: "thin",
-      receiveShadows: true,
-      freezeWorldMatrix: true,
-    });
-    for (const m of spawnedContainers.meshes) {
-      m.alwaysSelectAsActiveMesh = true;
-      this.glbPropMeshes.push(m);
-      this.glbShadowMeshes.push(m);
+    if (containerTransforms.length > 0) {
+      const spawnedContainers = assetManager.spawnGlbInstances(containerAsset, containerTransforms, {
+        namePrefix: "glbFreightContainer",
+        mode: "thin",
+        receiveShadows: true,
+        freezeWorldMatrix: true,
+      });
+      for (const m of spawnedContainers.meshes) {
+        m.alwaysSelectAsActiveMesh = true;
+        this.glbPropMeshes.push(m);
+        this.glbShadowMeshes.push(m);
+      }
     }
     if (containerBlobMats.length > 0) {
       const blobMesh = MeshBuilder.CreateGround("contactShadow_freightContainers", { width: 1, height: 1 }, this.scene);
@@ -576,6 +591,10 @@ export class World implements IWorldMap {
         kmMesh.material = vertexMat;
         kmMesh.useVertexColors = true;
       }
+      for (const orphanMatName of ["KmPostConcrete", "KmPostWhiteEnamel", "KmPostHighwayBlueShield", "KmPostSafetyReflector"]) {
+        const orphan = this.scene.getMaterialByName(orphanMatName);
+        if (orphan && !this.scene.meshes.some((m) => m.material === orphan)) orphan.dispose(false, false);
+      }
       if (kmMesh && kmTransforms.length > 0) {
         const buf = new Float32Array(kmTransforms.length * 16);
         kmTransforms.forEach((t, i) => {
@@ -598,6 +617,11 @@ export class World implements IWorldMap {
       }
       protoRoot.dispose(false, false);
     }
+
+    // Phase 8: swap AI traffic masters to beveled GLBs + shared vehicle PBR atlas
+    await this.trafficSystem.loadVehicleModels(assetManager);
+    // Phase 8: load beveled police cruiser GLB at every checkpoint
+    await this.poiSystem.loadPoliceCruiser(assetManager);
 
     this.emitShadowCasters(this.chunkStreamer.getActiveShadowCasters());
   }

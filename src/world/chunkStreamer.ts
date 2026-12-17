@@ -32,6 +32,9 @@ import type { EastTaiwanMapData, TownZoneDef, FuelStationPlacement } from "./eas
 import type { DepotPlacement, RoadEdge, RoadNode } from "./roadGraph";
 import type { TerrainField } from "./terrainField";
 import { getDepotBays, type DockingBayPose } from "../career/dockingController";
+import { getDepotLayoutSpec, type DepotLayoutSpec, type DepotPadRect, type DepotArchetype } from "../career/depotLayout";
+import { getPhase8AtlasMaterial, remapMeshUVToAtlas } from "../engine/phase8Atlas";
+import { worldForwardFromYaw, worldRightFromYaw } from "../engine/coords";
 import { buildTerrainPatchMesh, getTerrainSplatMaterial } from "./terrainSystem";
 import { PavingMask, shouldDiscardFoliage } from "./pavingMask";
 import {
@@ -196,6 +199,46 @@ function mergeByMaterial(scene: Scene, meshes: Mesh[], prefix: string): Mesh[] {
     }
   }
   return passthrough;
+}
+
+/** Phase 8: deep harbor basin water material (shared across Hualien Port & Chenggong Harbour). */
+function getHarborWaterMaterial(scene: Scene): StandardMaterial | PBRMaterial {
+  return MaterialRegistry.forScene(scene).getOrCreate(`harborBasinWater:${USE_PBR ? "pbr" : "std"}`, () => {
+    const S = 256;
+    const tex = new DynamicTexture("harborWaterRippleTex", { width: S, height: S }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = "#134f66";
+    ctx.fillRect(0, 0, S, S);
+    let rs = 9127;
+    const rr = () => { rs = (Math.imul(rs, 1664525) + 1013904223) | 0; return ((rs >>> 0) / 4294967296); };
+    for (let i = 0; i < 260; i++) {
+      ctx.fillStyle = rr() > 0.5 ? "rgba(94,178,190,0.18)" : "rgba(8,38,54,0.20)";
+      ctx.beginPath();
+      ctx.ellipse(rr() * S, rr() * S, 8 + rr() * 22, 2 + rr() * 5, rr() * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.uScale = 5;
+    tex.vScale = 5;
+    tex.update();
+    if (USE_PBR) {
+      const m = new PBRMaterial("harborBasinWaterPbr", scene);
+      m.albedoTexture = tex;
+      m.albedoColor = Color3.FromHexString("#cfe8ec");
+      m.metallic = 0.16;
+      m.roughness = 0.14;
+      m.environmentIntensity = 1.35;
+      m.maxSimultaneousLights = 6;
+      return m;
+    }
+    const m = new StandardMaterial("harborBasinWaterStd", scene);
+    m.diffuseTexture = tex;
+    m.specularColor = new Color3(0.65, 0.78, 0.82);
+    m.specularPower = 96;
+    m.emissiveColor = new Color3(0.025, 0.07, 0.09);
+    return m;
+  });
 }
 
 /** Shared ribbed corrugated sheet-metal siding material for authentic Taiwanese 鐵皮屋 warehouses! */
@@ -661,6 +704,10 @@ export class ChunkStreamer {
   private readonly chunkMetaMap = new Map<string, ChunkMeta>();
   private readonly builtChunks = new Map<string, BuiltChunk>();
   private readonly distantChunks: { scx: number; scz: number; cx: number; cz: number; mesh: Mesh }[] = [];
+  /** Phase-8 terrain stitch ring: 15 m fine LOD superblocks surrounding the 3x3 active detail block (Chebyshev radius 2). */
+  private readonly ringChunks = new Map<string, { scx: number; scz: number; mesh: Mesh; lastSeq: number }>();
+  private ringCenterScx = Number.NaN;
+  private ringCenterScz = Number.NaN;
   private readonly heroStructMeshes: Mesh[] = [];
   private readonly heroStructShadowCasters: Mesh[] = [];
   /** Phase 7: tunnel geometry is global (built once) — distance-cull it when far from 玉長隧道. */
@@ -670,6 +717,18 @@ export class ChunkStreamer {
   private tunnelCullEnabled = true;
   readonly landmarkTriCounts: Record<string, number> = {};
   readonly depotDebug = new Map<string, { archetype: string; brandZh: string; brandEn: string }>();
+  /** Phase-8 measured fuel-station clearances & forecourt props for QA telemetry. */
+  readonly fuelDebug = new Map<string, {
+    canopyUndersideClearM: number;
+    columnHeightM: number;
+    kiosk: boolean;
+    kioskSign: boolean;
+    slipLane: boolean;
+    padPlinth: boolean;
+    parkingPlinth: boolean;
+    forecourtProps: number;
+    curbsideCurbCuts: boolean;
+  }>();
   private readonly shopSignTexts = new Set<string>();
   private readonly townScooterByTown = new Map<string, number>();
   private readonly townSpeedSignTowns = new Set<string>();
@@ -688,10 +747,10 @@ export class ChunkStreamer {
   private readonly farmBarnMaster: Mesh;
   private readonly parkedScooterMaster: Mesh;
 
-  // Phase 7: glowing additive-blended 3D bay triggers (perimeter frame + ground ring + animated chevrons)
+  // Phase 8: clean glowing additive perimeter frame + corner guide pylons
+  // (removed stray ground ring, animated chevrons & floating yard grates).
   private readonly activeBayRoot: TransformNode;
   private readonly activeBayFrameMesh: Mesh;
-  private readonly activeBayChevronMesh: Mesh;
   private readonly activeBayMat: StandardMaterial;
   private activeDepotId: string | null = null;
   private explicitDockBay: DockingBayPose | null = null;
@@ -738,8 +797,6 @@ export class ChunkStreamer {
     this.activeBayRoot = new TransformNode("activeDockBayRoot", scene);
     this.activeBayFrameMesh = this.buildBayTriggerFrameMesh();
     this.activeBayFrameMesh.parent = this.activeBayRoot;
-    this.activeBayChevronMesh = this.buildBayChevronStripMesh();
-    this.activeBayChevronMesh.parent = this.activeBayRoot;
     this.activeBayRoot.setEnabled(false);
 
     // 5-species alpha-tested foliage system (replaces ALL icosphere lollipop trees!)
@@ -908,6 +965,7 @@ export class ChunkStreamer {
           yOffset: 0,
           cutTunnelPortals: false,
           receiveShadows: false,
+          skirtDrop: 180,
         });
         this.distantChunks.push({
           scx,
@@ -1101,65 +1159,34 @@ export class ChunkStreamer {
     this.heroStructMeshes.push(merged);
   }
 
-  /** Phase 7 bay trigger perimeter wireframe + vertical corner pylons + ground ring. */
+  /** Phase-8 clean bay trigger: slim perimeter frame + vertical corner guide pylons only
+   *  (no ground ring / chevron strip cluttering the parked truck or launchpad). */
   private buildBayTriggerFrameMesh(): Mesh {
     const scene = this.scene;
     const parts: Mesh[] = [];
     const hw = 2.05;
     const hl = 7.25;
-    const barW = 0.16;
+    const barW = 0.12;
     const y = 0.10;
     // Perimeter glowing frame edges
     for (const sz of [-1, 1]) {
-      const edgeX = MeshBuilder.CreateBox(`btgX${sz}`, { width: hw * 2 + barW, height: 0.05, depth: barW }, scene);
+      const edgeX = MeshBuilder.CreateBox(`btgX${sz}`, { width: hw * 2 + barW, height: 0.045, depth: barW }, scene);
       edgeX.position.set(0, y, sz * hl);
       parts.push(edgeX);
     }
     for (const sx of [-1, 1]) {
-      const edgeZ = MeshBuilder.CreateBox(`btgZ${sx}`, { width: barW, height: 0.05, depth: hl * 2 + barW }, scene);
+      const edgeZ = MeshBuilder.CreateBox(`btgZ${sx}`, { width: barW, height: 0.045, depth: hl * 2 + barW }, scene);
       edgeZ.position.set(sx * hw, y, 0);
       parts.push(edgeZ);
       // Corner vertical guide pylons
       for (const sz of [-1, 1]) {
-        const post = MeshBuilder.CreateBox(`btgP${sx}_${sz}`, { width: 0.12, height: 0.95, depth: 0.12 }, scene);
-        post.position.set(sx * hw, 0.48, sz * hl);
+        const post = MeshBuilder.CreateBox(`btgP${sx}_${sz}`, { width: 0.09, height: 0.72, depth: 0.09 }, scene);
+        post.position.set(sx * hw, 0.36, sz * hl);
         parts.push(post);
       }
     }
-    // Ground alignment ring in the bay center
-    const ring = MeshBuilder.CreateTorus("btgRing", { diameter: 2.7, thickness: 0.11, tessellation: 24 }, scene);
-    ring.rotation.x = Math.PI * 0.5;
-    ring.position.set(0, 0.11, 0);
-    parts.push(ring);
-    // Center crosshair tick
-    for (const sx of [-1, 1]) {
-      const tick = MeshBuilder.CreateBox(`btgTick${sx}`, { width: 0.75, height: 0.04, depth: 0.08 }, scene);
-      tick.position.set(sx * 0.32, 0.11, 0);
-      parts.push(tick);
-    }
     const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
     merged.name = "ets2ActiveBayFrame";
-    merged.material = this.activeBayMat;
-    merged.isPickable = false;
-    merged.receiveShadows = false;
-    return merged;
-  }
-
-  /** Animated chevron strip mesh (scrolled along the bay approach axis in animateZones). */
-  private buildBayChevronStripMesh(): Mesh {
-    const scene = this.scene;
-    const parts: Mesh[] = [];
-    for (let i = 0; i < 6; i++) {
-      const z = 1.2 + i * 1.65;
-      for (const sx of [-1, 1]) {
-        const arm = MeshBuilder.CreateBox(`btgChev${i}_${sx}`, { width: 1.15, height: 0.045, depth: 0.20 }, scene);
-        arm.position.set(sx * 0.48, 0.09, z);
-        arm.rotation.y = sx * 0.62;
-        parts.push(arm);
-      }
-    }
-    const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
-    merged.name = "ets2ActiveBayChevrons";
     merged.material = this.activeBayMat;
     merged.isPickable = false;
     merged.receiveShadows = false;
@@ -1237,11 +1264,9 @@ export class ChunkStreamer {
     if (!this.hasActiveBay) return;
     this.refreshActiveBayVisibility();
     if (!this.activeBayRoot.isEnabled()) return;
-    // Animated chevron strip flowing along the approach axis + gentle brightness pulse
-    const flow = (timeSec * 2.1) % 1;
-    this.activeBayChevronMesh.position.z = -3.2 + flow * 3.2;
+    // Gentle brightness pulse on the slim perimeter frame (no scrolling chevrons)
     const aligned = this.activeBayAligned;
-    this.activeBayMat.alpha = (aligned ? 0.72 : 0.58) + 0.16 * Math.sin(timeSec * 3.4);
+    this.activeBayMat.alpha = (aligned ? 0.78 : 0.62) + 0.14 * Math.sin(timeSec * 3.4);
   }
 
   ensureAroundImmediate(x: number, z: number): void {
@@ -1327,10 +1352,88 @@ export class ChunkStreamer {
       }
     }
 
+    // Phase-8 terrain stitch ring: build 15 m-grid superblock terrain around the
+    // active detail block (Chebyshev radius 2) so coarse 90 m distant terrain never
+    // meets the fine 360 m chunks at a visible seam (fixes coastal mountain rip).
+    if (this.ringCenterScx !== pscx || this.ringCenterScz !== pscz) {
+      // Ring border stitching depends on which sides face coarse LOD; rebuild cleanly per center.
+      for (const rec of this.ringChunks.values()) {
+        if (!rec.mesh.isDisposed()) rec.mesh.dispose(false, false);
+      }
+      this.ringChunks.clear();
+      this.ringCenterScx = pscx;
+      this.ringCenterScz = pscz;
+    }
+    const ringKeys = new Set<string>();
+    const ringBuildBudget = immediate ? 999 : 2;
+    let ringBuilt = 0;
+    const ringCells: [number, number][] = [];
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== 2) continue;
+        ringCells.push([pscx + dx, pscz + dz]);
+      }
+    }
+    // Build near ring cells first so any visible coarse seam closes quickly even in streaming mode.
+    ringCells.sort((a, b) => {
+      const da = Math.abs(a[0] - pscx) + Math.abs(a[1] - pscz);
+      const db = Math.abs(b[0] - pscx) + Math.abs(b[1] - pscz);
+      return da - db;
+    });
+    for (const [scx, scz] of ringCells) {
+      const key = `${scx},${scz}`;
+      ringKeys.add(key);
+      let rec = this.ringChunks.get(key);
+      if (!rec) {
+        if (ringBuilt >= ringBuildBudget) continue;
+        const minX = scx * superSize;
+        const minZ = scz * superSize;
+        const ringSubs = IS_LOW ? 32 : 48; // same 15 m grid as detail chunks
+        // Only outer sides of the 5x5 fine ring meet coarse 90 m distant terrain;
+        // inner sides meet active/ring 15 m grids and keep exact field heights.
+        let sides = 0;
+        if (scx === pscx - 2) sides |= 1;
+        if (scx === pscx + 2) sides |= 2;
+        if (scz === pscz - 2) sides |= 4;
+        if (scz === pscz + 2) sides |= 8;
+        const mesh = buildTerrainPatchMesh(this.scene, this.field, {
+          name: `ringTerrain_${scx}_${scz}`,
+          minX, maxX: minX + superSize,
+          minZ, maxZ: minZ + superSize,
+          subdivisions: ringSubs,
+          material: this.terrainMat,
+          yOffset: 0,
+          cutTunnelPortals: false,
+          receiveShadows: false,
+          skirtDrop: 8,
+          edgeMatchCell: superSize / 8,
+          edgeMatchSides: sides,
+        });
+        rec = { scx, scz, mesh, lastSeq: this.seq };
+        this.ringChunks.set(key, rec);
+        ringBuilt++;
+      }
+      rec.lastSeq = this.seq;
+      rec.mesh.setEnabled(true);
+    }
+    for (const [key, rec] of this.ringChunks) {
+      if (!ringKeys.has(key)) rec.mesh.setEnabled(false);
+    }
+    if (this.ringChunks.size > 80) {
+      const stale = [...this.ringChunks.entries()]
+        .filter(([k]) => !ringKeys.has(k))
+        .sort((a, b) => a[1].lastSeq - b[1].lastSeq);
+      while (this.ringChunks.size > 64 && stale.length > 0) {
+        const [k, rec] = stale.shift()!;
+        if (!rec.mesh.isDisposed()) rec.mesh.dispose(false, false);
+        this.ringChunks.delete(k);
+      }
+    }
+
     const distantMaxDistSq = (IS_LOW ? 3000 : 5200) ** 2;
     for (const dc of this.distantChunks) {
-      const inDetailBlock =
-        Math.abs(dc.scx - pscx) <= superRad && Math.abs(dc.scz - pscz) <= superRad;
+      const ddx = Math.abs(dc.scx - pscx), ddz = Math.abs(dc.scz - pscz);
+      const inDetailBlock = ddx <= 2 && ddz <= 2;
       if (inDetailBlock) {
         const k00 = this.chunkKey(dc.scx * 2, dc.scz * 2);
         const k10 = this.chunkKey(dc.scx * 2 + 1, dc.scz * 2);
@@ -1339,7 +1442,9 @@ export class ChunkStreamer {
         const anyBuilt =
           this.builtChunks.has(k00) || this.builtChunks.has(k10) ||
           this.builtChunks.has(k01) || this.builtChunks.has(k11);
-        dc.mesh.setEnabled(!anyBuilt);
+        const ringRec = this.ringChunks.get(`${dc.scx},${dc.scz}`);
+        const ringReady = Boolean(ringRec && ringRec.mesh.isEnabled());
+        dc.mesh.setEnabled(!(anyBuilt || (ddx <= 2 && ddz <= 2 && Math.max(ddx, ddz) === 2 && ringReady)));
       } else {
         const dSq = (dc.cx - x) * (dc.cx - x) + (dc.cz - z) * (dc.cz - z);
         dc.mesh.setEnabled(dSq <= distantMaxDistSq);
@@ -1406,6 +1511,7 @@ export class ChunkStreamer {
       yOffset: 0,
       cutTunnelPortals: meta.hasTunnelPortal,
       receiveShadows: true,
+      skirtDrop: 95,
     });
     meshes.push(terrainPatch);
 
@@ -1549,6 +1655,8 @@ export class ChunkStreamer {
       if (this.pavingMask.isPaved(t.x, t.z)) this.pavingViolations++;
     }
 
+    this.pruneUnusedMaterials();
+
     return {
       meta,
       meshes,
@@ -1588,16 +1696,10 @@ export class ChunkStreamer {
     const y = dep.elevation;
     const fwdX = dep.tangent.x, fwdZ = dep.tangent.z;
     const outX = dep.outward.x, outZ = dep.outward.z;
-    const faceYaw = Math.atan2(outX, outZ);
+    const yaw = dep.yaw;
+    const layout = getDepotLayoutSpec(dep.id);
+    const archetype = layout.legacyArchetype;
 
-    // Phase 7: 4 modular depot archetypes + invented bilingual Taiwanese shipper brands
-    type DepotArchetype = "port" | "agri" | "industrial" | "logistics";
-    const archetypeOf = (id: string): DepotArchetype =>
-      id === "hualien" || id === "chenggong" ? "port"
-        : id === "chishang" || id === "fenglin" ? "agri"
-          : id === "guangfu" || id === "yuli" ? "industrial"
-            : "logistics";
-    const archetype = archetypeOf(dep.id);
     const BRANDS: Record<string, { zh: string; en: string; bg: string; fg: string }> = {
       hualien: { zh: "花蓮港埠 · 東岸水產", en: "Hualien Port · Pacific Cold Chain", bg: "#0c4f7c", fg: "#f2f9ff" },
       chenggong: { zh: "成功漁港 · 東岸水產", en: "Chenggong Fishery · Pacific Cold Chain", bg: "#0b5d7a", fg: "#f4fbff" },
@@ -1611,34 +1713,61 @@ export class ChunkStreamer {
     const brand = BRANDS[dep.id] ?? { zh: `${dep.nameZh}貨運站`, en: dep.nameEn, bg: "#0b6b3a", fg: "#ffffff" };
     const seedBase = Math.abs(Math.floor((dep.zoneCenter.x * 13.7 + dep.zoneCenter.z * 7.3 + dep.id.length * 131)));
     const prng = mulberry32(seedBase || 9113);
-    const paintBox = (m: Mesh, hex: string): Mesh => { bakeHexToVertex(m, hex, scene); return m; };
     this.depotDebug.set(dep.id, { archetype, brandZh: brand.zh, brandEn: brand.en });
 
-    const place = (localFwd: number, localOut: number, localY: number) =>
+    const place = (f: number, o: number, ly: number) =>
       new Vector3(
-        dep.zoneCenter.x + fwdX * localFwd + outX * localOut,
-        y + localY,
-        dep.zoneCenter.z + fwdZ * localFwd + outZ * localOut,
+        dep.zoneCenter.x + fwdX * f + outX * o,
+        y + ly,
+        dep.zoneCenter.z + fwdZ * f + outZ * o,
       );
+    const applyVertexTint = (m: Mesh, hex: string, emissive = false) => {
+      const c = Color3.FromHexString(hex);
+      const vc = m.getTotalVertices();
+      const cols = new Float32Array(vc * 4);
+      for (let i = 0; i < vc; i++) {
+        cols[i * 4] = c.r; cols[i * 4 + 1] = c.g; cols[i * 4 + 2] = c.b; cols[i * 4 + 3] = 1;
+      }
+      m.setVerticesData(VertexBuffer.ColorKind, cols, false, 4);
+      m.useVertexColors = true;
+      if (emissive) m.material = MaterialRegistry.forScene(scene).getSolid("depotLampWarm", "#fff0c4", { emissive: "#ffd77a" });
+    };
+    const addSolid = (
+      tag: string, f: number, o: number, ly: number,
+      lenF: number, lenO: number, lenH: number, hex: string,
+      opts: { rotY?: number; rx?: number; rz?: number; casts?: boolean; blockMat?: boolean; emissive?: boolean } = {},
+    ): Mesh => {
+      const m = MeshBuilder.CreateBox(`depot_${dep.id}_${tag}`, { width: lenO, height: lenH, depth: lenF }, scene);
+      m.position.copyFrom(place(f, o, ly));
+      m.rotation.set(opts.rx ?? 0, yaw + (opts.rotY ?? 0), opts.rz ?? 0);
+      if (opts.blockMat) {
+        const c = Color3.FromHexString(hex);
+        const vc = m.getTotalVertices();
+        const cols = new Float32Array(vc * 4);
+        for (let i = 0; i < vc; i++) { cols[i*4]=c.r; cols[i*4+1]=c.g; cols[i*4+2]=c.b; cols[i*4+3]=1; }
+        m.setVerticesData(VertexBuffer.ColorKind, cols, false, 4);
+        m.useVertexColors = true;
+        m.material = opts.emissive ? MaterialRegistry.forScene(scene).getSolid("depotLampWarm", "#fff0c4", { emissive: "#ffd77a" }) : getCorrugatedWarehouseMaterial(scene);
+      } else if (opts.blockMat === false) {
+        applyVertexTint(m, hex, opts.emissive);
+      } else {
+        bakeHexToVertex(m, hex, scene);
+      }
+      m.receiveShadows = true;
+      m.isPickable = false;
+      mergeableMeshes.push(m);
+      if (opts.casts !== false && !opts.emissive) shadowCasters.push(m);
+      return m;
+    };
+    const addWarmLamp = (f: number, o: number, ly: number, lenF: number, lenO: number, lenH: number) => {
+      const m = MeshBuilder.CreateBox(`depot_${dep.id}_lamp`, { width: lenO, height: lenH, depth: lenF }, scene);
+      m.position.copyFrom(place(f, o, ly));
+      m.rotation.y = yaw;
+      bakeHexToVertex(m, "#fff0c4", scene, true);
+      m.isPickable = false;
+      mergeableMeshes.push(m);
+    };
 
-    // 1) Paved asphalt driveway flare bridging cleanly from road edge
-    const edge = this.map.graph.getEdge(dep.edgeId);
-    const roadHalfW = edge ? edge.asphaltHalfWidth : 6.6;
-    const apronEdgeOut = 4.5 - 16.0;
-    const roadEdgeOut = -dep.offsetM + roadHalfW - 0.25;
-    const gapW = Math.max(2.0, apronEdgeOut - roadEdgeOut + 1.2);
-    const gapCenterOut = (roadEdgeOut + apronEdgeOut) * 0.5;
-    {
-      const flare = MeshBuilder.CreateBox(`depotDriveway_${dep.id}_roadMesh`, { width: gapW, height: 0.05, depth: 36 }, scene);
-      flare.position.copyFrom(place(0, gapCenterOut, 0.008));
-      flare.rotation.y = dep.yaw;
-      flare.material = getRoadAsphaltMaterial(scene, "plain");
-      flare.receiveShadows = true;
-      flare.isPickable = false;
-      mergeableMeshes.push(flare);
-    }
-
-    // 2) Weathered concrete depot yard apron (tire tracks, oil stains, expansion joints!)
     const reg = MaterialRegistry.forScene(scene);
     const sharedApronMat = reg.getOrCreate("chunkDepotApronMat", () => depotApronMaterial(scene, "depotApronShared"));
     const sheetMetalMat = getCorrugatedWarehouseMaterial(scene);
@@ -1646,32 +1775,861 @@ export class ChunkStreamer {
     const sharedDoorMat = reg.getOrCreate("chunkDepotDoorMat", () => rollerDoorMaterial(scene, "depotRollerDoorShared"));
     const concMat = getBridgeConcreteMaterial(scene);
     const steelMat = getGuardrailMaterial(scene);
+    const waterMat = getHarborWaterMaterial(scene);
+    const trailerAtlasMat = getPhase8AtlasMaterial(scene, "trailer").material;
+    const signAtlas = SignAtlas.forScene(scene);
 
-    const pad = MeshBuilder.CreateBox(`depotPad_${dep.id}_pad`, { width: 32, height: 0.06, depth: 54 }, scene);
-    pad.position.copyFrom(place(0, 4.5, 0.01));
-    pad.rotation.y = dep.yaw;
-    pad.material = sharedApronMat;
-    pad.receiveShadows = true;
-    pad.isPickable = false;
-    mergeableMeshes.push(pad);
+    const addTexturedCargo = (
+      tag: string, f: number, o: number, ly: number,
+      lenF: number, lenO: number, lenH: number, tintHex: string, rotY = 0, uRep = 1,
+    ): Mesh => {
+      const m = MeshBuilder.CreateBox(`depot_${dep.id}_${tag}`, { width: lenO, height: lenH, depth: lenF }, scene);
+      m.position.copyFrom(place(f, o, ly));
+      m.rotation.y = yaw + rotY;
+      remapMeshUVToAtlas(m, "trailer", "containerSide", { uRepeat: uRep, vRepeat: 1, tile: true });
+      applyVertexTint(m, tintHex);
+      m.material = trailerAtlasMat;
+      m.receiveShadows = true;
+      m.isPickable = false;
+      mergeableMeshes.push(m);
+      shadowCasters.push(m);
+      return m;
+    };
 
-    // 2b) Phase-5c shotcrete retaining wall on the highway cut edge of the
-    // pad (lattice slope protection) with embankment weed scrub at its toe.
+    // ---------------------------------------------------------------------
+    // 1) CONCRETE PADS / L-SHAPED QUAYS / JETTY DECKS
+    // ---------------------------------------------------------------------
+    layout.padRects.forEach((r, idx) => {
+      const fLen = r.f1 - r.f0, oLen = r.o1 - r.o0;
+      const pad = MeshBuilder.CreateBox(`depotPad_${dep.id}_pad${idx}`, { width: oLen, height: 0.06, depth: fLen }, scene);
+      pad.position.copyFrom(place((r.f0 + r.f1) * 0.5, (r.o0 + r.o1) * 0.5, 0.01));
+      pad.rotation.y = yaw;
+      pad.material = layout.archetype === "port_fishing" && idx === 1 ? concMat : sharedApronMat;
+      pad.receiveShadows = true;
+      pad.isPickable = false;
+      mergeableMeshes.push(pad);
+    });
+    if (layout.basin) {
+      const b = layout.basin;
+      const water = MeshBuilder.CreateBox(`harborWater_${dep.id}`, { width: b.o1 - b.o0, height: 0.05, depth: b.f1 - b.f0 }, scene);
+      water.position.copyFrom(place((b.f0 + b.f1) * 0.5, (b.o0 + b.o1) * 0.5, -0.86));
+      water.rotation.y = yaw;
+      water.material = waterMat;
+      water.receiveShadows = false;
+      water.isPickable = false;
+      mergeableMeshes.push(water);
+    }
+
+    // ---------------------------------------------------------------------
+    // 2) CONNECTED HIGHWAY ENTRANCE: spline-sampled curb-cut asphalt apron
+    // ---------------------------------------------------------------------
     {
-      const roadSideY = this.field.getTerrainHeight(place(0, -16, 0).x, place(0, -16, 0).z);
-      const wallH = Math.max(1.1, Math.min(4.2, roadSideY - y + 1.4));
-      const retWall = MeshBuilder.CreateBox(`depotRetainingWall_${dep.id}`, { width: 0.55, height: wallH, depth: 50 }, scene);
-      retWall.position.copyFrom(place(0, -11.9, wallH * 0.5 - 0.45));
-      retWall.rotation.y = dep.yaw;
-      retWall.material = getShotcreteRetainingMaterial(scene);
-      retWall.receiveShadows = true;
-      retWall.isPickable = false;
-      mergeableMeshes.push(retWall);
-      shadowCasters.push(retWall);
-      if (outTufts && !IS_LOW) {
-        const wr = mulberry32(hashSeed(dep.zoneCenter.x | 0, dep.zoneCenter.z | 0, 777001));
-        for (let f = -23; f <= 23; f += 3.5 + wr() * 3) {
-          const p = place(f + (wr() - 0.5) * 2, -12.7 - wr() * 1.2, 0);
+      const edge = this.map.graph.getEdge(dep.edgeId);
+      const roadHalf = edge ? edge.asphaltHalfWidth : 5.4;
+      const shW = edge ? edge.shoulderWidth : 1.8;
+      const padO0 = layout.padRects[0].o0;
+      const gateF = layout.gate.f, gw = layout.gate.halfWidth;
+      const sideSign = dep.sideSign;
+      const roadSampleAtF = (fVal: number) => {
+        if (!edge) return null;
+        const sClamped = Math.max(edge.trimStart + 2, Math.min(edge.length - edge.trimEnd - 2, dep.edgeS + fVal));
+        return this.map.graph.sampleEdgeAtS(edge, sClamped);
+      };
+      const rowDefs = [
+        { oFromRoad: roadHalf - 0.40, padO: padO0, hw: gw + 2.8, roadBlend: 1.0 },
+        { oFromRoad: roadHalf + shW + 0.55, padO: padO0, hw: gw + 1.6, roadBlend: 1.0 },
+        { oFromRoad: dep.offsetM + padO0 - 1.5, padO: padO0 - 1.5, hw: gw + 0.45, roadBlend: 0.45 },
+        { oFromRoad: dep.offsetM + padO0 + 1.2, padO: padO0 + 1.2, hw: gw, roadBlend: 0.0 },
+      ];
+      const cols = 6;
+      const pos: number[] = [], norm: number[] = [], uv: number[] = [], idx: number[] = [];
+      for (let r = 0; r < rowDefs.length; r++) {
+        const rd = rowDefs[r];
+        for (let c = 0; c < cols; c++) {
+          const u = -1 + (2 * c) / (cols - 1);
+          const f = gateF + u * rd.hw;
+          const padPt = place(f, rd.padO, 0);
+          const smp = roadSampleAtF(f);
+          let px = padPt.x, pz = padPt.z, sampY = y;
+          if (smp) {
+            const ox = sideSign === 1 ? smp.lx : smp.rx;
+            const oz = sideSign === 1 ? smp.lz : smp.rz;
+            const rxPt = smp.x + ox * rd.oFromRoad;
+            const rzPt = smp.z + oz * rd.oFromRoad;
+            px = rxPt * rd.roadBlend + padPt.x * (1 - rd.roadBlend);
+            pz = rzPt * rd.roadBlend + padPt.z * (1 - rd.roadBlend);
+            sampY = smp.y;
+          }
+          const yWorld = sampY * rd.roadBlend + y * (1 - rd.roadBlend) + 0.048;
+          pos.push(px, yWorld, pz);
+          norm.push(0, 1, 0);
+          uv.push((rd.oFromRoad) / 6, (f - gateF) / 6);
+        }
+      }
+      for (let r = 0; r < rowDefs.length - 1; r++) {
+        for (let c = 0; c < cols - 1; c++) {
+          const a = r * cols + c, b = (r + 1) * cols + c, d = (r + 1) * cols + c + 1, e = r * cols + c + 1;
+          idx.push(a, b, d, a, d, e);
+        }
+      }
+      const apron = new Mesh(`depotDriveway_${dep.id}_roadMesh`, scene);
+      const vd = new VertexData();
+      vd.positions = pos; vd.normals = norm; vd.uvs = uv; vd.indices = idx;
+      vd.applyToMesh(apron, false);
+      apron.material = getRoadAsphaltMaterial(scene, "plain");
+      apron.receiveShadows = true;
+      apron.isPickable = false;
+      mergeableMeshes.push(apron);
+
+      // Tapered concrete kerbs framing the driveway cut (from shoulder to pad edge)
+      const edgeS = edge ? edge : null;
+      const shoulderO = -dep.offsetM + roadHalf + shW + 0.55;
+      for (const sgn of [-1, 1]) {
+        const f0 = gateF + sgn * (gw + 1.7), o0 = Math.min(shoulderO, padO0 - 2.2);
+        const f1 = gateF + sgn * (gw + 0.15), o1 = padO0 + 0.8;
+        const smp0 = edgeS ? edgeS : null;
+        const A = (() => {
+          if (!smp0) return place(f0, o0, 0);
+          const sc = Math.max(smp0.trimStart + 2, Math.min(smp0.length - smp0.trimEnd - 2, dep.edgeS + f0));
+          const s = this.map.graph.sampleEdgeAtS(smp0, sc);
+          const ox = dep.sideSign === 1 ? s.lx : s.rx, oz = dep.sideSign === 1 ? s.lz : s.rz;
+          return new Vector3(s.x + ox * (roadHalf + shW + 0.55), s.y, s.z + oz * (roadHalf + shW + 0.55));
+        })();
+        const B = place(f1, o1, 0);
+        const dx = B.x - A.x, dz = B.z - A.z, len = Math.hypot(dx, dz);
+        const curb = MeshBuilder.CreateBox(`depotCurb_${dep.id}_${sgn}`, { width: 0.30, height: 0.34, depth: len }, scene);
+        curb.position.set((A.x + B.x) * 0.5, (A.y + y) * 0.5 + 0.17, (A.z + B.z) * 0.5);
+        curb.rotation.y = Math.atan2(dx, dz);
+        bakeHexToVertex(curb, "#c9c6bb", scene);
+        curb.receiveShadows = true;
+        curb.isPickable = false;
+        mergeableMeshes.push(curb);
+        // Reflective gate bollard
+        const post = MeshBuilder.CreateCylinder(`depotGateBollard_${dep.id}_${sgn}`, { diameter: 0.16, height: 0.95, tessellation: 8 }, scene);
+        post.position.copyFrom(place(gateF + sgn * (gw + 0.25), padO0 - 0.3, 0.475));
+        bakeHexToVertex(post, "#d6a724", scene);
+        mergeableMeshes.push(post);
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // 3) DISTINCT WAREHOUSE FOOTPRINT + ROOF PER ARCHETYPE
+    // ---------------------------------------------------------------------
+    const wh = layout.warehouse;
+    const isBrick = wh.style === "sugarMill";
+    const wallTint = isBrick ? "#98513f"
+      : wh.style === "containerCfs" ? "#9bb7c6"
+        : wh.style === "fishHall" ? "#d8e3e8"
+          : wh.style === "siloCoop" ? "#d6cfb6"
+            : "#aebac2";
+    const makeBoxAt = (tag: string, f: number, o: number, ly: number, lenF: number, lenO: number, lenH: number): Mesh => {
+      const m = MeshBuilder.CreateBox(`depot_${dep.id}_${tag}`, { width: lenO, height: lenH, depth: lenF }, scene);
+      m.position.copyFrom(place(f, o, ly));
+      m.rotation.y = yaw;
+      return m;
+    };
+    {
+      const body = makeBoxAt("warehouse", wh.f, wh.o, 0.04 + wh.height / 2, wh.wF, wh.wO, wh.height);
+      if (isBrick) {
+        bakeHexToVertex(body, wallTint, scene);
+      } else {
+        body.material = sheetMetalMat;
+        tintMeshVertexColors(body, wallTint, scene);
+      }
+      body.receiveShadows = true;
+      mergeableMeshes.push(body);
+      shadowCasters.push(body);
+      // Concrete plinth base
+      const plinth = makeBoxAt("warehousePlinth", wh.f, wh.o, 0.32, wh.wF + 0.12, wh.wO + 0.12, 0.64);
+      plinth.material = concMat;
+      plinth.receiveShadows = true;
+      mergeableMeshes.push(plinth);
+      // Corner posts
+      for (const sf of [-1, 1]) for (const so of [-1, 1]) {
+        addSolid(`whCorner_${sf}_${so}`, wh.f + sf * (wh.wF / 2), wh.o + so * (wh.wO / 2), 0.04 + wh.height / 2, 0.34, 0.34, wh.height + 0.1, isBrick ? "#733a2c" : "#72828c", { casts: false });
+      }
+      if (isBrick) {
+        // Brick course mortar bands + arched windows
+        for (let bi = 1; bi <= 4; bi++) {
+          addSolid(`brickBand${bi}`, wh.f, wh.o, 0.04 + (wh.height * bi) / 5, wh.wF + 0.06, wh.wO + 0.06, 0.045, "#683528", { casts: false });
+        }
+        const winHex = "#25343f";
+        for (const sf of [-1, 0, 1]) {
+          if (sf === 0) continue;
+          for (const so of [-0.30, 0, 0.30]) {
+            addSolid(`brickWinF_${sf}_${so}`, wh.f + sf * (wh.wF / 2 + 0.03), wh.o + so * wh.wO, 0.04 + wh.height * 0.62, 0.05, 1.15, 1.75, winHex, { casts: false });
+            addSolid(`brickLintelF_${sf}_${so}`, wh.f + sf * (wh.wF / 2 + 0.04), wh.o + so * wh.wO, 0.04 + wh.height * 0.62 + 1.05, 0.10, 1.42, 0.22, "#c8b79b", { rx: 0, casts: false });
+          }
+        }
+        for (const so of [-1, 1]) {
+          for (const sf of [-0.28, 0.28]) {
+            addSolid(`brickWinO_${so}_${sf}`, wh.f + sf * wh.wF, wh.o + so * (wh.wO / 2 + 0.03), 0.04 + wh.height * 0.62, 1.2, 0.05, 1.75, winHex, { casts: false });
+            addSolid(`brickLintelO_${so}_${sf}`, wh.f + sf * wh.wF, wh.o + so * (wh.wO / 2 + 0.04), 0.04 + wh.height * 0.62 + 1.05, 1.46, 0.10, 0.22, "#c8b79b", { casts: false });
+          }
+        }
+      } else {
+        // Horizontal corrugated wall lap seams + high clerestory windows
+        for (const sf of [-1, 1]) {
+          for (const so of [-0.26, 0.26]) {
+            addSolid(`whWinF_${sf}_${so}`, wh.f + sf * (wh.wF / 2 + 0.02), wh.o + so * wh.wO, 0.04 + wh.height * 0.68, 0.06, 1.35, 0.86, "#2c3e4e", { casts: false });
+          }
+        }
+      }
+      // Gable roof
+      const rise = Math.max(1.0, wh.wO * 0.14);
+      const roofAngle = Math.atan(rise / (wh.wO / 2));
+      const slopeLen = Math.hypot(wh.wO / 2 + 0.45, rise);
+      for (const side of [-1, 1]) {
+        const slope = makeBoxAt(`roofSlope_${side}`, wh.f, wh.o + side * (wh.wO * 0.25 + 0.08), 0.04 + wh.height + rise * 0.5 + 0.14, wh.wF + 1.5, slopeLen, 0.26);
+        slope.rotation.set(0, yaw, -side * roofAngle);
+        slope.material = sharedRoofMat;
+        if (isBrick) tintMeshVertexColors(slope, "#5c625c", scene);
+        slope.receiveShadows = true;
+        mergeableMeshes.push(slope);
+        shadowCasters.push(slope);
+      }
+      addSolid("roofRidge", wh.f, wh.o, 0.04 + wh.height + rise + 0.22, wh.wF + 1.6, 0.34, 0.18, "#5d6a66", { casts: false, blockMat: true });
+
+      if (wh.style === "fishHall") {
+        // Architectural curved-peak maritime roof crest over the ridge (cleanly perched above gable peak, zero clipping)
+        const crestY = 0.04 + wh.height + rise + 0.65;
+        addSolid("fishHallCrestBeam", wh.f, wh.o, crestY - 0.18, wh.wF + 0.4, 0.55, 0.36, "#155a7d", { casts: false });
+        const prow = makeBoxAt("fishHallProw", wh.f - wh.wF * 0.5 - 0.55, wh.o, crestY + 0.12, 2.2, 0.72, 0.32);
+        prow.rotation.set(-0.26, yaw, 0);
+        bakeHexToVertex(prow, "#1c4f6b", scene);
+        mergeableMeshes.push(prow);
+        shadowCasters.push(prow);
+        addSolid("fishHallFin", wh.f - wh.wF * 0.5 - 1.35, wh.o, crestY + 0.38, 0.85, 0.42, 0.24, "#e8eef1", { rx: -0.42, casts: false });
+        for (const so of [-1, 1]) {
+          addSolid(`fishHallStripe_${so}`, wh.f, wh.o + so * (wh.wO / 2 + 0.03), 1.62, wh.wF - 0.2, 0.06, 0.42, "#155a7d", { casts: false });
+          addSolid(`fishHallStripe2_${so}`, wh.f, wh.o + so * (wh.wO / 2 + 0.032), 1.96, wh.wF - 0.2, 0.05, 0.10, "#d8b23a", { casts: false });
+        }
+      }
+      if (wh.style === "crossDock") {
+        // Side end-wall roll-up doors + small office glazing
+        for (const sf of [-1, 1]) {
+          for (const so of [-2.6, 2.6]) {
+            const sideDoor = makeBoxAt(`crossSideDoor_${sf}_${so}`, wh.f + sf * (wh.wF / 2 + 0.05), wh.o + so, 1.9, 0.12, 4.2, 3.5);
+            sideDoor.material = sharedDoorMat;
+            sideDoor.receiveShadows = true;
+            mergeableMeshes.push(sideDoor);
+          }
+        }
+      }
+      if (wh.style === "siloCoop") {
+        // Office annex with windows on one flank
+        const annexO = wh.o - wh.wO / 2 - 1.4;
+        addSolid("coopAnnex", wh.f - 2.0, annexO, 1.55, 6.2, 2.6, 3.1, "#cfd3c8", { casts: true });
+        addSolid("coopAnnexRoof", wh.f - 2.0, annexO, 3.22, 6.8, 3.1, 0.20, "#3f534c", { casts: false, blockMat: true });
+        for (const df of [-1.8, 0, 1.8]) {
+          addSolid(`coopAnnexWin${df}`, wh.f - 2.0 + df, annexO - 1.32, 1.95, 1.15, 0.06, 0.85, "#2c4254", { casts: false });
+        }
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // 4) TRUE 90° DOCK FACE: recessed open doors, bumpers, levelers, canopy, brand sign
+    // ---------------------------------------------------------------------
+    const dock = layout.dockFace;
+    const dockNormalX = dock.axis === "f" ? fwdX * dock.dir : outX * dock.dir;
+    const dockNormalZ = dock.axis === "f" ? fwdZ * dock.dir : outZ * dock.dir;
+    const dockTangentX = dock.axis === "f" ? outX : fwdX;
+    const dockTangentZ = dock.axis === "f" ? outZ : fwdZ;
+    const dockLocal = (alongFace: number, normalOut: number, ly: number): Vector3 => {
+      if (dock.axis === "f") return place(dock.pos + dock.dir * normalOut, alongFace, ly);
+      return place(alongFace, dock.pos + dock.dir * normalOut, ly);
+    };
+    const dockBox = (tag: string, alongFace: number, normalOut: number, ly: number, lenAlong: number, depthNormal: number, lenH: number, hex: string, opts: { mat?: boolean; casts?: boolean; } = {}) => {
+      // axis f: box width (local X = outward) runs along face, depth (local Z = tangent) is normal
+      // axis o: rotate box 90° so width runs along -tangent (face) and depth along +outward (normal)
+      const m = dock.axis === "f"
+        ? MeshBuilder.CreateBox(`depot_${dep.id}_${tag}`, { width: lenAlong, height: lenH, depth: depthNormal }, scene)
+        : MeshBuilder.CreateBox(`depot_${dep.id}_${tag}`, { width: lenAlong, height: lenH, depth: depthNormal }, scene);
+      m.position.copyFrom(dockLocal(alongFace, normalOut, ly));
+      m.rotation.y = yaw + (dock.axis === "f" ? 0 : Math.PI / 2);
+      if (opts.mat) m.material = sharedDoorMat; else bakeHexToVertex(m, hex, scene);
+      m.receiveShadows = true; m.isPickable = false;
+      mergeableMeshes.push(m);
+      if (opts.casts !== false) shadowCasters.push(m);
+      return m;
+    };
+    for (const doorPos of dock.doors) {
+      // Dark recessed open dock doorway
+      dockBox(`dockVoid${doorPos}`, doorPos, 0.02, 1.05 + dock.doorH * 0.5, dock.doorW, 0.10, dock.doorH, "#11161c", { casts: false });
+      // Concrete platform sill + steel dock leveler plate
+      dockBox(`dockPlat${doorPos}`, doorPos, 0.08, 0.62, dock.doorW - 0.2, 0.42, 1.18, "#777c7d", { casts: false });
+      dockBox(`dockLeveler${doorPos}`, doorPos, 0.10, 1.235, 2.05, 0.86, 0.075, "#9da5aa", { casts: false });
+      dockBox(`dockLevelerLip${doorPos}`, doorPos, 0.10, 1.275, 2.05, 0.10, 0.025, "#d6a724", { casts: false });
+      // Jambs + lintel + rolled shutter housing + hazard stripes
+      for (const sgn of [-1, 1]) {
+        dockBox(`dockJamb${doorPos}_${sgn}`, doorPos + sgn * (dock.doorW / 2 + 0.16), 0.20, 1.05 + dock.doorH * 0.5, 0.32, 0.42, dock.doorH + 0.28, "#8d959a", { casts: false });
+        dockBox(`dockJambStripe${doorPos}_${sgn}`, doorPos + sgn * (dock.doorW / 2 + 0.02), 0.415, 1.85, 0.10, 0.02, 1.5, "#d8b22a", { casts: false });
+      }
+      dockBox(`dockLintel${doorPos}`, doorPos, 0.20, 1.05 + dock.doorH + 0.14, dock.doorW + 0.64, 0.42, 0.28, "#8d959a", { casts: false });
+      dockBox(`dockShutter${doorPos}`, doorPos, 0.24, 1.05 + dock.doorH + 0.44, dock.doorW + 0.86, 0.48, 0.46, "#6e787e", { casts: false });
+      addWarmLamp(...(dock.axis === "f" ? [dock.pos + dock.dir * 0.35, doorPos, 1.05 + dock.doorH + 0.08] : [doorPos, dock.pos + dock.dir * 0.35, 1.05 + dock.doorH + 0.08]) as [number, number, number], dock.axis === "f" ? 0.10 : 0.8, dock.axis === "f" ? 0.8 : 0.10, 0.05);
+      // Rubber dock bumpers flanking trailer rear width
+      for (const sgn of [-1, 1]) {
+        dockBox(`dockBumper${doorPos}_${sgn}`, doorPos + sgn * 1.54, 0.15, 1.02, 0.30, 0.32, 0.64, "#1b1e21", { casts: false });
+      }
+    }
+    // Continuous dock rain canopy + support posts + canopy lights
+    {
+      const spanMid = (dock.spanMin + dock.spanMax) * 0.5;
+      const spanLen = dock.spanMax - dock.spanMin + 2.2;
+      dockBox("dockCanopy", spanMid, 1.25, 1.05 + dock.doorH + 1.28, spanLen, 2.60, 0.20,
+        "#3c4a47");
+      // override material for canopy to shared roof material
+      const last = mergeableMeshes[mergeableMeshes.length - 1];
+      if (last) last.material = sharedRoofMat;
+      const postCount = Math.max(2, Math.round(spanLen / 7));
+      for (let pi = 0; pi <= postCount; pi++) {
+        const along = dock.spanMin - 0.2 + ((spanLen) * pi) / postCount;
+        dockBox(`dockPost${pi}`, along, 2.30, (1.05 + dock.doorH + 1.18) * 0.5, 0.22, 0.22, 1.05 + dock.doorH + 1.18, "#6d787e");
+        // strut
+        dockBox(`dockStrut${pi}`, along, 1.25, 1.05 + dock.doorH + 1.36, 0.14, 1.5, 0.12, "#5f6a70", { casts: false });
+      }
+    }
+    // Bilingual shipper brand fascia board above the dock wall facing the yard
+    {
+      const signLen = Math.min(11.5, Math.max(6.4, (dock.spanMax - dock.spanMin) * 0.66));
+      const signH = Math.min(1.55, Math.max(1.05, wh.height - dock.doorH - 1.55));
+      const midAlong = (dock.spanMin + dock.spanMax) * 0.5;
+      const signLy = wh.height - signH * 0.5 - 0.18;
+      const wpos = dockLocal(midAlong, 0.12, signLy);
+      const back = MeshBuilder.CreateBox(`depotSignBack_${dep.id}`, { width: signLen + 0.3, height: signH + 0.22, depth: 0.16 }, scene);
+      back.position.copyFrom(wpos);
+      back.rotation.y = Math.atan2(dockNormalX, dockNormalZ);
+      bakeHexToVertex(back, "#173b57", scene);
+      back.receiveShadows = true;
+      mergeableMeshes.push(back);
+      const face = MeshBuilder.CreatePlane(`depotSign_${dep.id}`, { width: signLen, height: signH }, scene);
+      face.position.copyFrom(dockLocal(midAlong, 0.20, signLy));
+      face.rotation.y = Math.atan2(-dockNormalX, -dockNormalZ);
+      signAtlas.applySlot(face, `depotbrand:${dep.id}`, (ctx, w, h) => {
+        ctx.fillStyle = brand.bg; ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = "#f3e3a2"; ctx.lineWidth = 6; ctx.strokeRect(5, 5, w - 10, h - 10);
+        ctx.fillStyle = brand.fg; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        let zhFs = 40;
+        ctx.font = `bold ${zhFs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+        while (ctx.measureText(brand.zh).width > w - 26 && zhFs > 16) {
+          zhFs -= 2; ctx.font = `bold ${zhFs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+        }
+        ctx.fillText(brand.zh, w / 2, h * 0.38);
+        let enFs = 21;
+        ctx.font = `bold ${enFs}px system-ui,sans-serif`;
+        while (ctx.measureText(brand.en).width > w - 26 && enFs > 11) {
+          enFs -= 1; ctx.font = `bold ${enFs}px system-ui,sans-serif`;
+        }
+        ctx.fillStyle = "#d9f1ff";
+        ctx.fillText(brand.en, w / 2, h * 0.74);
+      });
+      face.computeWorldMatrix(true);
+      mergeableMeshes.push(face);
+    }
+
+    // ---------------------------------------------------------------------
+    // 5) PAINTED 90° BAYS: pickup / easy pull-through / skilled reverse dock bay
+    // ---------------------------------------------------------------------
+    const paintBay = (kind: "pickup" | "easy" | "skilled", f: number, o: number, yawOff: number, width: number, length: number, lineHex: string) => {
+      const bayYaw = yaw + yawOff;
+      const rt = worldRightFromYaw(bayYaw);
+      const fw = worldForwardFromYaw(bayYaw);
+      const c = place(f, o, 0.055);
+      const addStripe = (tag: string, lx: number, lz: number, w: number, d: number, hex: string) => {
+        const m = MeshBuilder.CreateBox(`bay_${dep.id}_${kind}_${tag}`, { width: w, height: 0.012, depth: d }, scene);
+        m.position.set(c.x + rt.x * lx + fw.x * lz, c.y, c.z + rt.z * lx + fw.z * lz);
+        m.rotation.y = bayYaw;
+        bakeHexToVertex(m, hex, scene);
+        m.isPickable = false;
+        mergeableMeshes.push(m);
+      };
+      const hw = width * 0.5, hl = length * 0.5;
+      for (const sgn of [-1, 1]) {
+        addStripe(`side${sgn}`, sgn * hw, 0, 0.14, length, lineHex);
+        addStripe(`end${sgn}`, 0, sgn * hl, width + 0.14, 0.14, lineHex);
+      }
+      for (const lz of [-hl * 0.55, 0, hl * 0.55]) addStripe(`dash${lz}`, 0, lz, 0.9, 0.11, "#c8cdd0");
+      if (kind === "skilled") {
+        // Yellow chevrons guiding the reverse approach into the open dock doorway
+        for (let ci = 0; ci < 3; ci++) {
+          addStripe(`chevA${ci}`, 0.28, hl - 1.4 - ci * 1.3, 0.55, 0.14, "#d8b12c");
+        }
+        addStripe("stopBar", 0, -hl + 0.3, width, 0.20, "#d8b12c");
+      }
+    };
+    const bays = getDepotBays(dep);
+    for (const bay of [bays.pickupBay, bays.easyBay]) {
+      const kind = bay.kind === "pickup" ? "pickup" : "easy";
+      const isSkilled = false;
+      paintBay(kind, bay.kind === "pickup" ? layout.bays.pickup.f : layout.bays.easy.f,
+        bay.kind === "pickup" ? layout.bays.pickup.o : layout.bays.easy.o,
+        bay.kind === "pickup" ? layout.bays.pickup.yawOff : layout.bays.easy.yawOff,
+        bay.widthM, bay.lengthM, kind === "pickup" ? "#cfd5d8" : "#c6a234");
+      void isSkilled;
+    }
+    paintBay("skilled", layout.bays.skilled.f, layout.bays.skilled.o, layout.bays.skilled.yawOff, bays.skilledBay.widthM, bays.skilledBay.lengthM, "#c9a331");
+
+    // ---------------------------------------------------------------------
+    // 6) ARCHETYPE-SPECIFIC YARD STRUCTURES & PROPS
+    // ---------------------------------------------------------------------
+    if (layout.archetype === "port_containers" || layout.archetype === "port_fishing") {
+      // Quay wall drop + bollards + safety line along basin edge (L-shaped for both pads)
+      const b = layout.basin!;
+      const basePad = layout.padRects[0];
+      const addQuay = (f0: number, f1: number, o: number, side: "f" | "o") => {
+        const len = f1 - f0;
+        if (len <= 0.5) return;
+        const q = MeshBuilder.CreateBox(`depot_${dep.id}_quayWall`, { width: 0.95, height: 3.2, depth: len + 1.2 }, scene);
+        q.position.copyFrom(place((f0 + f1) * 0.5, o + 0.25, 0.38 - 1.6));
+        q.rotation.y = yaw;
+        q.material = concMat;
+        q.receiveShadows = true;
+        mergeableMeshes.push(q);
+        shadowCasters.push(q);
+        void side;
+      };
+      addQuay(basePad.f0, basePad.f1, basePad.o1 - 0.4, "f");
+      addSolid("quaySafetyLine", (basePad.f0 + basePad.f1) / 2, basePad.o1 - 1.0, 0.052, basePad.f1 - basePad.f0 - 1.5, 0.16, 0.014, "#d8b22a", { casts: false });
+      for (let bf = basePad.f0 + 2.5; bf <= basePad.f1 - 2; bf += 5.2) {
+        const bol = MeshBuilder.CreateCylinder(`depot_${dep.id}_bollard`, { diameterTop: 0.30, diameterBottom: 0.34, height: 0.92, tessellation: 10 }, scene);
+        bol.position.copyFrom(place(bf, basePad.o1 - 1.15, 0.50));
+        bakeHexToVertex(bol, "#24292d", scene);
+        mergeableMeshes.push(bol);
+        addSolid("bollardBand", bf, basePad.o1 - 1.15, 0.78, 0.34, 0.34, 0.10, "#d8b12c", { casts: false });
+      }
+      // Pier / jetty arm deck edge curbs + bollards + pilings
+      if (layout.padRects[1]) {
+        const arm = layout.padRects[1];
+        for (const [ef, eo] of [[arm.f0, (arm.o0 + arm.o1) / 2], [arm.f1, (arm.o0 + arm.o1) / 2]]) {
+          addSolid("pierCurb", ef, eo, 0.32, 0.34, arm.o1 - arm.o0, 0.56, "#9c9a92", { casts: true });
+        }
+        addSolid("pierEndCurb", (arm.f0 + arm.f1) / 2, arm.o1, 0.32, arm.f1 - arm.f0, 0.34, 0.56, "#9c9a92", { casts: true });
+        for (let po = arm.o0 + 3; po < arm.o1; po += 5.2) {
+          for (const pf of [arm.f0 + 0.3, arm.f1 - 0.3]) {
+            const b2 = MeshBuilder.CreateCylinder(`depot_${dep.id}_pierBol`, { diameterTop: 0.28, diameterBottom: 0.32, height: 0.86, tessellation: 10 }, scene);
+            b2.position.copyFrom(place(pf, po, 0.45));
+            bakeHexToVertex(b2, "#24292d", scene);
+            mergeableMeshes.push(b2);
+          }
+          const pile = MeshBuilder.CreateCylinder(`depot_${dep.id}_pile`, { diameter: 0.55, height: 4.0, tessellation: 10 }, scene);
+          pile.position.copyFrom(place((arm.f0 + arm.f1) * 0.5, po, -1.6));
+          bakeHexToVertex(pile, "#6d6a63", scene);
+          mergeableMeshes.push(pile);
+        }
+      }
+      // Quay edge foam line just below wall lip
+      addSolid("waterFoam", (basePad.f0 + basePad.f1) / 2, basePad.o1 + 0.35, -0.60, basePad.f1 - basePad.f0 - 3, 0.35, 0.02, "#d9ebea", { casts: false, emissive: false });
+
+      // Build recognizable moored vessels
+      const buildVessel = (
+        bf: number, bo: number, yawOff: number, len: number,
+        kind: "trawler" | "barge", hullCol: string, stripeCol: string,
+      ) => {
+        const vYaw = yaw + yawOff;
+        const fwX = Math.sin(vYaw), fwZ = Math.cos(vYaw);
+        const rtX = Math.cos(vYaw), rtZ = -Math.sin(vYaw);
+        const base = place(bf, bo, 0);
+        const yw = -0.88; // water surface local level
+        const addPart = (tag: string, lx: number, ly: number, lz: number, wLat: number, h: number, lenFwd: number, hex: string, ry = 0, rx = 0) => {
+          const m = MeshBuilder.CreateBox(`depot_${dep.id}_${tag}`, { width: wLat, height: h, depth: lenFwd }, scene);
+          m.position.set(base.x + rtX * lx + fwX * lz, y + yw + ly, base.z + rtZ * lx + fwZ * lz);
+          m.rotation.set(rx, vYaw + ry, 0);
+          bakeHexToVertex(m, hex, scene);
+          m.receiveShadows = true;
+          mergeableMeshes.push(m);
+          shadowCasters.push(m);
+          return m;
+        };
+        const beam = kind === "barge" ? 5.4 : 3.1;
+        if (kind === "barge") {
+          addPart("bargeHull", 0, 0.55, 0, beam, 1.75, len, "#2c3e4b");
+          addPart("bargeHullBand", 0, 0.02, 0, beam + 0.06, 0.42, len + 0.04, "#7a3a2e");
+          addPart("bargeDeck", 0, 1.45, 0, beam - 0.3, 0.16, len - 0.4, "#8d8f8a");
+          addPart("bargeBridge", 0, 2.75, -len * 0.30, beam - 1.5, 2.4, 4.6, "#e6eaec");
+          addPart("bargeBridgeWin", 0, 3.05, -len * 0.30 + 2.31, beam - 1.7, 0.72, 0.06, "#263b4c");
+          addPart("bargeFunnel", 0.4, 4.35, -len * 0.36, 0.9, 1.35, 0.9, "#b23c2b");
+          // Deck container stacks (textured, muted maritime tones)
+          for (const [cf, co, st] of [[-4.0, -0.8, 0], [-4.2, 0.9, 0], [-4.1, 0.05, 1], [2.2, -0.7, 0], [2.0, 0.9, 0]] as [number, number, number][]) {
+            addTexturedCargo("bargeCtr", bf + fwX * cf + rtX * co, bo + fwZ * cf + rtZ * co, yw + 1.53 + st * 2.52, 5.9, 2.35, 2.45, st === 0 ? "#3f6b78" : "#7d4a35", yawOff);
+          }
+        } else {
+          // Fishing trawler: pointed bow wedge + white wheelhouse + mast/outriggers
+          addPart("trawlerHull", 0, 0.42, -0.3, beam, 1.55, len * 0.82, hullCol);
+          addPart("trawlerKeel", 0, -0.02, -0.3, beam + 0.05, 0.38, len * 0.84, "#8a2f26");
+          addPart("trawlerStripe", 0, 0.90, -0.3, beam + 0.06, 0.24, len * 0.83, stripeCol);
+          addPart("trawlerBowL", beam * 0.24, 0.42, len * 0.34, beam * 0.30, 1.5, len * 0.32, hullCol, 0.46);
+          addPart("trawlerBowR", -beam * 0.24, 0.42, len * 0.34, beam * 0.30, 1.5, len * 0.32, hullCol, -0.46);
+          addPart("trawlerDeck", 0, 1.22, -0.2, beam - 0.4, 0.14, len * 0.72, "#b6a98b");
+          addPart("trawlerHouse", 0, 2.20, -len * 0.12, beam - 0.9, 1.75, len * 0.26, "#eef1f2");
+          addPart("trawlerHouseBand", 0, 2.72, -len * 0.12, beam - 0.85, 0.30, len * 0.265, stripeCol);
+          addPart("trawlerWin", 0, 2.48, -len * 0.12 + len * 0.132, beam - 1.15, 0.62, 0.06, "#243b4c");
+          addPart("trawlerMast", 0, 3.95, len * 0.04, 0.16, 3.4, 0.16, "#d7d2c4");
+          addPart("trawlerBoomL", beam * 0.85, 3.1, len * 0.04, 0.10, 0.10, 2.6, "#c7a23a", 0.55);
+          addPart("trawlerBoomR", -beam * 0.85, 3.1, len * 0.04, 0.10, 0.10, 2.6, "#c7a23a", -0.55);
+          addPart("trawlerNetDrum", 0, 1.62, -len * 0.30, 1.3, 0.62, 0.75, "#3b4a45");
+          addPart("trawlerDeadlight", 0, 1.05, len * 0.44, 0.35, 0.35, 0.08, "#f6e7b0");
+          void fwZ; void rtZ;
+        }
+        // Soft water foam collar
+        const foam = MeshBuilder.CreateBox(`depot_${dep.id}_wake`, { width: beam + 1.2, height: 0.02, depth: len * 0.9 }, scene);
+        foam.position.set(base.x, y + yw + 0.03, base.z);
+        foam.rotation.y = vYaw;
+        bakeHexToVertex(foam, "#d6ebea", scene);
+        foam.isPickable = false;
+        mergeableMeshes.push(foam);
+      };
+      for (const boat of layout.mooredBoats ?? []) {
+        if (boat.kind === "barge") buildVessel(boat.f, boat.o, boat.yawOff, boat.len, "barge", "#e4e8ea", "#1d5b7d");
+        else buildVessel(boat.f, boat.o, boat.yawOff, boat.len, "trawler", "#e9edef", boat.f >= 12 ? "#1c5c8a" : "#1e6b54");
+      }
+      if (layout.archetype === "port_containers") {
+        // Quay gantry container crane at Hualien Port (solid twin boom girder + X-bracing + forestays)
+        const cf = 8.5, co = 19.2;
+        for (const sgn of [-1, 1]) {
+          addSolid(`craneLegA${sgn}`, cf + sgn * 2.1, co, 7.2, 0.62, 0.62, 13.4, "#c98f1f");
+          addSolid(`craneLegB${sgn}`, cf + sgn * 2.1, co - 3.2, 7.2, 0.50, 0.50, 13.4, "#b57f19");
+          addSolid(`craneBeamLow${sgn}`, cf + sgn * 2.1, co - 1.6, 5.2, 0.34, 3.2, 0.34, "#b57f19", { casts: false });
+          addSolid(`craneBeamHigh${sgn}`, cf + sgn * 2.1, co - 1.6, 10.6, 0.30, 3.2, 0.30, "#b57f19", { casts: false });
+          addSolid(`craneBraceA${sgn}`, cf + sgn * 2.1, co - 1.6, 7.9, 0.22, 4.4, 0.22, "#b57f19", { rz: 0.72, casts: false });
+          addSolid(`craneBraceB${sgn}`, cf + sgn * 2.1, co - 1.6, 7.9, 0.22, 4.4, 0.22, "#b57f19", { rz: -0.72, casts: false });
+          // Continuous twin cantilever boom beams spanning quay -> moored barge
+          addSolid(`craneBoom${sgn}`, cf + sgn * 0.95, co + 4.8, 13.15, 0.52, 16.4, 0.68, "#d59a22", { casts: false });
+          // Diagonal forestay cables from A-frame apex peak down to outer boom
+          addSolid(`craneStay${sgn}`, cf + sgn * 0.95, co + 4.9, 16.1, 0.16, 14.0, 0.16, "#b57f19", { rz: -0.43, casts: false });
+          // Rear backstay from apex peak down to back gantry beam
+          addSolid(`craneBackstay${sgn}`, cf + sgn * 1.1, co - 2.4, 16.0, 0.18, 5.8, 0.18, "#b57f19", { rz: 1.24, casts: false });
+          addSolid(`craneApex${sgn}`, cf + sgn * 1.1, co - 1.5, 16.2, 0.44, 0.44, 5.4, "#c98f1f");
+        }
+        addSolid("craneGantryTop", cf, co - 3.0, 13.5, 4.6, 0.8, 0.8, "#d59a22");
+        addSolid("craneGantryCross", cf, co, 13.5, 4.6, 0.8, 0.8, "#d59a22");
+        addSolid("craneBoomTip", cf, co + 13.0, 13.15, 2.5, 0.45, 0.68, "#d59a22", { casts: false });
+        addSolid("craneApexBeam", cf, co - 1.5, 18.9, 2.8, 0.55, 0.50, "#c98f1f", { casts: false });
+        addSolid("craneTrolley", cf, co + 7.2, 12.4, 1.8, 0.9, 0.9, "#e8ecef");
+        addSolid("craneCab", cf, co + 7.4, 11.3, 1.6, 1.4, 1.5, "#e2e6e9");
+        addSolid("craneCable", cf, co + 7.2, 9.4, 0.07, 0.07, 5.4, "#3a4045", { casts: false });
+        addSolid("craneSpreader", cf, co + 7.2, 6.6, 2.4, 0.42, 0.20, "#d59a22", { casts: false });
+        // Extra weathered container stacks on the quay apron (textured atlas)
+        const stacks: [number, number, number, string, number][] = [
+          [-14.5, 18.6, 0, "#2a6474", Math.PI / 2],
+          [-14.5, 18.6, 2.62, "#3c6e52", Math.PI / 2],
+          [-9.5, 18.8, 0, "#8c4a38", Math.PI / 2],
+          [14.2, 19.1, 0, "#315f8a", 0],
+        ];
+        for (const [sf, so, ly, tint, ry] of stacks) {
+          addTexturedCargo("quayCtr", sf, so, ly + 1.35, 6.0, 2.42, 2.58, tint, ry);
+        }
+        // Port administration/CFS office near landward corner
+        addSolid("portOffice", -25.5, -4.5, 2.1, 7.2, 4.4, 4.0, "#c9d0d2");
+      } else {
+        // Chenggong fishing harbour: separated ice-house (clear of fishHall), chutes, fish crates, net racks, ice tower
+        addSolid("iceHouse", 25.8, 9.8, 2.3, 4.6, 5.4, 4.6, "#d7dfe2");
+        addSolid("iceHouseRoof", 25.8, 9.8, 4.75, 5.2, 6.0, 0.26, "#2f6d84", { casts: false, blockMat: true });
+        for (const ci of [0, 1]) {
+          addSolid(`iceChute${ci}`, 24.4 + ci * 1.4, 15.0, 2.8, 0.56, 5.6, 0.34, "#bcc6cb", { rz: -0.44 });
+        }
+        addSolid("iceHopper", 25.0, 18.2, 1.25, 2.4, 2.4, 2.5, "#aab6bc");
+        // Ice storage/processing tower placed cleanly on the south quay apron (away from fishHall)
+        const tower = MeshBuilder.CreateCylinder(`depot_${dep.id}_iceTower`, { diameterTop: 2.1, diameterBottom: 2.5, height: 6.4, tessellation: 14 }, scene);
+        tower.position.copyFrom(place(-10.5, 17.5, 3.2));
+        bakeHexToVertex(tower, "#e8eff2", scene);
+        mergeableMeshes.push(tower);
+        shadowCasters.push(tower);
+        const towerBand = MeshBuilder.CreateCylinder(`depot_${dep.id}_iceTowerBand`, { diameter: 2.56, height: 0.62, tessellation: 14 }, scene);
+        towerBand.position.copyFrom(place(-10.5, 17.5, 5.2));
+        bakeHexToVertex(towerBand, "#2b82b8", scene);
+        mergeableMeshes.push(towerBand);
+        const towerCap = MeshBuilder.CreateCylinder(`depot_${dep.id}_iceTowerCap`, { diameterTop: 0.32, diameterBottom: 2.35, height: 1.4, tessellation: 14 }, scene);
+        towerCap.position.copyFrom(place(-10.5, 17.5, 7.1));
+        bakeHexToVertex(towerCap, "#bfd7e2", scene);
+        mergeableMeshes.push(towerCap);
+        // Fish crates in neat stacks near the apron
+        for (let i = 0; i < 12; i++) {
+          const cf = 22.0 + (i % 4) * 0.95;
+          const co = 3.0 + Math.floor(i / 4) * 0.85;
+          addSolid(`fishCrate${i}`, cf, co, 0.24 + (i % 3 === 0 ? 0.28 : 0), 0.88, 0.68, 0.42, i % 3 === 0 ? "#2b7fc4" : "#368fce", { casts: false });
+        }
+        // Net racks along land side
+        for (let nr = 0; nr < 2; nr++) {
+          const nf = -22 + nr * 7.5, no = 16.5;
+          for (const df of [-1.5, 1.5]) addSolid(`netRackPost${nr}_${df}`, nf + df, no, 1.4, 0.14, 0.14, 2.8, "#6d6f70", { casts: false });
+          addSolid(`netRackRail${nr}`, nf, no, 2.75, 3.2, 0.12, 0.12, "#6d6f70", { casts: false });
+          addSolid(`netHang${nr}`, nf, no, 1.55, 2.6, 0.15, 1.6, "#2f4b45", { casts: false });
+        }
+      }
+    } else if (layout.archetype === "agri") {
+      // Grain silo cluster + bucket elevator + conveyor gantry
+      const siloRow = dep.id === "chishang"
+        ? { f0: -19, o: 14.5, step: 4.4, count: 4 }
+        : { f0: 5.5, o: 15.0, step: 4.4, count: 4 };
+      for (let i = 0; i < siloRow.count; i++) {
+        const sf = siloRow.f0 + i * siloRow.step, so = siloRow.o + (i % 2) * 1.1;
+        const silo = MeshBuilder.CreateCylinder(`depot_${dep.id}_silo${i}`, { diameter: 3.35, diameterBottom: 3.45, height: 10.2, tessellation: 16 }, scene);
+        silo.position.copyFrom(place(sf, so, 5.1));
+        bakeHexToVertex(silo, i % 2 ? "#c3cbcd" : "#b3bdc1", scene);
+        silo.receiveShadows = true;
+        mergeableMeshes.push(silo);
+        shadowCasters.push(silo);
+        const cap = MeshBuilder.CreateCylinder(`depot_${dep.id}_siloCap${i}`, { diameterTop: 0.35, diameterBottom: 3.55, height: 1.8, tessellation: 16 }, scene);
+        cap.position.copyFrom(place(sf, so, 11.1));
+        bakeHexToVertex(cap, "#87949b", scene);
+        mergeableMeshes.push(cap);
+        const band = MeshBuilder.CreateCylinder(`depot_${dep.id}_siloBand${i}`, { diameter: 3.5, height: 0.42, tessellation: 16 }, scene);
+        band.position.copyFrom(place(sf, so, 8.7));
+        bakeHexToVertex(band, "#2e7d55", scene);
+        mergeableMeshes.push(band);
+        // Ladder cage
+        addSolid(`siloLadder${i}`, sf - 1.72, so, 5.0, 0.10, 0.22, 9.2, "#5f6b70", { casts: false });
+      }
+      const elevF = siloRow.f0 - 3.6, elevO = siloRow.o + 2.4;
+      addSolid("grainElevator", elevF, elevO, 6.8, 1.3, 1.3, 13.6, "#aeb7ba");
+      addSolid("grainElevatorHead", elevF, elevO, 13.8, 1.7, 1.7, 1.5, "#7f8a90", { casts: false });
+      // Overhead grain conveyor gallery spanning directly from elevator head to warehouse gable
+      const endF = wh.f - Math.sign(wh.f - elevF) * (wh.wF * 0.45);
+      const endO = wh.o;
+      const convLen = Math.hypot(endF - elevF, endO - elevO);
+      const convYaw = Math.atan2(endO - elevO, endF - elevF);
+      addSolid("grainConveyor", (endF + elevF) * 0.5, (endO + elevO) * 0.5, 9.8, convLen, 0.72, 0.76, "#99a4a8", { rotY: convYaw, rx: -Math.atan2(10.8 - 8.4, convLen), casts: false });
+
+      if (dep.id === "chishang") {
+        // Drive-through grain loading shed over the easy bay (clear 6.2 m portal)
+        const sf = 0, so = 0;
+        for (const df of [-6.2, 6.2]) for (const dO of [-4.6, 4.6]) {
+          addSolid(`driveShedPost${df}_${dO}`, sf + df, so + dO, 3.1, 0.34, 0.34, 6.2, "#6f7b80");
+        }
+        for (const dO of [-4.6, 4.6]) addSolid(`driveShedBeam${dO}`, sf, so + dO, 6.25, 12.8, 0.30, 0.34, "#727e84");
+        for (let bi = 0; bi < 4; bi++) {
+          addSolid(`driveShedTruss${bi}`, sf - 4.8 + bi * 3.2, so, 6.72, 0.20, 9.4, 0.82, "#727e84", { casts: false });
+        }
+        const shedRoof = addSolid("driveShedRoof", sf, so, 7.22, 13.4, 10.4, 0.20, "#2e6b4c", { casts: false, blockMat: true });
+        shedRoof.material = sharedRoofMat;
+        for (const df of [-3.2, 3.2]) {
+          addSolid(`driveShedChute${df}`, sf + df, so + 2.4, 5.3, 0.55, 0.55, 1.7, "#b7bfc2", { casts: false });
+        }
+        addWarmLamp(sf, so, 6.05, 0.30, 4.8, 0.08);
+      } else {
+        // Fenglin open steel-truss rice shed near back corner
+        const sf = 24.0, so = 12.5;
+        for (const [df, dO] of [[-2.6, -2.4], [2.6, -2.4], [-2.6, 2.4], [2.6, 2.4]]) {
+          addSolid(`riceShedPost${df}_${dO}`, sf + df * 0.8, so + dO, 2.4, 0.28, 0.28, 4.8, "#6f7a80");
+        }
+        for (const dO of [-2.4, 2.4]) addSolid(`riceShedBeam${dO}`, sf, so + dO, 4.82, 5.8, 0.24, 0.24, "#7b878e");
+        for (let t = 0; t < 3; t++) addSolid(`riceShedTruss${t}`, sf - 1.8 + t * 1.8, so, 5.35, 0.14, 4.9, 1.0, "#7b878e", { casts: false });
+        const roof = addSolid("riceShedRoof", sf, so, 5.95, 6.4, 5.8, 0.16, "#2d6e4d", { casts: false });
+        roof.material = sharedRoofMat;
+        addSolid("riceShedDeck", sf, so, 0.85, 4.8, 4.6, 0.14, "#8f8a7f", { casts: false });
+      }
+      // Palletized rice sacks stacks
+      for (let i = 0; i < 8; i++) {
+        const pf = 17 + (i % 4) * 1.15, po = 3.4 + Math.floor(i / 4) * 1.15;
+        addSolid(`ricePallet${i}`, pf, po, 0.09, 1.0, 1.08, 0.14, "#9b7a4f", { casts: false });
+        addSolid(`riceSack${i}`, pf, po, 0.48 + (i % 2) * 0.16, 0.86, 0.94, 0.62 + (i % 2) * 0.22, i % 3 === 0 ? "#ece6d2" : "#d3c194");
+      }
+      // Paddy field plots framing the valley behind the depot
+      if (layout.paddyFields) {
+        for (const [pf0, pf1, po0, po1, tint] of [
+          [32, 50, 6, 26, "#4f8a3b"],
+          [32, 48, 28, 44, "#8d9a3f"],
+          [-48, -32, 8, 28, "#5a9a45"],
+        ] as [number, number, number, number, string][]) {
+          const fMid = (pf0 + pf1) * 0.5, oMid = (po0 + po1) * 0.5;
+          const cx = dep.zoneCenter.x + fwdX * fMid + outX * oMid;
+          const cz = dep.zoneCenter.z + fwdZ * fMid + outZ * oMid;
+          const pty = this.field.getTerrainHeight(cx, cz) + 0.07;
+          const fieldMesh = MeshBuilder.CreateBox(`paddyField_${dep.id}_${pf0}_${po0}`, {
+            width: po1 - po0, height: 0.04, depth: pf1 - pf0,
+          }, scene);
+          fieldMesh.position.set(cx, pty, cz);
+          fieldMesh.rotation.y = yaw;
+          bakeHexToVertex(fieldMesh, tint, scene);
+          fieldMesh.receiveShadows = false;
+          fieldMesh.isPickable = false;
+          mergeableMeshes.push(fieldMesh);
+          // Raised paddy bund perimeter
+          addSolid(`paddyBundA`, fMid, po0, 0.18, pf1 - pf0, 0.32, 0.30, "#77694d", { casts: false });
+          addSolid(`paddyBundB`, fMid, po1, 0.18, pf1 - pf0, 0.32, 0.30, "#77694d", { casts: false });
+        }
+      }
+    } else if (layout.archetype === "industrial") {
+      // Brick sugar mill outbuildings + tall red/white banded smokestack + molasses drums & sugar pallets
+      const stackF = dep.id === "guangfu" ? -25.5 : 22.0;
+      const stackO = dep.id === "guangfu" ? 18.2 : 17.2;
+      const sBase = MeshBuilder.CreateCylinder(`depot_${dep.id}_smokestackBase`, { diameterTop: 3.0, diameterBottom: 3.7, height: 2.8, tessellation: 16 }, scene);
+      sBase.position.copyFrom(place(stackF, stackO, 1.4));
+      bakeHexToVertex(sBase, "#8a857c", scene);
+      mergeableMeshes.push(sBase);
+      shadowCasters.push(sBase);
+      let bandY = 2.8;
+      for (let i = 0; i < 7; i++) {
+        const h = 3.0;
+        const diaTop = 2.35 - i * 0.16, diaBot = 2.52 - i * 0.16;
+        const seg = MeshBuilder.CreateCylinder(`depot_${dep.id}_stack${i}`, { diameterTop: diaTop, diameterBottom: diaBot, height: h, tessellation: 16 }, scene);
+        seg.position.copyFrom(place(stackF, stackO, bandY + h / 2));
+        bakeHexToVertex(seg, i % 2 === 0 ? "#b83c2f" : "#ece9e1", scene);
+        mergeableMeshes.push(seg);
+        shadowCasters.push(seg);
+        bandY += h;
+      }
+      const topDia = 2.35 - 7 * 0.16;
+      const rim = MeshBuilder.CreateCylinder(`depot_${dep.id}_stackRim`, { diameterTop: topDia + 0.32, diameterBottom: topDia + 0.18, height: 0.5, tessellation: 16 }, scene);
+      rim.position.copyFrom(place(stackF, stackO, bandY + 0.22));
+      bakeHexToVertex(rim, "#34393d", scene);
+      mergeableMeshes.push(rim);
+      // Brick mill wing / boiler house
+      const annexF = dep.id === "guangfu" ? -18.0 : 10.5;
+      const annexO = dep.id === "guangfu" ? 10.5 : 15.0;
+      addSolid("millWing", annexF, annexO, 3.1, 9.5, 8.0, 6.1, "#94523f");
+      addSolid("millWingRoof", annexF, annexO, 6.35, 10.1, 8.6, 0.34, "#4c5a56", { casts: false, blockMat: true });
+      for (let bi = 1; bi <= 3; bi++) addSolid(`millWingBand${bi}`, annexF, annexO, 0.2 + bi * 1.55, 9.56, 8.06, 0.04, "#6a3729", { casts: false });
+      for (const df of [-2.6, 0, 2.6]) {
+        addSolid(`millWingWin${df}`, annexF + df, annexO - 4.03, 3.75, 1.15, 0.06, 1.5, "#25343f", { casts: false });
+      }
+      // Brick L-turn court wall + bollards constraining the reverse-dock court
+      const courtWallA = addSolid("lCourtWallA", dep.id === "guangfu" ? 20.0 : 2.5, dep.id === "guangfu" ? -2.0 : 3.4, 0.72, 0.42, 9.0, 1.42, "#8f4d3b");
+      const courtWallB = addSolid("lCourtWallB", dep.id === "guangfu" ? 24.8 : -2.2, dep.id === "guangfu" ? -6.3 : 8.0, 0.72, 9.4, 0.42, 1.42, "#8f4d3b");
+      void courtWallA; void courtWallB;
+      for (let i = 0; i < 4; i++) {
+        const bol = MeshBuilder.CreateCylinder(`depot_${dep.id}_dockBol${i}`, { diameterTop: 0.24, diameterBottom: 0.28, height: 0.9, tessellation: 8 }, scene);
+        bol.position.copyFrom(place(dep.id === "guangfu" ? 18.2 + (i % 2) * 1.7 : -1.0 + (i % 2) * 1.7, dep.id === "guangfu" ? -6.2 + Math.floor(i / 2) * 1.7 : 6.0 + Math.floor(i / 2) * 1.7, 0.45));
+        bakeHexToVertex(bol, i % 2 ? "#d8a222" : "#3d4348", scene);
+        mergeableMeshes.push(bol);
+      }
+      // Bagged sugar pallets + molasses drums placed cleanly clear of skilled reverse bay
+      for (let i = 0; i < 6; i++) {
+        const pf = dep.id === "guangfu" ? -10 + (i % 3) * 1.15 : 13.5 + (i % 3) * 1.15;
+        const po = dep.id === "guangfu" ? 10.5 + Math.floor(i / 3) * 1.1 : 2.4 + Math.floor(i / 3) * 1.1;
+        addSolid(`sugarPallet${i}`, pf, po, 0.09, 1.0, 1.08, 0.14, "#9a764c", { casts: false });
+        addSolid(`sugarBag${i}`, pf, po, 0.48, 0.88, 0.96, 0.62, "#d6c8a4");
+      }
+      for (let i = 0; i < 4; i++) {
+        const drum = MeshBuilder.CreateCylinder(`depot_${dep.id}_molDrum${i}`, { diameter: 0.58, height: 0.92, tessellation: 10 }, scene);
+        drum.position.copyFrom(place((dep.id === "guangfu" ? -4.5 : 2.0) + (i % 2) * 0.72, 10.5 + Math.floor(i / 2) * 0.72, 0.48));
+        bakeHexToVertex(drum, i % 2 ? "#7e3c2a" : "#5f6b73", scene);
+        mergeableMeshes.push(drum);
+      }
+    } else {
+      // Logistics hub: parked box trucks, dumpsters, dock bollards & bay clutter
+      for (let ti = 0; ti < (layout.staticBoxTrucks?.length ?? 0); ti++) {
+        const st = layout.staticBoxTrucks![ti];
+        const tyaw = yaw + st.yawOff;
+        const fw = worldForwardFromYaw(tyaw), rt = worldRightFromYaw(tyaw);
+        const base = place(st.f, st.o, 0);
+        const addTruckPart = (tag: string, lx: number, ly: number, lz: number, w: number, h: number, d: number, hex: string) => {
+          const m = MeshBuilder.CreateBox(`depot_${dep.id}_parkedTruck_${ti}_${tag}`, { width: w, height: h, depth: d }, scene);
+          m.position.set(base.x + rt.x * lx + fw.x * lz, y + ly, base.z + rt.z * lx + fw.z * lz);
+          m.rotation.y = tyaw;
+          bakeHexToVertex(m, hex, scene);
+          m.receiveShadows = true;
+          mergeableMeshes.push(m);
+          shadowCasters.push(m);
+        };
+        addTruckPart("box", 0, 1.75, -0.45, 2.25, 2.20, 4.9, st.tint);
+        addTruckPart("boxStripe", 0, 1.42, -0.45, 2.28, 0.38, 4.94, st.stripe);
+        addTruckPart("cab", 0, 1.30, 2.65, 2.12, 1.82, 1.85, st.tint);
+        addTruckPart("cabWin", 0, 1.78, 3.10, 2.14, 0.64, 0.86, "#283e50");
+        addTruckPart("chassis", 0, 0.46, 0.45, 1.92, 0.34, 6.6, "#2c3237");
+        for (const wz of [-1.8, 2.6]) for (const ws of [-1, 1]) {
+          addTruckPart(`wheel_${wz}_${ws}`, ws * 1.02, 0.42, 0.4 + wz, 0.28, 0.78, 0.78, "#171a1e");
+        }
+        // Soft contact shadow blob under static truck
+        const blob = MeshBuilder.CreateGround(`contactShadow_${dep.id}_truck${ti}`, { width: 3.0, height: 7.4 }, scene);
+        blob.position.set(base.x + fw.x * 0.5, y + 0.066, base.z + fw.z * 0.5);
+        blob.rotation.y = tyaw;
+        blob.material = getContactBlobMaterial(scene);
+        blob.isPickable = false;
+        mergeableMeshes.push(blob);
+      }
+      addSolid("dumpsterA", -21.5, 16.0, 0.68, 1.25, 1.95, 1.25, "#2c6b4f");
+      addSolid("dumpsterB", -23.3, 16.0, 0.68, 1.25, 1.95, 1.25, "#24557d");
+      for (let i = 0; i < 6; i++) {
+        const bol = MeshBuilder.CreateCylinder(`depot_${dep.id}_yardBol${i}`, { diameterTop: 0.24, diameterBottom: 0.28, height: 0.86, tessellation: 8 }, scene);
+        bol.position.copyFrom(place(-15 + i * 6, 20.0, 0.43));
+        bakeHexToVertex(bol, i % 2 ? "#e0b02a" : "#444a50", scene);
+        mergeableMeshes.push(bol);
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // 7) PERIMETER WALLS / LOW FENCE & YARD FLOODLIGHTS
+    // ---------------------------------------------------------------------
+    if (!layout.basin) {
+      const basePad = layout.padRects[0];
+      const gate = layout.gate;
+      const wallO = basePad.o1 - 0.3;
+      const gateMin = gate.f - gate.halfWidth - 1.5, gateMax = gate.f + gate.halfWidth + 1.5;
+      // Pad front edge (road side) low curb wall with real gate opening
+      for (const [f0, f1] of [[basePad.f0, gateMin], [gateMax, basePad.f1]]) {
+        if (f1 - f0 < 2) continue;
+        addSolid("frontCurbWall", (f0 + f1) * 0.5, basePad.o0 + 0.15, 0.35, f1 - f0, 0.30, 0.62, "#a5a69f");
+      }
+      // Back low wall with a gap behind the warehouse line
+      addSolid("backWallA", basePad.f0 + 0.2, wallO, 0.55, 0.32, basePad.o1 - basePad.o0 - 1, 1.10, "#a5a69f");
+      addSolid("backWallB", basePad.f1 - 0.2, wallO, 0.55, 0.32, basePad.o1 - basePad.o0 - 1, 1.10, "#a5a69f");
+      addSolid("backWallC", (basePad.f0 + basePad.f1) * 0.5, wallO, 0.55, basePad.f1 - basePad.f0, 0.32, 1.10, "#a5a69f");
+    }
+    // Yard floodlight poles (snapped inside pad corners, aimed inward) + warm lamp glow matrices
+    const basePad = layout.padRects[0];
+    const poleSpots: [number, number][] = layout.basin
+      ? [[basePad.f0 + 3, basePad.o0 + 3], [basePad.f0 + 3, basePad.o1 - 4], [basePad.f1 - 3, basePad.o0 + 3]]
+      : [[basePad.f0 + 2.5, basePad.o0 + 2.5], [basePad.f0 + 2.5, basePad.o1 - 3.0], [basePad.f1 - 2.5, basePad.o1 - 3.0]];
+    for (const [pf, po] of poleSpots) {
+      const pole = MeshBuilder.CreateCylinder(`depot_${dep.id}_lightPole`, { diameterTop: 0.18, diameterBottom: 0.30, height: 9.4, tessellation: 6 }, scene);
+      pole.position.copyFrom(place(pf, po, 4.7));
+      pole.material = steelMat;
+      mergeableMeshes.push(pole);
+      shadowCasters.push(pole);
+      addSolid("lightArm", pf, po - 0.75, 8.95, 0.14, 1.5, 0.14, "#7c878e", { casts: false });
+      const bp = place(pf, po - 1.45, 9.1);
+      pushMatrix(lampGlowMats, bp.x, bp.y, bp.z, yaw, 2.0, 1.4, 2.0);
+    }
+
+    // ---------------------------------------------------------------------
+    // 8) GARAGE LOT (major hubs only)
+    // ---------------------------------------------------------------------
+    if (layout.garageLot) {
+      this.garageLotDepots.add(dep.id);
+      const gl = layout.garageLot;
+      const gyaw = yaw + gl.yawOff;
+      // Compact garage shell (door faces -outward / toward highway yard)
+      const shell = addSolid("garageLot", gl.f, gl.o, 2.04, 8.6, 4.9, 4.0, "#bcb8ac");
+      shell.rotation.y = yaw;
+      addSolid("garageRoof", gl.f, gl.o, 4.22, 9.2, 5.4, 0.26, "#3f534c", { casts: false, blockMat: true });
+      const door = MeshBuilder.CreateBox(`${dep.id}_garageDoor`, { width: 0.18, height: 3.1, depth: 4.6 }, scene);
+      door.position.copyFrom(place(gl.f, gl.o - 2.55, 1.65));
+      door.rotation.y = yaw;
+      door.material = sharedDoorMat;
+      door.receiveShadows = true;
+      mergeableMeshes.push(door);
+      addSolid("garageApron", gl.f, gl.o - 5.2, 0.06, 7.2, 5.4, 0.08, "#8d908d", { casts: false });
+      addSolid("garageBollard", gl.f - 2.5, gl.o - 5.4, 0.46, 0.26, 0.26, 0.92, "#e0b02a", { casts: false });
+      const gSign = MeshBuilder.CreatePlane(`${dep.id}_garageSign`, { width: 3.8, height: 0.86 }, scene);
+      gSign.position.copyFrom(place(gl.f, gl.o - 2.68, 3.82));
+      gSign.rotation.y = Math.atan2(-outX, -outZ);
+      signAtlas.applySlot(gSign, "garageLot", (ctx, w, h) => {
+        ctx.fillStyle = "#173b5c"; ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 5; ctx.strokeRect(4, 4, w - 8, h - 8);
+        ctx.fillStyle = "#fff3cf"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.font = 'bold 42px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+        ctx.fillText("生涯車庫 GARAGE LOT", w / 2, h * 0.38);
+        ctx.font = "bold 20px system-ui,sans-serif";
+        ctx.fillStyle = "#9fd7f0";
+        ctx.fillText("可於生涯分頁購置 · BUYABLE", w / 2, h * 0.74);
+      });
+      gSign.computeWorldMatrix(true);
+      mergeableMeshes.push(gSign);
+      void gyaw;
+    }
+
+    // Phase 8: removed floating oil/skid decal quads & baked grate decals.
+
+    // Retaining-wall embankment scrub (non-port valley depots)
+    if (outTufts && !IS_LOW && !layout.basin) {
+      const wr = mulberry32(hashSeed(dep.zoneCenter.x | 0, dep.zoneCenter.z | 0, 777001));
+      const edgeY = this.field.getTerrainHeight(place(0, -16, 0).x, place(0, -16, 0).z);
+      if (edgeY > y + 0.5) {
+        for (let f = basePad.f0 + 4; f <= basePad.f1 - 4; f += 4.5 + wr() * 3) {
+          if (Math.abs(f - layout.gate.f) < layout.gate.halfWidth + 4) continue;
+          const p = place(f + (wr() - 0.5) * 2, -18.2 - wr() * 1.4, 0);
           if (this.pavingMask.isPaved(p.x, p.z)) continue;
           const ty = this.field.getTerrainHeight(p.x, p.z);
           outTufts.push({
@@ -1683,583 +2641,7 @@ export class ChunkStreamer {
       }
     }
 
-    // 3) Weighbridge weathered steel deck plate + subtle yellow safety curbs
-    const wbDeck = MeshBuilder.CreateBox(`depotWeighbridge_${dep.id}_pad`, { width: 4.2, height: 0.06, depth: 15.5 }, scene);
-    wbDeck.position.copyFrom(place(-1.5, -1.2, 0.045));
-    wbDeck.rotation.y = dep.yaw;
-    bakeHexToVertex(wbDeck, "#5c6266", scene);
-    wbDeck.receiveShadows = true;
-    mergeableMeshes.push(wbDeck);
-
-    // 4) Taiwanese Ribbed Sheet-Metal Warehouse (鐵皮屋) + Pitched Gable Roof + Loading Canopy!
-    const wh = MeshBuilder.CreateBox(`depotWarehouse_${dep.id}`, { width: 13.5, height: 8.2, depth: 26 }, scene);
-    wh.position.copyFrom(place(2, 13.5, 4.1));
-    wh.rotation.y = dep.yaw;
-    wh.material = sheetMetalMat;
-    if (archetype === "industrial") tintMeshVertexColors(wh, "#b57a64", scene); // brick-red sugar factory warehouse
-    else if (archetype === "agri") tintMeshVertexColors(wh, "#d8d0ba", scene);
-    else if (archetype === "port") tintMeshVertexColors(wh, "#a9c4d4", scene);
-    wh.receiveShadows = true;
-    mergeableMeshes.push(wh);
-    shadowCasters.push(wh);
-
-    // Pitched two-slope corrugated steel gable roof overhanging eaves
-    for (const side of [-1, 1]) {
-      const slope = MeshBuilder.CreateBox(`depotRoofSlope_${dep.id}_${side}`, { width: 8.2, height: 0.32, depth: 27.4 }, scene);
-      slope.position.copyFrom(place(2, 13.5 + side * 3.65, 9.05));
-      slope.rotation.set(0, dep.yaw, -side * 0.22);
-      slope.material = sharedRoofMat;
-      slope.receiveShadows = true;
-      mergeableMeshes.push(slope);
-      shadowCasters.push(slope);
-    }
-
-    // Cantilevered steel loading bay rain canopy projecting out over roll-up dock doors!
-    const canopy = MeshBuilder.CreateBox(`depotCanopy_${dep.id}`, { width: 4.6, height: 0.24, depth: 22.0 }, scene);
-    canopy.position.copyFrom(place(2, 4.65, 5.75));
-    canopy.rotation.set(0, dep.yaw, 0.14);
-    canopy.material = sharedRoofMat;
-    canopy.receiveShadows = true;
-    mergeableMeshes.push(canopy);
-    shadowCasters.push(canopy);
-
-    // Steel canopy support struts
-    for (const df of [-8.0, 2.0, 12.0]) {
-      const strut = MeshBuilder.CreateBox(`depotStrut_${dep.id}_${df}`, { width: 3.4, height: 0.14, depth: 0.14 }, scene);
-      strut.position.copyFrom(place(df, 5.2, 6.25));
-      strut.rotation.set(0, dep.yaw, -0.35);
-      strut.material = steelMat;
-      mergeableMeshes.push(strut);
-    }
-
-    // Twin roll-up warehouse dock doors facing the yard (-outward)
-    for (const df of [-3.2, 6.8]) {
-      const door = MeshBuilder.CreateBox(`depotDoor_${dep.id}_${df}`, { width: 5.2, height: 4.8, depth: 0.22 }, scene);
-      door.position.copyFrom(place(df, 6.70, 2.4));
-      door.rotation.y = faceYaw;
-      door.material = sharedDoorMat;
-      mergeableMeshes.push(door);
-    }
-
-    // Phase 7: Bilingual invented shipper brand on the upper fascia (DynamicTexture SignAtlas, 0 blank boards)
-    // Mounted just proud of the gable eave (localOut 5.3) on a steel fascia board so the full brand
-    // reads cleanly from the highway instead of being clipped by the roof overhang.
-    const signAtlas = SignAtlas.forScene(scene);
-    const headerBack = MeshBuilder.CreateBox(`depotSignBack_${dep.id}`, { width: 0.20, height: 3.0, depth: 12.85 }, scene);
-    headerBack.position.copyFrom(place(2, 5.43, 8.1));
-    headerBack.rotation.y = dep.yaw;
-    bakeHexToVertex(headerBack, "#173b57", scene);
-    headerBack.receiveShadows = true;
-    mergeableMeshes.push(headerBack);
-    shadowCasters.push(headerBack);
-    const header = MeshBuilder.CreatePlane(`depotSign_${dep.id}`, { width: 12.4, height: 2.7 }, scene);
-    header.position.copyFrom(place(2, 5.28, 8.1));
-    header.rotation.y = faceYaw;
-    signAtlas.applySlot(header, `depotbrand:${dep.id}`, (ctx, w, h) => {
-      ctx.fillStyle = brand.bg;
-      ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = "#f3e3a2";
-      ctx.lineWidth = 6;
-      ctx.strokeRect(5, 5, w - 10, h - 10);
-      ctx.fillStyle = brand.fg;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      // Auto-fit long bilingual brand names inside the 256 px atlas cell (never clip 花蓮/縱谷/光復).
-      let zhFs = 40;
-      ctx.font = `bold ${zhFs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
-      while (ctx.measureText(brand.zh).width > w - 26 && zhFs > 16) {
-        zhFs -= 2;
-        ctx.font = `bold ${zhFs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
-      }
-      ctx.fillText(brand.zh, w / 2, h * 0.38);
-      let enFs = 21;
-      ctx.font = `bold ${enFs}px system-ui,sans-serif`;
-      while (ctx.measureText(brand.en).width > w - 26 && enFs > 11) {
-        enFs -= 1;
-        ctx.font = `bold ${enFs}px system-ui,sans-serif`;
-      }
-      ctx.fillStyle = "#d9f1ff";
-      ctx.fillText(brand.en, w / 2, h * 0.74);
-    });
-    mergeableMeshes.push(header);
-
-    // 5) Perimeter Concrete Low Wall & Industrial Fence Posts (enclosing back & both ends cleanly!)
-    {
-      // North & South end perimeter concrete walls (localFwd = ±26.5 m)
-      for (const endF of [-26.5, 26.5]) {
-        const wall = MeshBuilder.CreateBox(`depotWallEnd_${dep.id}_${endF}`, { width: 31.0, height: 1.55, depth: 0.32 }, scene);
-        wall.position.copyFrom(place(endF, 4.5, 0.78));
-        wall.rotation.y = dep.yaw;
-        wall.material = concMat;
-        wall.receiveShadows = true;
-        mergeableMeshes.push(wall);
-        shadowCasters.push(wall);
-
-        // Chain-link top fence posts & horizontal top rail above low concrete wall
-        const topRail = MeshBuilder.CreateBox(`depotFenceTop_${dep.id}_${endF}`, { width: 31.0, height: 0.08, depth: 0.08 }, scene);
-        topRail.position.copyFrom(place(endF, 4.5, 2.55));
-        topRail.rotation.y = dep.yaw;
-        topRail.material = steelMat;
-        mergeableMeshes.push(topRail);
-
-        for (let lo = -10.5; lo <= 19.5; lo += 5.0) {
-          const post = MeshBuilder.CreateBox(`depotFPost_${dep.id}`, { width: 0.09, height: 1.15, depth: 0.09 }, scene);
-          post.position.copyFrom(place(endF, lo, 2.02));
-          post.rotation.y = dep.yaw;
-          post.material = steelMat;
-          mergeableMeshes.push(post);
-        }
-      }
-      // Front highway-side short wing walls flanking the wide 26 m entrance gate!
-      for (const sEnd of [-1, 1]) {
-        const fWall = MeshBuilder.CreateBox(`depotFrontWall_${dep.id}_${sEnd}`, { width: 0.34, height: 1.55, depth: 12.5 }, scene);
-        fWall.position.copyFrom(place(sEnd * 20.2, -11.2, 0.78));
-        fWall.rotation.y = dep.yaw;
-        fWall.material = concMat;
-        fWall.receiveShadows = true;
-        mergeableMeshes.push(fWall);
-        shadowCasters.push(fWall);
-      }
-    }
-
-    // 6) Taiwanese Entrance Guardhouse (警衛室) + Boom Barrier Gate at entrance corner (localFwd = -17.5, localOut = -8.6)!
-    {
-      const ghBody = MeshBuilder.CreateBox(`depotGuard_${dep.id}`, { width: 2.8, height: 2.65, depth: 3.4 }, scene);
-      ghBody.position.copyFrom(place(-17.8, -8.5, 1.32));
-      ghBody.rotation.y = dep.yaw;
-      bakeHexToVertex(ghBody, "#d2d4cc", scene);
-      ghBody.receiveShadows = true;
-      mergeableMeshes.push(ghBody);
-      shadowCasters.push(ghBody);
-
-      const ghWin = MeshBuilder.CreateBox(`depotGuardWin_${dep.id}`, { width: 2.92, height: 0.95, depth: 2.6 }, scene);
-      ghWin.position.copyFrom(place(-17.8, -8.5, 1.72));
-      ghWin.rotation.y = dep.yaw;
-      bakeHexToVertex(ghWin, "#2b3d4a", scene);
-      mergeableMeshes.push(ghWin);
-
-      const ghRoof = MeshBuilder.CreateBox(`depotGuardRoof_${dep.id}`, { width: 3.5, height: 0.28, depth: 4.1 }, scene);
-      ghRoof.position.copyFrom(place(-17.8, -8.5, 2.76));
-      ghRoof.rotation.y = dep.yaw;
-      bakeHexToVertex(ghRoof, "#275b44", scene);
-      mergeableMeshes.push(ghRoof);
-
-      // Raised boom barrier post + upright red/white gate arm
-      const gatePost = MeshBuilder.CreateBox(`depotGatePost_${dep.id}`, { width: 0.35, height: 1.15, depth: 0.35 }, scene);
-      gatePost.position.copyFrom(place(-15.5, -8.6, 0.58));
-      gatePost.rotation.y = dep.yaw;
-      bakeHexToVertex(gatePost, "#d6a424", scene);
-      mergeableMeshes.push(gatePost);
-
-      const gateArm = MeshBuilder.CreateBox(`depotGateArm_${dep.id}`, { width: 0.10, height: 4.2, depth: 0.12 }, scene);
-      gateArm.position.copyFrom(place(-15.5, -8.6, 2.85));
-      gateArm.rotation.set(0.18, dep.yaw, 0);
-      bakeHexToVertex(gateArm, "#d8382c", scene);
-      mergeableMeshes.push(gateArm);
-    }
-
-    // 7) Industrial Yard Clutter: Parked Yellow Forklift, Stacked Wooden Pallets & Steel Drums, Yard Floodlight Poles!
-    {
-      // Parked Yellow Industrial Forklift near loading dock (localFwd = -8.5, localOut = 4.6)
-      const fkBody = MeshBuilder.CreateBox(`depotForkBody_${dep.id}`, { width: 1.35, height: 1.15, depth: 2.35 }, scene);
-      fkBody.position.copyFrom(place(-8.5, 4.6, 0.72));
-      fkBody.rotation.y = dep.yaw + 0.32;
-      bakeHexToVertex(fkBody, "#df9c1e", scene);
-      mergeableMeshes.push(fkBody);
-      shadowCasters.push(fkBody);
-
-      const fkCage = MeshBuilder.CreateBox(`depotForkCage_${dep.id}`, { width: 1.18, height: 1.15, depth: 1.25 }, scene);
-      fkCage.position.copyFrom(place(-8.5, 4.6, 1.78));
-      fkCage.rotation.y = dep.yaw + 0.32;
-      bakeHexToVertex(fkCage, "#25292e", scene);
-      mergeableMeshes.push(fkCage);
-
-      const fkMast = MeshBuilder.CreateBox(`depotForkMast_${dep.id}`, { width: 0.92, height: 2.65, depth: 0.24 }, scene);
-      fkMast.position.copyFrom(place(-7.3, 4.25, 1.35));
-      fkMast.rotation.y = dep.yaw + 0.32;
-      bakeHexToVertex(fkMast, "#2b3036", scene);
-      mergeableMeshes.push(fkMast);
-
-      // Stacked Wooden Pallets & Wrapped Freight Crates near warehouse wall (clear of Bay A & Bay B!)
-      const palletSpots: [number, number, number][] = [
-        [-11.8, 5.2, 0.1],
-        [-11.8, 6.7, -0.05],
-        [-13.4, 5.6, 0.22],
-        [10.2, 5.4, -0.1],
-      ];
-      for (let pi = 0; pi < palletSpots.length; pi++) {
-        const [pf, po, dYaw] = palletSpots[pi];
-        const pal = MeshBuilder.CreateBox(`depotPallet_${dep.id}_${pi}`, { width: 1.2, height: 0.16, depth: 1.2 }, scene);
-        pal.position.copyFrom(place(pf, po, 0.10));
-        pal.rotation.y = dep.yaw + dYaw;
-        bakeHexToVertex(pal, "#9a764c", scene);
-        mergeableMeshes.push(pal);
-
-        if (pi < 3) {
-          const crate = MeshBuilder.CreateBox(`depotCrate_${dep.id}_${pi}`, { width: 1.05, height: 0.95 + (pi % 2) * 0.35, depth: 1.05 }, scene);
-          crate.position.copyFrom(place(pf, po, 0.65 + (pi % 2) * 0.17));
-          crate.rotation.y = dep.yaw + dYaw;
-          bakeHexToVertex(crate, pi === 1 ? "#c6b99c" : "#8e6b44", scene);
-          mergeableMeshes.push(crate);
-          shadowCasters.push(crate);
-        }
-      }
-
-      // Blue steel chemical/oil drums beside service bay
-      for (const df of [-19.2, -19.9, -19.5]) {
-        const drum = MeshBuilder.CreateCylinder(`depotDrum_${dep.id}`, { diameter: 0.60, height: 0.92, tessellation: 8 }, scene);
-        drum.position.copyFrom(place(df, 5.8 + (df === -19.5 ? 0.62 : 0), 0.48));
-        bakeHexToVertex(drum, df === -19.5 ? "#8b3124" : "#22537a", scene);
-        mergeableMeshes.push(drum);
-      }
-
-      // Phase 7: Twin tall yard floodlight poles SNAPPED to the perimeter walls (no aprons obstacles)
-      for (const lf of [-26.0, 26.0]) {
-        const lPole = MeshBuilder.CreateCylinder(`depotLightPole_${dep.id}_${lf}`, { diameterTop: 0.18, diameterBottom: 0.28, height: 9.2, tessellation: 6 }, scene);
-        const lp = place(lf, 20.0, 4.6);
-        lPole.position.copyFrom(lp);
-        lPole.material = steelMat;
-        mergeableMeshes.push(lPole);
-        shadowCasters.push(lPole);
-        // Short wall bracket arm aimed inward over the yard
-        const arm = MeshBuilder.CreateBox(`depotLightArm_${dep.id}_${lf}`, { width: 0.14, height: 0.14, depth: 2.2 }, scene);
-        arm.position.copyFrom(place(lf, 19.0, 8.7));
-        arm.rotation.y = dep.yaw;
-        arm.material = steelMat;
-        mergeableMeshes.push(arm);
-
-        const bulbPos = place(lf, 18.0, 9.05);
-        pushMatrix(lampGlowMats, bulbPos.x, bulbPos.y, bulbPos.z, dep.yaw, 1.8, 1.4, 1.8);
-      }
-    }
-
-    // Phase-5b soft contact-AO blobs grounding warehouse, forklift, pallets & drums
-    // (merged into one draw call with the shared blob material)
-    {
-      const blobMat = getContactBlobMaterial(scene);
-      const addBlob = (tag: string, lf: number, lo: number, w: number, d: number, yawOff = 0) => {
-        const b = MeshBuilder.CreateGround(`contactShadow_${dep.id}_${tag}`, { width: w, height: d }, scene);
-        b.position.copyFrom(place(lf, lo, 0.062));
-        b.rotation.y = dep.yaw + yawOff;
-        b.material = blobMat;
-        b.isPickable = false;
-        b.receiveShadows = false;
-        mergeableMeshes.push(b);
-      };
-      addBlob("warehouse", 2, 13.5, 16.5, 29.5);
-      addBlob("forklift", -8.5, 4.6, 3.6, 4.2, 0.32);
-      addBlob("pallets", -12.4, 5.9, 4.6, 3.4, 0.1);
-      addBlob("drums", -19.5, 6.0, 2.6, 2.2);
-      addBlob("guardhouse", -17.8, -8.5, 4.2, 5.0);
-    }
-
-    // Service bay canopy sign (`加油 · 維修 · 休息`)
-    const svcPost = MeshBuilder.CreateCylinder(`depotSvcPost_${dep.id}`, { diameter: 0.16, height: 3.4, tessellation: 6 }, scene);
-    svcPost.position.copyFrom(place(-17, 2.5, 1.7));
-    svcPost.material = steelMat;
-    mergeableMeshes.push(svcPost);
-
-    const svcBoard = MeshBuilder.CreatePlane(`depotSvcSign_${dep.id}`, { width: 3.6, height: 1.2 }, scene);
-    svcBoard.position.copyFrom(place(-17, 2.4, 3.6));
-    svcBoard.rotation.y = dep.yaw;
-    signAtlas.applyShopSign(svcBoard, "加油·維修·休息", "#125c3a", "#ffffff");
-    mergeableMeshes.push(svcBoard);
-
-    // 8) Weathered Painted Depot Bay Markings (subtle painted concrete stripes — ZERO neon overlays!)
-    const addPaintedBay = (tag: string, cf: number, co: number, bayW: number, bayL: number, lineHex: string) => {
-      const hw = bayW * 0.5;
-      const hl = bayL * 0.5;
-      const stripeW = 0.14;
-      const sy = 0.052;
-      for (const s of [-1, 1]) {
-        const side = MeshBuilder.CreateBox(`baySide_${dep.id}_${tag}_${s}`, { width: stripeW, height: 0.012, depth: bayL }, scene);
-        side.position.copyFrom(place(cf, co + s * hw, sy));
-        side.rotation.y = dep.yaw;
-        bakeHexToVertex(side, lineHex, scene);
-        mergeableMeshes.push(side);
-
-        const end = MeshBuilder.CreateBox(`bayEnd_${dep.id}_${tag}_${s}`, { width: bayW + stripeW, height: 0.012, depth: stripeW }, scene);
-        end.position.copyFrom(place(cf + s * hl, co, sy));
-        end.rotation.y = dep.yaw;
-        bakeHexToVertex(end, lineHex, scene);
-        mergeableMeshes.push(end);
-      }
-      for (const df of [-hl * 0.55, 0, hl * 0.55]) {
-        const dash = MeshBuilder.CreateBox(`bayDash_${dep.id}_${tag}_${df}`, { width: 0.10, height: 0.011, depth: 1.9 }, scene);
-        dash.position.copyFrom(place(cf + df, co, sy));
-        dash.rotation.y = dep.yaw;
-        bakeHexToVertex(dash, "#cfd5d8", scene);
-        mergeableMeshes.push(dash);
-      }
-    };
-
-    addPaintedBay("apron", 1.5, -1.8, 3.8, 14.2, "#cfd5d8");
-    addPaintedBay("dock", 15.6, 2.9, 3.9, 14.2, "#c6a234");
-
-    // Raised concrete loading dock platform & rubber dock bumpers right at rear of Bay B
-    const dockPlat = MeshBuilder.CreateBox(`dockPlat_${dep.id}`, { width: 4.8, height: 1.25, depth: 2.2 }, scene);
-    dockPlat.position.copyFrom(place(23.9, 2.9, 0.62));
-    dockPlat.rotation.y = dep.yaw;
-    bakeHexToVertex(dockPlat, "#84898d", scene);
-    dockPlat.receiveShadows = true;
-    mergeableMeshes.push(dockPlat);
-    shadowCasters.push(dockPlat);
-
-    const dockLip = MeshBuilder.CreateBox(`dockLip_${dep.id}`, { width: 4.84, height: 0.16, depth: 0.14 }, scene);
-    dockLip.position.copyFrom(place(22.78, 2.9, 1.18));
-    dockLip.rotation.y = dep.yaw;
-    bakeHexToVertex(dockLip, "#c6a234", scene);
-    mergeableMeshes.push(dockLip);
-
-    for (const doff of [-1.05, 1.05]) {
-      const bumper = MeshBuilder.CreateBox(`dockBump_${dep.id}_${doff}`, { width: 0.36, height: 0.52, depth: 0.24 }, scene);
-      bumper.position.copyFrom(place(22.70, 2.9 + doff, 0.96));
-      bumper.rotation.y = dep.yaw;
-      bakeHexToVertex(bumper, "#202429", scene);
-      mergeableMeshes.push(bumper);
-
-      const stop = MeshBuilder.CreateBox(`wheelStop_${dep.id}_${doff}`, { width: 1.15, height: 0.16, depth: 0.26 }, scene);
-      stop.position.copyFrom(place(22.15, 2.9 + doff, 0.11));
-      stop.rotation.y = dep.yaw;
-      bakeHexToVertex(stop, "#c6a234", scene);
-      mergeableMeshes.push(stop);
-    }
-
-    addPaintedBay("svc", -13.0, 0.0, 4.2, 10.0, "#4e7c9e");
-
-    // 9) Phase 7 deterministic oil-stain & tire-skid decals seeded from town/depot ID (3–6 varied quads)
-    {
-      const blobMat = getContactBlobMaterial(scene);
-      const nDecals = 3 + Math.floor(prng() * 4); // 3..6
-      for (let di = 0; di < nDecals; di++) {
-        const isSkid = di % 3 === 1;
-        let lf = -21 + prng() * 42;
-        let lo = -7.5 + prng() * 14.5;
-        // Shift off ideal loading bay centre so markings stay crisp while guaranteeing 3..6 unique decals
-        if (Math.abs(lf - 1.5) < 4.5 && Math.abs(lo + 1.8) < 4.5) {
-          lf = lf < 1.5 ? -14 - prng() * 7 : 12 + prng() * 8;
-        }
-        const q = MeshBuilder.CreateGround(`contactShadow_${dep.id}_stain${di}`, {
-          width: isSkid ? 0.65 + prng() * 0.40 : 1.5 + prng() * 2.1,
-          height: isSkid ? 4.8 + prng() * 4.2 : 1.2 + prng() * 1.8,
-        }, scene);
-        q.position.copyFrom(place(lf, lo, 0.066 + di * 0.0005));
-        q.rotation.y = dep.yaw + (prng() - 0.5) * (isSkid ? 0.35 : Math.PI);
-        q.material = blobMat;
-        q.isPickable = false;
-        q.receiveShadows = false;
-        mergeableMeshes.push(q);
-        if (isSkid) {
-          const q2 = MeshBuilder.CreateGround(`contactShadow_${dep.id}_skid${di}b`, {
-            width: 0.6 + prng() * 0.35,
-            height: 4.5 + prng() * 4.0,
-          }, scene);
-          q2.position.copyFrom(place(lf, lo + 1.35, 0.066 + di * 0.0005));
-          q2.rotation.y = q.rotation.y;
-          q2.material = blobMat;
-          q2.isPickable = false;
-          q2.receiveShadows = false;
-          mergeableMeshes.push(q2);
-        }
-      }
-    }
-
-    // 10) Phase 7 modular archetype props & yard clusters (all vertex-coloured & merged: ~0 extra draws/mats)
-    this.buildDepotArchetypeExtras(dep, archetype, prng, brand, place, paintBox, mergeableMeshes, shadowCasters);
-
     return { standaloneMeshes, mergeableMeshes, shadowCasters };
-  }
-
-  /** Phase 7: distinct props per modular depot archetype (port / agri / industrial / logistics). */
-  private buildDepotArchetypeExtras(
-    dep: DepotPlacement,
-    archetype: "port" | "agri" | "industrial" | "logistics",
-    prng: () => number,
-    brand: { zh: string; en: string; bg: string; fg: string },
-    place: (lf: number, lo: number, ly: number) => Vector3,
-    paintBox: (m: Mesh, hex: string) => Mesh,
-    mergeable: Mesh[],
-    casters: Mesh[],
-  ): void {
-    const scene = this.scene;
-    const addBox = (tag: string, w: number, h: number, d: number, lf: number, lo: number, ly: number, hex: string, yawOff = 0, casts = true) => {
-      const m = MeshBuilder.CreateBox(`${dep.id}_${tag}`, { width: w, height: h, depth: d }, scene);
-      m.position.copyFrom(place(lf, lo, ly));
-      m.rotation.y = dep.yaw + yawOff;
-      paintBox(m, hex);
-      mergeable.push(m);
-      if (casts) casters.push(m);
-      return m;
-    };
-    const addCyl = (tag: string, dTop: number, dBot: number, h: number, lf: number, lo: number, ly: number, hex: string, tess = 10, casts = true) => {
-      const m = MeshBuilder.CreateCylinder(`${dep.id}_${tag}`, { diameterTop: dTop, diameterBottom: dBot, height: h, tessellation: tess }, scene);
-      m.position.copyFrom(place(lf, lo, ly));
-      paintBox(m, hex);
-      mergeable.push(m);
-      if (casts) casters.push(m);
-      return m;
-    };
-
-    if (archetype === "port") {
-      // Quay wall + harbor water access along the seaward/back apron edge
-      addBox("quayWall", 2.2, 1.8, 50, 2, 21.6, 0.55, "#9a9d98");
-      addBox("quayWater", 5.6, 0.12, 54, 2, 25.2, -0.62, "#1b5f86", 0, false);
-      // Stacked colored shipping containers (fictional Taiwan freight colors)
-      const cCols = ["#b63d2d", "#27608c", "#2e7a55", "#d19a2c", "#7a4d8c"];
-      for (let i = 0; i < 5; i++) {
-        const lf = -25 + (i % 3) * 4.6 + prng() * 1.2;
-        const lo = 9.5 + Math.floor(i / 3) * 3.2 + prng() * 0.8;
-        const col = cCols[(i + dep.id.length) % cCols.length];
-        addBox(`container${i}`, 2.5, 2.55, 6.0, lf, lo, 1.3, col);
-        if (i === 0 || i === 3) addBox(`containerTop${i}`, 2.45, 2.45, 5.9, lf, lo, 3.82, cCols[(i + 2) % cCols.length], 0.03);
-      }
-      // Tall harbour gantry crane truss silhouette
-      const cLf = -22.5, cLo = 18.6;
-      for (const sgn of [-1, 1]) {
-        addBox(`craneLeg${sgn}`, 0.55, 13.5, 0.55, cLf + sgn * 1.7, cLo, 6.75, "#d99b21");
-        addBox(`craneLegB${sgn}`, 0.36, 13.5, 0.36, cLf + sgn * 1.7, cLo + 2.4, 6.75, "#c98a18");
-      }
-      addBox("craneBoom", 12.0, 0.55, 0.7, cLf + 2.4, cLo + 1.2, 13.2, "#e0a626");
-      addBox("craneTop", 3.9, 0.45, 3.4, cLf, cLo + 1.2, 13.6, "#d99b21");
-      addBox("craneCab", 1.5, 1.4, 1.8, cLf + 4.2, cLo + 1.2, 11.8, "#e8edf1");
-      // Ice tower / harbour cold-chain tank (white & blue)
-      addCyl("iceTower", 2.2, 2.5, 7.2, 20, 17.6, 3.6, "#eaf2f6", 14);
-      addCyl("iceBand", 2.35, 2.35, 0.7, 20, 17.6, 5.9, "#2c8fc4", 14);
-      addCyl("iceCap", 0.3, 2.45, 1.5, 20, 17.6, 7.95, "#c5dce8", 14);
-      // Blue plastic fish crates cluster near the apron side
-      for (let i = 0; i < 6; i++) {
-        const lf = -17.5 + (i % 3) * 1.15 + prng() * 0.25;
-        const lo = 3.0 + Math.floor(i / 3) * 1.1;
-        addBox(`fishCrate${i}`, 0.95, 0.42, 0.72, lf, lo, 0.24 + (i % 2) * 0.04, i % 3 === 0 ? "#2b7fc4" : "#3a95d6");
-      }
-    } else if (archetype === "agri") {
-      // Cylindrical rice/grain silos (galvanized steel with conical caps)
-      for (let i = 0; i < 4; i++) {
-        const lf = -24 + i * 4.2;
-        const lo = 15.2 + (i % 2) * 1.4;
-        addCyl(`silo${i}`, 3.1, 3.1, 8.8, lf, lo, 4.4, i % 2 ? "#c8d0d2" : "#b6c0c4", 14);
-        addCyl(`siloCap${i}`, 0.35, 3.3, 2.2, lf, lo, 9.9, "#8f9aa0", 14);
-        addCyl(`siloBand${i}`, 3.18, 3.18, 0.5, lf, lo, 7.6, "#2e7d55", 14);
-      }
-      // Open steel-truss rice shed / awning in the free corner
-      const sfLf = 20.5, sfLo = 13.8;
-      for (const [a, b] of [[-3.2, -2.4], [3.2, -2.4], [-3.2, 2.4], [3.2, 2.4]]) {
-        addBox(`shedPost${a}_${b}`, 0.26, 4.6, 0.26, sfLf + a, sfLo + b, 2.3, "#6f7a80");
-      }
-      for (const b of [-2.4, 2.4]) addBox(`shedBeam${b}`, 6.6, 0.22, 0.22, sfLf, sfLo + b, 4.62, "#7b878e");
-      for (let t = 0; t < 3; t++) {
-        addBox(`shedTruss${t}`, 0.14, 1.15, 4.9, sfLf - 2.2 + t * 2.2, sfLo, 5.2, "#7b878e");
-      }
-      addBox("shedRoof", 7.2, 0.14, 5.8, sfLf, sfLo, 5.85, "#2d6e4d", 0, false);
-      // Palletized rice sacks (tan / white sacks on wooden pallets)
-      for (let i = 0; i < 8; i++) {
-        const lf = -17.5 + (i % 4) * 1.25;
-        const lo = 2.2 + Math.floor(i / 4) * 1.35;
-        addBox(`ricePallet${i}`, 1.1, 0.14, 1.0, lf, lo, 0.09, "#9b7a4f", 0, false);
-        addBox(`riceSack${i}`, 0.98, 0.62 + (i % 2) * 0.28, 0.88, lf, lo, 0.48 + (i % 2) * 0.14, i % 3 === 0 ? "#efe9d6" : "#d8c79a");
-      }
-    } else if (archetype === "industrial") {
-      // Tall red-and-white banded sugar-factory smokestack (highly visible from the highway)
-      const smLf = -21.5, smLo = 17.2;
-      addCyl("smokestackBase", 3.0, 3.6, 3.0, smLf, smLo, 1.5, "#8f8a82", 16);
-      let bandY = 3.0;
-      for (let i = 0; i < 7; i++) {
-        const h = 3.15;
-        const diaTop = 2.35 - i * 0.16;
-        const diaBot = 2.52 - i * 0.16;
-        addCyl(`smokestack${i}`, diaTop, diaBot, h, smLf, smLo, bandY + h / 2, i % 2 === 0 ? "#c23b2e" : "#f1efe8", 16);
-        bandY += h;
-      }
-      const topDia = 2.35 - 7 * 0.16;
-      addCyl("smokestackRim", topDia + 0.35, topDia + 0.15, 0.55, smLf, smLo, bandY + 0.25, "#3a3f44", 16);
-      // Brick warehouse loading wing + tight L-turn dock walls
-      addBox("sugarBrickWing", 8.2, 6.2, 12.0, -18.2, 12.6, 3.1, "#9c5843");
-      addBox("sugarWingRoof", 8.6, 0.45, 12.4, -18.2, 12.6, 6.45, "#4b5a55", 0, false);
-      // L-turn dock concrete retaining wall & bollards (tight manoeuvre cue, clear of bays)
-      addBox("lTurnWallA", 0.55, 1.1, 8.0, 22.8, 8.4, 0.55, "#8f9494");
-      addBox("lTurnWallB", 5.5, 1.1, 0.55, 20.2, 12.2, 0.55, "#8f9494");
-      for (let i = 0; i < 4; i++) {
-        addCyl(`dockBollard${i}`, 0.28, 0.32, 0.95, 19.8 + (i % 2) * 1.7, 8.4 + Math.floor(i / 2) * 1.7, 0.48, i % 2 ? "#d8a222" : "#3d4348", 8);
-      }
-      // Sugar cane / molasses drums cluster
-      for (let i = 0; i < 5; i++) {
-        addCyl(`sugarDrum${i}`, 0.58, 0.58, 0.92, 18.5 + (i % 3) * 0.72, 4.6 + Math.floor(i / 3) * 0.72, 0.48, i % 2 ? "#7e3c2a" : "#5f6b73", 10);
-      }
-    } else {
-      // Urban / coastal logistics hub: multi-bay cross-dock & tight walled courtyard
-      // Cross-dock side doors + cantilevered canopy on the warehouse south face
-      for (let i = 0; i < 3; i++) {
-        addBox(`crossDockDoor${i}`, 4.2, 3.8, 0.22, -11.16, 10.5 + i * 3.4, 2.0, "#d7dde2", Math.PI / 2);
-      }
-      addBox("crossDockCanopy", 2.6, 0.20, 11.4, -12.9, 13.9, 4.35, "#3f534c", 0, false);
-      // Parked static box trucks (recognizable Taiwan 廂型貨車; merged vertex-coloured)
-      const truckCols = [["#e9edf0", "#1c5b9c"], ["#f0f1ec", "#2e7d55"]];
-      for (let ti = 0; ti < 2; ti++) {
-        const tLf = 20.5, tLo = 11.5 + ti * 3.5;
-        const [bodyC, stripeC] = truckCols[(ti + dep.id.length) % 2];
-        addBox(`parkedTruckBox${ti}`, 2.25, 2.25, 5.2, tLf, tLo, 1.65, bodyC);
-        addBox(`parkedTruckStripe${ti}`, 2.28, 0.38, 5.24, tLf, tLo, 1.35, stripeC, 0, false);
-        addBox(`parkedTruckCab${ti}`, 2.15, 1.85, 1.85, tLf + 3.75, tLo, 1.28, bodyC);
-        addBox(`parkedTruckCabWin${ti}`, 2.17, 0.62, 0.9, tLf + 4.22, tLo, 1.76, "#263b4c", 0, false);
-        addBox(`parkedTruckChassis${ti}`, 1.95, 0.36, 6.6, tLf + 0.7, tLo, 0.42, "#2d3237", 0, false);
-        for (const wl of [-1.9, 2.6]) for (const ws of [-1, 1]) {
-          addBox(`parkedTruckWheel${ti}_${wl}_${ws}`, 0.28, 0.78, 0.78, tLf + 0.7 + wl, tLo + ws * 1.05, 0.39, "#181b1f", 0, false);
-        }
-      }
-      // Dumpsters + wheel chocks + bollards along tight courtyard wall
-      for (let i = 0; i < 2; i++) {
-        addBox(`dumpster${i}`, 1.9, 1.25, 1.25, -21.2, 9.0 + i * 1.8, 0.66, i === 0 ? "#2c6b4f" : "#24557d");
-      }
-      for (let i = 0; i < 4; i++) {
-        addCyl(`yardBollard${i}`, 0.26, 0.3, 0.9, 23.6, 4.2 + i * 2.8, 0.45, i % 2 ? "#e0b02a" : "#444a50", 8);
-      }
-    }
-    // Phase 7: buyable garage lots with roll-up doors in the 3 major hubs (Hualien, Yuli, Taitung)
-    if (dep.id === "hualien" || dep.id === "yuli" || dep.id === "taitung") {
-      this.garageLotDepots.add(dep.id);
-      const reg = MaterialRegistry.forScene(scene);
-      const doorMat = reg.getOrCreate("chunkDepotDoorMat", () => rollerDoorMaterial(scene, "depotRollerDoorShared"));
-      const doorMesh = MeshBuilder.CreateBox(`${dep.id}_garageDoor`, { width: 0.22, height: 3.1, depth: 4.6 }, scene);
-      doorMesh.position.copyFrom(place(-19.5, 13.6, 1.75));
-      doorMesh.rotation.y = dep.yaw;
-      doorMesh.material = doorMat;
-      doorMesh.computeWorldMatrix(true);
-      mergeable.push(doorMesh);
-      // Garage lot shell + concrete apron + twin roller doors
-      addBox("garageLot", 4.6, 4.0, 9.0, -19.5, 16.0, 2.0, "#b7b3a8");
-      addBox("garageRoof", 5.0, 0.30, 9.4, -19.5, 16.0, 4.15, "#3f534c", 0, false);
-      addBox("garageApron", 6.0, 0.06, 11.2, -19.5, 10.3, 0.04, "#8f9290", 0, false);
-      addBox("garageBollard", 0.26, 0.95, 0.26, -17.4, 10.4, 0.48, "#e0b02a");
-      const gSign = MeshBuilder.CreatePlane(`${dep.id}_garageSign`, { width: 3.4, height: 0.85 }, scene);
-      gSign.position.copyFrom(place(-19.5, 9.55, 3.9));
-      gSign.rotation.y = Math.atan2(dep.outward.x, dep.outward.z);
-      const atlas = SignAtlas.forScene(scene);
-      atlas.applySlot(gSign, "garageLot", (ctx, w, h) => {
-        ctx.fillStyle = "#173b5c"; ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 5; ctx.strokeRect(4, 4, w - 8, h - 8);
-        ctx.fillStyle = "#fff3cf"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.font = 'bold 42px "Noto Sans TC","Microsoft JhengHei",sans-serif';
-        ctx.fillText("生涯車庫 GARAGE LOT", w / 2, h * 0.38);
-        ctx.font = "bold 20px system-ui,sans-serif";
-        ctx.fillStyle = "#9fd7f0";
-        ctx.fillText("可於生涯分頁購置 · BUYABLE", w / 2, h * 0.74);
-      });
-      gSign.computeWorldMatrix(true);
-      mergeable.push(gSign);
-    }
-    // Seeded wheel chocks & small clutter common to all depots (deterministic from town id)
-    for (let i = 0; i < 3; i++) {
-      const lf = -19 + prng() * 38;
-      const lo = -7 + prng() * 8;
-      if (Math.abs(lf - 1.5) < 4.5 && Math.abs(lo + 1.8) < 4.5) continue;
-      addBox(`chock${i}`, 0.46, 0.16, 0.24, lf, lo, 0.09, "#e0b02a", prng() * 0.6, false);
-    }
-    // Re-seed a little clutter at the opposite yard edge (dumpster or pallet stack)
-    const clLf = 20 + prng() * 4;
-    const clLo = 2 + prng() * 5;
-    addBox("clutterCrateA", 1.15, 0.85, 1.15, clLf, clLo, 0.46, "#a57e52");
-    addBox("clutterCrateB", 0.95, 0.72, 0.95, clLf + 1.35, clLo + 0.2, 0.38, "#b99568", 0.2);
-    void brand;
   }
 
   private buildFuelStationStructures(fs: FuelStationPlacement): { meshes: Mesh[]; shadowCasters: Mesh[] } {
@@ -2278,55 +2660,128 @@ export class ChunkStreamer {
     const roadCz = fs.z - outZ * (fs.offsetM ?? 17.5);
 
     const sharedApronMat = reg.getOrCreate("chunkDepotApronMat", () => depotApronMaterial(scene, "depotApronShared"));
+    const concBaseMat = getBridgeConcreteMaterial(scene);
     const pad = MeshBuilder.CreateBox(`fuelPad_${fs.id}_pad`, { width: 18, height: 0.05, depth: 26 }, scene);
     pad.position.set(fs.x, y + 0.015, fs.z);
     pad.rotation.y = fs.yaw;
     pad.material = sharedApronMat;
     pad.receiveShadows = true;
     meshes.push(pad);
-
-    // Phase 7: asphalt slip-lane + dropped-curb cut tying the station smoothly into the highway
+    // Solid retaining plinth below the concrete forecourt so the pad never floats above sloped hillside terrain.
     {
-      const slipCenterOut = roadHalf + 1.6;
-      const slip = MeshBuilder.CreateBox(`fuelSlip_${fs.id}_roadMesh`, { width: 6.4, height: 0.05, depth: 20 }, scene);
-      slip.position.set(roadCx + outX * slipCenterOut, y + 0.012, roadCz + outZ * slipCenterOut);
-      slip.rotation.y = fs.yaw;
+      const tx0 = Math.sin(fs.yaw), tz0 = Math.cos(fs.yaw);
+      let minTy = y - 0.4;
+      for (const [df, dout] of [[-13, -9], [-13, 9], [13, -9], [13, 9], [0, 0]]) {
+        const px = fs.x + tx0 * df + outX * dout;
+        const pz = fs.z + tz0 * df + outZ * dout;
+        minTy = Math.min(minTy, this.field.getTerrainHeight(px, pz));
+      }
+      const topY = y - 0.015;
+      const bottomY = Math.min(minTy - 0.8, y - 1.0);
+      const plinthH = Math.max(0.5, topY - bottomY);
+      const plinth = MeshBuilder.CreateBox(`fuelPad_${fs.id}_plinth`, { width: 17.6, height: plinthH, depth: 25.6 }, scene);
+      plinth.position.set(fs.x, topY - plinthH * 0.5, fs.z);
+      plinth.rotation.y = fs.yaw;
+      plinth.material = concBaseMat;
+      plinth.receiveShadows = true;
+      meshes.push(plinth);
+    }
+
+    // Phase 8: spline-conformed asphalt slip-lane entry/exit apron with real curb-cut flares
+    // breaking the highway edge line smoothly across the full station frontage.
+    {
+      const offM = fs.offsetM ?? 17.5;
+      const asphaltHalf = edge ? edge.asphaltHalfWidth : 5.2;
+      const shoulderW = edge ? edge.shoulderWidth : 1.8;
+      const sideSign = fs.sideSign;
+      const sampleAtF = (fVal: number) => {
+        if (!edge) return null;
+        const sc = Math.max(edge.trimStart + 2, Math.min(edge.length - edge.trimEnd - 2, fs.edgeS + fVal));
+        return this.map.graph.sampleEdgeAtS(edge, sc);
+      };
+      const rows = [
+        { oFromRoad: asphaltHalf - 0.45, hw: 13.0, roadBlend: 1.0, yOff: 0.052 },
+        { oFromRoad: asphaltHalf + shoulderW + 0.45, hw: 12.1, roadBlend: 1.0, yOff: 0.050 },
+        { oFromRoad: offM - 9.0 + 0.2, hw: 10.6, roadBlend: 0.4, yOff: 0.044 },
+        { oFromRoad: offM - 8.85, hw: 10.0, roadBlend: 0.0, yOff: 0.039 },
+      ];
+      const cols = 8;
+      const pos: number[] = [], norm: number[] = [], uv: number[] = [], idx: number[] = [];
+      for (let r = 0; r < rows.length; r++) {
+        const rd = rows[r];
+        for (let c = 0; c < cols; c++) {
+          const u = -1 + (2 * c) / (cols - 1);
+          const f = u * rd.hw;
+          const padPtX = roadCx + outX * rd.oFromRoad + tx * f;
+          const padPtZ = roadCz + outZ * rd.oFromRoad + tz * f;
+          const smp = sampleAtF(f);
+          let px = padPtX, pz = padPtZ, roadY = y;
+          if (smp) {
+            const oxS = sideSign === 1 ? smp.lx : smp.rx;
+            const ozS = sideSign === 1 ? smp.lz : smp.rz;
+            const rxPt = smp.x + oxS * rd.oFromRoad;
+            const rzPt = smp.z + ozS * rd.oFromRoad;
+            px = rxPt * rd.roadBlend + padPtX * (1 - rd.roadBlend);
+            pz = rzPt * rd.roadBlend + padPtZ * (1 - rd.roadBlend);
+            roadY = smp.y;
+          }
+          const py = roadY * rd.roadBlend + y * (1 - rd.roadBlend) + rd.yOff;
+          pos.push(px, py, pz);
+          norm.push(0, 1, 0);
+          uv.push(rd.oFromRoad / 6, f / 6);
+        }
+      }
+      for (let r = 0; r < rows.length - 1; r++) {
+        for (let c = 0; c < cols - 1; c++) {
+          const a = r * cols + c, b = (r + 1) * cols + c, d = (r + 1) * cols + c + 1, e = r * cols + c + 1;
+          idx.push(a, b, d, a, d, e);
+        }
+      }
+      const slip = new Mesh(`fuelSlip_${fs.id}_roadMesh`, scene);
+      const vd = new VertexData();
+      vd.positions = pos; vd.normals = norm; vd.uvs = uv; vd.indices = idx;
+      vd.applyToMesh(slip, false);
       slip.material = getRoadAsphaltMaterial(scene, "plain");
       slip.receiveShadows = true;
       slip.isPickable = false;
       meshes.push(slip);
-      // Flared curb-cut wedges at both edges of the driveway mouth
-      for (const sgn of [-1, 1]) {
-        const cut = MeshBuilder.CreateBox(`fuelCurbCut_${fs.id}_${sgn}`, { width: 1.5, height: 0.16, depth: 5.2 }, scene);
-        cut.position.set(roadCx + outX * (roadHalf + 0.4) + tx * sgn * 8.6, y + 0.08, roadCz + outZ * (roadHalf + 0.4) + tz * sgn * 8.6);
-        cut.rotation.y = fs.yaw + sgn * 0.28;
-        bakeHexToVertex(cut, "#c7c3b7", scene);
-        meshes.push(cut);
-      }
     }
 
-    const canopy = MeshBuilder.CreateBox(`fuelCanopy_${fs.id}`, { width: 11.5, height: 1.0, depth: 15.5 }, scene);
-    canopy.position.set(fs.x, y + 5.7, fs.z);
+    // 6.0 m tall columns + canopy underside at 6.04 m (>= 4.8 m clear for COE cab fairings & reefers!)
+    const canopy = MeshBuilder.CreateBox(`fuelCanopy_${fs.id}`, { width: 12.2, height: 0.85, depth: 16.2 }, scene);
+    canopy.position.set(fs.x, y + 6.46, fs.z);
     canopy.rotation.y = fs.yaw;
     bakeHexToVertex(canopy, "#14539a", scene);
     meshes.push(canopy);
     shadowCasters.push(canopy);
 
-    const stripe = MeshBuilder.CreateBox(`fuelStripe_${fs.id}`, { width: 11.7, height: 0.34, depth: 15.7 }, scene);
-    stripe.position.set(fs.x, y + 5.2, fs.z);
+    const stripe = MeshBuilder.CreateBox(`fuelStripe_${fs.id}`, { width: 12.4, height: 0.30, depth: 16.4 }, scene);
+    stripe.position.set(fs.x, y + 6.05, fs.z);
     stripe.rotation.y = fs.yaw;
     bakeHexToVertex(stripe, "#cc2d26", scene);
     meshes.push(stripe);
 
     const fx = Math.sin(fs.yaw), fz = Math.cos(fs.yaw);
     const rx = Math.cos(fs.yaw), rz = -Math.sin(fs.yaw);
-    for (const df of [-4.6, 4.6]) {
-      for (const dr of [-3.6, 3.6]) {
-        const col = MeshBuilder.CreateBox(`fuelCol_${fs.id}`, { width: 0.55, height: 5.2, depth: 0.55 }, scene);
-        col.position.set(fs.x + fx * df + rx * dr, y + 2.6, fs.z + fz * df + rz * dr);
+    for (const df of [-4.9, 4.9]) {
+      for (const dr of [-4.0, 4.0]) {
+        const col = MeshBuilder.CreateBox(`fuelCol_${fs.id}`, { width: 0.58, height: 6.0, depth: 0.58 }, scene);
+        col.position.set(fs.x + fx * df + rx * dr, y + 3.0, fs.z + fz * df + rz * dr);
         col.rotation.y = fs.yaw;
-        bakeHexToVertex(col, "#e6e8ea", scene);
+        bakeHexToVertex(col, "#4e565e", scene);
+        col.receiveShadows = false;
         meshes.push(col);
+        // Yellow impact guard collar at column base
+        const guard = MeshBuilder.CreateBox(`fuelColGuard_${fs.id}_${df}_${dr}`, { width: 0.74, height: 0.42, depth: 0.74 }, scene);
+        guard.position.set(fs.x + fx * df + rx * dr, y + 0.21, fs.z + fz * df + rz * dr);
+        guard.rotation.y = fs.yaw;
+        bakeHexToVertex(guard, "#d8b22a", scene);
+        meshes.push(guard);
+        // Yellow wheel-stop bollard beside each column
+        const bol = MeshBuilder.CreateCylinder(`fuelColBollard_${fs.id}_${df}_${dr}`, { diameter: 0.20, height: 0.95, tessellation: 8 }, scene);
+        bol.position.set(fs.x + fx * df + rx * (dr * 0.78), y + 0.475, fs.z + fz * df + rz * (dr * 0.78));
+        bakeHexToVertex(bol, "#e0b42a", scene);
+        meshes.push(bol);
       }
     }
 
@@ -2373,6 +2828,55 @@ export class ChunkStreamer {
       }
     }
 
+    // Phase 8: attendant kiosk + forecourt props (air/water pillar, bins, fire point, mats)
+    {
+      const kf = 8.6, ko = 6.2; // local along-road / outward offsets inside pad back corner
+      const kx = fs.x + fx * kf + rx * ko;
+      const kz = fs.z + fz * kf + rz * ko;
+      const addF = (tag: string, w: number, h: number, d: number, df: number, dr: number, ly: number, hex: string, casts = true) => {
+        const m = MeshBuilder.CreateBox(`fuel_${fs.id}_${tag}`, { width: w, height: h, depth: d }, scene);
+        m.position.set(fs.x + fx * df + rx * dr, y + ly, fs.z + fz * df + rz * dr);
+        m.rotation.y = fs.yaw;
+        bakeHexToVertex(m, hex, scene);
+        m.receiveShadows = true;
+        meshes.push(m);
+        if (casts) shadowCasters.push(m);
+        return m;
+      };
+      addF("kioskBody", 2.9, 2.75, 3.5, kf, ko, 1.44, "#d9d5c7");
+      addF("kioskBand", 2.96, 0.26, 3.56, kf, ko, 2.55, "#14539a", false);
+      addF("kioskRoof", 3.5, 0.20, 4.1, kf, ko, 2.94, "#24546f", false);
+      addF("kioskDoor", 0.08, 2.05, 0.92, kf + 0.85, ko - 1.46, 1.05, "#2d4354", false);
+      addF("kioskWindow", 0.08, 1.02, 1.38, kf - 0.55, ko - 1.46, 1.78, "#2b4a5c", false);
+      addF("kioskWindowSill", 0.16, 0.08, 1.50, kf - 0.55, ko - 1.49, 1.24, "#b9b3a2", false);
+      addF("kioskStep", 0.65, 0.14, 1.50, kf + 0.85, ko - 1.75, 0.08, "#9a9c98", false);
+      const kSign = MeshBuilder.CreatePlane(`fuelKioskSign_${fs.id}`, { width: 2.6, height: 0.64 }, scene);
+      kSign.position.set(kx - rx * 1.48, y + 2.36, kz - rz * 1.48);
+      kSign.rotation.y = Math.atan2(rx, rz);
+      signAtlas.applySlot(kSign, "fuelKiosk", (ctx, w, h) => {
+        ctx.fillStyle = "#0f4a78"; ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = "#f2f7ff"; ctx.lineWidth = 5; ctx.strokeRect(4, 4, w - 8, h - 8);
+        ctx.fillStyle = "#ffffff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.font = 'bold 42px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+        ctx.fillText("東岸能源 站務室", w / 2, h * 0.40);
+        ctx.font = "bold 22px system-ui,sans-serif";
+        ctx.fillStyle = "#bfe6ff";
+        ctx.fillText("ATTENDANT KIOSK", w / 2, h * 0.76);
+      });
+      kSign.computeWorldMatrix(true);
+      meshes.push(kSign);
+      // Air / water service pillar
+      addF("airPillar", 0.52, 1.55, 0.52, 10.6, 3.4, 0.78, "#2b6e9a");
+      addF("airPillarHead", 0.64, 0.36, 0.64, 10.6, 3.4, 1.66, "#e2e8ec", false);
+      addF("airHose", 0.10, 0.85, 0.10, 10.6, 3.08, 0.72, "#1b2024", false);
+      // Waste bins, fire point, spill mat
+      addF("binA", 0.62, 0.92, 0.62, 11.8, 6.9, 0.46, "#2c6b4f");
+      addF("binB", 0.62, 0.92, 0.62, 11.8, 6.1, 0.46, "#24557d");
+      addF("fireBox", 0.46, 0.86, 0.34, 10.9, 7.0, 0.62, "#b7372d");
+      addF("spillMat", 1.3, 0.035, 1.8, 5.0, 0.0, 0.06, "#3a4045", false);
+      addF("forecourtSign", 0.42, 1.25, 0.42, -10.8, -5.6, 0.63, "#8d959b", false);
+    }
+
     // Phase 7: adjacent rest-stop parking apron with painted bay stripes + wheel stops
     {
       const pAlong = 21.5;
@@ -2384,6 +2888,23 @@ export class ChunkStreamer {
       pPad.rotation.y = fs.yaw;
       pPad.material = sharedApronMat;
       meshes.push(pPad);
+      {
+        let minTy = y - 0.4;
+        for (const [df, dout] of [[-7.75, -5.25], [-7.75, 5.25], [7.75, -5.25], [7.75, 5.25]]) {
+          const px = pcx + fx * df + outX * dout;
+          const pz = pcz + fz * df + outZ * dout;
+          minTy = Math.min(minTy, this.field.getTerrainHeight(px, pz));
+        }
+        const topY = y - 0.018;
+        const bottomY = Math.min(minTy - 0.8, y - 1.0);
+        const plinthH = Math.max(0.45, topY - bottomY);
+        const parkPlinth = MeshBuilder.CreateBox(`fuelParkPad_${fs.id}_plinth`, { width: 10.1, height: plinthH, depth: 15.1 }, scene);
+        parkPlinth.position.set(pcx, topY - plinthH * 0.5, pcz);
+        parkPlinth.rotation.y = fs.yaw;
+        parkPlinth.material = concBaseMat;
+        parkPlinth.receiveShadows = true;
+        meshes.push(parkPlinth);
+      }
       for (let i = 0; i < 4; i++) {
         const line = MeshBuilder.CreateBox(`fuelParkStripe_${fs.id}_${i}`, { width: 4.6, height: 0.014, depth: 0.12 }, scene);
         line.position.set(pcx + rx * (pOut + 0.8) + fx * (-4.5 + i * 3.0), y + 0.05, pcz + rz * (pOut + 0.8) + fz * (-4.5 + i * 3.0));
@@ -2421,7 +2942,7 @@ export class ChunkStreamer {
     // Fictional bilingual fuel brand fascia sign (no real-world oil company trademarks)
     const sign = MeshBuilder.CreatePlane(`fuelSign_${fs.id}`, { width: 6.6, height: 1.25 }, scene);
     // Proud of the 11.7 m red canopy stripe so the English sub-line is never clipped by the valance.
-    sign.position.set(fs.x - rx * 5.98, y + 5.72, fs.z - rz * 5.98);
+    sign.position.set(fs.x - rx * 6.34, y + 6.48, fs.z - rz * 6.34);
     // Canopy width runs along local +X (outward); road-facing fascia must face -outward.
     sign.rotation.y = fs.yaw + Math.PI * 0.5;
     signAtlas.applySlot(sign, "fuelBrand", (ctx, w, h) => {
@@ -2446,6 +2967,19 @@ export class ChunkStreamer {
     });
     meshes.push(sign);
 
+    // Phase-8 fuel-station QA telemetry (actual canopy underside / column / prop clearances)
+    this.fuelDebug.set(fs.id, {
+      canopyUndersideClearM: +((6.46 - 0.85 * 0.5)).toFixed(2),
+      columnHeightM: 6.0,
+      kiosk: true,
+      kioskSign: true,
+      slipLane: true,
+      padPlinth: true,
+      parkingPlinth: true,
+      forecourtProps: 7,
+      curbsideCurbCuts: true,
+    });
+
     return { meshes, shadowCasters };
   }
 
@@ -2455,7 +2989,6 @@ export class ChunkStreamer {
     const shadowCasters: Mesh[] = [];
     const scooterMats: number[] = [];
     const r = mulberry32(hashSeed(cx, cz, 7711) ^ town.id.length * 91);
-    const count = Math.round((IS_LOW ? 6 : 12) * town.density);
 
     const reg = MaterialRegistry.forScene(scene);
     // Single facade material + per-building vertex tints keeps 1 draw/chunk and varied streetscapes!
@@ -2471,7 +3004,22 @@ export class ChunkStreamer {
     // must not erase an entire town block next door to a depot.
     const onPadSurface = (x: number, z: number): boolean => {
       const pad = this.field.queryDepotOrServicePad(x, z);
-      return Boolean(pad && pad.onSurface);
+      if (pad && pad.onSurface) return true;
+      for (const d of this.map.depots) {
+        const dx = x - d.zoneCenter.x, dz = z - d.zoneCenter.z;
+        const u = dx * d.tangent.x + dz * d.tangent.z;
+        const v = dx * d.outward.x + dz * d.outward.z;
+        if (Math.abs(u) <= 38 && v >= -26 && v <= 26) return true;
+      }
+      for (const fs of this.map.fuelStations) {
+        const dx = x - fs.x, dz = z - fs.z;
+        const fx0 = Math.sin(fs.yaw), fz0 = Math.cos(fs.yaw);
+        const ox0 = fs.outward?.x ?? 0, oz0 = fs.outward?.z ?? 0;
+        const lf = dx * fx0 + dz * fz0;
+        const lo = dx * ox0 + dz * oz0;
+        if (lf >= -22 && lf <= 34 && lo >= -24 && lo <= 16) return true;
+      }
+      return false;
     };
 
     // ---- Phase 7: Taiwanese 騎樓 shophouse street rows ----
@@ -2767,71 +3315,23 @@ export class ChunkStreamer {
       }
     }
 
-    // ---- Scattered town blocks (kept 11 m clear of carriageway) with facade tints & tin additions ----
-    for (let i = 0; i < count; i++) {
-      const ang = r() * Math.PI * 2;
-      const rad = 26 + r() * (town.radiusM - 26);
-      const bx = town.x + Math.cos(ang) * rad;
-      const bz = town.z + Math.sin(ang) * rad;
-
-      if (Math.floor(bx / CHUNK_SIZE_M) !== cx || Math.floor(bz / CHUNK_SIZE_M) !== cz) continue;
-      if (bx > this.map.coastXAtZ(bz) - 55) continue;
-      const rq = this.map.graph.queryNearestRoad(bx, bz, 28);
-      if (rq && rq.distance < rq.asphaltHalfWidth + rq.edge.shoulderWidth + 11) continue;
-      if (onPadSurface(bx, bz)) continue;
-      if (this.pavingMask.isPaved(bx, bz)) continue;
-      const by = this.field.getTerrainHeight(bx, bz);
-      if (by < 5.5) continue;
-      const norm = this.field.getTerrainNormal(bx, bz, 5);
-      if (norm.slopeDeg > 16) continue;
-
-      const bw = 7.5 + r() * 6.5;
-      const bd = 7.5 + r() * 6.5;
-      const floors = 2 + Math.floor(r() * 3);
-      const bh = floors * 3.35;
-      const yaw = rq ? rq.yaw : r() * Math.PI;
-      const tint = facadeTints[Math.floor(r() * facadeTints.length) % facadeTints.length];
-
-      const box = MeshBuilder.CreateBox(`townBldg_${town.id}_${i}`, { width: bw, height: bh, depth: bd }, scene);
-      box.position.set(bx, by + bh * 0.5 - 0.6, bz);
-      box.rotation.y = yaw;
-      box.material = facadeMat;
-      tintMeshVertexColors(box, tint, scene);
-      box.receiveShadows = true;
-      meshes.push(box);
-      shadowCasters.push(box);
-
-      const rf = MeshBuilder.CreateBox(`townRoof_${town.id}_${i}`, { width: bw + 0.4, height: 0.45, depth: bd + 0.4 }, scene);
-      rf.position.set(bx, by + bh - 0.35, bz);
-      rf.rotation.y = yaw;
-      rf.material = rMat;
-      meshes.push(rf);
-      // Corrugated tin rooftop shed on some scattered blocks
-      if (r() < 0.6) {
-        const tin = MeshBuilder.CreateBox(`townTinBlock_${town.id}_${i}`, { width: bw * 0.55, height: 1.6, depth: bd * 0.5 }, scene);
-        tin.position.set(bx + (r() - 0.5) * 2, by + bh + 0.75, bz + (r() - 0.5) * 2);
-        tin.rotation.y = yaw + (r() - 0.5) * 0.2;
-        tin.material = rMat;
-        tintMeshVertexColors(tin, "#8d989c", scene);
-        meshes.push(tin);
-      }
-      // Occasional shop sign on scattered blocks too
-      if (r() < 0.45 && rq) {
-        const sp = TOWN_SHOP_SIGNS[Math.floor(r() * TOWN_SHOP_SIGNS.length) % TOWN_SHOP_SIGNS.length];
-        const sn = MeshBuilder.CreatePlane(`townBldgSign_${town.id}_${i}`, { width: 3.0, height: 0.8 }, scene);
-        const towardX = rq.rightNormal.x, towardZ = rq.rightNormal.z;
-        const signYaw = Math.atan2(towardX, towardZ);
-        sn.position.set(bx + towardX * (bw * 0.5 + 0.08), by + 3.6, bz + towardZ * (bw * 0.5 + 0.08));
-        sn.rotation.y = signYaw;
-        signAtlas.applySlot(sn, `shop:${sp.bg}:${sp.text}`, (ctx, w, h) => drawShopSignSpec(ctx, w, h, sp));
-        meshes.push(sn);
-      }
-    }
-
-    void count;
     void concMat;
     void steelMat;
     return { meshes, shadowCasters, scooterMats };
+  }
+
+  /** Sample the actual rendered terrain-mesh height (chunk grid interpolation) so props never float. */
+  private sampleVisualTerrainHeight(x: number, z: number, cell = 15): number {
+    const c0 = Math.floor(x / cell), r0 = Math.floor(z / cell);
+    const gx = c0 * cell, gz = r0 * cell;
+    const h00 = this.field.getTerrainHeight(gx, gz);
+    const h10 = this.field.getTerrainHeight(gx + cell, gz);
+    const h01 = this.field.getTerrainHeight(gx, gz + cell);
+    const h11 = this.field.getTerrainHeight(gx + cell, gz + cell);
+    const tx = (x - gx) / cell, tz = (z - gz) / cell;
+    return tx >= tz
+      ? h00 + tx * (h10 - h00) + tz * (h11 - h10)
+      : h00 + tx * (h11 - h01) + tz * (h01 - h00);
   }
 
   /**
@@ -2845,6 +3345,7 @@ export class ChunkStreamer {
     outTufts: GrassTuftInstance[] = [],
   ): void {
     const r = mulberry32(hashSeed(meta.cx, meta.cz, 5519));
+    const gridCell = CHUNK_SIZE_M / (meta.hasTunnelPortal ? 36 : IS_LOW ? 16 : 24);
 
     const pushTree = (
       species: FoliageSpeciesId,
@@ -2862,10 +3363,11 @@ export class ChunkStreamer {
       // kills any clone look across thin-instanced trees!
       const shade = 0.85 + r() * 0.30;
       const warm = (r() - 0.5) * 0.20;
+      const snappedY = this.sampleVisualTerrainHeight(tx, tz, gridCell);
       outFoliage.push({
         species,
         x: tx,
-        y: ty - 0.25,
+        y: snappedY - 0.08,
         z: tz,
         ry: r() * Math.PI * 2,
         sx: scBase * (0.90 + r() * 0.22),
@@ -2882,8 +3384,9 @@ export class ChunkStreamer {
       if (shouldDiscardFoliage(this.pavingMask, tx, tz, 0, false)) return;
       const shade = 0.78 + r() * 0.26;
       const warm = (r() - 0.5) * 0.18;
+      const tuftY = this.sampleVisualTerrainHeight(tx, tz, gridCell);
       outTufts.push({
-        x: tx, y: ty - 0.06, z: tz, ry: r() * Math.PI * 2, s: sc,
+        x: tx, y: tuftY - 0.04, z: tz, ry: r() * Math.PI * 2, s: sc,
         tintR: Math.max(0.6, Math.min(1.18, shade - 0.03 + warm)),
         tintG: Math.max(0.65, Math.min(1.08, shade + 0.04)),
         tintB: Math.max(0.55, Math.min(1.15, shade - 0.09 - warm * 0.6)),
@@ -3038,7 +3541,7 @@ export class ChunkStreamer {
           const rqBarn = this.map.graph.queryNearestRoad(gx, gz, 38);
           if (!rqBarn || rqBarn.distance > 26) {
             const sc = 0.85 + r() * 0.35;
-            pushMatrix(outBarns, gx, gy - 0.15, gz, (r() > 0.5 ? 0 : Math.PI * 0.5) + 0.19, sc, sc, sc);
+            pushMatrix(outBarns, gx, this.sampleVisualTerrainHeight(gx, gz, gridCell) - 0.15, gz, (r() > 0.5 ? 0 : Math.PI * 0.5) + 0.19, sc, sc, sc);
             // Cluster 3–5 windbreak betel palms / banyans around the farmstead
             for (let k = 0; k < 4; k++) {
               const bx = gx + (r() - 0.5) * 26;
@@ -3221,6 +3724,11 @@ export class ChunkStreamer {
 
   getGarageLotDepots(): string[] {
     return Array.from(this.garageLotDepots);
+  }
+
+  /** Phase 8: dispose baked/unused cache materials so scene material budget stays minimal. */
+  pruneUnusedMaterials(): number {
+    return MaterialRegistry.forScene(this.scene).disposeUnused([this.terrainMat, this.streetlampGlowMat, this.activeBayMat]);
   }
 
   getTownStats(): { uniqueShopSigns: number; parkedScooters: number; speedSignTowns: number; crosswalkTowns: number } {

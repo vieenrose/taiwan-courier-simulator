@@ -790,7 +790,14 @@ export function buildRoadEdgeSlice(
   // hugs the sampled terrain height so the road edge melts into the ground
   // instead of ending in a hard floating/clipped line (omitted on bridges/tunnels).
   if (edge.style !== "bridge" && edge.style !== "tunnel") {
-    const n = sliceSamples.length;
+    // Phase 8: sample the shoulder strip densely (2.4 m) so its terrain-conformed
+    // skirt tracks the 15 m terrain grid smoothly with zero sawtooth silhouette.
+    const shCount = Math.max(2, Math.ceil((sEnd - sStart) / 2.4));
+    const shSamples: RoadSample[] = [];
+    for (let i = 0; i <= shCount; i++) {
+      shSamples.push(graph.sampleEdgeAtS(edge, sStart + ((sEnd - sStart) * i) / shCount));
+    }
+    const n = shSamples.length;
     const pos: number[] = [];
     const norm: number[] = [];
     const uv: number[] = [];
@@ -806,7 +813,7 @@ export function buildRoadEdgeSlice(
 
     for (const side of [-1, 1] as const) {
       for (let i = 0; i < n; i++) {
-        const s = sliceSamples[i];
+        const s = shSamples[i];
         const nxDir = side === 1 ? s.lx : s.rx;
         const nzDir = side === 1 ? s.lz : s.rz;
         const bankDy = (side === 1 ? 1 : -1) * Math.sin(s.bankAngle) * hw;
@@ -836,11 +843,19 @@ export function buildRoadEdgeSlice(
             : h00 + tx2 * (h11 - h01) + tz2 * (h01 - h00);
           return chunkH - tuck - s.y - bankDy;
         };
-        // Gravel fade shoulder (conformed, never above road-0.05)
-        const fadeDy = chunkDyAt(shW + 0.55, 0.03);
-        prof.push([shW + 0.55, fadeDy !== null ? Math.max(-0.55, Math.min(-0.05, fadeDy)) : -0.16, 1.05, 0.92, 0.94, 0.84]);
-        const skDy = chunkDyAt(shW + 1.1, 0.05);
-        prof.push([shW + 1.1, skDy !== null ? skDy : -0.5, 1.3, 0.72, 0.74, 0.64]);
+        // Phase 8: keep the outer shoulder band slightly ABOVE the exact terrain chunk
+        // surface out to a smooth 15 m-grid-following edge (fixes sawtooth teeth where the
+        // 15 m terrain triangles previously sliced through the curved shoulder ribbon on
+        // banked coastal curves), then drop a near-vertical hidden skirt under the terrain.
+        const lipDyRaw = chunkDyAt(1.5, -0.02);
+        if (lipDyRaw !== null) {
+          prof[1][1] = Math.max(0.005, lipDyRaw);
+        }
+        const fadeRaw = chunkDyAt(shW + 0.85, -0.05);
+        const fadeDy = fadeRaw !== null ? fadeRaw : -0.12;
+        prof.push([shW + 0.85, fadeDy, 1.05, 0.92, 0.94, 0.84]);
+        const skRaw = chunkDyAt(shW + 0.90, 0.24);
+        prof.push([shW + 0.90, skRaw !== null ? skRaw : fadeDy - 0.3, 1.3, 0.72, 0.74, 0.64]);
         for (const [latOff, dy, uC, tr, tg, tb] of prof) {
           const lat = hw + latOff;
           pos.push(s.x + nxDir * lat, s.y + dy + bankDy, s.z + nzDir * lat);
@@ -851,7 +866,9 @@ export function buildRoadEdgeSlice(
         if (i < n - 1) {
           const a0 = vOff + i * P;
           for (let p = 0; p < P - 1; p++) {
-            const a = a0 + p, b = a0 + P;
+            // Phase 8: stitch each profile band to the SAME profile band in the next
+            // sample (previously b omitted +p, skewing outer bands into sawtooth spikes!).
+            const a = a0 + p, b = a0 + P + p;
             // Babylon LH upward-facing winding (matches previous shoulder)
             if (side === 1) idx.push(a, b + 1, a + 1, a, b, b + 1);
             else idx.push(a, a + 1, b + 1, a, b + 1, b);
