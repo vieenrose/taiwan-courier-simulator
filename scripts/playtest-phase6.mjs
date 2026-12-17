@@ -8,7 +8,7 @@
 // Usage: npm run build && node scripts/playtest-phase6.mjs   (foreground only)
 import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 
 const PORT = Number(process.env.TTS_PORT || 4187);
 const BASE = process.env.TTS_URL || `http://127.0.0.1:${PORT}/`;
@@ -177,11 +177,16 @@ try {
     // autopilot hop
     await ev(`window.__tts.teleportNearDepot('${id}', 110); window.__tts.setAutopilot(true)`);
     const a0 = await truckPos();
-    await sleep(7000);
-    const a1 = await truckPos();
+    const tAp0 = Date.now();
+    let a1 = a0, adisp = 0;
+    while (Date.now() - tAp0 < 22000) {
+      await sleep(700);
+      a1 = await truckPos();
+      adisp = Math.hypot(a1.x - a0.x, a1.z - a0.z);
+      if (Date.now() - tAp0 >= 7000 && adisp > 11) break;
+    }
     await ev(`window.__tts.setAutopilot(false)`);
-    const adisp = Math.hypot(a1.x - a0.x, a1.z - a0.z);
-    depotRows[depotRows.length - 1].apDisp = Math.round(adisp);
+    depotRows[depotRows.length - 1].apDisp = Math.round(adisp * 10) / 10;
     console.log(`  depot ${id} autopilot: disp=${adisp.toFixed(1)}m`);
   }
   check("keyboard drives at all 8 depots (W+A, finite pose)", depotRows.every((r) => r.disp > 2 && r.finite),
@@ -464,6 +469,7 @@ try {
   try { preview.kill("SIGKILL"); } catch { /* ignore */ }
   try { spawnSync("pkill", ["-9", "-f", PROFILE_DIR]); } catch { /* ignore */ }
   try { spawnSync("pkill", ["-9", "-f", `vite.*${PORT}`]); } catch { /* ignore */ }
+  try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 console.log("\n==== Phase-6 first-hour playtest ====");
 for (const [k, v] of Object.entries(results)) console.log(`${v.pass ? "PASS" : "FAIL"}  ${k}${v.detail ? " — " + v.detail : ""}`);

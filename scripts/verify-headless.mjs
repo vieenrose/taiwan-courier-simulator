@@ -461,7 +461,7 @@ try {
   let dmgInfo = {};
   {
     await ev(`window.__tts.debugSetSim({fuel:350, dmg:0, cargoDmg:0, fatigue:0, money:5000, speedKmh:0}); window.__tts.setAutopilot(false)`);
-    const pose = await ev(`(() => { const t = window.__tts; const d = t.world.depots[0]; const o = d.outward; const yaw = Math.atan2(o.x, o.z); t.truck.setPose(d.zoneCenter.x - o.x*10, d.zoneCenter.z - o.z*10, yaw); t.debugSetSim({speedKmh:50}); return true; })()`);
+    const pose = await ev(`(() => { const t = window.__tts; const d = t.world.depots[0]; const o = d.outward, tg = d.tangent; const yaw = Math.atan2(o.x, o.z); t.truck.setPose(d.zoneCenter.x + tg.x*(-11) + o.x*(-8), d.zoneCenter.z + tg.z*(-11) + o.z*(-8), yaw); t.debugSetSim({speedKmh:50}); return true; })()`);
     const t0 = Date.now(); let s;
     while (Date.now() - t0 < 30000) {
       s = await st();
@@ -498,7 +498,7 @@ try {
     await ev(`window.__tts.debugSetSim({fuel:350, dmg:0, cargoDmg:0, fatigue:0, speedKmh:0})`);
     await ev(`window.__tts.teleportToDepot(window.__tts.state().job.from)`);
     await waitFor(`window.__tts.state().job.phase === 'toDeliver'`, 60000, "cargo loaded");
-    await ev(`(() => { const t = window.__tts; const d = t.world.depots[0]; const o = d.outward; const yaw = Math.atan2(o.x, o.z); t.truck.setPose(d.zoneCenter.x - o.x*10, d.zoneCenter.z - o.z*10, yaw); t.debugSetSim({speedKmh:50}); return true; })()`);
+    await ev(`(() => { const t = window.__tts; const d = t.world.depots[0]; const o = d.outward, tg = d.tangent; const yaw = Math.atan2(o.x, o.z); t.truck.setPose(d.zoneCenter.x + tg.x*(-11) + o.x*(-8), d.zoneCenter.z + tg.z*(-11) + o.z*(-8), yaw); t.debugSetSim({speedKmh:50}); return true; })()`);
     const t0 = Date.now(); let s;
     while (Date.now() - t0 < 30000) {
       s = await st();

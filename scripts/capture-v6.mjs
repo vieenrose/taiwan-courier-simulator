@@ -2,7 +2,7 @@
 // Usage: npm run build && node scripts/capture-v6.mjs
 // Ports 4185/9388 are used so a verification suite on 4173/9333 is not disturbed.
 import { spawn } from "node:child_process";
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import http from "node:http";
 
 const SHOTS = new URL("../docs/screenshots/", import.meta.url).pathname;
@@ -28,10 +28,11 @@ async function waitForHttp(url, timeoutMs) {
 const preview = spawn("node_modules/.bin/vite", ["preview", "--host", "127.0.0.1", "--port", String(PORT), "--strictPort"], {
   cwd: new URL("..", import.meta.url).pathname, stdio: "ignore",
 });
+const PROFILE_DIR = `/tmp/tts-v6shots-${Date.now()}`;
 const chrome = spawn("google-chrome", [
   "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
   "--use-gl=angle", "--use-angle=gl", "--ignore-gpu-blocklist", "--enable-gpu",
-  `--remote-debugging-port=${CDP}`, `--user-data-dir=/tmp/tts-v6shots-${Date.now()}`,
+  `--remote-debugging-port=${CDP}`, `--user-data-dir=${PROFILE_DIR}`,
   "--window-size=1280,720", "--mute-audio", "about:blank",
 ], { stdio: "ignore" });
 
@@ -430,4 +431,5 @@ try {
   try { ws?.close(); } catch { /* ignore */ }
   try { chrome.kill("SIGKILL"); } catch { /* ignore */ }
   try { preview.kill("SIGKILL"); } catch { /* ignore */ }
+  try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
 }

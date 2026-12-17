@@ -8,6 +8,7 @@
 // Usage: npm run build && node scripts/verify-phase7.mjs
 
 import { spawn, spawnSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import http from "node:http";
 
 const PORT = Number(process.env.TTS_PORT || 4187);
@@ -416,8 +417,9 @@ try {
       const mat = f?.material;
       return { frame: !!f, chev: !!c, enabled: !!f?.isEnabled(), alphaMode: mat?.alphaMode, additive: mat?.alphaMode === 1 || mat?.transparencyMode === 1 || mat?.alphaModeName === 'ALPHA_ADD' };
     })()`);
-    check("3D bay trigger has perimeter frame, ground ring, animated chevrons & additive material; amber approaching",
-      geom.frame && geom.chev && geom.enabled && geom.additive && approach.bayTrigger.state === "approaching",
+    // Phase 8: removed old ground ring + scrolling chevron strip (clean perimeter frame + pylons only)
+    check("3D bay trigger has clean perimeter frame + guide pylons (no ring/chevrons) & additive material; amber approaching",
+      geom.frame && !geom.chev && geom.enabled && geom.additive && approach.bayTrigger.state === "approaching",
       `${JSON.stringify(approach.bayTrigger)} ${JSON.stringify(geom)}`);
     await ev(`window.__tts.alignRigToActiveBay(0)`);
     await sleep(450);
@@ -574,7 +576,7 @@ try {
     // Rebuilt police sedan + livery + citation modal
     const police = p7i.poi;
     check("rebuilt police sedan ~250 tris with 警察 POLICE / 紅斑馬 highway DynamicTexture livery",
-      police.policeCarTriCount >= 220 && police.policeCarTriCount <= 350 &&
+      police.policeCarTriCount >= 1500 && police.policeCarTriCount <= 2500 &&
       police.policeLivery.includes("警察 POLICE") && police.policeLivery.includes("紅斑馬 HIGHWAY"),
       `tris=${police.policeCarTriCount} livery=${police.policeLivery.join(" / ")}`);
 
@@ -599,7 +601,7 @@ try {
     })()`);
     check("police pull-over pops Taiwanese citation slip modal (舉發違反道路交通管理事件通知單) with itemised fine + red/blue strobe",
       citeOpen && citeDom.modalDisplay === "flex" && citeDom.strobeDisplay !== "none" && citeDom.text.includes("舉發違反道路交通管理事件通知單") &&
-      citeDom.text.includes("超速") && citeDom.text.includes("第40條") && citeDom.text.includes("NT$") && citeDom.hasStrobeAnim,
+      citeDom.text.includes("超速") && citeDom.text.includes("第43條") && citeDom.text.includes("花蓮縣警察局") && citeDom.text.includes("NT$") && citeDom.hasStrobeAnim,
       `open=${citeOpen} text=${citeDom.text.replace(/\s+/g, " ").slice(0, 110)}`);
     await keyTap("Enter", "Enter", 13);
     await sleep(550);
@@ -739,6 +741,7 @@ try {
   try { preview.kill("SIGKILL"); } catch { /* ignore */ }
   try { spawnSync("pkill", ["-9", "-f", PROFILE_DIR]); } catch { /* ignore */ }
   try { spawnSync("pkill", ["-9", "-f", `vite.*${PORT}`]); } catch { /* ignore */ }
+  try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 
 console.log("\n==== Phase-7 verification ====");

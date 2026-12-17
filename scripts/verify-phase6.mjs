@@ -6,6 +6,7 @@
 // Usage: npm run build && node scripts/verify-phase6.mjs
 
 import { spawn, spawnSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import http from "node:http";
 
 const PORT = Number(process.env.TTS_PORT || 4183);
@@ -351,6 +352,7 @@ try {
   try { preview.kill("SIGKILL"); } catch { /* ignore */ }
   try { spawnSync("pkill", ["-9", "-f", PROFILE_DIR]); } catch { /* ignore */ }
   try { spawnSync("pkill", ["-9", "-f", `vite.*${PORT}`]); } catch { /* ignore */ }
+  try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 
 console.log("\n==== Phase-6 verification ====");

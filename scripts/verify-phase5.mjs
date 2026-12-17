@@ -587,10 +587,10 @@ try {
     "/env/taiwan-subtropical.3dl",
     "/models/coe-tractor.glb",
     "/models/coe-cab-interior.glb",
-    "/models/trailer-reefer.glb",
-    "/models/trailer-container.glb",
-    "/models/trailer-flatbed.glb",
-    "/models/trailer-tipper.glb",
+    "/assets/models/trailer-reefer.glb",
+    "/assets/models/trailer-container.glb",
+    "/assets/models/trailer-flatbed.glb",
+    "/assets/models/trailer-tipper.glb",
   ];
   const missingAssets = requiredP5Assets.filter((a) => !loadedAssets.has(a));
   check("Subpath /subpath/tts/ serves .env, .3dl, GLBs & WAVs with ZERO HTTP 404s",

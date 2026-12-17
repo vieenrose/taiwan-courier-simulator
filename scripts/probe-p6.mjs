@@ -3,6 +3,7 @@
 //  2) full-route autopilot job: accept shortest unlocked single quick job, drive it
 //     with NO target teleport, log progress every 10s. Usage: node scripts/probe-p6.mjs [job|speed]
 import { spawn, spawnSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import http from "node:http";
 
 const MODE = process.argv[2] || "both";
@@ -171,4 +172,5 @@ try {
   try { preview.kill("SIGKILL"); } catch { /* ignore */ }
   try { spawnSync("pkill", ["-9", "-f", PROFILE_DIR]); } catch { /* ignore */ }
   try { spawnSync("pkill", ["-9", "-f", `vite.*${PORT}`]); } catch { /* ignore */ }
+  try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
 }

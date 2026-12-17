@@ -72,7 +72,8 @@ describe("Phase 4: Freight Market & 16 Authentic East Taiwan Cargos", () => {
     const modes = new Set(contracts.map((c) => c.mode));
 
     assert.equal(origins.size, 8, `Expected all 8 depots represented as origins, got ${origins.size}`);
-    assert.equal(trailers.size, 4, `Expected all 4 GLB trailers covered, got ${[...trailers].join(",")}`);
+    // Phase 8 adds the ISO stainless tank trailer variant (as the hazardous Lv.8 teaser contract).
+    assert.equal(trailers.size, 5, `Expected all 5 GLB trailers covered, got ${[...trailers].join(",")}`);
     assert.equal(modes.has("freight") && modes.has("quick"), true, "Expected both Freight Market & Quick Jobs");
 
     for (const c of contracts) {

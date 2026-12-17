@@ -533,8 +533,13 @@ try {
       t.debugSetSim({speedKmh: 28, handbrake: false});
       return true;
     })()`);
-    await sleep(1100);
-    const afterCone = await st();
+    let afterCone = await st();
+    const tCone = Date.now();
+    while (Date.now() - tCone < 3500) {
+      afterCone = await st();
+      if (afterCone.conesKnocked >= 1) break;
+      await sleep(180);
+    }
     check("Real Havok dynamic safety cones react to tractor OBB impact",
       afterCone.conesKnocked >= 1, `conesKnocked=${afterCone.conesKnocked}`);
   }

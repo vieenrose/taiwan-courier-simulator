@@ -1,5 +1,6 @@
 // Wedge diagnostic: same start as probe job mode; log nearest traffic ahead + yaw every 2s for 120s.
 import { spawn, spawnSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import http from "node:http";
 const PORT = Number(process.env.TTS_PORT || 4193);
 const BASE = process.env.TTS_URL || `http://127.0.0.1:${PORT}/`;
@@ -104,4 +105,5 @@ try {
   try { preview.kill("SIGKILL"); } catch { /* ignore */ }
   try { spawnSync("pkill", ["-9", "-f", PROFILE_DIR]); } catch { /* ignore */ }
   try { spawnSync("pkill", ["-9", "-f", `vite.*${PORT}`]); } catch { /* ignore */ }
+  try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
 }

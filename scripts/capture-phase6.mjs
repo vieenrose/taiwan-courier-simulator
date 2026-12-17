@@ -7,7 +7,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 
 const PORT = Number(process.env.TTS_PORT || 4185);
 const BASE = process.env.TTS_URL || `http://127.0.0.1:${PORT}/`;
@@ -216,6 +216,7 @@ try {
   try { preview.kill("SIGKILL"); } catch {}
   try { spawnSync("pkill", ["-9", "-f", PROFILE_DIR]); } catch {}
   try { spawnSync("pkill", ["-9", "-f", `vite.*${PORT}`]); } catch {}
+  try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch {}
 }
 console.log(failures === 0 ? "capture-phase6 OK" : `capture-phase6 failures=${failures}`);
 process.exit(failures ? 1 : 0);
