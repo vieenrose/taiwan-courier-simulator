@@ -65,9 +65,31 @@ export function damageFromImpact(closingKmh: number): number {
   return Math.max(0.5, Math.min(12, (closingKmh - 5) * 0.3));
 }
 
-/** Fine for a triggered camera: base NT$ 1,200 + NT$ 60/kmh over limit, capped at NT$ 2,500. */
+/** Statutory threshold for severe speeding under Article 43 (strictly > +40 km/h). */
+export const ARTICLE_43_OVER_KMH = 40;
+export const ARTICLE_43_BASE_NT = 12000;
+export const ARTICLE_43_PER_KMH_NT = 600;
+export const ARTICLE_43_MAX_NT = 36000;
+
+/** Taiwan speeding penalty tier: Article 43 for >+40 km/h over, Article 40 otherwise. */
+export function speedingArticleFor(overKmh: number): 40 | 43 {
+  return overKmh > ARTICLE_43_OVER_KMH ? 43 : 40;
+}
+
+/**
+ * Fine for a triggered camera/checkpoint:
+ *  - Article 40 (<= +40 km/h): base NT$ 1,200 + NT$ 60/kmh over, capped at NT$ 2,500.
+ *  - Article 43 (> +40 km/h severe speeding): base NT$ 12,000 + NT$ 600/km beyond the
+ *    40 km/h threshold, capped at NT$ 36,000.
+ */
 export function fineForSpeed(limitKmh: number, speedKmh: number): number {
   const over = Math.max(0, Math.round(speedKmh - limitKmh));
+  if (speedingArticleFor(over) === 43) {
+    return Math.min(
+      ARTICLE_43_MAX_NT,
+      ARTICLE_43_BASE_NT + (over - ARTICLE_43_OVER_KMH) * ARTICLE_43_PER_KMH_NT,
+    );
+  }
   return Math.min(SIM_CONFIG.fineMaxNT, SIM_CONFIG.fineBaseNT + over * SIM_CONFIG.finePerKmhOverLimitNT);
 }
 

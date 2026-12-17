@@ -124,6 +124,8 @@ export interface DrivetrainState {
   cruiseEnabled: boolean;
   cruiseTargetKmh: number;
   handbrakeEngaged: boolean;
+  /** Phase-8: 90 km/h commercial speed limiter (default ON; toggleable live in Settings). */
+  speedLimiterEnabled: boolean;
   /** Emitted events during the latest substep (accumulated for SFX hooks). */
   airHissEvent: boolean;
   shiftEvent: boolean;
@@ -175,6 +177,7 @@ export function createInitialDrivetrainState(mode: TransmissionMode = "auto"): D
     cruiseEnabled: false,
     cruiseTargetKmh: 70,
     handbrakeEngaged: false,
+    speedLimiterEnabled: true,
     airHissEvent: false,
     shiftEvent: false,
   };
@@ -317,13 +320,14 @@ export function toggleCruiseControl(state: DrivetrainState, speedMps: number): b
     return false;
   }
   state.cruiseEnabled = true;
-  state.cruiseTargetKmh = clamp(Math.round(kmh / 5) * 5, 30, GOVERNED_SPEED_KMH);
+  state.cruiseTargetKmh = clamp(Math.round(kmh / 5) * 5, 30, state.speedLimiterEnabled ? GOVERNED_SPEED_KMH : 115);
   return true;
 }
 
 /** Adjust Cruise Control target speed by ±5 km/h. */
 export function adjustCruiseSpeed(state: DrivetrainState, deltaKmh: number): number {
-  state.cruiseTargetKmh = clamp(state.cruiseTargetKmh + deltaKmh, 30, GOVERNED_SPEED_KMH);
+  const capKmh = state.speedLimiterEnabled ? GOVERNED_SPEED_KMH : 115;
+  state.cruiseTargetKmh = clamp(state.cruiseTargetKmh + deltaKmh, 30, capKmh);
   return state.cruiseTargetKmh;
 }
 
@@ -549,10 +553,12 @@ export function stepDrivetrain(
   const clutchEngaged = state.shiftTimer <= 0 ? 1 : 0.12;
   const activeRatio = pt.gearRatios[state.gearIndex] ?? 0;
 
-  // Speed governor smoothly trims fueling approaching 90 km/h (off-road ~34 km/h)
-  const speedCapMps = ctx.offroad ? 9.5 : GOVERNED_SPEED_MPS;
+  // Speed governor smoothly trims fueling approaching 90 km/h when the commercial
+  // limiter is enabled; when disabled, natural aero/rolling resistance sets top speed.
+  const limiterCapMps = state.speedLimiterEnabled ? GOVERNED_SPEED_MPS : 160 / 3.6;
+  const speedCapMps = ctx.offroad ? 9.5 : limiterCapMps;
   const govFactor = state.gearIndex > 0 && speed > speedCapMps - 1.5
-    ? clamp((speedCapMps - speed) / 1.5, 0, 1)
+    ? clamp((speedCapMps - speed) / 0.35, 0, 1)
     : 1;
 
   if (autoReverseCommand && activeRatio < 0) {
@@ -577,12 +583,19 @@ export function stepDrivetrain(
     driveForceN = Math.max(driveForceN, mass * 6.0 * throttle);
   }
 
-  // 3) Aerodynamic Drag + Rolling Resistance
-  const cdA = ctx.coupled ? 7.4 : 4.2; // m^2 (box semi vs bobtail tractor)
-  const crr = ctx.offroad ? 0.065 : 0.0076;
+  // 3) Aerodynamic Drag + Rolling Resistance (Phase-8 audit: a loaded box semi
+  // settles naturally around 90–105 km/h at 12th overdrive with the limiter off;
+  // with the default-on 90 km/h commercial limiter it holds ~90 km/h.)
+  const cdA = ctx.coupled ? 9.3 : 4.4; // m^2 effective (box semi w/ trailer + cargo vs bobtail tractor)
+  const crr = ctx.offroad ? 0.065 : (ctx.coupled ? 0.00705 : 0.0076);
   const aeroN = 0.5 * 1.225 * cdA * speed * absSpeed;
   const rollingN = absSpeed > 0.02 ? Math.sign(speed) * mass * 9.81 * cosPitch * crr : 0;
-  const dragForceN = -(aeroN + rollingN);
+  // High-speed heavy-truck drag rise above ~85 km/h (cooling fan clutch, underbody
+  // airflow separation & tyre scrub) so a loaded rig naturally tops out around
+  // 95–103 km/h when the commercial limiter is switched off.
+  const highSpeedOver = Math.max(0, absSpeed - 23.6);
+  const highSpeedDragN = absSpeed > 0.02 ? Math.sign(speed) * highSpeedOver * 800 : 0;
+  const dragForceN = -(aeroN + rollingN + highSpeedDragN);
 
   // 4) Natural Diesel Compression Engine Braking (when off-throttle in gear)
   let engineBrakeForceN = 0;

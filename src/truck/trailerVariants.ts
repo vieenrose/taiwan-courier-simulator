@@ -6,7 +6,7 @@
  * and tri-axle bogie stations (-6.10 / -7.40 / -8.70 m).
  */
 
-export type TrailerVariant = "reefer" | "container" | "flatbed" | "tipper";
+export type TrailerVariant = "reefer" | "container" | "flatbed" | "tipper" | "iso_tank";
 
 export interface TrailerVariantSpec {
   readonly id: TrailerVariant;
@@ -23,7 +23,7 @@ export const TRAILER_VARIANT_SPECS: Readonly<Record<TrailerVariant, TrailerVaria
     id: "reefer",
     labelZh: "冷凍冷藏廂式",
     labelEn: "Refrigerated Box",
-    glbPath: "models/trailer-reefer.glb",
+    glbPath: "assets/models/trailer-reefer.glb",
     liveryTitleZh: "榮聯貨運",
     liverySubZh: "東海岸冷鏈物流 · COLD CHAIN",
     hasSideLiveryPanel: true,
@@ -32,7 +32,7 @@ export const TRAILER_VARIANT_SPECS: Readonly<Record<TrailerVariant, TrailerVaria
     id: "container",
     labelZh: "40呎貨櫃板架",
     labelEn: "40 ft Container Chassis",
-    glbPath: "models/trailer-container.glb",
+    glbPath: "assets/models/trailer-container.glb",
     liveryTitleZh: "東岸海運",
     liverySubZh: "PACIFIC EAST LINE",
     hasSideLiveryPanel: true,
@@ -41,7 +41,7 @@ export const TRAILER_VARIANT_SPECS: Readonly<Record<TrailerVariant, TrailerVaria
     id: "flatbed",
     labelZh: "綁帶平板貨車",
     labelEn: "Strapped-Cargo Flatbed",
-    glbPath: "models/trailer-flatbed.glb",
+    glbPath: "assets/models/trailer-flatbed.glb",
     liveryTitleZh: "華東重運",
     liverySubZh: "建材鋼構專車",
     hasSideLiveryPanel: false,
@@ -50,9 +50,18 @@ export const TRAILER_VARIANT_SPECS: Readonly<Record<TrailerVariant, TrailerVaria
     id: "tipper",
     labelZh: "砂石傾卸車",
     labelEn: "Cement / Aggregate Tipper",
-    glbPath: "models/trailer-tipper.glb",
+    glbPath: "assets/models/trailer-tipper.glb",
     liveryTitleZh: "花東建材",
     liverySubZh: "水泥砂石聯運",
+    hasSideLiveryPanel: false,
+  },
+  iso_tank: {
+    id: "iso_tank",
+    labelZh: "ISO 不鏽鋼槽車",
+    labelEn: "ISO Stainless Tank",
+    glbPath: "assets/models/trailer-tank.glb",
+    liveryTitleZh: "東岸化工",
+    liverySubZh: "液態槽櫃運輸 · ISO TANK",
     hasSideLiveryPanel: false,
   },
 });
@@ -62,6 +71,7 @@ export const TRAILER_VARIANT_LIST: readonly TrailerVariant[] = Object.freeze([
   "container",
   "flatbed",
   "tipper",
+  "iso_tank",
 ]);
 
 /**
@@ -70,6 +80,19 @@ export const TRAILER_VARIANT_LIST: readonly TrailerVariant[] = Object.freeze([
  */
 export function trailerVariantForCargo(cargoZh: string, cargoEn = ""): TrailerVariant {
   const text = `${cargoZh} ${cargoEn}`.toLowerCase();
+
+  if (
+    text.includes("溶劑") ||
+    text.includes("槽櫃") ||
+    text.includes("槽車") ||
+    text.includes("化學液") ||
+    text.includes("iso tank") ||
+    text.includes("solvent") ||
+    text.includes("chemical tank") ||
+    text.includes("liquid tank")
+  ) {
+    return "iso_tank";
+  }
 
   if (
     text.includes("水泥") ||

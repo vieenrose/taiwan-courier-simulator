@@ -105,9 +105,10 @@ export class CockpitDisplays {
 
     const gpsPlane = MeshBuilder.CreatePlane("cockpitGpsScreen", { width: 0.40, height: 0.245 }, scene);
     gpsPlane.material = gpsMat;
-    // Seated flush in the metallic bezel (+0.00, 2.21, 4.32) instead of floating
-    // proud of it like a loose tablet.
-    gpsPlane.position.set(-0.02, 2.20, 4.295);
+    // Phase 8: seated just proud of the rotated center-console housing front face
+    // (front face center ≈ (0.012, 2.205, 4.284)) so the live satnav screen is
+    // never hidden behind the new beveled cockpit GLB bezel.
+    gpsPlane.position.set(0.012, 2.205, 4.272);
     gpsPlane.rotation.set(0.05, -0.32, 0);
     gpsPlane.parent = cabAirRideParent;
     gpsPlane.isPickable = false;
@@ -474,9 +475,11 @@ export class CockpitDisplays {
 
     // Upcoming Turn Instruction
     const turnArrow = d.nextTurn
-      ? (d.nextTurn.action === "left" ? "↰" : d.nextTurn.action === "right" ? "↱" : "↑")
+      ? (d.nextTurn.uTurn ? "↺" : d.nextTurn.action === "left" ? "↰" : d.nextTurn.action === "right" ? "↱" : "↑")
       : "↑";
-    const turnDist = d.nextTurn ? `${Math.round(d.nextTurn.distM)}m ${d.nextTurn.nextRouteCode}` : "直行 FOLLOW ROUTE";
+    const turnDist = d.nextTurn
+      ? (d.nextTurn.uTurn ? "請迴轉 U-TURN" : `${Math.round(d.nextTurn.distM)}m ${d.nextTurn.nextRouteCode}`)
+      : "直行 FOLLOW ROUTE";
     c.fillStyle = "#fde047";
     c.font = "900 22px system-ui, sans-serif";
     c.textAlign = "left";

@@ -82,6 +82,11 @@ interface MirrorChannel {
   readonly localCamPos: Vector3;
   readonly localTargetPos: Vector3;
   readonly fov: number;
+  readonly baseWidth: number;
+  readonly baseHeight: number;
+  rttWidth: number;
+  rttHeight: number;
+  readonly quadAspect: number;
   refreshCount: number;
 }
 
@@ -118,6 +123,8 @@ export class MirrorSystem {
   private hudRightFrame: Mesh | null = null;
 
   private cadenceIndex = 0;
+  private resolutionScale = 1.0;
+  private drawDistance = 2800;
   private renderListDirty = true;
   private lastListX = Number.NaN;
   private lastListZ = Number.NaN;
@@ -159,7 +166,7 @@ export class MirrorSystem {
         id: "leftMain",
         width: this.config.mainWidth,
         height: this.config.mainHeight,
-        fov: 0.78, // angled slightly inboard so inner edge authentically frames cab door flank + trailer side + road!
+        fov: 1.18, // vertical FOV matched to the portrait 0.195 x 0.415 m main mirror aspect
         camLocal: [-1.52, 2.38, 4.54],
         tgtLocal: [-1.62, 1.92, -12.0],
       },
@@ -167,7 +174,7 @@ export class MirrorSystem {
         id: "rightMain",
         width: this.config.mainWidth,
         height: this.config.mainHeight,
-        fov: 0.82,
+        fov: 1.20,
         camLocal: [1.44, 2.38, 4.96],
         tgtLocal: [1.58, 1.88, -12.0],
       },
@@ -175,7 +182,7 @@ export class MirrorSystem {
         id: "leftWide",
         width: this.config.wideSize,
         height: this.config.wideSize,
-        fov: 1.18, // wide convex blind-spot mirror capturing cab step, trailer axles & adjacent lane!
+        fov: 1.26, // wide convex blind-spot mirror capturing cab step, trailer axles & adjacent lane!
         camLocal: [-1.52, 2.00, 4.54],
         tgtLocal: [-2.85, 1.05, -9.0],
       },
@@ -183,7 +190,7 @@ export class MirrorSystem {
         id: "rightWide",
         width: this.config.wideSize,
         height: this.config.wideSize,
-        fov: 1.22,
+        fov: 1.28,
         camLocal: [1.44, 2.00, 4.96],
         tgtLocal: [2.85, 1.02, -9.0],
       },
@@ -191,16 +198,22 @@ export class MirrorSystem {
 
     for (const s of specs) {
       const mount = EXTERNAL_MIRROR_MOUNTS[s.id];
+      // Phase 8: match RTT pixel aspect ratio EXACTLY to the physical mirror quad
+      // width/height so the reflection is never horizontally squashed/stretched.
+      const quadAspect = mount.w / mount.h;
+      const rttW = Math.max(64, Math.round(s.width));
+      const rttH = Math.max(64, Math.round(rttW / quadAspect));
 
       const cam = new FreeCamera(`mirrorCam_${s.id}`, new Vector3(0, 3, 0), this.scene);
       cam.fov = s.fov;
+      cam.fovMode = Camera.FOVMODE_VERTICAL_FIXED;
       cam.minZ = 0.5;
       cam.maxZ = 2800; // keep skyDome (r=1200m) inside mirror frustum so mirror reflects real sky & horizon!
       cam.inputs.clear();
 
       const rtt = new RenderTargetTexture(
         `mirrorRtt_${s.id}`,
-        { width: s.width, height: s.height },
+        { width: rttW, height: rttH },
         this.scene,
         false, // no mipmaps -> faster & crisper
         true,
@@ -254,6 +267,11 @@ export class MirrorSystem {
         localCamPos: new Vector3(...s.camLocal),
         localTargetPos: new Vector3(...s.tgtLocal),
         fov: s.fov,
+        baseWidth: rttW,
+        baseHeight: rttH,
+        rttWidth: rttW,
+        rttHeight: rttH,
+        quadAspect,
         refreshCount: 0,
       });
     }
@@ -422,9 +440,9 @@ export class MirrorSystem {
     const halfH = Math.tan(this.mainCamera.fov * 0.5) * dist;
     const halfW = halfH * aspect;
 
-    // Sleek portrait mirror proportions matching real 1:2 side mirror (~13.5% width x 36% height)
+    // Sleek portrait mirror proportions matched to the physical 0.195 x 0.415 m main mirror aspect
     const mirrorH = halfH * 0.68;
-    const mirrorW = mirrorH * 0.50;
+    const mirrorW = mirrorH * (0.195 / 0.415);
     const padX = halfW * 0.035;
     const padY = halfH * 0.06;
     const border = mirrorW * 0.06;
@@ -444,11 +462,56 @@ export class MirrorSystem {
     if (showRight) place(this.hudRightFrame, this.hudRightPlane, 1);
   }
 
+  /**
+   * Phase-8 live mirror tuning (no reload):
+   *  - resolutionScale 0.5..1.5 multiplicatively resizes all 4 RTT buffers while
+   *    preserving each physical mirror quad's exact aspect ratio.
+   *  - distance 800..3500 m updates the mirror camera far plane.
+   */
+  setQualityTuning(opts: { resolutionScale?: number; distance?: number }): { resolutionScale: number; distance: number } {
+    if (typeof opts.resolutionScale === "number" && Number.isFinite(opts.resolutionScale)) {
+      this.resolutionScale = Math.max(0.5, Math.min(1.5, opts.resolutionScale));
+      for (const ch of this.channels.values()) {
+        const newW = Math.max(64, Math.round(ch.baseWidth * this.resolutionScale));
+        const newH = Math.max(64, Math.round(newW / ch.quadAspect));
+        if (newW !== ch.rttWidth || newH !== ch.rttHeight) {
+          ch.rtt.resize({ width: newW, height: newH });
+          ch.rttWidth = newW;
+          ch.rttHeight = newH;
+        }
+      }
+      this.renderListDirty = true;
+    }
+    if (typeof opts.distance === "number" && Number.isFinite(opts.distance)) {
+      this.drawDistance = Math.max(800, Math.min(3500, opts.distance));
+      for (const ch of this.channels.values()) {
+        ch.camera.maxZ = this.drawDistance;
+      }
+      this.renderListDirty = true;
+    }
+    return { resolutionScale: this.resolutionScale, distance: this.drawDistance };
+  }
+
+  getQualityTuning(): { resolutionScale: number; distance: number } {
+    return { resolutionScale: this.resolutionScale, distance: this.drawDistance };
+  }
+
   /** Lightweight telemetry snapshot for debug & QA verification. */
   getTelemetry(): Record<string, unknown> {
     const counts: Record<string, number> = {};
-    for (const [id, ch] of this.channels.entries()) counts[id] = ch.refreshCount;
+    const projection: Record<string, { rttWidth: number; rttHeight: number; rttAspect: number; quadAspect: number; fov: number }> = {};
+    for (const [id, ch] of this.channels.entries()) {
+      counts[id] = ch.refreshCount;
+      projection[id] = {
+        rttWidth: ch.rttWidth,
+        rttHeight: ch.rttHeight,
+        rttAspect: +(ch.rttWidth / ch.rttHeight).toFixed(4),
+        quadAspect: +ch.quadAspect.toFixed(4),
+        fov: ch.fov,
+      };
+    }
     return {
+      projection,
       quality: QUALITY,
       enabled3D: this.config.enabled3D,
       hudMode: this.hudMode,
@@ -456,6 +519,8 @@ export class MirrorSystem {
       maxMirrorsPerFrame: this.config.maxMirrorsPerFrame,
       renderListSize: this.lastRenderListSize,
       refreshCounts: counts,
+      resolutionScale: this.resolutionScale,
+      drawDistance: this.drawDistance,
     };
   }
 

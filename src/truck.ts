@@ -28,6 +28,7 @@ import type { Collider, ConeProp } from "./world";
 import { LHD_DRIVER_LOCAL_X, clamp, wrapAngle } from "./engine/coords";
 import type { AssetManager } from "./engine/assetManager";
 import { SignAtlas } from "./engine/signAtlas";
+import { getPhase8AtlasMaterial } from "./engine/phase8Atlas";
 import {
   VehiclePhysics,
   type BlinkerState,
@@ -690,6 +691,8 @@ export class Truck {
   private currentModelId: TruckModelId = "formosa_460";
   private modelTrimHex = "#1f8a5a";
   private contractKits = new Map<TrailerVariant, Mesh>();
+  private flatbedCargoKits = new Map<string, Mesh>();
+  private activeFlatbedCargo = "timber";
   private trailerCargoLabelMesh: Mesh | null = null;
   private trailerCargoLabelText = "";
   private trailerCompanyDecalMesh: Mesh | null = null;
@@ -755,9 +758,9 @@ export class Truck {
     // Live animated backlit cockpit gauges + embedded in-dash GPS satnav (2 draw calls)
     this.cockpitDisplays = new CockpitDisplays(scene, this.cabAirRideNode);
 
-    // Phase-5b procedural cockpit dash detail (bevelled binnacle, vents,
-    // switches, stalks, glovebox seams) merged into just 2 draw calls.
-    this.buildCockpitDashDetail();
+    // Phase 8: Cockpit geometry is provided by the beveled textured GLB
+    // (`assets/models/coe-cockpit-p8.glb`) loaded in mountCabInteriorGlb —
+    // no untextured CreateBox/CreateCylinder dash primitives remain.
 
     // Tractor 6 wheel stations (exact VehiclePhysics stations: steer @ z=3.90, bogies @ 0.75, -0.62)
     const tractorStations: [number, number, boolean][] = [
@@ -1010,30 +1013,35 @@ export class Truck {
     const [
       tractorContainer,
       interiorContainer,
+      cockpitContainer,
       reeferContainer,
       containerContainer,
       flatbedContainer,
       tipperContainer,
+      tankContainer,
     ] = await Promise.all([
       assetManager.loadGlb("models/coe-tractor.glb"),
       assetManager.loadGlb("models/coe-cab-interior.glb"),
-      assetManager.loadGlb("models/trailer-reefer.glb"),
-      assetManager.loadGlb("models/trailer-container.glb"),
-      assetManager.loadGlb("models/trailer-flatbed.glb"),
-      assetManager.loadGlb("models/trailer-tipper.glb"),
+      assetManager.loadGlb("assets/models/coe-cockpit-p8.glb"),
+      assetManager.loadGlb("assets/models/trailer-reefer.glb"),
+      assetManager.loadGlb("assets/models/trailer-container.glb"),
+      assetManager.loadGlb("assets/models/trailer-flatbed.glb"),
+      assetManager.loadGlb("assets/models/trailer-tipper.glb"),
+      assetManager.loadGlb("assets/models/trailer-tank.glb"),
     ]);
 
     // 1. Mount Tractor GLB (Cab, Chassis, Wipers, Universal 22.5" Thin-Instanced Wheel Masters)
     this.mountTractorGlb(tractorContainer);
 
     // 2. Mount Full 3D LHD Cab Interior GLB (Static dash/seats/pillars, 900-deg Wheel, Mazu Charm)
-    this.mountCabInteriorGlb(interiorContainer);
+    this.mountCabInteriorGlb(interiorContainer, cockpitContainer);
 
     // 3. Mount all 4 Trailer GLB variants (only active variant enabled -> 0 draw calls for inactive!)
     this.mountTrailerVariantGlb("reefer", reeferContainer);
     this.mountTrailerVariantGlb("container", containerContainer);
     this.mountTrailerVariantGlb("flatbed", flatbedContainer);
     this.mountTrailerVariantGlb("tipper", tipperContainer);
+    this.mountTrailerVariantGlb("iso_tank", tankContainer);
 
     this.heroAssetsLoaded = true;
     this.buildContractCargoKits();
@@ -1511,35 +1519,55 @@ export class Truck {
     return clone;
   }
 
-  private mountCabInteriorGlb(container: Awaited<ReturnType<AssetManager["loadGlb"]>>): void {
+  private mountCabInteriorGlb(
+    legacyContainer: Awaited<ReturnType<AssetManager["loadGlb"]>>,
+    cockpitContainer: Awaited<ReturnType<AssetManager["loadGlb"]>>,
+  ): void {
     const scene = this.scene;
-    const inst = container.instantiateModelsToScene((n) => `heroInt_${n}`, false);
 
-    const staticWrap = createGltfWrapper("cabInteriorStaticWrap", this.cabInterior, scene);
-    const wheelWrap = createGltfWrapper("steeringWheelGltfWrap", this.steeringSpin, scene);
+    // 1) Legacy GLB supplies ONLY the swaying Mazu 平安符 lucky charm (old flat box
+    // interior static & primitive steering wheel are superseded by Phase 8 cockpit GLB).
+    const instOld = legacyContainer.instantiateModelsToScene((n) => `heroInt_${n}`, false);
     const charmWrap = createGltfWrapper("charmAmuletGltfWrap", this.charmPivot, scene);
-
-    for (const m of this.extractNodeMeshes(inst.rootNodes, "CabInteriorStatic")) {
-      m.material = this.interiorOccludedMaterial(this.resolveSharedHeroMaterial(m.material));
-      m.parent = staticWrap;
-      m.receiveShadows = true;
-      m.isPickable = false;
-      this.cabInteriorMeshes.push(m);
-    }
-    for (const m of this.extractNodeMeshes(inst.rootNodes, "SteeringWheel")) {
-      m.material = this.interiorOccludedMaterial(this.resolveSharedHeroMaterial(m.material));
-      m.parent = wheelWrap;
-      m.isPickable = false;
-      this.cabInteriorMeshes.push(m);
-    }
-    for (const m of this.extractNodeMeshes(inst.rootNodes, "CharmAmulet")) {
+    for (const m of this.extractNodeMeshes(instOld.rootNodes, "CharmAmulet")) {
       m.material = this.resolveSharedHeroMaterial(m.material);
       m.parent = charmWrap;
       m.isPickable = false;
       this.cabInteriorMeshes.push(m);
     }
+    for (const r of instOld.rootNodes) r.dispose();
+    // Dispose orphaned legacy interior static materials (Phase 8 cockpit uses the shared interior atlas).
+    for (const legacyMatName of ["TruckMatte", "TruckMetallic", "CockpitTrimPBR"]) {
+      const legacyMat = scene.getMaterialByName(legacyMatName);
+      if (legacyMat) legacyMat.dispose(false, false);
+    }
 
+    // 2) Phase 8 beveled 6k-12k-tri LHD COE cockpit GLB with shared interior PBR trim atlas.
+    const atlasMat = getPhase8AtlasMaterial(scene, "interior").material;
+    const inst = cockpitContainer.instantiateModelsToScene((n) => `heroCockpit_${n}`, false);
+    const staticWrap = createGltfWrapper("cabInteriorStaticWrap", this.cabInterior, scene);
+    const wheelWrap = createGltfWrapper("steeringWheelGltfWrap", this.steeringSpin, scene);
+    for (const m of this.extractNodeMeshes(inst.rootNodes, "CockpitStatic")) {
+      m.material = atlasMat;
+      m.useVertexColors = true;
+      m.parent = staticWrap;
+      m.receiveShadows = false;
+      m.isPickable = false;
+      this.cabInteriorMeshes.push(m);
+    }
+    for (const m of this.extractNodeMeshes(inst.rootNodes, "SteeringWheel")) {
+      m.material = atlasMat;
+      m.useVertexColors = true;
+      m.parent = wheelWrap;
+      m.receiveShadows = false;
+      m.isPickable = false;
+      this.cabInteriorMeshes.push(m);
+    }
     for (const r of inst.rootNodes) r.dispose();
+    const cockpitSrcMat = scene.getMaterialByName("CockpitTrimPBR");
+    if (cockpitSrcMat && !scene.meshes.some((m) => m.material === cockpitSrcMat)) {
+      cockpitSrcMat.dispose(false, false);
+    }
   }
 
   private paintVertsHex(m: Mesh, hex: string): void {
@@ -1735,7 +1763,7 @@ export class Truck {
     const scene = this.scene;
     const metalMat = this.heroMaterials.get("TruckMetallic") ?? null;
     if (!metalMat) return;
-    const attach = (variant: TrailerVariant, mesh: Mesh) => {
+    const attach = (variant: TrailerVariant, mesh: Mesh, register = true) => {
       const bundle = this.trailerBundles.get(variant);
       if (!bundle) { mesh.dispose(false, false); return; }
       mesh.parent = bundle.root;
@@ -1743,98 +1771,184 @@ export class Truck {
       mesh.useVertexColors = true;
       mesh.isPickable = false;
       mesh.receiveShadows = true;
-      this.contractKits.set(variant, mesh);
+      mesh.setEnabled(false);
+      if (register) this.contractKits.set(variant, mesh);
     };
-    // Reefer: cooling unit on front bulkhead (silver housing + dark grille + cyan cold-chain band)
+    // Reefer: front bulkhead cooling unit (silver housing + dark grille + cyan cold-chain band)
     {
       const parts: Mesh[] = [];
-      const housing = MeshBuilder.CreateBox("rkHousing", { width: 1.95, height: 1.18, depth: 0.52 }, scene);
-      housing.position.set(0, 3.28, 0.62);
+      const housing = MeshBuilder.CreateBox("rkHousing", { width: 1.95, height: 1.18, depth: 0.46 }, scene);
+      housing.position.set(0, 3.24, 0.72);
       this.paintVertsHex(housing, "#e3e9ee");
       parts.push(housing);
       for (let i = 0; i < 4; i++) {
         const slat = MeshBuilder.CreateBox(`rkSlat${i}`, { width: 1.55, height: 0.10, depth: 0.06 }, scene);
-        slat.position.set(0, 2.92 + i * 0.22, 0.90);
+        slat.position.set(0, 2.90 + i * 0.22, 0.97);
         this.paintVertsHex(slat, "#222a31");
         parts.push(slat);
       }
-      const band = MeshBuilder.CreateBox("rkBand", { width: 1.98, height: 0.16, depth: 0.55 }, scene);
-      band.position.set(0, 3.72, 0.62);
+      const band = MeshBuilder.CreateBox("rkBand", { width: 1.98, height: 0.16, depth: 0.50 }, scene);
+      band.position.set(0, 3.72, 0.72);
       this.paintVertsHex(band, "#2da6d8");
       parts.push(band);
       const fan = MeshBuilder.CreateCylinder("rkFan", { diameter: 0.78, height: 0.10, tessellation: 16 }, scene);
       fan.rotation.x = Math.PI * 0.5;
-      fan.position.set(0, 3.28, 0.91);
+      fan.position.set(0, 3.24, 0.98);
       this.paintVertsHex(fan, "#3a444d");
       parts.push(fan);
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "trailerSub_reeferUnit";
       attach("reefer", merged);
     }
-    // Container: corner twist-locks + cargo lashing rods + colored cargo-id band
+    // Container: corner twist-lock castings + top amber identification bands (sidewalls stay textured!)
     {
       const parts: Mesh[] = [];
-      for (const sx of [-1.18, 1.18]) {
-        for (const sz of [0.25, -11.55]) {
-          const lock = MeshBuilder.CreateBox(`ckLock_${sx}_${sz}`, { width: 0.22, height: 0.26, depth: 0.22 }, scene);
-          lock.position.set(sx, 1.05, sz);
-          this.paintVertsHex(lock, "#d7a52a");
-          parts.push(lock);
+      for (const sx of [-1.08, 1.08]) {
+        for (const sz of [0.36, -11.72]) {
+          for (const sy of [1.40, 3.94]) {
+            const lock = MeshBuilder.CreateBox(`ckLock_${sx}_${sz}_${sy}`, { width: 0.24, height: 0.20, depth: 0.24 }, scene);
+            lock.position.set(sx, sy, sz);
+            this.paintVertsHex(lock, sy > 2 ? "#3d464e" : "#d7a52a");
+            parts.push(lock);
+          }
         }
       }
-      for (const sx of [-1.265, 1.265]) {
-        for (const lz of [-2.4, -5.6, -8.8]) {
-          const rod = MeshBuilder.CreateBox(`ckRod_${sx}_${lz}`, { width: 0.05, height: 2.35, depth: 0.07 }, scene);
-          rod.position.set(sx, 2.72, lz);
-          this.paintVertsHex(rod, "#c8d0d6");
-          parts.push(rod);
-        }
+      for (const sx of [-1.242, 1.242]) {
+        const band = MeshBuilder.CreateBox(`ckBand_${sx}`, { width: 0.025, height: 0.12, depth: 12.05 }, scene);
+        band.position.set(sx, 3.86, -5.67);
+        this.paintVertsHex(band, "#d4ae3c");
+        parts.push(band);
       }
-      const band = MeshBuilder.CreateBox("ckBand", { width: 2.34, height: 0.18, depth: 11.8 }, scene);
-      band.position.set(0, 4.24, -5.65);
-      this.paintVertsHex(band, "#c2573b");
-      parts.push(band);
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "trailerSub_containerBox";
       attach("container", merged);
     }
-    // Flatbed: bundled contract cargo stack (steel/timber/crates)
+    // Flatbed: three distinct contract cargo configurations (timber, offshore wind tower, power transformer)
     {
-      const parts: Mesh[] = [];
-      const pallet = MeshBuilder.CreateBox("fkPallet", { width: 2.28, height: 0.18, depth: 9.8 }, scene);
-      pallet.position.set(0, 1.72, -5.55);
-      this.paintVertsHex(pallet, "#8a6c46");
-      parts.push(pallet);
-      for (let i = 0; i < 3; i++) {
-        const load = MeshBuilder.CreateBox(`fkLoad${i}`, { width: 2.05, height: 0.52, depth: 2.85 }, scene);
-        load.position.set(0, 2.06, -2.15 - i * 3.1);
-        this.paintVertsHex(load, i % 2 === 0 ? "#c9cfd3" : "#a98455");
-        parts.push(load);
+      const attachFlatbed = (name: string, parts: Mesh[]) => {
+        const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+        merged.name = name;
+        attach("flatbed", merged, false);
+        this.flatbedCargoKits.set(name === "trailerSub_flatbedTimber" ? "timber" : name === "trailerSub_flatbedWind" ? "wind" : "transformer", merged);
+      };
+      // 1) Timber & lumber packs with dunnage and safety-orange ratchet straps
+      {
+        const parts: Mesh[] = [];
+        for (const lz of [-1.6, -3.2, -4.8, -6.4, -8.0, -9.6]) {
+          const dunnage = MeshBuilder.CreateBox(`fkDun${lz}`, { width: 2.1, height: 0.11, depth: 0.14 }, scene);
+          dunnage.position.set(0, 1.51, lz);
+          this.paintVertsHex(dunnage, "#6b5132");
+          parts.push(dunnage);
+        }
+        for (let tier = 0; tier < 3; tier++) {
+          for (const sx of [-0.54, 0.54]) {
+            const pack = MeshBuilder.CreateBox(`fkTimber_${tier}_${sx}`, { width: 0.98, height: 0.30, depth: 9.6 }, scene);
+            pack.position.set(sx, 1.76 + tier * 0.32, -5.65);
+            this.paintVertsHex(pack, tier % 2 === 0 ? "#b08955" : "#9c7645");
+            parts.push(pack);
+          }
+        }
+        for (const sz of [-2.0, -4.9, -7.8, -10.2]) {
+          const strap = MeshBuilder.CreateBox(`fkStrap${sz}`, { width: 2.16, height: 1.16, depth: 0.09 }, scene);
+          strap.position.set(0, 2.08, sz);
+          this.paintVertsHex(strap, "#d97c1e");
+          parts.push(strap);
+        }
+        attachFlatbed("trailerSub_flatbedTimber", parts);
       }
-      for (const sz of [-1.0, -4.9, -8.8, -10.2]) {
-        const strap = MeshBuilder.CreateBox(`fkStrap${sz}`, { width: 2.12, height: 0.62, depth: 0.10 }, scene);
-        strap.position.set(0, 2.08, sz);
-        this.paintVertsHex(strap, "#d97c1e");
-        parts.push(strap);
+      // 2) Offshore wind-tower sections (3 white tubular sections + cradles + orange straps)
+      {
+        const parts: Mesh[] = [];
+        const windTubes: [number, number, string][] = [[-0.48, 2.18, "#eef1f2"], [0.48, 2.18, "#e3e7e9"], [0, 3.28, "#f4f6f7"]];
+        for (const [sx, sy, col] of windTubes) {
+          const tube = MeshBuilder.CreateCylinder(`fkWindTube_${sx}_${sy}`, { diameter: 0.92, height: 9.9, tessellation: 14 }, scene);
+          tube.rotation.x = Math.PI * 0.5;
+          tube.position.set(sx, sy, -5.65);
+          this.paintVertsHex(tube, col);
+          parts.push(tube);
+        }
+        for (const sz of [-1.5, -5.65, -9.8]) {
+          const cradle = MeshBuilder.CreateBox(`fkWindCradle${sz}`, { width: 2.16, height: 1.62, depth: 0.22 }, scene);
+          cradle.position.set(0, 2.04, sz);
+          this.paintVertsHex(cradle, "#c99a1f");
+          parts.push(cradle);
+          const strap = MeshBuilder.CreateBox(`fkWindStrap${sz}`, { width: 2.10, height: 0.09, depth: 0.09 }, scene);
+          strap.position.set(0, 3.30, sz + 0.18);
+          this.paintVertsHex(strap, "#d97c1e");
+          parts.push(strap);
+        }
+        attachFlatbed("trailerSub_flatbedWind", parts);
       }
-      const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
-      merged.name = "trailerSub_flatbedCargo";
-      attach("flatbed", merged);
+      // 3) Power-plant transformer heavy haul (finned tank, porcelain bushings, skid + chains)
+      {
+        const parts: Mesh[] = [];
+        const body = MeshBuilder.CreateBox("fkXfmrBody", { width: 1.98, height: 1.34, depth: 2.86 }, scene);
+        body.position.set(0, 2.14, -5.55);
+        this.paintVertsHex(body, "#55616a");
+        parts.push(body);
+        for (const sx of [-1.08, 1.08]) {
+          const rad = MeshBuilder.CreateBox(`fkXfmrFins${sx}`, { width: 0.18, height: 1.12, depth: 2.40 }, scene);
+          rad.position.set(sx, 2.12, -5.55);
+          this.paintVertsHex(rad, "#6a767f");
+          parts.push(rad);
+        }
+        for (const bz of [-4.55, -5.55, -6.55]) {
+          const bush = MeshBuilder.CreateCylinder(`fkXfmrBush${bz}`, { diameterTop: 0.16, diameterBottom: 0.28, height: 0.68, tessellation: 10 }, scene);
+          bush.position.set(0, 3.15, bz);
+          this.paintVertsHex(bush, "#d8cdb7");
+          parts.push(bush);
+          const cap = MeshBuilder.CreateCylinder(`fkXfmrCap${bz}`, { diameter: 0.18, height: 0.12, tessellation: 8 }, scene);
+          cap.position.set(0, 3.54, bz);
+          this.paintVertsHex(cap, "#b08a3e");
+          parts.push(cap);
+        }
+        const skid = MeshBuilder.CreateBox("fkXfmrSkid", { width: 2.16, height: 0.20, depth: 3.20 }, scene);
+        skid.position.set(0, 1.54, -5.55);
+        this.paintVertsHex(skid, "#393f44");
+        parts.push(skid);
+        for (const sz of [-4.35, -6.75]) {
+          const strap = MeshBuilder.CreateBox(`fkXfmrStrap${sz}`, { width: 2.10, height: 1.48, depth: 0.10 }, scene);
+          strap.position.set(0, 2.20, sz);
+          this.paintVertsHex(strap, "#d97c1e");
+          parts.push(strap);
+        }
+        attachFlatbed("trailerSub_flatbedTransformer", parts);
+      }
+      // Default flatbed kit reference for QA state before any cargo selection
+      const timber = this.flatbedCargoKits.get("timber");
+      if (timber) this.contractKits.set("flatbed", timber);
     }
-    // Tipper: aggregate mound load
+    // Tipper: aggregate crest ridge
     {
       const parts: Mesh[] = [];
-      const mound = MeshBuilder.CreateBox("tkMound", { width: 2.15, height: 0.55, depth: 10.6 }, scene);
-      mound.position.set(0, 2.85, -5.7);
-      this.paintVertsHex(mound, "#8d8b86");
-      parts.push(mound);
-      const top = MeshBuilder.CreateBox("tkTop", { width: 1.72, height: 0.30, depth: 8.8 }, scene);
-      top.position.set(0, 3.18, -5.7);
+      const ridge = MeshBuilder.CreateBox("tkMound", { width: 1.46, height: 0.26, depth: 8.4 }, scene);
+      ridge.position.set(0, 3.37, -5.7);
+      this.paintVertsHex(ridge, "#8d8b86");
+      parts.push(ridge);
+      const top = MeshBuilder.CreateBox("tkTop", { width: 1.08, height: 0.18, depth: 7.2 }, scene);
+      top.position.set(0, 3.53, -5.7);
       this.paintVertsHex(top, "#a09c94");
       parts.push(top);
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "trailerSub_tipperLoad";
       attach("tipper", merged);
+    }
+    // ISO tank: rear manifold & stainless valve cabinet + hazard placard frame
+    {
+      const parts: Mesh[] = [];
+      const cab = MeshBuilder.CreateBox("tkValveCab", { width: 0.62, height: 0.56, depth: 0.40 }, scene);
+      cab.position.set(0, 1.62, 0.68);
+      this.paintVertsHex(cab, "#59646c");
+      parts.push(cab);
+      for (const sx of [-0.30, 0.30]) {
+        const pipe = MeshBuilder.CreateCylinder(`tkValvePipe${sx}`, { diameter: 0.10, height: 0.88, tessellation: 8 }, scene);
+        pipe.position.set(sx, 2.20, 0.84);
+        this.paintVertsHex(pipe, "#b9c0c6");
+        parts.push(pipe);
+      }
+      const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+      merged.name = "trailerSub_tankValve";
+      attach("iso_tank", merged);
     }
   }
 
@@ -1846,8 +1960,21 @@ export class Truck {
     modifiers: readonly string[],
   ): void {
     this.activeTrailerVariant = variant;
+    if (variant === "flatbed") {
+      const txt = `${cargoZh} ${cargoEn}`.toLowerCase();
+      this.activeFlatbedCargo = (txt.includes("風機") || txt.includes("風塔") || txt.includes("葉片") || txt.includes("turbine") || txt.includes("blade") || txt.includes("tower"))
+        ? "wind"
+        : (txt.includes("變壓") || txt.includes("機械") || txt.includes("重件") || txt.includes("transformer") || txt.includes("machinery"))
+          ? "transformer"
+          : "timber";
+      const selected = this.flatbedCargoKits.get(this.activeFlatbedCargo);
+      if (selected) this.contractKits.set("flatbed", selected);
+    }
     for (const [v, mesh] of this.contractKits) {
       mesh.setEnabled(v === variant);
+    }
+    for (const [name, mesh] of this.flatbedCargoKits) {
+      mesh.setEnabled(variant === "flatbed" && name === this.activeFlatbedCargo);
     }
     // Tint variant cargo kit for contract class (cold chain cyan, fragile amber, heavy dark steel, oversize red).
     const kit = this.contractKits.get(variant);
@@ -1892,11 +2019,12 @@ export class Truck {
     const scene = this.scene;
     const atlas = SignAtlas.forScene(scene);
     const planes: Mesh[] = [];
-    const px = variant === "container" || variant === "reefer" ? 1.298 : 1.31;
-    const py = variant === "container" || variant === "reefer" ? 1.58 : 1.72;
-    const pz = variant === "container" || variant === "reefer" ? -3.3 : -5.5;
+    const px = variant === "reefer" ? 1.286 : variant === "container" ? 1.236 : variant === "tipper" ? 1.252 : variant === "iso_tank" ? 1.145 : 1.31;
+    const py = variant === "reefer" || variant === "container" ? 1.58 : variant === "iso_tank" ? 2.35 : 1.72;
+    const pz = variant === "container" || variant === "reefer" ? -3.3 : variant === "iso_tank" ? -5.35 : -5.5;
+    const lw = variant === "iso_tank" ? 1.7 : 2.6;
     for (const sx of [-1, 1]) {
-      const p = MeshBuilder.CreatePlane(`trailerCargoLabel_${sx}`, { width: 2.6, height: 0.46 }, scene);
+      const p = MeshBuilder.CreatePlane(`trailerCargoLabel_${sx}`, { width: lw, height: 0.46 }, scene);
       atlas.applyDynamicSlot(p, "cargo:current", (ctx, w, h) => {
         ctx.fillStyle = "#0e2233";
         ctx.fillRect(0, 0, w, h);
@@ -1955,38 +2083,107 @@ export class Truck {
     const bodyMeshes: Mesh[] = [];
     const lgMeshes: Mesh[] = [];
 
+    const trailerAtlasMat = getPhase8AtlasMaterial(scene, "trailer").material;
+    const rawBodyMeshes: Mesh[] = [];
+    const seenSrcMats = new Set<Material>();
     for (const m of this.extractNodeMeshes(inst.rootNodes, "TrailerBody")) {
-      m.material = this.resolveSharedHeroMaterial(m.material);
-      m.parent = bodyWrap;
+      // Phase 8: shared 2048² weathered trailer PBR atlas (corrugated reefer wall,
+      // rear barn doors, container steel, timber deck, tank stainless, hardware).
+      const srcMat = m.material;
+      if (srcMat && srcMat !== trailerAtlasMat && !seenSrcMats.has(srcMat)) {
+        seenSrcMats.add(srcMat);
+        srcMat.dispose(false, false);
+      }
+      m.material = trailerAtlasMat;
+      m.useVertexColors = true;
+      m.parent = null;
       m.receiveShadows = true;
       m.isPickable = false;
-      bodyMeshes.push(m);
+      rawBodyMeshes.push(m);
+    }
+    // Merge TrailerBody + Doors + Hardware into one draw call (shared atlas material).
+    if (rawBodyMeshes.length > 1) {
+      const mergedBody = Mesh.MergeMeshes(rawBodyMeshes, true, true, undefined, false, false);
+      if (mergedBody) {
+        mergedBody.name = `tlBodyMerged_${variant}`;
+        mergedBody.material = trailerAtlasMat;
+        mergedBody.useVertexColors = true;
+        mergedBody.parent = bodyWrap;
+        mergedBody.receiveShadows = true;
+        mergedBody.isPickable = false;
+        bodyMeshes.push(mergedBody);
+      } else {
+        for (const m of rawBodyMeshes) { m.parent = bodyWrap; bodyMeshes.push(m); }
+      }
+    } else if (rawBodyMeshes.length === 1) {
+      rawBodyMeshes[0].parent = bodyWrap;
+      bodyMeshes.push(rawBodyMeshes[0]);
     }
     for (const m of this.extractNodeMeshes(inst.rootNodes, "TrailerLandingGear")) {
-      m.material = this.resolveSharedHeroMaterial(m.material);
+      const srcMat = m.material;
+      if (srcMat && srcMat !== trailerAtlasMat && !seenSrcMats.has(srcMat)) {
+        seenSrcMats.add(srcMat);
+        srcMat.dispose(false, false);
+      }
+      m.material = trailerAtlasMat;
+      m.useVertexColors = true;
       m.parent = lgWrap;
       m.receiveShadows = true;
       m.isPickable = false;
       lgMeshes.push(m);
     }
 
-    // Crisp Taiwan fleet side livery decal panels on reefer & container variants (only 1 shared mat per variant!)
+    // Compact fleet brand decal strips (SignAtlas shared material, 0 extra materials)
+    // leaving the weathered corrugated sidewall & locking hardware clearly visible!
     const spec = TRAILER_VARIANT_SPECS[variant];
     if (spec.hasSideLiveryPanel) {
-      const livMat = buildVariantLiveryMat(scene, variant);
-      const panelX = variant === "reefer" ? 1.288 : 1.236;
-      const panelY = variant === "reefer" ? 2.66 : 2.74;
-      const panelW = variant === "reefer" ? 10.6 : 9.4;
-      const panelH = variant === "reefer" ? 2.18 : 2.05;
+      const atlas = SignAtlas.forScene(scene);
+      const panelX = variant === "reefer" ? 1.286 : 1.236;
+      const panelY = variant === "reefer" ? 2.16 : 2.26;
+      const panelW = variant === "reefer" ? 4.1 : 3.8;
+      const panelH = variant === "reefer" ? 0.56 : 0.52;
+      const liveryParts: Mesh[] = [];
       for (const sx of [-1, 1]) {
         const panel = MeshBuilder.CreatePlane(`tlLivery_${variant}_${sx > 0 ? "R" : "L"}`, { width: panelW, height: panelH }, scene);
-        panel.material = livMat;
-        panel.position.set(sx * panelX, panelY, -5.66);
+        atlas.applySlot(panel, `trailerlivery:${variant}`, (ctx, w, h) => {
+          if (variant === "reefer") {
+            ctx.fillStyle = "#f2f4f1"; ctx.fillRect(0, 0, w, h);
+            ctx.fillStyle = "#0b5e36"; ctx.fillRect(0, 0, 18, h);
+            ctx.fillStyle = "#d7a62a"; ctx.fillRect(18, 0, 7, h);
+            ctx.fillStyle = "#0a3f26";
+            ctx.textAlign = "left"; ctx.textBaseline = "middle";
+            ctx.font = '900 48px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+            ctx.fillText(`${spec.liveryTitleZh}`, 40, h * 0.40);
+            ctx.font = "bold 22px system-ui,sans-serif";
+            ctx.fillStyle = "#2d5a45";
+            ctx.fillText("RONG-LIAN COLD CHAIN", 42, h * 0.76);
+          } else {
+            ctx.fillStyle = "#0c5142"; ctx.fillRect(0, 0, w, h);
+            ctx.strokeStyle = "#e8f4ee"; ctx.lineWidth = 5; ctx.strokeRect(4, 4, w - 8, h - 8);
+            ctx.fillStyle = "#f4f7f3"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            ctx.font = '900 44px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+            ctx.fillText(`${spec.liveryTitleZh} · TWEC`, w / 2, h * 0.42);
+            ctx.font = "bold 20px system-ui,sans-serif";
+            ctx.fillStyle = "#bfe3d5";
+            ctx.fillText(spec.liverySubZh, w / 2, h * 0.76);
+          }
+        });
+        panel.position.set(sx * panelX, panelY, -4.10);
         panel.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
-        panel.parent = vRoot;
+        panel.parent = null;
         panel.isPickable = false;
-        panel.receiveShadows = true;
-        bodyMeshes.push(panel);
+        panel.receiveShadows = false;
+        liveryParts.push(panel);
+      }
+      const mergedLivery = liveryParts.length > 1
+        ? Mesh.MergeMeshes(liveryParts, true, true, undefined, false, false)
+        : liveryParts[0] ?? null;
+      if (mergedLivery) {
+        mergedLivery.name = `tlLiveryMerged_${variant}`;
+        mergedLivery.parent = vRoot;
+        mergedLivery.isPickable = false;
+        mergedLivery.receiveShadows = false;
+        bodyMeshes.push(mergedLivery);
       }
     }
 
@@ -2134,8 +2331,11 @@ export class Truck {
     for (const [k, kit] of this.contractKits) {
       kit.setEnabled(k === valid);
     }
+    for (const [name, kit] of this.flatbedCargoKits) {
+      kit.setEnabled(valid === "flatbed" && name === this.activeFlatbedCargo);
+    }
 
-    // Hide the high rear fleet sign on flatbed/tipper open-top trailers so it doesn't float in midair!
+    // Hide the high rear fleet sign on flatbed/tipper/tank open-top trailers so it doesn't float in midair!
     const rearSign = this.trailerRoot.getChildMeshes(false).find((m) => m.name === "trailerRearSign");
     if (rearSign) rearSign.setEnabled(valid === "reefer" || valid === "container");
 
