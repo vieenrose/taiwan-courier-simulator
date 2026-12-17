@@ -138,6 +138,37 @@ export class MaterialRegistry {
     };
   }
 
+  /**
+   * Phase 8: drop cached materials that are no longer referenced by any scene mesh
+   * (e.g. one-off solid colours baked into shared vertex-colour batches). Safe to
+   * call after chunk builds; future getOrCreate/getSolid calls recreate on demand.
+   */
+  disposeUnused(protectedMats: readonly Material[] = []): number {
+    if (!this.scene) return 0;
+    const used = new Set<Material>();
+    for (const mesh of this.scene.meshes) {
+      const mat = mesh.material;
+      if (!mat) continue;
+      if (Array.isArray(mat)) for (const m of mat) used.add(m);
+      else used.add(mat);
+      if (mesh.subMeshes) {
+        for (const sm of mesh.subMeshes) {
+          const smMat = typeof sm.getMaterial === "function" ? sm.getMaterial(false) : null;
+          if (smMat) used.add(smMat);
+        }
+      }
+    }
+    const keep = new Set<Material>(protectedMats);
+    let disposed = 0;
+    for (const [key, mat] of Array.from(this.cache.entries())) {
+      if (keep.has(mat) || used.has(mat)) continue;
+      this.cache.delete(key);
+      mat.dispose(false, false);
+      disposed++;
+    }
+    return disposed;
+  }
+
   clear(): void {
     this.cache.clear();
     this.hits = 0;

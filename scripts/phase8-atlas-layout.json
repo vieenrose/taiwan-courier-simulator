@@ -1,0 +1,39 @@
+{
+  "size": 2048,
+  "interior": {
+    "vinyl":         { "rect": [0.0, 0.0, 0.5, 0.5],   "kind": "vinyl",        "rough": 0.82, "metal": 0.02 },
+    "brushedMetal":  { "rect": [0.5, 0.0, 0.75, 0.25], "kind": "brushed",      "rough": 0.34, "metal": 0.88 },
+    "softPlastic":   { "rect": [0.75, 0.0, 1.0, 0.25], "kind": "softPlastic",  "rough": 0.68, "metal": 0.02 },
+    "switchPanel":   { "rect": [0.5, 0.25, 0.75, 0.5], "kind": "switchPanel",  "rough": 0.52, "metal": 0.12 },
+    "leatherWheel":  { "rect": [0.75, 0.25, 1.0, 0.5], "kind": "leather",      "rough": 0.58, "metal": 0.02 },
+    "hornPad":       { "rect": [0.5, 0.5, 0.75, 0.75], "kind": "hornPad",      "rough": 0.66, "metal": 0.03 },
+    "ventGrille":    { "rect": [0.75, 0.5, 1.0, 0.75], "kind": "vent",         "rough": 0.55, "metal": 0.18 },
+    "headliner":     { "rect": [0.0, 0.5, 0.25, 0.75], "kind": "fabric",       "rough": 0.92, "metal": 0.0 },
+    "seatFabric":    { "rect": [0.25, 0.5, 0.5, 0.75], "kind": "seat",         "rough": 0.88, "metal": 0.0 },
+    "gaugeGlass":    { "rect": [0.5, 0.75, 0.75, 1.0], "kind": "gaugeGlass",   "rough": 0.14, "metal": 0.08 },
+    "chrome":        { "rect": [0.75, 0.75, 1.0, 1.0], "kind": "chrome",       "rough": 0.18, "metal": 0.96 },
+    "dashTrim":      { "rect": [0.0, 0.75, 0.25, 1.0], "kind": "dashTrim",     "rough": 0.46, "metal": 0.42 },
+    "amberGlow":     { "rect": [0.25, 0.75, 0.5, 1.0], "kind": "amberGlow",    "rough": 0.35, "metal": 0.08 }
+  },
+  "trailer": {
+    "reeferSide":    { "rect": [0.0, 0.0, 0.5, 0.5],   "kind": "reefer",       "rough": 0.48, "metal": 0.18 },
+    "rearDoors":     { "rect": [0.5, 0.0, 1.0, 0.5],   "kind": "rearDoors",    "rough": 0.50, "metal": 0.20 },
+    "containerSide": { "rect": [0.0, 0.5, 0.5, 1.0],   "kind": "container",    "rough": 0.55, "metal": 0.35 },
+    "flatbedDeck":   { "rect": [0.5, 0.5, 0.75, 0.75], "kind": "flatbed",      "rough": 0.86, "metal": 0.02 },
+    "tankSteel":     { "rect": [0.75, 0.5, 1.0, 0.75], "kind": "tank",         "rough": 0.26, "metal": 0.88 },
+    "hardwareDark":  { "rect": [0.5, 0.75, 0.75, 1.0], "kind": "hardware",     "rough": 0.62, "metal": 0.55 },
+    "safetyTape":    { "rect": [0.75, 0.75, 1.0, 1.0], "kind": "safetyTape",   "rough": 0.42, "metal": 0.22 }
+  },
+  "vehicle": {
+    "paint":         { "rect": [0.0, 0.0, 0.5, 0.5],   "kind": "paint",        "rough": 0.27, "metal": 0.28 },
+    "glass":         { "rect": [0.5, 0.0, 0.75, 0.25], "kind": "glass",        "rough": 0.07, "metal": 0.12 },
+    "tireTread":     { "rect": [0.75, 0.0, 1.0, 0.25], "kind": "tire",         "rough": 0.93, "metal": 0.0 },
+    "chromeAlloy":   { "rect": [0.5, 0.25, 0.75, 0.5],"kind": "alloy",        "rough": 0.20, "metal": 0.94 },
+    "lampWhite":     { "rect": [0.75, 0.25, 1.0, 0.5],"kind": "lampWhite",    "rough": 0.12, "metal": 0.25 },
+    "lampRed":       { "rect": [0.5, 0.5, 0.75, 0.75], "kind": "lampRed",      "rough": 0.16, "metal": 0.20 },
+    "darkPlastic":   { "rect": [0.0, 0.5, 0.5, 0.75],  "kind": "darkPlastic",  "rough": 0.74, "metal": 0.04 },
+    "corrugatedBed": { "rect": [0.75, 0.5, 1.0, 0.75], "kind": "corrugated",   "rough": 0.50, "metal": 0.45 },
+    "scooterPlastic":{ "rect": [0.5, 0.75, 0.75, 1.0], "kind": "scooterPlastic","rough": 0.38,"metal": 0.10 },
+    "seatLeather":   { "rect": [0.75, 0.75, 1.0, 1.0], "kind": "seatLeather",  "rough": 0.62, "metal": 0.02 }
+  }
+}
