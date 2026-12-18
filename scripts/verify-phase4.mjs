@@ -15,7 +15,7 @@
 //
 // Usage: npx vite build --base ./ && node scripts/verify-phase4.mjs
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { extname, resolve } from "node:path";
@@ -689,6 +689,7 @@ try {
   console.error("HARNESS ERROR:", e?.message || e);
 } finally {
   try { ws?.close(); } catch {}
+  try { spawnSync("pkill", ["-9", "-f", PROFILE_DIR]); } catch {}
   try { chrome.kill("SIGKILL"); } catch {}
   try { server.close(); } catch {}
   try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch {}

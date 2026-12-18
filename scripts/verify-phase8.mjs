@@ -338,13 +338,20 @@ try {
 
   await ev(`window.__tts.setPaused(false)`);
   await sleep(350);
-  const raAfter = await ev(`(() => {
-    const root = document.getElementById('tts-ui');
-    const sels = ["#paused","#worldMapModal","#freightMarketModal","#garageModal","#careerModal","#citationModal","#seatAdjustModal","#summary","#dockChoiceModal"];
-    const open = [];
-    for (const q of sels) { const el = document.querySelector(q); if (!el) continue; const cs = getComputedStyle(el); if (cs.display !== 'none') open.push(q + ':' + cs.display + '/' + el.style.display); }
-    return { ra: getComputedStyle(document.getElementById('routeAdvisor')).display, cls: root?.classList.contains('modals-open'), open };
-  })()`);
+  // Phase 9: poll briefly for the next rendered HUD frame to clear `cab-clean`/modal mask
+  // (headless High FPS can dip under ~5 fps on contended runs; assertion unchanged).
+  let raAfter = null;
+  for (let i = 0; i < 12; i++) {
+    raAfter = await ev(`(() => {
+      const root = document.getElementById('tts-ui');
+      const sels = ["#paused","#worldMapModal","#freightMarketModal","#garageModal","#careerModal","#citationModal","#seatAdjustModal","#summary","#dockChoiceModal"];
+      const open = [];
+      for (const q of sels) { const el = document.querySelector(q); if (!el) continue; const cs = getComputedStyle(el); if (cs.display !== 'none') open.push(q + ':' + cs.display + '/' + el.style.display); }
+      return { ra: getComputedStyle(document.getElementById('routeAdvisor')).display, cls: root?.classList.contains('modals-open'), open };
+    })()`);
+    if (raAfter.ra !== "none" && !raAfter.cls) break;
+    await sleep(250);
+  }
   check("Route Advisor returns after closing Settings modal",
     raAfter.ra !== "none" && !raAfter.cls, JSON.stringify(raAfter));
 

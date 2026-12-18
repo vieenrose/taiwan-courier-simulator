@@ -11,7 +11,7 @@
 // (fix-steer-*: steering-direction regression — start / pressing-left /
 // pressing-right mid-turn, captured in the screen-relative steer section).
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import http from "node:http";
 
@@ -623,6 +623,7 @@ try {
   try { console.log(JSON.stringify({ results, pageErrors: pageErrors.slice(0, 10) }, null, 2)); } catch {}
 } finally {
   try { ws?.close(); } catch {}
+  try { spawnSync("pkill", ["-9", "-f", PROFILE_DIR]); } catch {}
   try { chrome.kill("SIGKILL"); } catch {}
   try { preview.kill("SIGKILL"); } catch {}
   try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch {}

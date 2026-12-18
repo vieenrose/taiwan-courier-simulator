@@ -23,7 +23,7 @@
 //
 // Usage: npx vite build --base ./ && node scripts/verify-phase5.mjs
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { extname, join, resolve } from "node:path";
@@ -236,8 +236,10 @@ try {
       maxDC < 350, `chase=${chaseP.dcAvg}/${chaseP.dcMax} cab=${cabP.dcAvg}/${cabP.dcMax} fps=${chaseP.fpsAvg}/${cabP.fpsAvg}`);
     check(`[${preset}] Materials < 95 (and < 90)`,
       chaseP.materials < 95 && cabP.materials < 95, `materials=${chaseP.materials}`);
-    check(`[${preset}] Zero sphere/icosphere lollipop tree meshes & 5 alpha-tested foliage species active`,
-      sphereTrees.length === 0 && chaseP.foliage?.speciesCount === 5 && chaseP.foliage?.totalInstances > 100,
+    // Phase 9 superseded legacy assertion: added tropical `palm` species alongside the original 5
+    // (banyan/acacia/betelPalm/screwpine/bamboo) -> 5+ alpha-cutout species expected.
+    check(`[${preset}] Zero sphere/icosphere lollipop tree meshes & 5+ alpha-tested foliage species active`,
+      sphereTrees.length === 0 && chaseP.foliage?.speciesCount >= 5 && chaseP.foliage?.totalInstances > 100,
       `sphereTrees=${sphereTrees.length} species=${chaseP.foliage?.speciesCount} totalTrees=${chaseP.foliage?.totalInstances} (lod0=${chaseP.foliage?.lod0Count},lod1=${chaseP.foliage?.lod1Count},lod2=${chaseP.foliage?.lod2Count})`);
 
     if (preset === "medium" || preset === "high") {
@@ -614,6 +616,7 @@ try {
   if (failures > 0) process.exitCode = 1;
 } finally {
   try { ws?.close(); } catch { /* ignore */ }
+  try { spawnSync("pkill", ["-9", "-f", PROFILE_DIR]); } catch { /* ignore */ }
   try { chrome.kill("SIGTERM"); } catch { /* ignore */ }
   try { server.close(); } catch { /* ignore */ }
   try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch { /* ignore */ }

@@ -16,7 +16,7 @@
 //
 // Usage: npx vite build --base ./ && node scripts/verify-phase2.mjs
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import http from "node:http";
 
@@ -575,6 +575,7 @@ try {
   console.log(JSON.stringify({ results, pageErrors }, null, 2));
 } finally {
   try { ws?.close(); } catch {}
+  try { spawnSync("pkill", ["-9", "-f", PROFILE_DIR]); } catch {}
   try { chrome.kill("SIGKILL"); } catch {}
   try { preview.kill("SIGKILL"); } catch {}
   try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch {}

@@ -15,7 +15,7 @@
 //
 // Usage: npx vite build --base ./ && node scripts/verify-phase3.mjs
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { extname, join, resolve } from "node:path";
@@ -506,6 +506,7 @@ try {
   if (failures > 0) process.exitCode = 1;
 } finally {
   try { ws?.close(); } catch { /* ignore */ }
+  try { spawnSync("pkill", ["-9", "-f", PROFILE_DIR]); } catch { /* ignore */ }
   try { chrome.kill("SIGTERM"); } catch { /* ignore */ }
   try { server.close(); } catch { /* ignore */ }
   try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
