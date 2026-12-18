@@ -30,7 +30,8 @@ import type {
   RouteResult,
   RoadRouteCode,
 } from "./world/roadGraph";
-import { isGuardrailGapped, setRoadSurfaceWetness } from "./world/roadMeshBuilder";
+import { isGuardrailGapped } from "./world/roadMeshBuilder";
+import { setSurfaceWetness } from "./engine/wetSurfaces";
 import type { SkyAtmosphereState } from "./sky";
 import { TerrainField } from "./world/terrainField";
 import { buildOceanSystem, type OceanSystem } from "./world/oceanSystem";
@@ -853,6 +854,11 @@ export class World implements IWorldMap {
     this.chunkStreamer.setActiveDepot(depotId);
   }
 
+  /** Phase 10: sync owned-garage fascia signs, warm lighting & 1→3 bay markers in the 3D world. */
+  setOwnedGarages(owned: readonly string[], slots: Readonly<Record<string, number>>, companyName: string): void {
+    this.chunkStreamer.setOwnedGarages(owned, slots, companyName);
+  }
+
   setActiveDockingBay(bay: DockingBayPose | null, colorHex = "#ffb32c", aligned = false): void {
     this.chunkStreamer.setActiveDockingBay(bay, colorHex, aligned);
   }
@@ -1036,12 +1042,12 @@ export class World implements IWorldMap {
 
   private lastAtmosphere?: SkyAtmosphereState;
 
-  setAtmosphereAndWeather(atmo: SkyAtmosphereState, rainIntensity: number): void {
+  setAtmosphereAndWeather(atmo: SkyAtmosphereState, rainIntensity: number, wetness?: number): void {
     this.lastAtmosphere = atmo;
     const night01 = Math.max(0, Math.min(1, 1 - atmo.dayFactor * 1.25));
     this.chunkStreamer.setNightFactor(night01);
     SignAtlas.forScene(this.scene).setNightGlow(night01);
-    setRoadSurfaceWetness(this.scene, rainIntensity);
+    setSurfaceWetness(this.scene, wetness ?? rainIntensity);
   }
 
   getFoliageStats() {

@@ -27,6 +27,11 @@ export interface WeatherRainStats {
   readonly clearedByWipersCount: number;
   readonly clearedRatio: number;
   readonly wetGripFactor: number;
+  /** Phase 10: wiped-arc contrast diagnostics. */
+  readonly wipedArcCoverage: number;
+  readonly droppedInsideWipedArcSkipped: number;
+  readonly wiperMode: string;
+  readonly wiperActive: boolean;
 }
 
 /**
@@ -55,6 +60,8 @@ export class WeatherRainSystem {
   private prevWiperR = 0;
   private totalSpawnedRecent = 0;
   private totalClearedByWipers = 0;
+  private droppedInsideWipedArcSkipped = 0;
+  private lastWiperMode: WiperMode = "off";
   private rngState = 24681357;
 
   constructor(scene: Scene, cabGroup: TransformNode) {
@@ -269,6 +276,61 @@ export class WeatherRainSystem {
     return ang >= lo && ang <= hi;
   }
 
+  /** Screen-space wiper fan test for the 1024×512 windshield droplet canvas. */
+  private inWipedScreenFan(x: number, y: number): boolean {
+    const H = this.H;
+    const pivots = [242, 512, 782];
+    const halfAngle = 0.66;
+    const rMax = 492;
+    for (const px of pivots) {
+      const dx = x - px;
+      const dy = y - (H + 34);
+      const dist = Math.hypot(dx, dy);
+      if (dist < 26 || dist > rMax) continue;
+      const ang = Math.atan2(dx, -dy); // 0 = straight up, + = right
+      if (Math.abs(ang) <= halfAngle) return true;
+    }
+    return false;
+  }
+
+  private wipedArcCoverageFraction(): number {
+    let inside = 0, total = 0;
+    for (let y = 8; y < this.H; y += 32) {
+      for (let x = 8; x < this.W; x += 32) {
+        total++;
+        if (this.inWipedScreenFan(x, y)) inside++;
+      }
+    }
+    return total > 0 ? +(inside / total).toFixed(3) : 0;
+  }
+
+  /** QA hook: sample windshield overlay canvas alpha inside wiped arcs vs wet glass. */
+  sampleWindshieldStats(): { wipedAlpha: number; wetAlpha: number; contrast: number; wipedCoverage: number } {
+    const W = this.W, H = this.H;
+    let img: ImageData;
+    try {
+      img = this.wsCtx.getImageData(0, 0, W, H);
+    } catch {
+      return { wipedAlpha: 0, wetAlpha: 0, contrast: 0, wipedCoverage: this.wipedArcCoverageFraction() };
+    }
+    let wipedSum = 0, wipedN = 0, wetSum = 0, wetN = 0;
+    for (let y = 6; y < H; y += 8) {
+      for (let x = 6; x < W; x += 8) {
+        const a = img.data[(y * W + x) * 4 + 3];
+        if (this.inWipedScreenFan(x, y)) { wipedSum += a; wipedN++; }
+        else { wetSum += a; wetN++; }
+      }
+    }
+    const wipedAlpha = wipedN ? wipedSum / wipedN / 255 : 0;
+    const wetAlpha = wetN ? wetSum / wetN / 255 : 0;
+    return {
+      wipedAlpha: +wipedAlpha.toFixed(4),
+      wetAlpha: +wetAlpha.toFixed(4),
+      contrast: +(wetAlpha - wipedAlpha).toFixed(4),
+      wipedCoverage: this.wipedArcCoverageFraction(),
+    };
+  }
+
   update(
     dt: number,
     cameraPos: Vector3,
@@ -280,6 +342,7 @@ export class WeatherRainSystem {
     speedMps: number,
   ): void {
     const rain = this.rainIntensity;
+    this.lastWiperMode = wiperMode;
     if (rain < 0.02) {
       this.streakMesh.setEnabled(false);
       this.windshieldMesh.setEnabled(false);
@@ -370,42 +433,65 @@ export class WeatherRainSystem {
     ctx.fillStyle = mist;
     ctx.fillRect(0, 0, W, H);
 
-    // Carve clean crystal-clear swept wiper fan arcs when wipers are active!
-    if (wiperMode !== "off") {
+    // Phase 10: carve crystal-clear swept wiper fan arcs (3 articulated wiper arms) with
+    // strong contrast against the un-wiped wet glass corners.
+    const wipersOn = wiperMode !== "off";
+    const pivots = [242, 512, 782];
+    const fanHalfAngle = 0.66;
+    const fanRMax = 492;
+    if (wipersOn) {
       ctx.save();
       ctx.globalCompositeOperation = "destination-out";
-      for (const px of [264, 710]) {
+      for (const px of pivots) {
+        const py = H + 34;
+        const aStart = -Math.PI / 2 - fanHalfAngle;
+        const aEnd = -Math.PI / 2 + fanHalfAngle;
         ctx.beginPath();
-        ctx.moveTo(px, H + 20);
-        ctx.arc(px, H + 20, 450, -Math.PI + 0.32, -0.06, false);
+        ctx.moveTo(px, py);
+        ctx.arc(px, py, fanRMax, aStart, aEnd, false);
         ctx.closePath();
-        ctx.fillStyle = "rgba(0,0,0,0.85)";
+        ctx.fillStyle = "rgba(0,0,0,0.94)";
         ctx.fill();
       }
       ctx.restore();
 
-      // Delicate beaded water ridge along outer arc radius of swept wiper fans
-      ctx.strokeStyle = `rgba(218, 232, 244, ${0.28 * this.rainIntensity})`;
-      ctx.lineWidth = 2.4;
-      for (const px of [264, 710]) {
+      // Delicate beaded water ridge along outer arc radius of each swept fan
+      ctx.strokeStyle = `rgba(222, 236, 248, ${0.34 * this.rainIntensity})`;
+      ctx.lineWidth = 2.6;
+      for (const px of pivots) {
+        const py = H + 34;
         ctx.beginPath();
-        ctx.arc(px, H + 20, 450, -Math.PI + 0.34, -0.08, false);
+        ctx.arc(px, py, fanRMax, -Math.PI / 2 - fanHalfAngle + 0.02, -Math.PI / 2 + fanHalfAngle - 0.02, false);
         ctx.stroke();
       }
       // Subtle swept water streak right behind moving blades
-      ctx.strokeStyle = `rgba(225, 238, 250, ${0.22 * this.rainIntensity})`;
-      ctx.lineWidth = 2.6;
-      for (const [px, ang] of [[264, curL], [710, curR]] as const) {
+      ctx.strokeStyle = `rgba(232, 244, 255, ${0.30 * this.rainIntensity})`;
+      ctx.lineWidth = 3.0;
+      for (const [px, ang] of [[242, curL], [512, (curL + curR) * 0.5], [782, curR]] as const) {
+        const py = H + 34;
+        const a = -Math.PI / 2 + (ang - 1.0) * 0.55 + (px === 782 ? 0.18 : px === 242 ? -0.18 : 0);
         ctx.beginPath();
-        ctx.moveTo(px + Math.cos(ang) * 60, H + 20 - Math.sin(ang) * 60);
-        ctx.lineTo(px + Math.cos(ang) * 448, H + 20 - Math.sin(ang) * 448);
+        ctx.moveTo(px + Math.cos(a) * 42, py + Math.sin(a) * 42);
+        ctx.lineTo(px + Math.cos(a) * fanRMax, py + Math.sin(a) * fanRMax);
         ctx.stroke();
       }
     }
 
-    // Paint fine realistic refracting raindrops & thin vertical gravity rivulets (never oversized bubbles!)
+    // Paint fine realistic refracting raindrops & thin vertical gravity rivulets.
+    // When wipers are active, beads inside the already-wiped fan arcs are reduced to a
+    // faint damp film so the contrast between wiped glass and wet corners is unmistakable.
     for (let i = 0; i < this.drops.length; i++) {
       const d = this.drops[i];
+      if (wipersOn && this.inWipedScreenFan(d.x, d.y)) {
+        this.droppedInsideWipedArcSkipped++;
+        if (i % 3 === 0) {
+          ctx.fillStyle = "rgba(190, 214, 232, 0.10)";
+          ctx.beginPath();
+          ctx.ellipse(d.x, d.y, d.r * 0.55, d.r * 0.7, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        continue;
+      }
       if (d.streak > 6) {
         const tg = ctx.createLinearGradient(d.x, d.y - d.streak, d.x, d.y);
         tg.addColorStop(0, "rgba(195,216,232,0)");
@@ -445,6 +531,10 @@ export class WeatherRainSystem {
       clearedByWipersCount: this.totalClearedByWipers,
       clearedRatio: +Math.min(1, this.totalClearedByWipers / denom).toFixed(3),
       wetGripFactor: +this.getWetGripFactor().toFixed(3),
+      wipedArcCoverage: this.wipedArcCoverageFraction(),
+      droppedInsideWipedArcSkipped: this.droppedInsideWipedArcSkipped,
+      wiperMode: this.lastWiperMode,
+      wiperActive: this.lastWiperMode !== "off",
     };
   }
 }

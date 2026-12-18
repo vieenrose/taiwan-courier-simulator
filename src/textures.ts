@@ -5,6 +5,7 @@ import {
 import { USE_PBR, USE_DENSE_SCENERY } from "./quality";
 import { MaterialRegistry } from "./engine/materialRegistry";
 import { resolveAssetUrl } from "./engine/assetManager";
+import { registerWetSurface, WET_PROFILES } from "./engine/wetSurfaces";
 
 /**
  * Procedural canvas texture sets (v2) upgraded by the v5 material pass.
@@ -1432,6 +1433,7 @@ export function depotApronMaterial(scene: Scene, name = "depotApronA"): SurfaceM
     roughness: 0.9, roughContrast: 0.24, normalStrength: 2.4, bumpLevel: 0.65, envIntensity: 0.45,
   });
   mat.name = name + "Mat";
+  registerWetSurface(scene, mat, WET_PROFILES.depotConcrete);
   void attachGeneratedPbrDetail(scene, mat, ["concrete-wall", "concrete-wall-seamless", "concrete"], {
     roughness: 0.92, roughContrast: 0.2, normalStrength: 2.2, bumpLevel: 0.6,
     uScale: 4, vScale: 4, scale: 4, alpha: 0.35, blendMode: "soft-light",

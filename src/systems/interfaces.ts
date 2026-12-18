@@ -85,7 +85,8 @@ export interface IJobSystem {
   accruedPenaltyNT(sim?: SimSnapshotForJob): number;
 }
 
-export type AudioSfxKind = "collision" | "ui" | "fine" | "deliver" | "airBrake" | "couple" | "shift" | "blinker" | "gpsChime" | "shutter";
+export type AudioSfxKind = "collision" | "ui" | "fine" | "deliver" | "airBrake" | "couple" | "shift" | "blinker" | "gpsChime" | "shutter"
+  | "jointThump" | "parkingBrake" | "wiperSwipe" | "beamClick";
 
 export interface AudioEngineUpdateExtra {
   turboBar?: number;
@@ -95,6 +96,16 @@ export interface AudioEngineUpdateExtra {
   coastalProximity?: number;
   gradePct?: number;
   cabView?: boolean;
+  /** Phase 10: wiper mode/sweep + rain/mist/wind layers. */
+  wiperMode?: "off" | "int" | "slow" | "fast";
+  wiperSweep?: number;
+  wiperSweepVel?: number;
+  wiperMoving?: boolean;
+  rainIntensity?: number;
+  weatherMist?: number;
+  weatherWind?: number;
+  wetness?: number;
+  throttle?: number;
 }
 
 export interface IAudioEngine {

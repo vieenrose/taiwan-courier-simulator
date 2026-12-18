@@ -24,12 +24,18 @@ import {
   GEARBOX_UPGRADES,
   CAB_PAINTS,
   CAB_ACCESSORIES,
+  CAB_ORNAMENTS,
+  isChassisId,
+  isOrnamentId,
   type GarageState,
   type EngineId,
   type GearboxId,
   type PaintId,
   type AccessoryId,
+  type ChassisId,
+  type OrnamentId,
 } from "./career/garage";
+import { isWeatherStateId, type WeatherStateId } from "./engine/weatherStates";
 import {
   defaultBankState,
   ACHIEVEMENTS,
@@ -61,6 +67,8 @@ export interface Keybinds {
   interact: string; camera: string; worldMap: string; pause: string;
   reset: string; horn: string; mute: string; photo: string;
   career: string;
+  /** Phase 10: full 4-state wiper cycle (OFF/INT/LOW/HIGH), high/low beam, weather cycle. */
+  wiperModes: string; headlightBeam: string; weatherCycle: string;
 }
 
 export const DEFAULT_KEYBINDS: Keybinds = {
@@ -76,6 +84,7 @@ export const DEFAULT_KEYBINDS: Keybinds = {
   interact: "KeyE", camera: "KeyC", worldMap: "KeyM", pause: "KeyP",
   reset: "Backspace", horn: "KeyH", mute: "KeyN", photo: "KeyF",
   career: "Digit7",
+  wiperModes: "KeyO", headlightBeam: "KeyY", weatherCycle: "F7",
 };
 
 export interface CareerProfile {
@@ -98,6 +107,11 @@ export interface Phase6ProfileData {
   tutorialDone: boolean;
   monthsCharged: number;
   economyDayProgress: number; // driving-days into the current month (30 = month end)
+  /** Phase 10: owned regional garage bay capacities (1→3 slots in Hualien / Yuli / Taitung). */
+  garageSlots: Record<string, number>;
+  /** Phase 10: daily AI fleet ledger clock + lifetime itemized totals. */
+  fleetLedgerDay: number;
+  fleetLifetime: { grossNT: number; fuelNT: number; wageNT: number; maintNT: number; netNT: number };
 }
 
 export function defaultPhase6(): Phase6ProfileData {
@@ -114,6 +128,9 @@ export function defaultPhase6(): Phase6ProfileData {
     tutorialDone: false,
     monthsCharged: 0,
     economyDayProgress: 0,
+    garageSlots: {},
+    fleetLedgerDay: 0,
+    fleetLifetime: { grossNT: 0, fuelNT: 0, wageNT: 0, maintNT: 0, netNT: 0 },
   };
 }
 
@@ -153,6 +170,13 @@ export interface ProfileData {
     trafficDensity: number;       // 0.40..1.50 (fraction of pooled AI vehicles drawn)
     /** Phase-8: 90 km/h commercial road-speed limiter (default ON). */
     speedLimiterEnabled: boolean;
+    /** Phase 10: live 4-point cab suspension response 0%–150% (default 100%). */
+    cabSuspension: number;
+    /** Phase 10: East Taiwan weather state + automatic weather cycling. */
+    weatherState: WeatherStateId;
+    weatherAutoCycle: boolean;
+    /** Phase 10: low/high beam headlight mode. */
+    headlightMode: "low" | "high";
   };
   keybinds: Keybinds;
   vehicle: { fuelLitres: number; truckDamagePct: number; fatiguePct: number };
@@ -193,6 +217,10 @@ export function defaultProfile(): ProfileData {
       shadowDistance: 280,
       trafficDensity: 1.0,
       speedLimiterEnabled: true,
+      cabSuspension: 1.0,
+      weatherState: "clear",
+      weatherAutoCycle: false,
+      headlightMode: "low",
     },
     keybinds: { ...DEFAULT_KEYBINDS },
     vehicle: { fuelLitres: TANK_CAPACITY_LITRES, truckDamagePct: 0, fatiguePct: 0 },
@@ -214,6 +242,8 @@ const VALID_ENGINE_IDS = new Set<string>(ENGINE_UPGRADES.map((e) => e.id));
 const VALID_GEARBOX_IDS = new Set<string>(GEARBOX_UPGRADES.map((g) => g.id));
 const VALID_PAINT_IDS = new Set<string>(CAB_PAINTS.map((p) => p.id));
 const VALID_ACCESSORY_IDS = new Set<string>(CAB_ACCESSORIES.map((a) => a.id));
+const VALID_ORNAMENT_IDS = new Set<string>(CAB_ORNAMENTS.map((o) => o.id));
+const REGIONAL_GARAGE_IDS = new Set<string>(["hualien", "yuli", "taitung"]);
 
 function filterValidUnique<T extends string>(arr: unknown, validSet: Set<string>, mustInclude: readonly T[] = []): T[] {
   const out = new Set<T>(mustInclude);
@@ -287,6 +317,12 @@ export function sanitizeProfile(raw: unknown): ProfileData {
   d.garage.ownedAccessories = filterValidUnique<AccessoryId>(gar.ownedAccessories, VALID_ACCESSORY_IDS, []);
   const ownedAccSet = new Set<string>(d.garage.ownedAccessories);
   d.garage.equippedAccessories = filterValidUnique<AccessoryId>(gar.equippedAccessories, ownedAccSet, []);
+  d.garage.equippedChassis = isChassisId(gar.equippedChassis) ? gar.equippedChassis : "6x4";
+  d.garage.equippedOrnament = isOrnamentId(gar.equippedOrnament) && VALID_ORNAMENT_IDS.has(gar.equippedOrnament)
+    ? gar.equippedOrnament
+    : "mazu";
+  const rawCompany = typeof gar.companyName === "string" ? gar.companyName.replace(/[\u0000-\u001f\u007f]/g, "").trim() : "";
+  d.garage.companyName = rawCompany.length >= 2 ? rawCompany.slice(0, 28) : "榮聯貨運 RONG-LIAN";
 
   // Explored RoadGraph edges
   if (Array.isArray(r.exploredEdges)) {
@@ -320,6 +356,10 @@ export function sanitizeProfile(raw: unknown): ProfileData {
   d.settings.shadowDistance = num(set.shadowDistance, 280, 100, 420);
   d.settings.trafficDensity = num(set.trafficDensity, 1.0, 0.4, 1.5);
   d.settings.speedLimiterEnabled = bool(set.speedLimiterEnabled, true);
+  d.settings.cabSuspension = num(set.cabSuspension, 1.0, 0.0, 1.5);
+  d.settings.weatherState = isWeatherStateId(set.weatherState) ? set.weatherState : "clear";
+  d.settings.weatherAutoCycle = bool(set.weatherAutoCycle, false);
+  d.settings.headlightMode = set.headlightMode === "high" ? "high" : "low";
 
   (Object.keys(DEFAULT_KEYBINDS) as (keyof Keybinds)[]).forEach((k) => {
     d.keybinds[k] = code(binds[k], DEFAULT_KEYBINDS[k]);
@@ -357,16 +397,41 @@ export function sanitizeProfile(raw: unknown): ProfileData {
   if (Array.isArray(p6.hiredDrivers)) {
     d.phase6.hiredDrivers = (p6.hiredDrivers as any[])
       .filter((x) => x && typeof x === "object")
-      .slice(0, 8)
-      .map((x, i) => ({
-        id: typeof x.id === "string" && x.id ? x.id : `drv_custom_${i}`,
-        nameZh: typeof x.nameZh === "string" && x.nameZh ? x.nameZh.slice(0, 16) : "駕駛",
-        nameEn: typeof x.nameEn === "string" && x.nameEn ? x.nameEn.slice(0, 24) : "Driver",
-        wagePerMonthNT: Math.round(num(x.wagePerMonthNT, 50000, 0, 1e7)),
-        skill: Math.floor(num(x.skill, 2, 1, 5)),
-        active: typeof x.active === "boolean" ? x.active : true,
-      }));
+      .slice(0, 12)
+      .map((x, i) => {
+        const garageId = typeof x.garageId === "string" && REGIONAL_GARAGE_IDS.has(x.garageId) ? x.garageId : undefined;
+        const slotIndex = typeof x.slotIndex === "number" && Number.isFinite(x.slotIndex) ? Math.floor(num(x.slotIndex, 0, 0, 2)) : undefined;
+        const truckModel = typeof x.truckModel === "string" && ownedTrucks.includes(x.truckModel as TruckModelId)
+          ? (x.truckModel as TruckModelId)
+          : undefined;
+        return {
+          id: typeof x.id === "string" && x.id ? x.id : `drv_custom_${i}`,
+          nameZh: typeof x.nameZh === "string" && x.nameZh ? x.nameZh.slice(0, 16) : "駕駛",
+          nameEn: typeof x.nameEn === "string" && x.nameEn ? x.nameEn.slice(0, 24) : "Driver",
+          wagePerMonthNT: Math.round(num(x.wagePerMonthNT, 50000, 0, 1e7)),
+          skill: Math.floor(num(x.skill, 2, 1, 5)),
+          active: typeof x.active === "boolean" ? x.active : true,
+          ...(garageId && slotIndex !== undefined ? { garageId, slotIndex } : {}),
+          ...(truckModel ? { truckModel } : {}),
+        };
+      });
   }
+  // Phase 10: owned garage bay capacities 1→3 (default 1 for any legacy owned depot).
+  const rawSlots = (p6.garageSlots ?? {}) as Record<string, unknown>;
+  const slots: Record<string, number> = {};
+  for (const gid of d.phase6.ownedGarages) {
+    const v = rawSlots[gid];
+    const n = typeof v === "number" && Number.isFinite(v) ? Math.floor(num(v, 1, 1, 3)) : 1;
+    slots[gid] = Math.max(1, Math.min(3, n));
+  }
+  d.phase6.garageSlots = slots;
+  d.phase6.fleetLedgerDay = Math.floor(num(p6.fleetLedgerDay, 0, 0, 100000));
+  const fl = (p6.fleetLifetime ?? {}) as Record<string, unknown>;
+  d.phase6.fleetLifetime.grossNT = Math.round(num(fl.grossNT, 0, 0, 1e12));
+  d.phase6.fleetLifetime.fuelNT = Math.round(num(fl.fuelNT, 0, 0, 1e12));
+  d.phase6.fleetLifetime.wageNT = Math.round(num(fl.wageNT, 0, 0, 1e12));
+  d.phase6.fleetLifetime.maintNT = Math.round(num(fl.maintNT, 0, 0, 1e12));
+  d.phase6.fleetLifetime.netNT = Math.round(num(fl.netNT, 0, -1e12, 1e12));
   const validAch = new Set<string>(ACHIEVEMENTS.map((a) => a.id));
   if (Array.isArray(p6.achievements)) {
     d.phase6.achievements = [...new Set(p6.achievements.filter((a: unknown) => typeof a === "string" && validAch.has(a as string)))] as string[];

@@ -485,13 +485,21 @@ export interface HiredDriver {
   wagePerMonthNT: number;
   skill: number; // 1..5, scales monthly earnings
   active: boolean;
+  /** Phase 10: assigned owned regional garage depot (`hualien` | `yuli` | `taitung`). */
+  garageId?: string;
+  /** Phase 10: 0-based bay slot inside the assigned garage (0..2). */
+  slotIndex?: number;
+  /** Phase 10: assigned fleet tractor model. */
+  truckModel?: TruckModelId;
 }
 
 export const HIRABLE_DRIVERS: readonly HiredDriver[] = Object.freeze([
-  { id: "drv_aming", nameZh: "阿明", nameEn: "A-Ming", wagePerMonthNT: 42000, skill: 2, active: true },
-  { id: "drv_aguang", nameZh: "阿光", nameEn: "A-Guang", wagePerMonthNT: 58000, skill: 3, active: true },
-  { id: "drv_xiaowen", nameZh: "小文", nameEn: "Hsiao-Wen", wagePerMonthNT: 76000, skill: 4, active: true },
-  { id: "drv_laoshi", nameZh: "老師傅", nameEn: "Old Shih-Fu", wagePerMonthNT: 98000, skill: 5, active: true },
+  { id: "drv_aming", nameZh: "林志明", nameEn: "Lin Chih-Ming", wagePerMonthNT: 42000, skill: 2, active: true },
+  { id: "drv_aguang", nameZh: "陳建宏", nameEn: "Chen Chien-Hung", wagePerMonthNT: 58000, skill: 3, active: true },
+  { id: "drv_xiaowen", nameZh: "張家豪", nameEn: "Chang Chia-Hao", wagePerMonthNT: 76000, skill: 4, active: true },
+  { id: "drv_laoshi", nameZh: "黃淑芬", nameEn: "Huang Shu-Fen", wagePerMonthNT: 98000, skill: 5, active: true },
+  { id: "drv_meiling", nameZh: "林美玲", nameEn: "Lin Mei-Ling", wagePerMonthNT: 52000, skill: 3, active: true },
+  { id: "drv_junjie", nameZh: "李俊傑", nameEn: "Li Chun-Chieh", wagePerMonthNT: 70000, skill: 4, active: true },
 ]);
 
 /** Stub monthly gross earnings for a hired driver (deterministic per driver+month). */

@@ -99,6 +99,19 @@ export class SignAtlas {
     this.applySlotInternal(mesh, key, draw, false);
   }
 
+  /**
+   * Redraw an existing atlas slot in-place without touching mesh UVs.
+   * Safe to call repeatedly on meshes whose UVs were already mapped by applyDynamicSlot.
+   */
+  redrawSlot(
+    key: string,
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  ): boolean {
+    if (!this.slots.has(key)) return false;
+    this.getOrDrawSlot(key, draw, true);
+    return true;
+  }
+
   private applySlotInternal(
     mesh: Mesh,
     key: string,

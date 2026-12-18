@@ -33,6 +33,16 @@ export interface PowertrainSpec {
   readonly gearCount: 12 | 16;
   readonly gearRatios: Readonly<Record<number, number>>;
   readonly finalDriveRatio: number;
+  /** Phase 10: optional chassis configuration (`4x2` | `6x2` | `6x4`). */
+  readonly chassisId?: string;
+  /** Phase 10: tractor kerb mass for the selected chassis config. */
+  readonly tractorMassKg?: number;
+  /** Phase 10: drive-axle traction scaling (6x4 = 1.0, 6x2 ≈ 0.90, 4x2 ≈ 0.82). */
+  readonly tractionScale?: number;
+  /** Phase 10: service brake authority scaling by axle count. */
+  readonly brakeScale?: number;
+  /** Phase 10: gearbox role (`economy` | `heavy` | `heavy16`). */
+  readonly gearboxRole?: "economy" | "heavy" | "heavy16";
 }
 
 export const IDLE_RPM = 625;
@@ -65,6 +75,25 @@ export const GEAR_RATIOS: Record<number, number> = {
   [10]: 1.31,
   [11]: 1.00,
   [12]: 0.78,
+};
+
+/** Phase 10: Heavy-Haul 12-speed gearbox ratios (deeper crawler + close mountain steps, 4.10 final drive). */
+export const GEAR_RATIOS_HEAVY_12: Record<number, number> = {
+  [-2]: -12.80,
+  [-1]: -16.41,
+  [0]: 0,
+  [1]: 16.41,
+  [2]: 12.35,
+  [3]: 9.45,
+  [4]: 7.20,
+  [5]: 5.45,
+  [6]: 4.15,
+  [7]: 3.20,
+  [8]: 2.45,
+  [9]: 1.88,
+  [10]: 1.43,
+  [11]: 1.12,
+  [12]: 0.86,
 };
 
 /** Heavy-haul 16-speed splitter gear ratios (ultra-low 16.41 crawler + tighter mountain steps). */
@@ -100,11 +129,16 @@ export const DEFAULT_POWERTRAIN_SPEC: PowertrainSpec = Object.freeze({
   gearCount: 12,
   gearRatios: GEAR_RATIOS,
   finalDriveRatio: FINAL_DRIVE_RATIO,
+  chassisId: "6x4",
+  tractorMassKg: 8500,
+  tractionScale: 1.0,
+  brakeScale: 1.0,
+  gearboxRole: "economy",
 });
 
 /** Peak hydraulic retarder + exhaust brake force at nominal descent speed (N). */
-const RETARDER_MAX_FORCE_N = 33500;
-const RETARDER_STAGE_FRAC = [0, 0.38, 0.74, 1.0] as const;
+const RETARDER_MAX_FORCE_N = 34500;
+const RETARDER_STAGE_FRAC = [0, 0.37, 0.73, 1.0] as const;
 
 const STOP_EPS_MPS = 0.16;
 const PEDAL_EPS = 0.05;
@@ -121,6 +155,8 @@ export interface DrivetrainState {
   airPressureBar: number;    // 0..10.5 bar reservoir
   prevBrakeApplied: boolean; // detects new brake applications for air pulse consumption
   retarderStage: 0 | 1 | 2 | 3;
+  /** Phase 10: smoothed retarder oil-pressure engagement [0..1] (prevents jerky on/off). */
+  retarderEffort: number;
   cruiseEnabled: boolean;
   cruiseTargetKmh: number;
   handbrakeEngaged: boolean;
@@ -174,6 +210,7 @@ export function createInitialDrivetrainState(mode: TransmissionMode = "auto"): D
     airPressureBar: 10.0,
     prevBrakeApplied: false,
     retarderStage: 0,
+    retarderEffort: 0,
     cruiseEnabled: false,
     cruiseTargetKmh: 70,
     handbrakeEngaged: false,
@@ -487,11 +524,17 @@ export function stepDrivetrain(
         }
         const nextG = Math.min(maxG, state.gearIndex + step) as GearIndex;
         const nextRpm = rpmFromSpeedAndGear(speed, nextG, pt);
-        // Upgraded high-torque engines (540/620 hp) can pull taller gears cleanly without shift-hunting
-        const minClimbNextRpm = mass > 28000 && gradePct > 5.0
-          ? (highTorque ? 1310 : 1480)
-          : 1300;
-        if (!(gradePct > 3.5 && nextRpm < minClimbNextRpm)) {
+        // Phase 10 tuned shift curve: only upshift to a taller gear when the engine can
+        // actually pull the current grade + rolling resistance at that gear's torque
+        // plateau. Prevents steep-grade shift-hunting on Wuhe / Chishang climbs.
+        const nextTorque = dieselTorqueNm(Math.max(1000, nextRpm), pt.torqueScale);
+        const nextDriveN = (nextTorque * (pt.gearRatios[nextG] ?? 1) * pt.finalDriveRatio * DRIVELINE_EFFICIENCY) / WHEEL_RADIUS_M;
+        const gradeResistN = mass * 9.81 * (Math.max(0, sinPitch) + 0.0072 * cosPitch);
+        const canPullNext = gradePct <= 1.5 || nextDriveN * Math.max(0.35, throttle) > gradeResistN * 1.04;
+        const minClimbNextRpm = gradePct > 5.0
+          ? (highTorque ? 1240 : 1300)
+          : gradePct > 3.5 ? 1240 : 1280;
+        if (canPullNext && !(gradePct > 3.5 && nextRpm < minClimbNextRpm)) {
           state.targetGearIndex = nextG;
           state.shiftTimer = SHIFT_DURATION_SEC;
           state.shiftCooldown = 0.45;
@@ -499,7 +542,7 @@ export function stepDrivetrain(
         }
       } else if (
         state.gearIndex > 1 &&
-        (wheelRpm < downRpm || (gradePct > 5.0 && throttle > 0.6 && wheelRpm < (highTorque ? 1260 : (mass > 28000 ? 1500 : 1420))))
+        (wheelRpm < downRpm || (gradePct > 5.0 && throttle > 0.6 && wheelRpm < (highTorque ? 1260 : (mass > 38000 ? 1500 : 1200))))
       ) {
         let step = 1;
         if (state.gearIndex >= 3) {
@@ -569,7 +612,7 @@ export function stepDrivetrain(
   } else if (state.gearIndex > 0 && throttle > PEDAL_EPS && speed >= -STOP_EPS_MPS) {
     const engineTorque = dieselTorqueNm(state.rpm, pt.torqueScale) * throttle * govFactor;
     driveForceN = (engineTorque * activeRatio * pt.finalDriveRatio * DRIVELINE_EFFICIENCY * clutchEngaged) / WHEEL_RADIUS_M;
-    const maxTractionN = ctx.offroad ? 52000 : 125000;
+    const maxTractionN = (ctx.offroad ? 52000 : 125000) * (pt.tractionScale ?? 1.0);
     driveForceN = Math.min(driveForceN, maxTractionN);
   } else if (state.gearIndex < 0 && state.mode === "sequential" && throttle > PEDAL_EPS) {
     const revSpeedCap = state.gearIndex === -2 ? 9.0 : 5.5;
@@ -606,12 +649,18 @@ export function stepDrivetrain(
   }
 
   // 5) 3-Stage Hydraulic Retarder / Exhaust Brake (speed-dependent, zero air consumption!)
+  // Phase 10: smooth hydraulic oil-pressure ramp avoids jerky stage toggling while holding
+  // steep Wuhe / Chishang grades smoothly across 16 t and 35 t payloads.
+  const retarderTarget = state.retarderStage > 0 && throttle <= PEDAL_EPS && absSpeed > 0.6 ? 1 : 0;
+  state.retarderEffort += (retarderTarget - state.retarderEffort) * Math.min(1, dt * 6.5);
   let retarderForceN = 0;
   if (state.retarderStage > 0 && throttle <= PEDAL_EPS && absSpeed > 1.0) {
     const stageFrac = RETARDER_STAGE_FRAC[state.retarderStage];
-    // Smooth speed-dependent torque curve: effective from 15 km/h up to full power at 45+ km/h
+    // Smooth speed-dependent torque curve: effective from 15 km/h up to full power at 45+ km/h.
+    // A gentle low-speed taper holds ~30–40 km/h on steep descents without oscillation.
     const speedFactor = clamp(absSpeed / 12.5, 0.25, 1.30);
-    retarderForceN = -Math.sign(speed) * RETARDER_MAX_FORCE_N * stageFrac * speedFactor;
+    const smoothSpeed = 1 - Math.exp(-Math.max(0, absSpeed - 0.5) * 0.55);
+    retarderForceN = -Math.sign(speed) * RETARDER_MAX_FORCE_N * stageFrac * speedFactor * state.retarderEffort * (0.72 + 0.28 * smoothSpeed);
   }
 
   // 6) Air Service Brakes & Parking Handbrake
@@ -626,8 +675,8 @@ export function stepDrivetrain(
     : 0;
 
   if (serviceBrakeActive && absSpeed > 0.02) {
-    // Heavy truck air brakes: ~6.8 m/s² nominal max decel scaled by mass + tire adhesion
-    const maxBrakeDecel = ctx.offroad ? 4.8 : 7.0;
+    // Heavy truck air brakes: ~7.0 m/s² nominal max decel scaled by mass, axle config & tire adhesion
+    const maxBrakeDecel = (ctx.offroad ? 4.8 : 7.0) * (pt.brakeScale ?? 1.0);
     serviceBrakeForceN = -Math.sign(speed) * mass * maxBrakeDecel * rawBrake * airEff;
   }
   serviceBrakeForceN += lowAirSpringDragN;

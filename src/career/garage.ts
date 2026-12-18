@@ -9,12 +9,14 @@
  */
 
 import type { PowertrainSpec } from "../physics/drivetrainModel";
-import { GEAR_RATIOS, GEAR_RATIOS_16 } from "../physics/drivetrainModel";
+import { GEAR_RATIOS, GEAR_RATIOS_16, GEAR_RATIOS_HEAVY_12 } from "../physics/drivetrainModel";
 
 export type EngineId = "eng_380" | "eng_460" | "eng_540" | "eng_620";
-export type GearboxId = "gb_12" | "gb_16";
+export type GearboxId = "gb_12" | "gb_12_heavy" | "gb_16";
+export type ChassisId = "4x2" | "6x2" | "6x4";
 export type PaintId = "ivory_emerald" | "pacific_navy" | "formosa_crimson" | "obsidian_gold" | "pearl_white";
-export type AccessoryId = "roof_lightbar" | "front_bullbar" | "sun_visor";
+export type AccessoryId = "roof_lightbar" | "front_bullbar" | "sun_visor" | "roof_deflector" | "led_aux_bar" | "twin_exhaust";
+export type OrnamentId = "mazu" | "jade" | "tassel" | "fragrance";
 
 export interface EngineUpgradeSpec {
   readonly id: EngineId;
@@ -36,6 +38,28 @@ export interface GearboxUpgradeSpec {
   readonly gearCount: 12 | 16;
   readonly finalDriveRatio: number;
   readonly priceNT: number;
+  readonly descZh: string;
+  /** Phase 10: economy vs heavy-haul shift mapping role. */
+  readonly role: "economy" | "heavy" | "heavy16";
+}
+
+export interface ChassisConfigSpec {
+  readonly id: ChassisId;
+  readonly nameZh: string;
+  readonly nameEn: string;
+  readonly axleZh: string;
+  readonly axleEn: string;
+  readonly tractorMassKg: number;
+  readonly tractionScale: number;
+  readonly brakeScale: number;
+  readonly fuelMult: number;
+  readonly descZh: string;
+}
+
+export interface OrnamentSpec {
+  readonly id: OrnamentId;
+  readonly nameZh: string;
+  readonly nameEn: string;
   readonly descZh: string;
 }
 
@@ -69,6 +93,12 @@ export interface GarageState {
   equippedPaint: PaintId;
   ownedAccessories: AccessoryId[];
   equippedAccessories: AccessoryId[];
+  /** Phase 10: live 3D chassis / rear-axle configuration. */
+  equippedChassis: ChassisId;
+  /** Phase 10: hanging interior cabin charm style. */
+  equippedOrnament: OrnamentId;
+  /** Phase 10: custom company name painted on cab door & roof header decal. */
+  companyName: string;
 }
 
 export const ENGINE_UPGRADES: readonly EngineUpgradeSpec[] = Object.freeze([
@@ -125,12 +155,23 @@ export const ENGINE_UPGRADES: readonly EngineUpgradeSpec[] = Object.freeze([
 export const GEARBOX_UPGRADES: readonly GearboxUpgradeSpec[] = Object.freeze([
   {
     id: "gb_12",
-    nameZh: "12 速標準變速箱",
-    nameEn: "12-Speed Standard",
+    nameZh: "12 速經濟型變速箱",
+    nameEn: "12-Speed Economy",
     gearCount: 12,
     finalDriveRatio: 3.42,
     priceNT: 0,
-    descZh: "14.94 爬坡檔至 0.78 超比檔，平路巡航省油",
+    descZh: "14.94 爬坡檔至 0.78 超比檔，平路巡航最省油",
+    role: "economy",
+  },
+  {
+    id: "gb_12_heavy",
+    nameZh: "12 速重載型變速箱",
+    nameEn: "12-Speed Heavy-Haul",
+    gearCount: 12,
+    finalDriveRatio: 4.10,
+    priceNT: 48000,
+    descZh: "16.41 重載起步檔 + 密齒山道檔位、4.10 終傳比，35 t 爬坡更從容",
+    role: "heavy",
   },
   {
     id: "gb_16",
@@ -140,7 +181,54 @@ export const GEARBOX_UPGRADES: readonly GearboxUpgradeSpec[] = Object.freeze([
     finalDriveRatio: 3.64,
     priceNT: 38000,
     descZh: "16.41 超低爬坡齒比 + 密齒山道檔位，重載不掉轉",
+    role: "heavy16",
   },
+]);
+
+export const CHASSIS_CONFIGS: readonly ChassisConfigSpec[] = Object.freeze([
+  {
+    id: "4x2",
+    nameZh: "4×2 單驅動軸",
+    nameEn: "4×2 Single Drive Axle",
+    axleZh: "前單軸 + 後單驅動軸",
+    axleEn: "1 steer + 1 drive axle",
+    tractorMassKg: 7600,
+    tractionScale: 0.82,
+    brakeScale: 0.86,
+    fuelMult: 0.92,
+    descZh: "輕量省油，適合 16 t 以下輕載與平路冷鏈",
+  },
+  {
+    id: "6x2",
+    nameZh: "6×2 後隨動軸 + 驅動軸",
+    nameEn: "6×2 Tag Axle + Drive Axle",
+    axleZh: "前單軸 + 後隨動軸 + 單驅動軸",
+    axleEn: "1 steer + 1 tag + 1 drive axle",
+    tractorMassKg: 8250,
+    tractionScale: 0.90,
+    brakeScale: 0.94,
+    fuelMult: 0.96,
+    descZh: "載重與油耗均衡，單驅動軸搭配後隨動軸",
+  },
+  {
+    id: "6x4",
+    nameZh: "6×4 雙驅動串聯軸",
+    nameEn: "6×4 Dual Drive Tandems",
+    axleZh: "前單軸 + 後雙驅動串聯軸",
+    axleEn: "1 steer + 2 drive tandems",
+    tractorMassKg: 8500,
+    tractionScale: 1.0,
+    brakeScale: 1.0,
+    fuelMult: 1.0,
+    descZh: "花東山道重載標配，雙驅動軸抓地與煞車最強",
+  },
+]);
+
+export const CAB_ORNAMENTS: readonly OrnamentSpec[] = Object.freeze([
+  { id: "mazu", nameZh: "北港媽祖平安符", nameEn: "Mazu Temple Charm", descZh: "花蓮港天后宮過爐平安符，行車平安" },
+  { id: "jade", nameZh: "翠玉平安扣", nameEn: "Jade Peace Pendant", descZh: "溫潤翠玉平安扣，沉穩內斂" },
+  { id: "tassel", nameZh: "大紅流蘇結", nameEn: "Red Tassel Knot", descZh: "傳統大紅中國結流蘇，喜氣招財" },
+  { id: "fragrance", nameZh: "玉蘭花清香片", nameEn: "Magnolia Air Charm", descZh: "玉蘭花香氛吊片，提神醒腦" },
 ]);
 
 export const CAB_PAINTS: readonly CabPaintSpec[] = Object.freeze([
@@ -213,6 +301,27 @@ export const CAB_ACCESSORIES: readonly CabAccessorySpec[] = Object.freeze([
     priceNT: 8000,
     descZh: "前擋上緣鍍鉻空力遮陽飾條與邊燈",
   },
+  {
+    id: "roof_deflector",
+    nameZh: "車頂空力導流板",
+    nameEn: "Roof Wind Deflector",
+    priceNT: 12000,
+    descZh: "降低貨櫃前緣風阻的高頂空力導流板",
+  },
+  {
+    id: "led_aux_bar",
+    nameZh: "LED 輔助燈條",
+    nameEn: "LED Auxiliary Light Bar",
+    priceNT: 16000,
+    descZh: "保險桿上方 6 顆白光 LED 輔助燈條，雨霧夜間更清晰",
+  },
+  {
+    id: "twin_exhaust",
+    nameZh: "雙直立鍍鉻排氣管",
+    nameEn: "Vertical Twin Exhaust Trim",
+    priceNT: 14000,
+    descZh: "駕駛室後方雙直立鍍鉻排氣尾管",
+  },
 ]);
 
 export function defaultGarageState(): GarageState {
@@ -225,6 +334,9 @@ export function defaultGarageState(): GarageState {
     equippedPaint: "ivory_emerald",
     ownedAccessories: [],
     equippedAccessories: [],
+    equippedChassis: "6x4",
+    equippedOrnament: "mazu",
+    companyName: "榮聯貨運 RONG-LIAN",
   };
 }
 
@@ -244,10 +356,36 @@ export function getAccessorySpec(id: AccessoryId): CabAccessorySpec | undefined 
   return CAB_ACCESSORIES.find((a) => a.id === id);
 }
 
+export function getChassisSpec(id: ChassisId): ChassisConfigSpec {
+  return CHASSIS_CONFIGS.find((c) => c.id === id) ?? CHASSIS_CONFIGS[2];
+}
+
+export function getOrnamentSpec(id: OrnamentId): OrnamentSpec {
+  return CAB_ORNAMENTS.find((o) => o.id === id) ?? CAB_ORNAMENTS[0];
+}
+
+export function isChassisId(v: unknown): v is ChassisId {
+  return v === "4x2" || v === "6x2" || v === "6x4";
+}
+
+export function isOrnamentId(v: unknown): v is OrnamentId {
+  return v === "mazu" || v === "jade" || v === "tassel" || v === "fragrance";
+}
+
 /** Build the live PowertrainSpec consumed directly by VehiclePhysics / drivetrainModel! */
-export function buildPowertrainSpec(engineId: EngineId, gearboxId: GearboxId): PowertrainSpec {
+export function buildPowertrainSpec(
+  engineId: EngineId,
+  gearboxId: GearboxId,
+  chassisId: ChassisId = "6x4",
+): PowertrainSpec {
   const eng = getEngineSpec(engineId);
   const gb = getGearboxSpec(gearboxId);
+  const chassis = getChassisSpec(chassisId);
+  const ratios = gb.role === "heavy16"
+    ? GEAR_RATIOS_16
+    : gb.role === "heavy"
+      ? GEAR_RATIOS_HEAVY_12
+      : GEAR_RATIOS;
   return {
     engineId: eng.id,
     gearboxId: gb.id,
@@ -256,8 +394,13 @@ export function buildPowertrainSpec(engineId: EngineId, gearboxId: GearboxId): P
     peakPowerKw: eng.powerKw,
     torqueScale: eng.torqueScale,
     gearCount: gb.gearCount,
-    gearRatios: gb.gearCount === 16 ? GEAR_RATIOS_16 : GEAR_RATIOS,
+    gearRatios: ratios,
     finalDriveRatio: gb.finalDriveRatio,
+    chassisId: chassis.id,
+    tractorMassKg: chassis.tractorMassKg,
+    tractionScale: chassis.tractionScale,
+    brakeScale: chassis.brakeScale,
+    gearboxRole: gb.role,
   };
 }
 

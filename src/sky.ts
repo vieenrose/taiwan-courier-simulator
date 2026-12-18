@@ -114,6 +114,8 @@ export interface SkyAtmosphereState {
   sunElevationDeg: number;
   dayFactor: number;       // 0 at deep night, 1 at full daytime
   twilightFactor: number;  // peaks near dawn/dusk
+  /** Phase 10: coastal/rift-valley mist factor [0..1] blended into fog & horizon. */
+  mistFactor: number;
   horizonColor: Color3;
   fogColor: Color3;
   skyTint: Color3;
@@ -128,9 +130,10 @@ export interface SkyAtmosphereState {
  *  - 18:15 golden sunset behind Central Mountain Range (-X West)
  *  - 21:00..04:30 moonlit starry Pacific night
  */
-export function computeSkyAtmosphere(hours: number, rainIntensity = 0): SkyAtmosphereState {
+export function computeSkyAtmosphere(hours: number, rainIntensity = 0, mistFactor = 0): SkyAtmosphereState {
   const h = ((hours % 24) + 24) % 24;
   const rain = Math.max(0, Math.min(1, rainIntensity));
+  const mist = Math.max(0, Math.min(1, Number.isFinite(mistFactor) ? mistFactor : 0));
 
   // Solar hour angle: 0 at 06:00 (East horizon), PI/2 at 12:00 (Zenith-South), PI at 18:00 (West horizon)
   const dayPhase = ((h - 6.0) / 12.0) * Math.PI;
@@ -174,12 +177,28 @@ export function computeSkyAtmosphere(hours: number, rainIntensity = 0): SkyAtmos
   const rainTint = new Color3(0.26, 0.30, 0.34);
   Color3.LerpToRef(skyTint, rainTint, rain * (0.45 + 0.45 * dayFactor), skyTint);
 
+  // Phase 10: East Taiwan coastal sea-mist / Rift Valley mountain mist layer.
+  // Mist pulls horizon, fog and sky toward a cool humid silver-blue veil while
+  // retaining night darkness (never glowing white at midnight).
+  if (mist > 0.001) {
+    const dayLum = Math.max(0.07, dayFactor);
+    const mistHorizon = new Color3(0.64 * dayLum, 0.71 * dayLum, 0.78 * dayLum);
+    const mistFog = new Color3(0.60 * dayLum, 0.68 * dayLum, 0.75 * dayLum);
+    const mistTint = new Color3(0.52 * dayLum, 0.58 * dayLum, 0.64 * dayLum);
+    Color3.LerpToRef(horizonColor, mistHorizon, mist * 0.58, horizonColor);
+    Color3.LerpToRef(fogColor, mistFog, mist * 0.66, fogColor);
+    Color3.LerpToRef(skyTint, mistTint, mist * 0.50, skyTint);
+    dayFactor = dayFactor * (1 - mist * 0.10);
+    twilightFactor *= 1 - mist * 0.55;
+  }
+
   return {
     sunDirToSky: rawSunToSky,
     sunTravel: activeToSky.scale(-1).normalize(),
     sunElevationDeg,
     dayFactor,
     twilightFactor,
+    mistFactor: mist,
     horizonColor,
     fogColor,
     skyTint,

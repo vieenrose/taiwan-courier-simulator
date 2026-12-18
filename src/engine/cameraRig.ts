@@ -4,6 +4,7 @@ import {
   clamp,
   wrapAngle,
   worldForwardFromYaw,
+  worldRightFromYaw,
   vehicleLocalToWorldXZ,
 } from "./coords";
 import type { VehicleCameraAnchor } from "../systems/interfaces";
@@ -109,6 +110,10 @@ export class CameraRig {
   private steerFollowYaw = 0;
   private steeringFollowEnabled = true;
   private cabSeat: CabSeatConfig = { ...DEFAULT_CAB_SEAT };
+  /** Phase 10: filtered cockpit inertia (low-pass cab heave / pitch / roll for comfort). */
+  private filteredCabHeave = 0;
+  private filteredCabPitch = 0;
+  private filteredCabRoll = 0;
   private override: { pos: Vector3; tgt: Vector3 } | null = null;
   private mirrorHooks: MirrorRenderHook[] = [];
 
@@ -256,20 +261,38 @@ export class CameraRig {
     if (!this.mirrorHooks.includes(hook)) this.mirrorHooks.push(hook);
   }
 
-  /** World-space driver eye inside the 3D LHD cabin (with Seat XYZ + cab air-ride). */
+  /** World-space driver eye inside the 3D LHD cabin (with Seat XYZ + filtered cab air-ride inertia). */
   getLhdCabEyePosition(anchor: VehicleCameraAnchor): Vector3 {
-    const localX = LHD_DRIVER_LOCAL_X + 0.03 + this.cabSeat.seatX;
+    // Filtered cab inertia: heave 68%, brake-dive/throttle-squat pitch and curve roll
+    // are deliberately softened so the 3D cockpit moves without motion sickness or
+    // mirror/windshield-frame clipping.
+    const localX = LHD_DRIVER_LOCAL_X + 0.03 + this.cabSeat.seatX - this.filteredCabRoll * 0.24;
     const localZ = 3.44 + this.cabSeat.seatZ;
     const xz = vehicleLocalToWorldXZ(anchor.x, anchor.z, anchor.yaw, localX, localZ);
     const pitch = anchor.pitch ?? 0;
-    const cabHeave = anchor.cabHeaveY ?? 0;
+    const cabHeave = this.filteredCabHeave * 0.68;
+    const cabPitchEye = Math.sin(this.filteredCabPitch) * 1.45;
     // tractorRoot sits at anchor.y + 0.12; cab-local eye height = 2.47 m -> world +2.59 m
     return new Vector3(
       xz.x,
-      anchor.y + 2.59 + this.cabSeat.seatY + cabHeave + Math.sin(pitch) * localZ,
+      anchor.y + 2.59 + this.cabSeat.seatY + cabHeave + cabPitchEye + Math.sin(pitch) * localZ,
       xz.z,
     );
   }
+
+  /** Phase 10: expose filtered cockpit inertia for QA telemetry/tests. */
+  getCabInertiaState(): { heave: number; pitch: number; roll: number; rawHeave: number; rawPitch: number; rawRoll: number } {
+    return {
+      heave: +this.filteredCabHeave.toFixed(5),
+      pitch: +this.filteredCabPitch.toFixed(5),
+      roll: +this.filteredCabRoll.toFixed(5),
+      rawHeave: +this.lastRawCabInertia.heave.toFixed(5),
+      rawPitch: +this.lastRawCabInertia.pitch.toFixed(5),
+      rawRoll: +this.lastRawCabInertia.roll.toFixed(5),
+    };
+  }
+
+  private lastRawCabInertia = { heave: 0, pitch: 0, roll: 0 };
 
   /** World-space Lean-Out Driver-Window Reverse Cam position (strictly outside left -X window). */
   getLeanOutEyePosition(anchor: VehicleCameraAnchor): Vector3 {
@@ -290,6 +313,18 @@ export class CameraRig {
   }
 
   update(dt: number, anchor: VehicleCameraAnchor, opts: { started: boolean }): void {
+    // Phase 10: smooth cockpit inertia low-pass filter (~55 ms time constant).
+    const rawHeave = clamp(anchor.cabHeaveY ?? 0, -0.12, 0.12);
+    const rawPitch = clamp(anchor.cabPitch ?? 0, -0.08, 0.08);
+    const rawRoll = clamp(anchor.cabRoll ?? 0, -0.09, 0.09);
+    this.lastRawCabInertia.heave = rawHeave;
+    this.lastRawCabInertia.pitch = rawPitch;
+    this.lastRawCabInertia.roll = rawRoll;
+    const inertiaK = dt <= 0 ? 1 : 1 - Math.exp(-dt * 18);
+    this.filteredCabHeave += (rawHeave - this.filteredCabHeave) * inertiaK;
+    this.filteredCabPitch += (rawPitch - this.filteredCabPitch) * inertiaK;
+    this.filteredCabRoll += (rawRoll - this.filteredCabRoll) * inertiaK;
+
     if (this.override) {
       this.camera.position.copyFrom(this.override.pos);
       this.camera.setTarget(this.override.tgt);
@@ -321,17 +356,22 @@ export class CameraRig {
       this.steerFollowYaw += (steerTarget - this.steerFollowYaw) * (dt === 0 ? 1 : 1 - Math.exp(-dt * 5.5));
 
       const lookYaw = anchor.yaw + this.smoothLookYaw + this.steerFollowYaw;
-      const cabPitch = (anchor.cabPitch ?? 0) * 0.65;
+      const cabPitch = this.filteredCabPitch * 0.58;
+      // Subtle curve roll gaze shift (keeps horizon stable while conveying cornering inertia)
+      const rollLookX = -this.filteredCabRoll * 1.25;
       const lookFwd = worldForwardFromYaw(lookYaw);
+      const lookRight = worldRightFromYaw(lookYaw);
       this.camera.position.copyFrom(eye);
       // Natural downward gaze frames 900-deg steering wheel, glowing gauges, live GPS, 平安符 & both L/R RTT mirrors!
       this.camera.setTarget(
         new Vector3(
-          eye.x + lookFwd.x * 30,
+          eye.x + lookFwd.x * 30 + lookRight.x * rollLookX,
           eye.y - 3.35 + Math.sin(pitch + cabPitch + this.smoothLookPitch) * 30,
-          eye.z + lookFwd.z * 30,
+          eye.z + lookFwd.z * 30 + lookRight.z * rollLookX,
         ),
       );
+      // Restrained cockpit roll horizon tilt (max ~0.022 rad) matching filtered cab inertia.
+      this.camera.rotation.z = clamp(this.filteredCabRoll * 0.42, -0.026, 0.026);
       for (const h of this.mirrorHooks) h.updateMirrors(anchor);
       return;
     }

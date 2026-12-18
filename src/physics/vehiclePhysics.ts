@@ -22,6 +22,16 @@ import {
   type Obb2D,
 } from "./obbCollision";
 import { maxSteerAngleRad, stepKeyboardSteerAxis } from "./steeringCurve";
+import {
+  createCabSuspensionState,
+  resetCabSuspensionState,
+  stepCabSuspension,
+  getCabSuspensionTelemetry,
+  clampIntensity,
+  CAB_SUSPENSION_DEFAULT_SCALE,
+  type CabSuspensionState,
+  type CabSuspensionTelemetry,
+} from "./cabSuspension";
 
 /**
  * Fixed-120 Hz 3D Sprung Articulated Heavy-Truck Physics Engine (6x4 Tractor + Tri-Axle Trailer).
@@ -151,10 +161,16 @@ export interface PhysicsSnapshot {
   steerAngle: number;
   wheelSpin: number;
   trailerWheelSpin: number;
-  // Cab air-ride relative motion
+  // Cab air-ride relative motion (4-point spring-damper outputs)
   cabHeaveY: number;
   cabPitch: number;
   cabRoll: number;
+  /** Phase 10: [frontLeft, frontRight, rearLeft, rearRight] mount compression (m). */
+  cabMountCompression: [number, number, number, number];
+  cabSuspensionIntensity: number;
+  jointThumpEvent: boolean;
+  jointThumpStrength: number;
+  retarderEffort: number;
   // Trailer independent body state
   coupled: boolean;
   landingGearDeploy: number; // 0 = retracted, 1 = extended
@@ -262,13 +278,15 @@ export class VehiclePhysics {
   private lastAccel = 0;
   private prevSpeed = 0;
 
-  // Secondary Cab Air-Ride suspension (relative to tractor frame)
+  // Phase 10: Secondary 4-point Cab-Over-Chassis Spring Suspension (relative to tractor frame)
   cabHeaveY = 0;
-  private cabHeaveVel = 0;
   cabPitch = 0;
-  private cabPitchVel = 0;
   cabRoll = 0;
-  private cabRollVel = 0;
+  readonly cabSuspension: CabSuspensionState = createCabSuspensionState(CAB_SUSPENSION_DEFAULT_SCALE);
+  private pendingJointImpulse = 0;
+  private pendingFrontImpulse = 0;
+  private frameJointThump = false;
+  private frameJointThumpStrength = 0;
 
   // Trailer independent body state
   coupled = true;
@@ -331,8 +349,9 @@ export class VehiclePhysics {
   }
 
   getTotalMassKg(): number {
-    if (!this.coupled) return TRACTOR_MASS_KG;
-    return TRACTOR_MASS_KG + EMPTY_TRAILER_MASS_KG + this.cargoMassTonnes * 1000;
+    const tractorMassKg = this.powertrain.tractorMassKg ?? TRACTOR_MASS_KG;
+    if (!this.coupled) return tractorMassKg;
+    return tractorMassKg + EMPTY_TRAILER_MASS_KG + this.cargoMassTonnes * 1000;
   }
 
   setPowertrainSpec(spec: PowertrainSpec): void {
@@ -341,6 +360,36 @@ export class VehiclePhysics {
       this.drivetrain.gearIndex = spec.gearCount as GearIndex;
       this.drivetrain.targetGearIndex = spec.gearCount as GearIndex;
     }
+  }
+
+  /** Phase 10: live Gameplay "Cab Suspension" slider (0.0–1.5, default 1.0). */
+  setCabSuspensionIntensity(scale: number): number {
+    const next = clampIntensity(scale);
+    this.cabSuspension.intensity = next;
+    return next;
+  }
+
+  getCabSuspensionIntensity(): number {
+    return this.cabSuspension.intensity;
+  }
+
+  getCabSuspensionTelemetry(): CabSuspensionTelemetry {
+    return getCabSuspensionTelemetry(this.cabSuspension);
+  }
+
+  /**
+   * Phase 10: trigger a bridge/road expansion-joint thump impulse (vertical m/s
+   * added to front axle mounts, 42% to the rear bogie mounts).
+   */
+  applyCabJointImpulse(strength = 1): void {
+    if (!Number.isFinite(strength) || strength <= 0) return;
+    this.pendingJointImpulse = Math.min(1.5, this.pendingJointImpulse + clamp(strength, 0, 1.5));
+  }
+
+  /** Extra front-axle-only seam/brake-dive impulse (used by collisions / shift torque cut). */
+  applyCabFrontImpulse(velocityMps: number): void {
+    if (!Number.isFinite(velocityMps)) return;
+    this.pendingFrontImpulse = clamp(this.pendingFrontImpulse + velocityMps, -1.5, 1.5);
   }
 
   getPowertrainSpec(): PowertrainSpec {
@@ -479,12 +528,14 @@ export class VehiclePhysics {
     this.dynRoll = 0;
     this.dynRollVel = 0;
     this.lastAccel = 0;
+    resetCabSuspensionState(this.cabSuspension);
     this.cabHeaveY = 0;
-    this.cabHeaveVel = 0;
     this.cabPitch = 0;
-    this.cabPitchVel = 0;
     this.cabRoll = 0;
-    this.cabRollVel = 0;
+    this.pendingJointImpulse = 0;
+    this.pendingFrontImpulse = 0;
+    this.frameJointThump = false;
+    this.frameJointThumpStrength = 0;
     this.trailerDynRoll = 0;
     this.trailerDynRollVel = 0;
     this.glancingScrapeCount = 0;
@@ -639,6 +690,8 @@ export class VehiclePhysics {
     this.frameAirHiss = false;
     this.frameShift = false;
     this.frameBlinkerTick = false;
+    this.frameJointThump = false;
+    this.frameJointThumpStrength = 0;
     this.framePropHits = [];
     this.offroad = opts.offroad;
     this.wrongWay = opts.wrongWay;
@@ -724,9 +777,9 @@ export class VehiclePhysics {
       this.lastAccel = (this.speed - this.prevSpeed) / dt;
     }
 
-    // Shift torque-cut subtle cab nod impulse
+    // Shift torque-cut subtle cab nod impulse (front mounts compress a touch)
     if (this.drivetrain.shiftEvent && Math.abs(this.speed) > 1.5) {
-      this.cabPitchVel -= 0.24;
+      this.applyCabFrontImpulse(0.12);
     }
 
     // 5) Tractor Planar Ackermann Kinematics
@@ -825,7 +878,7 @@ export class VehiclePhysics {
         this.yaw = wrapAngle(this.yaw + res.yawDelta);
         this.speed = res.newSpeed;
         this.dynPitchVel += res.pitchImpulse;
-        this.cabPitchVel += res.pitchImpulse * 1.15;
+        this.applyCabFrontImpulse(clamp(res.pitchImpulse * 0.65, -0.5, 0.5));
         this.hitSomething = true;
         if (res.impactKmh > this.impactKmh) { this.impactKmh = res.impactKmh; this.hitKind = res.kind; }
         if (res.isGlancing) { this.glancingScrape = true; this.glancingScrapeCount++; }
@@ -1028,22 +1081,36 @@ export class VehiclePhysics {
       w.grounded = w.groundY >= mountGroundRef - 0.16;
     }
 
-    // ---- Independent Cab Air-Ride Secondary Suspension (~1.85 Hz, ζ ≈ 0.48) ----
-    const idleVib = Math.sin(this.simClock * 34) * 0.0012 * (0.6 + (this.drivetrain.rpm - IDLE_RPM) / 1800);
-    const cabHeaveTarget = -this.heaveOffset * 0.28 + idleVib;
-    const cabHeaveAcc = -132 * (this.cabHeaveY - cabHeaveTarget) - 11.4 * this.cabHeaveVel - heaveAcc * 0.06;
-    this.cabHeaveVel += cabHeaveAcc * dt;
-    this.cabHeaveY = clamp(this.cabHeaveY + this.cabHeaveVel * dt, -0.065, 0.065);
-
-    const cabPitchTarget = clamp(this.lastAccel * 0.0048, -0.038, 0.032);
-    const cabPitchAcc = -98 * (this.cabPitch - cabPitchTarget) - 9.6 * this.cabPitchVel;
-    this.cabPitchVel += cabPitchAcc * dt;
-    this.cabPitch = clamp(this.cabPitch + this.cabPitchVel * dt, -0.055, 0.05);
-
-    const cabRollTarget = clamp(latAccel * 0.0068, -0.045, 0.045);
-    const cabRollAcc = -88 * (this.cabRoll - cabRollTarget) - 9.0 * this.cabRollVel;
-    this.cabRollVel += cabRollAcc * dt;
-    this.cabRoll = clamp(this.cabRoll + this.cabRollVel * dt, -0.06, 0.06);
+    // ---- Phase 10: Independent 4-Point Cab-Over-Chassis Spring Suspension ----
+    // Driven by real longitudinal/lateral acceleration, road heave, expansion-joint
+    // impulses, idle diesel micro-vibration, and the live 0%–150% slider.
+    const jointImpulse = this.pendingJointImpulse;
+    const frontImpulse = this.pendingFrontImpulse;
+    this.pendingJointImpulse = 0;
+    this.pendingFrontImpulse = 0;
+    const cabSample = stepCabSuspension(
+      this.cabSuspension,
+      {
+        dt,
+        longitudinalAccel: this.lastAccel,
+        lateralAccel: latAccel,
+        roadHeaveAccel: heaveAcc + bumpExc * 6,
+        jointImpulse,
+        frontImpulse,
+        speedMps: this.speed,
+        coupled: this.coupled,
+        idleRpm: this.drivetrain.rpm,
+        intensity: this.cabSuspension.intensity,
+      },
+      dt,
+    );
+    this.cabHeaveY = cabSample.heaveY;
+    this.cabPitch = cabSample.pitch;
+    this.cabRoll = cabSample.roll;
+    if (cabSample.impulseEvent) {
+      this.frameJointThump = true;
+      this.frameJointThumpStrength = Math.max(this.frameJointThumpStrength, cabSample.impulseStrength);
+    }
 
     // ---- Trailer 6-Wheel Tri-Axle Suspension ----
     this.sampleWheelStations(this.trailerKingpinX, this.trailerKingpinZ, this.trailerYaw, this.trailerWheels, getGroundHeight);
@@ -1136,6 +1203,16 @@ export class VehiclePhysics {
       cabHeaveY: this.cabHeaveY,
       cabPitch: this.cabPitch,
       cabRoll: this.cabRoll,
+      cabMountCompression: [
+        this.cabSuspension.frontLeft.compression,
+        this.cabSuspension.frontRight.compression,
+        this.cabSuspension.rearLeft.compression,
+        this.cabSuspension.rearRight.compression,
+      ],
+      cabSuspensionIntensity: this.cabSuspension.intensity,
+      jointThumpEvent: this.frameJointThump,
+      jointThumpStrength: this.frameJointThumpStrength,
+      retarderEffort: this.drivetrain.retarderEffort,
       coupled: this.coupled,
       landingGearDeploy: this.landingGearDeploy,
       trailerKingpinX: this.trailerKingpinX,

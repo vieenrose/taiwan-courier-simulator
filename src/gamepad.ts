@@ -44,6 +44,11 @@ export interface PadState {
   lookCenter: boolean;   // R3 (button 11)
   dpadUp: boolean;       // D-Pad Up (button 12)
   dpadDown: boolean;     // D-Pad Down (button 13)
+  /** Phase 10 chord actions (non-conflicting with Phase 1–9 single-button bindings). */
+  wiperCycle: boolean;          // LB+RB (4+5)
+  headlightMode: boolean;       // L3+R3 (10+11)
+  weatherCycle: boolean;        // D-Pad Left+Right (14+15)
+  cabSuspensionCycle: boolean;  // D-Pad Up+Down (12+13)
 }
 
 /** Simulated pad for headless verification (no physical pad needed). Enabled via __tts.simulatePad(). */
@@ -124,6 +129,7 @@ export class GamepadReader {
       interact: false, interactHeld: false, camera: false, pause: false, reset: false,
       blinkerLeft: false, blinkerRight: false, retarderCycle: false,
       lookCenter: false, dpadUp: false, dpadDown: false,
+      wiperCycle: false, headlightMode: false, weatherCycle: false, cabSuspensionCycle: false,
     };
 
     let axes: number[] = [0, 0, 0, 0];
@@ -161,10 +167,19 @@ export class GamepadReader {
     const btn = (i: number) => buttons[i] ?? { pressed: false, value: 0 };
     const btnVal = (i: number) => Math.max(0, Math.min(1, btn(i).value));
 
+    const chordLB_RB = btn(4).pressed && btn(5).pressed;
+    const chordL3_R3 = btn(10).pressed && btn(11).pressed;
+    const chordDpadLR = btn(14).pressed && btn(15).pressed;
+    const chordDpadUD = btn(12).pressed && btn(13).pressed;
+
     // Steering: configurable deadzone + non-linear power curve, D-Pad Left(14)/Right(15) override
     let steerTarget = -applySteeringCurve(axes[0] ?? 0, this.deadzone, this.nonLinearity);
-    if (btn(14).pressed) steerTarget = 1;
-    else if (btn(15).pressed) steerTarget = -1;
+    if (!chordDpadLR) {
+      if (btn(14).pressed) steerTarget = 1;
+      else if (btn(15).pressed) steerTarget = -1;
+    } else {
+      steerTarget = 0;
+    }
     const smoothing = steerTarget !== 0 ? 15 : 11;
     this.smoothedSteer += (steerTarget - this.smoothedSteer) * Math.min(1, dt * smoothing);
     if (Math.abs(this.smoothedSteer) < 0.001) this.smoothedSteer = 0;
@@ -178,7 +193,7 @@ export class GamepadReader {
     out.throttle = btnVal(7);
     out.brake = btnVal(6);
     out.handbrake = btn(1).pressed;
-    out.horn = btn(10).pressed;
+    out.horn = btn(10).pressed && !chordL3_R3;
 
     // Edge-triggered actions
     const edge = (i: number) => {
@@ -186,17 +201,26 @@ export class GamepadReader {
       const was = this.prevButtons[i];
       return now && !was;
     };
+    const edgeChord = (a: number, b: number) => {
+      const now = btn(a).pressed && btn(b).pressed;
+      const was = this.prevButtons[a] && this.prevButtons[b];
+      return now && !was;
+    };
     out.interactHeld = btn(0).pressed;
     out.interact = edge(0);
     out.retarderCycle = edge(2);
     out.camera = edge(3);
-    out.blinkerLeft = edge(4);
-    out.blinkerRight = edge(5);
+    out.blinkerLeft = edge(4) && !chordLB_RB;
+    out.blinkerRight = edge(5) && !chordLB_RB;
     out.reset = edge(8);
     out.pause = edge(9);
-    out.lookCenter = edge(11);
-    out.dpadUp = edge(12);
-    out.dpadDown = edge(13);
+    out.lookCenter = edge(11) && !chordL3_R3;
+    out.dpadUp = edge(12) && !chordDpadUD;
+    out.dpadDown = edge(13) && !chordDpadUD;
+    out.wiperCycle = edgeChord(4, 5);
+    out.headlightMode = edgeChord(10, 11);
+    out.weatherCycle = edgeChord(14, 15);
+    out.cabSuspensionCycle = edgeChord(12, 13);
 
     for (let i = 0; i < 16; i++) this.prevButtons[i] = btn(i).pressed;
     return out;

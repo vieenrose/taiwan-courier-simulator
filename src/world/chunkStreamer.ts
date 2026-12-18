@@ -33,6 +33,7 @@ import type { EastTaiwanMapData, TownZoneDef, FuelStationPlacement } from "./eas
 import type { DepotPlacement, RoadEdge, RoadNode } from "./roadGraph";
 import type { TerrainField } from "./terrainField";
 import { getDepotBays, type DockingBayPose } from "../career/dockingController";
+import { REGIONAL_GARAGES, getRegionalGarageDef } from "../career/fleet";
 import { getDepotLayoutSpec, type DepotLayoutSpec, type DepotPadRect, type DepotArchetype } from "../career/depotLayout";
 import { bakeGltfMeshToLH, getPhase8AtlasMaterial, remapMeshUVToAtlas } from "../engine/phase8Atlas";
 import { createFacadeAtlasBox, createFacadeAtlasPanel, getPhase9FacadeMaterial } from "../engine/phase9Atlas";
@@ -788,6 +789,7 @@ export class ChunkStreamer {
   private readonly townSpeedSignTowns = new Set<string>();
   private readonly townCrosswalkTowns = new Set<string>();
   private readonly garageLotDepots = new Set<string>();
+  private readonly garageOverlay = new Map<string, { root: TransformNode; sign: Mesh; warm: Mesh; bays: Mesh[]; signText: string; depotX: number; depotZ: number; depotY: number }>();
   private pavingChecks = 0;
   private pavingViolations = 0;
 
@@ -889,6 +891,203 @@ export class ChunkStreamer {
     this.indexWorldIntoChunks();
     this.buildDistantMountainBackdrop();
     this.buildGlobalHeroStructures();
+    this.buildGarageOwnershipOverlay();
+  }
+
+  /** Phase 10: runtime owned-company garage fascia sign, warm bay lighting & 1→3 bay markers. */
+  private buildGarageOwnershipOverlay(): void {
+    const scene = this.scene;
+    const reg = MaterialRegistry.forScene(scene);
+    // Shares the existing depotLampWarm emissive material for the eave strip (0 extra slots).
+    const warmMat = reg.getSolid("depotLampWarm", "#fff0c4", { emissive: "#ffd77a" });
+    // Soft translucent warm floor wash for the garage apron (1 shared extra material).
+    const glowMat = reg.getOrCreate("ownedGarageGlowMat", () => {
+      const m = new StandardMaterial("ownedGarageGlowMat", scene);
+      m.diffuseColor = new Color3(1.0, 0.78, 0.42);
+      m.emissiveColor = new Color3(0.65, 0.42, 0.16);
+      m.specularColor = new Color3(0, 0, 0);
+      m.alpha = 0.20;
+      m.backFaceCulling = false;
+      m.disableLighting = true;
+      return m;
+    });
+    // Crisp warm bay capacity markers (one shared extra material).
+    const bayMat = reg.getOrCreate("ownedGarageBayMat", () => {
+      const m = new StandardMaterial("ownedGarageBayMat", scene);
+      m.diffuseColor = new Color3(1.0, 0.82, 0.5);
+      m.emissiveColor = new Color3(0.95, 0.64, 0.22);
+      m.specularColor = new Color3(0, 0, 0);
+      m.alpha = 0.72;
+      m.backFaceCulling = false;
+      m.disableLighting = true;
+      return m;
+    });
+    const atlas = SignAtlas.forScene(scene);
+    for (const def of REGIONAL_GARAGES) {
+      const dep = this.map.depots.find((d) => d.id === def.id);
+      if (!dep) continue;
+      const layout = getDepotLayoutSpec(dep.id);
+      const gl = layout.garageLot;
+      if (!gl) continue;
+      const yaw = dep.yaw;
+      const fwdX = dep.tangent.x, fwdZ = dep.tangent.z;
+      const outX = dep.outward.x, outZ = dep.outward.z;
+      const place = (f: number, o: number, ly: number) => new Vector3(
+        dep.zoneCenter.x + fwdX * f + outX * o,
+        dep.elevation + ly,
+        dep.zoneCenter.z + fwdZ * f + outZ * o,
+      );
+      const root = new TransformNode(`ownedGarage_${dep.id}`, scene);
+      // Fascia sign mounted above the garage door facing the yard/highway (-outward).
+      const sign = MeshBuilder.CreatePlane(`ownedGarageSign_${dep.id}`, { width: 4.55, height: 1.02 }, scene);
+      sign.position.copyFrom(place(gl.f, gl.o - 2.72, 3.40));
+      // Plane default normal is local -Z; rotation atan2(outX, outZ) points it along -outward.
+      sign.rotation.y = Math.atan2(outX, outZ);
+      sign.isPickable = false;
+      sign.parent = root;
+      const signText = def.nameZh;
+      atlas.applyDynamicSlot(sign, `garageOwned:${dep.id}`, (ctx, w, h) => {
+        ctx.fillStyle = "#0a4f36"; ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 6; ctx.strokeRect(4, 4, w - 8, h - 8);
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = "#fff6da";
+        ctx.font = 'bold 42px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+        ctx.fillText(def.nameZh, w / 2, h * 0.34);
+        ctx.fillStyle = "#bfe9ff";
+        ctx.font = "bold 21px system-ui,sans-serif";
+        ctx.fillText(def.nameEn, w / 2, h * 0.62);
+        ctx.fillStyle = "#ffe08a";
+        ctx.font = 'bold 18px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+        ctx.fillText("榮聯貨運自營車庫 · OWNED GARAGE", w / 2, h * 0.84);
+      });
+      sign.computeWorldMatrix(true);
+
+      // Warm eave light strip + yard lantern (merged; shares depotLampWarm).
+      {
+        const parts: Mesh[] = [];
+        const eave = MeshBuilder.CreateBox(`ogEave_${dep.id}`, { width: 0.32, height: 0.12, depth: 4.8 }, scene);
+        eave.position.copyFrom(place(gl.f, gl.o - 2.54, 4.00));
+        eave.rotation.y = yaw;
+        parts.push(eave);
+        const yardLamp = MeshBuilder.CreateBox(`ogYardLamp_${dep.id}`, { width: 0.52, height: 0.15, depth: 0.52 }, scene);
+        yardLamp.position.copyFrom(place(gl.f + 2.45, gl.o - 4.15, 4.12));
+        yardLamp.rotation.y = yaw;
+        parts.push(yardLamp);
+        const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+        merged.name = `ownedGarageWarm_${dep.id}`;
+        merged.material = warmMat;
+        merged.isPickable = false;
+        merged.receiveShadows = false;
+        merged.parent = root;
+      }
+      // Soft warm wash over the bay apron (separate translucent mesh).
+      {
+        const wash = MeshBuilder.CreateBox(`ownedGarageWash_${dep.id}`, { width: 4.2, height: 0.02, depth: 6.6 }, scene);
+        wash.position.copyFrom(place(gl.f, gl.o - 4.35, 0.122));
+        wash.rotation.y = yaw;
+        wash.material = glowMat;
+        wash.isPickable = false;
+        wash.receiveShadows = false;
+        wash.parent = root;
+      }
+      // 1→3 individual lit bay capacity markers on the garage apron.
+      const bays: Mesh[] = [];
+      const bayOffsets = [-2.25, 0, 2.25];
+      bayOffsets.forEach((df, i) => {
+        const bay = MeshBuilder.CreateBox(`ownedGarageBay_${dep.id}_${i + 1}`, { width: 2.7, height: 0.025, depth: 1.82 }, scene);
+        bay.position.copyFrom(place(gl.f + df, gl.o - 4.2, 0.138));
+        bay.rotation.y = yaw;
+        bay.material = bayMat;
+        bay.isPickable = false;
+        bay.receiveShadows = false;
+        bay.parent = root;
+        bay.setEnabled(false);
+        bays.push(bay);
+      });
+      root.setEnabled(false);
+      const warm = root.getChildMeshes(false).find((m) => m.name === `ownedGarageWarm_${dep.id}`) as Mesh;
+      this.garageOverlay.set(dep.id, {
+        root, sign, warm, bays, signText,
+        depotX: dep.zoneCenter.x, depotY: dep.elevation, depotZ: dep.zoneCenter.z,
+      });
+    }
+  }
+
+  /**
+   * Phase 10: update owned-garage world signage, warm bay lighting & 1→3 slot markers.
+   * Called when a regional garage is purchased/upgraded or the company name changes.
+   */
+  setOwnedGarages(owned: readonly string[], slots: Readonly<Record<string, number>>, companyName: string): void {
+    const atlas = SignAtlas.forScene(this.scene);
+    const cleanCompany = (companyName || "榮聯貨運 RONG-LIAN").trim().slice(0, 28);
+    for (const [depotId, info] of this.garageOverlay) {
+      const isOwned = owned.includes(depotId) && Boolean(getRegionalGarageDef(depotId));
+      const def = getRegionalGarageDef(depotId);
+      const rawSlots = slots[depotId];
+      const slotCount = isOwned ? Math.max(1, Math.min(3, Math.floor(Number.isFinite(rawSlots) ? rawSlots : 1))) : 0;
+      info.root.setEnabled(isOwned);
+      info.bays.forEach((m, i) => m.setEnabled(isOwned && i < slotCount));
+      if (!isOwned || !def) continue;
+      const text = `${def.nameZh} · ${slotCount}/3`;
+      info.signText = text;
+      atlas.redrawSlot(`garageOwned:${depotId}`, (ctx, w, h) => {
+        ctx.fillStyle = "#0a4f36"; ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 6; ctx.strokeRect(4, 4, w - 8, h - 8);
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = "#fff6da";
+        let fs = 36;
+        ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+        while (ctx.measureText(cleanCompany).width > w - 30 && fs > 16) {
+          fs -= 2; ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+        }
+        ctx.fillText(cleanCompany, w / 2, h * 0.28);
+        ctx.fillStyle = "#ffe08a";
+        const midLine = `${def.nameZh} · ${slotCount}/${3} 車位`;
+        let fs2 = 26;
+        ctx.font = `bold ${fs2}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+        while (ctx.measureText(midLine).width > w - 28 && fs2 > 14) {
+          fs2 -= 2; ctx.font = `bold ${fs2}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+        }
+        ctx.fillText(midLine, w / 2, h * 0.57);
+        ctx.fillStyle = "#bfe9ff";
+        const enLine = `${def.nameEn} · OWNED GARAGE`;
+        let fs3 = 17;
+        ctx.font = `bold ${fs3}px system-ui,sans-serif`;
+        while (ctx.measureText(enLine).width > w - 26 && fs3 > 10) {
+          fs3 -= 1; ctx.font = `bold ${fs3}px system-ui,sans-serif`;
+        }
+        ctx.fillText(enLine, w / 2, h * 0.82);
+      });
+    }
+  }
+
+  /** QA telemetry for owned-garage in-world overlay. */
+  getGarageOverlayState(): Array<{
+    depotId: string;
+    owned: boolean;
+    slots: number;
+    litBays: number;
+    signEnabled: boolean;
+    warmEnabled: boolean;
+    signText: string;
+    x: number; y: number; z: number;
+  }> {
+    const out: Array<{ depotId: string; owned: boolean; slots: number; litBays: number; signEnabled: boolean; warmEnabled: boolean; signText: string; x: number; y: number; z: number }> = [];
+    for (const [depotId, info] of this.garageOverlay) {
+      const owned = info.root.isEnabled();
+      const litBays = info.bays.filter((b) => b.isEnabled()).length;
+      out.push({
+        depotId,
+        owned,
+        slots: litBays,
+        litBays,
+        signEnabled: owned && info.sign.isEnabled(),
+        warmEnabled: owned && info.warm.isEnabled(),
+        signText: info.signText,
+        x: +info.depotX.toFixed(1), y: +info.depotY.toFixed(1), z: +info.depotZ.toFixed(1),
+      });
+    }
+    return out;
   }
 
   /** Adjust roadside & depot streetlamp glow brightness for 24h day/night cycle. */
@@ -2872,8 +3071,8 @@ export class ChunkStreamer {
       addSolid("garageApron", gl.f, gl.o - 5.2, 0.06, 7.2, 5.4, 0.08, "#8d908d", { casts: false });
       addSolid("garageBollard", gl.f - 2.5, gl.o - 5.4, 0.46, 0.26, 0.26, 0.92, "#e0b02a", { casts: false });
       const gSign = MeshBuilder.CreatePlane(`${dep.id}_garageSign`, { width: 3.8, height: 0.86 }, scene);
-      gSign.position.copyFrom(place(gl.f, gl.o - 2.68, 3.82));
-      gSign.rotation.y = Math.atan2(-outX, -outZ);
+      gSign.position.copyFrom(place(gl.f, gl.o - 2.68, 3.46));
+      gSign.rotation.y = Math.atan2(outX, outZ);
       signAtlas.applySlot(gSign, "garageLot", (ctx, w, h) => {
         ctx.fillStyle = "#173b5c"; ctx.fillRect(0, 0, w, h);
         ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 5; ctx.strokeRect(4, 4, w - 8, h - 8);

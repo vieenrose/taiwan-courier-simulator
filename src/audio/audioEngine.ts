@@ -75,6 +75,79 @@ export interface AudioTelemetrySnapshot {
   retarderGain: number;
   ambience: AmbienceMix;
   pumpActive?: boolean;
+  /** Phase 10: layered procedural synthesis telemetry. */
+  layers: {
+    turbo: number;
+    retarder: number;
+    airBrakeRelease: number;
+    blinker: number;
+    wiper: number;
+    rainPatter: number;
+    jointThump: number;
+    parkingBrake: number;
+    engineLoad: number;
+  };
+  layerNames: string[];
+  nodeLayerCount: number;
+  wiperSwish: number;
+  rainPatter: {
+    gain: number;
+    lowpassHz: number;
+    highpassHz: number;
+    muffled: boolean;
+  };
+  sfxCounts: Record<string, number>;
+  lastSfx: string;
+}
+
+/** Phase 10: cab-roof rain patter mix — muffled inside cab, open & bright outside. */
+export function computeRainPatterMix(opts: {
+  rainIntensity: number;
+  cabView?: boolean;
+  inTunnel?: boolean;
+  mist?: number;
+  wetness?: number;
+}): { gain: number; lowpassHz: number; highpassHz: number; muffled: boolean } {
+  const rain = clamp(opts.rainIntensity, 0, 1);
+  const mist = clamp(opts.mist ?? 0, 0, 1);
+  const wet = clamp(opts.wetness ?? rain, 0, 1);
+  const rainAmt = Math.max(rain, mist * 0.22, wet * 0.08);
+  if (opts.inTunnel) {
+    return { gain: +(rainAmt * 0.012).toFixed(4), lowpassHz: 260, highpassHz: 90, muffled: true };
+  }
+  if (opts.cabView) {
+    // Interior: roof sheet-metal absorbs highs → low-passed, softer patter.
+    return {
+      gain: +(rainAmt * 0.085 + rain * 0.015).toFixed(4),
+      lowpassHz: Math.round(540 + rain * 240),
+      highpassHz: 150,
+      muffled: true,
+    };
+  }
+  // Exterior: crisp wide-band patter on roof / bonnet / road spray.
+  return {
+    gain: +(rainAmt * 0.24).toFixed(4),
+    lowpassHz: Math.round(3800 + rain * 1400),
+    highpassHz: 620,
+    muffled: false,
+  };
+}
+
+/** Phase 10: wiper rubber-on-glass swish gain synchronized to sweep velocity & mode. */
+export function computeWiperSwishGain(opts: {
+  mode: "off" | "int" | "slow" | "fast";
+  sweepVelocity: number;
+  cabView?: boolean;
+  wetness?: number;
+}): number {
+  if (opts.mode === "off") return 0;
+  const v = Math.abs(Number.isFinite(opts.sweepVelocity) ? opts.sweepVelocity : 0);
+  if (v < 0.04) return 0;
+  const modeGain = opts.mode === "fast" ? 1.0 : opts.mode === "slow" ? 0.78 : 0.7;
+  const wet = clamp(opts.wetness ?? 0.5, 0.15, 1);
+  const speedNorm = clamp(v / 6.2, 0, 1.25);
+  const cab = opts.cabView ? 1.0 : 0.82;
+  return +clamp(speedNorm * modeGain * (0.55 + wet * 0.45) * 0.18 * cab, 0, 0.28).toFixed(4);
 }
 
 function smoothstep01(t: number): number {
@@ -186,6 +259,22 @@ export class AudioEngine implements IAudioEngine {
   private pumpGain: GainNode | null = null;
   private pumpActive = false;
 
+  // Phase 10 procedural layers: wiper rubber swish + cab-roof rain patter
+  private wiperSrc: AudioBufferSourceNode | null = null;
+  private wiperFilter: BiquadFilterNode | null = null;
+  private wiperGain: GainNode | null = null;
+  private rainSrc: AudioBufferSourceNode | null = null;
+  private rainHighpass: BiquadFilterNode | null = null;
+  private rainLowpass: BiquadFilterNode | null = null;
+  private rainGain: GainNode | null = null;
+  private layersState: AudioTelemetrySnapshot["layers"] = {
+    turbo: 0, retarder: 0, airBrakeRelease: 0, blinker: 0,
+    wiper: 0, rainPatter: 0, jointThump: 0, parkingBrake: 0, engineLoad: 0,
+  };
+  private sfxCounts: Record<string, number> = {};
+  private lastSfx = "";
+  private lastRainMix = computeRainPatterMix({ rainIntensity: 0 });
+
   private volume: number;
   private muted: boolean;
   private prevTurboBar = 0;
@@ -209,6 +298,13 @@ export class AudioEngine implements IAudioEngine {
       turboGain: 0,
       retarderGain: 0,
       ambience: computeAmbienceMix({ speedMps: 0, inTunnel: false, coastalProximity: 0 }),
+      layers: { ...this.layersState },
+      layerNames: ["engine4band", "engineLoad", "turboWhistle", "retarderGrowl", "airBrakeRelease", "blinkerRelay", "wiperSwish", "rainPatter", "jointThump", "parkingBrakeSnap", "oceanSurf", "roadHum"],
+      nodeLayerCount: 12,
+      wiperSwish: 0,
+      rainPatter: { ...this.lastRainMix },
+      sfxCounts: {},
+      lastSfx: "",
     };
   }
 
@@ -285,6 +381,47 @@ export class AudioEngine implements IAudioEngine {
       const nd = nBuf.getChannelData(0);
       for (let i = 0; i < nLen; i++) nd[i] = Math.random() * 2 - 1;
       this.noiseBuffer = nBuf;
+
+      // Phase 10: continuous procedural wiper-rubber swish loop (band-passed noise).
+      {
+        const src = ctx.createBufferSource();
+        src.buffer = nBuf;
+        src.loop = true;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.value = 1450;
+        bp.Q.value = 1.15;
+        const g = ctx.createGain();
+        g.gain.value = 0;
+        src.connect(bp); bp.connect(g); g.connect(master);
+        src.start();
+        this.wiperSrc = src;
+        this.wiperFilter = bp;
+        this.wiperGain = g;
+      }
+
+      // Phase 10: continuous cab-roof rain patter loop (muffled interior vs bright exterior).
+      {
+        const src = ctx.createBufferSource();
+        src.buffer = nBuf;
+        src.loop = true;
+        const hp = ctx.createBiquadFilter();
+        hp.type = "highpass";
+        hp.frequency.value = 620;
+        hp.Q.value = 0.6;
+        const lp = ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = 4200;
+        lp.Q.value = 0.7;
+        const g = ctx.createGain();
+        g.gain.value = 0;
+        src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(master);
+        src.start();
+        this.rainSrc = src;
+        this.rainHighpass = hp;
+        this.rainLowpass = lp;
+        this.rainGain = g;
+      }
 
       // Create all continuous loop channels immediately using lightweight fallback buffers
       // until the real 12-sample WAV bank finishes async decode (usually < 80 ms!)
@@ -392,6 +529,11 @@ export class AudioEngine implements IAudioEngine {
     const coastalProximity = clamp(extra?.coastalProximity ?? 0, 0, 1);
     const cabView = Boolean(extra?.cabView);
     const climbLoad = clamp((extra?.gradePct ?? 0) / 8, 0, 1);
+    const wiperMode = extra?.wiperMode ?? "off";
+    const wiperSweepVel = extra?.wiperSweepVel ?? 0;
+    const rainIntensity = clamp(extra?.rainIntensity ?? 0, 0, 1);
+    const weatherMist = clamp(extra?.weatherMist ?? 0, 0, 1);
+    const wetness = clamp(extra?.wetness ?? rainIntensity, 0, 1);
 
     const xfade = computeEngineRpmCrossfade(clampedRpm);
     const amb = computeAmbienceMix({ speedMps, inTunnel, coastalProximity, cabView });
@@ -402,6 +544,23 @@ export class AudioEngine implements IAudioEngine {
     const turboGain = active ? Math.max(0, (turboBar - 0.15) / 2.25) * 0.065 : 0;
     const speedRatio = clamp(Math.abs(speedMps) / 14, 0, 1);
     const retarderGain = active && retStage > 0 ? (retStage / 3) * 0.24 * speedRatio : 0;
+    const wiperSwish = active
+      ? computeWiperSwishGain({ mode: wiperMode, sweepVelocity: wiperSweepVel, cabView, wetness })
+      : 0;
+    const rainMix = computeRainPatterMix({ rainIntensity, cabView, inTunnel, mist: weatherMist, wetness });
+    const rainGain = active ? rainMix.gain : 0;
+    this.lastRainMix = rainMix;
+
+    // One-shot energy pulses decay smoothly each frame while layers stay live.
+    this.layersState.turbo = +turboGain.toFixed(4);
+    this.layersState.engineLoad = +loadGain.toFixed(3);
+    this.layersState.retarder = +retarderGain.toFixed(3);
+    this.layersState.wiper = +wiperSwish.toFixed(4);
+    this.layersState.rainPatter = +rainGain.toFixed(4);
+    this.layersState.airBrakeRelease *= 0.965;
+    this.layersState.blinker *= 0.90;
+    this.layersState.jointThump *= 0.94;
+    this.layersState.parkingBrake *= 0.94;
 
     // Detect brief turbo wastegate / blow-off flutter when high boost abruptly cuts on shift!
     if (active && this.prevTurboBar > 1.1 && turboBar < this.prevTurboBar - 0.45) {
@@ -423,6 +582,13 @@ export class AudioEngine implements IAudioEngine {
       retarderGain: +retarderGain.toFixed(3),
       ambience: amb,
       pumpActive: this.pumpActive,
+      layers: { ...this.layersState },
+      layerNames: ["engine4band", "engineLoad", "turboWhistle", "retarderGrowl", "airBrakeRelease", "blinkerRelay", "wiperSwish", "rainPatter", "jointThump", "parkingBrakeSnap", "oceanSurf", "roadHum"],
+      nodeLayerCount: 12,
+      wiperSwish: +wiperSwish.toFixed(4),
+      rainPatter: { ...rainMix, gain: +rainGain.toFixed(4) },
+      sfxCounts: { ...this.sfxCounts },
+      lastSfx: this.lastSfx,
     };
 
     if (!this.ctx || !this.masterGain) return;
@@ -491,6 +657,131 @@ export class AudioEngine implements IAudioEngine {
     if (oceanCh) {
       oceanCh.gain.gain.setTargetAtTime(active ? amb.oceanGain : 0, now, 0.18);
     }
+
+    // Phase 10: wiper rubber-on-glass swish synchronized to sweep velocity / INT dwell.
+    if (this.wiperGain && this.wiperFilter) {
+      this.wiperGain.gain.setTargetAtTime(wiperSwish, now, 0.025);
+      const wiperCutoff = 780 + clamp(Math.abs(wiperSweepVel) / 6.2, 0, 1.35) * 1650 + (wiperMode === "fast" ? 260 : 0);
+      this.wiperFilter.frequency.setTargetAtTime(wiperCutoff, now, 0.03);
+      this.wiperFilter.Q.setTargetAtTime(wiperMode === "int" ? 1.5 : 1.15, now, 0.05);
+    }
+
+    // Phase 10: cab-roof rain patter (interior muffled vs exterior exposed).
+    if (this.rainGain && this.rainLowpass && this.rainHighpass) {
+      this.rainGain.gain.setTargetAtTime(rainGain, now, 0.12);
+      this.rainLowpass.frequency.setTargetAtTime(rainMix.lowpassHz, now, 0.10);
+      this.rainHighpass.frequency.setTargetAtTime(rainMix.highpassHz, now, 0.10);
+    }
+  }
+
+  /** Phase 10: crisp pneumatic air-brake release hiss (procedural noise + low pressure thump). */
+  private playAirBrakeRelease(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    try {
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(2300, now);
+      bp.frequency.exponentialRampToValueAtTime(720, now + 0.42);
+      bp.Q.value = 0.85;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.18, now);
+      g.gain.exponentialRampToValueAtTime(0.0007, now + 0.46);
+      src.connect(bp); bp.connect(g); g.connect(this.masterGain);
+      src.start(now); src.stop(now + 0.48);
+      const thump = this.ctx.createOscillator();
+      const tg = this.ctx.createGain();
+      thump.type = "sine";
+      thump.frequency.setValueAtTime(120, now);
+      thump.frequency.exponentialRampToValueAtTime(58, now + 0.13);
+      tg.gain.setValueAtTime(0.10, now);
+      tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.16);
+      thump.connect(tg); tg.connect(this.masterGain);
+      thump.start(now); thump.stop(now + 0.18);
+      this.layersState.airBrakeRelease = 0.26;
+    } catch { /* ignore */ }
+  }
+
+  /** Phase 10: mechanical parking-brake ratchet snap + short pneumatic puff. */
+  private playParkingBrakeSnap(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    try {
+      const now = this.ctx.currentTime;
+      const click = this.ctx.createOscillator();
+      const cg = this.ctx.createGain();
+      click.type = "square";
+      click.frequency.setValueAtTime(240, now);
+      click.frequency.exponentialRampToValueAtTime(78, now + 0.055);
+      cg.gain.setValueAtTime(0.10, now);
+      cg.gain.exponentialRampToValueAtTime(0.0008, now + 0.075);
+      click.connect(cg); cg.connect(this.masterGain);
+      click.start(now); click.stop(now + 0.09);
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 1500;
+      bp.Q.value = 0.9;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.08, now);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.22);
+      src.connect(bp); bp.connect(g); g.connect(this.masterGain);
+      src.start(now); src.stop(now + 0.24);
+      this.layersState.parkingBrake = 0.24;
+    } catch { /* ignore */ }
+  }
+
+  /** Phase 10: bridge / road expansion-joint suspension thump. */
+  private playJointThump(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(74, now);
+      osc.frequency.exponentialRampToValueAtTime(34, now + 0.20);
+      g.gain.setValueAtTime(0.24, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+      osc.connect(g); g.connect(this.masterGain);
+      osc.start(now); osc.stop(now + 0.25);
+      if (this.noiseBuffer) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = 240;
+        const ng = this.ctx.createGain();
+        ng.gain.setValueAtTime(0.10, now);
+        ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.12);
+        src.connect(lp); lp.connect(ng); ng.connect(this.masterGain);
+        src.start(now); src.stop(now + 0.13);
+      }
+      this.layersState.jointThump = 0.30;
+    } catch { /* ignore */ }
+  }
+
+  /** Phase 10: single wiper wipe swish (mode-change feedback). */
+  private playWiperOneShot(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    try {
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(1050, now);
+      bp.frequency.exponentialRampToValueAtTime(1900, now + 0.20);
+      bp.Q.value = 1.2;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.11, now + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.30);
+      src.connect(bp); bp.connect(g); g.connect(this.masterGain);
+      src.start(now); src.stop(now + 0.32);
+    } catch { /* ignore */ }
   }
 
   private playBufferOneShot(key: AudioSampleKey, gainLevel: number, playbackRate = 1.0): boolean {
@@ -592,10 +883,37 @@ export class AudioEngine implements IAudioEngine {
   }
 
   playSfx(kind: AudioSfxKind): void {
+    this.sfxCounts[kind] = (this.sfxCounts[kind] ?? 0) + 1;
+    this.lastSfx = kind;
+    if (kind === "airBrake") this.layersState.airBrakeRelease = Math.max(this.layersState.airBrakeRelease, 0.26);
+    else if (kind === "parkingBrake") this.layersState.parkingBrake = 0.24;
+    else if (kind === "jointThump") this.layersState.jointThump = 0.30;
+    else if (kind === "blinker") this.layersState.blinker = 0.08;
     if (!this.ctx || !this.masterGain || this.muted || this.volume <= 0.01) return;
     try {
       if (kind === "airBrake") {
-        if (this.playBufferOneShot("airBrake", 0.26)) return;
+        this.playAirBrakeRelease();
+        this.playBufferOneShot("airBrake", 0.10);
+        return;
+      } else if (kind === "parkingBrake") {
+        this.playParkingBrakeSnap();
+        return;
+      } else if (kind === "jointThump") {
+        this.playJointThump();
+        return;
+      } else if (kind === "wiperSwipe") {
+        this.playWiperOneShot();
+        return;
+      } else if (kind === "beamClick") {
+        const click = this.ctx.createOscillator();
+        const cg = this.ctx.createGain();
+        click.type = "square";
+        click.frequency.setValueAtTime(1500, this.ctx.currentTime);
+        cg.gain.setValueAtTime(0.045, this.ctx.currentTime);
+        cg.gain.exponentialRampToValueAtTime(0.0008, this.ctx.currentTime + 0.028);
+        click.connect(cg); cg.connect(this.masterGain);
+        click.start(); click.stop(this.ctx.currentTime + 0.032);
+        return;
       } else if (kind === "couple") {
         if (this.playBufferOneShot("coupleClank", 0.34)) return;
       } else if (kind === "shift") {
@@ -604,19 +922,31 @@ export class AudioEngine implements IAudioEngine {
 
       const now = this.ctx.currentTime;
       if (kind === "blinker") {
-        // Authentic alternating warm mechanical relay tick-tock!
+        // Phase 10: crisp alternating mechanical relay click + high relay armature tick.
         this.blinkerPhase = !this.blinkerPhase;
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
         osc.type = "triangle";
-        osc.frequency.setValueAtTime(this.blinkerPhase ? 1180 : 920, now);
-        osc.frequency.exponentialRampToValueAtTime(this.blinkerPhase ? 460 : 380, now + 0.022);
-        g.gain.setValueAtTime(0.055, now);
-        g.gain.exponentialRampToValueAtTime(0.0008, now + 0.028);
+        osc.frequency.setValueAtTime(this.blinkerPhase ? 1380 : 1040, now);
+        osc.frequency.exponentialRampToValueAtTime(this.blinkerPhase ? 520 : 420, now + 0.018);
+        g.gain.setValueAtTime(0.062, now);
+        g.gain.exponentialRampToValueAtTime(0.0006, now + 0.024);
         osc.connect(g);
         g.connect(this.masterGain);
         osc.start(now);
-        osc.stop(now + 0.032);
+        osc.stop(now + 0.028);
+        if (this.noiseBuffer) {
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const hp = this.ctx.createBiquadFilter();
+          hp.type = "highpass";
+          hp.frequency.value = 2600;
+          const ng = this.ctx.createGain();
+          ng.gain.setValueAtTime(0.038, now);
+          ng.gain.exponentialRampToValueAtTime(0.0006, now + 0.012);
+          src.connect(hp); hp.connect(ng); ng.connect(this.masterGain);
+          src.start(now, 0, 0.016);
+        }
         return;
       }
 
@@ -703,6 +1033,10 @@ export class AudioEngine implements IAudioEngine {
       ...this.lastTelemetry,
       weights: { ...this.lastTelemetry.weights },
       ambience: { ...this.lastTelemetry.ambience },
+      layers: { ...this.lastTelemetry.layers },
+      rainPatter: { ...this.lastTelemetry.rainPatter },
+      sfxCounts: { ...this.lastTelemetry.sfxCounts },
+      layerNames: [...this.lastTelemetry.layerNames],
     };
   }
 
@@ -741,6 +1075,18 @@ export class AudioEngine implements IAudioEngine {
     this.turboOsc = null;
     this.turboBandpass = null;
     this.turboGain = null;
+    try {
+      this.wiperSrc?.stop(); this.wiperSrc?.disconnect();
+      this.rainSrc?.stop(); this.rainSrc?.disconnect();
+      this.wiperGain?.disconnect(); this.rainGain?.disconnect();
+    } catch { /* ignore */ }
+    this.wiperSrc = null;
+    this.wiperFilter = null;
+    this.wiperGain = null;
+    this.rainSrc = null;
+    this.rainHighpass = null;
+    this.rainLowpass = null;
+    this.rainGain = null;
     this.noiseBuffer = null;
   }
 }

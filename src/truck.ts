@@ -40,7 +40,7 @@ import {
 } from "./physics/vehiclePhysics";
 import type { GearIndex, PowertrainSpec, TransmissionMode } from "./physics/drivetrainModel";
 import type { Obb2D } from "./physics/obbCollision";
-import { getPaintSpec, type AccessoryId, type PaintId } from "./career/garage";
+import { getPaintSpec, type AccessoryId, type PaintId, type ChassisId, type OrnamentId } from "./career/garage";
 import { getTruckModel, type TruckModelId } from "./career/phase6";
 import {
   TRAILER_VARIANT_LIST,
@@ -56,7 +56,8 @@ import {
 export { clamp, wrapAngle };
 export type { TrailerVariant };
 
-export type WiperMode = "off" | "slow" | "fast";
+import { nextWiperMode4, nextWiperModeLegacy, normalizeWiperMode, type WiperMode } from "./truck/wiperModes";
+export type { WiperMode };
 
 export interface DriveInput {
   throttle: number; // 0..1
@@ -88,7 +89,11 @@ export interface TruckTelemetry {
   blinker: BlinkerState;
   blinkerFlashOn: boolean;
   lightsOn: boolean;
+  headlightMode: "low" | "high";
   wiperMode: WiperMode;
+  wiperSweep: number;
+  wiperSweepVel: number;
+  wiperMoving: boolean;
   trailerVariant: TrailerVariant;
   steeringAngle: number;  // rad, visual front wheel pivot rotation.y (+ = wheel pointing screen-right)
   heading: number;        // yaw tractor
@@ -97,6 +102,11 @@ export interface TruckTelemetry {
   cabHeaveY: number;
   cabPitch: number;
   cabRoll: number;
+  chassisId: ChassisId;
+  ornamentId: OrnamentId;
+  companyName: string;
+  jointThumpEvent: boolean;
+  jointThumpStrength: number;
   trailerHeading: number;
   x: number; z: number;
   trailerX: number; trailerZ: number;
@@ -635,6 +645,9 @@ export class Truck {
   wiperMode: WiperMode = "off";
   private wiperPhase = 0;
   private wiperAngle = 0;
+  private wiperIntTimer = 0;
+  wiperSweep = 0;
+  wiperSweepVel = 0;
   private charmRoll = 0;
   private charmRollVel = 0;
   private charmPitch = 0;
@@ -652,6 +665,15 @@ export class Truck {
   private activePaintId: PaintId = "ivory_emerald";
   private readonly accessoryMeshes = new Map<AccessoryId, Mesh>();
   private equippedAccessories: AccessoryId[] = [];
+  private activeChassisId: ChassisId = "6x4";
+  private activeOrnamentId: OrnamentId = "mazu";
+  private headlightMode: "low" | "high" = "low";
+  private readonly charmMazuMeshes: Mesh[] = [];
+  private readonly ornamentMeshes = new Map<OrnamentId, Mesh>();
+  private readonly chassisAxleMeshes = new Map<ChassisId, Mesh>();
+  private lastTractorTireCount = 0;
+  private lastTotalTireCount = 0;
+  private lastTotalRimCount = 0;
   private headLightMat: Material | null = null;
   private redLightMat: Material | null = null;
   private amberBaseMat: Material | null = null;
@@ -808,6 +830,8 @@ export class Truck {
 
   private headlightSpots: SpotLight[] = [];
   private headlightNightBoost = 0;
+  private headlightExcluded: AbstractMesh[] = [];
+  private headlightExclusionTick = 0;
 
   /**
    * Phase-5b procedural cockpit dash detail (~45 parts merged into 2 draw
@@ -970,13 +994,79 @@ export class Truck {
     }
   }
 
+  /** Phase 10: low/high-beam mode for the twin forward SpotLight cones. */
+  toggleHeadlightMode(): "low" | "high" {
+    this.headlightMode = this.headlightMode === "low" ? "high" : "low";
+    this.setHeadlightEnvironment(this.headlightNightBoost, false);
+    this.updateLightsAndSignals(0);
+    return this.headlightMode;
+  }
+
+  setHeadlightMode(mode: "low" | "high"): "low" | "high" {
+    this.headlightMode = mode === "high" ? "high" : "low";
+    this.setHeadlightEnvironment(this.headlightNightBoost, false);
+    this.updateLightsAndSignals(0);
+    return this.headlightMode;
+  }
+
+  getHeadlightMode(): "low" | "high" {
+    return this.headlightMode;
+  }
+
+  getHeadlightTelemetry(): {
+    mode: "low" | "high";
+    spotCount: number;
+    spotIntensity: number;
+    spotRange: number;
+    spotAngle: number;
+    active: boolean;
+  } {
+    const spot = this.headlightSpots[0];
+    return {
+      mode: this.headlightMode,
+      spotCount: this.headlightSpots.length,
+      spotIntensity: +(spot?.intensity ?? 0).toFixed(2),
+      spotRange: +(spot?.range ?? 0).toFixed(1),
+      spotAngle: +(spot?.angle ?? 0).toFixed(3),
+      active: Boolean(spot && spot.intensity > 0.5),
+    };
+  }
+
+  /**
+   * Concrete utility poles and kilometre posts use matte/vertex-coloured white enamel
+   * without PBR roll-off; exclude them from the twin headlight SpotLights so High-Beam
+   * cones light the asphalt & lane markings without blowing those thin-instanced props
+   * past the bloom threshold.
+   */
+  private bindHeadlightExclusions(): void {
+    if (this.headlightExcluded.length >= 3) return;
+    if (this.headlightExclusionTick++ % 60 !== 0) return;
+    const names = ["globalUtilityPoles", "globalUtilityPolesXfmr", "glbKmPostMerged"];
+    const found: AbstractMesh[] = [];
+    for (const n of names) {
+      const m = this.scene.getMeshByName(n);
+      if (m) found.push(m);
+    }
+    if (found.length === 0) return;
+    this.headlightExcluded = found;
+    for (const s of this.headlightSpots) s.excludedMeshes = found;
+  }
+
   /** Update real headlight beam intensity dynamically for night & dark tunnel driving. */
   setHeadlightEnvironment(nightFactor: number, inTunnel: boolean): void {
     this.headlightNightBoost = Math.max(nightFactor, inTunnel ? 0.92 : 0);
     const active = this.physics.lightsOn && this.headlightNightBoost > 0.04;
-    const targetInt = active ? (IS_LOW ? 36 : 46) * Math.min(1, this.headlightNightBoost * 1.15) : 0;
+    const high = this.headlightMode === "high";
+    const baseInt = high ? (IS_LOW ? 460 : 1000) : (IS_LOW ? 160 : 320);
+    const targetInt = active ? baseInt * Math.min(1, this.headlightNightBoost * 1.15) : 0;
+    this.bindHeadlightExclusions();
     for (const s of this.headlightSpots) {
+      const side = s.name.endsWith("_L") ? -1 : 1;
       s.intensity = targetInt;
+      s.range = high ? 280 : 140;
+      s.angle = high ? 0.82 : 1.18;
+      s.direction.set(side * (high ? 0.025 : 0.05), high ? -0.045 : -0.11, 1.0).normalize();
+      s.diffuse.set(1.0, high ? 0.985 : 0.96, high ? 0.92 : 0.86);
     }
   }
 
@@ -1046,8 +1136,12 @@ export class Truck {
 
     this.heroAssetsLoaded = true;
     this.buildContractCargoKits();
+    this.buildCabOrnaments();
+    this.buildChassisAxleVisuals();
     this.buildCompanyDecal("榮聯貨運 RONG-LIAN");
     this.setTruckModelVisuals(this.currentModelId);
+    this.setCabOrnament(this.activeOrnamentId);
+    this.setChassisConfig(this.activeChassisId);
     this.setTrailerVariant(this.activeTrailerVariant);
     this.applyCabPaint(this.activePaintId);
     this.syncMeshes();
@@ -1466,6 +1560,98 @@ export class Truck {
       merged.setEnabled(false);
       this.accessoryMeshes.set("sun_visor", merged);
     }
+
+    // 4) Roof Wind Deflector (Phase 10: high-roof air fairing, 1 draw call)
+    {
+      const parts: Mesh[] = [];
+      const main = MeshBuilder.CreateBox("rwdMain", { width: 2.30, height: 0.56, depth: 1.42 }, scene);
+      main.position.set(0, 3.54, 3.38);
+      main.rotation.x = -0.26;
+      paintVerts(main, 0.20, 0.23, 0.26);
+      parts.push(main);
+      for (const sx of [-1.16, 1.16]) {
+        const cheek = MeshBuilder.CreateBox(`rwdCheek${sx}`, { width: 0.10, height: 0.46, depth: 1.26 }, scene);
+        cheek.position.set(sx, 3.47, 3.40);
+        cheek.rotation.x = -0.26;
+        paintVerts(cheek, 0.78, 0.82, 0.86);
+        parts.push(cheek);
+      }
+      const lip = MeshBuilder.CreateBox("rwdLip", { width: 2.36, height: 0.09, depth: 0.18 }, scene);
+      lip.position.set(0, 3.79, 4.06);
+      paintVerts(lip, 0.86, 0.90, 0.94);
+      parts.push(lip);
+      const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+      merged.name = "cabAcc_roof_deflector";
+      merged.material = metalMat;
+      merged.useVertexColors = true;
+      merged.parent = this.cabGroup;
+      merged.isPickable = false;
+      merged.setEnabled(false);
+      this.accessoryMeshes.set("roof_deflector", merged);
+    }
+
+    // 5) LED Auxiliary Light Bar (Phase 10: 6-pod white LED bar over the bumper, 1 draw call)
+    {
+      const parts: Mesh[] = [];
+      const bar = MeshBuilder.CreateBox("ledBar", { width: 1.92, height: 0.13, depth: 0.13 }, scene);
+      bar.position.set(0, 1.72, 5.16);
+      paintVerts(bar, 0.18, 0.20, 0.22);
+      parts.push(bar);
+      for (let i = 0; i < 6; i++) {
+        const lx = -0.77 + i * 0.308;
+        const pod = MeshBuilder.CreateCylinder(`ledPod${i}`, { diameter: 0.17, height: 0.10, tessellation: 10 }, scene);
+        pod.rotation.x = Math.PI * 0.5;
+        pod.position.set(lx, 1.73, 5.23);
+        paintVerts(pod, 0.22, 0.24, 0.26);
+        parts.push(pod);
+        const lens = MeshBuilder.CreateCylinder(`ledLens${i}`, { diameter: 0.135, height: 0.035, tessellation: 10 }, scene);
+        lens.rotation.x = Math.PI * 0.5;
+        lens.position.set(lx, 1.73, 5.29);
+        paintVerts(lens, 1.0, 0.98, 0.90);
+        parts.push(lens);
+      }
+      for (const sx of [-0.86, 0.86]) {
+        const br = MeshBuilder.CreateBox(`ledBr${sx}`, { width: 0.07, height: 0.17, depth: 0.16 }, scene);
+        br.position.set(sx, 1.64, 5.12);
+        paintVerts(br, 0.82, 0.86, 0.90);
+        parts.push(br);
+      }
+      const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+      merged.name = "cabAcc_led_aux_bar";
+      merged.material = metalMat;
+      merged.useVertexColors = true;
+      merged.parent = this.cabGroup;
+      merged.isPickable = false;
+      merged.setEnabled(false);
+      this.accessoryMeshes.set("led_aux_bar", merged);
+    }
+
+    // 6) Vertical Twin Exhaust Trim (Phase 10: twin chrome stacks behind cab, 1 draw call)
+    {
+      const parts: Mesh[] = [];
+      for (const sx of [-1.14, 1.14]) {
+        const stack = MeshBuilder.CreateCylinder(`exhStack${sx}`, { diameter: 0.15, height: 2.45, tessellation: 12 }, scene);
+        stack.position.set(sx, 2.18, 1.72);
+        paintVerts(stack, 0.92, 0.94, 0.97);
+        parts.push(stack);
+        const shield = MeshBuilder.CreateCylinder(`exhShield${sx}`, { diameter: 0.20, height: 1.15, tessellation: 12 }, scene);
+        shield.position.set(sx, 2.06, 1.72);
+        paintVerts(shield, 0.20, 0.22, 0.24);
+        parts.push(shield);
+        const cap = MeshBuilder.CreateCylinder(`exhCap${sx}`, { diameter: 0.18, height: 0.09, tessellation: 12 }, scene);
+        cap.position.set(sx, 3.43, 1.72);
+        paintVerts(cap, 0.12, 0.13, 0.14);
+        parts.push(cap);
+      }
+      const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+      merged.name = "cabAcc_twin_exhaust";
+      merged.material = metalMat;
+      merged.useVertexColors = true;
+      merged.parent = this.cabGroup;
+      merged.isPickable = false;
+      merged.setEnabled(false);
+      this.accessoryMeshes.set("twin_exhaust", merged);
+    }
   }
 
   /** Toggle equipped 3D cab accessories LIVE on the tractor cab! */
@@ -1535,6 +1721,7 @@ export class Truck {
       m.parent = charmWrap;
       m.isPickable = false;
       this.cabInteriorMeshes.push(m);
+      this.charmMazuMeshes.push(m);
     }
     for (const r of instOld.rootNodes) r.dispose();
     // Dispose orphaned legacy interior static materials (Phase 8 cockpit uses the shared interior atlas).
@@ -1719,34 +1906,51 @@ export class Truck {
     };
   }
 
-  /** Phase 7 dynamic DynamicTexture player-company decal on cab doors (SignAtlas DynamicTexture). */
+  /** Phase 7/10 dynamic DynamicTexture player-company decal on cab doors + roof header. */
   buildCompanyDecal(text: string): void {
-    if (!text || (this.companyDecalMesh && text === this.companyDecalText)) return;
+    const clean = (text || "榮聯貨運 RONG-LIAN").trim().slice(0, 28);
+    if (!clean || (this.companyDecalMesh && clean === this.companyDecalText)) return;
     if (this.companyDecalMesh) {
       this.companyDecalMesh.dispose(false, false);
       this.companyDecalMesh = null;
     }
     const scene = this.scene;
     const atlas = SignAtlas.forScene(scene);
+    const drawDecal = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+      ctx.fillStyle = "#0a4f36";
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = "#f2e3a8";
+      ctx.lineWidth = 5;
+      ctx.strokeRect(4, 4, w - 8, h - 8);
+      ctx.fillStyle = "#fff8e6";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      let fs = 46;
+      ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+      while (ctx.measureText(clean).width > w - 28 && fs > 18) {
+        fs -= 2;
+        ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+      }
+      ctx.fillText(clean, w / 2, h / 2 + 2);
+    };
     const planes: Mesh[] = [];
+    // Left & right cab doors
     for (const sx of [-1, 1]) {
       const p = MeshBuilder.CreatePlane(`companyDecalSide_${sx}`, { width: 1.52, height: 0.42 }, scene);
-      atlas.applySlot(p, `company:${text}`, (ctx, w, h) => {
-        ctx.fillStyle = "#0a4f36";
-        ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = "#f2e3a8";
-        ctx.lineWidth = 5;
-        ctx.strokeRect(4, 4, w - 8, h - 8);
-        ctx.fillStyle = "#fff8e6";
-        ctx.font = 'bold 46px "Noto Sans TC","Microsoft JhengHei",sans-serif';
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(text, w / 2, h / 2 + 2);
-      });
+      atlas.applyDynamicSlot(p, "companyDeck:player", drawDecal);
       p.position.set(sx * 1.252, 2.02, 2.55);
       p.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
       p.computeWorldMatrix(true);
       planes.push(p);
+    }
+    // Roof header panel above the panoramic windshield (front-facing)
+    {
+      const roof = MeshBuilder.CreatePlane("companyDecalRoofHeader", { width: 1.86, height: 0.34 }, scene);
+      atlas.applyDynamicSlot(roof, "companyDeck:player", drawDecal);
+      roof.position.set(0, 3.18, 4.705);
+      roof.rotation.set(-0.16, Math.PI, 0);
+      roof.computeWorldMatrix(true);
+      planes.push(roof);
     }
     const merged = Mesh.MergeMeshes(planes, true, true, undefined, false, false);
     if (merged) {
@@ -1754,9 +1958,201 @@ export class Truck {
       merged.isPickable = false;
       merged.parent = this.cabGroup;
       merged.position.set(0, 0, 0);
+      merged.metadata = { places: ["doors", "roof-header"], text: clean };
       this.companyDecalMesh = merged;
     }
-    this.companyDecalText = text;
+    this.companyDecalText = clean;
+  }
+
+  /** Phase 10: build alternate hanging cabin charms (jade / red tassel / magnolia card) on cabAirRideNode. */
+  private buildCabOrnaments(): void {
+    if (this.ornamentMeshes.size > 0) return;
+    const scene = this.scene;
+    const paintMat = this.heroMaterials.get("TruckClearcoatPaint") ?? this.heroMaterials.get("TruckMetallic") ?? this.tractorCabMeshes[0]?.material ?? null;
+    if (!paintMat) return;
+    const paintVerts = (m: Mesh, r: number, g: number, b: number) => {
+      const vc = m.getTotalVertices();
+      const cols = new Float32Array(vc * 4);
+      for (let i = 0; i < vc; i++) {
+        cols[i * 4] = r; cols[i * 4 + 1] = g; cols[i * 4 + 2] = b; cols[i * 4 + 3] = 1;
+      }
+      m.setVerticesData(VertexBuffer.ColorKind, cols, false, 4);
+    };
+    const makeCord = (parts: Mesh[], len = 0.19) => {
+      const cord = MeshBuilder.CreateCylinder("charmCord", { diameter: 0.012, height: len, tessellation: 6 }, scene);
+      cord.position.set(0, -len * 0.5, 0);
+      paintVerts(cord, 0.78, 0.12, 0.10);
+      parts.push(cord);
+    };
+    const make = (id: OrnamentId, name: string, build: (parts: Mesh[]) => void) => {
+      const parts: Mesh[] = [];
+      makeCord(parts);
+      build(parts);
+      const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false);
+      if (!merged) return;
+      merged.name = name;
+      merged.material = paintMat;
+      merged.useVertexColors = true;
+      merged.parent = this.charmPivot;
+      merged.isPickable = false;
+      merged.setEnabled(false);
+      this.ornamentMeshes.set(id, merged);
+    };
+    // Jade peace pendant
+    make("jade", "cabOrnament_jade", (parts) => {
+      const ring = MeshBuilder.CreateTorus("jadeRing", { diameter: 0.135, thickness: 0.038, tessellation: 18 }, scene);
+      ring.rotation.x = Math.PI * 0.5;
+      ring.position.set(0, -0.27, 0.01);
+      paintVerts(ring, 0.14, 0.62, 0.36);
+      parts.push(ring);
+      const bead = MeshBuilder.CreateSphere("jadeBead", { diameter: 0.05, segments: 8 }, scene);
+      bead.position.set(0, -0.195, 0.02);
+      paintVerts(bead, 0.86, 0.70, 0.26);
+      parts.push(bead);
+    });
+    // Traditional red Chinese knot + tassel
+    make("tassel", "cabOrnament_tassel", (parts) => {
+      const knot = MeshBuilder.CreateSphere("tasselKnot", { diameter: 0.09, segments: 10 }, scene);
+      knot.position.set(0, -0.255, 0.01);
+      paintVerts(knot, 0.74, 0.07, 0.05);
+      parts.push(knot);
+      const tassel = MeshBuilder.CreateCylinder("tasselHair", { diameterTop: 0.045, diameterBottom: 0.085, height: 0.21, tessellation: 10 }, scene);
+      tassel.position.set(0, -0.40, 0.01);
+      paintVerts(tassel, 0.86, 0.10, 0.07);
+      parts.push(tassel);
+      const band = MeshBuilder.CreateCylinder("tasselBand", { diameter: 0.072, height: 0.035, tessellation: 10 }, scene);
+      band.position.set(0, -0.31, 0.01);
+      paintVerts(band, 0.90, 0.72, 0.22);
+      parts.push(band);
+    });
+    // Magnolia fragrance card
+    make("fragrance", "cabOrnament_fragrance", (parts) => {
+      const card = MeshBuilder.CreateBox("fragranceCard", { width: 0.13, height: 0.17, depth: 0.018 }, scene);
+      card.position.set(0, -0.30, 0.015);
+      card.rotation.z = 0.12;
+      paintVerts(card, 0.94, 0.93, 0.86);
+      parts.push(card);
+      const flower = MeshBuilder.CreateSphere("fragranceFlower", { diameter: 0.07, segments: 8 }, scene);
+      flower.position.set(0, -0.285, 0.032);
+      paintVerts(flower, 0.96, 0.88, 0.56);
+      parts.push(flower);
+    });
+  }
+
+  /** Toggle the active hanging cabin charm style visible inside the LHD cockpit. */
+  setCabOrnament(id: OrnamentId): OrnamentId {
+    this.activeOrnamentId = id;
+    for (const m of this.charmMazuMeshes) m.setEnabled(id === "mazu");
+    for (const [key, mesh] of this.ornamentMeshes) mesh.setEnabled(key === id);
+    return id;
+  }
+
+  getCabOrnament(): OrnamentId {
+    return this.activeOrnamentId;
+  }
+
+  /** Phase 10: build visual differential housings / tag-axle beams distinguishing 4×2 / 6×2 / 6×4. */
+  private buildChassisAxleVisuals(): void {
+    if (this.chassisAxleMeshes.size > 0) return;
+    const scene = this.scene;
+    const metalMat = this.heroMaterials.get("TruckMetallic") ?? this.tractorCabMeshes[0]?.material ?? null;
+    if (!metalMat) return;
+    const paintVerts = (m: Mesh, r: number, g: number, b: number) => {
+      const vc = m.getTotalVertices();
+      const cols = new Float32Array(vc * 4);
+      for (let i = 0; i < vc; i++) {
+        cols[i * 4] = r; cols[i * 4 + 1] = g; cols[i * 4 + 2] = b; cols[i * 4 + 3] = 1;
+      }
+      m.setVerticesData(VertexBuffer.ColorKind, cols, false, 4);
+    };
+    const addDiff = (parts: Mesh[], z: number, tag = false) => {
+      const pumpkin = MeshBuilder.CreateSphere(`axDiff${z}`, { diameter: tag ? 0.44 : 0.52, segments: 10 }, scene);
+      pumpkin.scaling.set(1.15, 0.92, 1.0);
+      pumpkin.position.set(0, 0.60, z);
+      paintVerts(pumpkin, tag ? 0.58 : 0.18, tag ? 0.60 : 0.19, tag ? 0.62 : 0.21);
+      parts.push(pumpkin);
+      const beam = MeshBuilder.CreateCylinder(`axBeam${z}`, { diameter: 0.11, height: 1.62, tessellation: 10 }, scene);
+      beam.rotation.z = Math.PI * 0.5;
+      beam.position.set(0, 0.525, z);
+      paintVerts(beam, 0.23, 0.24, 0.26);
+      parts.push(beam);
+      if (tag) {
+        const lift = MeshBuilder.CreateCylinder(`axTagLift${z}`, { diameter: 0.16, height: 0.30, tessellation: 10 }, scene);
+        lift.position.set(0.48, 0.76, z);
+        paintVerts(lift, 0.84, 0.86, 0.88);
+        parts.push(lift);
+        const arm = MeshBuilder.CreateBox(`axTagArm${z}`, { width: 0.82, height: 0.10, depth: 0.12 }, scene);
+        arm.position.set(-0.58, 0.64, z);
+        paintVerts(arm, 0.32, 0.34, 0.36);
+        parts.push(arm);
+      }
+    };
+    const make = (id: ChassisId, build: (parts: Mesh[]) => void) => {
+      const parts: Mesh[] = [];
+      build(parts);
+      const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false);
+      if (!merged) return;
+      merged.name = `chassisAxle_${id}`;
+      merged.material = metalMat;
+      merged.useVertexColors = true;
+      merged.parent = this.bodyRollNode;
+      merged.isPickable = false;
+      merged.setEnabled(false);
+      this.chassisAxleMeshes.set(id, merged);
+    };
+    make("4x2", (parts) => {
+      addDiff(parts, -0.62);
+      const shaft = MeshBuilder.CreateCylinder("axShaft4x2", { diameter: 0.08, height: 1.45, tessellation: 8 }, scene);
+      shaft.rotation.x = Math.PI * 0.5;
+      shaft.position.set(0, 0.62, 0.05);
+      paintVerts(shaft, 0.24, 0.25, 0.27);
+      parts.push(shaft);
+    });
+    make("6x2", (parts) => {
+      addDiff(parts, -0.62);
+      addDiff(parts, 0.75, true);
+    });
+    make("6x4", (parts) => {
+      addDiff(parts, -0.62);
+      addDiff(parts, 0.75);
+      const inter = MeshBuilder.CreateBox("axInterShaft", { width: 0.16, height: 0.13, depth: 1.35 }, scene);
+      inter.position.set(0.36, 0.62, 0.065);
+      paintVerts(inter, 0.20, 0.21, 0.23);
+      parts.push(inter);
+    });
+  }
+
+  /** Phase 10: switch live 3D chassis / rear axle configuration. */
+  setChassisConfig(id: ChassisId): ChassisId {
+    this.activeChassisId = id === "4x2" || id === "6x2" ? id : "6x4";
+    for (const [key, mesh] of this.chassisAxleMeshes) mesh.setEnabled(key === this.activeChassisId);
+    this.syncThinInstancedWheels();
+    return this.activeChassisId;
+  }
+
+  getChassisConfig(): ChassisId {
+    return this.activeChassisId;
+  }
+
+  getWheelRenderState(): {
+    chassisId: ChassisId;
+    tractorTireCount: number;
+    totalTireCount: number;
+    totalRimCount: number;
+    axleDetailVisible: boolean;
+  } {
+    return {
+      chassisId: this.activeChassisId,
+      tractorTireCount: this.lastTractorTireCount,
+      totalTireCount: this.lastTotalTireCount,
+      totalRimCount: this.lastTotalRimCount,
+      axleDetailVisible: Boolean(this.chassisAxleMeshes.get(this.activeChassisId)?.isEnabled()),
+    };
+  }
+
+  getCompanyDecalState(): { text: string; hasMesh: boolean; places: string[] } {
+    const meta = this.companyDecalMesh?.metadata as { places?: string[]; text?: string } | undefined;
+    return { text: this.companyDecalText, hasMesh: Boolean(this.companyDecalMesh), places: meta?.places ?? [] };
   }
 
   /** Build per-variant contract-matched cargo sub-meshes (only active variant visible). */
@@ -2349,15 +2745,36 @@ export class Truck {
     return this.activeTrailerVariant;
   }
 
-  /** Cycle wiper speed (`off -> slow -> fast -> off`), triggered by `U` key. */
+  /** Legacy `U` cycle (`off -> slow -> fast -> off`) preserved from Phase 3. */
   cycleWipers(): WiperMode {
-    this.wiperMode = this.wiperMode === "off" ? "slow" : this.wiperMode === "slow" ? "fast" : "off";
+    this.wiperMode = nextWiperModeLegacy(this.wiperMode);
+    if (this.wiperMode === "off") this.wiperIntTimer = 0;
     return this.wiperMode;
   }
 
+  /** Phase 10 full 4-mode cycle (`off -> int -> slow -> fast -> off`), triggered by `O` key. */
+  cycleWiperModes4(): WiperMode {
+    return this.setWiperMode(nextWiperMode4(this.wiperMode));
+  }
+
   setWiperMode(mode: WiperMode): WiperMode {
-    this.wiperMode = mode;
+    const valid: WiperMode = normalizeWiperMode(mode);
+    this.wiperMode = valid;
+    if (valid !== "int") this.wiperIntTimer = 0;
+    if (valid === "off") {
+      this.wiperPhase = 0;
+    }
     return this.wiperMode;
+  }
+
+  getWiperTelemetry(): { mode: WiperMode; angleRad: number; sweep: number; sweepVel: number; moving: boolean } {
+    return {
+      mode: this.wiperMode,
+      angleRad: +this.wiperAngle.toFixed(4),
+      sweep: +this.wiperSweep.toFixed(4),
+      sweepVel: +this.wiperSweepVel.toFixed(4),
+      moving: this.wiperMode !== "off" && Math.abs(this.wiperSweepVel) > 0.02,
+    };
   }
 
   /** Structural hero meshes eligible to cast shadows (cab shell, chassis, active trailer & tyres). */
@@ -2612,18 +3029,40 @@ export class Truck {
 
   private stepWipersAndCharm(dt: number, s: PhysicsSnapshot): void {
     const safeDt = Math.max(0.001, Math.min(dt, 0.05));
+    const prevWiperAngle = this.wiperAngle;
 
-    // Physical animated windshield wipers (`U` toggles off / slow / fast)
+    // Physical animated windshield wipers (Phase 10 modes: OFF / INT / LOW(slow) / HIGH(fast))
     if (this.wiperMode !== "off") {
-      const freq = this.wiperMode === "fast" ? 5.8 : 3.2;
-      this.wiperPhase = (this.wiperPhase + safeDt * freq) % (Math.PI * 2);
-      const sweep = (1 - Math.cos(this.wiperPhase)) * 0.5; // smooth 0..1..0
-      this.wiperAngle = sweep * 1.18; // ~68 deg clean arc across panoramic windshield!
-    } else if (this.wiperAngle > 0.002) {
-      // Smoothly return wipers to rest parked position
-      this.wiperAngle = Math.max(0, this.wiperAngle - safeDt * 2.4);
-      this.wiperPhase = 0;
+      if (this.wiperMode === "int") {
+        // Intermittent: ~1.05 s full sweep then ~2.45 s parked dwell.
+        const period = 3.5;
+        const sweepWindow = 1.05;
+        this.wiperIntTimer = (this.wiperIntTimer + safeDt) % period;
+        if (this.wiperIntTimer < sweepWindow) {
+          const ph = (this.wiperIntTimer / sweepWindow) * Math.PI * 2;
+          this.wiperPhase = ph;
+          this.wiperAngle = ((1 - Math.cos(ph)) * 0.5) * 1.18;
+        } else {
+          this.wiperPhase = 0;
+          this.wiperAngle = 0;
+        }
+      } else {
+        const freq = this.wiperMode === "fast" ? 5.8 : 3.2;
+        this.wiperPhase = (this.wiperPhase + safeDt * freq) % (Math.PI * 2);
+        this.wiperAngle = ((1 - Math.cos(this.wiperPhase)) * 0.5) * 1.18;
+      }
+    } else {
+      this.wiperIntTimer = 0;
+      if (this.wiperAngle > 0.002) {
+        // Smoothly return wipers to rest parked position
+        this.wiperAngle = Math.max(0, this.wiperAngle - safeDt * 2.4);
+        this.wiperPhase = 0;
+      } else {
+        this.wiperAngle = 0;
+      }
     }
+    this.wiperSweep = clamp(this.wiperAngle / 1.18, 0, 1);
+    this.wiperSweepVel = (this.wiperAngle - prevWiperAngle) / safeDt;
 
     // Damped 2-axis pendulum physics for the hanging Taiwanese Mazu 平安符 charm
     const yawRate = wrapAngle(s.yaw - this.prevYaw) / safeDt;
@@ -2715,22 +3154,33 @@ export class Truck {
       rIdx++;
     };
 
-    // 6 Tractor stations (indices 0,1 = single steer; 2,3,4,5 = dual rear drive bogie!)
+    // 6 Tractor stations (indices 0,1 = single steer; 2,3 = tag/pusher; 4,5 = rear drive)
+    // Phase 10 chassis layout:
+    //   4×2 -> steer pair + single rear drive axle (skip 2,3)
+    //   6×2 -> steer pair + single-tire tag axle (outer only on 2,3) + dual drive axle
+    //   6×4 -> steer pair + dual tandem drive axles (all 6 stations)
     for (let i = 0; i < this.wheelSpinners.length; i++) {
       const sp = this.wheelSpinners[i];
       sp.computeWorldMatrix(true);
       const wm = sp.getWorldMatrix();
       const isLeft = i % 2 === 0;
       const isSteer = i < 2;
+      const isTagStation = i === 2 || i === 3;
+      if (this.activeChassisId === "4x2" && isTagStation) continue;
       if (isSteer) {
         pushTire(isLeft ? WHEEL_MAT_L_0 : WHEEL_MAT_R_0, wm);
         pushRim(isLeft ? WHEEL_MAT_L_0 : WHEEL_MAT_R_0, wm);
+      } else if (this.activeChassisId === "6x2" && isTagStation) {
+        // Tag/pusher axle runs a single outer wheel per side.
+        pushTire(isLeft ? WHEEL_MAT_L_OUT : WHEEL_MAT_R_OUT, wm);
+        pushRim(isLeft ? WHEEL_MAT_L_OUT : WHEEL_MAT_R_OUT, wm);
       } else {
         pushTire(isLeft ? WHEEL_MAT_L_OUT : WHEEL_MAT_R_OUT, wm);
         pushTire(isLeft ? WHEEL_MAT_L_IN : WHEEL_MAT_R_IN, wm);
         pushRim(isLeft ? WHEEL_MAT_L_OUT : WHEEL_MAT_R_OUT, wm);
       }
     }
+    this.lastTractorTireCount = tIdx;
 
     // 6 Trailer tri-axle stations (all dual wheels!)
     for (let i = 0; i < this.trailerSpinners.length; i++) {
@@ -2743,8 +3193,10 @@ export class Truck {
       pushRim(isLeft ? WHEEL_MAT_L_OUT : WHEEL_MAT_R_OUT, wm);
     }
 
-    this.tireMasterMesh.thinInstanceSetBuffer("matrix", this.tireMatrixBuf, 16, false);
-    this.rimMasterMesh.thinInstanceSetBuffer("matrix", this.rimMatrixBuf, 16, false);
+    this.lastTotalTireCount = tIdx;
+    this.lastTotalRimCount = rIdx;
+    this.tireMasterMesh.thinInstanceSetBuffer("matrix", this.tireMatrixBuf.subarray(0, tIdx * 16), 16, false);
+    this.rimMasterMesh.thinInstanceSetBuffer("matrix", this.rimMatrixBuf.subarray(0, rIdx * 16), 16, false);
   }
 
   /**
@@ -2798,7 +3250,8 @@ export class Truck {
     }
 
     if (this.headLightMat) {
-      const em = p.lightsOn ? new Color3(2.2, 2.05, 1.60) : new Color3(0.15, 0.14, 0.12); // off: lets reflector dish read by day
+      const high = this.headlightMode === "high";
+      const em = p.lightsOn ? new Color3(high ? 2.75 : 2.2, high ? 2.62 : 2.05, high ? 2.24 : 1.60) : new Color3(0.15, 0.14, 0.12); // off: lets reflector dish read by day
       if (this.headLightMat instanceof PBRMaterial) this.headLightMat.emissiveColor = em;
       else if (this.headLightMat instanceof StandardMaterial) this.headLightMat.emissiveColor = em;
     }
@@ -2834,7 +3287,11 @@ export class Truck {
       blinker: s.blinker,
       blinkerFlashOn: s.blinkerFlashOn,
       lightsOn: s.lightsOn,
+      headlightMode: this.headlightMode,
       wiperMode: this.wiperMode,
+      wiperSweep: this.wiperSweep,
+      wiperSweepVel: this.wiperSweepVel,
+      wiperMoving: this.wiperMode !== "off" && Math.abs(this.wiperSweepVel) > 0.02,
       trailerVariant: this.activeTrailerVariant,
       steeringAngle: s.steerAngle,
       heading: s.yaw,
@@ -2843,6 +3300,11 @@ export class Truck {
       cabHeaveY: s.cabHeaveY,
       cabPitch: s.cabPitch,
       cabRoll: s.cabRoll,
+      chassisId: this.activeChassisId,
+      ornamentId: this.activeOrnamentId,
+      companyName: this.companyDecalText,
+      jointThumpEvent: s.jointThumpEvent,
+      jointThumpStrength: s.jointThumpStrength,
       trailerHeading: s.trailerYaw,
       x: s.x,
       z: s.z,

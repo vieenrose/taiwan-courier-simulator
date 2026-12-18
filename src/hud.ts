@@ -3,7 +3,8 @@ import type { JobState } from "./jobs";
 import type { RoutePreference, RouteResult, RoadRouteCode } from "./world/roadGraph";
 import type { NextTurnHint } from "./systems/simSession";
 import { keyLabel, type ProfileData, type Keybinds } from "./profile";
-import { getPaintSpec } from "./career/garage";
+import { getPaintSpec, getGearboxSpec } from "./career/garage";
+import { getRegionalGarageDef } from "./career/fleet";
 import { relativeBearingRad, worldForwardFromYaw, compassHeadingFromForward, compassCardinalFromHeading } from "./engine/coords";
 import { resolveAssetUrl } from "./engine/assetManager";
 import type { TransmissionMode } from "./physics/drivetrainModel";
@@ -65,6 +66,12 @@ export interface HudSettingsHandlers {
   onShadowDistance?(v: number): void;
   onTrafficDensity?(v: number): void;
   onSpeedLimiter?(enabled: boolean): void;
+  /** Phase 10: live cab suspension, weather, wiper & headlight controls. */
+  onCabSuspension?(v: number): void;
+  onWeatherState?(id: string): void;
+  onWeatherAutoCycle?(enabled: boolean): void;
+  onWiperMode?(mode: WiperMode): void;
+  onHeadlightMode?(mode: "low" | "high"): void;
 }
 
 export const BIND_ACTIONS: { id: keyof Keybinds; label: string }[] = [
@@ -103,6 +110,9 @@ export const BIND_ACTIONS: { id: keyof Keybinds; label: string }[] = [
   { id: "reset", label: "重置回馬路 Reset" },
   { id: "pause", label: "暫停設定 Pause" },
   { id: "career", label: "生涯銀行 Career·Bank (7)" },
+  { id: "wiperModes", label: "雨刷4段 Wiper OFF/INT/LOW/HIGH (O)" },
+  { id: "headlightBeam", label: "遠近光燈 Beam Low/High (Y)" },
+  { id: "weatherCycle", label: "天氣循環 Weather Cycle (F7)" },
 ];
 
 export interface TouchInput { left: boolean; right: boolean; up: boolean; down: boolean; handbrake: boolean }
@@ -141,9 +151,14 @@ export interface HudSnapshot {
   blinker?: BlinkerState;
   blinkerFlashOn?: boolean;
   lightsOn?: boolean;
+  headlightMode?: "low" | "high";
   jackknifeWarning?: boolean;
   trailerVariant?: TrailerVariant;
   wiperMode?: WiperMode;
+  weatherState?: string;
+  weatherLabelZh?: string;
+  weatherIcon?: string;
+  weatherAutoCycle?: boolean;
   hudMirrorMode?: HudMirrorMode;
   // Phase-4 Career, Garage, Exploration & Market telemetry
   engineHp?: number;
@@ -460,6 +475,7 @@ export class Hud {
           <span id="pillCruise" class="rigPill">CC --</span>
           <span id="pillPark" class="rigPill">🅿</span>
           <span id="pillLights" class="rigPill">💡</span>
+          <span id="pillWeather" class="rigPill">☀ 晴朗</span>
         </div>
         <div id="massRow"><span id="coupleBadge">🔗 聯結</span><span id="cargoMassText">貨載 0t · 15.3t</span></div>
         <div id="fuelRow"><span>⛽</span><div id="fuelBarWrap"><div id="fuelBar"></div></div><span id="fuelText">350L</span></div>
@@ -650,6 +666,11 @@ export class Hud {
             <div class="setRow"><label>📐 駕駛室視角 Cab FOV (F4)</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabFov" min="50" max="85" step="1"><span class="valTag" id="valCabFov">72°</span></div></div>
             <div class="setRow"><label>💺 座椅前後 Seat Fore/Aft</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabSeatZ" min="-0.20" max="0.20" step="0.01"><span class="valTag" id="valCabSeatZ">0.00m</span></div></div>
             <div class="setRow"><label>💺 座椅高低 Seat Height</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabSeatY" min="-0.15" max="0.15" step="0.01"><span class="valTag" id="valCabSeatY">0.00m</span></div></div>
+            <div class="setRow"><label>🛞 駕駛室懸吊 Cab Suspension</label><div style="display:flex;align-items:center;gap:6px"><input type="range" id="setCabSusp" min="0" max="1.5" step="0.05"><span class="valTag" id="valCabSusp">100%</span></div></div>
+            <div class="setRow"><label>🌦 東台灣天氣 Weather</label><select id="setWeather"><option value="clear">☀ 晴空萬里 Clear Sky</option><option value="coastal_mist">🌫 海岸薄霧 Coastal Mist</option><option value="light_drizzle">🌦 輕微細雨 Light Drizzle</option><option value="pacific_downpour">🌧 太平洋暴雨 Pacific Downpour</option></select></div>
+            <div class="setRow"><label>🔁 天氣自動循環 Auto-Cycle</label><input type="checkbox" id="setWeatherAuto"></div>
+            <div class="setRow"><label>🌧 雨刷模式 Wipers (O/U)</label><select id="setWiperMode"><option value="off">關閉 OFF</option><option value="int">間歇 INT</option><option value="slow">低速 LOW</option><option value="fast">高速 HIGH</option></select></div>
+            <div class="setRow"><label>💡 頭燈遠近 Beam (Y)</label><select id="setHeadlightMode"><option value="low">近光燈 Low-Beam</option><option value="high">遠光燈 High-Beam</option></select></div>
           </div>
           <div class="setBtnRow"><button class="setBtn" id="seatAdjOpenBtn" type="button">💺 座椅/FOV調整 Seat (F4)</button></div>
         </div>
@@ -778,10 +799,11 @@ export class Hud {
       "sumDetail", "sumXpHead", "sumXpFill", "paused", "padStatus", "profileSummary", "lowfxNote", "fpsCounter",
       "fuelText", "fuelBar", "fatigueText", "fatigueBar", "fatigueVignette", "dmgRow", "dmgText", "cargoDmgText",
       "worldMapModal", "wmStats", "wmExploreBadge",
-      "sigLeft", "sigRight", "pillAir", "pillRet", "pillCruise", "pillPark", "pillLights",
+      "sigLeft", "sigRight", "pillAir", "pillRet", "pillCruise", "pillPark", "pillLights", "pillWeather",
       "coupleBadge", "cargoMassText", "valSteerNL", "valPadDZ",
       "valCabFov", "valCabSeatZ", "valCabSeatY",
       "valRenderScale", "valMirrorRes", "valMirrorDist", "valShadowDist", "valTrafficDensity",
+      "valCabSusp",
       "seatAdjustModal", "f4ValX", "f4ValY", "f4ValZ", "f4ValFov",
       "raTelSpeed", "raTelGear", "raTelFuel", "raTelClock", "cabHudRestoreBtn",
       "compassBadge", "legBadge", "raStatusStrip", "raStatusFatigue", "raStatusCargo", "raStatusDeadline",
@@ -997,6 +1019,23 @@ export class Hud {
       this.el.valTrafficDensity.textContent = `${Math.round(v * 100)}%`;
       this.handlers?.onTrafficDensity?.(v);
     });
+    q<HTMLInputElement>("#setCabSusp").addEventListener("input", (e) => {
+      const v = (e.target as HTMLInputElement).valueAsNumber;
+      this.el.valCabSusp.textContent = `${Math.round(v * 100)}%`;
+      this.handlers?.onCabSuspension?.(v);
+    });
+    q<HTMLSelectElement>("#setWeather").addEventListener("change", (e) => {
+      this.handlers?.onWeatherState?.((e.target as HTMLSelectElement).value);
+    });
+    q<HTMLInputElement>("#setWeatherAuto").addEventListener("change", (e) => {
+      this.handlers?.onWeatherAutoCycle?.((e.target as HTMLInputElement).checked);
+    });
+    q<HTMLSelectElement>("#setWiperMode").addEventListener("change", (e) => {
+      this.handlers?.onWiperMode?.((e.target as HTMLSelectElement).value as WiperMode);
+    });
+    q<HTMLSelectElement>("#setHeadlightMode").addEventListener("change", (e) => {
+      this.handlers?.onHeadlightMode?.((e.target as HTMLSelectElement).value as "low" | "high");
+    });
     q<HTMLInputElement>("#setSpeedLimiter").addEventListener("change", (e) => {
       this.handlers?.onSpeedLimiter?.((e.target as HTMLInputElement).checked);
     });
@@ -1068,6 +1107,11 @@ export class Hud {
     this.el.valShadowDist.textContent = `${Math.round(p.settings.shadowDistance)}m`;
     (q<HTMLInputElement>("#setTrafficDensity")).value = String(p.settings.trafficDensity);
     this.el.valTrafficDensity.textContent = `${Math.round(p.settings.trafficDensity * 100)}%`;
+    (q<HTMLInputElement>("#setCabSusp")).value = String(p.settings.cabSuspension);
+    this.el.valCabSusp.textContent = `${Math.round(p.settings.cabSuspension * 100)}%`;
+    (q<HTMLSelectElement>("#setWeather")).value = p.settings.weatherState;
+    (q<HTMLInputElement>("#setWeatherAuto")).checked = p.settings.weatherAutoCycle;
+    (q<HTMLSelectElement>("#setHeadlightMode")).value = p.settings.headlightMode;
     (q<HTMLSelectElement>("#setTransMode")).value = p.settings.transmissionMode;
     (q<HTMLInputElement>("#setSteerNL")).value = String(p.settings.steeringNonLinearity);
     this.el.valSteerNL.textContent = `${p.settings.steeringNonLinearity.toFixed(2)}×`;
@@ -1111,12 +1155,16 @@ export class Hud {
     set("lpTruckSub", `${model.nameEn} · ${model.descZh}`);
     if (this.el.lpTruckSpecs) {
       const acc = p.garage.equippedAccessories.length;
+      const gb = getGearboxSpec(p.garage.equippedGearbox);
+      const garageNames = p.phase6.ownedGarages
+        .map((id) => getRegionalGarageDef(id)?.nameZh ?? "自有車庫")
+        .join(" · ");
       this.el.lpTruckSpecs.innerHTML =
         `<span>${model.hp} hp</span><span>${model.torqueNm.toLocaleString()} Nm</span>` +
-        `<span>${p.garage.equippedGearbox === "gb_16" ? "16 速" : "12 速"}</span><span>LHD 左駕</span>` +
+        `<span>${gb.gearCount} 速</span><span>LHD 左駕</span>` +
         `<span>🎨 ${getPaintSpec(p.garage.equippedPaint).nameZh}</span>` +
         (acc > 0 ? `<span>✨ ${acc} 套件</span>` : "") +
-        (p.phase6.ownedGarages.length > 0 ? `<span>🏭 車庫 ${p.phase6.ownedGarages.join(" · ")}</span>` : "");
+        (p.phase6.ownedGarages.length > 0 ? `<span>🏭 ${garageNames}</span>` : "");
     }
     if (this.el.lpHome) {
       const home = p.phase6.ownedGarages.includes("hualien")
@@ -1241,6 +1289,17 @@ export class Hud {
   syncTrailerVariantSelect(variant: TrailerVariant) {
     const sel = this.root.querySelector("#setTrailerVariant") as HTMLSelectElement | null;
     if (sel) sel.value = variant;
+  }
+
+  /** Phase 10: keep Settings wiper selector in sync with U/O key & gamepad cycling. */
+  syncWiperMode(mode: WiperMode) {
+    const sel = this.root.querySelector("#setWiperMode") as HTMLSelectElement | null;
+    if (sel) sel.value = mode;
+  }
+
+  syncHeadlightMode(mode: "low" | "high") {
+    const sel = this.root.querySelector("#setHeadlightMode") as HTMLSelectElement | null;
+    if (sel) sel.value = mode;
   }
 
   setHudMirrorLayout(mode: HudMirrorMode) {
@@ -1403,13 +1462,22 @@ export class Hud {
     this.el.pillCruise.className = ccOn ? "rigPill activeCyan" : "rigPill";
 
     this.el.pillPark.className = s.handbrake ? "rigPill activeRed" : "rigPill";
+    const beamHigh = s.headlightMode === "high";
     this.el.pillLights.className = s.lightsOn ? "rigPill activeGold" : "rigPill";
+    this.el.pillLights.textContent = s.lightsOn ? (beamHigh ? "💡 遠光 HIGH" : "💡 近光 LOW") : "💡 關 OFF";
+    if (this.el.pillWeather) {
+      const wLabel = s.weatherLabelZh ?? "晴朗";
+      this.el.pillWeather.textContent = `${s.weatherIcon ?? "☀"} ${wLabel}${s.weatherAutoCycle ? " 🔁" : ""}`;
+      this.el.pillWeather.className = s.weatherState && s.weatherState !== "clear" ? "rigPill activeCyan" : "rigPill";
+      this.el.pillWeather.title = `東台灣天氣 East Taiwan weather${s.weatherAutoCycle ? " · 自動循環 Auto-Cycle ON" : ""}`;
+    }
 
     const coupled = s.coupled ?? true;
     const cargoT = s.cargoMassTonnes ?? 0;
     const totalT = s.totalMassTonnes ?? (coupled ? 15.3 : 8.5);
     const tvSpec = s.trailerVariant ? TRAILER_VARIANT_SPECS[s.trailerVariant] : null;
-    const wiperTag = s.wiperMode && s.wiperMode !== "off" ? ` · 🌧 ${s.wiperMode.toUpperCase()}` : "";
+    const wiperLabel = s.wiperMode === "int" ? "間歇 INT" : s.wiperMode === "slow" ? "低速 LOW" : s.wiperMode === "fast" ? "高速 HIGH" : "";
+    const wiperTag = wiperLabel ? ` · 🌧 ${wiperLabel}` : "";
     this.el.coupleBadge.textContent = coupled
       ? `🔗 ${tvSpec ? tvSpec.labelZh : "聯結"}${wiperTag}`
       : `🚛 單車頭 BOBTAIL${wiperTag}`;

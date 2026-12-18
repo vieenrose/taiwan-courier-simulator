@@ -28,7 +28,7 @@ export interface CockpitGaugeData {
   blinker: BlinkerState;
   blinkerFlashOn: boolean;
   coupled: boolean;
-  wiperMode: "off" | "slow" | "fast";
+  wiperMode: "off" | "int" | "slow" | "fast";
   odometerKm: number;
 }
 
@@ -260,7 +260,8 @@ export class CockpitDisplays {
     c.fillText(`${Math.round(g.odometerKm)} km`, 196, 228);
     c.textAlign = "right";
     c.fillStyle = g.wiperMode !== "off" ? "#60d5ff" : (g.coupled ? "#7dd3a8" : "#f59e0b");
-    c.fillText(g.wiperMode !== "off" ? `WIPER ${g.wiperMode.toUpperCase()}` : (g.coupled ? "COUPLED" : "BOBTAIL"), 316, 228);
+    const wiperLabel = g.wiperMode === "slow" ? "LOW" : g.wiperMode === "fast" ? "HIGH" : g.wiperMode === "int" ? "INT" : "";
+    c.fillText(wiperLabel ? `WIPER ${wiperLabel}` : (g.coupled ? "COUPLED" : "BOBTAIL"), 316, 228);
 
     this.clusterTex.update();
   }

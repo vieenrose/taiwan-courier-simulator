@@ -12,6 +12,13 @@ import {
   SIM_CONFIG, DISTANCE_SCALE_KM, clampPct, fuelLitresPerSec, damageFromImpact, SpeedTrapTracker, fineForSpeed,
 } from "../sim";
 import { atmospherePhaseName } from "../sky";
+import {
+  WEATHER_STATE_ORDER,
+  getWeatherStateDef,
+  isWeatherStateId,
+  type WeatherStateId,
+  type WeatherVisualState,
+} from "../engine/weatherStates";
 import { QUALITY, HARDWARE_SCALING, IS_LOW, USE_ENV, qualityLabel, type Quality } from "../quality";
 import { shouldAbortDocking } from "../world/phase9Specs";
 import { clamp, wrapAngle, worldRightFromYaw } from "../engine/coords";
@@ -45,11 +52,31 @@ import {
   buyOrEquipPaint,
   buyOrToggleAccessory,
   getEngineSpec,
+  getGearboxSpec,
+  getPaintSpec,
+  getAccessorySpec,
+  getChassisSpec,
+  getOrnamentSpec,
+  isChassisId,
+  isOrnamentId,
   type AccessoryId,
   type EngineId,
   type GearboxId,
   type PaintId,
+  type ChassisId,
+  type OrnamentId,
 } from "../career/garage";
+import {
+  purchaseRegionalGarage,
+  upgradeRegionalGarage,
+  assignDriverToGarageSlot,
+  assignDriverTruck,
+  autoAssignDriver,
+  simulateFleetDayLedger,
+  getRegionalGarageDef,
+  garageDisplayName,
+  isRegionalGarageId,
+} from "../career/fleet";
 import { getDepotBays, isDockingTriggerAligned } from "../career/dockingController";
 import {
   ACHIEVEMENTS,
@@ -178,6 +205,9 @@ export class SimSession {
   private renderScale = 1.0;
   private playtimeNotifyAccum = 0;
   private playtimeSaveAccum = 0;
+  private lastBridgeJointKey = "";
+  private lastWeatherStateId: WeatherStateId = "clear";
+  private lastAppliedRainOverlay = -1;
 
   constructor(deps: SimSessionDeps) {
     this.deps = deps;
@@ -193,7 +223,10 @@ export class SimSession {
 
     // Apply persisted Phase-2, Phase-3 & Phase-4 Garage upgrades (Engine, Gearbox, Paint, 3D Accessories)
     truck.setTransmissionMode(profile.data.settings.transmissionMode);
+    truck.physics.setCabSuspensionIntensity(profile.data.settings.cabSuspension);
+    truck.setHeadlightMode(profile.data.settings.headlightMode);
     this.applyGarageToTruck();
+    this.syncOwnedGaragesWorld();
     pad.setTuning(profile.data.settings.gamepadDeadzone, profile.data.settings.steeringNonLinearity);
     cameraRig.setSteeringFollowLook(profile.data.settings.steeringFollowLook);
     cameraRig.setCabSeat({
@@ -211,6 +244,9 @@ export class SimSession {
     renderPipeline.setShadowDistance(profile.data.settings.shadowDistance);
     world.setTrafficDensity(profile.data.settings.trafficDensity);
     truck.physics.drivetrain.speedLimiterEnabled = profile.data.settings.speedLimiterEnabled;
+    renderPipeline.setWeatherState(profile.data.settings.weatherState, true);
+    renderPipeline.setWeatherAutoCycle(profile.data.settings.weatherAutoCycle);
+    this.lastWeatherStateId = profile.data.settings.weatherState;
 
     // Bind dynamic chunk & trailer-swap shadow casters into RenderPipeline's ShadowCasterManager
     world.setShadowCasterCallback((casters) => {
@@ -378,17 +414,69 @@ export class SimSession {
     const g = profile.data.garage;
     // Phase-6: whole-truck model scales torque (Formosa 460 baseline = 1.0, unchanged)
     const model = getTruckModel(profile.data.phase6.currentTruckModel);
-    const baseSpec = buildPowertrainSpec(g.equippedEngine, g.equippedGearbox);
+    const baseSpec = buildPowertrainSpec(g.equippedEngine, g.equippedGearbox, g.equippedChassis);
     truck.setPowertrainSpec({
       ...baseSpec,
       torqueScale: baseSpec.torqueScale * model.torqueScale,
       peakTorqueNm: Math.round(baseSpec.peakTorqueNm * model.torqueScale),
     });
     truck.setTruckModelVisuals(profile.data.phase6.currentTruckModel);
+    truck.setChassisConfig(g.equippedChassis);
     truck.applyCabPaint(g.equippedPaint);
     truck.setCabAccessories(g.equippedAccessories);
-    truck.buildCompanyDecal(profile.data.phase6.ownedGarages.length > 0 ? "榮聯貨運 花東車隊" : "榮聯貨運 RONG-LIAN");
+    truck.setCabOrnament(g.equippedOrnament);
+    truck.buildCompanyDecal(g.companyName || "榮聯貨運 RONG-LIAN");
+    this.syncOwnedGaragesWorld();
     mirrorSystem.markDirty();
+  }
+
+  /** Phase 10: sync owned depot fascia signage, warm lighting & bay markers in 3D world. */
+  private syncOwnedGaragesWorld(): void {
+    const p = this.deps.profile.data;
+    this.deps.world.setOwnedGarages(
+      p.phase6.ownedGarages,
+      p.phase6.garageSlots,
+      p.garage.companyName || "榮聯貨運 RONG-LIAN",
+    );
+  }
+
+  /** Phase 10: live 3D chassis / rear-axle config (4×2 / 6×2 / 6×4). */
+  setChassisConfig(id: ChassisId): ChassisId {
+    const valid: ChassisId = isChassisId(id) ? id : "6x4";
+    this.deps.profile.data.garage.equippedChassis = valid;
+    this.applyGarageToTruck();
+    this.deps.profile.save();
+    this.deps.hud.refreshSettings(this.deps.profile.data);
+    const spec = getChassisSpec(valid);
+    this.deps.hud.toast(`🛞 底盤設定：${spec.nameZh}（${spec.axleZh}）`, "good");
+    return valid;
+  }
+
+  /** Phase 10: live hanging LHD cabin charm style. */
+  setCabOrnament(id: OrnamentId): OrnamentId {
+    const valid: OrnamentId = isOrnamentId(id) ? id : "mazu";
+    this.deps.profile.data.garage.equippedOrnament = valid;
+    this.applyGarageToTruck();
+    this.deps.profile.save();
+    this.deps.hud.refreshSettings(this.deps.profile.data);
+    const spec = getOrnamentSpec(valid);
+    this.deps.hud.toast(`🎐 駕駛艙吊飾：${spec.nameZh} ${spec.nameEn}`, "good");
+    return valid;
+  }
+
+  /** Phase 10: custom DynamicTexture company name decal on doors + roof header. */
+  setCompanyName(name: string): boolean {
+    const clean = String(name ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 28);
+    if (clean.length < 2) {
+      this.deps.hud.toast("⚠ 公司名稱至少需 2 個字元 — Company name too short", "warn");
+      return false;
+    }
+    this.deps.profile.data.garage.companyName = clean;
+    this.applyGarageToTruck();
+    this.deps.profile.save();
+    this.deps.hud.refreshSettings(this.deps.profile.data);
+    this.deps.hud.toast(`🏷 公司車名貼已套用：${clean}`, "good");
+    return true;
   }
 
   private recordExploredEdgeAt(x: number, z: number, announce = true): boolean {
@@ -415,9 +503,49 @@ export class SimSession {
     this.syncCargoMass();
   }
 
+  /** Phase 10: live Gameplay "Cab Suspension" slider (0–150%, persisted in profile). */
+  setCabSuspension(scale: number): number {
+    const v = clamp(Number.isFinite(scale) ? scale : 1.0, 0, 1.5);
+    this.deps.profile.data.settings.cabSuspension = v;
+    this.deps.truck.physics.setCabSuspensionIntensity(v);
+    this.deps.profile.save();
+    return v;
+  }
+
+  /** Phase 10: gamepad chord cycles Cab Suspension response presets 50/100/125/150%. */
+  cycleCabSuspensionPreset(): number {
+    const presets = [0.5, 1.0, 1.25, 1.5];
+    const cur = this.deps.profile.data.settings.cabSuspension;
+    let next = presets.find((p) => p > cur + 0.02) ?? presets[0];
+    if (cur >= 1.5 - 0.02) next = 0.5;
+    this.setCabSuspension(next);
+    this.deps.hud.refreshSettings(this.deps.profile.data);
+    this.deps.hud.toast(`🛞 駕駛室懸吊 Cab Suspension ${Math.round(next * 100)}%`);
+    return next;
+  }
+
+  /** Phase 10: low/high-beam headlight mode (persisted in profile). */
+  setHeadlightMode(mode: "low" | "high"): "low" | "high" {
+    const m = this.deps.truck.setHeadlightMode(mode);
+    this.deps.profile.data.settings.headlightMode = m;
+    this.deps.profile.save();
+    this.deps.hud.syncHeadlightMode(m);
+    return m;
+  }
+
+  toggleHeadlightMode(): "low" | "high" {
+    const m = this.deps.truck.toggleHeadlightMode();
+    this.deps.profile.data.settings.headlightMode = m;
+    this.deps.profile.save();
+    this.deps.hud.syncHeadlightMode(m);
+    this.deps.audio.playSfx("beamClick");
+    this.deps.hud.toast(m === "high" ? "💡 遠光燈 High-Beam ON" : "💡 近光燈 Low-Beam ON");
+    return m;
+  }
+
   toggleHandbrake(): boolean {
     this.parkingBrakeLatched = !this.parkingBrakeLatched;
-    this.deps.audio.playSfx("airBrake");
+    this.deps.audio.playSfx("parkingBrake");
     this.deps.hud.toast(
       this.parkingBrakeLatched
         ? "🅿 手煞車已拉起 — Parking brake ON"
@@ -619,7 +747,8 @@ export class SimSession {
     profile.save();
     hud.refreshSettings(profile.data);
     if (res.costNT > 0) audio.playSfx("deliver");
-    hud.toast(`⚙ 已裝備變速箱：${id === "gb_16" ? "16 速重載密齒副箱" : "12 速標準變速箱"}`, "good");
+    const gbSpec = getGearboxSpec(id);
+    hud.toast(`⚙ 已裝備變速箱：${gbSpec.nameZh} ${gbSpec.nameEn}`, "good");
     return true;
   }
 
@@ -635,7 +764,7 @@ export class SimSession {
     profile.save();
     hud.refreshSettings(profile.data);
     if (res.costNT > 0) audio.playSfx("deliver");
-    hud.toast(`🎨 已套用新塗裝 Paint livery applied: ${id}`, "good");
+    hud.toast(`🎨 已套用新塗裝 Paint livery applied: ${getPaintSpec(id).nameZh} ${getPaintSpec(id).nameEn}`, "good");
     return true;
   }
 
@@ -651,7 +780,8 @@ export class SimSession {
     profile.save();
     hud.refreshSettings(profile.data);
     if (res.costNT > 0) audio.playSfx("deliver");
-    hud.toast(res.equippedNow ? `✨ 已安裝 3D 套件：${id}` : `🔧 已卸除 3D 套件：${id}`, "good");
+    const accName = getAccessorySpec(id)?.nameZh ?? "外觀套件";
+    hud.toast(res.equippedNow ? `✨ 已安裝 3D 套件：${accName}` : `🔧 已卸除 3D 套件：${accName}`, "good");
     return true;
   }
 
@@ -947,15 +1077,33 @@ export class SimSession {
     };
   }
 
+  private wiperModeText(mode: WiperMode): string {
+    return mode === "off" ? "雨刷關閉 Wipers OFF"
+      : mode === "int" ? "🌧 雨刷間歇 Wipers INT"
+        : mode === "slow" ? "🌧 雨刷低速 Wipers LOW"
+          : "🌧 雨刷高速 Wipers HIGH";
+  }
+
   cycleWipers(): WiperMode {
     const mode = this.deps.truck.cycleWipers();
-    const label = mode === "off" ? "雨刷關閉 Wipers OFF" : mode === "slow" ? "🌧 雨刷慢速 Wipers SLOW" : "🌧 雨刷快速 Wipers FAST";
-    this.deps.hud.toast(label);
+    this.deps.hud.syncWiperMode(mode);
+    this.deps.hud.toast(this.wiperModeText(mode));
+    return mode;
+  }
+
+  /** Phase 10: full 4-state cycle OFF -> INT -> LOW -> HIGH -> OFF (`O` key). */
+  cycleWiperModes4(): WiperMode {
+    const mode = this.deps.truck.cycleWiperModes4();
+    this.deps.hud.syncWiperMode(mode);
+    this.deps.hud.toast(this.wiperModeText(mode));
+    this.deps.audio.playSfx("wiperSwipe");
     return mode;
   }
 
   setWiperMode(mode: WiperMode): WiperMode {
-    return this.deps.truck.setWiperMode(mode);
+    const m = this.deps.truck.setWiperMode(mode);
+    this.deps.hud.syncWiperMode(m);
+    return m;
   }
 
   cycleHudMirrors(): HudMirrorMode {
@@ -1509,6 +1657,19 @@ export class SimSession {
       this.lastInputSnapshot.steer = input.steer;
       this.lastInputSnapshot.handbrake = input.handbrake;
 
+      // Phase 10: trigger bridge expansion-joint thumps every ~20 m on 東河橋 / 秀姑巒溪橋.
+      if (rq?.onBridge && Math.abs(truck.speed) > 1.5) {
+        const jointIdx = Math.floor(rq.s / 20);
+        const jointKey = `${rq.edgeId}:${jointIdx}`;
+        if (jointKey !== this.lastBridgeJointKey) {
+          this.lastBridgeJointKey = jointKey;
+          const strength = 0.30 + Math.min(0.32, (Math.abs(truck.speed) / 28) * 0.32);
+          truck.physics.applyCabJointImpulse(strength);
+        }
+      } else if (!rq?.onBridge) {
+        this.lastBridgeJointKey = "";
+      }
+
       if (this.started) {
         if (jobPhase !== "summary") {
           const snap = truck.update(dt, input, {
@@ -1522,6 +1683,7 @@ export class SimSession {
           if (snap.airHissEvent) audio.playSfx("airBrake");
           if (snap.shiftEvent) audio.playSfx("shift");
           if (snap.blinkerTickEvent) audio.playSfx("blinker");
+          if (snap.jointThumpEvent) audio.playSfx("jointThump");
         }
         this.jobs.update(dt, truck.x, truck.z, truck.speed, this.simSnapshotForJob(), {
           coupled: truck.coupled,
@@ -1554,6 +1716,7 @@ export class SimSession {
 
       const hornActive = !!(this.padState?.horn || keys.has(this.binds().horn));
       const coastalProximity = world.getCoastalProximity(truck.x, truck.z);
+      const preWeather = renderPipeline.getWeatherState();
       audio.updateEngine(tele.rpm, input.throttle, hornActive, this.started && !this.paused, {
         turboBar: tele.turboBar,
         retarderStage: tele.retarderStage,
@@ -1562,6 +1725,15 @@ export class SimSession {
         coastalProximity,
         gradePct: rq ? rq.grade * 100 : 0,
         cabView: cameraRig.getMode() === "cab",
+        wiperMode: tele.wiperMode,
+        wiperSweep: tele.wiperSweep,
+        wiperSweepVel: tele.wiperSweepVel,
+        wiperMoving: tele.wiperMoving,
+        rainIntensity: preWeather.rainIntensity,
+        weatherMist: preWeather.mist,
+        weatherWind: preWeather.wind,
+        wetness: renderPipeline.getWetness(),
+        throttle: input.throttle,
       });
     }
 
@@ -1600,8 +1772,18 @@ export class SimSession {
     renderPipeline.update(truck.x, truck.z, nowMs, truck.y, this.inTunnelNow, dt, this.tunnelFactorNow);
     world.setClockHours(renderPipeline.getTimeOfDay());
     const atmo = renderPipeline.getAtmosphere();
-    const rainAmt = renderPipeline.getRainIntensity();
-    world.setAtmosphereAndWeather(atmo, rainAmt);
+    const weatherNow = renderPipeline.getWeatherState();
+    const rainAmt = weatherNow.rainIntensity;
+    if (Math.abs(rainAmt - this.lastAppliedRainOverlay) > 0.003) {
+      this.lastAppliedRainOverlay = rainAmt;
+      this.weatherRain.setRainIntensity(rainAmt);
+    }
+    if (weatherNow.stateId !== this.lastWeatherStateId) {
+      this.lastWeatherStateId = weatherNow.stateId;
+      this.deps.profile.data.settings.weatherState = weatherNow.stateId;
+      this.deps.profile.save();
+    }
+    world.setAtmosphereAndWeather(atmo, rainAmt, renderPipeline.getWetness());
     truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow);
     truck.physics.setWetGripFactor(this.weatherRain.getWetGripFactor());
     this.weatherRain.update(
@@ -1622,7 +1804,7 @@ export class SimSession {
     this.deps.renderPipeline.setTimeOfDay(hours);
     const atmo = this.deps.renderPipeline.getAtmosphere();
     const rainAmt = this.deps.renderPipeline.getRainIntensity();
-    this.deps.world.setAtmosphereAndWeather(atmo, rainAmt);
+    this.deps.world.setAtmosphereAndWeather(atmo, rainAmt, this.deps.renderPipeline.getWetness());
     this.deps.truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow);
     return this.deps.renderPipeline.getTimeOfDay();
   }
@@ -1646,9 +1828,68 @@ export class SimSession {
     const v = clamp(intensity, 0, 1);
     this.deps.renderPipeline.setRainIntensity(v);
     this.weatherRain.setRainIntensity(v);
-    this.deps.world.setAtmosphereAndWeather(this.deps.renderPipeline.getAtmosphere(), v);
+    this.lastAppliedRainOverlay = v;
+    const vis = this.deps.renderPipeline.getWeatherState();
+    this.lastWeatherStateId = vis.stateId;
+    this.deps.profile.data.settings.weatherState = vis.stateId;
+    this.deps.world.setAtmosphereAndWeather(
+      this.deps.renderPipeline.getAtmosphere(),
+      vis.rainIntensity,
+      this.deps.renderPipeline.getWetness(),
+    );
     this.deps.truck.physics.setWetGripFactor(this.weatherRain.getWetGripFactor());
     return v;
+  }
+
+  /** Phase 10: live East Taiwan weather state selector (smooth transition, no reload). */
+  setWeatherState(id: string, instant = false, announce = true): WeatherVisualState {
+    const stateId: WeatherStateId = isWeatherStateId(id) ? id : "clear";
+    const vis = this.deps.renderPipeline.setWeatherState(stateId, instant);
+    if (instant) {
+      this.weatherRain.setRainIntensity(vis.rainIntensity);
+      this.lastAppliedRainOverlay = vis.rainIntensity;
+    }
+    this.lastWeatherStateId = vis.stateId;
+    this.deps.profile.data.settings.weatherState = vis.stateId;
+    this.deps.profile.save();
+    const atmo = this.deps.renderPipeline.getAtmosphere();
+    this.deps.world.setAtmosphereAndWeather(atmo, vis.rainIntensity, vis.wetness);
+    this.deps.truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow);
+    if (!instant) this.weatherRain.update(0, this.deps.cameraRig.camera.position, false, false, "off", 0, 0, 0);
+    if (announce) {
+      const def = getWeatherStateDef(vis.stateId);
+      this.deps.hud.toast(`${def.icon} 天氣切換：${def.nameZh} ${def.nameEn} · 濕滑路面 ${Math.round(vis.wetness * 100)}%`);
+    }
+    this.deps.hud.refreshSettings(this.deps.profile.data);
+    return vis;
+  }
+
+  setWeatherAutoCycle(enabled: boolean): boolean {
+    const on = Boolean(enabled);
+    this.deps.renderPipeline.setWeatherAutoCycle(on);
+    this.deps.profile.data.settings.weatherAutoCycle = on;
+    this.deps.profile.save();
+    this.deps.hud.toast(on ? "🔁 東台灣天氣自動循環 ON（每 95 秒變換）" : "🔁 天氣自動循環 OFF");
+    return on;
+  }
+
+  cycleWeatherState(): WeatherVisualState {
+    const cur = this.deps.renderPipeline.getWeatherState().stateId;
+    const idx = WEATHER_STATE_ORDER.indexOf(cur);
+    const next = WEATHER_STATE_ORDER[(idx + 1) % WEATHER_STATE_ORDER.length];
+    return this.setWeatherState(next, false, true);
+  }
+
+  advanceWeatherForDebug(seconds: number): WeatherVisualState {
+    const vis = this.deps.renderPipeline.advanceWeather(seconds);
+    this.weatherRain.setRainIntensity(vis.rainIntensity);
+    this.lastAppliedRainOverlay = vis.rainIntensity;
+    this.lastWeatherStateId = vis.stateId;
+    this.deps.profile.data.settings.weatherState = vis.stateId;
+    const atmo = this.deps.renderPipeline.getAtmosphere();
+    this.deps.world.setAtmosphereAndWeather(atmo, vis.rainIntensity, vis.wetness);
+    this.deps.truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow);
+    return vis;
   }
 
   toggleRain(): number {
@@ -1713,6 +1954,10 @@ export class SimSession {
         x: truck.x, y: truck.y, z: truck.z,
         yaw: truck.yaw, pitch: truck.pitch, roll: truck.roll,
         cabHeaveY: tele.cabHeaveY, cabPitch: tele.cabPitch, cabRoll: tele.cabRoll,
+        cabMountCompression: truck.physics.getCabSuspensionTelemetry().mounts,
+        jointThumpEvent: tele.jointThumpEvent, jointThumpStrength: tele.jointThumpStrength,
+        chassisId: tele.chassisId, ornamentId: tele.ornamentId, companyName: tele.companyName,
+        headlightMode: tele.headlightMode,
         speed: truck.speed, speedKmh: truck.speed * 3.6,
         rpm: tele.rpm, gear: tele.gear, gearIndex: tele.gearIndex,
         transmissionMode: tele.transmissionMode,
@@ -1834,6 +2079,15 @@ export class SimSession {
       timeOfDayHours: +renderPipeline.getTimeOfDay().toFixed(2),
       timeScale: renderPipeline.getTimeScale(),
       weather: this.weatherRain.getStats(),
+      weatherState: renderPipeline.getWeatherState(),
+      surfaceWetness: +renderPipeline.getWetness().toFixed(3),
+      fogDensity: +scene.fogDensity.toFixed(6),
+      cabSuspension: truck.physics.getCabSuspensionTelemetry(),
+      cabInertia: cameraRig.getCabInertiaState(),
+      headlights: truck.getHeadlightTelemetry(),
+      wheelRender: truck.getWheelRenderState(),
+      wiperTelemetry: truck.getWiperTelemetry(),
+      cabSuspensionIntensity: truck.physics.getCabSuspensionIntensity(),
       foliage: world.getFoliageStats(),
       glbLoadedCount: assetManager.glbLoadedCount,
       glbInstanceCount: assetManager.glbInstanceCount,
@@ -1940,6 +2194,14 @@ export class SimSession {
         this.setSpeedLimiter(on);
         hud.toast(on ? "🚛 已啟用 90 km/h 商業速限 Speed limiter ON" : "🚛 已停用 90 km/h 速限 Speed limiter OFF（自然風阻/滾阻限速）");
       },
+      onCabSuspension: (v) => { this.setCabSuspension(v); },
+      onHeadlightMode: (mode) => {
+        const m = this.setHeadlightMode(mode);
+        this.deps.hud.toast(m === "high" ? "💡 遠光燈 High-Beam" : "💡 近光燈 Low-Beam");
+      },
+      onWiperMode: (mode) => { this.setWiperMode(mode); },
+      onWeatherState: (id) => { this.setWeatherState(id, false, true); },
+      onWeatherAutoCycle: (enabled) => { this.setWeatherAutoCycle(enabled); },
       onTransmissionMode: (m) => {
         this.setTransmissionMode(m, true);
       },
@@ -2008,6 +2270,17 @@ export class SimSession {
       onBuyGarage: (depotId) => this.buyGarageAtDepot(depotId),
       onHireDriver: (id) => this.hireDriverById(id),
       onFireDriver: (id) => this.fireDriver(id),
+      onUpgradeGarage: (depotId) => this.upgradeGarageSlot(depotId),
+      onSelectEngine: (id) => this.purchaseOrEquipEngine(id),
+      onSelectGearbox: (id) => this.purchaseOrEquipGearbox(id),
+      onSelectPaint: (id) => this.purchaseOrEquipPaint(id),
+      onToggleAccessory: (id) => this.purchaseOrToggleAccessory(id),
+      onSelectChassis: (id) => { this.setChassisConfig(id); return true; },
+      onSelectOrnament: (id) => { this.setCabOrnament(id); return true; },
+      onSetCompanyName: (name) => this.setCompanyName(name),
+      onAssignDriverSlot: (driverId, garageId, slotIndex) => this.assignDriverToBay(driverId, garageId, slotIndex),
+      onAssignDriverTruck: (driverId, modelId) => this.assignDriverTruckModel(driverId, modelId),
+      onToggleDriverActive: (driverId, active) => this.toggleDriverActive(driverId, active),
       onCreateSlot: (name) => {
         // Switching careers live would leak the old session's cached
         // vehicle/money state into the new slot on the next autosave, so
@@ -2102,6 +2375,11 @@ export class SimSession {
       if (this.deps.truck.physics.drivetrain.cruiseEnabled) this.adjustCruise(-5);
       else if (this.deps.truck.physics.drivetrain.mode === "sequential") this.shiftDown();
     }
+    // Phase 10 gamepad chord parity (LB+RB wiper, L3+R3 beam, D-pad L+R weather, Up+Down cab suspension)
+    if (ps.wiperCycle && this.started) this.cycleWiperModes4();
+    if (ps.headlightMode && this.started) this.toggleHeadlightMode();
+    if (ps.weatherCycle && this.started) this.cycleWeatherState();
+    if (ps.cabSuspensionCycle && this.started) this.cycleCabSuspensionPreset();
     if (ps.pause && this.started && this.jobs.getState().phase !== "summary") {
       if (this.photoMode) this.togglePhotoMode(false);
       else if (this.worldMapOpen) this.toggleWorldMap(false);
@@ -2651,41 +2929,59 @@ export class SimSession {
   }
 
   private advanceEconomyDay(): void {
-    const { profile } = this.deps;
+    const { profile, hud } = this.deps;
+    const p6 = profile.data.phase6;
+    // Phase 10: settle the itemized daily AI fleet dispatch ledger for the completed day.
+    const ledger = simulateFleetDayLedger(p6, p6.fleetLedgerDay);
+    const netNT = ledger.totals.netProfitNT;
+    if (ledger.totals.assignedDrivers > 0) {
+      this.setMoneyNT(profile.data.money + netNT);
+      p6.fleetLifetime.grossNT += ledger.totals.grossIncomeNT;
+      p6.fleetLifetime.fuelNT += ledger.totals.fuelCostNT;
+      p6.fleetLifetime.wageNT += ledger.totals.driverWageNT;
+      p6.fleetLifetime.maintNT += ledger.totals.maintenanceNT;
+      p6.fleetLifetime.netNT += netNT;
+      hud.toast(
+        `🚛 第 ${p6.fleetLedgerDay + 1} 駕駛日車隊帳：收入 +NT$ ${ledger.totals.grossIncomeNT.toLocaleString()} · 油料 -NT$ ${ledger.totals.fuelCostNT.toLocaleString()} · 薪資 -NT$ ${ledger.totals.driverWageNT.toLocaleString()} · 保修 -NT$ ${ledger.totals.maintenanceNT.toLocaleString()} → 淨 ${netNT >= 0 ? "+" : ""}NT$ ${netNT.toLocaleString()}`,
+        netNT >= 0 ? "good" : "warn",
+      );
+    }
+    p6.fleetLedgerDay += 1;
     this.economyDayProgress += 1;
-    profile.data.phase6.economyDayProgress = this.economyDayProgress;
+    p6.economyDayProgress = this.economyDayProgress;
     if (this.economyDayProgress >= 30) {
       this.economyDayProgress = 0;
-      profile.data.phase6.economyDayProgress = 0;
+      p6.economyDayProgress = 0;
       this.chargeMonth();
     } else {
       profile.save();
+      if (this.careerOpen) hud.refreshSettings(profile.data);
     }
   }
 
-  /** Charge one month: insurance + depot fees + loan interest + hired-driver wages − hired income. */
+  /** Charge one month: fixed insurance + depot fees + loan interest (daily fleet ledger handles wages/fuel/maint). */
   chargeMonth(): void {
     const { profile, hud } = this.deps;
     const p6 = profile.data.phase6;
     const bank = p6.bank;
-    const hired = simulateHiredDriversMonth(p6.hiredDrivers, bank.monthsElapsed);
     const costs = computeMonthlyCosts({
       ownedTrucks: p6.trucksOwned.length,
       ownedGarages: p6.ownedGarages.length,
       loanPrincipalNT: bank.loanPrincipalNT,
-      driverWagesNT: hired.wagesNT,
+      driverWagesNT: 0,
     });
-    const netNT = hired.grossNT - costs.totalNT;
+    const netNT = -costs.totalNT;
     this.setMoneyNT(profile.data.money + netNT);
     bank.totalInterestPaidNT += costs.loanInterestNT;
     bank.monthsElapsed += 1;
     p6.monthsCharged += 1;
     profile.save();
     hud.toast(
-      `🏦 第 ${bank.monthsElapsed} 個月結算：保險 -NT$ ${costs.insuranceNT.toLocaleString()} · 車庫費 -NT$ ${costs.depotFeesNT.toLocaleString()} · 利息 -NT$ ${costs.loanInterestNT.toLocaleString()} · 司機薪資 -NT$ ${costs.driverWagesNT.toLocaleString()} · 僱用收入 +NT$ ${hired.grossNT.toLocaleString()}（淨 ${netNT >= 0 ? "+" : ""}NT$ ${netNT.toLocaleString()}）`,
+      `🏦 第 ${bank.monthsElapsed} 個月固定成本結算：保險 -NT$ ${costs.insuranceNT.toLocaleString()} · 車庫費 -NT$ ${costs.depotFeesNT.toLocaleString()} · 利息 -NT$ ${costs.loanInterestNT.toLocaleString()}（司機薪資/油料/保修已逐日入帳）`,
       netNT >= 0 ? "good" : "warn",
     );
     this.checkAchievements();
+    if (this.careerOpen) hud.refreshSettings(profile.data);
   }
 
   /** Debug/QA hook: fast-forward the economy calendar by whole driving-days. */
@@ -2770,16 +3066,41 @@ export class SimSession {
   buyGarageAtDepot(depotId: string): boolean {
     const { profile, hud } = this.deps;
     const p6 = profile.data.phase6;
-    const COST = 300_000;
-    if (p6.ownedGarages.includes(depotId)) { hud.toast("🏭 已在該據點擁有車庫", "warn"); return false; }
-    if (profile.data.money < COST) { hud.toast(`🏭 資金不足：在此設立車庫需 NT$ ${COST.toLocaleString()}（另有每月 NT$ 3,000 維護費）`, "warn"); return false; }
-    p6.ownedGarages.push(depotId);
-    this.setMoneyNT(profile.data.money - COST);
-    this.applyGarageToTruck(); // refresh dynamic DynamicTexture company decal for new home garage
+    const res = purchaseRegionalGarage(p6.ownedGarages, p6.garageSlots, profile.data.money, depotId);
+    if (!res.ok) {
+      if (res.reason === "already_owned") hud.toast("🏭 已在該據點擁有車庫", "warn");
+      else if (res.reason === "invalid_location") hud.toast("🏭 僅開放花蓮港、玉里、富岡臺東三座區域車庫 — Regional garages only", "warn");
+      else hud.toast(`🏭 資金不足：購置區域車庫需 NT$ ${res.costNT.toLocaleString()}（另有每月 NT$ 3,000 維護費）`, "warn");
+      return false;
+    }
+    this.setMoneyNT(res.moneyAfterNT);
     profile.save();
-    const dep = this.deps.world.depots.find((d) => d.id === depotId);
-    hud.toast(`🏭 已於 ${dep?.nameZh ?? depotId} 設立車庫！每月維護費 NT$ 3,000`, "good");
+    this.applyGarageToTruck();
+    const def = getRegionalGarageDef(depotId);
+    hud.toast(`🏭 已於 ${def?.nameZh ?? depotId} 購置區域車庫（1/3 車位）！3D 世界已更新自營招牌與暖色車位照明`, "good");
     hud.refreshSettings(profile.data);
+    return true;
+  }
+
+  /** Phase 10: upgrade owned regional garage bay capacity 1→2→3. */
+  upgradeGarageSlot(depotId: string): boolean {
+    const { profile, hud } = this.deps;
+    const p6 = profile.data.phase6;
+    const res = upgradeRegionalGarage(p6.ownedGarages, p6.garageSlots, profile.data.money, depotId);
+    if (!res.ok) {
+      if (res.reason === "not_owned") hud.toast("🏭 尚未購置此區域車庫", "warn");
+      else if (res.reason === "max_slots") hud.toast("🏭 此車庫已達 3 車位上限", "warn");
+      else if (res.reason === "invalid_location") hud.toast("🏭 無效的車庫據點", "warn");
+      else hud.toast(`🏭 資金不足：升級至 ${res.slotsBefore + 1} 車位需 NT$ ${res.costNT.toLocaleString()}`, "warn");
+      return false;
+    }
+    this.setMoneyNT(res.moneyAfterNT);
+    profile.save();
+    this.syncOwnedGaragesWorld();
+    const def = getRegionalGarageDef(depotId);
+    const hd = this.deps.hud;
+    hd.toast(`🏭 ${def?.nameZh ?? depotId} 車庫升級完成：${res.slotsBefore} → ${res.slotsAfter} 車位`, "good");
+    hd.refreshSettings(profile.data);
     return true;
   }
 
@@ -2791,9 +3112,13 @@ export class SimSession {
     if (p6.hiredDrivers.some((d) => d.id === id)) { hud.toast("🧑‍✈️ 該駕駛已聘用", "warn"); return false; }
     if (profile.data.money < spec.wagePerMonthNT) { hud.toast(`🧑‍✈️ 資金不足：需先付 NT$ ${spec.wagePerMonthNT.toLocaleString()} 首月薪資`, "warn"); return false; }
     p6.hiredDrivers.push({ ...spec });
+    const assigned = autoAssignDriver(p6.ownedGarages, p6.garageSlots, p6.trucksOwned, p6.hiredDrivers, id);
     this.setMoneyNT(profile.data.money - spec.wagePerMonthNT);
     profile.save();
-    hud.toast(`🧑‍✈️ 已聘用 ${spec.nameZh}（技能 ${spec.skill} · 月薪 NT$ ${spec.wagePerMonthNT.toLocaleString()}，每月自動帶來收入）`, "good");
+    const slotTxt = assigned?.garageId && typeof assigned.slotIndex === "number"
+      ? `已自動指派 ${garageDisplayName(assigned.garageId)} 車位 ${assigned.slotIndex + 1} + ${assigned.truckModel ? getTruckModel(assigned.truckModel as TruckModelId).nameZh : "卡車"}`
+      : "尚未指派車庫車位／卡車 — 請至司機與調度分頁指派";
+    hud.toast(`🧑‍✈️ 已聘用 ${spec.nameZh}（技能 ${spec.skill} · 月薪 NT$ ${spec.wagePerMonthNT.toLocaleString()} · ${slotTxt}）`, "good");
     hud.refreshSettings(profile.data);
     return true;
   }
@@ -2803,8 +3128,58 @@ export class SimSession {
     const before = profile.data.phase6.hiredDrivers.length;
     profile.data.phase6.hiredDrivers = profile.data.phase6.hiredDrivers.filter((d) => d.id !== id);
     const done = profile.data.phase6.hiredDrivers.length < before;
-    if (done) { profile.save(); hud.toast("🧑‍✈️ 已解除聘用（ stub：下個月起不再發薪）", "info"); hud.refreshSettings(profile.data); }
+    if (done) { profile.save(); hud.toast("🧑‍✈️ 已解除聘用 — Driver removed from dispatch", "info"); hud.refreshSettings(profile.data); }
     return done;
+  }
+
+  /** Phase 10: assign or unassign a hired driver to an owned garage bay slot. */
+  assignDriverToBay(driverId: string, garageId: string, slotIndex: number): boolean {
+    const { profile, hud } = this.deps;
+    const p6 = profile.data.phase6;
+    const driver = p6.hiredDrivers.find((d) => d.id === driverId);
+    if (!driver) return false;
+    if (!garageId || slotIndex < 0) {
+      delete driver.garageId;
+      delete driver.slotIndex;
+      profile.save();
+      hud.refreshSettings(profile.data);
+      return true;
+    }
+    if (!isRegionalGarageId(garageId)) return false;
+    const res = assignDriverToGarageSlot(p6.ownedGarages, p6.garageSlots, p6.hiredDrivers, driverId, garageId, slotIndex);
+    if (!res.ok) {
+      const msg = res.reason === "slot_occupied" ? "此車位已有其他司機"
+        : res.reason === "slot_out_of_range" ? "車位超出目前容量（請先升級車庫）"
+          : res.reason === "garage_not_owned" ? "尚未購置此車庫" : "指派失敗";
+      hud.toast(`⚠ ${msg}`, "warn");
+      return false;
+    }
+    profile.save();
+    hud.toast(`🧑‍✈️ ${driver.nameZh} → ${garageDisplayName(garageId)} 車位 ${slotIndex + 1}`, "good");
+    hud.refreshSettings(profile.data);
+    return true;
+  }
+
+  /** Phase 10: assign an owned fleet tractor to a hired driver. */
+  assignDriverTruckModel(driverId: string, modelId: TruckModelId): boolean {
+    const { profile, hud } = this.deps;
+    const p6 = profile.data.phase6;
+    const res = assignDriverTruck(p6.trucksOwned, p6.hiredDrivers, driverId, modelId);
+    if (!res.ok) { hud.toast("⚠ 尚未擁有此車型，無法派任", "warn"); return false; }
+    profile.save();
+    hud.refreshSettings(profile.data);
+    hud.toast(`🚛 ${res.driver?.nameZh ?? "司機"} 派任 ${getTruckModel(modelId).nameZh}`, "good");
+    return true;
+  }
+
+  toggleDriverActive(driverId: string, active: boolean): boolean {
+    const { profile, hud } = this.deps;
+    const d = profile.data.phase6.hiredDrivers.find((x) => x.id === driverId);
+    if (!d) return false;
+    d.active = Boolean(active);
+    profile.save();
+    hud.refreshSettings(profile.data);
+    return true;
   }
 
   teleportToPoi(kind: "checkpoint" | "toll" | "rest" | "nightMarket", id?: string): void {
@@ -2836,6 +3211,11 @@ export class SimSession {
       tutorialText: this.tutorialText,
       monthsCharged: p6.monthsCharged,
       economyDayProgress: this.economyDayProgress,
+      garageSlots: { ...p6.garageSlots },
+      fleetLedgerDay: p6.fleetLedgerDay,
+      fleetLifetime: { ...p6.fleetLifetime },
+      fleetLedgerToday: simulateFleetDayLedger(p6, p6.fleetLedgerDay),
+      garageOverlay: this.deps.world.chunkStreamer.getGarageOverlayState(),
       policeStopActive: this.policeStopTimerSec > 0,
       slots: profile.listSlotSummaries(),
       activeSlotId: profile.activeSlotId,
@@ -3116,6 +3496,11 @@ export class SimSession {
       jackknifeWarning: tele.jackknifeWarning,
       trailerVariant: tele.trailerVariant,
       wiperMode: tele.wiperMode,
+      headlightMode: tele.headlightMode,
+      weatherState: this.deps.renderPipeline.getWeatherState().stateId,
+      weatherLabelZh: this.deps.renderPipeline.getWeatherState().nameZh,
+      weatherIcon: this.deps.renderPipeline.getWeatherState().icon,
+      weatherAutoCycle: this.deps.renderPipeline.getWeatherState().autoCycle,
       hudMirrorMode: this.deps.mirrorSystem.getHudMode(),
       engineHp: pt.peakHp,
       gearCount: pt.gearCount,

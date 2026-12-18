@@ -115,6 +115,7 @@ async function init(): Promise<void> {
       b.hudMirrors, b.seatAdjust, b.freightMarket, b.garage, b.routeAdvisorMode, b.routeAdvisorTab,
       "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
       "Space", "PageUp", "PageDown", "Tab", "F2", "F3", "F4", "F5", "F6",
+      b.wiperModes, b.headlightBeam, b.weatherCycle,
     ];
     if (gameKeys.includes(e.code)) e.preventDefault();
     keys.add(e.code);
@@ -216,6 +217,9 @@ async function init(): Promise<void> {
       if (e.code === b.hazards) session.toggleBlinker("hazard");
       if (e.code === b.lights) session.toggleLights();
       if (e.code === b.wipers) session.cycleWipers();
+      if (e.code === b.wiperModes) session.cycleWiperModes4();
+      if (e.code === b.headlightBeam) session.toggleHeadlightMode();
+      if (e.code === b.weatherCycle) session.cycleWeatherState();
       if (e.code === b.lookCenter) session.centerLook();
       if (e.code === "KeyH") {
         const shown = hud.toggleCabHudOverlay();
@@ -331,6 +335,32 @@ async function init(): Promise<void> {
     toggleSeatAdjust: (v?: boolean) => session.toggleSeatAdjust(v),
     setCabSeat: (cfg: Partial<CabSeatConfig>) => session.setCabSeat(cfg),
     resetCabSeat: () => session.resetCabSeat(),
+    setCabSuspension: (v: number) => session.setCabSuspension(v),
+    setHeadlightMode: (m: "low" | "high") => session.setHeadlightMode(m),
+    toggleHeadlightMode: () => session.toggleHeadlightMode(),
+    setWeatherState: (id: string, instant = false) => session.setWeatherState(id, instant),
+    setWeatherAutoCycle: (on: boolean) => session.setWeatherAutoCycle(on),
+    cycleWeatherState: () => session.cycleWeatherState(),
+    advanceWeather: (sec: number) => session.advanceWeatherForDebug(sec),
+    setWetness: (v: number) => { const w = renderPipeline.setWetness(v); world.setAtmosphereAndWeather(renderPipeline.getAtmosphere(), renderPipeline.getRainIntensity(), w); return w; },
+    cycleWiperModes4: () => session.cycleWiperModes4(),
+    getWeather: () => renderPipeline.getWeatherState(),
+    sampleWindshield: () => session.weatherRain.sampleWindshieldStats(),
+    weatherRain: session.weatherRain,
+    getCabSuspension: () => truck.physics.getCabSuspensionTelemetry(),
+    getHeadlights: () => truck.getHeadlightTelemetry(),
+    getWheelRender: () => truck.getWheelRenderState(),
+    getWiperTelemetry: () => truck.getWiperTelemetry(),
+    upgradeGarage: (depotId: string) => session.upgradeGarageSlot(depotId),
+    setChassis: (id: "4x2" | "6x2" | "6x4") => session.setChassisConfig(id),
+    setCabOrnament: (id: "mazu" | "jade" | "tassel" | "fragrance") => session.setCabOrnament(id),
+    setCompanyName: (name: string) => session.setCompanyName(name),
+    assignDriverSlot: (driverId: string, garageId: string, slotIndex: number) => session.assignDriverToBay(driverId, garageId, slotIndex),
+    assignDriverTruck: (driverId: string, modelId: string) => session.assignDriverTruckModel(driverId, modelId as never),
+    toggleDriverActive: (driverId: string, active: boolean) => session.toggleDriverActive(driverId, active),
+    getGarageOverlay: () => world.chunkStreamer.getGarageOverlayState(),
+    getConfiguratorPreview: () => hud.careerModal.getPreviewTelemetry(),
+    getFleetLedger: () => session.getPhase6Debug().fleetLedgerToday,
     sampleMirrors: () => mirrorSystem.sampleMirrorStats(),
     setLookOffset: (yawRad: number, pitchRad: number, immediate = true) => cameraRig.setLookOffset(yawRad, pitchRad, immediate),
     resetLook: () => cameraRig.resetLook(true),

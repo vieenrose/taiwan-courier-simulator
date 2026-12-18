@@ -13,6 +13,15 @@ import {
   SUN_TRAVEL, buildSkyRig, computeSkyAtmosphere, type SkyRig, type SkyAtmosphereState,
 } from "../sky";
 import { resolveAssetUrl, type AssetManager } from "./assetManager";
+import {
+  createWeatherControllerState,
+  getWeatherVisualState,
+  setWeatherState as setWeatherStatePure,
+  setRainIntensityImmediate,
+  stepWeather,
+  type WeatherStateId,
+  type WeatherVisualState,
+} from "./weatherStates";
 
 export interface StaticShadowEntry {
   mesh: AbstractMesh;
@@ -263,6 +272,13 @@ export interface RenderPipelineBundle {
   setTimeScale: (scale: number) => void;
   getRainIntensity: () => number;
   setRainIntensity: (intensity: number) => void;
+  /** Phase 10: East Taiwan weather state machine + wet-surface drying + mist. */
+  getWeatherState: () => WeatherVisualState;
+  setWeatherState: (id: WeatherStateId, instant?: boolean) => WeatherVisualState;
+  setWeatherAutoCycle: (enabled: boolean) => boolean;
+  getWetness: () => number;
+  setWetness: (wetness: number) => number;
+  advanceWeather: (dtSec: number) => WeatherVisualState;
   /** Smooth 0..1 tunnel-bore occlusion factor (ramps along the bore, not binary). */
   getTunnelFactor: () => number;
   getAtmosphere: () => SkyAtmosphereState;
@@ -307,8 +323,8 @@ export async function createRenderPipeline(
   let timeOfDayHours = 10.25;
   // Phase 7: compressed dynamic game clock — 1 real second = 1 game minute (24h in 24 min).
   let timeScale = 1;
-  let rainIntensity = 0;
-  let curAtmo = computeSkyAtmosphere(timeOfDayHours, rainIntensity);
+  const weather = createWeatherControllerState("clear", true);
+  let curAtmo = computeSkyAtmosphere(timeOfDayHours, weather.rain, weather.mist);
 
   scene.clearColor = new Color4(
     curAtmo.horizonColor.r,
@@ -442,18 +458,19 @@ export async function createRenderPipeline(
   let tunnelBlend = 0;
 
   const applyAtmosphere = (immediate = false) => {
-    curAtmo = computeSkyAtmosphere(timeOfDayHours, rainIntensity);
+    curAtmo = computeSkyAtmosphere(timeOfDayHours, weather.rain, weather.mist);
     const day = curAtmo.dayFactor;
     const twi = curAtmo.twilightFactor;
-    const rain = rainIntensity;
+    const rain = weather.rain;
+    const mist = weather.mist;
 
-    // Directional sun (day) or faint cool moonlight (night), dimmed softly during rain & inside dark tunnel
+    // Directional sun (day) or faint cool moonlight (night), dimmed softly during rain/mist & inside dark tunnel
     sun.direction.copyFrom(curAtmo.sunTravel);
 
     const clearSunInt = IS_LOW
       ? 0.25 + day * 2.15
       : 0.18 + day * 4.42;
-    const rainSunMul = 1 - rain * 0.68;
+    const rainSunMul = Math.max(0.12, 1 - rain * 0.68 - mist * 0.20);
     const tunnelSunMul = 1 - tunnelBlend * 0.93; // stark dark-bore contrast inside 玉長隧道!
     const targetSunInt = clearSunInt * rainSunMul * tunnelSunMul;
 
@@ -461,9 +478,9 @@ export async function createRenderPipeline(
       ? 0.14 + day * 0.58
       : 0.085 + day * 0.405;
     const tunnelHemiMul = 1 - tunnelBlend * 0.60;
-    const targetHemiInt = clearHemiInt * (1 - rain * 0.16) * tunnelHemiMul;
+    const targetHemiInt = clearHemiInt * Math.max(0.35, 1 - rain * 0.16 - mist * 0.10) * tunnelHemiMul;
 
-    const targetEnvInt = (0.08 + day * 0.48) * (1 - rain * 0.28) * (1 - tunnelBlend * 0.66);
+    const targetEnvInt = (0.08 + day * 0.48) * Math.max(0.3, 1 - rain * 0.28 - mist * 0.14) * (1 - tunnelBlend * 0.66);
 
     if (immediate) {
       sun.intensity = targetSunInt;
@@ -481,7 +498,7 @@ export async function createRenderPipeline(
     const nightMoonCol = new Color3(0.45, 0.58, 0.84);
     const sCol = Color3.Lerp(nightMoonCol, daySunCol, day);
     Color3.LerpToRef(sCol, duskSunCol, twi * 0.72, sCol);
-    Color3.LerpToRef(sCol, new Color3(0.76, 0.82, 0.86), rain * 0.55, sCol);
+    Color3.LerpToRef(sCol, new Color3(0.76, 0.82, 0.86), Math.min(0.68, rain * 0.55 + mist * 0.24), sCol);
     sun.diffuse.copyFrom(sCol);
     sun.specular.copyFrom(sCol);
 
@@ -489,34 +506,34 @@ export async function createRenderPipeline(
     const dayHemiCol = new Color3(0.62, 0.78, 0.96);
     const nightHemiCol = new Color3(0.18, 0.28, 0.50);
     const hCol = Color3.Lerp(nightHemiCol, dayHemiCol, day);
-    Color3.LerpToRef(hCol, new Color3(0.54, 0.59, 0.64), rain * 0.55, hCol);
+    Color3.LerpToRef(hCol, new Color3(0.54, 0.59, 0.64), Math.min(0.66, rain * 0.55 + mist * 0.26), hCol);
     Color3.LerpToRef(hCol, new Color3(0.62, 0.52, 0.36), tunnelBlend * 0.75, hCol);
     hemi.diffuse.copyFrom(hCol);
 
     // Time-of-day sky-bounce ambient for opt-in StandardMaterials (terrain, shotcrete, concrete):
     // keeps shaded/back-lit cliff faces & retaining walls readable by day, fades out at night & in tunnels.
-    const amb = (0.03 + day * 0.27) * (1 - rain * 0.25) * (1 - tunnelBlend * 0.82);
+    const amb = (0.03 + day * 0.27) * Math.max(0.45, 1 - rain * 0.25 - mist * 0.12) * (1 - tunnelBlend * 0.82);
     scene.ambientColor.set(amb * 0.92, amb * 0.98, amb * 1.06);
 
     const gMul = (0.14 + day * 0.86) * (1 - tunnelBlend * 0.6);
     hemi.groundColor.set(0.28 * gMul, 0.30 * gMul, 0.27 * gMul);
 
-    // Fog color matches lower humid coastal sky horizon (thickening gently during rain)
+    // Fog color matches lower humid coastal sky horizon (rain + sea/mountain mist thickening)
     scene.fogColor.copyFrom(curAtmo.fogColor);
     const baseFog = IS_LOW ? 0.00062 : 0.00050;
-    scene.fogDensity = baseFog * (1 + rain * 2.4) * (1 - tunnelBlend * 0.45);
+    scene.fogDensity = baseFog * (1 + rain * 2.4 + mist * 1.65) * (1 - tunnelBlend * 0.45);
     scene.clearColor.set(curAtmo.horizonColor.r, curAtmo.horizonColor.g, curAtmo.horizonColor.b, 1);
 
     // Slight camera exposure boost at night / in tunnel for ETS2 readable night driving
     if (defaultPipeline) {
-      const targetExp = 1.05 + (1 - day) * 0.18 + tunnelBlend * 0.14 - rain * 0.04;
+      const targetExp = 1.05 + (1 - day) * 0.18 + tunnelBlend * 0.14 - rain * 0.04 - mist * 0.015;
       defaultPipeline.imageProcessing.exposure = immediate
         ? targetExp
         : defaultPipeline.imageProcessing.exposure + (targetExp - defaultPipeline.imageProcessing.exposure) * 0.15;
     }
 
     if (skyRig) {
-      skyRig.update(timeOfDayHours, rainIntensity, curAtmo);
+      skyRig.update(timeOfDayHours, rain, curAtmo);
     }
   };
 
@@ -590,6 +607,10 @@ export async function createRenderPipeline(
     const k = dtSec > 0 ? 1 - Math.exp(-dtSec * 3.2) : 0.22;
     tunnelBlend += (targetTunnel - tunnelBlend) * k;
 
+    if (dtSec > 0) {
+      // Phase 10: smooth weather transitions + gradual post-rain drying curve.
+      stepWeather(weather, dtSec, { autoCycleEnabled: weather.autoCycle, allowAutoCycle: true });
+    }
     applyAtmosphere(false);
 
     // Anchor directional light position cleanly opposite sunTravel relative to truck
@@ -620,12 +641,40 @@ export async function createRenderPipeline(
     setTimeScale: (scale: number) => {
       if (Number.isFinite(scale)) timeScale = Math.max(0, Math.min(240, scale));
     },
-    getRainIntensity: () => rainIntensity,
+    getRainIntensity: () => weather.rain,
     setRainIntensity: (intensity: number) => {
       if (Number.isFinite(intensity)) {
-        rainIntensity = Math.max(0, Math.min(1, intensity));
+        setRainIntensityImmediate(weather, intensity);
         applyAtmosphere(true);
       }
+    },
+    getWeatherState: () => getWeatherVisualState(weather),
+    setWeatherState: (id: WeatherStateId, instant = false) => {
+      setWeatherStatePure(weather, id, instant);
+      applyAtmosphere(instant);
+      return getWeatherVisualState(weather);
+    },
+    setWeatherAutoCycle: (enabled: boolean) => {
+      weather.autoCycle = Boolean(enabled);
+      if (!weather.autoCycle) weather.stateElapsedSec = 0;
+      return weather.autoCycle;
+    },
+    getWetness: () => weather.wetness,
+    setWetness: (wetness: number) => {
+      if (Number.isFinite(wetness)) {
+        weather.wetness = Math.max(0, Math.min(1, wetness));
+        weather.wetnessTarget = weather.wetness;
+      }
+      return weather.wetness;
+    },
+    advanceWeather: (dtSec: number) => {
+      const sec = Math.max(0, Math.min(600, Number.isFinite(dtSec) ? dtSec : 0));
+      const steps = Math.max(1, Math.ceil(sec / 0.2));
+      for (let i = 0; i < steps; i++) {
+        stepWeather(weather, sec / steps, { autoCycleEnabled: weather.autoCycle, allowAutoCycle: true });
+      }
+      applyAtmosphere(true);
+      return getWeatherVisualState(weather);
     },
     getAtmosphere: () => curAtmo,
     getTunnelFactor: () => tunnelBlend,

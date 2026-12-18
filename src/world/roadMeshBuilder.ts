@@ -14,6 +14,7 @@ import {
 } from "@babylonjs/core";
 import { IS_LOW, USE_PBR } from "../quality";
 import { MaterialRegistry } from "../engine/materialRegistry";
+import { registerWetSurface, setSurfaceWetness, WET_PROFILES } from "../engine/wetSurfaces";
 import { SignAtlas } from "../engine/signAtlas";
 import { resolveAssetUrl } from "../engine/assetManager";
 import { worldRightFromYaw } from "../engine/coords";
@@ -34,22 +35,10 @@ function mulberry32(seed: number) {
   };
 }
 
-/** Shared registry of created PBR asphalt materials for live wet-road rain reflection updates. */
-const activeAsphaltPbrMats = new WeakMap<Scene, PBRMaterial[]>();
-
-/** Dynamically adjust road asphalt roughness & clearcoat specular sheen for rain wet-road reflections. */
-export function setRoadSurfaceWetness(scene: Scene, rainIntensity: number): void {
-  const list = activeAsphaltPbrMats.get(scene);
-  if (!list) return;
-  const r = Math.max(0, Math.min(1, rainIntensity));
-  for (const m of list) {
-    if (!m) continue;
-    m.roughness = 0.84 - r * 0.68; // dry 0.84 -> wet 0.16 mirror sheen!
-    m.environmentIntensity = 0.56 + r * 0.92;
-    m.clearCoat.isEnabled = r > 0.04;
-    m.clearCoat.intensity = r * 0.88;
-    m.clearCoat.roughness = 0.08 - r * 0.04;
-  }
+/** Phase 10: kept for backwards compatibility — delegates to shared wet-surface registry
+ *  (asphalt + depot concrete PBR materials). `rainIntensity`/wetness in [0..1]. */
+export function setRoadSurfaceWetness(scene: Scene, wetness: number): void {
+  setSurfaceWetness(scene, wetness);
 }
 
 /** Generate a crisp tiled coarse asphalt aggregate normal map (256x256, linear) shared across all asphalt variants. */
@@ -242,9 +231,7 @@ export function getRoadAsphaltMaterial(
       m.roughness = 0.84;
       m.environmentIntensity = 0.56;
       m.maxSimultaneousLights = 6;
-      let list = activeAsphaltPbrMats.get(scene);
-      if (!list) { list = []; activeAsphaltPbrMats.set(scene, list); }
-      list.push(m);
+      registerWetSurface(scene, m, WET_PROFILES.asphalt);
       return m;
     }
 
