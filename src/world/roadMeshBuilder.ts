@@ -318,16 +318,87 @@ export function getGuardrailMaterial(scene: Scene): StandardMaterial | PBRMateri
 
 export function getBridgeConcreteMaterial(scene: Scene): StandardMaterial {
   return MaterialRegistry.forScene(scene).getOrCreate("bridgeConcreteMat", () => {
+    const S = 512;
+    const tex = new DynamicTexture("weatheredRetainingConcreteTex", { width: S, height: S }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const r = mulberry32(49217);
+    // Weathered board-formed concrete base (warm grey) for 擋土牆 retaining walls & bridge concrete
+    ctx.fillStyle = "#9d9e97";
+    ctx.fillRect(0, 0, S, S);
+    // Mottled aggregate & rain-leached blotches
+    for (let i = 0; i < 2600; i++) {
+      const x = r() * S, y = r() * S, rad = 1 + r() * 5;
+      ctx.fillStyle = r() > 0.55
+        ? `rgba(${120 + r() * 30 | 0},${120 + r() * 28 | 0},${112 + r() * 24 | 0},0.22)`
+        : `rgba(${64 + r() * 24 | 0},${66 + r() * 22 | 0},${60 + r() * 20 | 0},0.18)`;
+      ctx.fillRect(x, y, rad * 2.2, rad);
+    }
+    // Subtle horizontal formwork lift lines + vertical expansion/construction panel joints (2x2 panels)
+    for (let k = 0; k <= 2; k++) {
+      const p = (k % 2) * (S / 2);
+      // horizontal lift seam
+      ctx.fillStyle = "rgba(38,40,38,0.42)";
+      ctx.fillRect(0, (k * S) / 2, S, 3);
+      ctx.fillStyle = "rgba(224,224,214,0.22)";
+      ctx.fillRect(0, (k * S) / 2 + 3, S, 2);
+    }
+    for (const x of [0, S / 2, S]) {
+      ctx.fillStyle = "rgba(32,34,32,0.48)";
+      ctx.fillRect(x - 3, 0, 6, S);
+      ctx.fillStyle = "rgba(220,220,212,0.20)";
+      ctx.fillRect(x + 3, 0, 2, S);
+      // flexible PVC waterstop / sealant bead in the joint
+      ctx.fillStyle = "rgba(42,44,42,0.55)";
+      ctx.fillRect(x - 1, 0, 2, S);
+    }
+    // 4x2 form-tie cones + drainage weep holes (PVC pipes) with dark grime drip trails
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 2; col++) {
+        for (let tie = 0; tie < 3; tie++) {
+          const cx = col * (S / 2) + 34 + tie * ((S / 2 - 68) / 2);
+          const cy = row * (S / 2) + 60;
+          ctx.fillStyle = "rgba(44,46,44,0.75)";
+          ctx.beginPath(); ctx.arc(cx, cy, 4.5, 0, Math.PI * 2); ctx.fill();
+          // Weep hole below with moss/grime streak
+          const wy = row * (S / 2) + 196;
+          ctx.fillStyle = "#1b1e1e";
+          ctx.beginPath(); ctx.arc(cx, wy, 7.5, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#6c6f68";
+          ctx.beginPath(); ctx.arc(cx, wy, 9.5, 0, Math.PI * 2); ctx.stroke();
+          const grad = ctx.createLinearGradient(0, wy, 0, wy + 78);
+          grad.addColorStop(0, "rgba(30,36,28,0.60)");
+          grad.addColorStop(0.5, "rgba(42,54,34,0.30)");
+          grad.addColorStop(1, "rgba(42,54,34,0)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(cx - 6, wy + 4, 12, 78);
+          // Rust-brown mineral stain lip
+          ctx.fillStyle = "rgba(104,84,54,0.20)";
+          ctx.fillRect(cx - 2, wy + 4, 4, 46);
+        }
+      }
+    }
+    // Footing moss gradient (v near 1 = bottom of wall in UV layout)
+    const moss = ctx.createLinearGradient(0, S * 0.72, 0, S);
+    moss.addColorStop(0, "rgba(38,58,28,0)");
+    moss.addColorStop(1, "rgba(34,56,26,0.45)");
+    ctx.fillStyle = moss;
+    ctx.fillRect(0, S * 0.72, S, S * 0.28);
+    // Vertical rain streak grime
+    for (let i = 0; i < 36; i++) {
+      const sx = r() * S;
+      ctx.fillStyle = `rgba(40,44,38,${0.05 + r() * 0.10})`;
+      ctx.fillRect(sx, r() * S * 0.4, 2 + r() * 4, S * (0.3 + r() * 0.6));
+    }
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.anisotropicFilteringLevel = IS_LOW ? 2 : 8;
+    tex.update();
     const m = new StandardMaterial("bridgeConcreteMat", scene);
-    const t = new Texture(resolveAssetUrl("textures/generated/concrete-seawall-seamless.jpg"), scene, false, true);
-    t.wrapU = Texture.WRAP_ADDRESSMODE;
-    t.wrapV = Texture.WRAP_ADDRESSMODE;
-    t.uScale = 2;
-    t.vScale = 2;
-    m.diffuseTexture = t;
-    m.diffuseColor = new Color3(0.92, 0.93, 0.89);
+    m.diffuseTexture = tex;
+    m.diffuseColor = new Color3(0.96, 0.97, 0.94);
     m.ambientColor = new Color3(1, 1, 1);
-    m.specularColor = new Color3(0.08, 0.08, 0.08);
+    m.specularColor = new Color3(0.06, 0.06, 0.06);
+    m.backFaceCulling = false;
     m.maxSimultaneousLights = 6;
     return m;
   });
@@ -1088,42 +1159,75 @@ export function buildRoadEdgeSlice(
     }
   }
 
-  // 5) Concrete Lattice / Shotcrete Retaining Walls (噴凝土格框護坡) on steep mountain-pass cut slopes!
-  if (edge.style === "mountain_pass" && !IS_LOW) {
+  // 5) Phase 9 Weathered Concrete Retaining Walls (擋土牆) with panel joints & weep-hole grime
+  //    wherever highway cuts meet steep slopes (U-channels, coastal ranges, valley terraces).
+  //    Uses the shared concrete material so it merges into the chunk's existing concrete draw call.
+  if (edge.style !== "bridge" && edge.style !== "tunnel" && field) {
     const retPos: number[] = [];
     const retNorm: number[] = [];
     const retUv: number[] = [];
     const retIdx: number[] = [];
     let rv2 = 0;
 
-    // Place retaining walls along the uphill cut slope side (-1) in organic segmented runs
-    const baseLat = hw + 1.15;
-    const base = rv2;
-    const n = sliceSamples.length;
-    for (let i = 0; i < n; i++) {
-      const s = sliceSamples[i];
-      const nx = s.rx, nz = s.rz;
-      const wallH = 6.2 + Math.sin(s.s * 0.04) * 1.4;
-      const vC = s.s * 0.14;
-      // Footing at ditch lip -> battered concrete retaining face rising 6–7.5 m up hillside -> top berm cap
-      const pts: [number, number, number][] = [
-        [baseLat,        -0.35, 0.0],
-        [baseLat + 2.6,   wallH, 1.0],
-        [baseLat + 3.6,   wallH - 0.15, 1.18],
-      ];
-      for (const [lat, dy, uCoord] of pts) {
-        retPos.push(s.x + nx * lat, s.y + dy, s.z + nz * lat);
-        retNorm.push(-nx * 0.90, 0.42, -nz * 0.90);
-        retUv.push(uCoord, vC);
+    const flushWallRun = (run: { s: RoadSample; nx: number; nz: number; wallH: number }[]) => {
+      if (run.length < 2) return;
+      const base = rv2;
+      const P = 3;
+      for (let i = 0; i < run.length; i++) {
+        const rw = run[i];
+        const s = rw.s;
+        const latFoot = hw + shW + 0.85;
+        const latTop = latFoot + 1.55;
+        const latCap = latFoot + 2.95;
+        const vC = s.s / 3.4;
+        const hMax = rw.wallH;
+        const pts: [number, number, number, number][] = [
+          [latFoot, -0.45, 0.0, 0.35],
+          [latTop, hMax, 0.72, 0.42],
+          [latCap, hMax + 0.12, 0.94, 0.96],
+        ];
+        for (const [lat, dy, uC, nY] of pts) {
+          retPos.push(s.x + rw.nx * lat, s.y + dy, s.z + rw.nz * lat);
+          retNorm.push(-rw.nx * (0.86 - nY * 0.5), nY, -rw.nz * (0.86 - nY * 0.5));
+          retUv.push(uC, vC);
+        }
+        rv2 += P;
+        if (i < run.length - 1) {
+          const a = base + i * P;
+          const b = a + P;
+          // face strip (foot->top) + top cap strip (top->cap)
+          retIdx.push(a, a + 1, b + 1, a, b + 1, b);
+          retIdx.push(a + 1, a + 2, b + 2, a + 1, b + 2, b + 1);
+        }
       }
-      rv2 += 3;
-      if (i < n - 1) {
-        const a = base + i * 3;
-        const b = a + 3;
-        retIdx.push(a, a + 1, b + 1, a, b + 1, b);
-        retIdx.push(a + 1, a + 2, b + 2, a + 1, b + 2, b + 1);
+    };
+
+    for (const side of [-1, 1] as const) {
+      // Skip ocean side of coastal highway (already has reinforced concrete seawall)
+      if (edge.style === "coastal" && side === 1) continue;
+      let run: { s: RoadSample; nx: number; nz: number; wallH: number }[] = [];
+      for (const s of sliceSamples) {
+        const nxDir = side === 1 ? s.lx : s.rx;
+        const nzDir = side === 1 ? s.lz : s.rz;
+        const latFoot = hw + shW + 0.85;
+        // Probe the cut slope beyond the graded bench (one terrain grid cell out) to detect
+        // real highway cuts; wall height derives from the rising hillside behind it.
+        const probeLat = hw + shW + 18.5;
+        const probeX = s.x + nxDir * probeLat;
+        const probeZ = s.z + nzDir * probeLat;
+        const hillH = field.getTerrainHeight(probeX, probeZ) - s.y;
+        const gapped = isGuardrailGapped(map, edge, s.s, side);
+        if (!gapped && hillH > 2.8 && hillH < 160) {
+          const wallH = Math.max(1.8, Math.min(7.2, hillH * 0.52 + 0.6));
+          run.push({ s, nx: nxDir, nz: nzDir, wallH });
+        } else {
+          flushWallRun(run);
+          run = [];
+        }
       }
+      flushWallRun(run);
     }
+
     if (retIdx.length > 0) {
       const rMesh = new Mesh(`${namePrefix}_retainingWall`, scene);
       const vd = new VertexData();
@@ -1132,9 +1236,10 @@ export function buildRoadEdgeSlice(
       vd.uvs = retUv;
       vd.indices = retIdx;
       vd.applyToMesh(rMesh, false);
-      rMesh.material = getShotcreteRetainingMaterial(scene);
+      rMesh.material = getBridgeConcreteMaterial(scene);
       rMesh.receiveShadows = true;
       rMesh.isPickable = false;
+      rMesh.metadata = { ...(rMesh.metadata ?? {}), p9RetainingWall: true };
       rMesh.computeWorldMatrix(true);
       rMesh.freezeWorldMatrix();
       meshes.push(rMesh);

@@ -4,13 +4,19 @@ import { getDepotLayoutSpec } from "../career/depotLayout";
 import type { RoadGraphQuery } from "./roadGraph";
 
 export interface SplatWeights {
-  /** Channel 0 (R): Lush emerald subtropical mountain forest canopy. */
-  readonly forest: number;
-  /** Channel 1 (G): Stratified cliff rock (ONLY on steep slopes >35° & cuttings). */
+  /** Channel 0 (R): Coastal subtropical grass/scrub & lowland greeneries. */
+  readonly grass: number;
+  /** Channel 1 (G): Tri-planar fractured slate/basalt cliff rock (steep slopes >38° & cuttings). */
   readonly rock: number;
-  /** Channel 2 (B): Fertile Rift Valley rice paddies & lowland grass. */
+  /** Channel 2 (B): Chishang / Huadong Rift Valley paved rice-paddy patchwork. */
+  readonly paddy: number;
+  /** Channel 3 (A): Smooth asphalt/gravel road-bed & shoulder transition skirt. */
+  readonly road: number;
+  /** Backwards-compatible alias for `grass`. */
+  readonly forest: number;
+  /** Backwards-compatible alias for `paddy`. */
   readonly valley: number;
-  /** Channel 3 (A): Coastal beach sand & river gravel. */
+  /** Backwards-compatible alias (coastal cobble handled in shader). */
   readonly beach: number;
 }
 
@@ -377,7 +383,8 @@ export class TerrainField {
     // 1. Check nearby road grading (generous 88 m influence radius for graceful scenic slopes!)
     const rq = precomputedRoad !== undefined ? precomputedRoad : this.map.graph.queryNearestRoad(x, z, 88);
     if (rq) {
-      // Wide graded road bench (+7 m beyond shoulder) guarantees terrain mesh triangles NEVER slice across asphalt or guardrails!
+      // Wide graded road bench (+7.2 m beyond shoulder) guarantees terrain mesh triangles NEVER
+      // slice across asphalt/shoulder/guardrails on steep cuts (kept from Phase 5c/8 stitching fix).
       const bedHalf = rq.asphaltHalfWidth + rq.edge.shoulderWidth + 7.2;
 
       if (rq.style === "tunnel") {
@@ -513,66 +520,82 @@ export class TerrainField {
   }
 
   /**
-   * Compute normalized 4-channel lush East Taiwan splatmap weights:
-   *  - R (forest): lush emerald subtropical forest canopy on hills & mountains (<38° slope)
-   *  - G (rock):   stratified cliff rock ONLY on steep slopes >35° & rock cuttings
-   *  - B (valley): fertile Rift Valley rice paddies & coastal lowland grass
-   *  - A (beach):  coastal sand / pebble beach & river gravel bars
+   * Phase 9: exact terrain-grid height sampler matching buildTerrainPatchMesh's
+   * 15 m (10 m at tunnel portals) triangulation, used to snap foliage strictly
+   * onto the rendered surface (zero floating hillside trees).
    */
-  getSplatWeights(x: number, y: number, z: number, slopeDeg: number): SplatWeights {
+  sampleGridHeight(x: number, z: number, gridMinX = 0, gridMinZ = 0, cell = 15): number {
+    const fx = (x - gridMinX) / cell;
+    const fz = (z - gridMinZ) / cell;
+    const c0 = Math.floor(fx), r0 = Math.floor(fz);
+    const tx = fx - c0, tz = fz - r0;
+    const gx = gridMinX + c0 * cell;
+    const gz = gridMinZ + r0 * cell;
+    const h00 = this.getTerrainHeight(gx, gz);
+    const h10 = this.getTerrainHeight(gx + cell, gz);
+    const h01 = this.getTerrainHeight(gx, gz + cell);
+    const h11 = this.getTerrainHeight(gx + cell, gz + cell);
+    return tx >= tz
+      ? h00 + tx * (h10 - h00) + tz * (h11 - h10)
+      : h00 + tx * (h11 - h01) + tz * (h01 - h00);
+  }
+
+  /**
+   * Compute normalized Phase-9 4-channel East Taiwan splatmap weights:
+   *  - R (grass): coastal grass/scrub & subtropical lowland vegetation
+   *  - G (rock):  tri-planar slate/basalt cliff rock ONLY on steep slopes >38° & cuttings
+   *  - B (paddy): Chishang / Huadong Rift Valley rice-paddy patchwork on flat valley floor
+   *  - A (road):  smooth asphalt/gravel road-bed & shoulder transition skirt
+   */
+  getSplatWeights(x: number, y: number, z: number, slopeDeg: number, roadSkirt = 0): SplatWeights {
     const coastX = this.map.coastXAtZ(z);
     const inlandDist = coastX - x;
 
-    // 1. Coastal dark cobble beach & river gravel bars (low elevation near ocean or river beds)
-    let beach = 0;
-    if (inlandDist < 95 && y < 8.5) {
-      beach = (1 - smoothstep(1.2, 8.2, y)) * (1 - smoothstep(32, 95, inlandDist));
+    // 1. Tri-planar rock cliffs: steep slopes > 38 deg + coastal sea cliffs + tunnel headwalls
+    const rockNoise = (fbm2(x * 0.015, z * 0.015, 2) - 0.5) * 5;
+    let rock = smoothstep(38, 48, slopeDeg + rockNoise);
+    if (inlandDist > -12 && inlandDist < 110 && y > 2.5) {
+      rock = Math.max(rock, smoothstep(34, 46, slopeDeg) * 0.9);
     }
-    // River gravel bars in Donghe / Mawuku estuary (z ≈ -2930, x > 450)
-    if (x > 450 && Math.abs(z + 2930) < 135 && y < 7.5) {
-      beach = Math.max(beach, 1 - smoothstep(1.5, 7.5, y));
-    }
-    // River gravel bars in Xiuguluan valley gorge (z ≈ 320, x < -1200)
-    if (x < -1200 && Math.abs(z - 320) < 115 && y < 12.5) {
-      beach = Math.max(beach, 1 - smoothstep(7, 12.5, y));
-    }
-
-    // 2. Fractured grey Taiwanese slate rock on steep slopes > ~36 deg & tunnel/pass cuttings!
-    const rockNoise = (fbm2(x * 0.015, z * 0.015, 2) - 0.5) * 6;
-    let rock = smoothstep(35, 48, slopeDeg + rockNoise);
-    // Coastal sea-cliff rock exposure immediately above cobble shoreline
-    if (inlandDist > -12 && inlandDist < 95 && y > 2.5) {
-      rock = Math.max(rock, smoothstep(30, 44, slopeDeg) * 0.85);
-    }
-    // Tunnel portal slate cliff headwalls around 玉長隧道 portals
     for (const p of this.map.tunnelPortals) {
       const dp = Math.hypot(x - p.x, z - p.z);
-      if (dp < 65 && y > p.y + 4) {
-        rock = Math.max(rock, (1 - smoothstep(25, 65, dp)) * smoothstep(24, 38, slopeDeg));
+      if (dp < 68 && y > p.y + 4) {
+        rock = Math.max(rock, (1 - smoothstep(26, 68, dp)) * smoothstep(26, 40, slopeDeg));
       }
     }
+    rock = clamp(rock, 0, 1);
 
-    // 3. Rift Valley rice paddies & lowland grass (Phase 7: follows real terraces up to ~270 m!)
-    const inValley = smoothstep(-2660, -2300, x) * (1 - smoothstep(-1680, -1350, x));
-    const flatMask = 1 - smoothstep(9, 20, slopeDeg);
-    // Coastal plain lowlands only near the shore (east of the valley)
-    const lowElevationMask = (1 - smoothstep(20, 38, y)) * (1 - inValley);
-    let valley = Math.max(inValley * flatMask * 0.97, lowElevationMask * flatMask * 0.65);
-    valley *= 1 - beach;
-    valley *= 1 - rock;
+    // 2. Chishang & Huadong Rift Valley flooded/golden/emerald rice-paddy patchwork
+    const inValleyX = smoothstep(-2660, -2300, x) * (1 - smoothstep(-1680, -1340, x));
+    const flatMask = 1 - smoothstep(7.5, 17.5, slopeDeg);
+    // Dedicated Chishang basin emphasis (wider elliptical terrace around 池上 z ≈ -2520)
+    const dChishang = Math.hypot((x + 1920) / 720, (z + 2520) / 920);
+    const chishangBasin = 1 - smoothstep(0.55, 1.15, dChishang);
+    let paddy = Math.max(inValleyX * flatMask * 0.97, chishangBasin * flatMask * 0.96);
+    paddy *= 1 - rock;
+    paddy = clamp(paddy, 0, 1);
 
-    // 4. Lush emerald subtropical forest canopy (dominant across ALL Coastal Range & Central Mountains!)
-    let forest = Math.max(0, 1 - beach - rock - valley);
-    if (y > 24 && slopeDeg < 48) {
-      forest = Math.max(forest, 0.72 * (1 - rock));
-    }
+    // 3. Smooth asphalt/gravel road-bed & shoulder transition skirt + pad perimeter skirt
+    let road = clamp(roadSkirt, 0, 1);
+    const pad = this.queryDepotOrServicePad(x, z);
+    if (pad) road = Math.max(road, smoothstep(0.15, 0.80, pad.blend) * 0.92);
+    road *= 1 - rock * 0.35;
+    road = clamp(road, 0, 1);
 
-    const sum = forest + rock + valley + beach || 1;
+    // 4. Coastal grass/scrub fills the remainder (dominant on hillsides outside cliff faces)
+    let grass = Math.max(0, 1 - paddy - rock);
+    grass = Math.max(0, grass * (1 - road));
+
+    const sum = grass + rock + paddy + road || 1;
+    const gN = grass / sum, rN = rock / sum, pN = paddy / sum, rdN = road / sum;
     return {
-      forest: forest / sum,
-      rock: rock / sum,
-      valley: valley / sum,
-      beach: beach / sum,
+      grass: gN,
+      rock: rN,
+      paddy: pN,
+      road: rdN,
+      forest: gN,
+      valley: pN,
+      beach: 0,
     };
   }
 }

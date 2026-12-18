@@ -16,6 +16,11 @@ import { MaterialRegistry } from "../engine/materialRegistry";
 import { resolveAssetUrl } from "../engine/assetManager";
 import type { TerrainField } from "./terrainField";
 
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
 function mulberry32(seed: number) {
   return () => {
     seed |= 0;
@@ -236,37 +241,47 @@ function createRockNormalTexture(scene: Scene, name: string, seed: number, strat
 }
 
 /**
- * Phase-5 Slope-Based Triplanar Terrain Splatmap MaterialPlugin on StandardMaterial:
- *  - True 3-axis triplanar world-space rock projection on steep slopes > ~36° (ZERO cliff/tunnel UV stretching!)
- *  - 4 East Taiwan biomes: subtropical forest/grass, red-brown laterite soil (22°–38°),
- *    fractured grey Taiwanese slate rock (>38°), dark grey coastal cobble & river gravel
- *  - Multi-scale rotated macro-noise eliminates ALL visible rectangular grid tiling
- *  - Flooded & terraced Huadong Rift Valley rice paddies with organic rotated parcels + live sky-reflection water sheen
- *  - Height-attenuated humid blue-grey exponential aerial perspective dynamically synced to scene.fogColor
- *  - 100% native CascadedShadowGenerator shadow reception, SSAO2, ACES, LUT, and Night Headlights!
+ * Phase 9 Shared 4-Channel Triplanar Terrain Splatmap MaterialPlugin on StandardMaterial:
+ *  - R (grass): coastal grass/scrub PBR albedo/normal with subtropical canopy shading
+ *  - G (rock):  true 3-axis triplanar fractured East Taiwan slate/basalt PBR
+ *               albedo + normal + ORM on steep cliff slopes > 38 deg (zero UV stretch)
+ *  - B (paddy): Chishang / Huadong Rift Valley rice-paddy patchwork PBR (flooded/golden/emerald)
+ *               with aerial perspective, sunlit variation and subtle water sheen
+ *  - A (road):  smooth asphalt/gravel road-bed & shoulder transition skirt PBR
+ * ONE shared material across all terrain chunks, LOD ring and distant mountain super-chunks.
  */
 class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
   private readonly grassTex: Texture;
-  private readonly soilTex: Texture;
+  private readonly paddyTex: Texture;
   private readonly rockTex: Texture;
+  private readonly roadTex: Texture;
   private readonly rockNormalTex: Texture;
-  private readonly rockDetailNormalTex: Texture;
-  private readonly cobbleTex: Texture;
+  private readonly rockOrmTex: Texture;
+  private readonly roadNormalTex: Texture;
   private readonly sceneRef: Scene;
 
   constructor(
     scene: Scene,
     material: StandardMaterial,
-    textures: { grass: Texture; soil: Texture; rock: Texture; rockNormal: Texture; rockDetailNormal: Texture; cobble: Texture },
+    textures: {
+      grass: Texture;
+      paddy: Texture;
+      rock: Texture;
+      road: Texture;
+      rockNormal: Texture;
+      rockOrm: Texture;
+      roadNormal: Texture;
+    },
   ) {
-    super(material, "TaiwanTerrainTriplanarSplat", 200, { TAIWAN_TERRAIN_SPLAT: true });
+    super(material, "TaiwanTerrainQuadPbrSplat", 200, { TAIWAN_TERRAIN_SPLAT: true });
     this.sceneRef = scene;
     this.grassTex = textures.grass;
-    this.soilTex = textures.soil;
+    this.paddyTex = textures.paddy;
     this.rockTex = textures.rock;
+    this.roadTex = textures.road;
     this.rockNormalTex = textures.rockNormal;
-    this.rockDetailNormalTex = textures.rockDetailNormal;
-    this.cobbleTex = textures.cobble;
+    this.rockOrmTex = textures.rockOrm;
+    this.roadNormalTex = textures.roadNormal;
     this._enable(true);
   }
 
@@ -279,7 +294,10 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
   }
 
   getSamplers(samplers: string[]): void {
-    samplers.push("uGrassSampler", "uSoilSampler", "uRockSampler", "uRockNormalSampler", "uRockDetailNormalSampler", "uCobbleSampler");
+    samplers.push(
+      "uGrassSampler", "uPaddySampler", "uRockSampler", "uRoadSampler",
+      "uRockNormalSampler", "uRockOrmSampler", "uRoadNormalSampler",
+    );
   }
 
   getUniforms() {
@@ -304,11 +322,12 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
     const eff = this._material.getEffect();
     if (eff) {
       eff.setTexture("uGrassSampler", this.grassTex);
-      eff.setTexture("uSoilSampler", this.soilTex);
+      eff.setTexture("uPaddySampler", this.paddyTex);
       eff.setTexture("uRockSampler", this.rockTex);
+      eff.setTexture("uRoadSampler", this.roadTex);
       eff.setTexture("uRockNormalSampler", this.rockNormalTex);
-      eff.setTexture("uRockDetailNormalSampler", this.rockDetailNormalTex);
-      eff.setTexture("uCobbleSampler", this.cobbleTex);
+      eff.setTexture("uRockOrmSampler", this.rockOrmTex);
+      eff.setTexture("uRoadNormalSampler", this.roadNormalTex);
     }
   }
 
@@ -318,11 +337,12 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_DEFINITIONS: `
         #ifdef TAIWAN_TERRAIN_SPLAT
           uniform sampler2D uGrassSampler;
-          uniform sampler2D uSoilSampler;
+          uniform sampler2D uPaddySampler;
           uniform sampler2D uRockSampler;
+          uniform sampler2D uRoadSampler;
           uniform sampler2D uRockNormalSampler;
-          uniform sampler2D uRockDetailNormalSampler;
-          uniform sampler2D uCobbleSampler;
+          uniform sampler2D uRockOrmSampler;
+          uniform sampler2D uRoadNormalSampler;
 
           float ttsHash21(vec2 p) {
             p = fract(p * vec2(123.34, 456.21));
@@ -341,7 +361,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
             return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
           }
 
-          // True 3-axis triplanar sampling (kills ALL vertical cliff & tunnel-wall UV stretching!)
+          // True 3-axis triplanar sampling (kills ALL cliff & tunnel-wall UV stretching)
           vec3 ttsTriplanar(sampler2D samp, vec3 wPos, vec3 wNorm, float scale) {
             vec3 bw = pow(abs(wNorm), vec3(4.5));
             bw /= max(bw.x + bw.y + bw.z, 0.0001);
@@ -351,18 +371,16 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
             return cx * bw.x + cy * bw.y + cz * bw.z;
           }
 
-          // Triplanar world-space normal reconstruction (Phase-5c): swizzle each
-          // plane's tangent-space normal into world space, sign-align to the
-          // geometric normal, and blend with pow-4.5 weights (whiteout-flavoured).
+          // Triplanar world-space normal reconstruction (whiteout-flavoured)
           vec3 ttsTriplanarNormal(sampler2D samp, vec3 wPos, vec3 wNorm, float scale) {
             vec3 bw = pow(abs(wNorm), vec3(4.5));
             bw /= max(bw.x + bw.y + bw.z, 0.0001);
             vec3 nx = texture2D(samp, wPos.zy * scale).xyz * 2.0 - 1.0;
             vec3 ny = texture2D(samp, wPos.xz * scale).xyz * 2.0 - 1.0;
             vec3 nz = texture2D(samp, wPos.xy * scale).xyz * 2.0 - 1.0;
-            vec3 ax = vec3(nx.z, nx.y, nx.x); // X plane: T=+Z B=+Y N=+X
-            vec3 ay = vec3(ny.x, ny.z, ny.y); // Y plane: T=+X B=+Z N=+Y
-            vec3 az = vec3(nz.x, nz.y, nz.z); // Z plane: T=+X B=+Y N=+Z
+            vec3 ax = vec3(nx.z, nx.y, nx.x);
+            vec3 ay = vec3(ny.x, ny.z, ny.y);
+            vec3 az = vec3(nz.x, nz.y, nz.z);
             if (dot(ax, wNorm) < 0.0) ax = -ax;
             if (dot(ay, wNorm) < 0.0) ay = -ay;
             if (dot(az, wNorm) < 0.0) az = -az;
@@ -370,17 +388,22 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           }
 
           // Anti-tiling dual-scale rotated planar sample
+          vec2 ttsRotate2(vec2 p, float a) {
+            float c = cos(a), s = sin(a);
+            return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+          }
           vec3 ttsNoTilePlanar(sampler2D samp, vec2 xz, float sNear, float sFar, float macroMix) {
             mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
             vec3 a = texture2D(samp, xz * sNear).rgb;
             vec3 b = texture2D(samp, (rot * xz) * sFar + vec2(0.37, 0.19)).rgb;
-            return mix(a, b, 0.36 + 0.28 * macroMix);
+            return mix(a, b, 0.30 + 0.32 * macroMix);
           }
         #endif
       `,
       CUSTOM_FRAGMENT_UPDATE_DIFFUSE: `
         #ifdef TAIWAN_TERRAIN_SPLAT
-          vec4 splatW = vec4(0.65, 0.05, 0.25, 0.05);
+          // Vertex splat channels: R=coastal grass, G=cliff rock, B=rice paddy, A=road-bed skirt
+          vec4 splatW = vec4(0.72, 0.05, 0.08, 0.15);
           #ifdef VERTEXCOLOR
             splatW = vColor;
           #endif
@@ -391,181 +414,114 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           vec2 wXZ = vPositionW.xz;
           float slopeDeg = degrees(acos(clamp(wN.y, 0.0, 1.0)));
 
-          // 4-octave world-space macro variation: very-low-frequency hue drift
-          // (warm sunlit slopes vs cool shaded valleys) kills any visible grid
-          // or tiling repetition across triplanar textures.
+          // 4-octave world-space macro variation kills visible tiling across mountain ranges
           float macroVLo = ttsNoise2(wXZ * 0.00055 + vec2(-7.3, 5.1));
           float macroLo = ttsNoise2(wXZ * 0.0024 + vec2(2.1, -3.7));
           float macroMd = ttsNoise2(wXZ * 0.0085 + vec2(11.3, 4.9));
           float macroHi = ttsNoise2(wXZ * 0.0320 - vec2(6.4, 8.2));
           float macroMix = macroLo * 0.52 + macroMd * 0.32 + macroHi * 0.16;
-          vec3 hueDrift = mix(vec3(1.07, 1.0, 0.82), vec3(0.82, 1.02, 0.98), macroVLo);
+          vec3 hueDrift = mix(vec3(1.08, 1.0, 0.82), vec3(0.82, 1.03, 0.98), macroVLo);
+          float valleyMaskShader = smoothstep(-2660.0, -2300.0, wXZ.x) * (1.0 - smoothstep(-1680.0, -1340.0, wXZ.x));
 
-          // 1) Subtropical humid grass & velvety East Taiwan mountain jungle canopy
-          vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.055, 0.013, macroMix);
-          vec3 bioTint = mix(vec3(0.76, 0.94, 0.68), vec3(0.50, 0.78, 0.52), macroLo);
-          colGrass *= bioTint * hueDrift * (0.80 + 0.38 * macroMd);
-          // Rift Valley spatial mask: keeps elevated valley terraces (~270 m) as bright rice plain
-          // instead of darkening them with the mountain-canopy / high-altitude shader.
-          float valleyMaskShader = smoothstep(-2640.0, -2280.0, wXZ.x) * (1.0 - smoothstep(-1700.0, -1380.0, wXZ.x));
-          // Rich multi-toned tropical canopy clumping on mountain hillsides (outside the valley floor)
-          float hillCanopy = smoothstep(28.0, 120.0, vPositionW.y) * (1.0 - valleyMaskShader * 0.92);
+          // 1) Coastal grass/scrub & humid subtropical hillsides (PBR grass tile)
+          vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.062, 0.021, macroMix);
+          vec3 bioTint = mix(vec3(0.86, 0.98, 0.78), vec3(0.62, 0.86, 0.60), macroLo);
+          colGrass *= bioTint * hueDrift * (0.82 + 0.34 * macroMd);
+          float hillCanopy = smoothstep(28.0, 140.0, vPositionW.y) * (1.0 - valleyMaskShader * 0.94);
           float canopyPatch = ttsNoise2(wXZ * 0.022 + vec2(4.7, -9.1));
-          vec3 deepJungle = mix(vec3(0.11, 0.24, 0.11), vec3(0.22, 0.37, 0.16), canopyPatch);
-          colGrass = mix(colGrass, deepJungle * (0.86 + 0.30 * macroHi), hillCanopy * 0.54);
-          // High-altitude alpine ridges (>360 m, outside valley) cool into deep cypress blue-green
-          float altTint = smoothstep(360.0, 860.0, vPositionW.y) * (1.0 - valleyMaskShader * 0.85);
-          colGrass = mix(colGrass, colGrass * vec3(0.72, 0.88, 0.90), altTint * 0.52);
+          vec3 deepJungle = mix(vec3(0.12, 0.25, 0.12), vec3(0.23, 0.39, 0.17), canopyPatch);
+          colGrass = mix(colGrass, deepJungle * (0.86 + 0.30 * macroHi), hillCanopy * 0.52);
+          float altTint = smoothstep(380.0, 900.0, vPositionW.y) * (1.0 - valleyMaskShader * 0.88);
+          colGrass = mix(colGrass, colGrass * vec3(0.72, 0.88, 0.92), altTint * 0.50);
 
-          // 2) Red-brown Taiwanese laterite soil / weathered cut-slope clay (24°–40° transition)
-          vec3 colSoil = ttsTriplanar(uSoilSampler, vPositionW, wN, 0.068) * (0.84 + 0.28 * macroHi);
-          float soilSlopeW = smoothstep(24.0, 35.0, slopeDeg) * (1.0 - smoothstep(40.0, 50.0, slopeDeg));
-          soilSlopeW *= (0.38 + 0.52 * macroMd);
+          // 2) Chishang & Huadong Rift Valley rice-paddy patchwork (PBR aerial tile)
+          vec3 paddyA = texture2D(uPaddySampler, ttsRotate2(wXZ, 0.19) * 0.0034).rgb;
+          vec3 paddyB = texture2D(uPaddySampler, ttsRotate2(wXZ, -0.27) * 0.0067 + vec2(0.31, 0.63)).rgb;
+          vec3 colPaddy = mix(paddyA, paddyB, 0.36 + 0.22 * macroMd);
+          float paddyLum = dot(colPaddy, vec3(0.299, 0.587, 0.114));
+          colPaddy = mix(vec3(paddyLum), colPaddy, 1.30) * 1.12;
+          colPaddy *= mix(vec3(0.98, 1.02, 0.94), vec3(1.12, 1.07, 0.92), macroVLo) * (0.94 + 0.22 * macroMd);
+          // Sunlit field patchwork variation: parcel-scale luminance/golden drift
+          float fieldPatch = ttsNoise2(wXZ * 0.0062 + vec2(-3.1, 7.7));
+          colPaddy *= mix(vec3(0.95, 1.03, 0.94), vec3(1.14, 1.09, 0.86), fieldPatch);
+          // Flooded water parcels: low-luma blue-green cells pick up fresnel sky sheen
+          paddyLum = dot(colPaddy, vec3(0.25, 0.55, 0.20));
+          float isFlooded = smoothstep(0.34, 0.16, paddyLum) * smoothstep(0.35, 0.65, macroLo);
+          vec3 paddyView = normalize(vEyePosition.xyz - vPositionW);
+          float paddyFres = pow(1.0 - max(dot(wN, paddyView), 0.0), 3.0);
+          float ripple = sin(wXZ.x * 0.42 + uTime * 1.1 + macroMd * 8.0) * sin(wXZ.y * 0.36 - uTime * 0.8);
+          colPaddy = mix(colPaddy, mix(colPaddy, uHazeColor * 1.16, 0.42 + 0.46 * paddyFres) + ripple * 0.02, isFlooded * 0.55);
+          // Crisp earthen bunds between parcels (dark narrow seams from aerial tile luminance)
+          float bundSeam = smoothstep(0.30, 0.14, paddyLum + 0.04 * macroHi);
+          colPaddy *= mix(1.0, 0.72, bundSeam * 0.35);
 
-          // 3) Fractured grey Taiwanese slate/schist rock (TRUE TRIPLANAR above ~35° slope — ZERO zebra banding!)
-          vec3 rockClose = ttsTriplanar(uRockSampler, vPositionW, wN, 0.085);
-          vec3 rockMacro = ttsTriplanar(uRockSampler, vPositionW + vec3(19.0, 7.0, -13.0), wN, 0.014);
-          vec3 colRock = mix(rockClose, rockMacro, 0.30);
+          // 3) Tri-planar fractured slate/basalt cliff rock above 38 deg (PBR albedo + normal + ORM)
+          vec3 rockClose = ttsTriplanar(uRockSampler, vPositionW, wN, 0.105);
+          vec3 rockMacro = ttsTriplanar(uRockSampler, vPositionW + vec3(19.0, 7.0, -13.0), wN, 0.019);
+          vec3 colRock = mix(rockClose, rockMacro, 0.28);
+          vec3 rockOrm = ttsTriplanar(uRockOrmSampler, vPositionW, wN, 0.105);
+          colRock *= mix(1.0, rockOrm.r, 0.55);
           float rockLuma = dot(colRock, vec3(0.299, 0.587, 0.114));
-          // Noise-broken fracture tone + faint geological bedding (broad, soft)
-          float rockVar = 0.86 + 0.26 * macroHi + 0.05 * sin(vPositionW.y * 0.18 + vPositionW.x * 0.04 + macroLo * 14.0)
-                        + 0.045 * sin(vPositionW.y * 0.55 + macroLo * 7.0);
-          colRock = mix(vec3(rockLuma), colRock, 0.34) * vec3(0.78, 0.82, 0.84) * rockVar;
-          colRock *= mix(vec3(0.92, 0.98, 1.07), vec3(1.06, 0.98, 0.87), macroVLo);
-          // Humid subtropical moss & ferns clinging to fractured cliff ledges
-          float mossW = smoothstep(0.38, 0.78, macroMd) * (1.0 - smoothstep(46.0, 66.0, slopeDeg));
-          colRock = mix(colRock, vec3(0.16, 0.30, 0.14), mossW * 0.52);
-          // Phase-5c fern/moss mats specifically on near-horizontal ledges and
-          // fracture benches (35-52 deg): brighter yellow-green high-frequency
-          // speckle that reads as fern growth from the road, not camo blobs.
-          float ledgeFern = smoothstep(30.0, 40.0, slopeDeg) * (1.0 - smoothstep(50.0, 64.0, slopeDeg))
-                          * smoothstep(0.42, 0.75, ttsNoise2(wXZ * 0.14 + vec2(-3.3, 9.4)));
+          colRock = mix(vec3(rockLuma), colRock, 0.42) * vec3(0.84, 0.89, 0.96);
+          colRock *= 0.88 + 0.28 * macroHi + 0.05 * sin(vPositionW.y * 0.55 + macroLo * 7.0);
+          colRock *= mix(vec3(0.92, 0.98, 1.08), vec3(1.06, 0.98, 0.88), macroVLo);
+          float mossW = smoothstep(0.40, 0.78, macroMd) * (1.0 - smoothstep(48.0, 66.0, slopeDeg));
+          colRock = mix(colRock, vec3(0.17, 0.31, 0.15), mossW * 0.46);
+          float ledgeFern = smoothstep(32.0, 42.0, slopeDeg) * (1.0 - smoothstep(52.0, 66.0, slopeDeg))
+                          * smoothstep(0.45, 0.78, ttsNoise2(wXZ * 0.14 + vec2(-3.3, 9.4)));
           float fernSpeckle = ttsNoise2(vPositionW.xz * 0.9 + vPositionW.yy * 0.7);
-          colRock = mix(colRock, vec3(0.20, 0.38, 0.15) * (0.75 + 0.5 * fernSpeckle), ledgeFern * 0.42);
+          colRock = mix(colRock, vec3(0.20, 0.38, 0.16) * (0.75 + 0.5 * fernSpeckle), ledgeFern * 0.38);
 
-          // 4) Dark grey coastal cobble & river gravel bars
-          vec3 colCobble = ttsNoTilePlanar(uCobbleSampler, wXZ, 0.085, 0.022, macroHi);
-          float wetBand = 1.0 - smoothstep(0.0, 2.0, vPositionW.y);
-          colCobble *= mix(0.95, 0.54, wetBand);
+          // 4) Smooth asphalt/gravel road-bed & shoulder transition skirt (PBR, world-space anti-tiling)
+          vec3 roadNear = texture2D(uRoadSampler, wXZ * 0.085).rgb;
+          vec3 roadFar = texture2D(uRoadSampler, ttsRotate2(wXZ, 0.37) * 0.031 + vec2(0.17, 0.41)).rgb;
+          vec3 colRoad = mix(roadNear, roadFar, 0.28 + 0.26 * macroMd);
+          // Dusty warm-grey graded shoulder blend at outer edge of the skirt
+          vec3 shoulderDust = vec3(0.40, 0.38, 0.33) * (0.82 + 0.34 * macroHi);
+          colRoad = mix(colRoad, shoulderDust, smoothstep(0.55, 0.95, 1.0 - splatW.a) * 0.42);
+          colRoad *= mix(0.88, 1.06, macroLo) * (0.90 + 0.20 * macroHi);
 
-          // 5) Huadong Rift Valley flooded & terraced rice paddies (X in [-2560..-1460], gentle slopes!)
-          vec3 colValley = colGrass * vec3(0.96, 1.04, 0.88);
-          float inRift = smoothstep(-2580.0, -2260.0, wXZ.x) * (1.0 - smoothstep(-1680.0, -1420.0, wXZ.x))
-                       * (1.0 - smoothstep(5.0, 14.0, slopeDeg));
-          float paddyWaterSheen = 0.0;
-          if (inRift > 0.02) {
-            mat2 farmRot = mat2(0.981, -0.191, 0.191, 0.981);
-            vec2 fUV0 = farmRot * wXZ;
-            // Noise-wobbled parcel coordinates: bunds follow the land instead
-            // of razor-straight grid lines (real Chishang/Yuli field shapes).
-            vec2 wob = vec2(ttsNoise2(fUV0 * 0.045 + vec2(3.1, 8.7)), ttsNoise2(fUV0 * 0.045 + vec2(-5.2, 1.4))) - 0.5;
-            vec2 fUV = fUV0 + wob * 5.5;
-            vec2 cellSz = vec2(74.0, 48.0);
-            vec2 parcelId = floor(fUV / cellSz);
-            vec2 pLoc = fract(fUV / cellSz);
-            float pRnd = ttsHash21(parcelId);
-            float pRnd2 = ttsHash21(parcelId + vec2(37.2, -19.4));
-            // Secondary sub-parcels split some fields into paired crop strips
-            vec2 subId = parcelId * 7.0 + floor(pLoc * vec2(2.0, 1.0));
-            float subRnd = ttsHash21(subId + vec2(11.7, 4.3));
+          // Combine channels: paddy replaces grass where B, rock > 38° auto-override, road skirt last
+          float inRiftFloor = smoothstep(-2620.0, -2320.0, wXZ.x) * (1.0 - smoothstep(-1680.0, -1380.0, wXZ.x))
+                            * (1.0 - smoothstep(9.0, 17.5, slopeDeg));
+          float paddyW = clamp(max(splatW.b, inRiftFloor * 0.96), 0.0, 1.0);
+          float autoRockW = max(splatW.g, smoothstep(38.0, 47.0, slopeDeg + (macroMd - 0.5) * 6.0));
+          autoRockW = clamp(autoRockW, 0.0, 1.0);
+          vec3 landCol = mix(colGrass, colPaddy, paddyW);
+          landCol = mix(landCol, colRock, autoRockW);
+          float roadW = clamp(splatW.a, 0.0, 1.0);
+          baseColor.rgb = mix(landCol, colRoad, roadW);
 
-            // Authentic Chishang / Yuli patchwork: flooded / young-shoot /
-            // mature / golden parcels, each with its own crop state.
-            vec3 cFlood  = vec3(0.16, 0.31, 0.27);
-            vec3 cYoung  = vec3(0.42, 0.72, 0.20);
-            vec3 cMature = vec3(0.25, 0.52, 0.18);
-            vec3 cGolden = vec3(0.70, 0.64, 0.20);
-            float stateRnd = mix(pRnd, subRnd, step(0.5, pRnd2) * 0.55);
-            vec3 paddyCol = stateRnd < 0.30
-              ? mix(cFlood, cYoung, stateRnd / 0.30)
-              : stateRnd < 0.62
-                ? mix(cYoung, cMature, (stateRnd - 0.30) / 0.32)
-                : mix(cMature, cGolden, clamp((stateRnd - 0.62) / 0.24, 0.0, 1.0));
-            float isFloodedRaw = 1.0 - smoothstep(0.0, 0.34, stateRnd);
-
-            // Young-shoot rows: wavy planting stripes along the parcel's long
-            // axis, broken by noise so they read as seedlings, not texture.
-            float shootRow = fract(pLoc.y * 11.0 + ttsNoise2(fUV * 0.35) * 0.35);
-            float shootMask = smoothstep(0.18, 0.42, shootRow) * smoothstep(0.85, 0.6, shootRow);
-            float shootAmt = (1.0 - isFloodedRaw) * (stateRnd > 0.34 && stateRnd < 0.62 ? 1.0 : 0.35);
-            paddyCol *= 1.0 - shootAmt * shootMask * 0.30;
-            paddyCol += vec3(0.03, 0.06, 0.015) * shootAmt * shootMask;
-
-            float bx = min(pLoc.x, 1.0 - pLoc.x);
-            float by = min(pLoc.y, 1.0 - pLoc.y);
-            float bundWob = (ttsNoise2(fUV * 0.12) - 0.5) * 0.012;
-            float bund = smoothstep(0.015 + bundWob, 0.045 + bundWob, bx) * smoothstep(0.018 + bundWob, 0.05 + bundWob, by);
-            vec3 bundCol = mix(vec3(0.22, 0.30, 0.16), vec3(0.34, 0.27, 0.18), pRnd2) * (0.82 + 0.3 * macroHi);
-            // Damp inner bund shadow line just inside the field edge
-            float bundShadow = smoothstep(0.045, 0.10, bx) * smoothstep(0.05, 0.11, by);
-            paddyCol *= mix(0.78, 1.0, bundShadow);
-            paddyCol = mix(bundCol, paddyCol * (0.86 + 0.26 * macroHi), bund);
-
-            // Flooded mirror parcels: animated ripple sheen over deep centre
-            // water, fresnel sky reflection synced to the live horizon colour.
-            float isFlooded = isFloodedRaw * bund;
-            if (isFlooded > 0.01) {
-              vec2 cellC = (pLoc - 0.5) * vec2(2.0, 2.0);
-              float centreDepth = 1.0 - clamp(dot(cellC, cellC), 0.0, 1.0);
-              float ripple = sin(pLoc.x * 46.0 - uTime * 1.4 + ttsNoise2(fUV * 0.16) * 9.0)
-                           * sin(pLoc.y * 34.0 + uTime * 0.9);
-              vec3 floodCol = mix(vec3(0.20, 0.34, 0.34), vec3(0.10, 0.22, 0.24), centreDepth * 0.7);
-              floodCol *= 0.92 + 0.10 * ripple;
-              // Sparse young shoots poking through the floodwater
-              floodCol = mix(floodCol, cYoung * 1.15, shootMask * 0.35);
-              vec3 viewDir = normalize(vEyePosition.xyz - vPositionW);
-              float fres = pow(1.0 - max(dot(wN, viewDir), 0.0), 3.0);
-              paddyWaterSheen = isFlooded * (0.26 + 0.62 * fres + 0.06 * sin(uTime * 0.8 + pRnd * 20.0));
-              vec3 skyWater = mix(floodCol, uHazeColor * 1.12, 0.52 + 0.48 * fres);
-              paddyCol = mix(paddyCol, skyWater, clamp(paddyWaterSheen, 0.0, 1.0) * 0.78);
-            }
-
-            colValley = mix(colValley, paddyCol, inRift * 0.86);
-          }
-
-          // Combine base biome weights + physical slope rock/soil overrides (cliffs rock out smoothly above ~41°)
-          float autoRockW = max(splatW.g * 0.85, smoothstep(35.0, 48.0, slopeDeg + (macroMd - 0.5) * 6.0));
-          vec3 vegCol = mix(colGrass, colValley, clamp(splatW.b / max(splatW.r + splatW.b, 0.001), 0.0, 1.0));
-          vegCol = mix(vegCol, colSoil, soilSlopeW * 0.68);
-          vec3 landCol = mix(vegCol, colRock, clamp(autoRockW, 0.0, 1.0));
-
-          // Final blend with dark grey coastal cobble shoreline & river gravel bars
-          float cobbleW = clamp(splatW.a * (1.0 - autoRockW * 0.5), 0.0, 1.0);
-          baseColor.rgb = mix(landCol, colCobble, cobbleW);
-          // Phase-5c wet-rock darkening just above sea level (splash/tide zone):
-          // rock & cobble within ~2.5 m of the waterline darken & saturate.
-          float wetRockW = (1.0 - smoothstep(0.15, 2.6, vPositionW.y)) * clamp(autoRockW + cobbleW, 0.0, 1.0);
-          baseColor.rgb *= mix(1.0, 0.66, wetRockW);
+          // Coastal wet-zone darkening near sea level on rock/cobble & road skirts
+          float wetRockW = (1.0 - smoothstep(0.15, 2.6, vPositionW.y)) * clamp(autoRockW + roadW, 0.0, 1.0);
+          baseColor.rgb *= mix(1.0, 0.68, wetRockW);
           baseColor.rgb = mix(baseColor.rgb, baseColor.rgb * vec3(0.85, 0.96, 0.99), wetRockW * 0.5);
         #endif
       `,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
         #ifdef TAIWAN_TERRAIN_SPLAT
-          // Phase-5c triplanar rock normals: main strata/facet relief at the
-          // diffuse tile scale plus a fine aggregate detail normal, blended
-          // UDN-style and faded with distance to avoid shimmer. autoRockW was
-          // computed in UPDATE_DIFFUSE (same main scope).
           {
+            // Tri-planar cliff normal mapping (strata + fracture relief) faded with distance
             float rockNW = clamp(autoRockW, 0.0, 1.0);
+            float camDistN = length(vPositionW - vEyePosition.xyz);
             if (rockNW > 0.01) {
-              float camDistN = length(vPositionW - vEyePosition.xyz);
-              float nFade = rockNW * clamp(0.30 + 0.70 * exp(-camDistN * 0.0035), 0.0, 1.0);
-              vec3 mainN = ttsTriplanarNormal(uRockNormalSampler, vPositionW, normalW, 0.085);
-              vec3 detN = ttsTriplanarNormal(uRockDetailNormalSampler, vPositionW + vec3(13.7, 3.1, -7.9), normalW, 0.55);
-              if (dot(detN, mainN) < 0.0) detN = -detN;
-              vec3 rockN = normalize(mix(mainN, detN, 0.25 * exp(-camDistN * 0.012)));
+              float nFade = rockNW * clamp(0.34 + 0.66 * exp(-camDistN * 0.0032), 0.0, 1.0);
+              vec3 rockN = ttsTriplanarNormal(uRockNormalSampler, vPositionW, normalW, 0.105);
               if (dot(rockN, normalW) < 0.0) rockN = -rockN;
-              normalW = normalize(mix(normalW, rockN, 0.40 * nFade));
+              normalW = normalize(mix(normalW, rockN, 0.46 * nFade));
+            }
+            // Subtle road-bed / shoulder micro-normal via planar XZ texture gradient
+            float roadNW = clamp(splatW.a, 0.0, 1.0);
+            if (roadNW > 0.01) {
+              vec3 rN = texture2D(uRoadNormalSampler, vPositionW.xz * 0.085).xyz * 2.0 - 1.0;
+              vec3 roadN = normalize(vec3(normalW.x + rN.x * 0.22, normalW.y, normalW.z + rN.y * 0.22));
+              normalW = normalize(mix(normalW, roadN, 0.34 * roadNW * clamp(exp(-camDistN * 0.004), 0.0, 1.0)));
             }
           }
         #endif
       `,
       CUSTOM_FRAGMENT_BEFORE_FOG: `
         #ifdef TAIWAN_TERRAIN_SPLAT
-          // Phase-5b exp2 height+distance haze tinted to the live horizon sky colour:
-          // denser in the humid lowlands, thinner over alpine ridges, yet far
-          // mountains still dissolve into blue-grey aerial perspective and the
-          // shoreline melts into the ocean horizon (mirrors scene.fogDensity).
           float distCam = length(vPositionW - vEyePosition.xyz);
           float hDen = 0.62 + 0.55 * exp(-max(0.0, vPositionW.y - 15.0) * 0.0035);
           float fogTerms = distCam * 0.00050 * hDen;
@@ -581,8 +537,8 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
 }
 
 /**
- * Create (or fetch cached) single shared 4-channel triplanar splatmap StandardMaterial
- * used across ALL active terrain chunks AND distant mountain super-chunks.
+ * Create (or fetch cached) single shared Phase 9 4-channel PBR splat map StandardMaterial
+ * used across ALL active terrain chunks, ring stitches AND distant mountain super-chunks.
  */
 export function getTerrainSplatMaterial(scene: Scene): StandardMaterial {
   return MaterialRegistry.forScene(scene).getOrCreate("taiwanTerrainSplatMat", () => {
@@ -591,27 +547,28 @@ export function getTerrainSplatMaterial(scene: Scene): StandardMaterial {
     mat.specularColor = new Color3(0.05, 0.055, 0.055);
     mat.specularPower = 24;
     mat.emissiveColor = new Color3(0, 0, 0);
-    // Receives the time-of-day driven sky-bounce ambient (scene.ambientColor) so back-lit cliffs stay legible.
     mat.ambientColor = new Color3(1, 1, 1);
     mat.maxSimultaneousLights = 6;
     mat.backFaceCulling = false;
 
-    const loadTiled = (rel: string): Texture => {
+    const loadTiled = (rel: string, gamma = true): Texture => {
       const t = new Texture(resolveAssetUrl(rel), scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
       t.wrapU = Texture.WRAP_ADDRESSMODE;
       t.wrapV = Texture.WRAP_ADDRESSMODE;
+      t.gammaSpace = gamma;
       t.anisotropicFilteringLevel = IS_LOW ? 2 : 8;
       return t;
     };
 
-    const grass = createSubtropicalGrassTexture(scene);
-    const soil = createLateriteSoilTexture(scene);
-    const rock = loadTiled("textures/generated/rock-cliff.jpg");
-    const rockNormal = createRockNormalTexture(scene, "terrainRockNormalTex", 8103, true, 2.0);
-    const rockDetailNormal = createRockNormalTexture(scene, "terrainRockDetailNormalTex", 8104, false, 1.1);
-    const cobble = createCoastalCobbleTexture(scene);
+    const grass = loadTiled("assets/pbr/terrain-grass-albedo.jpg", true);
+    const paddy = loadTiled("assets/pbr/terrain-paddy-albedo.jpg", true);
+    const rock = loadTiled("assets/pbr/terrain-rock-albedo.jpg", true);
+    const road = loadTiled("assets/pbr/terrain-road-albedo.jpg", true);
+    const rockNormal = loadTiled("assets/pbr/terrain-rock-normal.jpg", false);
+    const rockOrm = loadTiled("assets/pbr/terrain-rock-orm.jpg", false);
+    const roadNormal = loadTiled("assets/pbr/terrain-road-normal.jpg", false);
 
-    new TaiwanTerrainSplatPlugin(scene, mat, { grass, soil, rock, rockNormal, rockDetailNormal, cobble });
+    new TaiwanTerrainSplatPlugin(scene, mat, { grass, paddy, rock, road, rockNormal, rockOrm, roadNormal });
     return mat;
   });
 }
@@ -750,11 +707,18 @@ export function buildTerrainPatchMesh(
       normals[vi * 3 + 2] = nz;
 
       const slopeDeg = (Math.acos(Math.max(0, Math.min(1, ny))) * 180) / Math.PI;
-      const w = field.getSplatWeights(x, h, z, slopeDeg);
-      colors[vi * 4] = w.forest;
+      // Smooth road-bed / shoulder transition skirt mask computed from the road graph
+      let roadSkirt = 0;
+      const rq = field.map.graph.queryNearestRoad(x, z, 44);
+      if (rq && rq.style !== "bridge" && rq.style !== "tunnel") {
+        const bedHalf = rq.asphaltHalfWidth + rq.edge.shoulderWidth;
+        roadSkirt = 1 - smoothstep(bedHalf + 0.08, bedHalf + 4.6, rq.distance);
+      }
+      const w = field.getSplatWeights(x, h, z, slopeDeg, roadSkirt);
+      colors[vi * 4] = w.grass;
       colors[vi * 4 + 1] = w.rock;
-      colors[vi * 4 + 2] = w.valley;
-      colors[vi * 4 + 3] = w.beach;
+      colors[vi * 4 + 2] = w.paddy;
+      colors[vi * 4 + 3] = w.road;
     }
   }
 

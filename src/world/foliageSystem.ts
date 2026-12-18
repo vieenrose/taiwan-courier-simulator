@@ -15,7 +15,7 @@ import {
 import { IS_LOW, USE_PBR } from "../quality";
 import { MaterialRegistry } from "../engine/materialRegistry";
 
-export type FoliageSpeciesId = "banyan" | "acacia" | "betelPalm" | "screwpine" | "bamboo";
+export type FoliageSpeciesId = "banyan" | "acacia" | "betelPalm" | "palm" | "screwpine" | "bamboo";
 
 export interface FoliageInstance {
   readonly species: FoliageSpeciesId;
@@ -600,6 +600,56 @@ class FoliageGeoBuilder {
     this.idx.push(base + 2, base + 3, base + 5, base + 2, base + 5, base + 4);
   }
 
+  /**
+   * Phase 9: multi-segment curved-frond alpha-cutout card radiating from `origin`
+   * (4 segments = 8 tris per frond). Arc lifts then droops organically like a real
+   * betel-nut / coconut palm frond, with feathered width profile.
+   */
+  addCurvedFrond(
+    origin: Vector3,
+    azimuth: number,
+    length: number,
+    width: number,
+    liftY: number,
+    droopY: number,
+    uvBox: UvBox,
+    crownCenter: Vector3,
+    segments = 4,
+  ): void {
+    const fx = Math.sin(azimuth), fz = Math.cos(azimuth);
+    const rx = Math.cos(azimuth), rz = -Math.sin(azimuth);
+    const stations = segments + 1;
+    const widthProfile = [0.28, 0.66, 0.95, 0.86, 0.44];
+    const base = this.pos.length / 3;
+    for (let k = 0; k < stations; k++) {
+      const t = k / segments;
+      const dist = length * t;
+      const y = origin.y + liftY * Math.sin(t * Math.PI * 0.82) - droopY * t * t;
+      const px = origin.x + fx * dist;
+      const pz = origin.z + fz * dist;
+      const prof = widthProfile[Math.min(widthProfile.length - 1, k)];
+      const hw = width * 0.5 * prof;
+      const vv = uvBox.v0 + (uvBox.v1 - uvBox.v0) * t;
+      for (let side = -1; side <= 1; side += 2) {
+        const ex = px + rx * side * hw;
+        const ey = y - Math.abs(side) * hw * 0.16;
+        const ez = pz + rz * side * hw;
+        this.pos.push(ex, ey, ez);
+        let nx = (ex - crownCenter.x) * 0.38 + fx * 0.22;
+        let ny = 1.0;
+        let nz = (ez - crownCenter.z) * 0.38 + fz * 0.22;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        this.norm.push(nx / nl, ny / nl, nz / nl);
+        this.uv.push(side < 0 ? uvBox.u0 : uvBox.u1, vv);
+      }
+    }
+    for (let k = 0; k < segments; k++) {
+      const a = base + k * 2;
+      this.idx.push(a, a + 1, a + 3, a, a + 3, a + 2);
+      // double-sided card winding (alpha-cutout material is double-sided anyway)
+    }
+  }
+
   toMesh(scene: Scene, name: string, material: Material, receiveShadows = true): Mesh {
     const mesh = new Mesh(name, scene);
     const vd = new VertexData();
@@ -713,11 +763,11 @@ function buildAcaciaMesh(scene: Scene, mat: Material, lod: 0 | 1): Mesh {
   return b.toMesh(scene, lod === 0 ? "foliageLod0_acacia" : "foliageLod1_acacia", mat, lod === 0);
 }
 
-/** Species 3: Taiwanese Betel-Nut Palm (檳榔樹) — tall slender ringed trunk + arching pinnate fronds. */
+/** Species 3: Taiwanese Betel-Nut Palm (檳榔樹) — tall slender ringed trunk + 12 curved-frond alpha-cutout cards (~144 tris LOD0). */
 function buildBetelPalmMesh(scene: Scene, mat: Material, lod: 0 | 1): Mesh {
   const b = new FoliageGeoBuilder();
   const sides = lod === 0 ? 6 : 4;
-  // Tall slender gently curving 9.6 m ringed palm trunk
+  // Tall slender gently curving 9.6 m ringed palm trunk (3 ringed segments)
   const segs = [
     new Vector3(0, -0.35, 0),
     new Vector3(0.14, 3.1, 0.04),
@@ -728,27 +778,90 @@ function buildBetelPalmMesh(scene: Scene, mat: Material, lod: 0 | 1): Mesh {
   for (let i = 0; i < segs.length - 1; i++) {
     b.addBranch(segs[i], segs[i + 1], rads[i], rads[i + 1], UV_BARK_PALM, sides);
   }
-  // Smooth green crownshaft top
+  // Pale green crownshaft collar under the frond crown
   const crownTop = new Vector3(0.50, 10.05, 0.10);
-  b.addBranch(segs[3], crownTop, 0.14, 0.12, UV_BARK_BAMB, sides);
+  b.addBranch(segs[3], crownTop, 0.15, 0.12, UV_BARK_BAMB, sides);
 
   const crownCenter = new Vector3(0.50, 10.35, 0.10);
-  const fronds = lod === 0 ? 9 : 5;
+  const fronds = lod === 0 ? 12 : 6;
   for (let f = 0; f < fronds; f++) {
-    const az = (f / fronds) * TAU + (f % 2) * 0.18;
+    const az = (f / fronds) * TAU + (f % 2) * 0.21;
     const upper = f % 2 === 0;
-    b.addArchedFrond(
-      crownTop,
-      az,
-      upper ? 2.85 : 3.35,
-      upper ? 1.35 : 1.55,
-      upper ? 0.95 : 0.42,
-      upper ? 0.75 : 1.35,
-      UV_PALM,
-      crownCenter,
-    );
+    if (lod === 0) {
+      b.addCurvedFrond(
+        crownTop,
+        az,
+        upper ? 2.75 : 3.35,
+        upper ? 1.28 : 1.48,
+        upper ? 0.98 : 0.46,
+        upper ? 0.82 : 1.46,
+        UV_PALM,
+        crownCenter,
+        4,
+      );
+    } else {
+      b.addArchedFrond(
+        crownTop,
+        az,
+        upper ? 2.75 : 3.35,
+        upper ? 1.28 : 1.48,
+        upper ? 0.90 : 0.42,
+        upper ? 0.78 : 1.32,
+        UV_PALM,
+        crownCenter,
+      );
+    }
   }
   return b.toMesh(scene, lod === 0 ? "foliageLod0_betelPalm" : "foliageLod1_betelPalm", mat, lod === 0);
+}
+
+/** Species 3b: Taiwanese Tropical Palm (椰子/大王椰子) — thicker ringed trunk + curved-frond crown (~132 tris LOD0). */
+function buildPalmMesh(scene: Scene, mat: Material, lod: 0 | 1): Mesh {
+  const b = new FoliageGeoBuilder();
+  const sides = lod === 0 ? 6 : 4;
+  const segs = [
+    new Vector3(0, -0.35, 0),
+    new Vector3(0.08, 2.6, 0.02),
+    new Vector3(0.22, 5.3, 0.05),
+    new Vector3(0.34, 7.8, 0.08),
+  ];
+  const rads = [0.36, 0.29, 0.25, 0.24];
+  for (let i = 0; i < segs.length - 1; i++) {
+    b.addBranch(segs[i], segs[i + 1], rads[i], rads[i + 1], UV_BARK_PALM, sides);
+  }
+  const crownTop = new Vector3(0.36, 8.35, 0.08);
+  b.addBranch(segs[3], crownTop, 0.28, 0.22, UV_BARK_BAMB, sides);
+  const crownCenter = new Vector3(0.36, 8.75, 0.08);
+  const fronds = lod === 0 ? 11 : 5;
+  for (let f = 0; f < fronds; f++) {
+    const az = (f / fronds) * TAU + (f % 2) * 0.27;
+    const outer = f % 3 !== 0;
+    if (lod === 0) {
+      b.addCurvedFrond(
+        crownTop,
+        az,
+        outer ? 3.85 : 3.15,
+        outer ? 1.52 : 1.32,
+        outer ? 0.72 : 1.12,
+        outer ? 1.82 : 0.92,
+        UV_PALM,
+        crownCenter,
+        4,
+      );
+    } else {
+      b.addArchedFrond(
+        crownTop,
+        az,
+        outer ? 3.85 : 3.15,
+        outer ? 1.52 : 1.32,
+        outer ? 0.68 : 1.05,
+        outer ? 1.72 : 0.88,
+        UV_PALM,
+        crownCenter,
+      );
+    }
+  }
+  return b.toMesh(scene, lod === 0 ? "foliageLod0_palm" : "foliageLod1_palm", mat, lod === 0);
 }
 
 /** Species 4: Coastal Screwpine (林投) — gnarled stilt-rooted shrub with spiky radiating sword-leaf rosettes. */
@@ -848,7 +961,7 @@ function buildDistantBillboardMaster(scene: Scene, mat: Material): Mesh {
 // ---------------------------------------------------------------------------
 // 4. Multi-Species Thin-Instanced Foliage Manager (2 LODs + Distant Billboards)
 // ---------------------------------------------------------------------------
-const SPECIES_LIST: readonly FoliageSpeciesId[] = ["banyan", "acacia", "betelPalm", "screwpine", "bamboo"];
+const SPECIES_LIST: readonly FoliageSpeciesId[] = ["banyan", "acacia", "betelPalm", "palm", "screwpine", "bamboo"];
 
 interface ThinPool {
   readonly mesh: Mesh;
@@ -887,6 +1000,7 @@ export class EastTaiwanFoliageSystem {
       banyan:    makePool(buildBanyanMesh(scene, atlasMat, 0)),
       acacia:    makePool(buildAcaciaMesh(scene, atlasMat, 0)),
       betelPalm: makePool(buildBetelPalmMesh(scene, atlasMat, 0)),
+      palm:      makePool(buildPalmMesh(scene, atlasMat, 0)),
       screwpine: makePool(buildScrewpineMesh(scene, atlasMat, 0)),
       bamboo:    makePool(buildBambooClumpMesh(scene, atlasMat, 0)),
     };
@@ -894,6 +1008,7 @@ export class EastTaiwanFoliageSystem {
       banyan:    makePool(buildBanyanMesh(scene, atlasMat, 1)),
       acacia:    makePool(buildAcaciaMesh(scene, atlasMat, 1)),
       betelPalm: makePool(buildBetelPalmMesh(scene, atlasMat, 1)),
+      palm:      makePool(buildPalmMesh(scene, atlasMat, 1)),
       screwpine: makePool(buildScrewpineMesh(scene, atlasMat, 1)),
       bamboo:    makePool(buildBambooClumpMesh(scene, atlasMat, 1)),
     };
@@ -985,7 +1100,7 @@ export class EastTaiwanFoliageSystem {
           pushToPool(this.lod1[inst.species], inst, 1.0);
         } else if (inst.species !== "screwpine") {
           // Distant hillsides: broader overlapping cross-billboard canopy silhouettes
-          const bScale = inst.species === "betelPalm" ? 1.20 : inst.species === "bamboo" ? 0.92 : 1.38;
+          const bScale = inst.species === "betelPalm" ? 1.20 : inst.species === "palm" ? 1.10 : inst.species === "bamboo" ? 0.92 : 1.38;
           pushToPool(this.lod2, inst, bScale);
         }
       }
