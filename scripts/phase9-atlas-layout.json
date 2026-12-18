@@ -1,0 +1,18 @@
+{
+  "size": 2048,
+  "facade": {
+    "tileWarm":       { "rect": [0.0, 0.0, 0.5, 0.5],   "kind": "erdinggua",  "rough": 0.74, "metal": 0.02 },
+    "tileCool":       { "rect": [0.5, 0.0, 0.75, 0.25], "kind": "erdinggua",  "rough": 0.72, "metal": 0.02 },
+    "tileTerracotta": { "rect": [0.75, 0.0, 1.0, 0.25], "kind": "erdinggua",  "rough": 0.74, "metal": 0.02 },
+    "pebbleWash":     { "rect": [0.5, 0.25, 0.75, 0.5], "kind": "pebbleWash", "rough": 0.82, "metal": 0.01 },
+    "pebbleDark":     { "rect": [0.75, 0.25, 1.0, 0.5], "kind": "pebbleWash", "rough": 0.80, "metal": 0.01 },
+    "metalGreen":     { "rect": [0.5, 0.5, 0.75, 0.75], "kind": "metalSheet", "rough": 0.46, "metal": 0.42 },
+    "metalBlue":      { "rect": [0.75, 0.5, 1.0, 0.75], "kind": "metalSheet", "rough": 0.48, "metal": 0.40 },
+    "shutter":        { "rect": [0.0, 0.5, 0.25, 0.75], "kind": "shutter",    "rough": 0.50, "metal": 0.38 },
+    "shopGlass":      { "rect": [0.25, 0.5, 0.5, 0.75], "kind": "shopGlass",  "rough": 0.16, "metal": 0.10 },
+    "acUnit":         { "rect": [0.0, 0.75, 0.25, 1.0], "kind": "acUnit",     "rough": 0.58, "metal": 0.28 },
+    "concrete":       { "rect": [0.25, 0.75, 0.5, 1.0], "kind": "concrete",   "rough": 0.86, "metal": 0.01 },
+    "roofWaterproof": { "rect": [0.5, 0.75, 0.75, 1.0], "kind": "roof",       "rough": 0.84, "metal": 0.01 },
+    "windowFrame":    { "rect": [0.75, 0.75, 1.0, 1.0], "kind": "window",     "rough": 0.30, "metal": 0.34 }
+  }
+}
