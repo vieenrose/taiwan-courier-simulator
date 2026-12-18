@@ -277,7 +277,21 @@ export class World implements IWorldMap {
         x: nm.x, y: nm.y, z: nm.z, radiusM: 26, yaw: nm.yaw,
       });
       const pad = nm.pad;
-      this.chunkStreamer.pavingMask.stampExternalRect(pad.cx, pad.cz, pad.outX, pad.outZ, pad.length * 0.5 + 3, pad.width * 0.5 + 3.2);
+      this.chunkStreamer.pavingMask.stampExternalRect(pad.cx, pad.cz, pad.tanX, pad.tanZ, pad.length * 0.5 + 3, pad.width * 0.5 + 3.2);
+    }
+    // Phase 9: night market parked scooter clusters join the global GLB scooter ThinInstance pool
+    {
+      const mats: number[] = [];
+      for (const sc of this.poiSystem.nightMarketScooters) {
+        const m = Matrix.Compose(
+          new Vector3(0.94, 0.94, 0.94),
+          Quaternion.RotationYawPitchRoll(sc.yaw, 0, 0),
+          new Vector3(sc.x, sc.y, sc.z),
+        );
+        const arr = m.m;
+        for (let i = 0; i < 16; i++) mats.push(arr[i]);
+      }
+      this.chunkStreamer.setExternalScooters(mats);
     }
 
     // Phase 7: keep roadside vegetation from overhanging enforcement signs, police stops
@@ -622,6 +636,8 @@ export class World implements IWorldMap {
     await this.trafficSystem.loadVehicleModels(assetManager);
     // Phase 8: load beveled police cruiser GLB at every checkpoint
     await this.poiSystem.loadPoliceCruiser(assetManager);
+    // Phase 9: swap parked town/night-market scooters to the beveled ai-scooter GLB (vehicle atlas)
+    await assetManager.loadGlb("assets/models/ai-scooter.glb").then((c) => this.chunkStreamer.installParkedScooterGlb(c)).catch(() => undefined);
 
     this.emitShadowCasters(this.chunkStreamer.getActiveShadowCasters());
   }
@@ -777,11 +793,33 @@ export class World implements IWorldMap {
     if (sky && sky.isEnabled()) list.push(sky);
     if (this.ocean.mesh && this.ocean.mesh.isEnabled()) list.push(this.ocean.mesh);
 
-    const chunkMeshes = this.chunkStreamer.getMirrorMeshesAround(x, z, 360);
-    for (const m of chunkMeshes) list.push(m);
+    // Phase 9 draw-call budget: mirrors render a curated nearby subset (terrain, road ribbons,
+    // guardrails/concrete, AI vehicle bodies, traffic masts) instead of every chunk structure,
+    // sign, wire and warehouse — mirrors stay crisp while High Cab + 4 RTT drops below 300 draws.
+    const chunkMeshes = this.chunkStreamer.getMirrorMeshesAround(x, z, 230);
+    const distOf = (m: AbstractMesh): number => {
+      try {
+        m.computeWorldMatrix(true);
+        const c = m.getBoundingInfo().boundingBox.centerWorld;
+        return Math.hypot(c.x - x, c.z - z);
+      } catch {
+        return 9999;
+      }
+    };
+    const terrain: AbstractMesh[] = [];
+    const roadish: AbstractMesh[] = [];
+    for (const m of chunkMeshes) {
+      if (!m || m.isDisposed() || !m.isEnabled() || !m.isVisible) continue;
+      if (/^terrainChunk_|^ringTerrain_|^distantTerrain_/.test(m.name)) terrain.push(m);
+      else if (/roadMesh|roadShoulder|roadConcrete|guardrail/i.test(m.name)) roadish.push(m);
+    }
+    terrain.sort((a, b) => distOf(a) - distOf(b));
+    roadish.sort((a, b) => distOf(a) - distOf(b));
+    for (const m of terrain.slice(0, 4)) list.push(m);
+    for (const m of roadish.slice(0, 10)) list.push(m);
 
     for (const m of this.trafficSystem.getMirrorMeshes()) {
-      if (!m.isDisposed() && m.isEnabled() && m.isVisible) list.push(m);
+      if (!m.isDisposed() && m.isEnabled() && m.isVisible && /^aiBody_/.test(m.name)) list.push(m);
     }
     for (const m of this.trafficLights.getMirrorMeshes()) {
       if (!m.isDisposed() && m.isEnabled() && m.isVisible) list.push(m);

@@ -793,7 +793,7 @@ export class TrafficSystem {
         const dx = ox - v.pos.x;
         const dz = oz - v.pos.z;
         const ahead = dx * fwdX + dz * fwdZ;
-        if (ahead <= 0 || ahead > 55) return;
+        if (ahead <= 0 || ahead > 68) return;
         const lat = Math.abs(dx * rightX + dz * rightZ);
         const relYaw = wrapAngle(objYaw - v.yaw);
         const cosRel = Math.cos(relYaw);
@@ -803,7 +803,7 @@ export class TrafficSystem {
         const projHalfL = halfLen * Math.abs(cosRel) + halfW * Math.abs(Math.sin(relYaw));
         const latThresh = isHeadOnOpposing
           ? (halfW + v.width * 0.5 - 0.15)
-          : (projHalfW + v.width * 0.5 + 0.55);
+          : (projHalfW + v.width * 0.5 + 0.85);
         if (lat > latThresh) return;
         if (isHeadOnOpposing && ahead > 30) return;
         const gap = ahead - v.len * 0.5 - projHalfL;

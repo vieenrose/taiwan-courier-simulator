@@ -15,6 +15,7 @@ import {
   VertexBuffer,
   VertexData,
   Constants,
+  AssetContainer,
 } from "@babylonjs/core";
 import { IS_LOW, USE_DENSE_SCENERY, USE_PBR } from "../quality";
 import { MaterialRegistry } from "../engine/materialRegistry";
@@ -33,7 +34,9 @@ import type { DepotPlacement, RoadEdge, RoadNode } from "./roadGraph";
 import type { TerrainField } from "./terrainField";
 import { getDepotBays, type DockingBayPose } from "../career/dockingController";
 import { getDepotLayoutSpec, type DepotLayoutSpec, type DepotPadRect, type DepotArchetype } from "../career/depotLayout";
-import { getPhase8AtlasMaterial, remapMeshUVToAtlas } from "../engine/phase8Atlas";
+import { bakeGltfMeshToLH, getPhase8AtlasMaterial, remapMeshUVToAtlas } from "../engine/phase8Atlas";
+import { createFacadeAtlasBox, createFacadeAtlasPanel, getPhase9FacadeMaterial } from "../engine/phase9Atlas";
+import { computeMoTcCrosswalk, P9_SHOPHOUSE, pickShopWallRegion } from "./phase9Specs";
 import { worldForwardFromYaw, worldRightFromYaw } from "../engine/coords";
 import { buildTerrainPatchMesh, getTerrainSplatMaterial } from "./terrainSystem";
 import { PavingMask, shouldDiscardFoliage } from "./pavingMask";
@@ -95,6 +98,7 @@ interface BuiltChunk {
   readonly riprapMats: number[];
   readonly barnMats: number[];
   readonly scooterMats: number[];
+  readonly townLampMats: number[];
   active: boolean;
   lastUsedSeq: number;
 }
@@ -619,22 +623,63 @@ function createParkedScooterMaster(scene: Scene): Mesh {
   return merged;
 }
 
+/** Phase 9: modern Taiwanese town crossroad LED streetlight master (thin-instanced, 1 draw). */
+function createTownStreetlightMaster(scene: Scene): Mesh {
+  const parts: Mesh[] = [];
+  const shaft = MeshBuilder.CreateCylinder("tlsPole", { diameterTop: 0.16, diameterBottom: 0.24, height: 7.4, tessellation: 8 }, scene);
+  shaft.position.y = 3.7;
+  bakeHexToVertex(shaft, "#4a5158", scene);
+  parts.push(shaft);
+  const base = MeshBuilder.CreateCylinder("tlsBase", { diameter: 0.42, height: 0.55, tessellation: 8 }, scene);
+  base.position.y = 0.275;
+  bakeHexToVertex(base, "#585f66", scene);
+  parts.push(base);
+  // Cantilevered curved arm toward the road (-X local)
+  const arm = MeshBuilder.CreateBox("tlsArm", { width: 2.15, height: 0.09, depth: 0.09 }, scene);
+  arm.position.set(-1.05, 7.30, 0);
+  arm.rotation.z = -0.12;
+  bakeHexToVertex(arm, "#4a5158", scene);
+  parts.push(arm);
+  const armUp = MeshBuilder.CreateBox("tlsArmUp", { width: 1.1, height: 0.08, depth: 0.08 }, scene);
+  armUp.position.set(-0.36, 7.45, 0);
+  armUp.rotation.z = 0.38;
+  bakeHexToVertex(armUp, "#4a5158", scene);
+  parts.push(armUp);
+  // Sleek flat LED luminaire head
+  const head = MeshBuilder.CreateBox("tlsHead", { width: 0.86, height: 0.13, depth: 0.36 }, scene);
+  head.position.set(-2.12, 7.24, 0);
+  bakeHexToVertex(head, "#343a40", scene);
+  parts.push(head);
+  const lens = MeshBuilder.CreateBox("tlsLens", { width: 0.70, height: 0.05, depth: 0.26 }, scene);
+  lens.position.set(-2.12, 7.16, 0);
+  bakeHexToVertex(lens, "#ffe2a8", scene);
+  parts.push(lens);
+  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+  merged.name = "globalTownStreetlights";
+  merged.useVertexColors = true;
+  merged.isPickable = false;
+  merged.receiveShadows = true;
+  merged.alwaysSelectAsActiveMesh = true;
+  merged.setEnabled(false);
+  return merged;
+}
+
 /** Authentic Traditional-Chinese town shop sign catalog (30 invented signs; zero real trademarks). */
 const TOWN_SHOP_SIGNS: readonly { text: string; bg: string; fg: string; vertical?: boolean; stripes?: boolean }[] = Object.freeze([
-  { text: "檳榔", bg: "#b8201f", fg: "#fff4dc", vertical: true },
-  { text: "池上便當", bg: "#1f6b3a", fg: "#fff8e6" },
+  { text: "便利商店", bg: "#f2f5f4", fg: "#144d7a", stripes: true },
+  { text: "便當", bg: "#1f6b3a", fg: "#fff8e6" },
   { text: "輪胎行", bg: "#174a86", fg: "#ffe485" },
-  { text: "東岸便利", bg: "#f2f5f4", fg: "#144d7a", stripes: true },
+  { text: "海產", bg: "#145a80", fg: "#eaf8ff" },
+  { text: "茶飲", bg: "#2e7d5b", fg: "#fff7d6" },
+  { text: "五金", bg: "#6b4a2f", fg: "#ffefc4" },
   { text: "機車行", bg: "#2b3036", fg: "#ffd85a" },
-  { text: "早餐店", bg: "#e8a124", fg: "#3a2010" },
   { text: "藥局", bg: "#1f8a55", fg: "#ffffff" },
-  { text: "五金行", bg: "#6b4a2f", fg: "#ffefc4" },
+  { text: "檳榔", bg: "#b8201f", fg: "#fff4dc", vertical: true },
+  { text: "早餐店", bg: "#e8a124", fg: "#3a2010" },
   { text: "理髮廳", bg: "#2a5f9e", fg: "#ffffff", vertical: true },
   { text: "麵館", bg: "#f3eee2", fg: "#8a2b1f" },
-  { text: "茶飲", bg: "#2e7d5b", fg: "#fff7d6" },
   { text: "農會", bg: "#2c6e3f", fg: "#fff8dc" },
   { text: "水果行", bg: "#c84a25", fg: "#fff4d8" },
-  { text: "海產店", bg: "#145a80", fg: "#eaf8ff" },
   { text: "民宿", bg: "#8a5a2c", fg: "#fff3df", vertical: true },
   { text: "洗衣店", bg: "#2c7fa8", fg: "#ffffff" },
   { text: "電器行", bg: "#27384a", fg: "#8fe2ff" },
@@ -650,8 +695,17 @@ const TOWN_SHOP_SIGNS: readonly { text: string; bg: string; fg: string; vertical
   { text: "金香舖", bg: "#9c2c25", fg: "#ffe08a", vertical: true },
   { text: "水電行", bg: "#1e5d99", fg: "#fff3c8" },
   { text: "海鮮", bg: "#14688a", fg: "#eafaff" },
-  { text: "豆花", bg: "#f2e7c8", fg: "#6a4218" },
+  { text: "池上米行", bg: "#7d3b1f", fg: "#fff0cf" },
 ]);
+
+function hashStringSeed(str: string, salt = 0): number {
+  let h = 2166136261 ^ salt;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h | 0;
+}
 
 function drawShopSignSpec(ctx: CanvasRenderingContext2D, w: number, h: number, spec: { text: string; bg: string; fg: string; vertical?: boolean; stripes?: boolean }): void {
   ctx.fillStyle = spec.bg;
@@ -745,7 +799,17 @@ export class ChunkStreamer {
   private readonly tetrapodMaster: Mesh;
   private readonly riprapMaster: Mesh;
   private readonly farmBarnMaster: Mesh;
-  private readonly parkedScooterMaster: Mesh;
+  private parkedScooterMaster: Mesh;
+  private readonly townStreetlightMaster: Mesh;
+  private parkedScooterGlbInstalled = false;
+  private externalScooterMats: number[] = [];
+  private readonly retainingWallSegmentsByChunk = new Map<string, number>();
+  private readonly junctionSignBacksByChunk = new Map<string, number>();
+  private readonly townBuildingSpecs = new Map<string, { width: number; floors: number; x: number; z: number }>();
+  private readonly townStreetlightKeys = new Set<string>();
+  private readonly townCrosswalkBarCounts = new Map<string, number>();
+  private readonly townStopBarCounts = new Map<string, number>();
+  private driveTaperCount = 0;
 
   // Phase 8: clean glowing additive perimeter frame + corner guide pylons
   // (removed stray ground ring, animated chevrons & floating yard grates).
@@ -807,6 +871,7 @@ export class ChunkStreamer {
     this.riprapMaster = createRiprapMaster(scene);
     this.farmBarnMaster = createFarmBarnMaster(scene);
     this.parkedScooterMaster = createParkedScooterMaster(scene);
+    this.townStreetlightMaster = createTownStreetlightMaster(scene);
 
     // Warm sodium/LED night streetlamp lens master (dims by day, glows warmly at dusk/night!)
     this.streetlampGlowMat = reg.getSolid("streetlampNightGlow", "#ffd88a", {
@@ -832,6 +897,164 @@ export class ChunkStreamer {
     this.streetlampGlowMaster.setEnabled(n > 0.12 && (this.streetlampGlowMaster.thinInstanceCount ?? 0) > 0);
     // Warm amber sodium glow (calibrated below bloom white-out threshold!)
     this.streetlampGlowMat.emissiveColor.set(0.96 * n, 0.70 * n, 0.30 * n);
+  }
+
+  /** Phase 9: swap parked scooters to the beveled Phase 8 GLB on the shared vehicle PBR atlas. */
+  installParkedScooterGlb(container: AssetContainer): void {
+    if (this.parkedScooterGlbInstalled) return;
+    const atlasMat = getPhase8AtlasMaterial(this.scene, "vehicle").material;
+    const inst = container.instantiateModelsToScene((n) => `parkedScooterGlb_${n}`, false);
+    let bodyGLB: Mesh | null = null;
+    let trimGLB: Mesh | null = null;
+    for (const r of inst.rootNodes) {
+      const all = [r, ...r.getDescendants(false)];
+      for (const node of all) {
+        if (!(node instanceof Mesh) || node.getTotalVertices() === 0) continue;
+        const pname = node.parent?.name ?? "";
+        const isBody = node.name.includes("VehicleBody") || pname.includes("VehicleBody");
+        const isTrim = node.name.includes("VehicleTrim") || pname.includes("VehicleTrim");
+        if (isBody && !bodyGLB) bodyGLB = node;
+        else if (isTrim && !trimGLB) trimGLB = node;
+      }
+    }
+    if (!bodyGLB) {
+      for (const r of inst.rootNodes) if (!r.isDisposed()) r.dispose();
+      return;
+    }
+    const adopt = (mesh: Mesh, name: string): Mesh => {
+      bakeGltfMeshToLH(mesh);
+      mesh.parent = null;
+      mesh.position.set(0, 0, 0);
+      mesh.rotation.set(0, 0, 0);
+      mesh.rotationQuaternion = null;
+      mesh.scaling.set(1, 1, 1);
+      mesh.name = name;
+      if (mesh.material && mesh.material !== atlasMat) mesh.material.dispose(false, false);
+      mesh.material = atlasMat;
+      mesh.useVertexColors = true;
+      mesh.isPickable = false;
+      mesh.receiveShadows = true;
+      mesh.alwaysSelectAsActiveMesh = true;
+      return mesh;
+    };
+    const nb = adopt(bodyGLB, "parkedScooterBody");
+    const nt = trimGLB ? adopt(trimGLB, "parkedScooterTrim") : null;
+    let proto = nb;
+    if (nt) {
+      try {
+        const merged = Mesh.MergeMeshes([nb, nt], true, true, undefined, false, false);
+        if (merged) proto = merged;
+        else nt.dispose(false, false);
+      } catch {
+        /* keep body-only fallback */
+      }
+    }
+    proto.name = "globalParkedScootersBranded";
+    proto.isPickable = false;
+    proto.receiveShadows = true;
+    proto.alwaysSelectAsActiveMesh = true;
+    proto.setEnabled(false);
+    const old = this.parkedScooterMaster;
+    this.parkedScooterMaster = proto;
+    old.dispose(false, true);
+    const adopted = new Set<unknown>([bodyGLB, trimGLB, proto]);
+    for (const r of inst.rootNodes) {
+      if (!adopted.has(r) && !r.isDisposed()) r.dispose();
+    }
+    this.parkedScooterGlbInstalled = true;
+    this.rebuildGlobalInstancedBuffers(this.lastViewerX, this.lastViewerZ);
+  }
+
+  /** Phase 9: night markets add parked scooter clusters along the curb into the global scooter pool. */
+  setExternalScooters(mats: number[]): void {
+    this.externalScooterMats = mats.slice();
+    this.rebuildGlobalInstancedBuffers(this.lastViewerX, this.lastViewerZ);
+  }
+
+  getPhase9Stats(): {
+    parkedScooterGlbInstalled: boolean;
+    townBuildings: number;
+    townBuildingWidthMinM: number;
+    townBuildingWidthMaxM: number;
+    townBuildingFloors: number[];
+    townStreetlights: number;
+    townLampInstances: number;
+    retainingWallSegments: number;
+    driveTapers: number;
+    townBuildingRoadlessCount: number;
+    townBuildingMaxRoadDistM: number;
+    townBuildingMinRoadDistM: number;
+    junctionSignBackplates: number;
+    crosswalkBars: number;
+    stopBars: number;
+  } {
+    let lampInstances = 0;
+    for (const [, ch] of this.builtChunks) lampInstances += ch.townLampMats.length / 16;
+    let retaining = 0;
+    for (const [, ch] of this.builtChunks) retaining += this.retainingWallSegmentsByChunk.get(ch.meta.key) ?? 0;
+    const widths = [...this.townBuildingSpecs.values()].map((b) => b.width);
+    const floors = [...new Set([...this.townBuildingSpecs.values()].map((b) => b.floors))].sort();
+    let roadless = 0, minRoad = Infinity, maxRoad = 0;
+    for (const b of this.townBuildingSpecs.values()) {
+      const rq = this.map.graph.queryNearestRoad(b.x, b.z, 120);
+      const d = rq ? rq.distance : 999;
+      if (!rq || d > 42) roadless++;
+      if (d < minRoad) minRoad = d;
+      if (d > maxRoad) maxRoad = d;
+    }
+    let signBacks = 0;
+    for (const [, ch] of this.builtChunks) signBacks += this.junctionSignBacksByChunk.get(ch.meta.key) ?? 0;
+    return {
+      parkedScooterGlbInstalled: this.parkedScooterGlbInstalled,
+      townBuildings: this.townBuildingSpecs.size,
+      townBuildingWidthMinM: widths.length ? Math.min(...widths) : 0,
+      townBuildingWidthMaxM: widths.length ? Math.max(...widths) : 0,
+      townBuildingFloors: floors,
+      townStreetlights: this.townStreetlightKeys.size,
+      townLampInstances: lampInstances,
+      retainingWallSegments: retaining,
+      driveTapers: this.driveTaperCount,
+      townBuildingRoadlessCount: roadless,
+      townBuildingMaxRoadDistM: Number.isFinite(maxRoad) ? maxRoad : 0,
+      townBuildingMinRoadDistM: Number.isFinite(minRoad) ? minRoad : 0,
+      junctionSignBackplates: signBacks,
+      crosswalkBars: [...this.townCrosswalkBarCounts.values()].reduce((a, b) => a + b, 0),
+      stopBars: [...this.townStopBarCounts.values()].reduce((a, b) => a + b, 0),
+    };
+  }
+
+  getTerrainMaterialName(): string {
+    return this.terrainMat.name;
+  }
+
+  /** Phase 9 QA: audit every active foliage instance against the exact rendered terrain grid. */
+  getFoliageSnapStats(): {
+    checked: number;
+    floatingCount: number;
+    maxAbsErrorM: number;
+    padOverlapCount: number;
+  } {
+    let checked = 0;
+    let floating = 0;
+    let maxErr = 0;
+    let padOverlap = 0;
+    for (const [, ch] of this.builtChunks) {
+      if (!ch.active) continue;
+      const cell = CHUNK_SIZE_M / (ch.meta.hasTunnelPortal ? 36 : IS_LOW ? 16 : 24);
+      const checkList = (list: readonly { x: number; y: number; z: number }[], baseOffset: number) => {
+        for (const f of list) {
+          const gy = this.field.sampleGridHeight(f.x, f.z, 0, 0, cell);
+          const err = Math.abs(f.y - (gy + baseOffset));
+          checked++;
+          if (err > maxErr) maxErr = err;
+          if (err > 0.06) floating++;
+          if (this.field.queryDepotOrServicePad(f.x, f.z)) padOverlap++;
+        }
+      };
+      checkList(ch.foliageInstances, -0.08);
+      checkList(ch.grassTufts, -0.04);
+    }
+    return { checked, floatingCount: floating, maxAbsErrorM: maxErr, padOverlapCount: padOverlap };
   }
 
   private chunkKey(cx: number, cz: number): string {
@@ -1496,6 +1719,7 @@ export class ChunkStreamer {
     const riprapMats: number[] = [];
     const barnMats: number[] = [];
     const scooterMats: number[] = [];
+    const townLampMats: number[] = [];
     const poleChains: Vector3[][] = [];
 
     // 1. Heightmapped 4-channel triplanar splatmap terrain patch
@@ -1530,10 +1754,12 @@ export class ChunkStreamer {
       );
       rawMergeable.push(...built.meshes);
       shadowCasters.push(...built.shadowCasters);
+      const retCount = built.meshes.filter((m) => /retainingWall/.test(m.name)).length;
+      if (retCount > 0) this.retainingWallSegmentsByChunk.set(meta.key, retCount);
 
       // Authentic Taiwanese utility poles + transformers + night streetlamps + sagging catenary wires!
       if (sl.edge.style !== "bridge" && sl.edge.style !== "tunnel") {
-        const step = IS_LOW ? 84 : 52;
+        const step = IS_LOW ? 84 : (meta.towns.length > 0 ? 33 : 52);
         const chain: Vector3[] = [];
         let poleIdx = 0;
         for (let s = Math.max(sl.edge.trimStart + 20, sl.sStart); s < Math.min(sl.edge.length - sl.edge.trimEnd - 20, sl.sEnd); s += step) {
@@ -1609,6 +1835,8 @@ export class ChunkStreamer {
       const jb = buildJunctionBundle(this.scene, this.map.graph, jn);
       rawMergeable.push(...jb.meshes);
       shadowCasters.push(...jb.shadowCasters);
+      const jbBacks = jb.meshes.filter((m) => /jctSignBack/.test(m.name)).length;
+      if (jbBacks > 0) this.junctionSignBacksByChunk.set(meta.key, (this.junctionSignBacksByChunk.get(meta.key) ?? 0) + jbBacks);
     }
 
     // 4. Authentic Taiwanese Industrial Depots (鐵皮屋 warehouse, guardhouse, fence, canopies, pallets, forklift)
@@ -1626,12 +1854,37 @@ export class ChunkStreamer {
       shadowCasters.push(...fb.shadowCasters);
     }
 
-    // 6. Town Shophouses (透天厝)
+    // 6. Town Shophouses (透天厝) + crossroad LED streetlights
     for (const town of meta.towns) {
       const tb = this.buildTownBuildings(town, cx, cz);
       rawMergeable.push(...tb.meshes);
       shadowCasters.push(...tb.shadowCasters);
       for (let k = 0; k < tb.scooterMats.length; k++) scooterMats.push(tb.scooterMats[k]);
+
+      const te = this.map.graph.getEdge(town.edgeId);
+      if (te) {
+        for (const ds of [-10.5, 10.5]) {
+          const sPos = Math.max(te.trimStart + 8, Math.min(te.length - te.trimEnd - 8, town.edgeS + ds));
+          const smp = this.map.graph.sampleEdgeAtS(te, sPos);
+          for (const side of [-1, 1] as const) {
+            const nx = side === 1 ? smp.lx : smp.rx;
+            const nz = side === 1 ? smp.lz : smp.rz;
+            const lat = te.asphaltHalfWidth + te.shoulderWidth + 1.95;
+            const px = smp.x + nx * lat;
+            const pz = smp.z + nz * lat;
+            if (Math.floor(px / CHUNK_SIZE_M) !== cx || Math.floor(pz / CHUNK_SIZE_M) !== cz) continue;
+            if (px > this.map.coastXAtZ(pz) - 38) continue;
+            const lk = `${town.id}:${ds}:${side}`;
+            this.townStreetlightKeys.add(lk);
+            const py = Math.max(smp.y - 0.25, Math.min(smp.y + 0.35, this.field.getTerrainHeight(px, pz)));
+            const armYaw = smp.yaw + (side === 1 ? Math.PI : 0);
+            pushMatrix(townLampMats, px, py, pz, armYaw, 1, 1, 1);
+            const gx = px - Math.cos(armYaw) * 2.12;
+            const gz = pz + Math.sin(armYaw) * 2.12;
+            pushMatrix(lampGlowMats, gx, py + 7.11, gz, armYaw, 1.15, 1.1, 1.1);
+          }
+        }
+      }
     }
 
     // Merge static road/junction/building/sign meshes inside this chunk by material
@@ -1670,6 +1923,7 @@ export class ChunkStreamer {
       riprapMats,
       barnMats,
       scooterMats,
+      townLampMats,
       active: true,
       lastUsedSeq: this.seq,
     };
@@ -1904,6 +2158,21 @@ export class ChunkStreamer {
         curb.receiveShadows = true;
         curb.isPickable = false;
         mergeableMeshes.push(curb);
+        // Phase 9: white painted driveway turn-taper guide line flanking the apron
+        {
+          const gateC = place(gateF, padO0, 0);
+          const mx = (A.x + B.x) * 0.5, mz = (A.z + B.z) * 0.5;
+          const my = Math.min((A.y + y) * 0.5 + 0.058, y + 0.09);
+          const toCx = gateC.x - mx, toCz = gateC.z - mz;
+          const tlen = Math.hypot(toCx, toCz) || 1;
+          const taper = MeshBuilder.CreateBox(`depotDriveTaper_${dep.id}_${sgn}`, { width: 0.17, height: 0.018, depth: len * 0.86 }, scene);
+          taper.position.set(mx + (toCx / tlen) * 0.42, my, mz + (toCz / tlen) * 0.42);
+          taper.rotation.y = Math.atan2(dx, dz);
+          bakeHexToVertex(taper, "#eef1f2", scene);
+          taper.isPickable = false;
+          mergeableMeshes.push(taper);
+          this.driveTaperCount++;
+        }
         // Reflective gate bollard
         const post = MeshBuilder.CreateCylinder(`depotGateBollard_${dep.id}_${sgn}`, { diameter: 0.16, height: 0.95, tessellation: 8 }, scene);
         post.position.copyFrom(place(gateF + sgn * (gw + 0.25), padO0 - 0.3, 0.475));
@@ -2745,6 +3014,34 @@ export class ChunkStreamer {
       slip.receiveShadows = true;
       slip.isPickable = false;
       meshes.push(slip);
+      // Phase 9: smooth white driveway turn-taper guide stripes at both slip-lane flanks
+      for (const sgn of [-1, 1] as const) {
+        const fRoad = sgn * 12.2;
+        const fPad = sgn * 9.6;
+        const smp = sampleAtF(fRoad);
+        const pA = smp
+          ? (() => {
+              const oxS = sideSign === 1 ? smp.lx : smp.rx;
+              const ozS = sideSign === 1 ? smp.lz : smp.rz;
+              return { x: smp.x + oxS * (asphaltHalf + shoulderW + 0.5), y: smp.y + 0.075, z: smp.z + ozS * (asphaltHalf + shoulderW + 0.5) };
+            })()
+          : { x: roadCx + outX * (asphaltHalf + shoulderW + 0.5) + tx * fRoad, y: y + 0.075, z: roadCz + outZ * (asphaltHalf + shoulderW + 0.5) + tz * fRoad };
+        const pB = {
+          x: roadCx + outX * (offM - 9.3) + tx * fPad,
+          y: y + 0.075,
+          z: roadCz + outZ * (offM - 9.3) + tz * fPad,
+        };
+        const dx = pB.x - pA.x, dz = pB.z - pA.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 1) continue;
+        const taper = MeshBuilder.CreateBox(`fuelDriveTaper_${fs.id}_${sgn}`, { width: 0.16, height: 0.018, depth: len * 0.82 }, scene);
+        taper.position.set((pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5, (pA.z + pB.z) * 0.5);
+        taper.rotation.y = Math.atan2(dx, dz);
+        bakeHexToVertex(taper, "#eef1f2", scene);
+        taper.isPickable = false;
+        meshes.push(taper);
+        this.driveTaperCount++;
+      }
     }
 
     // 6.0 m tall columns + canopy underside at 6.04 m (>= 4.8 m clear for COE cab fairings & reefers!)
@@ -2988,20 +3285,16 @@ export class ChunkStreamer {
     const meshes: Mesh[] = [];
     const shadowCasters: Mesh[] = [];
     const scooterMats: number[] = [];
-    const r = mulberry32(hashSeed(cx, cz, 7711) ^ town.id.length * 91);
-
     const reg = MaterialRegistry.forScene(scene);
-    // Single facade material + per-building vertex tints keeps 1 draw/chunk and varied streetscapes!
-    const facadeMat = reg.getOrCreate("chunkTownBldgMat_0", () => buildingMaterial(scene, "townShophouseMat_0", "#dcd7cc", 3, 4));
-    const facadeTints = ["#f6efe2", "#e9eff1", "#f4e3cf", "#e3eee3", "#f3e5e6", "#ebe5d6", "#dfe8ee"];
-    const rMat = reg.getOrCreate("chunkDepotRoofMat", () => roofMaterial(scene, "depotRoofShared", "#3f534c"));
+    // Phase 9: single shared 2048² Taiwan Facade PBR Atlas (二丁掛 / 洗石子 / 鐵皮加蓋 / 鐵捲門 / AC / 鐵窗)
+    const facadeMat = getPhase9FacadeMaterial(scene).material;
     const signAtlas = SignAtlas.forScene(scene);
     const concMat = getBridgeConcreteMaterial(scene);
     const steelMat = getGuardrailMaterial(scene);
-
     const edge = this.map.graph.getEdge(town.edgeId);
-    // Only skip props genuinely ON a depot/fuel flat pad; the wide 34 m terrain blend ring
-    // must not erase an entire town block next door to a depot.
+    if (!edge) return { meshes, shadowCasters, scooterMats };
+
+    // Only skip props genuinely ON a depot/fuel flat pad; wide terrain blend ring must not erase towns.
     const onPadSurface = (x: number, z: number): boolean => {
       const pad = this.field.queryDepotOrServicePad(x, z);
       if (pad && pad.onSurface) return true;
@@ -3016,305 +3309,386 @@ export class ChunkStreamer {
         const fx0 = Math.sin(fs.yaw), fz0 = Math.cos(fs.yaw);
         const ox0 = fs.outward?.x ?? 0, oz0 = fs.outward?.z ?? 0;
         const lf = dx * fx0 + dz * fz0;
-        const lo = dx * ox0 + dz * oz0;
-        if (lf >= -22 && lf <= 34 && lo >= -24 && lo <= 16) return true;
+        const lo2 = dx * ox0 + dz * oz0;
+        if (lf >= -22 && lf <= 34 && lo2 >= -24 && lo2 <= 16) return true;
       }
       return false;
     };
 
-    // ---- Phase 7: Taiwanese 騎樓 shophouse street rows ----
-    if (edge) {
-      const rr = mulberry32(hashSeed(town.id.length * 7 + 1, 99, 9137));
-      const rowCount = Math.round((IS_LOW ? 9 : 18) * town.density);
-      const span = Math.max(60, town.radiusM * 1.1);
-      const lo = edge.trimStart + 20;
-      const hi = Math.max(lo + 10, edge.length - edge.trimEnd - 20);
+    const rrSidewalk = mulberry32(hashStringSeed(town.id + "_sidewalk", 7711));
+    const rowStep = IS_LOW ? 12 : 7.2;
+    const baseHalfTrack = edge.asphaltHalfWidth + edge.shoulderWidth;
+    const spanCenter = edge.asphaltHalfWidth + edge.shoulderWidth + 1.65;
 
-      // Paved town sidewalks + concrete curbs + drainage grates + slow-lane markings + crosswalk
-      const spanStart = Math.max(lo, town.edgeS - span * 0.5);
-      const spanEnd = Math.min(hi, town.edgeS + span * 0.5);
-      for (let sPos = spanStart; sPos <= spanEnd; sPos += 7.5) {
-        const samp = this.map.graph.sampleEdgeAtS(edge, sPos);
-        const yaw = samp.yaw;
-        const frontLat = edge.asphaltHalfWidth + edge.shoulderWidth;
-        for (const side of [-1, 1] as const) {
-          const nx = side === 1 ? samp.lx : samp.rx;
-          const nz = side === 1 ? samp.lz : samp.rz;
-          const cxw = samp.x + nx * (frontLat + 1.65);
-          const czw = samp.z + nz * (frontLat + 1.65);
-          if (Math.floor(cxw / CHUNK_SIZE_M) !== cx || Math.floor(czw / CHUNK_SIZE_M) !== cz) continue;
-          if (cxw > this.map.coastXAtZ(czw) - 38) continue;
-          if (onPadSurface(cxw, czw)) continue;
-          const ty = Math.max(samp.y - 0.6, Math.min(samp.y + 0.9, this.field.getTerrainHeight(cxw, czw)));
-          // Paved sidewalk slab
-          const sw = MeshBuilder.CreateBox(`townSidewalk_${town.id}_${sPos}_${side}`, { width: 2.7, height: 0.16, depth: 7.6 }, scene);
-          sw.position.set(cxw, ty + 0.08, czw);
-          sw.rotation.y = yaw;
-          bakeHexToVertex(sw, side === 1 ? "#b9b6ab" : "#b3b0a5", scene);
-          sw.receiveShadows = true;
-          meshes.push(sw);
-          // Concrete curb edge
-          const curb = MeshBuilder.CreateBox(`townCurb_${town.id}_${sPos}_${side}`, { width: 0.24, height: 0.30, depth: 7.6 }, scene);
-          curb.position.set(samp.x + nx * (frontLat + 0.22), samp.y + 0.13, samp.z + nz * (frontLat + 0.22));
-          curb.rotation.y = yaw;
-          bakeHexToVertex(curb, "#d3d0c5", scene);
-          meshes.push(curb);
-          // Concrete drainage channel + periodic grate
-          const drain = MeshBuilder.CreateBox(`townDrain_${town.id}_${sPos}_${side}`, { width: 0.42, height: 0.06, depth: 7.6 }, scene);
-          drain.position.set(samp.x + nx * (frontLat + 0.62), samp.y + 0.035, samp.z + nz * (frontLat + 0.62));
-          drain.rotation.y = yaw;
-          bakeHexToVertex(drain, "#565d61", scene);
-          meshes.push(drain);
-          // Slow-lane dashed separator on the carriageway edge (both sides)
-          const slowLine = MeshBuilder.CreateBox(`townSlowLane_${town.id}_${sPos}_${side}`, { width: 0.12, height: 0.012, depth: 2.6 }, scene);
-          slowLine.position.set(samp.x + nx * (edge.laneWidth * 0.48), samp.y + 0.052, samp.z + nz * (edge.laneWidth * 0.48));
-          slowLine.rotation.y = yaw;
-          bakeHexToVertex(slowLine, "#e6eaed", scene);
-          meshes.push(slowLine);
-        }
+    // ---- Continuous sidewalks, concrete curbs, drainage grates & 機慢車道 separators ----
+    const lo = edge.trimStart + 16;
+    const hi = Math.max(lo + 10, edge.length - edge.trimEnd - 16);
+    const span = Math.max(64, town.radiusM * 1.42);
+    const spanStart = Math.max(lo, town.edgeS - span * 0.5);
+    const spanEnd = Math.min(hi, town.edgeS + span * 0.5);
+    for (let sPos = spanStart; sPos <= spanEnd; sPos += rowStep) {
+      const samp = this.map.graph.sampleEdgeAtS(edge, sPos);
+      const yaw = samp.yaw;
+      for (const side of [-1, 1] as const) {
+        const nx = side === 1 ? samp.lx : samp.rx;
+        const nz = side === 1 ? samp.lz : samp.rz;
+        const cxw = samp.x + nx * spanCenter;
+        const czw = samp.z + nz * spanCenter;
+        if (Math.floor(cxw / CHUNK_SIZE_M) !== cx || Math.floor(czw / CHUNK_SIZE_M) !== cz) continue;
+        if (cxw > this.map.coastXAtZ(czw) - 36) continue;
+        if (onPadSurface(cxw, czw)) continue;
+        const ty = Math.max(samp.y - 0.55, Math.min(samp.y + 0.75, this.field.getTerrainHeight(cxw, czw)));
+        const slab = MeshBuilder.CreateBox(`townSidewalk_${town.id}_${sPos}_${side}`, { width: 2.75, height: 0.16, depth: rowStep + 0.25 }, scene);
+        slab.position.set(cxw, ty + 0.08, czw);
+        slab.rotation.y = yaw;
+        slab.material = concMat;
+        slab.receiveShadows = true;
+        meshes.push(slab);
+        const curb = MeshBuilder.CreateBox(`townCurb_${town.id}_${sPos}_${side}`, { width: 0.24, height: 0.30, depth: rowStep + 0.25 }, scene);
+        curb.position.set(samp.x + nx * (baseHalfTrack + 0.20), samp.y + 0.12, samp.z + nz * (baseHalfTrack + 0.20));
+        curb.rotation.y = yaw;
+        curb.material = concMat;
+        meshes.push(curb);
+        const drain = MeshBuilder.CreateBox(`townDrain_${town.id}_${sPos}_${side}`, { width: 0.42, height: 0.05, depth: rowStep + 0.25 }, scene);
+        drain.position.set(samp.x + nx * (baseHalfTrack + 0.60), samp.y + 0.033, samp.z + nz * (baseHalfTrack + 0.60));
+        drain.rotation.y = yaw;
+        drain.material = concMat;
+        meshes.push(drain);
+        // 機慢車道 dashed slow-lane separator on both carriageway edges
+        const slowLine = MeshBuilder.CreateBox(`townSlowLane_${town.id}_${sPos}_${side}`, { width: 0.13, height: 0.012, depth: 2.9 }, scene);
+        slowLine.position.set(samp.x + nx * (edge.laneWidth * 0.48), samp.y + 0.052, samp.z + nz * (edge.laneWidth * 0.48));
+        slowLine.rotation.y = yaw;
+        bakeHexToVertex(slowLine, "#eef1f2", scene);
+        meshes.push(slowLine);
       }
+    }
 
-      // Crosswalk zebra stripes + stop line across the town centre
-      if (spanEnd - spanStart > 24) {
-        const cwSamp = this.map.graph.sampleEdgeAtS(edge, Math.max(spanStart + 8, Math.min(spanEnd - 8, town.edgeS)));
-        const cwInChunk = Math.floor(cwSamp.x / CHUNK_SIZE_M) === cx && Math.floor(cwSamp.z / CHUNK_SIZE_M) === cz;
-        if (cwInChunk) {
-        for (let k = -2; k <= 2; k++) {
-          const stripe = MeshBuilder.CreateBox(`townCrosswalk_${town.id}_${k}`, { width: edge.asphaltHalfWidth * 1.7, height: 0.016, depth: 0.48 }, scene);
-          stripe.position.set(cwSamp.x + cwSamp.tx * k * 1.05, cwSamp.y + 0.056, cwSamp.z + cwSamp.tz * k * 1.05);
+    // ---- Taiwan MOTC 枕木紋 longitudinal zebra crosswalk + thick stop lines ----
+    if (spanEnd - spanStart > 24) {
+      const cwSamp = this.map.graph.sampleEdgeAtS(edge, Math.max(spanStart + 8, Math.min(spanEnd - 8, town.edgeS)));
+      const cwInChunk = Math.floor(cwSamp.x / CHUNK_SIZE_M) === cx && Math.floor(cwSamp.z / CHUNK_SIZE_M) === cz;
+      if (cwInChunk) {
+        const layout = computeMoTcCrosswalk(edge.asphaltHalfWidth, edge.laneWidth);
+        for (let k = 0; k < layout.bars.length; k++) {
+          const bar = layout.bars[k];
+          const stripe = MeshBuilder.CreateBox(`townCrosswalk_${town.id}_${k}`, { width: bar.width, height: 0.016, depth: bar.length }, scene);
+          stripe.position.set(
+            cwSamp.x + cwSamp.rx * bar.lat,
+            cwSamp.y + 0.056,
+            cwSamp.z + cwSamp.rz * bar.lat,
+          );
           stripe.rotation.y = cwSamp.yaw;
           bakeHexToVertex(stripe, "#eef1f2", scene);
           meshes.push(stripe);
         }
+        layout.stopBars.forEach((sb, si) => {
+          const stopBar = MeshBuilder.CreateBox(`townStopBar_${town.id}_${si}`, { width: sb.width, height: 0.016, depth: sb.depth }, scene);
+          stopBar.position.set(
+            cwSamp.x + cwSamp.tx * sb.along + cwSamp.rx * sb.lat,
+            cwSamp.y + 0.057,
+            cwSamp.z + cwSamp.tz * sb.along + cwSamp.rz * sb.lat,
+          );
+          stopBar.rotation.y = cwSamp.yaw;
+          bakeHexToVertex(stopBar, "#eef1f2", scene);
+          meshes.push(stopBar);
+        });
         this.townCrosswalkTowns.add(town.id);
-        const stopBar = MeshBuilder.CreateBox(`townStopBar_${town.id}`, { width: edge.asphaltHalfWidth * 0.9, height: 0.016, depth: 0.42 }, scene);
-        stopBar.position.set(cwSamp.x + cwSamp.tx * 3.6 - cwSamp.lx * edge.laneWidth * 0.48, cwSamp.y + 0.056, cwSamp.z + cwSamp.tz * 3.6 - cwSamp.lz * edge.laneWidth * 0.48);
-        stopBar.rotation.y = cwSamp.yaw;
-        bakeHexToVertex(stopBar, "#eef1f2", scene);
-        meshes.push(stopBar);
-        }
+        this.townCrosswalkBarCounts.set(town.id, layout.bars.length);
+        this.townStopBarCounts.set(town.id, layout.stopBars.length);
       }
+    }
 
-      // Physical roadside town speed-limit disc signs (50 km/h) + 機慢車道 slow-lane sign
-      const addTownPostSign = (sPos: number, side: -1 | 1, slotKey: string, draw: (c: CanvasRenderingContext2D, w: number, h: number) => void, w: number, h: number, faceYaw: number) => {
-        const smp = this.map.graph.sampleEdgeAtS(edge, Math.max(lo, Math.min(hi, sPos)));
-        const laneOff = edge.asphaltHalfWidth + edge.shoulderWidth + 1.2;
-        const nx = side === 1 ? smp.lx : smp.rx;
-        const nz = side === 1 ? smp.lz : smp.rz;
-        const px = smp.x + nx * laneOff, pz = smp.z + nz * laneOff;
-        if (Math.floor(px / CHUNK_SIZE_M) !== cx || Math.floor(pz / CHUNK_SIZE_M) !== cz) return;
-        if (onPadSurface(px, pz)) return;
-        const post = MeshBuilder.CreateCylinder(`townSpeedPost_${town.id}_${slotKey}`, { diameter: 0.09, height: 2.9, tessellation: 6 }, scene);
-        post.position.set(px, smp.y + 1.45, pz);
-        post.material = steelMat;
-        meshes.push(post);
-        const plane = MeshBuilder.CreatePlane(`townSpeedSign_${town.id}_${slotKey}`, { width: w, height: h }, scene);
-        plane.position.set(px, smp.y + 2.65, pz);
-        plane.rotation.y = faceYaw;
-        if (Math.abs(w - h) < 0.05) {
-          // Square signs (50 km/h speed disc) crop the atlas cell to its central square so the disc stays round.
-          const uv = plane.getVerticesData(VertexBuffer.UVKind);
-          if (uv) {
-            const remapped = new Float32Array(uv.length);
-            for (let i = 0; i < uv.length; i += 2) {
-              remapped[i] = 0.25 + uv[i] * 0.5;
-              remapped[i + 1] = uv[i + 1];
-            }
-            plane.setVerticesData(VertexBuffer.UVKind, remapped);
+    // ---- Physical roadside town speed-limit disc signs (50 km/h) + 機慢車道 slow-lane sign ----
+    const addTownPostSign = (sPos: number, side: -1 | 1, slotKey: string, draw: (c: CanvasRenderingContext2D, w: number, h: number) => void, w: number, h: number, faceYaw: number) => {
+      const smp = this.map.graph.sampleEdgeAtS(edge, Math.max(lo, Math.min(hi, sPos)));
+      const laneOff = edge.asphaltHalfWidth + edge.shoulderWidth + 1.25;
+      const nx = side === 1 ? smp.lx : smp.rx;
+      const nz = side === 1 ? smp.lz : smp.rz;
+      const px = smp.x + nx * laneOff, pz = smp.z + nz * laneOff;
+      if (Math.floor(px / CHUNK_SIZE_M) !== cx || Math.floor(pz / CHUNK_SIZE_M) !== cz) return;
+      if (onPadSurface(px, pz)) return;
+      const post = MeshBuilder.CreateCylinder(`townSpeedPost_${town.id}_${slotKey}`, { diameter: 0.09, height: 2.9, tessellation: 6 }, scene);
+      post.position.set(px, smp.y + 1.45, pz);
+      post.material = steelMat;
+      meshes.push(post);
+      const plane = MeshBuilder.CreatePlane(`townSpeedSign_${town.id}_${slotKey}`, { width: w, height: h }, scene);
+      plane.position.set(px, smp.y + 2.65, pz);
+      plane.rotation.y = faceYaw;
+      if (Math.abs(w - h) < 0.05) {
+        const uv = plane.getVerticesData(VertexBuffer.UVKind);
+        if (uv) {
+          const remapped = new Float32Array(uv.length);
+          for (let i = 0; i < uv.length; i += 2) {
+            remapped[i] = 0.25 + uv[i] * 0.5;
+            remapped[i + 1] = uv[i + 1];
           }
-          signAtlas.applySlot(plane, slotKey, (ctx, cw, ch) => {
-            const sq = ch;
-            ctx.save();
-            ctx.translate((cw - sq) * 0.5, 0);
-            ctx.beginPath();
-            ctx.rect(0, 0, sq, sq);
-            ctx.clip();
-            draw(ctx, sq, sq);
-            ctx.restore();
-          });
-        } else {
-          signAtlas.applySlot(plane, slotKey, draw);
+          plane.setVerticesData(VertexBuffer.UVKind, remapped);
         }
-        meshes.push(plane);
-      };
-      const drawSpeed50 = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
-        ctx.fillStyle = "#f8fafb"; ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = "#c8231d"; ctx.beginPath(); ctx.arc(w / 2, h / 2, h * 0.44, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = "#f8fafb"; ctx.beginPath(); ctx.arc(w / 2, h / 2, h * 0.33, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = "#12161a"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.font = 'bold 54px system-ui,sans-serif';
-        ctx.fillText("50", w / 2, h / 2 + 2);
-      };
-      const drawSlowSign = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
-        ctx.fillStyle = "#16508a"; ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 5; ctx.strokeRect(4, 4, w - 8, h - 8);
-        ctx.fillStyle = "#ffffff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.font = 'bold 42px "Noto Sans TC","Microsoft JhengHei",sans-serif';
-        ctx.fillText("機慢車道", w / 2, h * 0.40);
-        ctx.font = "bold 20px system-ui,sans-serif";
-        ctx.fillText("SLOW LANE", w / 2, h * 0.75);
-      };
-      if (edge) {
-        const startS = Math.max(lo, spanStart + 4);
-        const endS = Math.min(hi, spanEnd - 4);
-        const sA = this.map.graph.sampleEdgeAtS(edge, startS);
-        addTownPostSign(startS, -1, "townSpeed50", drawSpeed50, 0.95, 0.95, sA.yaw);
-        this.townSpeedSignTowns.add(town.id);
-        const sB = this.map.graph.sampleEdgeAtS(edge, endS);
-        addTownPostSign(endS, 1, "townSpeed50", drawSpeed50, 0.95, 0.95, sB.yaw + Math.PI);
-        addTownPostSign(startS + 14, -1, "townSlowLane", drawSlowSign, 1.35, 0.72, sA.yaw);
+        signAtlas.applySlot(plane, slotKey, (ctx, cw, ch) => {
+          const sq = ch;
+          ctx.save();
+          ctx.translate((cw - sq) * 0.5, 0);
+          ctx.beginPath();
+          ctx.rect(0, 0, sq, sq);
+          ctx.clip();
+          draw(ctx, sq, sq);
+          ctx.restore();
+        });
+      } else {
+        signAtlas.applySlot(plane, slotKey, draw);
       }
+      meshes.push(plane);
+    };
+    const drawSpeed50 = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+      ctx.fillStyle = "#f8fafb"; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#c8231d"; ctx.beginPath(); ctx.arc(w / 2, h / 2, h * 0.44, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#f8fafb"; ctx.beginPath(); ctx.arc(w / 2, h / 2, h * 0.33, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#12161a"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.font = 'bold 54px system-ui,sans-serif';
+      ctx.fillText("50", w / 2, h / 2 + 2);
+    };
+    const drawSlowSign = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+      ctx.fillStyle = "#16508a"; ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 5; ctx.strokeRect(4, 4, w - 8, h - 8);
+      ctx.fillStyle = "#ffffff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.font = 'bold 42px "Noto Sans TC","Microsoft JhengHei",sans-serif';
+      ctx.fillText("機慢車道", w / 2, h * 0.40);
+      ctx.font = "bold 20px system-ui,sans-serif";
+      ctx.fillText("SLOW LANE", w / 2, h * 0.75);
+    };
+    {
+      const startS = Math.max(lo, spanStart + 4);
+      const endS = Math.min(hi, spanEnd - 4);
+      const sA = this.map.graph.sampleEdgeAtS(edge, startS);
+      addTownPostSign(startS, -1, "townSpeed50", drawSpeed50, 0.95, 0.95, sA.yaw);
+      this.townSpeedSignTowns.add(town.id);
+      const sB = this.map.graph.sampleEdgeAtS(edge, endS);
+      addTownPostSign(endS, 1, "townSpeed50", drawSpeed50, 0.95, 0.95, sB.yaw + Math.PI);
+      addTownPostSign(startS + 14, -1, "townSlowLane", drawSlowSign, 1.35, 0.72, sA.yaw);
+    }
 
-      // Shophouse rows with recessed 騎樓 arcades, corrugated tin rooftop structures & 30-sign atlas
-      for (let i = 0; i < rowCount; i++) {
-        const sPos = town.edgeS - span / 2 + (i + 0.5) * (span / rowCount) + (rr() - 0.5) * 6;
-        const s = Math.max(lo, Math.min(hi, sPos));
-        const samp = this.map.graph.sampleEdgeAtS(edge, s);
-        const side = i % 2 === 0 ? 1 : -1;
+    // ---- Phase 9 modular narrow 4.5–5.5 m Taiwanese 透天厝 rows (3–4 floors + 騎樓 arcades) ----
+    // Deterministic row layout independent of chunk coords so streets form continuous,
+    // coherent shophouse blocks across chunk boundaries (zero roadless field spawns).
+    const buildingsPerSide = Math.max(IS_LOW ? 5 : 8, Math.round((IS_LOW ? 8.5 : 17.5) * town.density));
+    const frontLat = edge.asphaltHalfWidth + edge.shoulderWidth + 2.55;
+    for (const side of [-1, 1] as const) {
+      const rr = mulberry32(hashStringSeed(town.id + "_shops", side === 1 ? 9137 : 4421));
+      let cursor = -(buildingsPerSide * 5.12) * 0.5;
+      for (let k = 0; k < buildingsPerSide; k++) {
+        const bw = P9_SHOPHOUSE.widthMinM + rr() * (P9_SHOPHOUSE.widthMaxM - P9_SHOPHOUSE.widthMinM);
+        const sCenter = town.edgeS + cursor + bw * 0.5 + (side === 1 ? 0 : 2.2);
+        cursor += bw + 0.16;
+        if (sCenter < lo + bw * 0.5 || sCenter > hi - bw * 0.5) continue;
+        const samp = this.map.graph.sampleEdgeAtS(edge, sCenter);
         const svx = side === 1 ? samp.lx : samp.rx;
         const svz = side === 1 ? samp.lz : samp.rz;
-        const bw = 6.4 + rr() * 3.2; // frontage along road
-        const bd = 7.6 + rr() * 3.4; // depth away from road
-        const floors = 2 + Math.floor(rr() * 2);
-        const bh = 3.05 + (floors - 1) * 3.25;
-        const frontLat = edge.asphaltHalfWidth + edge.shoulderWidth + 2.6;
-        const cxp = samp.x + svx * (frontLat + bd / 2);
-        const czp = samp.z + svz * (frontLat + bd / 2);
+        const bd = P9_SHOPHOUSE.depthMinM + rr() * (P9_SHOPHOUSE.depthMaxM - P9_SHOPHOUSE.depthMinM);
+        const floors = rr() < 0.58 ? 3 : 4;
+        const cxp = samp.x + svx * (frontLat + bd * 0.5);
+        const czp = samp.z + svz * (frontLat + bd * 0.5);
         if (Math.floor(cxp / CHUNK_SIZE_M) !== cx || Math.floor(czp / CHUNK_SIZE_M) !== cz) continue;
-        if (cxp > this.map.coastXAtZ(czp) - 55) continue;
+        if (cx > this.map.coastXAtZ(cz) - 48) continue;
         if (onPadSurface(cxp, czp)) continue;
         const norm = this.field.getTerrainNormal(cxp, czp, 5);
         if (norm.slopeDeg > 18) continue;
         const terrY = this.field.getTerrainHeight(cxp, czp);
         const by = Math.max(samp.y - 1.0, Math.min(samp.y + 1.0, terrY));
         if (by < 5.5) continue;
-        const tintHex = facadeTints[Math.floor(rr() * facadeTints.length) % facadeTints.length];
-        const frontX = samp.x + svx * frontLat;
-        const frontZ = samp.z + svz * frontLat;
-        const at = (along: number, out: number) => ({
-          x: frontX + samp.tx * along + svx * out,
-          z: frontZ + samp.tz * along + svz * out,
-        });
 
-        // Foundation plinth bridging grade
-        const found = MeshBuilder.CreateBox(`townShopFound_${town.id}_${i}`, { width: bd + 0.3, height: 2.2, depth: bw + 0.3 }, scene);
-        found.position.set(cxp, by - 0.85, czp);
-        found.rotation.y = samp.yaw;
-        found.material = facadeMat;
-        tintMeshVertexColors(found, "#9c978c", scene);
-        meshes.push(found);
+        const ry = Math.atan2(-svx, -svz); // local +Z faces toward the road
+        const cosR = Math.cos(ry), sinR = Math.sin(ry);
+        const worldOf = (lx: number, lz: number): [number, number] => [cxp + lx * cosR + lz * sinR, czp - lx * sinR + lz * cosR];
+        const addAtlas = (mesh: Mesh, lx: number, y0: number, lz: number, cast = true) => {
+          const [wx, wz] = worldOf(lx, lz);
+          mesh.position.set(wx, y0, wz);
+          mesh.rotation.y = ry;
+          mesh.material = facadeMat;
+          mesh.receiveShadows = true;
+          meshes.push(mesh);
+          if (cast) shadowCasters.push(mesh);
+        };
 
-        // Upper floors (overhanging the recessed arcade)
-        const upperH = Math.max(3.35, bh - 3.05);
-        const upper = MeshBuilder.CreateBox(`townShopUpper_${town.id}_${i}`, { width: bd, height: upperH, depth: bw }, scene);
-        upper.position.set(cxp, by + 3.05 + upperH * 0.5, czp);
-        upper.rotation.y = samp.yaw;
-        upper.material = facadeMat;
-        tintMeshVertexColors(upper, tintHex, scene);
-        meshes.push(upper);
-        shadowCasters.push(upper);
+        const groundH = P9_SHOPHOUSE.groundFloorHM;
+        const floorH = P9_SHOPHOUSE.floorHM;
+        const upperH = (floors - 1) * floorH;
+        const totalH = groundH + upperH;
+        const arcade = P9_SHOPHOUSE.arcadeDepthM;
+        const wallRegion = pickShopWallRegion(rr());
+        const roofMetal = rr() < 0.52 ? "metalGreen" : "metalBlue";
+        const bId = `${town.id}_${side}_${k}`;
+        this.townBuildingSpecs.set(bId, { width: bw, floors, x: cxp, z: czp });
 
-        // Recessed ground-floor shopfront core (creates the 騎樓 covered arcade void)
-        const arcadeDepth = 1.95;
-        const gCenter = at(0, (arcadeDepth + bd) * 0.5);
-        const ground = MeshBuilder.CreateBox(`townShopGround_${town.id}_${i}`, { width: bd - arcadeDepth, height: 3.0, depth: bw - 0.2 }, scene);
-        ground.position.set(gCenter.x, by + 1.5, gCenter.z);
-        ground.rotation.y = samp.yaw;
-        ground.material = facadeMat;
-        tintMeshVertexColors(ground, tintHex, scene);
-        meshes.push(ground);
+        // Bridging foundation plinth (weathered concrete) following actual grade
+        addAtlas(createFacadeAtlasBox(scene, `townShopFound_${bId}`, {
+          width: bw + 0.14, height: 2.35, depth: bd + 0.14,
+          front: { region: "concrete", tilesU: 1, tilesV: 1 },
+          back: { region: "concrete", tilesU: 1, tilesV: 1 },
+          left: { region: "concrete", tilesU: 1, tilesV: 1 },
+          right: { region: "concrete", tilesU: 1, tilesV: 1 },
+          top: { region: "concrete", tilesU: 1, tilesV: 1 },
+        }), 0, by - 2.0, 0, false);
 
-        // Dark glass shopfront inside the arcade
-        const glassC = at(0, arcadeDepth - 0.05);
-        const glass = MeshBuilder.CreateBox(`townShopGlass_${town.id}_${i}`, { width: 0.10, height: 2.3, depth: bw * 0.82 }, scene);
-        glass.position.set(glassC.x, by + 1.35, glassC.z);
-        glass.rotation.y = samp.yaw;
-        bakeHexToVertex(glass, "#23323c", scene);
-        meshes.push(glass);
+        // Upper floors overhanging the recessed 騎樓 arcade (textured 二丁掛 / 洗石子)
+        addAtlas(createFacadeAtlasBox(scene, `townShopUpper_${bId}`, {
+          width: bw, height: upperH, depth: bd,
+          front: { region: wallRegion, tilesU: 2, tilesV: floors - 1 },
+          back: { region: wallRegion, tilesU: 2, tilesV: floors - 1 },
+          left: { region: wallRegion, tilesU: Math.max(2, Math.round(bd / 2.6)), tilesV: floors - 1 },
+          right: { region: wallRegion, tilesU: Math.max(2, Math.round(bd / 2.6)), tilesV: floors - 1 },
+          top: { region: "roofWaterproof", tilesU: 1, tilesV: 1 },
+          bottom: { region: "concrete", tilesU: 1, tilesV: 1 },
+        }), 0, by + groundH, 0);
 
-        // Arcade awning/ceiling slab over the walkway
-        const awnC = at(0, 0.9);
-        const awn = MeshBuilder.CreateBox(`townShopAwn_${town.id}_${i}`, { width: 2.6, height: 0.16, depth: bw + 0.5 }, scene);
-        awn.position.set(awnC.x, by + 3.02, awnC.z);
-        awn.rotation.y = samp.yaw;
-        awn.material = rMat;
-        meshes.push(awn);
-        shadowCasters.push(awn);
-        // Arcade pilaster columns at the street edge
-        const pilAlongs = [-(bw / 2 - 0.3), 0, bw / 2 - 0.3];
+        // Recessed ground-floor shop core behind the arcade
+        const dCore = bd - arcade;
+        addAtlas(createFacadeAtlasBox(scene, `townShopGround_${bId}`, {
+          width: bw, height: groundH, depth: dCore,
+          front: { region: "concrete", tilesU: 1, tilesV: 1 },
+          back: { region: wallRegion, tilesU: 2, tilesV: 1 },
+          left: { region: wallRegion, tilesU: Math.max(2, Math.round(dCore / 2.6)), tilesV: 1 },
+          right: { region: wallRegion, tilesU: Math.max(2, Math.round(dCore / 2.6)), tilesV: 1 },
+          top: { region: "concrete", tilesU: 1, tilesV: 1 },
+        }), 0, by, -arcade * 0.5);
+
+        // 騎樓 arcade ceiling + concrete pilaster columns at the street edge
+        addAtlas(createFacadeAtlasBox(scene, `townShopAwn_${bId}`, {
+          width: bw, height: 0.22, depth: arcade + 0.1,
+          front: { region: "concrete", tilesU: 1, tilesV: 1 },
+          back: { region: "concrete", tilesU: 1, tilesV: 1 },
+          left: { region: "concrete", tilesU: 1, tilesV: 1 },
+          right: { region: "concrete", tilesU: 1, tilesV: 1 },
+          bottom: { region: "roofWaterproof", tilesU: 1, tilesV: 1 },
+        }), 0, by + groundH - 0.22, bd * 0.5 - arcade * 0.5);
+        const pilAlongs = [-(bw * 0.5 - 0.24), bw * 0.5 - 0.24];
         for (const along of pilAlongs) {
-          const pC = at(along, 0.16);
-          const pil = MeshBuilder.CreateBox(`townShopPil_${town.id}_${i}_${along}`, { width: 0.34, height: 3.0, depth: 0.34 }, scene);
-          pil.position.set(pC.x, by + 1.5, pC.z);
-          pil.rotation.y = samp.yaw;
-          pil.material = facadeMat;
-          tintMeshVertexColors(pil, "#e2ddd0", scene);
-          meshes.push(pil);
+          addAtlas(createFacadeAtlasBox(scene, `townShopPil_${bId}_${along}`, {
+            width: 0.38, height: groundH, depth: 0.40,
+            front: { region: "concrete", tilesU: 1, tilesV: 1 },
+            back: { region: "concrete", tilesU: 1, tilesV: 1 },
+            left: { region: "concrete", tilesU: 1, tilesV: 1 },
+            right: { region: "concrete", tilesU: 1, tilesV: 1 },
+          }), along, by, bd * 0.5 - 0.24);
         }
 
-        // Corrugated tin rooftop additions (鐵皮屋) + water tower
-        const tinC = at((rr() - 0.5) * bw * 0.3, bd * 0.58);
-        const tin = MeshBuilder.CreateBox(`townShopTin_${town.id}_${i}`, { width: bd * 0.48, height: 1.55, depth: bw * 0.46 }, scene);
-        tin.position.set(tinC.x, by + bh + 0.78, tinC.z);
-        tin.rotation.y = samp.yaw;
-        tin.material = rMat;
-        tintMeshVertexColors(tin, rr() < 0.5 ? "#8a969d" : "#7d8a86", scene);
-        meshes.push(tin);
-        shadowCasters.push(tin);
-        const tankC = at((rr() - 0.5) * bw * 0.5, bd * 0.36);
-        const tank = MeshBuilder.CreateCylinder(`townTank_${town.id}_${i}`, { diameterTop: 0.95, diameterBottom: 0.95, height: 1.3, tessellation: 8 }, scene);
-        tank.position.set(tankC.x, by + bh + 0.65, tankC.z);
-        bakeHexToVertex(tank, "#d7dee2", scene);
-        meshes.push(tank);
+        // Rolling steel 鐵捲門 OR warm shopfront glass inside the arcade
+        const frontType = rr();
+        const shutterMesh = createFacadeAtlasPanel(
+          scene, `townShopFront_${bId}`, bw - 1.05, 2.55,
+          frontType < 0.58 ? "shutter" : "shopGlass",
+        );
+        addAtlas(shutterMesh, 0, by + 1.38, bd * 0.5 - arcade + 0.06, false);
 
-        // Horizontal shop sign facing the street (large, above the 騎樓 awning)
-        const signSpec = TOWN_SHOP_SIGNS[(Math.floor(rr() * 997) + i * 3 + town.id.length * 5) % TOWN_SHOP_SIGNS.length];
+        // Upper-floor aluminum windows (鐵窗) + outdoor AC condenser units
+        for (let fl = 0; fl < floors - 1; fl++) {
+          const wy = by + groundH + fl * floorH + floorH * 0.52;
+          for (const wx of [-bw * 0.245, bw * 0.245]) {
+            const win = createFacadeAtlasPanel(scene, `townShopWin_${bId}_${fl}_${wx.toFixed(1)}`, 1.08, 1.30, "windowFrame");
+            addAtlas(win, wx, wy, bd * 0.5 + 0.035, false);
+            if (rr() < 0.42) {
+              const ac = createFacadeAtlasBox(scene, `townShopAC_${bId}_${fl}_${wx.toFixed(1)}`, {
+                width: 0.72, height: 0.50, depth: 0.34,
+                front: { region: "acUnit", tilesU: 1, tilesV: 1 },
+                back: { region: "acUnit", tilesU: 1, tilesV: 1 },
+                left: { region: "concrete", tilesU: 1, tilesV: 1 },
+                right: { region: "concrete", tilesU: 1, tilesV: 1 },
+                top: { region: "concrete", tilesU: 1, tilesV: 1 },
+                bottom: { region: "concrete", tilesU: 1, tilesV: 1 },
+              });
+              addAtlas(ac, wx + 0.42, wy - 0.82, bd * 0.5 + 0.17, false);
+            }
+          }
+        }
+
+        // Parapet + corrugated green/blue 鐵皮加蓋 rooftop addition + stainless water tank
+        addAtlas(createFacadeAtlasBox(scene, `townShopParapet_${bId}`, {
+          width: bw, height: 0.55, depth: 0.24,
+          front: { region: "concrete", tilesU: 1, tilesV: 1 },
+          back: { region: "concrete", tilesU: 1, tilesV: 1 },
+          left: { region: "concrete", tilesU: 1, tilesV: 1 },
+          right: { region: "concrete", tilesU: 1, tilesV: 1 },
+        }), 0, by + totalH, bd * 0.5 - 0.12, false);
+        if (rr() < 0.74) {
+          const extH = 1.85 + rr() * 0.45;
+          addAtlas(createFacadeAtlasBox(scene, `townShopTin_${bId}`, {
+            width: bw - 0.85, height: extH, depth: bd * 0.50,
+            front: { region: roofMetal, tilesU: 2, tilesV: 1 },
+            back: { region: roofMetal, tilesU: 2, tilesV: 1 },
+            left: { region: roofMetal, tilesU: 2, tilesV: 1 },
+            right: { region: roofMetal, tilesU: 2, tilesV: 1 },
+            top: { region: roofMetal, tilesU: 2, tilesV: 2 },
+          }), (rr() - 0.5) * 0.4, by + totalH, -bd * 0.13);
+        }
+        if (rr() < 0.55) {
+          addAtlas(createFacadeAtlasBox(scene, `townShopTank_${bId}`, {
+            width: 0.88, height: 1.15, depth: 0.88,
+            front: { region: "metalBlue", tilesU: 1, tilesV: 1 },
+            back: { region: "metalBlue", tilesU: 1, tilesV: 1 },
+            left: { region: "metalBlue", tilesU: 1, tilesV: 1 },
+            right: { region: "metalBlue", tilesU: 1, tilesV: 1 },
+            top: { region: "concrete", tilesU: 1, tilesV: 1 },
+          }), (rr() < 0.5 ? -1 : 1) * (bw * 0.30), by + totalH, -bd * 0.34, false);
+        }
+
+        // Dense overlapping glowing Traditional-Chinese 招牌 signboards (horizontal + vertical)
+        const signIdx = Math.floor(rr() * 997);
+        const mainSpec = TOWN_SHOP_SIGNS[(signIdx + k * 3 + town.id.length * 5) % TOWN_SHOP_SIGNS.length];
         const signFaceYaw = Math.atan2(svx, svz);
-        const signC = at((rr() - 0.5) * bw * 0.25, -0.09);
-        const hSign = MeshBuilder.CreatePlane(`townShopSign_${town.id}_${i}`, { width: Math.min(bw * 0.9, 5.2), height: 1.15 }, scene);
-        hSign.position.set(signC.x, by + 3.86, signC.z);
+        const [hsX, hsZ] = worldOf(0, bd * 0.5 + 0.12);
+        const hSign = MeshBuilder.CreatePlane(`townShopSign_${bId}`, { width: Math.min(bw * 0.92, 4.95), height: 1.08 }, scene);
+        hSign.position.set(hsX, by + groundH + 0.64, hsZ);
         hSign.rotation.y = signFaceYaw;
-        signAtlas.applySlot(hSign, `shop:${signSpec.bg}:${signSpec.text}`, (ctx, w, h) => drawShopSignSpec(ctx, w, h, signSpec));
-        this.shopSignTexts.add(signSpec.text);
+        signAtlas.applySlot(hSign, `shop:${mainSpec.bg}:${mainSpec.text}`, (ctx, w, h) => drawShopSignSpec(ctx, w, h, mainSpec));
+        this.shopSignTexts.add(mainSpec.text);
         meshes.push(hSign);
 
-        // Vertical protruding shop sign (visible from both driving directions)
-        const vspec = TOWN_SHOP_SIGNS[(Math.floor(rr() * 997) + i * 7 + 11) % TOWN_SHOP_SIGNS.length];
-        const vAlong = (i % 2 === 0 ? 1 : -1) * (bw / 2 - 0.55);
-        const vC = at(vAlong, -0.42);
+        if (rr() < 0.66) {
+          const spec2 = TOWN_SHOP_SIGNS[(signIdx + k * 5 + 11) % TOWN_SHOP_SIGNS.length];
+          const [s2x, s2z] = worldOf((rr() - 0.5) * bw * 0.22, bd * 0.5 + 0.16);
+          const s2 = MeshBuilder.CreatePlane(`townShopSign2_${bId}`, { width: Math.min(bw * 0.62, 3.2), height: 0.72 }, scene);
+          s2.position.set(s2x, by + groundH + 1.62, s2z);
+          s2.rotation.y = signFaceYaw;
+          signAtlas.applySlot(s2, `shop:${spec2.bg}:${spec2.text}`, (ctx, w, h) => drawShopSignSpec(ctx, w, h, spec2));
+          this.shopSignTexts.add(spec2.text);
+          meshes.push(s2);
+        }
+
+        const vspec = TOWN_SHOP_SIGNS[(signIdx + k * 7 + 5) % TOWN_SHOP_SIGNS.length];
+        const vAlong = (k % 2 === 0 ? 1 : -1) * (bw * 0.5 - 0.42);
+        const [vsX, vsZ] = worldOf(vAlong, bd * 0.5 + 0.42);
         for (const faceFlip of [0, Math.PI]) {
-          const vSign = MeshBuilder.CreatePlane(`townShopVSign_${town.id}_${i}_${faceFlip ? "b" : "a"}`, { width: 0.74, height: 2.45 }, scene);
-          vSign.position.set(vC.x + (faceFlip ? 0.015 : -0.015), by + 4.72, vC.z);
+          const vSign = MeshBuilder.CreatePlane(`townShopVSign_${bId}_${faceFlip ? "b" : "a"}`, { width: 0.78, height: 2.55 }, scene);
+          vSign.position.set(vsX + (faceFlip ? 0.015 : -0.015), by + groundH + 1.12, vsZ);
           vSign.rotation.y = samp.yaw + faceFlip;
           signAtlas.applySlot(vSign, `shop:${vspec.bg}:${vspec.text}`, (ctx, w, h) => drawShopSignSpec(ctx, w, h, { ...vspec, vertical: true }));
           this.shopSignTexts.add(vspec.text);
           meshes.push(vSign);
         }
       }
+    }
 
-      // Instanced parked scooters along the town arcades/sidewalks (favors towns, zero extra draw call class)
-      const scooterStep = IS_LOW ? 13 : 7.4;
-      for (let sPos = spanStart + 6; sPos <= spanEnd - 6; sPos += scooterStep * (0.7 + rr() * 0.6)) {
-        const samp = this.map.graph.sampleEdgeAtS(edge, sPos);
-        for (const side of [-1, 1] as const) {
-          if (rr() < 0.42) continue;
-          const nx = side === 1 ? samp.lx : samp.rx;
-          const nz = side === 1 ? samp.lz : samp.rz;
-          const lat = edge.asphaltHalfWidth + edge.shoulderWidth + 1.35;
-          const px = samp.x + nx * lat + samp.tx * (rr() - 0.5) * 2.2;
-          const pz = samp.z + nz * lat + samp.tz * (rr() - 0.5) * 2.2;
-          if (Math.floor(px / CHUNK_SIZE_M) !== cx || Math.floor(pz / CHUNK_SIZE_M) !== cz) continue;
-          if (px > this.map.coastXAtZ(pz) - 40) continue;
-          if (onPadSurface(px, pz)) continue;
-          const py = Math.max(samp.y - 0.3, Math.min(samp.y + 0.5, this.field.getTerrainHeight(px, pz)));
-          // Scooters parked mostly parallel to the arcade, some angled
-          const yaw = samp.yaw + (side === 1 ? 0 : Math.PI) + (rr() - 0.5) * 0.35;
-          pushMatrix(scooterMats, px, py + 0.04, pz, yaw, 1, 1, 1);
-          this.townScooterByTown.set(town.id, (this.townScooterByTown.get(town.id) ?? 0) + 1);
-        }
+    // ---- Textured Phase 8 beveled scooter GLB clusters parked along sidewalks/arcades ----
+    const scooterStep = IS_LOW ? 12 : 6.6;
+    for (let sPos = spanStart + 5; sPos <= spanEnd - 5; sPos += scooterStep * (0.72 + rrSidewalk() * 0.55)) {
+      const samp = this.map.graph.sampleEdgeAtS(edge, sPos);
+      for (const side of [-1, 1] as const) {
+        if (rrSidewalk() < 0.32) continue;
+        const nx = side === 1 ? samp.lx : samp.rx;
+        const nz = side === 1 ? samp.lz : samp.rz;
+        // Clusters on the sidewalk edge (some tucked under the 騎樓 arcade)
+        const lat = edge.asphaltHalfWidth + edge.shoulderWidth + (rrSidewalk() < 0.42 ? 3.25 : 1.72);
+        const px = samp.x + nx * lat + samp.tx * (rrSidewalk() - 0.5) * 2.2;
+        const pz = samp.z + nz * lat + samp.tz * (rrSidewalk() - 0.5) * 2.2;
+        if (Math.floor(px / CHUNK_SIZE_M) !== cx || Math.floor(pz / CHUNK_SIZE_M) !== cz) continue;
+        if (px > this.map.coastXAtZ(pz) - 38) continue;
+        if (onPadSurface(px, pz)) continue;
+        const yaw = samp.yaw + (side === 1 ? 0 : Math.PI) + (rrSidewalk() - 0.5) * 0.32;
+        pushMatrix(scooterMats, px, samp.y + 0.17, pz, yaw, 0.94, 0.94, 0.94);
+        this.townScooterByTown.set(town.id, (this.townScooterByTown.get(town.id) ?? 0) + 1);
       }
     }
 
+    void reg;
     void concMat;
     void steelMat;
     return { meshes, shadowCasters, scooterMats };
@@ -3359,6 +3733,8 @@ export class ChunkStreamer {
       // steep cliff faces (>40°) are excluded so trees never sprout out of rock walls.
       const treeSlope = this.field.getTerrainNormal(tx, tz, 5).slopeDeg;
       if (shouldDiscardFoliage(this.pavingMask, tx, tz, treeSlope, true)) return;
+      if (treeSlope > 38) return;
+      if (this.field.queryDepotOrServicePad(tx, tz)) return;
       // Phase-5c per-instance hue/value tint (+/-15% value, warm/cool hue drift)
       // kills any clone look across thin-instanced trees!
       const shade = 0.85 + r() * 0.30;
@@ -3380,8 +3756,9 @@ export class ChunkStreamer {
     };
 
     const pushTuft = (tx: number, ty: number, tz: number, sc: number, kind: "tuft" | "scrub" = "tuft") => {
-      // Phase 7: zero grass, weeds or shrubs on any paved cell.
+      // Phase 7/9: zero grass, weeds or shrubs on any paved cell or depot/fuel pad terrace.
       if (shouldDiscardFoliage(this.pavingMask, tx, tz, 0, false)) return;
+      if (this.field.queryDepotOrServicePad(tx, tz)) return;
       const shade = 0.78 + r() * 0.26;
       const warm = (r() - 0.5) * 0.18;
       const tuftY = this.sampleVisualTerrainHeight(tx, tz, gridCell);
@@ -3457,9 +3834,10 @@ export class ChunkStreamer {
           } else {
             // 台11線 inland slope: dense screwpine, bamboo, banyan & acacia!
             const roll = r();
-            if (lat < latMin + 3.5 && roll < 0.55) pushTree(r() < 0.5 ? "bamboo" : "screwpine", tx, ty, tz, 0.90 + r() * 0.55);
-            else if (roll < 0.72) pushTree("banyan", tx, ty, tz, 1.0 + r() * 0.72);
-            else if (roll < 0.90) pushTree("acacia", tx, ty, tz, 1.0 + r() * 0.65);
+            if (lat < latMin + 3.5 && roll < 0.48) pushTree(r() < 0.5 ? "bamboo" : "screwpine", tx, ty, tz, 0.90 + r() * 0.55);
+            else if (roll < 0.66) pushTree("palm", tx, ty, tz, 0.86 + r() * 0.35);
+            else if (roll < 0.80) pushTree("banyan", tx, ty, tz, 1.0 + r() * 0.72);
+            else if (roll < 0.92) pushTree("acacia", tx, ty, tz, 1.0 + r() * 0.65);
             else pushTree("betelPalm", tx, ty, tz, 0.90 + r() * 0.42);
           }
         }
@@ -3608,8 +3986,10 @@ export class ChunkStreamer {
         if (tn.slopeDeg > 43) continue;
 
         const roll = r();
-        if (nearCoast && ty < 22 && roll < 0.38) {
+        if (nearCoast && ty < 22 && roll < 0.30) {
           pushTree("screwpine", tx, ty, tz, 0.92 + r() * 0.58);
+        } else if (nearCoast && roll < 0.44) {
+          pushTree("palm", tx, ty, tz, 0.88 + r() * 0.40);
         } else if (nearCoast && roll < 0.58) {
           pushTree("betelPalm", tx, ty, tz, 0.92 + r() * 0.45);
         } else if (roll < 0.48) {
@@ -3633,6 +4013,8 @@ export class ChunkStreamer {
     const riprapAll: number[] = [];
     const barnAll: number[] = [];
     const scooterAll: number[] = [];
+    const townLampAll: number[] = [];
+    for (let i = 0; i < this.externalScooterMats.length; i++) scooterAll.push(this.externalScooterMats[i]);
 
     for (const [, ch] of this.builtChunks) {
       if (!ch.active) continue;
@@ -3645,6 +4027,7 @@ export class ChunkStreamer {
       for (let i = 0; i < ch.riprapMats.length; i++) riprapAll.push(ch.riprapMats[i]);
       for (let i = 0; i < ch.barnMats.length; i++) barnAll.push(ch.barnMats[i]);
       for (let i = 0; i < ch.scooterMats.length; i++) scooterAll.push(ch.scooterMats[i]);
+      for (let i = 0; i < ch.townLampMats.length; i++) townLampAll.push(ch.townLampMats[i]);
     }
 
     this.foliageSystem.rebuildForPosition(viewerX, viewerZ, activeFoliage, true, activeTufts);
@@ -3663,7 +4046,21 @@ export class ChunkStreamer {
     applyBuf(this.tetrapodMaster, tetraAll, true);
     applyBuf(this.riprapMaster, riprapAll, true);
     applyBuf(this.farmBarnMaster, barnAll, true);
+    applyBuf(this.townStreetlightMaster, townLampAll, true);
     applyBuf(this.parkedScooterMaster, scooterAll, true);
+    if (scooterAll.length > 0) {
+      const n = scooterAll.length / 16;
+      const colBuf = new Float32Array(n * 4);
+      const palette = [
+        [0.86, 0.88, 0.90], [0.78, 0.16, 0.14], [0.18, 0.46, 0.78], [0.90, 0.74, 0.22],
+        [0.78, 0.82, 0.84], [0.25, 0.55, 0.34], [0.94, 0.94, 0.92], [0.34, 0.36, 0.40],
+      ];
+      for (let i = 0; i < n; i++) {
+        const c = palette[(i * 7 + 3) % palette.length];
+        colBuf[i * 4] = c[0]; colBuf[i * 4 + 1] = c[1]; colBuf[i * 4 + 2] = c[2]; colBuf[i * 4 + 3] = 1;
+      }
+      this.parkedScooterMaster.thinInstanceSetBuffer("color", colBuf, 4, true);
+    }
     applyBuf(this.streetlampGlowMaster, lampAll, this.streetlampGlowMaster.isEnabled());
   }
 
@@ -3676,6 +4073,7 @@ export class ChunkStreamer {
       this.tetrapodMaster,
       this.riprapMaster,
       this.farmBarnMaster,
+      this.townStreetlightMaster,
     ];
     for (const [, ch] of this.builtChunks) {
       if (!ch.active) continue;
@@ -3731,14 +4129,17 @@ export class ChunkStreamer {
     return MaterialRegistry.forScene(this.scene).disposeUnused([this.terrainMat, this.streetlampGlowMat, this.activeBayMat]);
   }
 
-  getTownStats(): { uniqueShopSigns: number; parkedScooters: number; speedSignTowns: number; crosswalkTowns: number } {
+  getTownStats(): { uniqueShopSigns: number; shopSignNames: string[]; parkedScooters: number; speedSignTowns: number; crosswalkTowns: number; crosswalkBars: number; stopBars: number } {
     let scooters = 0;
     for (const n of this.townScooterByTown.values()) scooters += n;
     return {
       uniqueShopSigns: this.shopSignTexts.size,
+      shopSignNames: [...this.shopSignTexts],
       parkedScooters: scooters,
       speedSignTowns: this.townSpeedSignTowns.size,
       crosswalkTowns: this.townCrosswalkTowns.size,
+      crosswalkBars: [...this.townCrosswalkBarCounts.values()].reduce((a, b) => a + b, 0),
+      stopBars: [...this.townStopBarCounts.values()].reduce((a, b) => a + b, 0),
     };
   }
 

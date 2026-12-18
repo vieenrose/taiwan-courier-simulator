@@ -28,6 +28,7 @@ import {
 } from "@babylonjs/core";
 import { wrapAngle, worldRightFromYaw } from "../engine/coords";
 import { MaterialRegistry } from "../engine/materialRegistry";
+import { SignAtlas } from "../engine/signAtlas";
 import { bakeHexToVertex } from "../engine/meshOptimizer";
 import { SIM_CONFIG } from "../sim";
 import type { RoadGraph, RoadEdge, RoadNode } from "./roadGraph";
@@ -302,6 +303,8 @@ export class TrafficLightSystem {
   private readonly redLensMaster: Mesh;
   private readonly amberLensMaster: Mesh;
   private readonly greenLensMaster: Mesh;
+  private streetPlateMesh: Mesh | null = null;
+  private streetPlateCount = 0;
 
   private readonly redBuf: Float32Array;
   private readonly amberBuf: Float32Array;
@@ -326,7 +329,86 @@ export class TrafficLightSystem {
     this.greenLensMaster = green;
 
     this.populateStaticPoles();
+    this.buildStreetNamePlates(graph);
     this.syncLensStates(true);
+  }
+
+  /**
+   * Phase 9: small bilingual Traditional-Chinese + English street-name plates
+   * suspended under each cantilevered signal boom (merged into 1 SignAtlas draw).
+   */
+  private buildStreetNamePlates(graph: RoadGraph): void {
+    const scene = this.scene;
+    const atlas = SignAtlas.forScene(scene);
+    const apps = this.controller.approaches;
+    if (apps.length === 0) return;
+    const parts: Mesh[] = [];
+    for (const a of apps) {
+      const edge = graph.getEdge(a.edgeId);
+      let zh = "市區道路";
+      let en = "Town Road";
+      if (edge) {
+        if (edge.routeCode === "台11線") { zh = "台11線 東海岸公路"; en = "PROV. HWY 11 COASTAL"; }
+        else if (edge.routeCode === "台9線") { zh = "台9線 花東縱谷公路"; en = "PROV. HWY 9 RIFT VALLEY"; }
+        else if (edge.routeCode === "台30線") { zh = "台30線 玉長公路"; en = "PROV. HWY 30 YUCHANG"; }
+        else if (edge.routeCode === "台11甲") { zh = "台11甲 光豐公路"; en = "PROV. HWY 11A GUANGFENG"; }
+        else if (edge.routeCode === "connector") { zh = "聯絡道"; en = "DEPOT CONNECTOR"; }
+        else { zh = edge.nameZh.replace(/^台\d+線\s*/, ""); en = "EAST TAIWAN ROAD"; }
+      }
+      const right = worldRightFromYaw(a.travelYaw);
+      const fwdX = Math.sin(a.travelYaw), fwdZ = Math.cos(a.travelYaw);
+      const px = a.poleX + right.x * -2.95;
+      const pz = a.poleZ + right.z * -2.95;
+      const py = a.poleY - 0.05 + 5.20;
+      for (const flip of [0, Math.PI]) {
+        const plate = MeshBuilder.CreatePlane(`sigStreetPlate_${a.id}_${flip ? "b" : "a"}`, { width: 2.45, height: 0.50 }, scene);
+        plate.position.set(px + fwdX * (flip ? -0.035 : 0.035), py, pz + fwdZ * (flip ? -0.035 : 0.035));
+        plate.rotation.y = a.travelYaw + flip;
+        atlas.applySlot(plate, `street:${zh}:${en}`, (ctx, w, h) => {
+          ctx.fillStyle = "#0d5b47";
+          ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = "#f4f7f5";
+          ctx.lineWidth = 6;
+          ctx.strokeRect(5, 5, w - 10, h - 10);
+          ctx.fillStyle = "#ffffff";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          let fs = 44;
+          ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+          while (ctx.measureText(zh).width > w - 24 && fs > 20) {
+            fs -= 2;
+            ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+          }
+          ctx.fillText(zh, w / 2, h * 0.38);
+          ctx.font = "bold 19px system-ui,sans-serif";
+          ctx.fillStyle = "#d6efe4";
+          ctx.fillText(en, w / 2, h * 0.74);
+        });
+        plate.computeWorldMatrix(true);
+        plate.isPickable = false;
+        parts.push(plate);
+        this.streetPlateCount++;
+      }
+    }
+    if (parts.length > 0) {
+      const merged = parts.length > 1 ? Mesh.MergeMeshes(parts, true, true, undefined, false, false) : parts[0];
+      if (merged) {
+        merged.name = "trafficSignalStreetPlates";
+        merged.material = atlas.material;
+        merged.isPickable = false;
+        merged.receiveShadows = false;
+        merged.metadata = { ...(merged.metadata ?? {}), phase9StreetPlates: this.streetPlateCount };
+        this.streetPlateMesh = merged;
+      }
+    }
+  }
+
+  getPhase9Stats(): { streetPlates: number; hasStreetPlateMesh: boolean; horizontal3LampHeads: number } {
+    return {
+      streetPlates: this.streetPlateCount,
+      hasStreetPlateMesh: Boolean(this.streetPlateMesh),
+      horizontal3LampHeads: this.controller.approaches.length,
+    };
   }
 
   private buildPoleMaster(): Mesh {

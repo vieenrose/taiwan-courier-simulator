@@ -13,6 +13,7 @@ import {
 } from "../sim";
 import { atmospherePhaseName } from "../sky";
 import { QUALITY, HARDWARE_SCALING, IS_LOW, USE_ENV, qualityLabel, type Quality } from "../quality";
+import { shouldAbortDocking } from "../world/phase9Specs";
 import { clamp, wrapAngle, worldRightFromYaw } from "../engine/coords";
 import type { CameraRig, CameraMode, CabSeatConfig } from "../engine/cameraRig";
 import type { IAudioEngine, VehicleCameraAnchor } from "./interfaces";
@@ -547,6 +548,7 @@ export class SimSession {
     }
 
     this.syncCargoMass();
+    this.abortDockingIfOutside(true);
     this.recomputeActiveRoute(true);
     cameraRig.snapChase(this.cameraAnchor());
     renderPipeline.shadowManager.markDirty();
@@ -1870,6 +1872,12 @@ export class SimSession {
         refuelActive: this.holdKind === "fuel",
         depots: Array.from(world.chunkStreamer.depotDebug.entries()).map(([id, v]) => ({ id, ...v })),
         townStats: { ...world.chunkStreamer.getTownStats(), garageLotDepots: world.chunkStreamer.getGarageLotDepots() },
+        phase9: {
+          chunk: world.chunkStreamer.getPhase9Stats(),
+          poi: world.poiSystem.getState(),
+          foliageSnap: world.chunkStreamer.getFoliageSnapStats(),
+          terrainSplatMaterial: world.chunkStreamer.getTerrainMaterialName(),
+        },
         paving: world.chunkStreamer.getPavingStats(),
         signAtlas: SignAtlas.forScene(scene).getStats(),
         speedLimitKmh: this.currentSpeedLimitKmh,
@@ -2071,7 +2079,7 @@ export class SimSession {
     const sel = this.deps.profile.data.settings.quality;
     this.deps.hud.setLowfxNote(sel !== boot
       ? `⚠ 畫質變更將在重新整理後套用（目前 ${qualityLabel(boot)} → 下次 ${qualityLabel(sel)}）— takes effect on reload`
-      : `目前畫質 Preset: ${qualityLabel(boot)}${boot === "low" ? " (old lowfx path)" : boot === "high" ? " (PBR + HDR IBL + 3-cascade CSM + SSAO)" : " (PBR + HDR IBL + 2-cascade CSM)"}.`);
+      : `目前畫質 Preset: ${qualityLabel(boot)}${boot === "low" ? " (old lowfx path)" : boot === "high" ? " (PBR + HDR IBL + 2-cascade 2048 CSM + SSAO)" : " (PBR + HDR IBL + 2-cascade CSM)"}.`);
   }
 
   private handlePadEdgeActions(): void {
@@ -2234,30 +2242,30 @@ export class SimSession {
       }
     }
 
-    // Depot yard turn-in / pull-out: the rig sweeps across BOTH lanes, so yield to any MOVING AI vehicle
-    // closing on us. AI that already stopped for the rig (speed ~0) is ignored, so the two never deadlock.
+    // Depot apron / yard pull-out gate (Phase 9):
+    // Yield ONLY while the rig is still clearly off the carriageway (yard apron / gravel
+    // shoulder), checking traffic approaching our merge point in the target-side lane.
+    // Once on the asphalt, commit cleanly — the previous check gated on `latFromAiPath < 4.5`
+    // and could brake to a stop in the live lane in front of an approaching AI vehicle.
     let nearDepotYard = false;
     for (const d of this.deps.world.depots) {
       if (Math.hypot(d.zoneCenter.x - truck.x, d.zoneCenter.z - truck.z) < 75) { nearDepotYard = true; break; }
     }
-    if (nearDepotYard && distZone > 12) {
+    if (nearDepotYard && distZone > 14) {
       const rqYard = this.deps.world.queryRoadGraph(truck.x, truck.z);
-      const turningAcrossRoad = !rqYard || rqYard.distance > 4.2 || Math.abs(diff) > 0.38;
-      if (turningAcrossRoad) {
+      if (rqYard && rqYard.distance > rqYard.asphaltHalfWidth + 0.85) {
+        const laneSide = Math.sign(rqYard.lateralOffset) || 1;
+        const mergeX = rqYard.point.x, mergeZ = rqYard.point.z;
         for (const v of this.deps.world.traffic) {
           if (v.speed < 0.8) continue;
-          const rx = truck.x - v.pos.x;
-          const rz = truck.z - v.pos.z;
-          const dist = Math.hypot(rx, rz);
-          if (dist > 34) continue;
           const vfX = Math.sin(v.yaw);
           const vfZ = Math.cos(v.yaw);
-          const aheadOfAi = rx * vfX + rz * vfZ;
-          const latFromAiPath = Math.abs(rx * vfZ - rz * vfX);
-          if (aheadOfAi > 0.5 && latFromAiPath < 4.5) {
-            desiredSpeed = 0;
-            break;
-          }
+          const dToMerge = (mergeX - v.pos.x) * vfX + (mergeZ - v.pos.z) * vfZ;
+          if (dToMerge < -5 || dToMerge > 58) continue;
+          const vq = this.deps.world.queryRoadGraph(v.pos.x, v.pos.z);
+          if (vq && vq.edge.id === rqYard.edge.id && Math.sign(vq.lateralOffset || 0) !== laneSide) continue;
+          const arrivalSec = Math.max(0, dToMerge) / Math.max(v.speed, 0.5);
+          if (arrivalSec < 2.4) { desiredSpeed = 0; break; }
         }
       }
     }
@@ -2858,7 +2866,11 @@ export class SimSession {
         this.truckDamagePct = clampPct(this.truckDamagePct + dmg);
         this.damageCooldownSec = 1;
         let extra = "";
-        if (this.isLoadedNow()) {
+        // Phase 9: light AI traffic contact (sedan/scooter/bus bump) cannot damage the 30 t
+        // secured cargo load — only barrier/structure impacts transfer cargo damage. This
+        // keeps autopilot deliveries deterministic even when AI traffic grazes the rig.
+        const trafficContact = teleNow.hitKind === "traffic";
+        if (this.isLoadedNow() && !trafficContact) {
           const fragMult = fragileDamageMultiplier(
             this.deps.profile.data.career.skills,
             this.jobs.getState().modifiers,
@@ -2998,7 +3010,21 @@ export class SimSession {
     this.syncVehicleToProfile();
   }
 
+  /** Phase 9: reset docking state + HUD banner whenever leaving the depot / teleporting away. */
+  private abortDockingIfOutside(force = false): void {
+    const job = this.jobs.getState();
+    if (job.phase !== "docking") return;
+    const truck = this.deps.truck;
+    const outside = force || shouldAbortDocking(job.phase, truck.x, truck.z, job.to, job.activeDockBay);
+    if (!outside) return;
+    if (this.jobs.abortDocking()) {
+      this.deps.hud.dockingModal.setChoiceOpen(false);
+      this.deps.world.setActiveDockingBay(null, "#ffb32c");
+    }
+  }
+
   private updateHud(tele: TruckTelemetry): void {
+    this.abortDockingIfOutside();
     const { world, truck, hud, cameraRig, profile } = this.deps;
     const job = this.jobs.getState();
     const target = this.targetDepotFor(job);

@@ -291,7 +291,7 @@ export interface RenderPipelineBundle {
 /**
  * Phase-5 Unified Photographic Rendering, Lighting, Shadow, 24h Day/Night & Rain Pipeline:
  *  - Real baked prefiltered `.env` HDR IBL (`public/env/taiwan-coast.env`)
- *  - Crisp CascadedShadowGenerator (`darkness = 0`, 3 cascades High / 2 cascades Medium, 2048/1024, PCF)
+ *  - Crisp CascadedShadowGenerator (`darkness = 0`, 2 tight cascades High (2048px) / 2 cascades Medium (1024px), PCF)
  *    casting clearly visible angled shadows from tractor, trailer, trees, poles, buildings, containers & bridges
  *  - ACES Filmic tone mapping + subtle Bloom (threshold 0.85) + 3D subtropical Color Grading LUT (.3dl)
  *  - Half-res SSAO2 (High) for crisp wheel, chassis, building & cockpit contact occlusion
@@ -355,13 +355,14 @@ export async function createRenderPipeline(
   // NOTE: Intentionally NO shadowless `fillA` directional light — in Phase 0–4 `fillA` fired from
   // the opposite direction and erased cast sun shadows on asphalt and depot aprons!
 
-  // Stabilized Cascaded Shadow Generator (2 cascades Medium 1024px, 3 cascades High 1536px — crisp & fast!)
+  // Stabilized Cascaded Shadow Generator (2 cascades High 2048px, 2 cascades Medium 1024px — crisp & within budget!)
   let csm: CascadedShadowGenerator | null = null;
   let shadowDistanceM = IS_HIGH ? 280 : 225;
-  const mapSize = IS_HIGH ? 1536 : 1024;
+  const mapSize = IS_HIGH ? 2048 : 1024;
   if (USE_SHADOWS) {
     csm = new CascadedShadowGenerator(mapSize, sun);
-    csm.numCascades = IS_HIGH ? 3 : 2;
+    // Phase 9: 2 tight 2048px cascades on High keep shadows crisp while cutting 1 full shadow pass (budget target <300 draws)
+    csm.numCascades = 2;
     csm.stabilizeCascades = true;
     // Phase-5b longer logarithmic cascade split (~280 m High / ~225 m Medium)
     // with a softer blend band so shadows fade out instead of popping at the edge.
@@ -380,8 +381,8 @@ export async function createRenderPipeline(
   }
 
   const shadowManager = new ShadowCasterManager(csm, {
-    cullRadius: IS_HIGH ? 235 : 195,
-    maxActiveCasters: IS_HIGH ? 30 : 28,
+    cullRadius: IS_HIGH ? 225 : 185,
+    maxActiveCasters: IS_HIGH ? 26 : 24,
   });
 
   // Post-processing: ACES Filmic + subtle Bloom + 3D Subtropical Color Grading LUT + FXAA (Medium/High); SSAO2 (High)

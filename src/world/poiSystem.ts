@@ -14,9 +14,8 @@
  * emissive vertex-colour, SignAtlas DynamicTexture plane batch, additive glow
  * batch, lightbar halves) to stay inside the <350 draws / <90 materials budget.
  */
-import { Scene, Mesh, MeshBuilder, Vector3, VertexData, VertexBuffer, Color3, StandardMaterial, TransformNode, Quaternion } from "@babylonjs/core";
+import { Scene, Mesh, MeshBuilder, Vector3, VertexData, VertexBuffer, Color3, StandardMaterial, TransformNode, Quaternion, DynamicTexture, Texture } from "@babylonjs/core";
 import type { AssetManager } from "../engine/assetManager";
-import { getPhase8AtlasMaterial } from "../engine/phase8Atlas";
 import type { EastTaiwanMapData } from "./eastTaiwanMap";
 import type { TerrainField } from "./terrainField";
 import { bakeHexToVertex } from "../engine/meshOptimizer";
@@ -25,6 +24,8 @@ import { SignAtlas } from "../engine/signAtlas";
 import { getTunnelLightMaterial, getTunnelLightPoolMaterial } from "./roadMeshBuilder";
 import { USE_PBR } from "../quality";
 import { stationFuelPriceNTperLitre } from "../career/phase6";
+import { computeNightMarketFrontage } from "./phase9Specs";
+import { getPhase8AtlasMaterial } from "../engine/phase8Atlas";
 
 function mulberry32(seed: number) {
   return () => {
@@ -106,6 +107,13 @@ export interface PoiStateSnapshot {
   signBackCount: number;
   /** Phase-8: double-sided 區間測速 gantry faces (entry front/reverse + exit front/reverse). */
   avgGantrySignCount: number;
+  /** Phase-9 roadside cab-view night market frontage diagnostics. */
+  nightMarketStalls: number;
+  nightMarketArches: number;
+  nightMarketFrontageCount: number;
+  nightMarketPatronCards: number;
+  nightMarketScooters: number;
+  nightMarketGlowOnRoad: boolean;
 }
 
 export interface PoiSystem {
@@ -113,6 +121,8 @@ export interface PoiSystem {
   tolls: TollDef[];
   checkpoints: CheckpointDef[];
   nightMarkets: NightMarketDef[];
+  /** Phase-9 parked scooter cluster poses along night market curbs (fed to GLB ThinInstance pool). */
+  nightMarketScooters: { x: number; y: number; z: number; yaw: number }[];
   speedWarnings: SpeedWarningDef[];
   avgSpeedZones: AvgSpeedZoneDef[];
   /** Flash the patrol-car lightbars (called by SimSession during a pull-over). */
@@ -170,6 +180,171 @@ function createDiamondPlate(scene: Scene, name: string, size: number): Mesh {
   vd.indices = indices;
   vd.applyToMesh(mesh, false);
   return mesh;
+}
+
+/** Phase 9: alpha-cutout illustrated night-market patron billboard atlas (2x2 poses, 1 material). */
+function getNightMarketPatronMaterial(scene: Scene): StandardMaterial {
+  return MaterialRegistry.forScene(scene).getOrCreate("nightMarketPatronCardMat", () => {
+    const S = 512;
+    const tex = new DynamicTexture("nightMarketPatronAtlasTex", { width: S, height: S }, scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, S, S);
+    const r = mulberry32(90517);
+    const shirts = ["#c9573c", "#3f7f92", "#d7a63e", "#5c8a52", "#8f5fa8", "#d9d2c2"];
+    const pants = ["#2f3d4a", "#3b3b42", "#4a4038", "#27343b"];
+    // 2x2 cells: 4 distinct illustrated walking/standing patrons (never blocky cube-men).
+    for (let cell = 0; cell < 4; cell++) {
+      const ox = (cell % 2) * 256;
+      const oy = Math.floor(cell / 2) * 256;
+      const cx = ox + 128;
+      const baseY = oy + 246;
+      const shirt = shirts[(cell * 2 + 1) % shirts.length];
+      const pantsCol = pants[cell % pants.length];
+      // Soft contact shadow
+      ctx.fillStyle = "rgba(12,10,8,0.35)";
+      ctx.beginPath(); ctx.ellipse(cx, baseY - 4, 46, 12, 0, 0, Math.PI * 2); ctx.fill();
+      // Legs / shoes
+      ctx.fillStyle = pantsCol;
+      ctx.beginPath();
+      ctx.moveTo(cx - 23, baseY - 96); ctx.lineTo(cx - 6, baseY - 96);
+      ctx.lineTo(cx - 9, baseY - 12); ctx.lineTo(cx - 26, baseY - 12);
+      ctx.closePath(); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx + 4, baseY - 96); ctx.lineTo(cx + 21, baseY - 96);
+      ctx.lineTo(cx + 27, baseY - 12); ctx.lineTo(cx + 10, baseY - 12);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#25282c";
+      ctx.beginPath(); ctx.ellipse(cx - 20, baseY - 8, 17, 8, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx + 22, baseY - 8, 17, 8, 0, 0, Math.PI * 2); ctx.fill();
+      // Torso / shirt with sleeve highlights
+      ctx.fillStyle = shirt;
+      ctx.beginPath();
+      ctx.moveTo(cx - 34, baseY - 186);
+      ctx.quadraticCurveTo(cx, baseY - 205, cx + 34, baseY - 186);
+      ctx.lineTo(cx + 29, baseY - 92);
+      ctx.lineTo(cx - 29, baseY - 92);
+      ctx.closePath(); ctx.fill();
+      // Arms
+      ctx.fillStyle = shirt;
+      ctx.beginPath();
+      ctx.moveTo(cx - 33, baseY - 178); ctx.lineTo(cx - 50, baseY - 118);
+      ctx.lineTo(cx - 37, baseY - 110); ctx.lineTo(cx - 24, baseY - 160);
+      ctx.closePath(); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx + 33, baseY - 178); ctx.lineTo(cx + 50, baseY - 122);
+      ctx.lineTo(cx + 37, baseY - 112); ctx.lineTo(cx + 24, baseY - 160);
+      ctx.closePath(); ctx.fill();
+      // Hands
+      ctx.fillStyle = "#e2b48f";
+      ctx.beginPath(); ctx.arc(cx - 45, baseY - 112, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + 45, baseY - 116, 9, 0, Math.PI * 2); ctx.fill();
+      // Shopping bag / skewer in hand for some cells
+      if (cell % 2 === 0) {
+        ctx.fillStyle = cell === 0 ? "#f1e4c6" : "#d95a42";
+        ctx.fillRect(cx + 42, baseY - 96, 26, 36);
+        ctx.strokeStyle = "#7a5a3a"; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(cx + 55, baseY - 96, 9, Math.PI, 0); ctx.stroke();
+      } else {
+        ctx.strokeStyle = "#d9c39c"; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(cx - 45, baseY - 112); ctx.lineTo(cx - 48, baseY - 160); ctx.stroke();
+        ctx.fillStyle = "#9a5a2e"; ctx.beginPath(); ctx.arc(cx - 48, baseY - 164, 8, 0, Math.PI * 2); ctx.fill();
+      }
+      // Neck + head + hair
+      ctx.fillStyle = "#ddb08b";
+      ctx.fillRect(cx - 9, baseY - 206, 18, 20);
+      ctx.beginPath(); ctx.ellipse(cx, baseY - 222, 22, 25, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = cell % 3 === 0 ? "#2b2320" : "#3a2a22";
+      ctx.beginPath(); ctx.arc(cx, baseY - 230, 23, Math.PI * 1.02, Math.PI * 1.98); ctx.fill();
+      if (cell === 2) {
+        // Sun hat
+        ctx.fillStyle = "#e8d6a8";
+        ctx.beginPath(); ctx.ellipse(cx, baseY - 242, 34, 9, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(cx, baseY - 246, 20, Math.PI, 0); ctx.fill();
+      }
+      // Subtle warm rim-light outline
+      ctx.strokeStyle = "rgba(255,228,178,0.35)";
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx - 33, baseY - 184); ctx.lineTo(cx - 29, baseY - 92); ctx.stroke();
+    }
+    tex.hasAlpha = true;
+    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    tex.anisotropicFilteringLevel = 4;
+    tex.update();
+
+    const mat = new StandardMaterial("nightMarketPatronCardMat", scene);
+    mat.diffuseTexture = tex;
+    mat.useAlphaFromDiffuseTexture = true;
+    mat.alphaCutOff = 0.42;
+    mat.emissiveTexture = tex;
+    mat.emissiveColor = new Color3(0.52, 0.44, 0.34);
+    mat.diffuseColor = new Color3(1, 1, 1);
+    mat.specularColor = new Color3(0.02, 0.02, 0.02);
+    mat.backFaceCulling = false;
+    mat.maxSimultaneousLights = 4;
+    return mat;
+  });
+}
+
+function patronCellUV(idx: number): { u0: number; v0: number; u1: number; v1: number } {
+  const col = idx % 2;
+  const row = Math.floor(idx / 2) % 2;
+  // DynamicTexture invertY=true: canvas y=0 maps to v=1
+  return {
+    u0: col * 0.5 + 0.012,
+    u1: (col + 1) * 0.5 - 0.012,
+    v0: 1 - (row + 1) * 0.5 + 0.012,
+    v1: 1 - row * 0.5 - 0.012,
+  };
+}
+
+/** Simple bright illustrated food icons for night-market lightboxes. */
+function drawFoodIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, kind: string): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (kind === "bowl" || kind === "noodle" || kind === "tofu") {
+    ctx.fillStyle = "#f4ead4";
+    ctx.beginPath();
+    ctx.moveTo(-r, -r * 0.2);
+    ctx.quadraticCurveTo(0, r * 1.25, r, -r * 0.2);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#8a4a22"; ctx.lineWidth = Math.max(2, r * 0.14);
+    ctx.beginPath(); ctx.moveTo(-r * 0.8, -r * 0.2); ctx.lineTo(r * 0.8, -r * 0.2); ctx.stroke();
+    ctx.fillStyle = kind === "tofu" ? "#c9852a" : "#e0a23a";
+    ctx.beginPath(); ctx.arc(0, -r * 0.22, r * 0.52, Math.PI, 0); ctx.fill();
+  } else if (kind === "skewer" || kind === "sausage") {
+    ctx.strokeStyle = "#e5c88f"; ctx.lineWidth = Math.max(2, r * 0.12);
+    ctx.beginPath(); ctx.moveTo(-r * 0.8, r * 0.8); ctx.lineTo(r * 0.75, -r * 0.75); ctx.stroke();
+    ctx.fillStyle = "#b5522e";
+    for (let k = 0; k < 3; k++) {
+      const t = -0.35 + k * 0.42;
+      ctx.beginPath(); ctx.ellipse(t * r, -t * r, r * 0.28, r * 0.20, Math.PI * 0.25, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (kind === "tea" || kind === "ball") {
+    ctx.fillStyle = "#f1e1bd";
+    ctx.beginPath(); ctx.moveTo(-r * 0.62, -r * 0.55); ctx.lineTo(r * 0.62, -r * 0.55); ctx.lineTo(r * 0.42, r * 0.85); ctx.lineTo(-r * 0.42, r * 0.85); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#c98a3a"; ctx.fillRect(-r * 0.56, -r * 0.2, r * 1.12, r * 0.85);
+    ctx.fillStyle = "#7a4a22";
+    for (let k = 0; k < 5; k++) {
+      ctx.beginPath(); ctx.arc(-r * 0.35 + k * r * 0.17, r * 0.48 + (k % 2) * r * 0.16, r * 0.09, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeStyle = "#ffd27a"; ctx.lineWidth = Math.max(2, r * 0.10);
+    ctx.beginPath(); ctx.moveTo(r * 0.15, -r * 0.55); ctx.lineTo(r * 0.42, -r * 1.15); ctx.stroke();
+  } else if (kind === "fish") {
+    ctx.fillStyle = "#8fc3d4";
+    ctx.beginPath(); ctx.ellipse(0, 0, r * 0.85, r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-r * 0.78, 0); ctx.lineTo(-r * 1.25, -r * 0.42); ctx.lineTo(-r * 1.25, r * 0.42); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#173a48"; ctx.beginPath(); ctx.arc(r * 0.42, -r * 0.1, r * 0.10, 0, Math.PI * 2); ctx.fill();
+  } else {
+    ctx.fillStyle = "#e35d44";
+    ctx.beginPath(); ctx.ellipse(0, -r * 0.1, r * 0.72, r * 0.52, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#ffd27a"; ctx.fillRect(-r * 0.18, -r * 0.02, r * 0.36, r * 0.14);
+    ctx.strokeStyle = "#ffd27a"; ctx.lineWidth = Math.max(1.5, r * 0.07);
+    for (let k = -1; k <= 1; k++) {
+      ctx.beginPath(); ctx.moveTo(k * r * 0.25, r * 0.42); ctx.lineTo(k * r * 0.35, r * 1.05); ctx.stroke();
+    }
+  }
+  ctx.restore();
 }
 
 export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: TerrainField): PoiSystem {
@@ -309,221 +484,368 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   // =========================================================================
   // 1) NIGHT MARKETS — paved perpendicular side street, lit 17:30–23:30
   // =========================================================================
+  const nightMarketScooters: { x: number; y: number; z: number; yaw: number }[] = [];
   const nightMarkets: NightMarketDef[] = [];
+  let nightMarketStallCount = 0;
+  let nightMarketArchCount = 0;
+  let nightMarketFrontageCount = 0;
+  let nightMarketPatronCards = 0;
   const marketSpecs = [
     { id: "nm_hualien", labelZh: "東大門夜市", edgeId: "e_ta11_hualien_yanliao", edgeS: 220, side: -1 as const },
     { id: "nm_taitung", labelZh: "鐵道藝術村夜市", edgeId: "e_ta11_dulan_fugang", edgeS: 300, side: -1 as const },
     { id: "nm_yuli", labelZh: "玉里夜市", edgeId: "e_ta9_yuli_chishang", edgeS: 180, side: 1 as const },
   ];
   const stallColors = ["#c2573b", "#2e7d6b", "#d9a441", "#7a4a8c", "#3b6ea5", "#b53a5e"];
+  const awningColors = ["#d95a42", "#e8c15a", "#3f8a70", "#d97f45", "#4a7ea8", "#c95a72"];
   const vendorNames = ["東山鴨頭", "烤肉串", "珍珠奶茶", "臭豆腐", "鹽酥雞", "大腸包小腸", "地瓜球", "炒麵", "撈金魚", "射氣球"];
   const vendorBg = ["#b7312c", "#195d8c", "#2f7d55", "#d58a1c", "#7a3d8c"];
+  const foodIcons = ["bowl", "skewer", "tea", "tofu", "fries", "sausage", "ball", "noodle", "fish", "balloon"];
   for (let mi = 0; mi < marketSpecs.length; mi++) {
     const ms = marketSpecs[mi];
     const edge = map.graph.getEdge(ms.edgeId)!;
     const base = roadside(map, ms.edgeId, ms.edgeS, ms.side, 0);
-    const ox = base.ox, oz = base.oz; // outward from highway
-    const tx = base.tx, tz = base.tz; // along highway
-    const sideStart = edge.asphaltHalfWidth + edge.shoulderWidth + 3.0;
-    const L = 50;
-    const W = 11;
-    const centerOut = sideStart + L / 2;
-    const padCx = base.x + ox * centerOut;
-    const padCz = base.z + oz * centerOut;
-    const padY = clampedY(padCx, padCz, base.y, 1.2);
-    const yawSide = Math.atan2(ox, oz); // local +Z = outward from highway
+    const ox = base.ox, oz = base.oz; // outward from highway toward the market frontage
+    const tx = base.tx, tz = base.tz; // along the highway
+    const roadEdge = edge.asphaltHalfWidth + edge.shoulderWidth;
+    const padStart = roadEdge + 1.05;
+    const L = 58;
+    const W = 12.2;
+    const layout = computeNightMarketFrontage(L, 11);
+    const archAlong = layout.archAlong;
+    const padCx = base.x + ox * (padStart + W * 0.5);
+    const padCz = base.z + oz * (padStart + W * 0.5);
+    const padY = base.y;
+    const yawSide = base.yaw; // local Z = along highway, local X = lateral
+    const faceRoadYaw = yawForNormal(-ox, -oz); // plane front normal toward highway
     const rr = mulberry32(ms.id.length * 131 + 17 + mi * 53);
+    const sampleAlong = (along: number) => {
+      const sPos = Math.max(edge.trimStart + 4, Math.min(edge.length - edge.trimEnd - 4, ms.edgeS + along));
+      return map.graph.sampleEdgeAtS(edge, sPos);
+    };
+    const ptAt = (along: number, out: number, yOff = 0): Vector3 => {
+      const smp = sampleAlong(along);
+      const nx = ms.side === 1 ? smp.lx : smp.rx;
+      const nz = ms.side === 1 ? smp.lz : smp.rz;
+      return new Vector3(smp.x + nx * out, smp.y + yOff, smp.z + nz * out);
+    };
+    const yawAt = (along: number) => sampleAlong(along).yaw;
+    nightMarketFrontageCount++;
 
-    // Paved perpendicular side street (asphalt) + concrete kerbs + centre dashes
-    {
-      const road = box(`${ms.id}_sideStreet`, W, 0.14, L, padCx, padY - 0.02, padCz, yawSide, "#444a4f", false);
-      void road;
-      // Asphalt approach tying smoothly to highway shoulder
-      const approachLen = sideStart + 1.5;
-      const apCx = base.x + ox * (approachLen * 0.5);
-      const apCz = base.z + oz * (approachLen * 0.5);
-      box(`${ms.id}_approach`, W * 0.86, 0.1, approachLen, apCx, base.y - 0.02, apCz, yawSide, "#41474c", false);
-      for (const sgn of [-1, 1]) {
-        const kx = padCx + tx * sgn * (W / 2 + 0.25);
-        const kz = padCz + tz * sgn * (W / 2 + 0.25);
-        box(`${ms.id}_kerb${sgn}`, 0.36, 0.22, L + 2, kx, padY + 0.10, kz, yawSide, "#c8c4b8", false);
-        // Sidewalk apron strips beside the kerbs
-        box(`${ms.id}_walk${sgn}`, 1.8, 0.12, L, padCx + tx * sgn * (W / 2 + 1.2), padY + 0.04, padCz + tz * sgn * (W / 2 + 1.2), yawSide, "#a9a69b", false);
-      }
-      for (let dz = -L / 2 + 4; dz <= L / 2 - 4; dz += 4.5) {
-        box(`${ms.id}_dash${dz}`, 0.14, 0.02, 1.8, padCx + ox * dz, padY + 0.06, padCz + oz * dz, yawSide, "#dfe3e5", false);
-      }
+    // ---------------------------------------------------------------------
+    // Roadside frontage pad parallel to the highway (visible directly from cab)
+    // ---------------------------------------------------------------------
+    for (let along = -L * 0.5; along < L * 0.5; along += 5.8) {
+      const mid = along + 2.9;
+      const smp = sampleAlong(mid);
+      const nx = ms.side === 1 ? smp.lx : smp.rx;
+      const nz = ms.side === 1 ? smp.lz : smp.rz;
+      const pcx = smp.x + nx * (padStart + W * 0.5);
+      const pcz = smp.z + nz * (padStart + W * 0.5);
+      box(`${ms.id}_frontagePad${along}`, W, 0.14, 5.95, pcx, smp.y - 0.015, pcz, smp.yaw, "#474d52", false);
+      // Sidewalk corridor strip between barrier and stalls
+      const wcx = smp.x + nx * (padStart + 3.65);
+      const wcz = smp.z + nz * (padStart + 3.65);
+      box(`${ms.id}_walk${along}`, 2.15, 0.12, 5.9, wcx, smp.y + 0.05, wcz, smp.yaw, "#a7a397", false);
     }
 
-    // Entrance arch with sign facing the highway
+    // curb-side concrete barriers / bollards keeping patrons cleanly off the highway
+    for (let along = -L * 0.5 + 2; along <= L * 0.5 - 2; along += 4.2) {
+      if (Math.abs(along - archAlong) < 5.0) continue;
+      const p = ptAt(along, padStart + 2.35, 0.44);
+      box(`${ms.id}_curbBarrier${along}`, 0.30, 0.84, 3.9, p.x, p.y, p.z, yawAt(along), "#b7b2a4", false);
+      box(`${ms.id}_curbStripe${along}`, 0.32, 0.12, 3.8, p.x, p.y + 0.36, p.z, yawAt(along), "#d9b23c", false);
+      const b = ptAt(along + 1.9, padStart + 2.35, 0.52);
+      box(`${ms.id}_bollard${along}`, 0.24, 1.04, 0.24, b.x, b.y, b.z, yawAt(along), "#b8b3a5", false);
+      box(`${ms.id}_bollardRefl${along}`, 0.26, 0.14, 0.26, b.x, b.y + 0.38, b.z, yawAt(along), "#f0d36a", false);
+    }
+
+    // ---------------------------------------------------------------------
+    // Entrance 牌樓 arch with glowing bilingual 夜市 NIGHT MARKET sign
+    // ---------------------------------------------------------------------
     {
-      const archOut = sideStart + 2.4;
-      const ax = base.x + ox * archOut;
-      const az = base.z + oz * archOut;
-      const ay = base.y + 0.05;
+      const archOut = padStart + 1.15;
+      const ay = base.y + 0.04;
       for (const sgn of [-1, 1]) {
-        box(`${ms.id}_archL${sgn}`, 0.38, 5.0, 0.38, ax + tx * sgn * 4.4, ay + 2.5, az + tz * sgn * 4.4, yawSide, "#a52f26");
-        nightBox(`${ms.id}_archLantern${sgn}`, 0.34, 0.46, 0.34, ax + tx * sgn * 2.3, ay + 4.75, az + tz * sgn * 2.3, yawSide, "#ffb347");
+        const colP = ptAt(archAlong + sgn * 4.5, archOut, 2.75);
+        box(`${ms.id}_archL${sgn}`, 0.46, 5.5, 0.46, colP.x, colP.y, colP.z, yawSide, "#a83228");
+        box(`${ms.id}_archBase${sgn}`, 0.72, 0.55, 0.72, colP.x, ay + 0.28, colP.z, yawSide, "#8e8a80");
+        // Vertical column banner with 夜市 characters (double-sided)
+        for (const flip of [0, Math.PI]) {
+          const vb = ptAt(archAlong + sgn * 4.5, archOut - 0.28, 3.55);
+          const banner = MeshBuilder.CreatePlane(`${ms.id}_archBanner${sgn}_${flip ? "b" : "a"}`, { width: 0.62, height: 2.1 }, scene);
+          banner.position.set(vb.x + (flip ? tx * 0.03 : -tx * 0.03), vb.y, vb.z + (flip ? tz * 0.03 : -tz * 0.03));
+          banner.rotation.y = yawAt(archAlong) + flip;
+          atlas.applySlot(banner, `nmsignbanner:${ms.labelZh}`, (ctx, w, h) => {
+            ctx.fillStyle = "#8e1f1a"; ctx.fillRect(0, 0, w, h);
+            ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 6; ctx.strokeRect(5, 5, w - 10, h - 10);
+            ctx.fillStyle = "#ffe9a8"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            ctx.font = `bold ${Math.floor(h * 0.34)}px ${CJK_FONT}`;
+            const chars = ["夜", "市"];
+            chars.forEach((ch, ci) => ctx.fillText(ch, w / 2, h * (0.29 + ci * 0.40)));
+          });
+          banner.computeWorldMatrix(true);
+          signPlanes.push(banner);
+        }
+        sphere(`${ms.id}_archLantern${sgn}`, 0.42, colP.x - ox * 0.2, ay + 4.85, colP.z - oz * 0.2, "#ffb347", true);
         lanternCount++;
       }
-      box(`${ms.id}_archTop`, 9.4, 0.54, 0.46, ax, ay + 5.05, az, yawSide, "#8f241e", false);
+      const topP = ptAt(archAlong, archOut, 5.05);
+      box(`${ms.id}_archTop`, 0.62, 0.62, 10.6, topP.x, topP.y, topP.z, yawSide, "#8f241e", false);
+      box(`${ms.id}_archTopGlow`, 0.12, 0.16, 9.6, topP.x - ox * 0.34, topP.y - 0.22, topP.z - oz * 0.34, yawSide, "#ffcf7a", true);
+      for (let k = -2; k <= 2; k++) {
+        sphere(`${ms.id}_archString${k}`, 0.30, topP.x + tx * k * 1.75, topP.y - 0.52, topP.z + tz * k * 1.75, k % 2 ? "#ffb347" : "#ff784e", true);
+        lanternCount++;
+      }
+      const signP = ptAt(archAlong, archOut - 0.36, 4.35);
       signPlane(
-        `${ms.id}_archSign`, 5.6, 1.2, ax - ox * 0.28, ay + 4.35, az - oz * 0.28, yawSide,
+        `${ms.id}_archSign`, 6.4, 1.48, signP.x, signP.y, signP.z, faceRoadYaw,
         `nmsign:${ms.labelZh}`,
         (ctx, w, h) => {
           ctx.fillStyle = "#1c1016"; ctx.fillRect(0, 0, w, h);
-          ctx.strokeStyle = "#ffcf5c"; ctx.lineWidth = 6; ctx.strokeRect(5, 5, w - 10, h - 10);
+          ctx.strokeStyle = "#ffcf5c"; ctx.lineWidth = 8; ctx.strokeRect(6, 6, w - 12, h - 12);
           ctx.fillStyle = "#ffe08a"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-          fitFont(ctx, ms.labelZh, w - 24, 40, 18, CJK_FONT);
-          ctx.fillText(ms.labelZh, w / 2, h * 0.40);
+          fitFont(ctx, ms.labelZh.includes("夜市") ? ms.labelZh : `夜市 ${ms.labelZh}`, w - 26, 56, 22, CJK_FONT);
+          ctx.fillText(ms.labelZh.includes("夜市") ? ms.labelZh : `夜市 ${ms.labelZh}`, w / 2, h * 0.37);
           ctx.fillStyle = "#ffb347";
-          fitFont(ctx, "NIGHT MARKET · 17:30–23:30", w - 24, 16, 10, "system-ui,sans-serif");
-          ctx.fillText("NIGHT MARKET · 17:30–23:30", w / 2, h * 0.76);
+          fitFont(ctx, "夜市 NIGHT MARKET · 17:30–23:30", w - 26, 21, 12, "system-ui,sans-serif");
+          ctx.fillText("夜市 NIGHT MARKET · 17:30–23:30", w / 2, h * 0.74);
         },
       );
+      // Double-sided reverse face so it reads from both travel directions
+      signPlane(
+        `${ms.id}_archSignBack`, 6.4, 1.48, signP.x + ox * 0.14, signP.y, signP.z + oz * 0.14, faceRoadYaw + Math.PI,
+        `nmsign:${ms.labelZh}:r`,
+        (ctx, w, h) => {
+          ctx.fillStyle = "#1c1016"; ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = "#ffcf5c"; ctx.lineWidth = 8; ctx.strokeRect(6, 6, w - 12, h - 12);
+          ctx.fillStyle = "#ffe08a"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          fitFont(ctx, ms.labelZh.includes("夜市") ? ms.labelZh : `夜市 ${ms.labelZh}`, w - 26, 56, 22, CJK_FONT);
+          ctx.fillText(ms.labelZh.includes("夜市") ? ms.labelZh : `夜市 ${ms.labelZh}`, w / 2, h * 0.37);
+          ctx.fillStyle = "#ffb347";
+          fitFont(ctx, "夜市 NIGHT MARKET · 17:30–23:30", w - 26, 21, 12, "system-ui,sans-serif");
+          ctx.fillText("夜市 NIGHT MARKET · 17:30–23:30", w / 2, h * 0.74);
+        },
+      );
+      nightMarketArchCount++;
     }
 
-    // Stalls along both sides of the side street
-    const stallsPerSide = 6;
-    for (let sideI = 0; sideI < 2; sideI++) {
-      const sgn = sideI === 0 ? -1 : 1;
-      for (let i = 0; i < stallsPerSide; i++) {
-        const along = 11 + i * 5.4;
-        const cx = padCx + ox * (along - L / 2) + tx * sgn * (W / 2 - 1.9);
-        const cz = padCz + oz * (along - L / 2) + tz * sgn * (W / 2 - 1.9);
-        const cy = padY;
-        box(`${ms.id}_stall${sideI}_${i}`, 2.4, 1.05, 2.9, cx, cy + 0.53, cz, yawSide, "#8a6a4a");
-        box(`${ms.id}_stallTop${sideI}_${i}`, 3.0, 0.10, 3.5, cx, cy + 2.72, cz, yawSide, stallColors[(i + sideI + mi) % stallColors.length], false, 0.16);
-        for (const pz of [-1.55, 1.55]) {
-          nightBox(`${ms.id}_post${sideI}_${i}_${pz}`, 0.10, 2.7, 0.10, cx + ox * pz, cy + 1.35, cz + oz * pz, yawSide, "#66513a");
-        }
-        // Warm glowing valance board along the stall front under the awning
-        const nxTmp = sideI === 0 ? tx : -tx;
-        const nzTmp = sideI === 0 ? tz : -tz;
-        nightBox(`${ms.id}_valance${sideI}_${i}`, 0.10, 0.26, 3.05, cx + (sideI === 0 ? tx : -tx) * 1.35, cy + 2.76, cz + (sideI === 0 ? tz : -tz) * 1.35, yawSide, "#ffd68f");
-        // Glowing paper lanterns strung over each stall (night-only emissive mesh)
-        for (let l = 0; l < 2; l++) {
-          sphere(
-            `${ms.id}_lant${sideI}_${i}_${l}`, 0.32,
-            cx - sgn * tx * 0.55, cy + 2.42 - l * 0.12, cz - sgn * tz * 0.55,
-            l === 0 ? "#ffb347" : "#ff6f4d", true,
-          );
-          lanternCount++;
-        }
-        // Vendor sign above stall facing the street centre
-        const nx = -sgn * tx, nz = -sgn * tz;
-        signPlane(
-          `${ms.id}_vsign${sideI}_${i}`, 2.5, 0.58,
-          cx + nx * 0.45, cy + 2.30, cz + nz * 0.45,
-          yawForNormal(nx, nz),
-          `vendor:${vendorNames[i % vendorNames.length]}`,
-          (ctx, w, h) => {
-            const bg = vendorBg[(i + sideI) % vendorBg.length];
-            ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
-            ctx.strokeStyle = "rgba(255,235,160,0.85)"; ctx.lineWidth = 5; ctx.strokeRect(4, 4, w - 8, h - 8);
-            ctx.fillStyle = "#fff3c8"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-            ctx.font = 'bold 46px "Noto Sans TC","Microsoft JhengHei",sans-serif';
-            ctx.fillText(vendorNames[i % vendorNames.length], w / 2, h / 2 + 2);
-          },
-        );
-        // Bright menu lightbox on the stall counter front (same vendor slot, shared atlas draw)
-        signPlane(
-          `${ms.id}_menu${sideI}_${i}`, 2.1, 0.62,
-          cx + nx * 1.22, cy + 1.27, cz + nz * 1.22,
-          yawForNormal(nx, nz),
-          `vendor:${vendorNames[i % vendorNames.length]}`,
-          (ctx, w, h) => {
-            const bg = vendorBg[(i + sideI) % vendorBg.length];
-            ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
-            ctx.strokeStyle = "rgba(255,235,160,0.85)"; ctx.lineWidth = 5; ctx.strokeRect(4, 4, w - 8, h - 8);
-            ctx.fillStyle = "#fff3c8"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-            ctx.font = 'bold 46px "Noto Sans TC","Microsoft JhengHei",sans-serif';
-            ctx.fillText(vendorNames[i % vendorNames.length], w / 2, h / 2 + 2);
-          },
-        );
-        // Soft additive stove glow floating just behind the counter (same radial decal material)
-        {
-          const halo = MeshBuilder.CreatePlane(`${ms.id}_halo${sideI}_${i}`, { width: 2.7, height: 2.4 }, scene);
-          halo.position.set(cx + nx * 0.85, cy + 1.65, cz + nz * 0.85);
-          halo.rotation.y = yawForNormal(nx, nz);
-          halo.material = getTunnelLightPoolMaterial(scene);
-          halo.isPickable = false;
-          halo.receiveShadows = false;
-          nightGlowParts.push(halo);
-        }
-        vendorSignCount++;
+    // ---------------------------------------------------------------------
+    // Row of 11 warm interior-lit vendor stalls facing the highway
+    // ---------------------------------------------------------------------
+    const stallOut = padStart + 5.9;
+    for (let i = 0; i < layout.stalls.length; i++) {
+      const slot = layout.stalls[i];
+      const along = slot.along;
+      const smp = sampleAlong(along);
+      const sx = smp.x + (ms.side === 1 ? smp.lx : smp.rx) * stallOut;
+      const sz = smp.z + (ms.side === 1 ? smp.lz : smp.rz) * stallOut;
+      const sy = smp.y + 0.12;
+      const yaw = smp.yaw;
+      const awning = awningColors[(i + mi) % awningColors.length];
+      const bodyCol = stallColors[(i + mi) % stallColors.length];
+      nightMarketStallCount++;
+
+      // Counter body (warm wood / painted sheet — never #000000 black!)
+      box(`${ms.id}_counter${i}`, 2.05, 1.04, 3.95, sx, sy + 0.52, sz, yaw, "#b98a5a");
+      box(`${ms.id}_counterFront${i}`, 0.12, 0.92, 3.82, sx - ox * 1.02, sy + 0.54, sz - oz * 1.02, yaw, "#d9bf96");
+      // Warm interior back panel + lit canopy underside (night-only emissive)
+      nightBox(`${ms.id}_backlit${i}`, 0.10, 1.62, 3.55, sx + ox * 1.15, sy + 1.72, sz + oz * 1.15, yaw, "#c9a87c");
+      // Warm-lit counter front & canopy underside (night-only) so stall bodies never read as black
+      nightBox(`${ms.id}_counterLit${i}`, 0.06, 0.78, 3.45, sx - ox * 1.09, sy + 0.56, sz - oz * 1.09, yaw, "#d2a167");
+      nightBox(`${ms.id}_canopyUnder${i}`, 2.35, 0.05, 4.12, sx - ox * 0.30, sy + 2.66, sz - oz * 0.30, yaw, "#b58f5e");
+      nightBox(`${ms.id}_canopyLight${i}`, 1.65, 0.07, 3.25, sx - ox * 0.28, sy + 2.64, sz - oz * 0.28, yaw, "#ffd997");
+      // Warm canvas side & rear walls
+      box(`${ms.id}_rearWall${i}`, 0.10, 2.05, 3.9, sx + ox * 1.26, sy + 1.38, sz + oz * 1.26, yaw, "#c7a97e");
+      // Canopy awning (colorful striped canvas) + scalloped glowing valance
+      box(`${ms.id}_canopy${i}`, 2.75, 0.12, 4.5, sx - ox * 0.30, sy + 2.76, sz - oz * 0.30, yaw, awning, false, 0.11);
+      box(`${ms.id}_valance${i}`, 0.11, 0.30, 4.35, sx - ox * 1.66, sy + 2.56, sz - oz * 1.66, yaw, bodyCol);
+      nightBox(`${ms.id}_valanceGlow${i}`, 0.07, 0.18, 4.05, sx - ox * 1.73, sy + 2.56, sz - oz * 1.73, yaw, "#ffd68f");
+      // Timber posts
+      for (const pz of [-1.82, 1.82]) {
+        box(`${ms.id}_post${i}_${pz}`, 0.12, 2.7, 0.12, sx - ox * 1.58 + tx * pz, sy + 1.35, sz - oz * 1.58 + tz * pz, yaw, "#6f563c");
+        box(`${ms.id}_postB${i}_${pz}`, 0.12, 2.7, 0.12, sx + ox * 1.22 + tx * pz, sy + 1.35, sz + oz * 1.22 + tz * pz, yaw, "#6f563c");
       }
-      // Overhead lantern string along the stall row
-      for (let k = 0; k <= 7; k++) {
-        const along = 6 + k * 6.4;
-        const lx = padCx + ox * (along - L / 2) + tx * sgn * (W / 2 - 1.9);
-        const lz = padCz + oz * (along - L / 2) + tz * sgn * (W / 2 - 1.9);
-        nightBox(`${ms.id}_stringLamp${sideI}_${k}`, 0.22, 0.28, 0.22, lx, padY + 3.05, lz, yawSide, k % 2 ? "#ffd27a" : "#ff9d5c");
+      // Paper lanterns + additive steam / stove glow
+      for (let l = 0; l < 2; l++) {
+        sphere(
+          `${ms.id}_lant${i}_${l}`, 0.34,
+          sx - ox * 1.55 + tx * (l === 0 ? -1.15 : 1.15),
+          sy + 2.34 - l * 0.10,
+          sz - oz * 1.55 + tz * (l === 0 ? -1.15 : 1.15),
+          l === 0 ? "#ffb347" : "#ff704d", true,
+        );
         lanternCount++;
       }
+      // Soft stove glow halo + vertical steam wisps (additive quads, 1 shared material)
+      {
+        const halo = MeshBuilder.CreatePlane(`${ms.id}_halo${i}`, { width: 2.7, height: 2.35 }, scene);
+        halo.position.set(sx - ox * 0.45, sy + 1.62, sz - oz * 0.45);
+        halo.rotation.y = faceRoadYaw;
+        halo.material = getTunnelLightPoolMaterial(scene);
+        halo.isPickable = false;
+        halo.receiveShadows = false;
+        nightGlowParts.push(halo);
+      }
+      for (let st = 0; st < 2; st++) {
+        const steam = MeshBuilder.CreatePlane(`${ms.id}_steam${i}_${st}`, { width: 0.85 + rr() * 0.45, height: 1.95 + rr() * 0.6 }, scene);
+        const sp = ptAt(along + (st === 0 ? -0.85 : 0.75), padStart + 4.55, 2.15 + st * 0.25);
+        steam.position.copyFrom(sp);
+        steam.rotation.y = faceRoadYaw + (st === 0 ? -0.22 : 0.18);
+        steam.material = getTunnelLightPoolMaterial(scene);
+        steam.isPickable = false;
+        steam.receiveShadows = false;
+        nightGlowParts.push(steam);
+      }
+      // Vendor sign above the canopy facing the highway (bilingual food label + food icon)
+      const vName = vendorNames[(i + mi) % vendorNames.length];
+      const vBg = vendorBg[(i + mi) % vendorBg.length];
+      const vsP = ptAt(along, stallOut - 1.78, 2.42);
+      signPlane(
+        `${ms.id}_vsign${i}`, 2.9, 0.74, vsP.x, vsP.y, vsP.z, faceRoadYaw,
+        `vendor:${vName}`,
+        (ctx, w, h) => {
+          ctx.fillStyle = vBg; ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = "rgba(255,235,160,0.9)"; ctx.lineWidth = 5; ctx.strokeRect(4, 4, w - 8, h - 8);
+          ctx.fillStyle = "#fff3c8"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.font = `bold ${Math.floor(h * 0.50)}px ${CJK_FONT}`;
+          ctx.fillText(vName, w * 0.44, h * 0.46);
+          ctx.font = "bold 15px system-ui,sans-serif";
+          ctx.fillStyle = "#ffe08a";
+          ctx.fillText("台灣夜市小吃", w * 0.44, h * 0.83);
+          drawFoodIcon(ctx, w * 0.86, h * 0.5, h * 0.34, foodIcons[(i + mi) % foodIcons.length]);
+        },
+      );
+      // Illuminated menu / food counter lightbox facing the highway
+      const mbP = ptAt(along, stallOut - 1.66, 1.14);
+      signPlane(
+        `${ms.id}_menu${i}`, 2.45, 0.72, mbP.x, mbP.y, mbP.z, faceRoadYaw,
+        `menu:${vName}`,
+        (ctx, w, h) => {
+          ctx.fillStyle = "#241b16"; ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = "#ffcf7a"; ctx.lineWidth = 4; ctx.strokeRect(3, 3, w - 6, h - 6);
+          // Warm food window glow + bowl / skewers / bubbles
+          const grd = ctx.createLinearGradient(0, 0, 0, h);
+          grd.addColorStop(0, "rgba(255,196,98,0.30)");
+          grd.addColorStop(1, "rgba(255,126,54,0.12)");
+          ctx.fillStyle = grd; ctx.fillRect(4, 4, w - 8, h - 8);
+          drawFoodIcon(ctx, w * 0.18, h * 0.5, h * 0.36, foodIcons[(i + mi) % foodIcons.length]);
+          ctx.fillStyle = "#fff2cc"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+          fitFont(ctx, vName, w * 0.62, 34, 18, CJK_FONT);
+          ctx.fillText(vName, w * 0.31, h * 0.40);
+          ctx.fillStyle = "#ffd27a"; ctx.font = "bold 15px system-ui,sans-serif";
+          ctx.fillText("NT$ 60 · 現點現做", w * 0.31, h * 0.72);
+          // Steam curls drawn as bright arcs (food decal)
+          ctx.strokeStyle = "rgba(255,240,205,0.65)"; ctx.lineWidth = 3;
+          for (let k = 0; k < 2; k++) {
+            ctx.beginPath();
+            ctx.moveTo(w * 0.18 + k * 14 - 7, h * 0.30);
+            ctx.quadraticCurveTo(w * 0.18 + k * 14 + 8, h * 0.20, w * 0.18 + k * 14 - 4, h * 0.10);
+            ctx.stroke();
+          }
+        },
+      );
+      vendorSignCount++;
     }
 
-    // Cross-street festoon light strings framing the market corridor (warm night glow)
-    for (const along of [17, 27, 37]) {
-      const rowX = padCx + ox * (along - L / 2);
-      const rowZ = padCz + oz * (along - L / 2);
-      box(`${ms.id}_crossWire${along}`, W - 2.2, 0.05, 0.05, rowX, padY + 3.55, rowZ, yawSide + Math.PI / 2, "#2a2622");
-      for (let k = 0; k < 5; k++) {
-        const lat = -4.0 + k * 2.0;
+    // Overhead festoon lights along the frontage (parallel to highway) + cross strings
+    for (let k = 0; k <= 16; k++) {
+      const along = -L * 0.5 + 3 + k * ((L - 6) / 16);
+      const p = ptAt(along, padStart + 4.55, 3.38);
+      nightBox(`${ms.id}_stringLamp${k}`, 0.24, 0.30, 0.24, p.x, p.y, p.z, yawAt(along), k % 2 ? "#ffd27a" : "#ff9d5c");
+      lanternCount++;
+    }
+    for (const along of [-16, 0, 16]) {
+      const pA = ptAt(along, padStart + 2.55, 3.35);
+      const pB = ptAt(along, padStart + 4.55, 3.35);
+      box(`${ms.id}_crossWire${along}`, 2.1, 0.045, 0.045, (pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5, (pA.z + pB.z) * 0.5, yawSide, "#2a2622");
+      for (let k = 0; k < 4; k++) {
+        const t = (k + 0.5) / 4;
         nightBox(
-          `${ms.id}_crossBulb${along}_${k}`, 0.24, 0.26, 0.24,
-          rowX + tx * lat, padY + 3.36, rowZ + tz * lat, yawSide,
+          `${ms.id}_crossBulb${along}_${k}`, 0.23, 0.26, 0.23,
+          pA.x + (pB.x - pA.x) * t, pA.y - 0.20, pA.z + (pB.z - pA.z) * t, yawSide,
           k % 2 === 0 ? "#ffd98a" : "#ff9a55",
         );
         lanternCount++;
       }
     }
 
-    // Additive radial ground-glow pools (single shared additive material, no dynamic lights!)
-    const glowPositions = [
-      [0, -18], [0, -14], [0, 0], [0, 14], [0, 21],
-      [-4.2, -8], [4.2, -8], [-4.2, 7], [4.2, 7], [0, 20],
-    ];
-    for (let gi = 0; gi < glowPositions.length; gi++) {
-      const [lat, out] = glowPositions[gi];
-      const gx = padCx + tx * lat + ox * out;
-      const gz = padCz + tz * lat + oz * out;
-      const gq = MeshBuilder.CreateGround(`${ms.id}_glow${gi}`, { width: 8.4 + rr() * 2.6, height: 9.0 + rr() * 2.6 }, scene);
-      gq.position.set(gx, padY + 0.065 + gi * 0.001, gz);
-      gq.material = getTunnelLightPoolMaterial(scene);
-      gq.isPickable = false;
-      gq.receiveShadows = false;
-      nightGlowParts.push(gq);
-      glowPoolCount++;
+    // Additive warm ground-glow pools spilling onto the pad & highway shoulder/asphalt
+    {
+      const padOffsets = [-16, -6, 5, 16];
+      for (let gi = 0; gi < padOffsets.length; gi++) {
+        const p = ptAt(padOffsets[gi], padStart + 4.4, 0.10 + gi * 0.002);
+        const gq = MeshBuilder.CreateGround(`${ms.id}_padGlow${gi}`, { width: 10.0 + rr() * 2.0, height: 9.5 + rr() * 2.0 }, scene);
+        gq.position.set(p.x, p.y, p.z);
+        gq.material = getTunnelLightPoolMaterial(scene);
+        gq.isPickable = false;
+        gq.receiveShadows = false;
+        nightGlowParts.push(gq);
+        glowPoolCount++;
+      }
+      const roadOffsets = [-19, -10, 0, 10, 19];
+      for (let gi = 0; gi < roadOffsets.length; gi++) {
+        const p = ptAt(roadOffsets[gi], edge.asphaltHalfWidth + 1.15, 0.068 + gi * 0.002);
+        const gq = MeshBuilder.CreateGround(`${ms.id}_roadGlow${gi}`, { width: 11.5 + rr() * 2.0, height: 8.5 + rr() * 2.0 }, scene);
+        gq.position.set(p.x, p.y, p.z);
+        gq.material = getTunnelLightPoolMaterial(scene);
+        gq.isPickable = false;
+        gq.receiveShadows = false;
+        nightGlowParts.push(gq);
+        glowPoolCount++;
+      }
     }
 
-    // Pedestrians / patrons (night-only merged crowd)
+    // Alpha-cutout illustrated patron billboards on the walkway BEHIND the curb barrier
+    // (zero foreground blocky cube-men; never entering the highway lane).
+    const patronMat = getNightMarketPatronMaterial(scene);
     const patronN = 14;
     for (let pi = 0; pi < patronN; pi++) {
-      const lat = (rr() - 0.5) * (W - 3.2);
-      const out = (rr() - 0.5) * (L - 10);
-      const px = padCx + tx * lat + ox * out;
-      const pz = padCz + tz * lat + oz * out;
-      const py = padY + 0.04;
-      const scl = 0.88 + rr() * 0.22;
-      const shirt = stallColors[(pi + mi) % stallColors.length];
-      const legs = box(`${ms.id}_patLegs${pi}`, 0.34, 0.78 * scl, 0.26, px, py + 0.39 * scl, pz, rr() * Math.PI, "#2c3440");
-      const torso = box(`${ms.id}_patTorso${pi}`, 0.44, 0.62 * scl, 0.30, px, py + 1.08 * scl, pz, rr() * Math.PI, shirt);
-      const head = box(`${ms.id}_patHead${pi}`, 0.26, 0.27 * scl, 0.26, px, py + 1.55 * scl, pz, 0, "#e2b590");
-      // Move parts out of solidParts into crowdParts (night-only)
-      for (const m of [legs, torso, head]) {
-        const i = solidParts.indexOf(m);
-        if (i >= 0) solidParts.splice(i, 1);
-        crowdParts.push(m);
+      const along = (rr() - 0.5) * (L - 12);
+      if (Math.abs(along - archAlong) < 3) continue;
+      const out = padStart + 3.15 + rr() * 1.25;
+      const p = ptAt(along, out, 0.94);
+      const cell = patronCellUV(pi % 4);
+      for (const yawOff of [0, Math.PI * 0.5]) {
+        const card = MeshBuilder.CreatePlane(`${ms.id}_patron${pi}_${yawOff ? "b" : "a"}`, { width: 0.66, height: 1.72 }, scene);
+        card.position.set(p.x, p.y, p.z);
+        card.rotation.y = yawAt(along) + yawOff + (rr() - 0.5) * 0.25;
+        // Remap UVs to the 2x2 illustrated patron atlas cell
+        const uv = card.getVerticesData(VertexBuffer.UVKind);
+        if (uv) {
+          const remapped = new Float32Array(uv.length);
+          for (let u = 0; u < uv.length; u += 2) {
+            remapped[u] = cell.u0 + uv[u] * (cell.u1 - cell.u0);
+            remapped[u + 1] = cell.v0 + uv[u + 1] * (cell.v1 - cell.v0);
+          }
+          card.setVerticesData(VertexBuffer.UVKind, remapped);
+        }
+        card.material = patronMat;
+        card.computeWorldMatrix(true);
+        card.isPickable = false;
+        card.receiveShadows = false;
+        crowdParts.push(card);
+        patronCount++;
+        nightMarketPatronCards++;
       }
-      patronCount++;
+    }
+
+    // Parked scooter clusters along the curb / frontage edge (rendered via global GLB ThinInstance)
+    {
+      const clusterOffsets = [-21, -17.5, -13, -4, 3, 11, 15, 20];
+      for (const along of clusterOffsets) {
+        const p = ptAt(along + (rr() - 0.5) * 1.2, padStart + 1.38, 0.14);
+        nightMarketScooters.push({
+          x: p.x, y: p.y, z: p.z,
+          yaw: yawAt(along) + (rr() < 0.5 ? 1.18 : 1.88) + (rr() - 0.5) * 0.18,
+        });
+      }
     }
 
     nightMarkets.push({
       id: ms.id,
       labelZh: ms.labelZh,
       x: padCx, y: padY, z: padCz,
-      yaw: yawSide,
+      yaw: base.yaw,
       radiusM: 28,
       open: false,
       pad: { cx: padCx, cz: padCz, outX: ox, outZ: oz, tanX: tx, tanZ: tz, length: L, width: W },
@@ -960,14 +1282,10 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   }
   const crowdMerged = mergeList(crowdParts, "poiNightMarketPatrons");
   if (crowdMerged) {
-    // Night-only warm self-lit crowd material so patrons read clearly against the dark street.
-    crowdMerged.material = MaterialRegistry.forScene(scene).getOrCreate("nightMarketCrowdMat", () => {
-      const m = new StandardMaterial("nightMarketCrowdMat", scene);
-      m.diffuseColor = Color3.White();
-      m.emissiveColor = new Color3(0.24, 0.19, 0.14);
-      m.specularColor = new Color3(0.04, 0.04, 0.04);
-      return m;
-    });
+    // Phase 9: night-only alpha-cutout illustrated patron billboards (zero cube-men).
+    crowdMerged.material = getNightMarketPatronMaterial(scene);
+    // Cards must not be flattened into opaque boxes — keep double-sided alpha cutout.
+    crowdMerged.receiveShadows = false;
   }
   const glowMerged = mergeList(nightGlowParts, "poiNightMarketGlow");
   const mergeLightbars = (list: Mesh[], name: string): Mesh | null => {
@@ -1012,6 +1330,12 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     fuelTotemCount,
     signBackCount: signBackParts.length,
     avgGantrySignCount,
+    nightMarketStalls: nightMarketStallCount,
+    nightMarketArches: nightMarketArchCount,
+    nightMarketFrontageCount,
+    nightMarketPatronCards,
+    nightMarketScooters: nightMarketScooters.length,
+    nightMarketGlowOnRoad: true,
   });
 
   return {
@@ -1019,6 +1343,7 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     tolls,
     checkpoints,
     nightMarkets,
+    nightMarketScooters,
     speedWarnings,
     avgSpeedZones,
     setPoliceAlert(on: boolean) {

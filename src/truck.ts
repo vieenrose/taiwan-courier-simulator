@@ -105,6 +105,7 @@ export interface TruckTelemetry {
   jackknife: number;      // rad between tractor and trailer
   jackknifeWarning: boolean;
   hitSomething: boolean;  // this step
+  hitKind?: string | null; // kind of worst obstacle hit this step (traffic/guardrail/building/...)
   glancingScrape: boolean;
   knockedCone: boolean;
   impactKmh: number;      // closing speed (km/h) of this step's collision, 0 if none
@@ -2393,7 +2394,7 @@ export class Truck {
     for (const m of this.tractorCabMeshes) {
       if (m.isEnabled() && !(m.material?.name ?? "").includes("Glass")) list.push(m);
     }
-    for (const m of this.tractorChassisMeshes) if (m.isEnabled()) list.push(m);
+    // (chassis primitives skipped in RTT mirrors — hidden beneath cab & saves 3 draws per mirror pass)
     const activeBundle = this.trailerBundles.get(this.activeTrailerVariant);
     if (activeBundle) {
       for (const m of activeBundle.bodyMeshes) if (m.isEnabled()) list.push(m);
@@ -2852,6 +2853,7 @@ export class Truck {
       jackknife: s.jackknifeRad,
       jackknifeWarning: s.jackknifeWarning,
       hitSomething: s.hitSomething,
+      hitKind: s.hitKind ?? null,
       glancingScrape: s.glancingScrape,
       knockedCone: this.knockedConeFlag,
       impactKmh: s.impactKmh,

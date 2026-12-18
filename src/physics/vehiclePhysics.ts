@@ -193,6 +193,7 @@ export interface PhysicsSnapshot {
   wrongWay: boolean;
   hitSomething: boolean;
   impactKmh: number;
+  hitKind: import("./obbCollision").ObstacleKind | null;
   glancingScrape: boolean;
   glancingScrapeCount: number;
   airHissEvent: boolean;
@@ -311,6 +312,7 @@ export class VehiclePhysics {
   wrongWay = false;
   hitSomething = false;
   impactKmh = 0;
+  hitKind: import("./obbCollision").ObstacleKind | null = null;
   glancingScrape = false;
   glancingScrapeCount = 0;
   private frameAirHiss = false;
@@ -632,6 +634,7 @@ export class VehiclePhysics {
     // Reset per-frame transient flags
     this.hitSomething = false;
     this.impactKmh = 0;
+    this.hitKind = null;
     this.glancingScrape = false;
     this.frameAirHiss = false;
     this.frameShift = false;
@@ -824,7 +827,7 @@ export class VehiclePhysics {
         this.dynPitchVel += res.pitchImpulse;
         this.cabPitchVel += res.pitchImpulse * 1.15;
         this.hitSomething = true;
-        if (res.impactKmh > this.impactKmh) this.impactKmh = res.impactKmh;
+        if (res.impactKmh > this.impactKmh) { this.impactKmh = res.impactKmh; this.hitKind = res.kind; }
         if (res.isGlancing) { this.glancingScrape = true; this.glancingScrapeCount++; }
         tractorBox = this.getTractorObb();
       }
@@ -863,7 +866,7 @@ export class VehiclePhysics {
             this.speed = Math.sign(this.speed) * Math.max(Math.abs(res.newSpeed), Math.abs(this.speed) * (res.isGlancing ? 0.88 : 0.55));
           }
           this.hitSomething = true;
-          if (res.impactKmh > this.impactKmh) this.impactKmh = res.impactKmh;
+          if (res.impactKmh > this.impactKmh) { this.impactKmh = res.impactKmh; this.hitKind = res.kind; }
           if (res.isGlancing) { this.glancingScrape = true; this.glancingScrapeCount++; }
           trailerBox = this.getTrailerObb();
         }
@@ -1167,6 +1170,7 @@ export class VehiclePhysics {
       wrongWay: this.wrongWay,
       hitSomething: this.hitSomething,
       impactKmh: this.impactKmh,
+      hitKind: this.hitKind,
       glancingScrape: this.glancingScrape,
       glancingScrapeCount: this.glancingScrapeCount,
       airHissEvent: this.frameAirHiss,

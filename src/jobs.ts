@@ -375,6 +375,27 @@ export class Jobs {
     return true;
   }
 
+  /**
+   * Phase 9: cleanly abort the docking sub-phase back to transit when the
+   * truck leaves the depot zone or is teleported to a highway edge, so the
+   * HUD never retains a stale "停靠中 DOCKING" banner.
+   */
+  abortDocking(): boolean {
+    const s = this.state;
+    if (s.phase !== "docking") return false;
+    s.phase = "toDeliver";
+    s.dockingTier = null;
+    s.dockingEval = null;
+    s.activeDockBay = null;
+    s.zoneTimer = 0;
+    s.deliveryChoiceOpen = false;
+    this.choiceDismissedUntilExit = false;
+    this.hintCooldown = 3;
+    this.world.setActiveDepot(s.to.id);
+    this.events.onDockingBayChanged?.(null, null);
+    return true;
+  }
+
   /** Dismiss the parking choice overlay temporarily (re-opens if re-entering or pressing E). */
   dismissDeliveryChoice(): void {
     this.state.deliveryChoiceOpen = false;
