@@ -20,6 +20,7 @@ import { resolveAssetUrl } from "../engine/assetManager";
 import { worldRightFromYaw } from "../engine/coords";
 import { rockMaterial } from "../textures";
 import type { RoadEdge, RoadNode, RoadSample, RoadGraph } from "./roadGraph";
+import { computeMoTcCrosswalk } from "./phase9Specs";
 import type { EastTaiwanMapData } from "./eastTaiwanMap";
 import type { TerrainField } from "./terrainField";
 
@@ -1245,9 +1246,9 @@ export function buildJunctionBundle(
   scene: Scene,
   graph: RoadGraph,
   node: RoadNode,
-): { meshes: Mesh[]; shadowCasters: Mesh[] } {
+): { meshes: Mesh[]; shadowCasters: Mesh[]; phase11: { isFourWay: boolean; crosswalkBars: number; leftTurnArrows: number; leftTurnPockets: number } } {
   const connected = graph.getConnectedEdges(node.id);
-  if (connected.length < 2) return { meshes: [], shadowCasters: [] };
+  if (connected.length < 2) return { meshes: [], shadowCasters: [], phase11: { isFourWay: false, crosswalkBars: 0, leftTurnArrows: 0, leftTurnPockets: 0 } };
 
   const meshes: Mesh[] = [];
   const shadowCasters: Mesh[] = [];
@@ -1329,6 +1330,10 @@ export function buildJunctionBundle(
   const poleMat = getGuardrailMaterial(scene);
   const whiteMarkMat = getRoadMarkingWhiteMaterial(scene);
   const yellowMarkMat = getRoadMarkingYellowMaterial(scene);
+  const isFourWay = node.kind === "junction_4way" && connected.length >= 4;
+  let p11CrosswalkBars = 0;
+  let p11LeftTurnArrows = 0;
+  let p11LeftTurnPockets = 0;
 
   for (let ci = 0; ci < connected.length; ci++) {
     const adj = connected[ci];
@@ -1354,6 +1359,76 @@ export function buildJunctionBundle(
     bar.isPickable = false;
     bar.freezeWorldMatrix();
     meshes.push(bar);
+
+    // Phase 11: true 4-way MOTC urban intersection — 枕木紋 crosswalks across every
+    // approach + dedicated left-turn pocket arrows/guide lines on 台9 approaches.
+    if (isFourWay) {
+      // Crosswalk sits just INSIDE the stop bar toward the junction apron (~13.4 m from node).
+      const cwS = isStart ? trimS - 4.8 : trimS + 4.8;
+      const cwSamp = graph.sampleEdgeAtS(e, cwS);
+      const cwLayout = computeMoTcCrosswalk(e.asphaltHalfWidth, e.laneWidth);
+      for (let k = 0; k < cwLayout.bars.length; k++) {
+        const cb = cwLayout.bars[k];
+        const stripe = MeshBuilder.CreateBox(`jctCrosswalk_${node.id}_${ci}_${k}`, {
+          width: cb.width, height: 0.02, depth: cb.length,
+        }, scene);
+        stripe.position.set(
+          cwSamp.x + cwSamp.rx * cb.lat,
+          y + 0.024,
+          cwSamp.z + cwSamp.rz * cb.lat,
+        );
+        stripe.rotation.y = cwSamp.yaw;
+        stripe.material = whiteMarkMat;
+        stripe.receiveShadows = true;
+        stripe.isPickable = false;
+        stripe.freezeWorldMatrix();
+        meshes.push(stripe);
+        p11CrosswalkBars++;
+      }
+      if (e.routeCode === "台9線") {
+        const arrowS = isStart ? trimS + 12.5 : trimS - 12.5;
+        const aSamp = graph.sampleEdgeAtS(e, arrowS);
+        const fwdAx = Math.sin(inYaw), fwdAz = Math.cos(inYaw);
+        // Dedicated left-turn pocket: tapered inner guide line + clear arrow in the inner lane.
+        const pocketLat = e.laneWidth * 0.12;
+        const arrowLat = e.laneWidth * 5.4; // 0.54 lane width toward travel-right = inner (left) half of lane
+        const arrowLatM = e.laneWidth * 0.54;
+        void arrowLat;
+        void pocketLat;
+        const baseX = aSamp.x + inRight.x * arrowLatM;
+        const baseZ = aSamp.z + inRight.z * arrowLatM;
+        const mkArrowPart = (tag: string, lx: number, lz: number, w: number, d: number, yawOff: number) => {
+          const m = MeshBuilder.CreateBox(`jctLeftArrow_${node.id}_${ci}_${tag}`, { width: w, height: 0.022, depth: d }, scene);
+          const rx = Math.cos(inYaw), rz = -Math.sin(inYaw);
+          m.position.set(baseX + rx * lx + fwdAx * lz, y + 0.028, baseZ + rz * lx + fwdAz * lz);
+          m.rotation.y = inYaw + yawOff;
+          m.material = whiteMarkMat;
+          m.isPickable = false;
+          m.freezeWorldMatrix();
+          meshes.push(m);
+        };
+        // straight stem + left-branch angled arrowhead (reads from the driver's approach direction).
+        mkArrowPart("stem", 0, 0, 0.26, 2.5, 0);
+        mkArrowPart("headL", -0.42, 1.22, 0.24, 1.15, -0.72);
+        mkArrowPart("headR", 0.14, 1.40, 0.22, 0.85, 0.52);
+        // Tapered solid left-turn pocket boundary line (2 segments) along inner lane edge.
+        const pocketRot = MeshBuilder.CreateBox(`jctLeftPocket_${node.id}_${ci}`, {
+          width: 0.16, height: 0.02, depth: 12.5,
+        }, scene);
+        const pocketS = isStart ? trimS + 13.2 : trimS - 13.2;
+        const pSamp = graph.sampleEdgeAtS(e, pocketS);
+        // Driver-right offset measured from road centreline: 0.06 lane width (just right of double yellow).
+        const pLat = e.laneWidth * 0.06;
+        pocketRot.position.set(pSamp.x + inRight.x * pLat, y + 0.026, pSamp.z + inRight.z * pLat);
+        pocketRot.rotation.y = inYaw;
+        pocketRot.material = yellowMarkMat;
+        pocketRot.isPickable = false;
+        pocketRot.freezeWorldMatrix();
+        meshes.push(pocketRot);
+        p11LeftTurnArrows++;
+        p11LeftTurnPockets++;
+      }
+    }
 
     // Yellow gore hatch strip on mountain/connector branches
     if (e.routeCode === "台11甲" || e.routeCode === "台30線" || e.routeCode === "connector") {
@@ -1445,7 +1520,11 @@ export function buildJunctionBundle(
     meshes.push(face);
   }
 
-  return { meshes, shadowCasters };
+  return {
+    meshes,
+    shadowCasters,
+    phase11: { isFourWay, crosswalkBars: p11CrosswalkBars, leftTurnArrows: p11LeftTurnArrows, leftTurnPockets: p11LeftTurnPockets },
+  };
 }
 
 /**

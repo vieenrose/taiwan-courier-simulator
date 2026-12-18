@@ -186,11 +186,18 @@ export class TrafficSystem {
   private readonly buckets: ClassRenderBucket[] = [];
   private readonly brakeLightMaster: Mesh;
   private readonly turnSignalMaster: Mesh;
+  /** Phase 11: crisp night/dusk emissive headlight & tail-light ThinInstance accents. */
+  private readonly headlightMaster: Mesh;
+  private readonly tailLightMaster: Mesh;
   /** Phase-5b soft contact blobs grounding every AI vehicle beyond CSM range. */
   private readonly blobMaster: Mesh;
   private readonly brakeBuf: Float32Array;
   private readonly turnBuf: Float32Array;
   private readonly blobBuf: Float32Array;
+  private readonly headlightBuf: Float32Array;
+  private readonly tailBuf: Float32Array;
+  private nightFactor = 0;
+  private headlightActiveCount = 0;
   private readonly zeroMat = Matrix.Scaling(0, 0, 0);
   private rngState = 135792468;
   private flashClock = 0;
@@ -266,6 +273,17 @@ export class TrafficSystem {
     this.turnBuf = new Float32Array(total * 16);
     this.brakeLightMaster = this.buildLampMaster("aiBrakeLightMaster", "sharedUnlitLampRed", "#ff2a22", 1.35, 0.16, 0.08);
     this.turnSignalMaster = this.buildLampMaster("aiTurnSignalMaster", "sharedUnlitLampAmber", "#ffae14", 0.24, 0.18, 0.12);
+    this.headlightBuf = new Float32Array(total * 16);
+    this.tailBuf = new Float32Array(total * 16);
+    const headMat = MaterialRegistry.forScene(this.scene).getSolid("tunnelCeilingLight", "#fff4d4", {
+      emissive: "#ffda85",
+      specular: [0, 0, 0],
+    });
+    this.headlightMaster = this.buildLampMaster("aiHeadlightMaster", "sharedUnlitHeadlight", "#fff4d4", 1.0, 0.16, 0.10);
+    this.headlightMaster.material = headMat;
+    this.tailLightMaster = this.buildLampMaster("aiTailLightMaster", "sharedUnlitLampRed", "#ff2a22", 1.0, 0.14, 0.08);
+    this.headlightMaster.setEnabled(false);
+    this.tailLightMaster.setEnabled(false);
     this.blobBuf = new Float32Array(total * 16);
     this.blobMaster = MeshBuilder.CreateGround("contactShadow_trafficBlobs", { width: 1, height: 1 }, this.scene);
     this.blobMaster.material = getContactBlobMaterial(this.scene);
@@ -286,6 +304,18 @@ export class TrafficSystem {
 
   getDensity(): number {
     return this.density;
+  }
+
+  /** Phase 11: drive crisp emissive traffic headlights/taillights with the 24h day/night cycle. */
+  setNightFactor(night01: number): void {
+    const n = Math.max(0, Math.min(1, Number.isFinite(night01) ? night01 : 0));
+    if (Math.abs(n - this.nightFactor) < 0.01) return;
+    this.nightFactor = n;
+    this.syncThinInstanceBuffers();
+  }
+
+  getNightFactor(): number {
+    return this.nightFactor;
   }
 
   private rand(): number {
@@ -1032,6 +1062,9 @@ export class TrafficSystem {
 
   private syncThinInstanceBuffers(): void {
     const blinkerFlashOn = Math.floor(this.flashClock * 2.8) % 2 === 0;
+    const night = this.nightFactor;
+    const lampsOn = night > 0.18;
+    let headlightActive = 0;
     let globalIdx = 0;
 
     for (const bucket of this.buckets) {
@@ -1043,6 +1076,8 @@ export class TrafficSystem {
           this.zeroMat.copyToArray(this.brakeBuf, globalIdx * 16);
           this.zeroMat.copyToArray(this.turnBuf, globalIdx * 16);
           this.zeroMat.copyToArray(this.blobBuf, globalIdx * 16);
+          this.zeroMat.copyToArray(this.headlightBuf, globalIdx * 16);
+          this.zeroMat.copyToArray(this.tailBuf, globalIdx * 16);
           globalIdx++;
           continue;
         }
@@ -1096,6 +1131,39 @@ export class TrafficSystem {
           this.zeroMat.copyToArray(this.turnBuf, globalIdx * 16);
         }
 
+        // Phase 11: emissive night headlights (front) & tail-lamps (rear) via ThinInstances.
+        if (lampsOn) {
+          const lampScale = v.vehicleClass === "scooter" ? 0.26
+            : v.vehicleClass === "bus" ? 1.85
+              : v.vehicleClass === "dump_truck" ? 1.72
+                : v.vehicleClass === "blue_truck" ? 1.48 : 1.38;
+          const headY = v.vehicleClass === "scooter" ? 0.98
+            : v.vehicleClass === "bus" ? 0.94 : 0.80;
+          const tailY = v.vehicleClass === "scooter" ? 0.76
+            : v.vehicleClass === "bus" ? 0.98 : 0.78;
+          const front = v.len * 0.5 + 0.04;
+          const hx = v.pos.x + fwdX * front;
+          const hz = v.pos.z + fwdZ * front;
+          const hm = Matrix.Compose(
+            new Vector3(lampScale, 0.7 + night * 0.75, 1.0),
+            rot,
+            new Vector3(hx, v.pos.y + headY, hz),
+          );
+          hm.copyToArray(this.headlightBuf, globalIdx * 16);
+          const tx = v.pos.x - fwdX * front;
+          const tz = v.pos.z - fwdZ * front;
+          const tm2 = Matrix.Compose(
+            new Vector3(lampScale, 0.85, 1.0),
+            rot,
+            new Vector3(tx, v.pos.y + tailY, tz),
+          );
+          tm2.copyToArray(this.tailBuf, globalIdx * 16);
+          headlightActive++;
+        } else {
+          this.zeroMat.copyToArray(this.headlightBuf, globalIdx * 16);
+          this.zeroMat.copyToArray(this.tailBuf, globalIdx * 16);
+        }
+
         globalIdx++;
       }
 
@@ -1106,6 +1174,11 @@ export class TrafficSystem {
     this.brakeLightMaster.thinInstanceSetBuffer("matrix", this.brakeBuf, 16, false);
     this.turnSignalMaster.thinInstanceSetBuffer("matrix", this.turnBuf, 16, false);
     this.blobMaster.thinInstanceSetBuffer("matrix", this.blobBuf, 16, false);
+    this.headlightMaster.thinInstanceSetBuffer("matrix", this.headlightBuf, 16, false);
+    this.tailLightMaster.thinInstanceSetBuffer("matrix", this.tailBuf, 16, false);
+    this.headlightMaster.setEnabled(headlightActive > 0);
+    this.tailLightMaster.setEnabled(headlightActive > 0);
+    this.headlightActiveCount = headlightActive;
   }
 
   /** Return ThinInstance master meshes for 3D RTT mirror rendering. */
@@ -1128,6 +1201,9 @@ export class TrafficSystem {
     minSameLaneGapM: number;
     visibleCount: number;
     density: number;
+    nightFactor: number;
+    headlightActiveCount: number;
+    archetypeCount: number;
   } {
     const byClass: Record<TrafficVehicleClass, number> = {
       sedan: 0,
@@ -1174,6 +1250,9 @@ export class TrafficSystem {
       minSameLaneGapM: +(minSameLaneGapM === 999 ? 999 : minSameLaneGapM).toFixed(2),
       visibleCount,
       density: this.density,
+      nightFactor: +this.nightFactor.toFixed(2),
+      headlightActiveCount: this.headlightActiveCount,
+      archetypeCount: this.buckets.length,
     };
   }
 }

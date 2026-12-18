@@ -92,7 +92,7 @@ export const CAREER_MODAL_CSS = `
 .cmTabBtn{padding:8px 5px;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.055);color:#cbe0ee;font-size:12px;font-weight:800;cursor:pointer;text-align:center;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cmTabBtn:hover{background:rgba(255,255,255,.11)}
 .cmTabBtn.active{background:linear-gradient(180deg,#a97a22,#75510f);border-color:#f0c85a;color:#fff;box-shadow:0 0 12px rgba(240,200,90,.22)}
-#cmBody{overflow-y:auto;overflow-x:hidden;flex:1;display:flex;flex-direction:column;gap:8px;padding-right:4px;min-width:0;scrollbar-color:#3d6a86 #0c1620;scrollbar-width:thin}
+#cmBody{overflow-y:auto;overflow-x:hidden;flex:1;display:flex;flex-direction:column;gap:8px;padding-right:4px;padding-bottom:20px;scroll-padding-bottom:20px;min-width:0;scrollbar-color:#3d6a86 #0c1620;scrollbar-width:thin;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 18px),rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 18px),rgba(0,0,0,0) 100%)}
 #cmBody>*{flex-shrink:0}
 #cmBody::-webkit-scrollbar{width:9px}
 #cmBody::-webkit-scrollbar-track{background:#0c1620;border-radius:6px}
@@ -134,7 +134,7 @@ export const CAREER_MODAL_CSS = `
 #cmTruckPreviewCanvas:active{cursor:grabbing}
 .cmPreviewHint{padding:6px 10px;font-size:11px;color:#a9cbe0;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid rgba(255,255,255,.08)}
 .cmPreviewBadges{display:flex;flex-wrap:wrap;gap:4px;padding:0 10px 8px}
-.cmConfigPanel{display:flex;flex-direction:column;gap:6px;min-width:0;max-height:min(62vh,590px);overflow-y:auto;padding-right:4px;scrollbar-color:#3d6a86 #0c1620;scrollbar-width:thin}
+.cmConfigPanel{display:flex;flex-direction:column;gap:6px;min-width:0;max-height:min(62vh,590px);overflow-y:auto;padding-right:4px;padding-bottom:22px;scroll-padding-bottom:22px;scrollbar-color:#3d6a86 #0c1620;scrollbar-width:thin;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 17px),rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 17px),rgba(0,0,0,0) 100%)}
 .cmOptGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .cmOptBtn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.045);color:#e8f3fa;cursor:pointer;text-align:left;font-size:11.5px;font-weight:700}
 .cmOptBtn:hover{border-color:rgba(118,196,238,.55)}

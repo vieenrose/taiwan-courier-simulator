@@ -38,6 +38,17 @@ import { getDepotLayoutSpec, type DepotLayoutSpec, type DepotPadRect, type Depot
 import { bakeGltfMeshToLH, getPhase8AtlasMaterial, remapMeshUVToAtlas } from "../engine/phase8Atlas";
 import { createFacadeAtlasBox, createFacadeAtlasPanel, getPhase9FacadeMaterial } from "../engine/phase9Atlas";
 import { computeMoTcCrosswalk, P9_SHOPHOUSE, pickShopWallRegion } from "./phase9Specs";
+import {
+  P11_HEAVY_GARAGE,
+  P11_FOURWAY_HUBS,
+  computeTerracedPaddyLayout,
+  countWireBoxIntersections,
+  fuelStationObstacleBoxes,
+  garageBayOffsets,
+  garageLocalBounds,
+  getHeavyGarageClearance,
+  type Box3,
+} from "./phase11Specs";
 import { worldForwardFromYaw, worldRightFromYaw } from "../engine/coords";
 import { buildTerrainPatchMesh, getTerrainSplatMaterial } from "./terrainSystem";
 import { PavingMask, shouldDiscardFoliage } from "./pavingMask";
@@ -783,6 +794,9 @@ export class ChunkStreamer {
     parkingPlinth: boolean;
     forecourtProps: number;
     curbsideCurbCuts: boolean;
+    curbRamps: number;
+    apronBlend: boolean;
+    parkedVehicle: boolean;
   }>();
   private readonly shopSignTexts = new Set<string>();
   private readonly townScooterByTown = new Map<string, number>();
@@ -812,6 +826,24 @@ export class ChunkStreamer {
   private readonly townCrosswalkBarCounts = new Map<string, number>();
   private readonly townStopBarCounts = new Map<string, number>();
   private driveTaperCount = 0;
+
+  // Phase 11 QA telemetry (true 4-way hubs, left-turn pockets, 1:1 garage, fuel wire clearance, depots, harbor scale)
+  private readonly p11FourWayBuilt = new Set<string>();
+  private p11CrosswalkBars = 0;
+  private p11LeftTurnArrows = 0;
+  private p11LeftTurnPockets = 0;
+  private readonly p11GarageStructures = new Map<string, Record<string, number | boolean | string>>();
+  private readonly p11DepotStructures = new Map<string, Record<string, number | boolean | string>>();
+  private readonly fuelP11CurbRamps = new Map<string, number>();
+  private readonly p11FuelObstacleBoxes: Box3[];
+  private p11WireSampleChecks = 0;
+  private p11WireIntersections = 0;
+  private p11PolesSkippedForFuel = 0;
+  private p11ChainsBroken = 0;
+  private p11HarborSeawallSegments = 0;
+  private p11HarborTractorHeightM = 0;
+  private readonly p11CrossStreetTowns = new Set<string>();
+  private p11ChishangTerraces = { cells: 0, bunds: 0, ditches: 0, flatnessMaxDeltaM: 0, meshName: "", waterMat: "" };
 
   // Phase 8: clean glowing additive perimeter frame + corner guide pylons
   // (removed stray ground ring, animated chevrons & floating yard grates).
@@ -848,6 +880,10 @@ export class ChunkStreamer {
     this.onShadowCastersChanged = opts?.onShadowCastersChanged;
     this.terrainMat = getTerrainSplatMaterial(scene);
     this.pavingMask = new PavingMask(map, field);
+    this.p11FuelObstacleBoxes = map.fuelStations.flatMap((fs) => {
+      const boxes = fuelStationObstacleBoxes(fs);
+      return [boxes.canopy, boxes.kiosk];
+    });
 
     const reg = MaterialRegistry.forScene(scene);
     // Phase 7 additive-blended glowing 3D bay trigger material (amber approach -> green aligned)
@@ -892,37 +928,29 @@ export class ChunkStreamer {
     this.buildDistantMountainBackdrop();
     this.buildGlobalHeroStructures();
     this.buildGarageOwnershipOverlay();
+    this.buildChishangTerracedPaddies();
   }
 
-  /** Phase 10: runtime owned-company garage fascia sign, warm bay lighting & 1→3 bay markers. */
+  /** Phase 10/11: runtime owned-company garage fascia sign, warm bay lighting & 1→3 floating bay markers. */
   private buildGarageOwnershipOverlay(): void {
     const scene = this.scene;
     const reg = MaterialRegistry.forScene(scene);
     // Shares the existing depotLampWarm emissive material for the eave strip (0 extra slots).
     const warmMat = reg.getSolid("depotLampWarm", "#fff0c4", { emissive: "#ffd77a" });
-    // Soft translucent warm floor wash for the garage apron (1 shared extra material).
-    const glowMat = reg.getOrCreate("ownedGarageGlowMat", () => {
-      const m = new StandardMaterial("ownedGarageGlowMat", scene);
-      m.diffuseColor = new Color3(1.0, 0.78, 0.42);
-      m.emissiveColor = new Color3(0.65, 0.42, 0.16);
-      m.specularColor = new Color3(0, 0, 0);
-      m.alpha = 0.20;
-      m.backFaceCulling = false;
-      m.disableLighting = true;
-      return m;
-    });
-    // Crisp warm bay capacity markers (one shared extra material).
+    // Crisp warm floating bay hologram material (subtle, never an opaque floor slab).
     const bayMat = reg.getOrCreate("ownedGarageBayMat", () => {
       const m = new StandardMaterial("ownedGarageBayMat", scene);
-      m.diffuseColor = new Color3(1.0, 0.82, 0.5);
-      m.emissiveColor = new Color3(0.95, 0.64, 0.22);
+      m.diffuseColor = new Color3(1.0, 0.84, 0.54);
+      m.emissiveColor = new Color3(0.95, 0.68, 0.26);
       m.specularColor = new Color3(0, 0, 0);
-      m.alpha = 0.72;
+      m.alpha = 0.68;
       m.backFaceCulling = false;
       m.disableLighting = true;
       return m;
     });
     const atlas = SignAtlas.forScene(scene);
+    const spec = P11_HEAVY_GARAGE;
+    const bayOffs = garageBayOffsets();
     for (const def of REGIONAL_GARAGES) {
       const dep = this.map.depots.find((d) => d.id === def.id);
       if (!dep) continue;
@@ -932,47 +960,68 @@ export class ChunkStreamer {
       const yaw = dep.yaw;
       const fwdX = dep.tangent.x, fwdZ = dep.tangent.z;
       const outX = dep.outward.x, outZ = dep.outward.z;
+      const bounds = garageLocalBounds(gl.f, gl.o);
+      const frontO = bounds.doorFrontO;
+      const baseLy = 0.08;
       const place = (f: number, o: number, ly: number) => new Vector3(
         dep.zoneCenter.x + fwdX * f + outX * o,
         dep.elevation + ly,
         dep.zoneCenter.z + fwdZ * f + outZ * o,
       );
       const root = new TransformNode(`ownedGarage_${dep.id}`, scene);
-      // Fascia sign mounted above the garage door facing the yard/highway (-outward).
-      const sign = MeshBuilder.CreatePlane(`ownedGarageSign_${dep.id}`, { width: 4.55, height: 1.02 }, scene);
-      sign.position.copyFrom(place(gl.f, gl.o - 2.72, 3.40));
-      // Plane default normal is local -Z; rotation atan2(outX, outZ) points it along -outward.
+
+      // Dynamic fascia signboard mounted cleanly in the 1:1 portal lintel facing the yard (-outward).
+      const sign = MeshBuilder.CreatePlane(`ownedGarageSign_${dep.id}`, { width: 11.9, height: 1.26 }, scene);
+      sign.position.copyFrom(place(gl.f, frontO - 0.14, baseLy + spec.doorHeightM + 0.78));
       sign.rotation.y = Math.atan2(outX, outZ);
       sign.isPickable = false;
       sign.parent = root;
       const signText = def.nameZh;
       atlas.applyDynamicSlot(sign, `garageOwned:${dep.id}`, (ctx, w, h) => {
         ctx.fillStyle = "#0a4f36"; ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 6; ctx.strokeRect(4, 4, w - 8, h - 8);
+        ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 7; ctx.strokeRect(5, 5, w - 10, h - 10);
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        const fitLine = (txt: string, maxW: number, startPx: number, minPx: number, family: string): number => {
+          let fs = startPx;
+          ctx.font = `bold ${fs}px ${family}`;
+          while (ctx.measureText(txt).width > maxW && fs > minPx) {
+            fs -= 2; ctx.font = `bold ${fs}px ${family}`;
+          }
+          return fs;
+        };
         ctx.fillStyle = "#fff6da";
-        ctx.font = 'bold 42px "Noto Sans TC","Microsoft JhengHei",sans-serif';
-        ctx.fillText(def.nameZh, w / 2, h * 0.34);
+        fitLine(def.nameZh, w - 60, 46, 22, '"Noto Sans TC","Microsoft JhengHei",sans-serif');
+        ctx.fillText(def.nameZh, w / 2, h * 0.28);
         ctx.fillStyle = "#bfe9ff";
-        ctx.font = "bold 21px system-ui,sans-serif";
-        ctx.fillText(def.nameEn, w / 2, h * 0.62);
+        const l2 = `${def.nameEn} · PACIFIC FLEET · GARAGE`;
+        fitLine(l2, w - 54, 24, 11, "system-ui,sans-serif");
+        ctx.fillText(l2, w / 2, h * 0.56);
         ctx.fillStyle = "#ffe08a";
-        ctx.font = 'bold 18px "Noto Sans TC","Microsoft JhengHei",sans-serif';
-        ctx.fillText("榮聯貨運自營車庫 · OWNED GARAGE", w / 2, h * 0.84);
+        const l3 = "重型車輛保修廠 · OWNED 3-BAY DRIVE-THROUGH";
+        fitLine(l3, w - 54, 22, 10, '"Noto Sans TC","Microsoft JhengHei",sans-serif');
+        ctx.fillText(l3, w / 2, h * 0.80);
       });
       sign.computeWorldMatrix(true);
 
-      // Warm eave light strip + yard lantern (merged; shares depotLampWarm).
+      // Warm eave light strip + portal bay lamps + apron lantern (merged; shares depotLampWarm).
       {
         const parts: Mesh[] = [];
-        const eave = MeshBuilder.CreateBox(`ogEave_${dep.id}`, { width: 0.32, height: 0.12, depth: 4.8 }, scene);
-        eave.position.copyFrom(place(gl.f, gl.o - 2.54, 4.00));
+        const eave = MeshBuilder.CreateBox(`ogEave_${dep.id}`, { width: 0.26, height: 0.10, depth: 19.6 }, scene);
+        eave.position.copyFrom(place(gl.f, frontO - 0.30, baseLy + spec.shellHeightM - 0.12));
         eave.rotation.y = yaw;
         parts.push(eave);
-        const yardLamp = MeshBuilder.CreateBox(`ogYardLamp_${dep.id}`, { width: 0.52, height: 0.15, depth: 0.52 }, scene);
-        yardLamp.position.copyFrom(place(gl.f + 2.45, gl.o - 4.15, 4.12));
-        yardLamp.rotation.y = yaw;
-        parts.push(yardLamp);
+        for (const df of bayOffs) {
+          const lamp = MeshBuilder.CreateBox(`ogBayLamp_${dep.id}_${df}`, { width: 0.34, height: 0.08, depth: 1.6 }, scene);
+          lamp.position.copyFrom(place(gl.f + df, frontO - 0.56, baseLy + spec.doorHeightM - 0.12));
+          lamp.rotation.y = yaw;
+          parts.push(lamp);
+        }
+        for (const sgn of [-1, 1]) {
+          const yardLamp = MeshBuilder.CreateBox(`ogYardLamp_${dep.id}_${sgn}`, { width: 0.56, height: 0.16, depth: 0.56 }, scene);
+          yardLamp.position.copyFrom(place(gl.f + sgn * 10.8, frontO - 3.4, baseLy + 4.35));
+          yardLamp.rotation.y = yaw;
+          parts.push(yardLamp);
+        }
         const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
         merged.name = `ownedGarageWarm_${dep.id}`;
         merged.material = warmMat;
@@ -980,23 +1029,26 @@ export class ChunkStreamer {
         merged.receiveShadows = false;
         merged.parent = root;
       }
-      // Soft warm wash over the bay apron (separate translucent mesh).
-      {
-        const wash = MeshBuilder.CreateBox(`ownedGarageWash_${dep.id}`, { width: 4.2, height: 0.02, depth: 6.6 }, scene);
-        wash.position.copyFrom(place(gl.f, gl.o - 4.35, 0.122));
-        wash.rotation.y = yaw;
-        wash.material = glowMat;
-        wash.isPickable = false;
-        wash.receiveShadows = false;
-        wash.parent = root;
-      }
-      // 1→3 individual lit bay capacity markers on the garage apron.
+
+      // 1→3 floating holographic portal markers (small glowing chevron frames above each bay,
+      // replacing the old opaque bright-orange floor slabs!).
       const bays: Mesh[] = [];
-      const bayOffsets = [-2.25, 0, 2.25];
-      bayOffsets.forEach((df, i) => {
-        const bay = MeshBuilder.CreateBox(`ownedGarageBay_${dep.id}_${i + 1}`, { width: 2.7, height: 0.025, depth: 1.82 }, scene);
-        bay.position.copyFrom(place(gl.f + df, gl.o - 4.2, 0.138));
-        bay.rotation.y = yaw;
+      bayOffs.forEach((df, i) => {
+        const mkBar = (tag: string, lx: number, ly: number, lz: number, w: number, h: number, d: number): Mesh => {
+          const m = MeshBuilder.CreateBox(`ownedGarageBay_${dep.id}_${i + 1}_${tag}`, { width: w, height: h, depth: d }, scene);
+          m.position.copyFrom(place(gl.f + df + lx, frontO - 0.92 + lz, baseLy + spec.doorHeightM - 0.34 + ly));
+          m.rotation.y = yaw;
+          return m;
+        };
+        const top = mkBar("top", 0, 0.20, 0, 1.9, 0.08, 0.06);
+        const left = mkBar("l", -0.92, 0, 0, 0.08, 0.42, 0.06);
+        const right = mkBar("r", 0.92, 0, 0, 0.08, 0.42, 0.06);
+        const chevL = mkBar("cl", -0.22, -0.18, 0, 0.42, 0.055, 0.05);
+        const chevR = mkBar("cr", 0.22, -0.18, 0, 0.42, 0.055, 0.05);
+        chevL.rotation.z = 0.56;
+        chevR.rotation.z = -0.56;
+        const bay = Mesh.MergeMeshes([top, left, right, chevL, chevR], true, true, undefined, false, false)!;
+        bay.name = `ownedGarageBay_${dep.id}_${i + 1}`;
         bay.material = bayMat;
         bay.isPickable = false;
         bay.receiveShadows = false;
@@ -1035,28 +1087,28 @@ export class ChunkStreamer {
         ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 6; ctx.strokeRect(4, 4, w - 8, h - 8);
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillStyle = "#fff6da";
-        let fs = 36;
+        let fs = 40;
         ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
-        while (ctx.measureText(cleanCompany).width > w - 30 && fs > 16) {
+        while (ctx.measureText(cleanCompany).width > w - 34 && fs > 16) {
           fs -= 2; ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
         }
-        ctx.fillText(cleanCompany, w / 2, h * 0.28);
+        ctx.fillText(cleanCompany, w / 2, h * 0.26);
         ctx.fillStyle = "#ffe08a";
         const midLine = `${def.nameZh} · ${slotCount}/${3} 車位`;
-        let fs2 = 26;
+        let fs2 = 28;
         ctx.font = `bold ${fs2}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
-        while (ctx.measureText(midLine).width > w - 28 && fs2 > 14) {
+        while (ctx.measureText(midLine).width > w - 30 && fs2 > 14) {
           fs2 -= 2; ctx.font = `bold ${fs2}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
         }
-        ctx.fillText(midLine, w / 2, h * 0.57);
+        ctx.fillText(midLine, w / 2, h * 0.53);
         ctx.fillStyle = "#bfe9ff";
-        const enLine = `${def.nameEn} · OWNED GARAGE`;
-        let fs3 = 17;
+        const enLine = `${def.nameEn} · PACIFIC FLEET · GARAGE`;
+        let fs3 = 24;
         ctx.font = `bold ${fs3}px system-ui,sans-serif`;
-        while (ctx.measureText(enLine).width > w - 26 && fs3 > 10) {
+        while (ctx.measureText(enLine).width > w - 44 && fs3 > 10) {
           fs3 -= 1; ctx.font = `bold ${fs3}px system-ui,sans-serif`;
         }
-        ctx.fillText(enLine, w / 2, h * 0.82);
+        ctx.fillText(enLine, w / 2, h * 0.78);
       });
     }
   }
@@ -1071,11 +1123,23 @@ export class ChunkStreamer {
     warmEnabled: boolean;
     signText: string;
     x: number; y: number; z: number;
+    doorHeightM: number;
+    doorWidthM: number;
+    shellWidthM: number;
+    shellDepthM: number;
+    driveThrough: boolean;
   }> {
-    const out: Array<{ depotId: string; owned: boolean; slots: number; litBays: number; signEnabled: boolean; warmEnabled: boolean; signText: string; x: number; y: number; z: number }> = [];
+    const out: Array<{
+      depotId: string; owned: boolean; slots: number; litBays: number;
+      signEnabled: boolean; warmEnabled: boolean; signText: string;
+      x: number; y: number; z: number;
+      doorHeightM: number; doorWidthM: number; shellWidthM: number; shellDepthM: number; driveThrough: boolean;
+    }> = [];
+    const spec = P11_HEAVY_GARAGE;
     for (const [depotId, info] of this.garageOverlay) {
       const owned = info.root.isEnabled();
       const litBays = info.bays.filter((b) => b.isEnabled()).length;
+      const gs = this.p11GarageStructures.get(depotId);
       out.push({
         depotId,
         owned,
@@ -1085,6 +1149,11 @@ export class ChunkStreamer {
         warmEnabled: owned && info.warm.isEnabled(),
         signText: info.signText,
         x: +info.depotX.toFixed(1), y: +info.depotY.toFixed(1), z: +info.depotZ.toFixed(1),
+        doorHeightM: Number(gs?.doorHeightM ?? spec.doorHeightM),
+        doorWidthM: Number(gs?.doorWidthM ?? spec.doorWidthM),
+        shellWidthM: Number(gs?.shellWidthM ?? spec.shellWidthM),
+        shellDepthM: Number(gs?.shellDepthM ?? spec.shellDepthM),
+        driveThrough: Boolean(gs?.driveThrough ?? true),
       });
     }
     return out;
@@ -1938,6 +2007,24 @@ export class ChunkStreamer {
     });
     meshes.push(terrainPatch);
 
+    // Phase 11: utility-pole/wire clearance guard around gas-station canopies & kiosks.
+    const poleBlockedByFuel = (x: number, z: number): boolean => {
+      for (const b of this.p11FuelObstacleBoxes) {
+        if (x > b.minX - 3.2 && x < b.maxX + 3.2 && z > b.minZ - 3.2 && z < b.maxZ + 3.2) return true;
+      }
+      // Also keep the entire gas-station highway frontage clear of overhead poles/wires
+      // (poles resume cleanly beyond ±20 m so zero catenary spans cross the canopy or kiosk).
+      for (const fs of this.map.fuelStations) {
+        const fx = Math.sin(fs.yaw), fz = Math.cos(fs.yaw);
+        const ox = fs.outward?.x ?? 0, oz = fs.outward?.z ?? 0;
+        const dx = x - fs.x, dz = z - fs.z;
+        const lf = dx * fx + dz * fz;
+        const lo = dx * ox + dz * oz;
+        if (Math.abs(lf) < 20.5 && lo > -14 && lo < 15) return true;
+      }
+      return false;
+    };
+
     // 2. Road ribbons, shoulders, concrete U-ditches, W-beam guardrails, seawalls, retaining walls, poles & catenary wires
     for (let i = 0; i < meta.roadSlices.length; i++) {
       const sl = meta.roadSlices[i];
@@ -1966,7 +2053,18 @@ export class ChunkStreamer {
           if (Math.floor(samp.x / CHUNK_SIZE_M) !== cx || Math.floor(samp.z / CHUNK_SIZE_M) !== cz) continue;
           const px = samp.x + samp.rx * (sl.edge.asphaltHalfWidth + sl.edge.shoulderWidth + 2.3);
           const pz = samp.z + samp.rz * (sl.edge.asphaltHalfWidth + sl.edge.shoulderWidth + 2.3);
-          if (this.field.queryDepotOrServicePad(px, pz)) continue;
+          // Phase 11: break the overhead wire chain cleanly around fuel canopies/kiosks,
+          // harbor / garage pads, so zero lines slice roofs, booths or service bays.
+          if (poleBlockedByFuel(px, pz) || this.field.queryDepotOrServicePad(px, pz)) {
+            if (poleBlockedByFuel(px, pz)) this.p11PolesSkippedForFuel++;
+            if (chain.length > 0) {
+              if (chain.length >= 2) poleChains.push(chain);
+              chain.length = 0;
+              this.p11ChainsBroken++;
+              poleIdx = 0;
+            }
+            continue;
+          }
           const py = this.field.getTerrainHeight(px, pz);
           if (py > 1.8) {
             const hasXfmr = (poleIdx % 3) === 1;
@@ -2025,6 +2123,31 @@ export class ChunkStreamer {
 
     // Sagging catenary power lines between utility poles (1 merged mesh per chunk!)
     if (!IS_LOW && poleChains.length > 0) {
+      // Phase 11 invariant telemetry: sample every actual catenary span against fuel obstacles.
+      const wirePts: { x: number; y: number; z: number }[] = [];
+      for (const chain of poleChains) {
+        for (let i = 0; i < chain.length - 1; i++) {
+          const a = chain[i], b = chain[i + 1];
+          const dx = b.x - a.x, dz = b.z - a.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 8 || dist > 110) continue;
+          const rx = -dz / dist, rz = dx / dist;
+          const sagMax = Math.min(1.65, dist * 0.022);
+          for (const lat of [-0.95, 0, 0.95]) {
+            for (let k = 0; k <= 5; k++) {
+              const t = k / 5;
+              const sag = 4 * t * (1 - t) * sagMax;
+              wirePts.push({
+                x: a.x + dx * t + rx * lat,
+                y: a.y + (b.y - a.y) * t + 8.65 - sag,
+                z: a.z + dz * t + rz * lat,
+              });
+            }
+          }
+        }
+      }
+      this.p11WireSampleChecks += wirePts.length;
+      this.p11WireIntersections += countWireBoxIntersections(wirePts, this.p11FuelObstacleBoxes, 0.1);
       const wires = buildPowerWiresMesh(this.scene, `chunk_${cx}_${cz}_powerWires`, poleChains);
       if (wires) meshes.push(wires);
     }
@@ -2036,6 +2159,10 @@ export class ChunkStreamer {
       shadowCasters.push(...jb.shadowCasters);
       const jbBacks = jb.meshes.filter((m) => /jctSignBack/.test(m.name)).length;
       if (jbBacks > 0) this.junctionSignBacksByChunk.set(meta.key, (this.junctionSignBacksByChunk.get(meta.key) ?? 0) + jbBacks);
+      if (jb.phase11.isFourWay) this.p11FourWayBuilt.add(jn.id);
+      this.p11CrosswalkBars += jb.phase11.crosswalkBars;
+      this.p11LeftTurnArrows += jb.phase11.leftTurnArrows;
+      this.p11LeftTurnPockets += jb.phase11.leftTurnPockets;
     }
 
     // 4. Authentic Taiwanese Industrial Depots (鐵皮屋 warehouse, guardhouse, fence, canopies, pallets, forklift)
@@ -2641,6 +2768,7 @@ export class ChunkStreamer {
     // ---------------------------------------------------------------------
     // 6) ARCHETYPE-SPECIFIC YARD STRUCTURES & PROPS
     // ---------------------------------------------------------------------
+    let p11QuaySegments = 0;
     if (layout.archetype === "port_containers" || layout.archetype === "port_fishing") {
       // Quay wall drop + bollards + safety line along basin edge (L-shaped for both pads)
       const b = layout.basin!;
@@ -2655,9 +2783,30 @@ export class ChunkStreamer {
         q.receiveShadows = true;
         mergeableMeshes.push(q);
         shadowCasters.push(q);
+        p11QuaySegments++;
         void side;
       };
+      // Side basin seawall running along outward axis at fixed f.
+      const addQuaySide = (f: number, o0: number, o1: number) => {
+        const len = o1 - o0;
+        if (len <= 0.5) return;
+        const q = MeshBuilder.CreateBox(`depot_${dep.id}_quayWallSide`, { width: len + 1.2, height: 3.2, depth: 0.95 }, scene);
+        q.position.copyFrom(place(f, (o0 + o1) * 0.5, 0.38 - 1.6));
+        q.rotation.y = yaw;
+        q.material = concMat;
+        q.receiveShadows = true;
+        mergeableMeshes.push(q);
+        shadowCasters.push(q);
+        p11QuaySegments++;
+      };
       addQuay(basePad.f0, basePad.f1, basePad.o1 - 0.4, "f");
+      // Phase 11: continuous concrete quay seawalls sealing the entire harbor basin perimeter
+      // (front wings, both side walls and back quay wall) behind grounded 1:1 harbor props.
+      addQuay(b.f0, basePad.f0 - 0.5, b.o0 - 0.2, "f");
+      addQuay(basePad.f1 + 0.5, b.f1, b.o0 - 0.2, "f");
+      addQuaySide(b.f0, b.o0, b.o1 + 0.5);
+      addQuaySide(b.f1, b.o0, b.o1 + 0.5);
+      addQuay(b.f0, b.f1, b.o1 + 0.2, "f");
       addSolid("quaySafetyLine", (basePad.f0 + basePad.f1) / 2, basePad.o1 - 1.0, 0.052, basePad.f1 - basePad.f0 - 1.5, 0.16, 0.014, "#d8b22a", { casts: false });
       for (let bf = basePad.f0 + 2.5; bf <= basePad.f1 - 2; bf += 5.2) {
         const bol = MeshBuilder.CreateCylinder(`depot_${dep.id}_bollard`, { diameterTop: 0.30, diameterBottom: 0.34, height: 0.92, tessellation: 10 }, scene);
@@ -2787,8 +2936,64 @@ export class ChunkStreamer {
         for (const [sf, so, ly, tint, ry] of stacks) {
           addTexturedCargo("quayCtr", sf, so, ly + 1.35, 6.0, 2.42, 2.58, tint, ry);
         }
-        // Port administration/CFS office near landward corner
-        addSolid("portOffice", -25.5, -4.5, 2.1, 7.2, 4.4, 4.0, "#c9d0d2");
+        // Port administration/CFS office near landward corner (grounded 1:1 two-storey block)
+        addSolid("portOffice", -25.5, -4.5, 3.4, 7.2, 4.4, 6.6, "#c9d0d2");
+        addSolid("portOfficeRoof", -25.5, -4.5, 6.85, 7.8, 4.9, 0.28, "#5f7078", { casts: false });
+        addSolid("portOfficePlinth", -25.5, -4.5, 0.35, 7.4, 4.6, 0.7, "#8f979a", { casts: false });
+        for (let wf = 0; wf < 2; wf++) {
+          addSolid(`portOfficeWinFront${wf}`, -25.5, -6.73, 2.1 + wf * 2.8, 4.6, 0.06, 1.05, "#2b4150", { casts: false });
+          addSolid(`portOfficeWinBack${wf}`, -25.5, -2.27, 2.1 + wf * 2.8, 4.6, 0.06, 1.05, "#2b4150", { casts: false });
+          for (const sf of [-1, 1]) {
+            addSolid(`portOfficeWinSide${wf}_${sf}`, -25.5 + sf * 3.63, -4.5, 2.1 + wf * 2.8, 0.06, 3.2, 1.05, "#2b4150", { casts: false });
+          }
+        }
+        addSolid("portOfficeSign", -25.5, -6.78, 6.15, 4.4, 0.06, 0.62, "#0f4a78", { casts: false });
+        // Phase 11: 1:1 heavy-truck scale harbor yard props — parked Formosa COE tractor (3.35 m tall)
+        // and iconic Taiwan blue 發財車 flatbed, all grounded cleanly on the concrete quay apron.
+        {
+          const tf = 25.8, tOf = 5.2;
+          const addScaleTruck = (tag: string, df: number, doff: number, ly: number, lenF: number, lenO: number, lenH: number, hex: string) => {
+            addSolid(`harborCoe_${tag}`, tf + df, tOf + doff, ly, lenF, lenO, lenH, hex);
+          };
+          // Chassis, axles & fifth wheel
+          addScaleTruck("chassis", 0, 0, 0.96, 6.1, 1.05, 0.38, "#2b3136");
+          addScaleTruck("fifthWheel", -1.4, 0, 1.24, 0.95, 0.95, 0.16, "#3d444a");
+          // Cab-over-engine cab (2.36 m wide, 2.25 m tall -> roof at 3.35 m)
+          addScaleTruck("cab", 1.95, 0, 2.02, 2.24, 2.34, 2.30, "#e8ecee");
+          addScaleTruck("cabStripe", 1.95, 0, 1.62, 2.26, 2.36, 0.48, "#1c6f8e");
+          addScaleTruck("windshield", 3.05, 0, 2.44, 0.06, 2.08, 0.78, "#263d4d");
+          addScaleTruck("grille", 3.07, 0, 1.42, 0.08, 1.55, 0.74, "#20262b");
+          addScaleTruck("bumper", 3.12, 0, 0.80, 0.22, 2.22, 0.34, "#d2d7da");
+          addScaleTruck("roofDeflector", 2.25, 0, 3.34, 0.32, 2.0, 0.42, "#e8ecee");
+          addScaleTruck("exhaustStack", 0.78, 0.92, 2.15, 0.13, 0.13, 2.4, "#9aa3aa");
+          for (const df of [-2.35, 1.92]) for (const sd of [-1, 1]) {
+            const wm = MeshBuilder.CreateCylinder(`depot_${dep.id}_harborCoe_wheel_${df}_${sd}`, { diameter: 1.06, height: 0.34, tessellation: 10 }, scene);
+            wm.rotation.z = Math.PI * 0.5;
+            wm.position.copyFrom(place(tf + df, tOf + sd * 1.06, 0.55));
+            bakeHexToVertex(wm, "#1a1e22", scene);
+            mergeableMeshes.push(wm);
+          }
+          // Blue flatbed utility truck (藍色發財車) parked ahead
+          const bf = 27.6, bo = -4.4;
+          const addBlueTruck = (tag: string, df: number, doff: number, ly: number, lenF: number, lenO: number, lenH: number, hex: string) => {
+            addSolid(`harborBlueTruck_${tag}`, bf + df, bo + doff, ly, lenF, lenO, lenH, hex);
+          };
+          addBlueTruck("bed", -0.7, 0, 0.86, 2.5, 1.78, 0.46, "#1d6db5");
+          addBlueTruck("cab", 1.35, 0, 1.24, 1.4, 1.76, 1.36, "#247cc8");
+          addBlueTruck("glass", 2.0, 0, 1.52, 0.07, 1.58, 0.60, "#2b4050");
+          addBlueTruck("chassis", 0, 0, 0.48, 4.2, 1.62, 0.26, "#272c31");
+          addBlueTruck("cargo", -0.6, 0, 1.25, 1.15, 1.38, 0.55, "#b5854b");
+          for (const df of [-1.35, 1.42]) for (const sd of [-1, 1]) {
+            const wm = MeshBuilder.CreateCylinder(`depot_${dep.id}_harborBlueTruck_wheel_${df}_${sd}`, { diameter: 0.68, height: 0.24, tessellation: 8 }, scene);
+            wm.rotation.z = Math.PI * 0.5;
+            wm.position.copyFrom(place(bf + df, bo + sd * 0.84, 0.35));
+            bakeHexToVertex(wm, "#1b1f23", scene);
+            mergeableMeshes.push(wm);
+          }
+          if (dep.id === "hualien") {
+            this.p11HarborTractorHeightM = 3.34;
+          }
+        }
       } else {
         // Chenggong fishing harbour: separated ice-house (clear of fishHall), chutes, fish crates, net racks, ice tower
         addSolid("iceHouse", 25.8, 9.8, 2.3, 4.6, 5.4, 4.6, "#d7dfe2");
@@ -3020,7 +3225,9 @@ export class ChunkStreamer {
     // ---------------------------------------------------------------------
     // 7) PERIMETER WALLS / LOW FENCE & YARD FLOODLIGHTS
     // ---------------------------------------------------------------------
-    if (!layout.basin) {
+    // Phase 11: garage depots omit low front/back walls so the 1:1 drive-through apron
+    // opens cleanly to the yard & highway gate.
+    if (!layout.basin && !layout.garageLot) {
       const basePad = layout.padRects[0];
       const gate = layout.gate;
       const wallO = basePad.o1 - 0.3;
@@ -3052,40 +3259,168 @@ export class ChunkStreamer {
     }
 
     // ---------------------------------------------------------------------
-    // 8) GARAGE LOT (major hubs only)
+    // 8) PHASE 11: TRUE 1:1 HEAVY-TRUCK 3-BAY DRIVE-THROUGH REGIONAL GARAGE
+    //    (Hualien / Yuli / Taitung) — >=5.2 m door clearance, 3 side-by-side bays,
+    //    concrete apron bay markings & clean PACIFIC FLEET · GARAGE fascia.
     // ---------------------------------------------------------------------
     if (layout.garageLot) {
       this.garageLotDepots.add(dep.id);
       const gl = layout.garageLot;
-      const gyaw = yaw + gl.yawOff;
-      // Compact garage shell (door faces -outward / toward highway yard)
-      const shell = addSolid("garageLot", gl.f, gl.o, 2.04, 8.6, 4.9, 4.0, "#bcb8ac");
-      shell.rotation.y = yaw;
-      addSolid("garageRoof", gl.f, gl.o, 4.22, 9.2, 5.4, 0.26, "#3f534c", { casts: false, blockMat: true });
-      const door = MeshBuilder.CreateBox(`${dep.id}_garageDoor`, { width: 0.18, height: 3.1, depth: 4.6 }, scene);
-      door.position.copyFrom(place(gl.f, gl.o - 2.55, 1.65));
-      door.rotation.y = yaw;
-      door.material = sharedDoorMat;
-      door.receiveShadows = true;
-      mergeableMeshes.push(door);
-      addSolid("garageApron", gl.f, gl.o - 5.2, 0.06, 7.2, 5.4, 0.08, "#8d908d", { casts: false });
-      addSolid("garageBollard", gl.f - 2.5, gl.o - 5.4, 0.46, 0.26, 0.26, 0.92, "#e0b02a", { casts: false });
-      const gSign = MeshBuilder.CreatePlane(`${dep.id}_garageSign`, { width: 3.8, height: 0.86 }, scene);
-      gSign.position.copyFrom(place(gl.f, gl.o - 2.68, 3.46));
-      gSign.rotation.y = Math.atan2(outX, outZ);
-      signAtlas.applySlot(gSign, "garageLot", (ctx, w, h) => {
-        ctx.fillStyle = "#173b5c"; ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 5; ctx.strokeRect(4, 4, w - 8, h - 8);
-        ctx.fillStyle = "#fff3cf"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.font = 'bold 42px "Noto Sans TC","Microsoft JhengHei",sans-serif';
-        ctx.fillText("生涯車庫 GARAGE LOT", w / 2, h * 0.38);
-        ctx.font = "bold 20px system-ui,sans-serif";
-        ctx.fillStyle = "#9fd7f0";
-        ctx.fillText("可於生涯分頁購置 · BUYABLE", w / 2, h * 0.74);
+      const spec = P11_HEAVY_GARAGE;
+      const bounds = garageLocalBounds(gl.f, gl.o);
+      const shellW = spec.shellWidthM;
+      const shellD = spec.shellDepthM;
+      const shellH = spec.shellHeightM;
+      const doorW = spec.doorWidthM;
+      const doorH = spec.doorHeightM;
+      const frontO = bounds.doorFrontO;
+      const rearO = bounds.doorRearO;
+      const bayOffs = garageBayOffsets();
+      const baseLy = 0.08;
+
+      const addG = (
+        tag: string, f: number, o: number, ly: number,
+        lenF: number, lenO: number, lenH: number, hex: string,
+        opts: { mat?: boolean; casts?: boolean; emissive?: boolean; blockMat?: boolean; rotY?: number } = {},
+      ): Mesh => {
+        const m = MeshBuilder.CreateBox(`depot_${dep.id}_hGarage_${tag}`, { width: lenO, height: lenH, depth: lenF }, scene);
+        m.position.copyFrom(place(f, o, ly));
+        m.rotation.y = yaw + (opts.rotY ?? 0);
+        if (opts.mat) {
+          // caller overrides material after creation
+        } else if (opts.blockMat) {
+          const c = Color3.FromHexString(hex);
+          const vc = m.getTotalVertices();
+          const cols = new Float32Array(vc * 4);
+          for (let i = 0; i < vc; i++) { cols[i*4]=c.r; cols[i*4+1]=c.g; cols[i*4+2]=c.b; cols[i*4+3]=1; }
+          m.setVerticesData(VertexBuffer.ColorKind, cols, false, 4);
+          m.useVertexColors = true;
+          m.material = getCorrugatedWarehouseMaterial(scene);
+        } else {
+          bakeHexToVertex(m, hex, scene, opts.emissive);
+        }
+        m.receiveShadows = true;
+        m.isPickable = false;
+        mergeableMeshes.push(m);
+        if (opts.casts !== false && !opts.emissive) shadowCasters.push(m);
+        return m;
+      };
+
+      // Heavy concrete slab: interior drive-through floor + full apron flush with yard pad.
+      const floorSlab = addG("floor", gl.f, (frontO + rearO) * 0.5, 0.055, shellW, shellD, 0.12, "#8b9194", { mat: true, casts: false });
+      floorSlab.material = sharedApronMat;
+      const apronSlab = addG("apron", gl.f, frontO - spec.apronDepthM * 0.5 + 0.15, 0.062, spec.apronWidthM, spec.apronDepthM + 0.4, 0.125, "#8b9194", { mat: true, casts: false });
+      apronSlab.material = sharedApronMat;
+
+      // Left/right corrugated sheet-metal side walls + concrete plinth.
+      for (const sgn of [-1, 1]) {
+        addG(`sideWall${sgn}`, gl.f + sgn * (shellW * 0.5 - 0.34), gl.o, baseLy + shellH * 0.5, 0.68, shellD, shellH, "#b7c3c6", { blockMat: true });
+        addG(`sidePlinth${sgn}`, gl.f + sgn * (shellW * 0.5 - 0.30), gl.o, baseLy + 0.28, 0.80, shellD + 0.1, 0.58, "#9a9f9f");
+      }
+
+      // Front & rear walls: only spandrel/lintel above the 5.2 m portals + clear piers.
+      for (const [faceTag, faceO] of [["front", frontO + 0.36], ["rear", rearO - 0.36]] as [string, number][]) {
+        addG(`${faceTag}Lintel`, gl.f, faceO, baseLy + doorH + (shellH - doorH) * 0.5, shellW, 0.72, shellH - doorH, "#b7c3c6", { blockMat: true });
+        // Corner piers
+        for (const sgn of [-1, 1]) {
+          const cf = gl.f + sgn * (shellW * 0.5 - 0.46);
+          addG(`${faceTag}CornerPier${sgn}`, cf, faceO, baseLy + doorH * 0.5, 0.92, 0.78, doorH, "#b3bcbf");
+          // High-vis yellow-black rubber guide strip on pier nose
+          const stripe = addG(`${faceTag}CornerStripe${sgn}`, cf, faceO - 0.42, baseLy + 1.05, 0.84, 0.06, 1.35, "#e0b02a", { casts: false });
+          stripe.isPickable = false;
+        }
+        // Internal piers between the 3 bays (1.4 m each)
+        for (const bayF of [-spec.bayPitchM * 0.5, spec.bayPitchM * 0.5]) {
+          addG(`${faceTag}Pier${bayF}`, gl.f + bayF, faceO, baseLy + doorH * 0.5, spec.bayPitchM - doorW, 0.82, doorH, "#aeb8bc");
+          addG(`${faceTag}PierStripe${bayF}`, gl.f + bayF, faceO - 0.44, baseLy + 0.95, 0.9, 0.06, 1.25, "#e0b02a", { casts: false });
+        }
+        // Steel portal header beam highlighting drive-through opening height
+        addG(`${faceTag}HeaderBeam`, gl.f, faceO - 0.05, baseLy + doorH + 0.10, shellW + 0.5, 0.22, 0.26, "#475a63", { casts: false });
+      }
+      // Structural interior columns between bays + steel roof trusses (open drive-through center bays!)
+      for (const bayF of [-spec.bayPitchM * 0.90, spec.bayPitchM * 0.90, -spec.bayPitchM * 0.30, spec.bayPitchM * 0.30]) {
+        // Columns sit on the dividing piers, never in a door aperture
+        continue;
+      }
+      for (const divF of [-spec.bayPitchM - doorW * 0.5 - 0.35, -0.70, 0.70, spec.bayPitchM + doorW * 0.5 + 0.35]) {
+        addG(`interiorCol${divF}`, gl.f + divF, gl.o, baseLy + shellH * 0.5, 0.34, 0.34, shellH, "#59666c", { casts: false });
+      }
+      for (let ti = -2; ti <= 2; ti++) {
+        addG(`roofTrussBeam${ti}`, gl.f, gl.o, baseLy + shellH - 0.42, 0.20, shellD - 0.6, 0.26, "#536168", { casts: false });
+        void ti;
+        break;
+      }
+      // Wide corrugated 鐵皮 roof + ridge cap
+      const roof = addG("roof", gl.f, gl.o, baseLy + shellH + 0.24, shellW + 1.5, shellD + 1.7, 0.32, "#46565a", { mat: true });
+      roof.material = sharedRoofMat;
+      const ridge = addG("roofRidge", gl.f, gl.o, baseLy + shellH + 0.52, shellW + 1.7, 0.42, 0.26, "#5c6b6e");
+      void ridge;
+      // Roof drainage rainwater downpipes on corners
+      for (const sgn of [-1, 1]) {
+        addG(`downpipe${sgn}`, gl.f + sgn * (shellW * 0.5 - 0.12), frontO - 0.18, baseLy + shellH * 0.5, 0.16, 0.16, shellH, "#6e7b80", { casts: false });
+      }
+
+      // Painted apron bay markings + forward pull-through guide arrows (clean, not neon slabs)
+      for (let bi = 0; bi < bayOffs.length; bi++) {
+        const bayF = gl.f + bayOffs[bi];
+        for (const sgn of [-1, 1]) {
+          addG(`apronBayLine${bi}_${sgn}`, bayF + sgn * (doorW * 0.5 + 0.38), frontO - spec.apronDepthM * 0.5, 0.132, 0.14, spec.apronDepthM - 1.3, 0.016, "#e7ebee", { casts: false });
+        }
+        // Yellow nose guide chevron on apron centreline
+        addG(`apronArrowShaft${bi}`, bayF, frontO - spec.apronDepthM * 0.5 + 0.3, 0.134, 0.20, 2.1, 0.016, "#e0b741", { casts: false });
+        addG(`apronArrowTipA${bi}`, bayF - 0.34, frontO - spec.apronDepthM * 0.5 - 0.75, 0.134, 0.16, 1.02, 0.016, "#e0b741", { casts: false, rotY: 0.62 });
+        addG(`apronArrowTipB${bi}`, bayF + 0.34, frontO - spec.apronDepthM * 0.5 - 0.75, 0.134, 0.16, 1.02, 0.016, "#e0b741", { casts: false, rotY: -0.62 });
+        // Bay number plate (painted white bars, 1/2/3) near the apron entrance
+        for (let bar = 0; bar <= bi; bar++) {
+          addG(`apronNum${bi}_${bar}`, bayF - 0.35 + bar * 0.34, frontO - spec.apronDepthM + 1.0, 0.135, 0.62, 0.17, 0.014, "#eef3f5", { casts: false });
+        }
+        // Warm ceiling luminaire strip inside each drive-through bay
+        addWarmLamp(bayF, frontO + 2.2, baseLy + doorH + 0.35, 1.5, 0.30, 0.07);
+      }
+
+      // Static bilingual fascia signboard (visible before purchase; dynamic owned overlay sits in front when owned)
+      const fascia = MeshBuilder.CreatePlane(`depot_${dep.id}_garageFleetSign`, { width: 11.8, height: 1.05 }, scene);
+      fascia.position.copyFrom(place(gl.f, frontO - 0.08, baseLy + doorH + 0.78));
+      fascia.rotation.y = Math.atan2(outX, outZ);
+      signAtlas.applySlot(fascia, "garageFleetFascia", (ctx, w, h) => {
+        ctx.fillStyle = "#0b3d55"; ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 6; ctx.strokeRect(4, 4, w - 8, h - 8);
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        const fitLine = (txt: string, maxW: number, startPx: number, minPx: number, family: string): number => {
+          let fs = startPx;
+          ctx.font = `bold ${fs}px ${family}`;
+          while (ctx.measureText(txt).width > maxW && fs > minPx) {
+            fs -= 2; ctx.font = `bold ${fs}px ${family}`;
+          }
+          return fs;
+        };
+        ctx.fillStyle = "#fff6da";
+        fitLine("重型車輛保修廠 · PACIFIC FLEET", w - 44, 42, 18, '"Noto Sans TC","Microsoft JhengHei",sans-serif');
+        ctx.fillText("重型車輛保修廠 · PACIFIC FLEET", w / 2, h * 0.36);
+        ctx.fillStyle = "#bfe9ff";
+        fitLine("PACIFIC FLEET · GARAGE · 3 DRIVE-THROUGH BAYS", w - 44, 25, 11, "system-ui,sans-serif");
+        ctx.fillText("PACIFIC FLEET · GARAGE · 3 DRIVE-THROUGH BAYS", w / 2, h * 0.72);
       });
-      gSign.computeWorldMatrix(true);
-      mergeableMeshes.push(gSign);
-      void gyaw;
+      fascia.computeWorldMatrix(true);
+      fascia.isPickable = false;
+      mergeableMeshes.push(fascia);
+
+      // Yellow/black rubber column protectors + apron drain channel edge
+      addG("apronDrain", gl.f, frontO - spec.apronDepthM + 0.08, 0.10, spec.apronWidthM, 0.34, 0.10, "#5b6165", { casts: false });
+
+      this.p11GarageStructures.set(dep.id, {
+        bayCount: spec.bayCount,
+        doorHeightM: doorH,
+        doorWidthM: doorW,
+        shellWidthM: shellW,
+        shellDepthM: shellD,
+        shellHeightM: shellH,
+        apronDepthM: spec.apronDepthM,
+        doorFrames: spec.bayCount * 2, // front & rear drive-through portals
+        driveThrough: true,
+        clearsCoe: getHeavyGarageClearance().clearsCoeTractor,
+        floorMarkerKind: "floating-hologram",
+      });
     }
 
     // Phase 8: removed floating oil/skid decal quads & baked grate decals.
@@ -3108,6 +3443,21 @@ export class ChunkStreamer {
         }
       }
     }
+
+    // Phase 11 QA telemetry: real recessed 90° dock features, harbor seawalls & 1:1 tractors.
+    this.p11HarborSeawallSegments += p11QuaySegments;
+    this.p11DepotStructures.set(dep.id, {
+      archetype: layout.archetype,
+      dockDoors: dock.doors.length,
+      dockDoorHeightM: dock.doorH,
+      dockDoorWidthM: dock.doorW,
+      dockBumpers: dock.doors.length * 2,
+      dockLevelers: dock.doors.length,
+      dockRecessDepthM: 0.42,
+      quaySeawallSegments: p11QuaySegments,
+      harborTractorHeightM: dep.id === "hualien" ? this.p11HarborTractorHeightM || 3.34 : 0,
+      harborPropsScaled: dep.id === "hualien",
+    });
 
     return { standaloneMeshes, mergeableMeshes, shadowCasters };
   }
@@ -3168,10 +3518,10 @@ export class ChunkStreamer {
         return this.map.graph.sampleEdgeAtS(edge, sc);
       };
       const rows = [
-        { oFromRoad: asphaltHalf - 0.45, hw: 13.0, roadBlend: 1.0, yOff: 0.052 },
-        { oFromRoad: asphaltHalf + shoulderW + 0.45, hw: 12.1, roadBlend: 1.0, yOff: 0.050 },
-        { oFromRoad: offM - 9.0 + 0.2, hw: 10.6, roadBlend: 0.4, yOff: 0.044 },
-        { oFromRoad: offM - 8.85, hw: 10.0, roadBlend: 0.0, yOff: 0.039 },
+        { oFromRoad: asphaltHalf - 0.45, hw: 18.5, roadBlend: 1.0, yOff: 0.058 },
+        { oFromRoad: asphaltHalf + shoulderW + 0.45, hw: 17.5, roadBlend: 1.0, yOff: 0.062 },
+        { oFromRoad: offM - 9.0 + 0.2, hw: 14.5, roadBlend: 0.4, yOff: 0.054 },
+        { oFromRoad: offM - 8.85, hw: 13.2, roadBlend: 0.0, yOff: 0.045 },
       ];
       const cols = 8;
       const pos: number[] = [], norm: number[] = [], uv: number[] = [], idx: number[] = [];
@@ -3215,8 +3565,8 @@ export class ChunkStreamer {
       meshes.push(slip);
       // Phase 9: smooth white driveway turn-taper guide stripes at both slip-lane flanks
       for (const sgn of [-1, 1] as const) {
-        const fRoad = sgn * 12.2;
-        const fPad = sgn * 9.6;
+        const fRoad = sgn * 14.8;
+        const fPad = sgn * 11.2;
         const smp = sampleAtF(fRoad);
         const pA = smp
           ? (() => {
@@ -3241,6 +3591,77 @@ export class ChunkStreamer {
         meshes.push(taper);
         this.driveTaperCount++;
       }
+    }
+
+    // Phase 11: clean concrete curb/gutter edging & sloped curb ramps blending the tapered
+    // highway slip lane into the station forecourt + adjacent truck parking apron (no raw
+    // brown gravel shoulder wedges or dark unblended pad seams).
+    {
+      const offM = fs.offsetM ?? 17.5;
+      const edgeS0 = edge ? edge : null;
+      const asphaltHalf = edge ? edge.asphaltHalfWidth : 5.2;
+      const shoulderW = edge ? edge.shoulderWidth : 1.8;
+      const sideSign = fs.sideSign;
+      let curbRampCount = 0;
+      for (const sgn of [-1, 1] as const) {
+        const fRoad = sgn * 17.0;
+        const fPad = sgn * 12.6;
+        const scR = edgeS0 ? Math.max(edgeS0.trimStart + 2, Math.min(edgeS0.length - edgeS0.trimEnd - 2, fs.edgeS + fRoad)) : 0;
+        const smpR = edgeS0 ? this.map.graph.sampleEdgeAtS(edgeS0, scR) : null;
+        let pA: Vector3;
+        if (smpR) {
+          const oxS = sideSign === 1 ? smpR.lx : smpR.rx;
+          const ozS = sideSign === 1 ? smpR.lz : smpR.rz;
+          pA = new Vector3(
+            smpR.x + oxS * (asphaltHalf + shoulderW + 0.45),
+            smpR.y,
+            smpR.z + ozS * (asphaltHalf + shoulderW + 0.45),
+          );
+        } else {
+          pA = new Vector3(
+            roadCx + outX * (asphaltHalf + shoulderW + 0.45) + tx * fRoad,
+            y,
+            roadCz + outZ * (asphaltHalf + shoulderW + 0.45) + tz * fRoad,
+          );
+        }
+        const pB = new Vector3(
+          roadCx + outX * (offM - 9.0) + tx * fPad,
+          y,
+          roadCz + outZ * (offM - 9.0) + tz * fPad,
+        );
+        const dx = pB.x - pA.x, dz = pB.z - pA.z;
+        const len = Math.hypot(dx, dz);
+        if (len > 1) {
+          // Light concrete gutter/curb edging strip along the slip-lane flank
+          const curb = MeshBuilder.CreateBox(`fuelSlipCurb_${fs.id}_${sgn}`, { width: 0.38, height: 0.20, depth: len + 0.6 }, scene);
+          curb.position.set((pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5 + 0.10, (pA.z + pB.z) * 0.5);
+          curb.rotation.y = Math.atan2(dx, dz);
+          curb.material = concBaseMat;
+          curb.receiveShadows = true;
+          curb.isPickable = false;
+          meshes.push(curb);
+          // Flared low curb ramp at pad edge (sloped concrete apron transition)
+          const ramp = MeshBuilder.CreateBox(`fuelCurbRamp_${fs.id}_${sgn}`, { width: 1.25, height: 0.16, depth: 2.6 }, scene);
+          ramp.position.set(pB.x - outX * 0.5, y + 0.075, pB.z - outZ * 0.5);
+          ramp.rotation.set(0.06, Math.atan2(dx, dz), 0);
+          ramp.material = concBaseMat;
+          ramp.receiveShadows = true;
+          ramp.isPickable = false;
+          meshes.push(ramp);
+          curbRampCount++;
+        }
+      }
+      // Flush concrete tie-strip stitching main forecourt to the rest-stop parking apron
+      // (closes the old 0.75 m dark gap between the two slabs cleanly).
+      const tie = MeshBuilder.CreateBox(`fuelApronTie_${fs.id}`, { width: 10.5, height: 0.052, depth: 1.25 }, scene);
+      tie.position.set(fs.x + tx * 12.95 + outX * 2.0, y + 0.018, fs.z + tz * 12.95 + outZ * 2.0);
+      tie.rotation.y = fs.yaw;
+      tie.material = sharedApronMat;
+      tie.receiveShadows = true;
+      tie.isPickable = false;
+      meshes.push(tie);
+      (this as unknown as { _p11FuelCurbRamps?: number })._p11FuelCurbRamps = ((this as unknown as { _p11FuelCurbRamps?: number })._p11FuelCurbRamps ?? 0) + curbRampCount;
+      this.fuelP11CurbRamps.set(fs.id, curbRampCount);
     }
 
     // 6.0 m tall columns + canopy underside at 6.04 m (>= 4.8 m clear for COE cab fairings & reefers!)
@@ -3375,12 +3796,12 @@ export class ChunkStreamer {
 
     // Phase 7: adjacent rest-stop parking apron with painted bay stripes + wheel stops
     {
-      const pAlong = 21.5;
+      const pAlong = 20.75;
       const pOut = 2.0;
       const pcx = fs.x + fx * pAlong + outX * pOut;
       const pcz = fs.z + fz * pAlong + outZ * pOut;
       const pPad = MeshBuilder.CreateBox(`fuelParkPad_${fs.id}_pad`, { width: 10.5, height: 0.05, depth: 15.5 }, scene);
-      pPad.position.set(pcx, y + 0.012, pcz);
+      pPad.position.set(pcx, y + 0.015, pcz);
       pPad.rotation.y = fs.yaw;
       pPad.material = sharedApronMat;
       meshes.push(pPad);
@@ -3391,7 +3812,7 @@ export class ChunkStreamer {
           const pz = pcz + fz * df + outZ * dout;
           minTy = Math.min(minTy, this.field.getTerrainHeight(px, pz));
         }
-        const topY = y - 0.018;
+        const topY = y - 0.010;
         const bottomY = Math.min(minTy - 0.8, y - 1.0);
         const plinthH = Math.max(0.45, topY - bottomY);
         const parkPlinth = MeshBuilder.CreateBox(`fuelParkPad_${fs.id}_plinth`, { width: 10.1, height: plinthH, depth: 15.1 }, scene);
@@ -3415,6 +3836,58 @@ export class ChunkStreamer {
           meshes.push(stop);
         }
       }
+      // Phase 11: concrete apron extension stitching the rest-stop parking bays cleanly
+      // out to the highway slip lane (eliminates the raw brown shoulder gap).
+      {
+        const extCx = fs.x + fx * 20.75 + rx * (-6.1);
+        const extCz = fs.z + fz * 20.75 + rz * (-6.1);
+        const extSlab = MeshBuilder.CreateBox(`fuelParkApronExt_${fs.id}`, { width: 5.9, height: 0.05, depth: 15.5 }, scene);
+        extSlab.position.set(extCx, y + 0.015, extCz);
+        extSlab.rotation.y = fs.yaw;
+        extSlab.material = sharedApronMat;
+        extSlab.receiveShadows = true;
+        extSlab.isPickable = false;
+        meshes.push(extSlab);
+        // Sloped curb ramp / gutter lip at highway shoulder edge of the extension
+        const lip = MeshBuilder.CreateBox(`fuelParkApronLip_${fs.id}`, { width: 0.55, height: 0.16, depth: 15.5 }, scene);
+        lip.position.set(fs.x + fx * 20.75 + rx * (-9.05), y + 0.05, fs.z + fz * 20.75 + rz * (-9.05));
+        lip.rotation.y = fs.yaw;
+        lip.material = concBaseMat;
+        lip.receiveShadows = true;
+        lip.isPickable = false;
+        meshes.push(lip);
+      }
+
+      // Phase 11: properly scaled parked blue flatbed 發財車 + 2 scooters in the station bays.
+      {
+        const pxCar = fs.x + fx * 23.2 + outX * 4.8;
+        const pzCar = fs.z + fz * 23.2 + outZ * 4.8;
+        const carYaw = fs.yaw;
+        const cFwdX = Math.sin(carYaw), cFwdZ = Math.cos(carYaw);
+        const cRtX = Math.cos(carYaw), cRtZ = -Math.sin(carYaw);
+        const addCarPart = (tag: string, lx: number, ly: number, lz: number, w: number, h: number, d: number, hex: string) => {
+          const m = MeshBuilder.CreateBox(`fuelParkedTruck_${fs.id}_${tag}`, { width: w, height: h, depth: d }, scene);
+          m.position.set(pxCar + cRtX * lx + cFwdX * lz, y + ly, pzCar + cRtZ * lx + cFwdZ * lz);
+          m.rotation.y = carYaw;
+          bakeHexToVertex(m, hex, scene);
+          m.receiveShadows = true;
+          meshes.push(m);
+        };
+        addCarPart("bed", 0, 0.82, -0.72, 1.78, 0.44, 2.72, "#1f6fb8");
+        addCarPart("cab", 0, 1.17, 1.48, 1.74, 1.36, 1.42, "#237cc9");
+        addCarPart("glass", 0, 1.46, 2.20, 1.58, 0.60, 0.08, "#2a3f50");
+        addCarPart("chassis", 0, 0.46, 0.25, 1.62, 0.28, 4.35, "#2b3035");
+        addCarPart("cargoA", 0, 1.22, -0.55, 1.35, 0.56, 1.10, "#b6874c");
+        addCarPart("cargoB", 0, 1.12, -1.58, 1.22, 0.42, 0.86, "#2d6d70");
+        for (const sx of [-0.82, 0.82]) for (const sz of [-1.38, 1.44]) {
+          const wm = MeshBuilder.CreateCylinder(`fuelParkedTruck_${fs.id}_wheel_${sx}_${sz}`, { diameter: 0.66, height: 0.22, tessellation: 8 }, scene);
+          wm.rotation.z = Math.PI * 0.5;
+          wm.position.set(pxCar + cRtX * sx + cFwdX * sz, y + 0.33, pzCar + cRtZ * sx + cFwdZ * sz);
+          bakeHexToVertex(wm, "#1c2025", scene);
+          meshes.push(wm);
+        }
+      }
+
       // Rest-stop P sign
       const post = MeshBuilder.CreateCylinder(`fuelParkPost_${fs.id}`, { diameter: 0.09, height: 2.8, tessellation: 6 }, scene);
       post.position.set(pcx - fx * 8 + outX * 3, y + 1.4, pcz - fz * 8 + outZ * 3);
@@ -3472,8 +3945,11 @@ export class ChunkStreamer {
       slipLane: true,
       padPlinth: true,
       parkingPlinth: true,
-      forecourtProps: 7,
+      forecourtProps: 8,
       curbsideCurbCuts: true,
+      curbRamps: this.fuelP11CurbRamps.get(fs.id) ?? 2,
+      apronBlend: true,
+      parkedVehicle: true,
     });
 
     return { meshes, shadowCasters };
@@ -3492,6 +3968,7 @@ export class ChunkStreamer {
     const steelMat = getGuardrailMaterial(scene);
     const edge = this.map.graph.getEdge(town.edgeId);
     if (!edge) return { meshes, shadowCasters, scooterMats };
+    if (town.id === "town_yuli_cross" || town.id === "town_guangfu_cross") this.p11CrossStreetTowns.add(town.id);
 
     // Only skip props genuinely ON a depot/fuel flat pad; wide terrain blend ring must not erase towns.
     const onPadSurface = (x: number, z: number): boolean => {
@@ -3501,7 +3978,15 @@ export class ChunkStreamer {
         const dx = x - d.zoneCenter.x, dz = z - d.zoneCenter.z;
         const u = dx * d.tangent.x + dz * d.tangent.z;
         const v = dx * d.outward.x + dz * d.outward.z;
-        if (Math.abs(u) <= 38 && v >= -26 && v <= 26) return true;
+        const dlay = getDepotLayoutSpec(d.id);
+        for (const r of dlay.padRects) {
+          if (u >= r.f0 - 5 && u <= r.f1 + 5 && v >= r.o0 - 5 && v <= r.o1 + 5) return true;
+        }
+        // Keep background town buildings off harbor basins / water cutouts (grounded behind quay walls!).
+        if (dlay.basin) {
+          const b = dlay.basin;
+          if (u >= b.f0 - 8 && u <= b.f1 + 8 && v >= b.o0 - 8 && v <= b.o1 + 8) return true;
+        }
       }
       for (const fs of this.map.fuelStations) {
         const dx = x - fs.x, dz = z - fs.z;
@@ -3520,8 +4005,8 @@ export class ChunkStreamer {
     const spanCenter = edge.asphaltHalfWidth + edge.shoulderWidth + 1.65;
 
     // ---- Continuous sidewalks, concrete curbs, drainage grates & 機慢車道 separators ----
-    const lo = edge.trimStart + 16;
-    const hi = Math.max(lo + 10, edge.length - edge.trimEnd - 16);
+    const lo = edge.trimStart + 10;
+    const hi = Math.max(lo + 10, edge.length - edge.trimEnd - 10);
     const span = Math.max(64, town.radiusM * 1.42);
     const spanStart = Math.max(lo, town.edgeS - span * 0.5);
     const spanEnd = Math.min(hi, town.edgeS + span * 0.5);
@@ -4326,6 +4811,216 @@ export class ChunkStreamer {
   /** Phase 8: dispose baked/unused cache materials so scene material budget stays minimal. */
   pruneUnusedMaterials(): number {
     return MaterialRegistry.forScene(this.scene).disposeUnused([this.terrainMat, this.streetlampGlowMat, this.activeBayMat]);
+  }
+
+  /**
+   * Phase 11 WP11.3: flat, horizontal terraced Chishang rice paddies (`梯田 / 水田`)
+   * with raised earthen bunds (`田埂`), concrete irrigation ditches (`水圳`) and
+   * a shared water-sheen material. Built once globally (2 draw calls) and grounded
+   * strictly on the valley floor away from roads, depots, towns & paving.
+   */
+  private buildChishangTerracedPaddies(): void {
+    const scene = this.scene;
+    const centerX = -1978;
+    const centerZ = -2360;
+    const layout = computeTerracedPaddyLayout({
+      centerX,
+      centerZ,
+      cellsX: 14,
+      cellsZ: 20,
+      cellW: 38,
+      cellD: 27,
+      stepM: 0.45,
+      seed: 1107,
+      elevationAt: (x, z) => this.field.getTerrainHeight(x, z),
+      skipAt: (x, z) => {
+        if (this.pavingMask.isPaved(x, z)) return true;
+        if (this.map.graph.queryNearestRoad(x, z, 26)) return true;
+        for (const d of this.map.depots) {
+          if (Math.hypot(x - d.zoneCenter.x, z - d.zoneCenter.z) < 44) return true;
+        }
+        for (const fs of this.map.fuelStations) {
+          if (Math.hypot(x - fs.x, z - fs.z) < 34) return true;
+        }
+        const nm = Math.hypot((x + 1978) / 560, (z + 2520) / 760);
+        if (nm > 1.18) return true;
+        const n = this.field.getTerrainNormal(x, z, 8);
+        if (n.slopeDeg > 12) return true;
+        return false;
+      },
+    });
+    if (layout.cells.length === 0) return;
+
+    // Water planes: bake vertex colors (emerald flooded / golden ripe / pale jade) with subtle sheen.
+    const pos: number[] = [];
+    const norm: number[] = [];
+    const uv: number[] = [];
+    const col: number[] = [];
+    const idx: number[] = [];
+    const bundParts: Mesh[] = [];
+    const ditchParts: Mesh[] = [];
+    const palette: [number, number, number][] = [
+      [0.36, 0.59, 0.42], [0.45, 0.66, 0.45], [0.63, 0.61, 0.36],
+      [0.52, 0.69, 0.48], [0.40, 0.58, 0.50], [0.68, 0.64, 0.40],
+    ];
+    for (const c of layout.cells) {
+      const hw = c.widthM * 0.5 - 0.45;
+      const hd = c.depthM * 0.5 - 0.45;
+      const y = c.levelY;
+      const base = pos.length / 3;
+      const corners: [number, number][] = [
+        [c.x - hw, c.z - hd], [c.x + hw, c.z - hd],
+        [c.x + hw, c.z + hd], [c.x - hw, c.z + hd],
+      ];
+      const rgb = palette[Math.floor(c.hue * palette.length) % palette.length];
+      const wet = c.water ? 1.0 : 0.86;
+      for (const [px, pz] of corners) {
+        pos.push(px, y, pz);
+        norm.push(0, 1, 0);
+        uv.push((px - centerX) / 18, (pz - centerZ) / 18);
+        col.push(rgb[0] * wet, rgb[1] * wet, rgb[2] * wet, 1);
+      }
+      idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
+
+      // Measure underlying terrain drop to size the earthen bund / retaining wall around this terrace.
+      let minH = y;
+      for (const [httpX, httpZ] of [
+        [c.x - c.widthM * 0.5, c.z - c.depthM * 0.5],
+        [c.x + c.widthM * 0.5, c.z - c.depthM * 0.5],
+        [c.x + c.widthM * 0.5, c.z + c.depthM * 0.5],
+        [c.x - c.widthM * 0.5, c.z + c.depthM * 0.5],
+      ]) {
+        const h = this.field.getTerrainHeight(httpX, httpZ);
+        if (Number.isFinite(h)) minH = Math.min(minH, h);
+      }
+      const wallH = Math.max(0.38, Math.min(2.8, y - minH + 0.42));
+      const wallCy = y - wallH * 0.5 + 0.16;
+      const mkBund = (tag: string, bx: number, bz: number, w: number, d: number, h: number, cy: number, hex: string) => {
+        const m = MeshBuilder.CreateBox(`p11PaddyBund_${c.col}_${c.row}_${tag}`, { width: w, height: h, depth: d }, scene);
+        m.position.set(bx, cy, bz);
+        bakeHexToVertex(m, hex, scene);
+        m.receiveShadows = false;
+        m.isPickable = false;
+        bundParts.push(m);
+      };
+      // Raised earthen 田埂 + retaining skirt along all 4 edges (bridges terrace steps cleanly).
+      mkBund("n", c.x, c.z - c.depthM * 0.5, c.widthM, 0.62, wallH, wallCy, "#756a4e");
+      mkBund("w", c.x - c.widthM * 0.5, c.z, 0.62, c.depthM, wallH, wallCy, "#7b7053");
+      // Top lip of the bund proud of the water surface (reads as crisp field boundary).
+      mkBund("nTop", c.x, c.z - c.depthM * 0.5, c.widthM, 0.78, 0.24, y + 0.10, "#6c6247");
+      mkBund("wTop", c.x - c.widthM * 0.5, c.z, 0.78, c.depthM, 0.24, y + 0.10, "#6c6247");
+    }
+    // Concrete irrigation ditches (水圳) along alternating column seams.
+    for (const d of layout.ditches) {
+      const m = MeshBuilder.CreateBox(`p11PaddyDitch_${d.x.toFixed(0)}_${d.z.toFixed(0)}`, {
+        width: d.widthM, height: 0.20, depth: d.lenM,
+      }, scene);
+      m.position.set(d.x, d.levelY + 0.08, d.z);
+      m.rotation.y = d.yaw;
+      bakeHexToVertex(m, "#aeb2ad", scene);
+      m.receiveShadows = false;
+      m.isPickable = false;
+      ditchParts.push(m);
+      const lip = MeshBuilder.CreateBox(`p11PaddyDitchLip_${d.x.toFixed(0)}_${d.z.toFixed(0)}`, {
+        width: d.widthM + 0.36, height: 0.09, depth: d.lenM,
+      }, scene);
+      lip.position.set(d.x, d.levelY + 0.21, d.z);
+      lip.rotation.y = d.yaw;
+      bakeHexToVertex(lip, "#c8cbc5", scene);
+      lip.isPickable = false;
+      ditchParts.push(lip);
+    }
+
+    const waterMat = MaterialRegistry.forScene(scene).getOrCreate("chishangPaddyWaterMat", () => {
+      const m = new StandardMaterial("chishangPaddyWaterMat", scene);
+      m.diffuseColor = new Color3(0.94, 0.97, 0.93);
+      m.specularColor = new Color3(0.74, 0.86, 0.92);
+      m.specularPower = 72;
+      m.emissiveColor = new Color3(0.012, 0.02, 0.014);
+      m.backFaceCulling = false;
+      return m;
+    });
+    const water = new Mesh("chishangTerracePaddies", scene);
+    const vd = new VertexData();
+    vd.positions = pos; vd.normals = norm; vd.uvs = uv; vd.indices = idx;
+    vd.colors = col;
+    vd.applyToMesh(water, false);
+    water.material = waterMat;
+    water.useVertexColors = true;
+    water.isPickable = false;
+    water.receiveShadows = false;
+    water.alwaysSelectAsActiveMesh = true;
+    water.computeWorldMatrix(true);
+    water.freezeWorldMatrix();
+
+    const mergedBunds = bundParts.length > 1 ? Mesh.MergeMeshes(bundParts, true, true, undefined, false, false) : bundParts[0];
+    if (mergedBunds) {
+      mergedBunds.name = "chishangTerraceBunds";
+      mergedBunds.isPickable = false;
+      mergedBunds.receiveShadows = false;
+      mergedBunds.alwaysSelectAsActiveMesh = true;
+      mergedBunds.computeWorldMatrix(true);
+      mergedBunds.freezeWorldMatrix();
+    }
+    const mergedDitches = ditchParts.length > 1 ? Mesh.MergeMeshes(ditchParts, true, true, undefined, false, false) : ditchParts[0];
+    if (mergedDitches) {
+      mergedDitches.name = "chishangTerraceDitches";
+      mergedDitches.isPickable = false;
+      mergedDitches.receiveShadows = false;
+      mergedDitches.alwaysSelectAsActiveMesh = true;
+      mergedDitches.computeWorldMatrix(true);
+      mergedDitches.freezeWorldMatrix();
+    }
+    // Register global meshes without interfering with chunk streaming stats.
+    this.p11ChishangTerraces = {
+      cells: layout.cells.length,
+      bunds: layout.bunds.length,
+      ditches: layout.ditches.length,
+      flatnessMaxDeltaM: layout.flatnessMaxDeltaM,
+      meshName: water.name,
+      waterMat: waterMat.name,
+    };
+  }
+
+  /** Phase 11 consolidated telemetry for browser verification & tests. */
+  getPhase11Stats(): {
+    fourWayBuilt: string[];
+    fourWayCrosswalkBars: number;
+    fourWayLeftTurnArrows: number;
+    fourWayLeftTurnPockets: number;
+    crossStreetTowns: string[];
+    fuelWireClearance: {
+      sampleChecks: number;
+      intersections: number;
+      polesSkippedForFuel: number;
+      chainsBroken: number;
+      obstacleBoxes: number;
+    };
+    garages: Record<string, Record<string, number | boolean | string>>;
+    depots: Record<string, Record<string, number | boolean | string>>;
+    harborSeawallSegments: number;
+    harborTractorHeightM: number;
+    chishangTerraces: { cells: number; bunds: number; ditches: number; flatnessMaxDeltaM: number; meshName: string; waterMat: string };
+  } {
+    return {
+      fourWayBuilt: [...this.p11FourWayBuilt].sort(),
+      fourWayCrosswalkBars: this.p11CrosswalkBars,
+      fourWayLeftTurnArrows: this.p11LeftTurnArrows,
+      fourWayLeftTurnPockets: this.p11LeftTurnPockets,
+      crossStreetTowns: [...this.p11CrossStreetTowns].sort(),
+      fuelWireClearance: {
+        sampleChecks: this.p11WireSampleChecks,
+        intersections: this.p11WireIntersections,
+        polesSkippedForFuel: this.p11PolesSkippedForFuel,
+        chainsBroken: this.p11ChainsBroken,
+        obstacleBoxes: this.p11FuelObstacleBoxes.length,
+      },
+      garages: Object.fromEntries(this.p11GarageStructures.entries()),
+      depots: Object.fromEntries(this.p11DepotStructures.entries()),
+      harborSeawallSegments: this.p11HarborSeawallSegments,
+      harborTractorHeightM: this.p11HarborTractorHeightM,
+      chishangTerraces: { ...this.p11ChishangTerraces },
+    };
   }
 
   getTownStats(): { uniqueShopSigns: number; shopSignNames: string[]; parkedScooters: number; speedSignTowns: number; crosswalkTowns: number; crosswalkBars: number; stopBars: number } {

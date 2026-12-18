@@ -148,10 +148,10 @@ export class PavingMask {
       const slipCx = fs.x - fs.outward.x * 8.5;
       const slipCz = fs.z - fs.outward.z * 8.5;
       this.stampRotRect(slipCx, slipCz, fwdX, fwdZ, 10.5, 5.5, PAVED_FUEL);
-      // Adjacent rest-stop concrete parking apron (pAlong=21.5, pOut=2.0, 15.5 x 10.5 m)
-      const parkCx = fs.x + fwdX * 21.5 + fs.outward.x * 2.0;
-      const parkCz = fs.z + fwdZ * 21.5 + fs.outward.z * 2.0;
-      this.stampRotRect(parkCx, parkCz, fwdX, fwdZ, 8.2, 5.8, PAVED_FUEL);
+      // Adjacent rest-stop concrete parking apron + apron extension to highway slip lane
+      const parkCx = fs.x + fwdX * 20.75 + fs.outward.x * 0.75;
+      const parkCz = fs.z + fwdZ * 20.75 + fs.outward.z * 0.75;
+      this.stampRotRect(parkCx, parkCz, fwdX, fwdZ, 10.5, 10.25, PAVED_FUEL);
     }
 
     // 5) Town sidewalks / paved aprons along each town's street frontage

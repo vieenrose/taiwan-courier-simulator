@@ -244,7 +244,13 @@ export function generateMultiLegRoute(opts: {
         // the current corridor runs out ahead. This still crosses at most once and keeps
         // stop order strictly monotonic (no zig-zags).
         const needCrossForLength = crossing !== null && (legs.length + same.length < legCount);
-        if (same.length > 0 && !needCrossForLength) {
+        // Phase 11: when a crossing would exactly complete the tour, alternate between
+        // continuing one more same-corridor stop (e.g. 台9 玉里→光復 then cross via 台11甲 光豐公路)
+        // and crossing immediately (e.g. 台9 玉里→台30 玉長公路→台11 成功). This guarantees the
+        // Job Board actually exercises BOTH transverse corridors (台30 & 台11甲).
+        const canCrossNow = crossing !== null && legs.length + same.length <= legCount;
+        const preferCross = canCrossNow && (((opts.seed ?? 0) + legs.length) & 1) === 1;
+        if (same.length > 0 && !needCrossForLength && !preferCross) {
           const pick = same[0];
           if (!addLeg(pick.depot)) break;
           curIdx = pick.idx;

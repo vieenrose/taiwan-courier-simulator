@@ -85,6 +85,7 @@ const SPECS: Record<string, DepotLayoutSpec> = {
     padRects: [
       { f0: -30, f1: 30, o0: -10.5, o1: 22 },
       { f0: 23, f1: 31, o0: 22, o1: 46 }, // L-shaped jetty pier arm
+      { f0: -55, f1: -29, o0: -10.5, o1: 16 }, // Phase 11: 1:1 heavy-truck 3-bay garage apron
     ],
     basin: { f0: -46, f1: 58, o0: 22, o1: 96 },
     gate: { f: 19, halfWidth: 7.5 },
@@ -95,7 +96,7 @@ const SPECS: Record<string, DepotLayoutSpec> = {
       easy: { f: 17, o: -2, yawOff: 0 },
       skilled: bayForDock({ axis: "f", dir: 1, pos: -4.0, spanMin: 3.5, spanMax: 15, doors: [6.8, 11.6], doorW: 4.3, doorH: 4.4 }, 6.8),
     },
-    garageLot: { f: -25, o: 8, yawOff: -HALF_PI },
+    garageLot: { f: -42.5, o: 5.5, yawOff: 0 },
     containerSlots: [
       { f: -25, o: 16, ly: 0, yawOff: HALF_PI, tint: "#24606f" },
       { f: -25, o: 19.2, ly: 0, yawOff: HALF_PI, tint: "#8a4634" },
@@ -203,7 +204,10 @@ const SPECS: Record<string, DepotLayoutSpec> = {
     id: "yuli",
     archetype: "industrial",
     legacyArchetype: "industrial",
-    padRects: [{ f0: -30, f1: 30, o0: -10.5, o1: 21 }],
+    padRects: [
+      { f0: -30, f1: 30, o0: -10.5, o1: 21 },
+      { f0: 24, f1: 47, o0: -10.5, o1: 16 }, // Phase 11: 1:1 heavy-truck 3-bay garage apron
+    ],
     gate: { f: 18, halfWidth: 7 },
     warehouse: { f: -19, o: 9, wF: 18, wO: 12, height: 7.6, style: "sugarMill" },
     dockFace: { axis: "f", dir: 1, pos: -10.0, spanMin: 3.0, spanMax: 15.0, doors: [6.8, 12.2], doorW: 4.5, doorH: 4.4 },
@@ -212,7 +216,7 @@ const SPECS: Record<string, DepotLayoutSpec> = {
       easy: { f: 8, o: -2, yawOff: 0 },
       skilled: bayForDock({ axis: "f", dir: 1, pos: -10.0, spanMin: 3.0, spanMax: 15.0, doors: [6.8, 12.2], doorW: 4.5, doorH: 4.4 }, 6.8),
     },
-    garageLot: { f: 23, o: 13, yawOff: 0 },
+    garageLot: { f: 35.5, o: 5.5, yawOff: 0 },
   },
 
   // =====================================================================
@@ -244,7 +248,10 @@ const SPECS: Record<string, DepotLayoutSpec> = {
     id: "taitung",
     archetype: "logistics",
     legacyArchetype: "logistics",
-    padRects: [{ f0: -30, f1: 30, o0: -10.5, o1: 21 }],
+    padRects: [
+      { f0: -30, f1: 30, o0: -10.5, o1: 21 },
+      { f0: -47, f1: -24, o0: -10.5, o1: 16 }, // Phase 11: 1:1 heavy-truck 3-bay garage apron
+    ],
     gate: { f: -18, halfWidth: 7 },
     warehouse: { f: 16, o: 10, wF: 24, wO: 12, height: 7.4, style: "crossDock" },
     dockFace: { axis: "f", dir: -1, pos: 4.0, spanMin: 5.5, spanMax: 15.0, doors: [6.8, 12.4], doorW: 4.3, doorH: 4.3 },
@@ -253,7 +260,7 @@ const SPECS: Record<string, DepotLayoutSpec> = {
       easy: { f: 4, o: -3, yawOff: 0 },
       skilled: bayForDock({ axis: "f", dir: -1, pos: 4.0, spanMin: 5.5, spanMax: 15.0, doors: [6.8, 12.4], doorW: 4.3, doorH: 4.3 }, 6.8),
     },
-    garageLot: { f: -24, o: 10, yawOff: 0 },
+    garageLot: { f: -35.5, o: 5.5, yawOff: 0 },
     staticBoxTrucks: [
       { f: 16, o: -4, yawOff: HALF_PI, tint: "#e9edf0", stripe: "#1c5b9c" },
       { f: 24, o: -4, yawOff: HALF_PI, tint: "#f0f1ec", stripe: "#2e7d55" },

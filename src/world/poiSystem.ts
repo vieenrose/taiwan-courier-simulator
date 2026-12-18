@@ -25,6 +25,7 @@ import { getTunnelLightMaterial, getTunnelLightPoolMaterial } from "./roadMeshBu
 import { USE_PBR } from "../quality";
 import { stationFuelPriceNTperLitre } from "../career/phase6";
 import { computeNightMarketFrontage } from "./phase9Specs";
+import { P11_WARNING_SIGN, computeAverageSpeedTrussMembers } from "./phase11Specs";
 import { getPhase8AtlasMaterial } from "../engine/phase8Atlas";
 
 function mulberry32(seed: number) {
@@ -114,6 +115,15 @@ export interface PoiStateSnapshot {
   nightMarketPatronCards: number;
   nightMarketScooters: number;
   nightMarketGlowOnRoad: boolean;
+  nightMarketPlazaDepthM: number;
+  nightMarketTables: number;
+  nightMarketVendorCards: number;
+  speedWarningSignSizeM: number;
+  speedWarningPoleHeightM: number;
+  avgGantryTrussCount: number;
+  avgGantryTrussMembers: number;
+  avgGantryTrussSpanM: number;
+  avgWarningSigns: number;
 }
 
 export interface PoiSystem {
@@ -490,11 +500,12 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   let nightMarketArchCount = 0;
   let nightMarketFrontageCount = 0;
   let nightMarketPatronCards = 0;
-  const marketSpecs = [
-    { id: "nm_hualien", labelZh: "東大門夜市", edgeId: "e_ta11_hualien_yanliao", edgeS: 220, side: -1 as const },
-    { id: "nm_taitung", labelZh: "鐵道藝術村夜市", edgeId: "e_ta11_dulan_fugang", edgeS: 300, side: -1 as const },
-    { id: "nm_yuli", labelZh: "玉里夜市", edgeId: "e_ta9_yuli_chishang", edgeS: 180, side: 1 as const },
-  ];
+  let nightMarketTables = 0;
+  let nightMarketVendorCards = 0;
+  let nightMarketPlazaDepth = 0;
+  const marketSpecs = map.nightMarketSites.map((ns) => ({
+    id: ns.id, labelZh: ns.labelZh, edgeId: ns.edgeId, edgeS: ns.edgeS, side: ns.side,
+  }));
   const stallColors = ["#c2573b", "#2e7d6b", "#d9a441", "#7a4a8c", "#3b6ea5", "#b53a5e"];
   const awningColors = ["#d95a42", "#e8c15a", "#3f8a70", "#d97f45", "#4a7ea8", "#c95a72"];
   const vendorNames = ["東山鴨頭", "烤肉串", "珍珠奶茶", "臭豆腐", "鹽酥雞", "大腸包小腸", "地瓜球", "炒麵", "撈金魚", "射氣球"];
@@ -506,10 +517,12 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     const base = roadside(map, ms.edgeId, ms.edgeS, ms.side, 0);
     const ox = base.ox, oz = base.oz; // outward from highway toward the market frontage
     const tx = base.tx, tz = base.tz; // along the highway
+    const site = map.nightMarketSites.find((ns) => ns.id === ms.id);
     const roadEdge = edge.asphaltHalfWidth + edge.shoulderWidth;
-    const padStart = roadEdge + 1.05;
-    const L = 58;
-    const W = 12.2;
+    const padStart = site?.padStartM ?? roadEdge + 1.05;
+    const L = site?.lengthM ?? 58;
+    const W = site?.widthM ?? 20.0;
+    nightMarketPlazaDepth = Math.max(nightMarketPlazaDepth, W);
     const layout = computeNightMarketFrontage(L, 11);
     const archAlong = layout.archAlong;
     const padCx = base.x + ox * (padStart + W * 0.5);
@@ -541,11 +554,17 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       const nz = ms.side === 1 ? smp.lz : smp.rz;
       const pcx = smp.x + nx * (padStart + W * 0.5);
       const pcz = smp.z + nz * (padStart + W * 0.5);
-      box(`${ms.id}_frontagePad${along}`, W, 0.14, 5.95, pcx, smp.y - 0.015, pcz, smp.yaw, "#474d52", false);
-      // Sidewalk corridor strip between barrier and stalls
-      const wcx = smp.x + nx * (padStart + 3.65);
-      const wcz = smp.z + nz * (padStart + 3.65);
-      box(`${ms.id}_walk${along}`, 2.15, 0.12, 5.9, wcx, smp.y + 0.05, wcz, smp.yaw, "#a7a397", false);
+      // 20 m deep recessed pull-off concrete deck + retaining plinth (grounded cleanly into terrain).
+      box(`${ms.id}_frontagePad${along}`, W, 0.16, 5.95, pcx, smp.y - 0.02, pcz, smp.yaw, "#4a5055", false);
+      box(`${ms.id}_padPlinth${along}`, W + 0.2, 1.35, 6.0, pcx, smp.y - 0.72, pcz, smp.yaw, "#8e8c82", false);
+      // Wide pedestrian pedestrian plaza tiles between curb barrier and vendor stalls.
+      box(`${ms.id}_plaza${along}`, W - 5.0, 0.10, 5.92, smp.x + nx * (padStart + 2.3 + (W - 5.2) * 0.5), smp.y + 0.045, smp.z + nz * (padStart + 2.3 + (W - 5.2) * 0.5), smp.yaw, "#9f9d92", false);
+      // Tactile paving / stone accent stripe down the pedestrian plaza center.
+      box(`${ms.id}_plazaStripe${along}`, 0.75, 0.115, 5.94, smp.x + nx * (padStart + 8.6), smp.y + 0.052, smp.z + nz * (padStart + 8.6), smp.yaw, "#b8b4a4", false);
+      // Curb-side walkway strip beside the barrier.
+      const wcx = smp.x + nx * (padStart + 3.0);
+      const wcz = smp.z + nz * (padStart + 3.0);
+      box(`${ms.id}_walk${along}`, 1.6, 0.12, 5.9, wcx, smp.y + 0.06, wcz, smp.yaw, "#a7a397", false);
     }
 
     // curb-side concrete barriers / bollards keeping patrons cleanly off the highway
@@ -632,7 +651,7 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     // ---------------------------------------------------------------------
     // Row of 11 warm interior-lit vendor stalls facing the highway
     // ---------------------------------------------------------------------
-    const stallOut = padStart + 5.9;
+    const stallOut = padStart + 13.6;
     for (let i = 0; i < layout.stalls.length; i++) {
       const slot = layout.stalls[i];
       const along = slot.along;
@@ -688,7 +707,7 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       }
       for (let st = 0; st < 2; st++) {
         const steam = MeshBuilder.CreatePlane(`${ms.id}_steam${i}_${st}`, { width: 0.85 + rr() * 0.45, height: 1.95 + rr() * 0.6 }, scene);
-        const sp = ptAt(along + (st === 0 ? -0.85 : 0.75), padStart + 4.55, 2.15 + st * 0.25);
+        const sp = ptAt(along + (st === 0 ? -0.85 : 0.75), stallOut - 1.0, 2.15 + st * 0.25);
         steam.position.copyFrom(sp);
         steam.rotation.y = faceRoadYaw + (st === 0 ? -0.22 : 0.18);
         steam.material = getTunnelLightPoolMaterial(scene);
@@ -747,34 +766,60 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       vendorSignCount++;
     }
 
-    // Overhead festoon lights along the frontage (parallel to highway) + cross strings
+    // Overhead festoon lights along the frontage + plaza cross-strings + timber lantern poles
     for (let k = 0; k <= 16; k++) {
       const along = -L * 0.5 + 3 + k * ((L - 6) / 16);
-      const p = ptAt(along, padStart + 4.55, 3.38);
-      nightBox(`${ms.id}_stringLamp${k}`, 0.24, 0.30, 0.24, p.x, p.y, p.z, yawAt(along), k % 2 ? "#ffd27a" : "#ff9d5c");
+      const p = ptAt(along, padStart + 9.8, 4.15);
+      nightBox(`${ms.id}_stringLamp${k}`, 0.26, 0.32, 0.26, p.x, p.y, p.z, yawAt(along), k % 2 ? "#ffd27a" : "#ff9d5c");
       lanternCount++;
     }
-    for (const along of [-16, 0, 16]) {
-      const pA = ptAt(along, padStart + 2.55, 3.35);
-      const pB = ptAt(along, padStart + 4.55, 3.35);
-      box(`${ms.id}_crossWire${along}`, 2.1, 0.045, 0.045, (pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5, (pA.z + pB.z) * 0.5, yawSide, "#2a2622");
-      for (let k = 0; k < 4; k++) {
-        const t = (k + 0.5) / 4;
+    for (const along of [-20, -10, 0, 10, 20]) {
+      // Timber/steel lantern pole pair staked along the pedestrian plaza
+      for (const pOut of [padStart + 3.2, padStart + 10.8]) {
+        const pp = ptAt(along, pOut, 2.3);
+        box(`${ms.id}_plazaPole${along}_${pOut.toFixed(0)}`, 0.16, 4.6, 0.16, pp.x, pp.y, pp.z, yawSide, "#5a4a36");
+        const pl = ptAt(along, pOut, 4.42);
+        sphere(`${ms.id}_plazaLantern${along}_${pOut.toFixed(0)}`, 0.38, pl.x, pl.y, pl.z, "#ffb347", true);
+        lanternCount++;
+      }
+      const pA = ptAt(along, padStart + 3.2, 4.15);
+      const pB = ptAt(along, padStart + 10.8, 4.15);
+      box(`${ms.id}_crossWire${along}`, 7.7, 0.045, 0.045, (pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5, (pA.z + pB.z) * 0.5, yawSide + Math.PI * 0.5, "#2a2622");
+      for (let k = 0; k < 7; k++) {
+        const t = (k + 0.5) / 7;
         nightBox(
-          `${ms.id}_crossBulb${along}_${k}`, 0.23, 0.26, 0.23,
-          pA.x + (pB.x - pA.x) * t, pA.y - 0.20, pA.z + (pB.z - pA.z) * t, yawSide,
+          `${ms.id}_crossBulb${along}_${k}`, 0.24, 0.27, 0.24,
+          pA.x + (pB.x - pA.x) * t, pA.y - 0.26, pA.z + (pB.z - pA.z) * t, yawSide,
           k % 2 === 0 ? "#ffd98a" : "#ff9a55",
         );
         lanternCount++;
       }
     }
+    // Plaza dining tables + stools (crisp warm-lit silhouettes in the pull-off bay)
+    for (let ti = 0; ti < 9; ti++) {
+      const along = -L * 0.5 + 8 + ti * ((L - 16) / 8) + (ti % 2 ? 1.5 : -1.5);
+      if (Math.abs(along - archAlong) < 4.5) continue;
+      const out = padStart + 6.0 + (ti % 3) * 1.15;
+      const tp = ptAt(along, out, 0);
+      box(`${ms.id}_plazaTable${ti}`, 1.15, 0.07, 1.15, tp.x, tp.y + 0.78, tp.z, yawAt(along) + (ti % 4) * 0.18, "#b68e5a");
+      box(`${ms.id}_plazaTableLeg${ti}`, 0.18, 0.74, 0.18, tp.x, tp.y + 0.42, tp.z, yawSide, "#5d5142");
+      for (const [sf, sb] of [[-0.85, 0], [0.85, 0], [0, 0.82]] as [number, number][]) {
+        const alongS = along + sf, outS = out + sb;
+        const sp = ptAt(alongS, outS, 0);
+        box(`${ms.id}_stool${ti}_${sf}_${sb}`, 0.42, 0.42, 0.42, sp.x, sp.y + 0.27, sp.z, yawAt(along), ti % 2 ? "#c45b3c" : "#3b7b8d");
+      }
+      // Warm pendant lamp above each table
+      sphere(`${ms.id}_tableLamp${ti}`, 0.30, tp.x, tp.y + 2.15, tp.z, "#ffce74", true);
+      lanternCount++;
+      nightMarketTables++;
+    }
 
     // Additive warm ground-glow pools spilling onto the pad & highway shoulder/asphalt
     {
-      const padOffsets = [-16, -6, 5, 16];
+      const padOffsets = [-21, -14, -7, 0, 7, 14, 21];
       for (let gi = 0; gi < padOffsets.length; gi++) {
-        const p = ptAt(padOffsets[gi], padStart + 4.4, 0.10 + gi * 0.002);
-        const gq = MeshBuilder.CreateGround(`${ms.id}_padGlow${gi}`, { width: 10.0 + rr() * 2.0, height: 9.5 + rr() * 2.0 }, scene);
+        const p = ptAt(padOffsets[gi], padStart + 8.6, 0.10 + gi * 0.002);
+        const gq = MeshBuilder.CreateGround(`${ms.id}_padGlow${gi}`, { width: 12.5 + rr() * 2.2, height: 11.5 + rr() * 2.0 }, scene);
         gq.position.set(p.x, p.y, p.z);
         gq.material = getTunnelLightPoolMaterial(scene);
         gq.isPickable = false;
@@ -798,11 +843,11 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     // Alpha-cutout illustrated patron billboards on the walkway BEHIND the curb barrier
     // (zero foreground blocky cube-men; never entering the highway lane).
     const patronMat = getNightMarketPatronMaterial(scene);
-    const patronN = 14;
+    const patronN = 24;
     for (let pi = 0; pi < patronN; pi++) {
-      const along = (rr() - 0.5) * (L - 12);
+      const along = (rr() - 0.5) * (L - 10);
       if (Math.abs(along - archAlong) < 3) continue;
-      const out = padStart + 3.15 + rr() * 1.25;
+      const out = padStart + 4.1 + rr() * 6.8;
       const p = ptAt(along, out, 0.94);
       const cell = patronCellUV(pi % 4);
       for (const yawOff of [0, Math.PI * 0.5]) {
@@ -829,14 +874,58 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       }
     }
 
-    // Parked scooter clusters along the curb / frontage edge (rendered via global GLB ThinInstance)
+    // Stall vendor silhouette cards (alpha-cutout illustrated cooks behind the counters)
+    for (let vi = 0; vi < layout.stalls.length; vi++) {
+      const slot = layout.stalls[vi];
+      if (Math.abs(slot.along - archAlong) < 3.0) continue;
+      const vp = ptAt(slot.along + (vi % 2 ? -0.42 : 0.42), stallOut + 0.55, 1.78);
+      const cell = patronCellUV((vi + 1) % 4);
+      const vcard = MeshBuilder.CreatePlane(`${ms.id}_vendorCard${vi}`, { width: 0.62, height: 1.56 }, scene);
+      vcard.position.set(vp.x, vp.y, vp.z);
+      vcard.rotation.y = yawAt(slot.along) + Math.PI + (rr() - 0.5) * 0.18;
+      const uv = vcard.getVerticesData(VertexBuffer.UVKind);
+      if (uv) {
+        const remapped = new Float32Array(uv.length);
+        for (let u = 0; u < uv.length; u += 2) {
+          remapped[u] = cell.u0 + uv[u] * (cell.u1 - cell.u0);
+          remapped[u + 1] = cell.v0 + uv[u + 1] * (cell.v1 - cell.v0);
+        }
+        vcard.setVerticesData(VertexBuffer.UVKind, remapped);
+      }
+      vcard.material = patronMat;
+      vcard.computeWorldMatrix(true);
+      vcard.isPickable = false;
+      crowdParts.push(vcard);
+      patronCount++;
+      nightMarketVendorCards++;
+    }
+
+    // Parked scooter rows: neat curb-side row along the pull-off bay + second row behind stalls
     {
-      const clusterOffsets = [-21, -17.5, -13, -4, 3, 11, 15, 20];
+      const clusterOffsets = [-22, -18.5, -15, -10, -5, 0, 5, 10, 15, 19];
       for (const along of clusterOffsets) {
-        const p = ptAt(along + (rr() - 0.5) * 1.2, padStart + 1.38, 0.14);
+        const p = ptAt(along + (rr() - 0.5) * 1.0, padStart + 1.32, 0.14);
         nightMarketScooters.push({
           x: p.x, y: p.y, z: p.z,
-          yaw: yawAt(along) + (rr() < 0.5 ? 1.18 : 1.88) + (rr() - 0.5) * 0.18,
+          yaw: yawAt(along) + (rr() < 0.5 ? 1.18 : 1.88) + (rr() - 0.5) * 0.16,
+        });
+      }
+      for (let k = 0; k < 12; k++) {
+        const along = -23.5 + k * 4.25;
+        const p = ptAt(along + (rr() - 0.5) * 0.7, padStart + W - 1.65, 0.14);
+        nightMarketScooters.push({
+          x: p.x, y: p.y, z: p.z,
+          yaw: yawAt(along) + Math.PI * 0.5 + (rr() - 0.5) * 0.12,
+        });
+      }
+      // Lit scooter row parked along the plaza edge in front of the food stalls.
+      for (let k = 0; k < 8; k++) {
+        const along = -19 + k * 5.1;
+        if (Math.abs(along - archAlong) < 4.5) continue;
+        const p = ptAt(along + (rr() - 0.5) * 0.6, padStart + 10.9, 0.14);
+        nightMarketScooters.push({
+          x: p.x, y: p.y, z: p.z,
+          yaw: yawAt(along) + Math.PI * 0.5 + (rr() - 0.5) * 0.1,
         });
       }
     }
@@ -1085,13 +1174,15 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       const wx = wSamp.x + wSamp.rx * sideOff;
       const wz = wSamp.z + wSamp.rz * sideOff;
       const wy = clampedY(wx, wz, wSamp.y, 0.7);
-      const post = MeshBuilder.CreateCylinder(`${cam.id}_w52Post`, { diameter: 0.10, height: 3.1, tessellation: 6 }, scene);
-      post.position.set(wx, wy + 1.55, wz);
+      const post = MeshBuilder.CreateCylinder(`${cam.id}_w52Post`, {
+        diameter: 0.082, height: P11_WARNING_SIGN.poleHeightM, tessellation: 6,
+      }, scene);
+      post.position.set(wx, wy + P11_WARNING_SIGN.poleHeightM * 0.5, wz);
       bakeHexToVertex(post, "#aab2b8", scene);
       solidParts.push(post);
       signPlane(
-        `${cam.id}_w52Sign`, 1.82, 1.82,
-        wx - wSamp.tx * 0.09, wy + 3.18, wz - wSamp.tz * 0.09,
+        `${cam.id}_w52Sign`, P11_WARNING_SIGN.diamondSizeM, P11_WARNING_SIGN.diamondSizeM,
+        wx - wSamp.tx * 0.09, wy + P11_WARNING_SIGN.mountCenterM, wz - wSamp.tz * 0.09,
         yawForNormal(-wSamp.tx, -wSamp.tz),
         `w52:${cam.limitKmh}`,
         (ctx, w, h) => {
@@ -1142,6 +1233,10 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   // Signature 台11線 average-speed zone (區間測速): entry & exit gantries + signs
   const avgSpeedZones: AvgSpeedZoneDef[] = [];
   let avgGantrySignCount = 0;
+  let avgGantryTrussCount = 0;
+  let avgGantryTrussMembers = 0;
+  let avgGantrySpanM = 0;
+  let avgWarningSigns = 0;
   {
     const zEdge = map.graph.getEdge("e_ta11_fengbin_shitiping") ?? map.graph.edges[0];
     const entryS = Math.round(zEdge.length * 0.29);
@@ -1158,21 +1253,93 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     });
     for (const [tag, smp, isEntry] of [["entry", entrySamp, true], ["exit", exitSamp, false]] as [string, typeof entrySamp, boolean][]) {
       const halfW = zEdge.asphaltHalfWidth;
-      const lx = smp.x + smp.rx * (halfW + 1.4);
-      const lz = smp.z + smp.rz * (halfW + 1.4);
-      const rx = smp.x + smp.lx * (halfW + 1.4);
-      const rz = smp.z + smp.lz * (halfW + 1.4);
+      const spanM = halfW * 2 + 3.6;
+      avgGantrySpanM = Math.max(avgGantrySpanM, spanM);
+      const lx = smp.x + smp.rx * (halfW + 1.6);
+      const lz = smp.z + smp.rz * (halfW + 1.6);
+      const rx = smp.x + smp.lx * (halfW + 1.6);
+      const rz = smp.z + smp.lz * (halfW + 1.6);
       for (const sgn of [-1, 1]) {
         const px = sgn < 0 ? lx : rx, pz = sgn < 0 ? lz : rz;
-        box(`${id}_${tag}Pole${sgn}`, 0.46, 7.4, 0.46, px, smp.y + 3.7, pz, smp.yaw, "#8d97a0");
+        box(`${id}_${tag}Pole${sgn}`, 0.50, 9.0, 0.50, px, smp.y + 4.5, pz, smp.yaw, "#7c8790");
+        // Concrete pier plinth + hazard collar at gantry leg
+        box(`${id}_${tag}PoleBase${sgn}`, 0.86, 0.62, 0.86, px, smp.y + 0.30, pz, smp.yaw, "#9da4a8");
+        box(`${id}_${tag}PoleBand${sgn}`, 0.54, 0.75, 0.54, px, smp.y + 1.35, pz, smp.yaw, "#e2b02a");
+        // Diagonal knee braces tying leg into truss chord
+        const brace = box(`${id}_${tag}PoleBrace${sgn}`, 2.5, 0.16, 0.16,
+          px + (sgn < 0 ? smp.rx * 0.72 : -smp.rx * 0.72), smp.y + 8.18,
+          pz + (sgn < 0 ? smp.rz * 0.72 : -smp.rz * 0.72), smp.yaw, "#78838c");
+        brace.rotation.z = sgn < 0 ? -0.62 : 0.62;
       }
-      box(`${id}_${tag}Beam`, halfW * 2 + 3.4, 0.52, 0.52, smp.x, smp.y + 7.2, smp.z, smp.yaw, "#76818a");
-      // Camera housings aimed at oncoming traffic
+      // Phase 11: REAL overhead 區間測速 galvanized steel Warren-truss gantry spanning all lanes!
+      const trussMembers = computeAverageSpeedTrussMembers(spanM, 7.95, 0.92);
+      for (let mi = 0; mi < trussMembers.length; mi++) {
+        const mem = trussMembers[mi];
+        const mx = smp.x + smp.rx * mem.x;
+        const mz = smp.z + smp.rz * mem.x;
+        const mb = box(`${id}_${tag}Truss${mi}`, mem.w, mem.h, 0.14, mx, smp.y + mem.y, mz, smp.yaw, mi % 2 === 0 ? "#7d8890" : "#8c969e");
+        mb.rotation.z = mem.angleRad;
+        // Bolted gusset plates at every truss panel joint
+        if (mi < 2) {
+          box(`${id}_${tag}TrussPlate${mi}`, 0.62, 0.62, 0.20, mx, smp.y + mem.y, mz, smp.yaw, "#5f6a72");
+        }
+      }
+      avgGantryTrussCount++;
+      avgGantryTrussMembers += trussMembers.length;
+      // Longitudinal maintenance catwalk handrail atop the truss
+      box(`${id}_${tag}CatwalkRail`, spanM - 0.5, 0.07, 0.07, smp.x, smp.y + 8.72, smp.z, smp.yaw, "#6d7880");
+      // Double camera housings + flashing amber warning beacons below the truss
       for (const lane of [-0.48, 0.48]) {
         const cx = smp.x + smp.lx * (halfW * lane);
         const cz = smp.z + smp.lz * (halfW * lane);
-        box(`${id}_${tag}Cam${lane}`, 0.50, 0.34, 0.9, cx, smp.y + 6.65, cz, smp.yaw, "#e5eaee");
-        box(`${id}_${tag}Lens${lane}`, 0.34, 0.22, 0.08, cx + smp.tx * 0.48, smp.y + 6.65, cz + smp.tz * 0.48, smp.yaw, "#151a20", true);
+        box(`${id}_${tag}Cam${lane}`, 0.52, 0.34, 0.92, cx, smp.y + 7.08, cz, smp.yaw, "#e5eaee");
+        box(`${id}_${tag}CamHood${lane}`, 0.60, 0.07, 0.80, cx, smp.y + 7.29, cz, smp.yaw, "#cfd6da");
+        box(`${id}_${tag}Lens${lane}`, 0.34, 0.22, 0.08, cx + smp.tx * 0.49, smp.y + 7.08, cz + smp.tz * 0.49, smp.yaw, "#151a20", true);
+      }
+      // Overhead amber beacon pair + radar flash unit on gantry end
+      for (const sgn of [-1, 1]) {
+        const bx = smp.x + smp.rx * sgn * (halfW + 1.35);
+        const bz = smp.z + smp.rz * sgn * (halfW + 1.35);
+        sphere(`${id}_${tag}Beacon${sgn}`, 0.30, bx, smp.y + 8.98, bz, "#ffae14", true);
+      }
+      // Upstream realistic 警52 advance warning diamond (前有區間測速) 55 m before the entry gantry
+      if (isEntry) {
+        const wS = Math.max(zEdge.trimStart + 4, entryS - 46);
+        const wSamp = map.graph.sampleEdgeAtS(zEdge, wS);
+        const wOff = halfW + 1.4;
+        const wx = wSamp.x + wSamp.rx * wOff;
+        const wz = wSamp.z + wSamp.rz * wOff;
+        const wy = wSamp.y;
+        const wpost = MeshBuilder.CreateCylinder(`${id}_avgWarnPost`, {
+          diameter: 0.082, height: P11_WARNING_SIGN.poleHeightM, tessellation: 6,
+        }, scene);
+        wpost.position.set(wx, wy + P11_WARNING_SIGN.poleHeightM * 0.5, wz);
+        bakeHexToVertex(wpost, "#aab2b8", scene);
+        solidParts.push(wpost);
+        signPlane(
+          `${id}_avgWarnSign`, P11_WARNING_SIGN.diamondSizeM, P11_WARNING_SIGN.diamondSizeM,
+          wx - wSamp.tx * 0.09, wy + P11_WARNING_SIGN.mountCenterM, wz - wSamp.tz * 0.09,
+          yawForNormal(-wSamp.tx, -wSamp.tz),
+          `avgwarn:${limitKmh}`,
+          (ctx, w, h) => {
+            ctx.fillStyle = "#f6c51b"; ctx.fillRect(0, 0, w, h);
+            const inset = 9;
+            ctx.strokeStyle = "#14171a"; ctx.lineWidth = 4.5; ctx.lineJoin = "round";
+            ctx.beginPath(); ctx.moveTo(w * 0.5, inset); ctx.lineTo(w - inset, h * 0.5);
+            ctx.lineTo(w * 0.5, h - inset); ctx.lineTo(inset, h * 0.5); ctx.closePath(); ctx.stroke();
+            const innerR = w * 0.5 - inset - 5;
+            const chordAt = (y: number) => Math.max(24, 2 * (innerR - Math.abs(y - h * 0.5)) - 6);
+            ctx.fillStyle = "#14171a"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            fitFont(ctx, "警52", chordAt(h * 0.32), 22, 12, CJK_FONT);
+            ctx.fillText("警52", w * 0.5, h * 0.32);
+            fitFont(ctx, "前有區間測速", chordAt(h * 0.52), 16, 10, CJK_FONT);
+            ctx.fillText("前有區間測速", w * 0.5, h * 0.52);
+            fitFont(ctx, `速限 ${limitKmh}`, chordAt(h * 0.70), 16, 10, CJK_FONT);
+            ctx.fillText(`速限 ${limitKmh}`, w * 0.5, h * 0.70);
+          },
+          true,
+        );
+        avgWarningSigns++;
       }
       const drawAvgSign = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
         ctx.fillStyle = "#f6c51b"; ctx.fillRect(0, 0, w, h);
@@ -1187,10 +1354,15 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       };
       // Double-sided gantry banners (front faces oncoming +tangent traffic; reverse faces -tangent traffic)
       // with solid metal backing plates between so the gantry is never an empty signless black frame.
+      // Vertical sign mounting posts rising from truss top chords to the overhead signboard
+      for (const sgn of [-1, 1]) {
+        box(`${id}_${tag}SignPost${sgn}`, 0.14, 1.65, 0.14,
+          smp.x + smp.rx * sgn * 2.35, smp.y + 9.02, smp.z + smp.rz * sgn * 2.35, smp.yaw, "#7a858c");
+      }
       avgGantrySignCount++;
       signPlane(
         `${id}_${tag}SignF`, 5.4, 1.25,
-        smp.x - smp.tx * 0.07, smp.y + 7.95, smp.z - smp.tz * 0.07,
+        smp.x - smp.tx * 0.07, smp.y + 9.55, smp.z - smp.tz * 0.07,
         yawForNormal(-smp.tx, -smp.tz),
         `avgzone:${tag}:${limitKmh}`,
         drawAvgSign,
@@ -1198,7 +1370,7 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       avgGantrySignCount++;
       signPlane(
         `${id}_${tag}SignR`, 5.4, 1.25,
-        smp.x + smp.tx * 0.07, smp.y + 7.95, smp.z + smp.tz * 0.07,
+        smp.x + smp.tx * 0.07, smp.y + 9.55, smp.z + smp.tz * 0.07,
         yawForNormal(smp.tx, smp.tz),
         `avgzone:${tag}:${limitKmh}:rev`,
         drawAvgSign,
@@ -1336,6 +1508,15 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     nightMarketPatronCards,
     nightMarketScooters: nightMarketScooters.length,
     nightMarketGlowOnRoad: true,
+    nightMarketPlazaDepthM: nightMarketPlazaDepth,
+    nightMarketTables,
+    nightMarketVendorCards,
+    speedWarningSignSizeM: P11_WARNING_SIGN.diamondSizeM,
+    speedWarningPoleHeightM: P11_WARNING_SIGN.poleHeightM,
+    avgGantryTrussCount,
+    avgGantryTrussMembers,
+    avgGantryTrussSpanM: +avgGantrySpanM.toFixed(2),
+    avgWarningSigns,
   });
 
   return {

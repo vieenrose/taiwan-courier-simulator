@@ -344,7 +344,7 @@ export class TerrainField {
       // plus generous perimeter clearance so 8m terrain triangles never clip concrete edges.
       const rects: [number, number, number, number][] = [
         [-15.5, 15.5, -11.5, 12.0],
-        [21.5 - 10.5, 21.5 + 10.5, 2.0 - 7.5, 2.0 + 9.0],
+        [10.0, 31.25, -10.0, 11.0],
       ];
       let dRect = Infinity;
       for (const [f0, f1, o0, o1] of rects) {
@@ -363,6 +363,35 @@ export class TerrainField {
         if (b > bestBlend) {
           bestBlend = b;
           bestElev = fs.y;
+          onSurface = false;
+        }
+      }
+    }
+
+    // Phase 11: flat recessed night-market pull-off plazas (20 m deep) so no terrain
+    // pokes through plaza paving and the 牌樓 arch / stalls stay cleanly grounded.
+    for (const nm of this.map.nightMarketSites) {
+      const dx = x - nm.x;
+      const dz = z - nm.z;
+      if (Math.abs(dx) > 52 || Math.abs(dz) > 52) continue;
+      const lf = dx * nm.tanX + dz * nm.tanZ;
+      const lo = dx * nm.outX + dz * nm.outZ;
+      const hf = nm.lengthM * 0.5 + 2.5;
+      const ho = nm.widthM * 0.5 + 2.0;
+      const df = lf < -hf ? -hf - lf : lf > hf ? lf - hf : 0;
+      const dout = lo < -ho ? -ho - lo : lo > ho ? lo - ho : 0;
+      const dRect = Math.hypot(df, dout);
+      if (dRect <= 0.001) {
+        if (bestBlend < 1) {
+          bestBlend = 1;
+          bestElev = nm.y;
+          onSurface = true;
+        }
+      } else if (dRect < 14) {
+        const b = 1 - smoothstep(0, 14, dRect);
+        if (b > bestBlend) {
+          bestBlend = b;
+          bestElev = nm.y;
           onSurface = false;
         }
       }
@@ -462,6 +491,30 @@ export class TerrainField {
       const carve = smoothstep(0, 2.2, dEdge);
       const basinFloor = d.elevation - 2.6;
       h = h * (1 - carve) + Math.min(h, basinFloor) * carve;
+    }
+
+    // 3) Phase 11: road corridor & junction apron grading ALWAYS wins over broad depot/fuel
+    //    pad blend skirts, so urban approaches next to depots never get buried under terrain.
+    if (rq) {
+      if (rq.nearJunctionNode) {
+        const jn = rq.nearJunctionNode;
+        const jd = Math.hypot(x - jn.position.x, z - jn.position.z);
+        const flatR = jn.junctionRadius + 10;
+        if (jd <= flatR) h = jn.elevation - 0.18;
+        else if (jd < flatR + 30) {
+          const w = 1 - smoothstep(flatR, flatR + 30, jd);
+          h = h * (1 - w) + (jn.elevation - 0.18) * w;
+        }
+      } else if (rq.style !== "bridge" && rq.style !== "tunnel") {
+        const bedHalf = rq.asphaltHalfWidth + rq.edge.shoulderWidth + 7.2;
+        const blendSpan = rq.style === "mountain_pass" ? 68 : 42;
+        if (rq.distance <= bedHalf) {
+          h = rq.point.y - 0.18;
+        } else if (rq.distance < bedHalf + blendSpan) {
+          const w = 1 - smoothstep(bedHalf, bedHalf + blendSpan, rq.distance);
+          h = h * (1 - w) + (rq.point.y - 0.18) * w;
+        }
+      }
     }
 
     return h;
@@ -567,7 +620,7 @@ export class TerrainField {
 
     // 2. Chishang & Huadong Rift Valley flooded/golden/emerald rice-paddy patchwork
     const inValleyX = smoothstep(-2660, -2300, x) * (1 - smoothstep(-1680, -1340, x));
-    const flatMask = 1 - smoothstep(7.5, 17.5, slopeDeg);
+    const flatMask = 1 - smoothstep(4.0, 9.5, slopeDeg);
     // Dedicated Chishang basin emphasis (wider elliptical terrace around 池上 z ≈ -2520)
     const dChishang = Math.hypot((x + 1920) / 720, (z + 2520) / 920);
     const chishangBasin = 1 - smoothstep(0.55, 1.15, dChishang);

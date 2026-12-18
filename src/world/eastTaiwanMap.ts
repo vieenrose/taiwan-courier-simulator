@@ -57,6 +57,35 @@ export interface LandmarkDef {
   readonly z: number;
 }
 
+export interface NightMarketSite {
+  readonly id: string;
+  readonly labelZh: string;
+  readonly edgeId: string;
+  readonly edgeS: number;
+  readonly side: 1 | -1;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly outX: number;
+  readonly outZ: number;
+  readonly tanX: number;
+  readonly tanZ: number;
+  readonly padStartM: number;
+  readonly lengthM: number;
+  readonly widthM: number;
+}
+
+export interface FourWayHubDef {
+  readonly nodeId: string;
+  readonly nameZh: string;
+  readonly nameEn: string;
+  readonly crossEdgeId: string;
+  readonly crossNodeId: string;
+  readonly crossNameZh: string;
+  readonly crossNameEn: string;
+}
+
 export interface EastTaiwanMapData {
   readonly graph: RoadGraph;
   readonly depots: readonly DepotPlacement[];
@@ -64,6 +93,10 @@ export interface EastTaiwanMapData {
   readonly speedCameras: readonly SpeedCameraPlacement[];
   readonly towns: readonly TownZoneDef[];
   readonly landmarks: readonly LandmarkDef[];
+  /** Phase 11: recessed roadside night-market pull-off plaza sites (shared with terrain/paving). */
+  readonly nightMarketSites: readonly NightMarketSite[];
+  /** Phase 11: true 4-way signalized urban hubs (Yuli & Guangfu). */
+  readonly fourWayHubs: readonly FourWayHubDef[];
   /** Analytical baseline coastline X(z) immediately east (+X) of 台11線. */
   readonly coastXAtZ: (z: number) => number;
   /** Tunnel portal aperture boxes used for clean heightfield cutout & clearance verification. */
@@ -97,13 +130,17 @@ const NODE_INPUTS: Omit<RoadNode, "elevation" | "junctionRadius">[] = [
   // ---- West Corridor: 台9線 花東縱谷公路 (North -> South, X ≈ -2080..-1720) ----
   { id: "n_jian", nameZh: "吉安・花蓮北", nameEn: "Ji'an / Hualien N", position: { x: -1880, y: 30, z: 4140 }, kind: "junction_y" },
   { id: "n_fenglin", nameZh: "鳳林", nameEn: "Fenglin", position: { x: -1980, y: 95, z: 2920 }, kind: "town" },
-  { id: "n_guangfu", nameZh: "光復路口", nameEn: "Guangfu Jct", position: { x: -2020, y: 130, z: 1580 }, kind: "junction_t" },
+  { id: "n_guangfu", nameZh: "光復路口", nameEn: "Guangfu Jct", position: { x: -2020, y: 130, z: 1580 }, kind: "junction_4way" },
   { id: "n_ruisui_n", nameZh: "秀姑巒溪橋北", nameEn: "Xiuguluan Bridge N", position: { x: -2040, y: 220, z: 440 }, kind: "bridge_abutment" },
   { id: "n_ruisui_s", nameZh: "秀姑巒溪橋南", nameEn: "Xiuguluan Bridge S", position: { x: -2050, y: 220, z: 200 }, kind: "bridge_abutment" },
-  { id: "n_yuli", nameZh: "玉里路口", nameEn: "Yuli Jct", position: { x: -2060, y: 140, z: -1020 }, kind: "junction_t" },
+  { id: "n_yuli", nameZh: "玉里路口", nameEn: "Yuli Jct", position: { x: -2060, y: 140, z: -1020 }, kind: "junction_4way" },
   { id: "n_chishang", nameZh: "池上", nameEn: "Chishang", position: { x: -1920, y: 270, z: -2520 }, kind: "town" },
   { id: "n_guanshan", nameZh: "關山", nameEn: "Guanshan", position: { x: -1830, y: 150, z: -3420 }, kind: "town" },
   { id: "n_taitung_v", nameZh: "臺東縱谷口", nameEn: "Taitung Valley Jct", position: { x: -1720, y: 45, z: -4200 }, kind: "junction_y" },
+
+  // ---- Phase 11: 4-way urban cross streets at Yuli & Guangfu (west of 台9) ----
+  { id: "n_yuli_cross_w", nameZh: "玉里市區", nameEn: "Yuli Town", position: { x: -2195, y: 140, z: -1020 }, kind: "town" },
+  { id: "n_guangfu_cross_w", nameZh: "光復市區", nameEn: "Guangfu Town", position: { x: -2155, y: 130, z: 1580 }, kind: "town" },
 
   // ---- Cross-Corridor 1: 台11甲 光豐公路 Summit ----
   { id: "n_guangfeng_pass", nameZh: "光豐公路制高點", nameEn: "Guangfeng Pass", position: { x: -380, y: 210, z: 1760 }, kind: "town" },
@@ -540,6 +577,46 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
     style: "mountain_pass",
     doubleYellow: true,
   },
+
+  // =========================================================================
+  // PHASE 11: 4-WAY URBAN CROSS STREETS (玉里 / 光復 town centres, paved 40 km/h)
+  // =========================================================================
+  {
+    id: "e_yuli_cross_w",
+    nameZh: "玉里市區街",
+    routeCode: "connector",
+    fromNode: "n_yuli",
+    toNode: "n_yuli_cross_w",
+    startTangent: { x: -1, z: 0 },
+    endTangent: { x: -1, z: 0 },
+    waypoints: [
+      { x: -2110, y: 140, z: -1020 },
+      { x: -2158, y: 140, z: -1020 },
+    ],
+    speedLimitKmh: 40,
+    style: "town",
+    laneCount: 2,
+    laneWidth: 3.2,
+    doubleYellow: false,
+  },
+  {
+    id: "e_guangfu_cross_w",
+    nameZh: "光復市區街",
+    routeCode: "connector",
+    fromNode: "n_guangfu",
+    toNode: "n_guangfu_cross_w",
+    startTangent: { x: -1, z: 0 },
+    endTangent: { x: -1, z: 0 },
+    waypoints: [
+      { x: -2072, y: 130, z: 1580 },
+      { x: -2118, y: 130, z: 1580 },
+    ],
+    speedLimitKmh: 40,
+    style: "town",
+    laneCount: 2,
+    laneWidth: 3.2,
+    doubleYellow: false,
+  },
 ];
 
 interface DepotSpec {
@@ -718,8 +795,11 @@ export function getEastTaiwanMap(): EastTaiwanMapData {
     { id: "town_chenggong", nameZh: "成功鎮", nameEn: "Chenggong", edgeId: "e_ta11_chenggong_donghe", edgeS: 90, radiusM: 180, density: 0.9 },
     { id: "town_dulan", nameZh: "都蘭村", nameEn: "Dulan", edgeId: "e_ta11_dulan_fugang", edgeS: 100, radiusM: 150, density: 0.8 },
     { id: "town_fenglin", nameZh: "鳳林鎮", nameEn: "Fenglin", edgeId: "e_ta9_fenglin_guangfu", edgeS: 80, radiusM: 160, density: 0.8 },
-    { id: "town_guangfu", nameZh: "光復鄉", nameEn: "Guangfu", edgeId: "e_ta9_guangfu_ruisui", edgeS: 80, radiusM: 160, density: 0.85 },
-    { id: "town_yuli", nameZh: "玉里鎮", nameEn: "Yuli", edgeId: "e_ta9_yuli_chishang", edgeS: 100, radiusM: 180, density: 0.9 },
+    { id: "town_guangfu", nameZh: "光復鄉", nameEn: "Guangfu", edgeId: "e_ta9_guangfu_ruisui", edgeS: 44, radiusM: 160, density: 0.85 },
+    { id: "town_yuli", nameZh: "玉里鎮", nameEn: "Yuli", edgeId: "e_ta9_yuli_chishang", edgeS: 44, radiusM: 180, density: 0.9 },
+    // Phase 11: shophouse rows flanking the new 4-way urban cross streets.
+    { id: "town_yuli_cross", nameZh: "玉里市區街", nameEn: "Yuli Town St", edgeId: "e_yuli_cross_w", edgeS: 64, radiusM: 70, density: 0.85 },
+    { id: "town_guangfu_cross", nameZh: "光復市區街", nameEn: "Guangfu Town St", edgeId: "e_guangfu_cross_w", edgeS: 63, radiusM: 70, density: 0.85 },
     { id: "town_chishang", nameZh: "池上鄉", nameEn: "Chishang", edgeId: "e_ta9_chishang_guanshan", edgeS: 90, radiusM: 160, density: 0.75 },
     { id: "town_guanshan", nameZh: "關山鎮", nameEn: "Guanshan", edgeId: "e_ta9_guanshan_taitung", edgeS: 80, radiusM: 140, density: 0.7 },
     // Phase-6: 4 additional small towns (modular shophouse clusters via the chunk town builder)
@@ -777,6 +857,48 @@ export function getEastTaiwanMap(): EastTaiwanMapData {
     },
   ];
 
+  // Phase 11: recessed roadside night-market pull-off plaza sites (20 m deep plaza bay)
+  const nightSpecs: { id: string; labelZh: string; edgeId: string; edgeS: number; side: 1 | -1 }[] = [
+    { id: "nm_hualien", labelZh: "東大門夜市", edgeId: "e_ta11_hualien_yanliao", edgeS: 220, side: -1 },
+    { id: "nm_taitung", labelZh: "鐵道藝術村夜市", edgeId: "e_ta11_dulan_fugang", edgeS: 300, side: -1 },
+    { id: "nm_yuli", labelZh: "玉里夜市", edgeId: "e_ta9_yuli_chishang", edgeS: 180, side: 1 },
+  ];
+  const nightMarketSites: NightMarketSite[] = nightSpecs.map((ns) => {
+    const edge = graph.getEdge(ns.edgeId)!;
+    const samp = graph.sampleEdgeAtS(edge, ns.edgeS);
+    const outX = ns.side === 1 ? samp.lx : samp.rx;
+    const outZ = ns.side === 1 ? samp.lz : samp.rz;
+    const padStartM = edge.asphaltHalfWidth + edge.shoulderWidth + 1.05;
+    const widthM = 20.0;
+    return {
+      ...ns,
+      x: samp.x + outX * (padStartM + widthM * 0.5),
+      y: samp.y,
+      z: samp.z + outZ * (padStartM + widthM * 0.5),
+      yaw: samp.yaw,
+      outX,
+      outZ,
+      tanX: samp.tx,
+      tanZ: samp.tz,
+      padStartM,
+      lengthM: 58,
+      widthM,
+    };
+  });
+
+  const fourWayHubs: FourWayHubDef[] = [
+    {
+      nodeId: "n_yuli", nameZh: "玉里", nameEn: "Yuli",
+      crossEdgeId: "e_yuli_cross_w", crossNodeId: "n_yuli_cross_w",
+      crossNameZh: "玉里市區街", crossNameEn: "Yuli Town Cross St",
+    },
+    {
+      nodeId: "n_guangfu", nameZh: "光復", nameEn: "Guangfu",
+      crossEdgeId: "e_guangfu_cross_w", crossNodeId: "n_guangfu_cross_w",
+      crossNameZh: "光復市區街", crossNameEn: "Guangfu Town Cross St",
+    },
+  ];
+
   cachedMap = {
     graph,
     depots,
@@ -784,6 +906,8 @@ export function getEastTaiwanMap(): EastTaiwanMapData {
     speedCameras,
     towns,
     landmarks,
+    nightMarketSites,
+    fourWayHubs,
     coastXAtZ,
     tunnelPortals,
   };

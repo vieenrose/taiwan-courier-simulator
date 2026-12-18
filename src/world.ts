@@ -280,17 +280,49 @@ export class World implements IWorldMap {
       const pad = nm.pad;
       this.chunkStreamer.pavingMask.stampExternalRect(pad.cx, pad.cz, pad.tanX, pad.tanZ, pad.length * 0.5 + 3, pad.width * 0.5 + 3.2);
     }
-    // Phase 9: night market parked scooter clusters join the global GLB scooter ThinInstance pool
+    // Phase 9/11: night-market, gas-station & harbor-lot parked scooter clusters join the global GLB ThinInstance pool
     {
       const mats: number[] = [];
-      for (const sc of this.poiSystem.nightMarketScooters) {
+      const pushScooter = (x: number, y: number, z: number, yaw: number, scale = 0.94) => {
         const m = Matrix.Compose(
-          new Vector3(0.94, 0.94, 0.94),
-          Quaternion.RotationYawPitchRoll(sc.yaw, 0, 0),
-          new Vector3(sc.x, sc.y, sc.z),
+          new Vector3(scale, scale, scale),
+          Quaternion.RotationYawPitchRoll(yaw, 0, 0),
+          new Vector3(x, y, z),
         );
         const arr = m.m;
         for (let i = 0; i < 16; i++) mats.push(arr[i]);
+      };
+      for (const sc of this.poiSystem.nightMarketScooters) pushScooter(sc.x, sc.y, sc.z, sc.yaw);
+
+      // Phase 11: properly scaled parked scooters in gas-station bays & harbor lots.
+      for (const fs of this.map.fuelStations) {
+        const fx = Math.sin(fs.yaw), fz = Math.cos(fs.yaw);
+        const ox = fs.outward?.x ?? 0, oz = fs.outward?.z ?? 0;
+        for (let k = 0; k < 2; k++) {
+          const along = 17.2 + k * 1.15;
+          const out = 5.35 + (k % 2) * 0.55;
+          pushScooter(
+            fs.x + fx * along + ox * out,
+            fs.y + 0.075,
+            fs.z + fz * along + oz * out,
+            fs.yaw + Math.PI * 0.5 + k * 0.12,
+          );
+        }
+      }
+      const hualienDep = this.map.depots.find((d) => d.id === "hualien");
+      if (hualienDep) {
+        const tx = hualienDep.tangent.x, tz = hualienDep.tangent.z;
+        const ox = hualienDep.outward.x, oz = hualienDep.outward.z;
+        for (let k = 0; k < 5; k++) {
+          const f = -28.5 + k * 1.15;
+          const o = -8.65;
+          pushScooter(
+            hualienDep.zoneCenter.x + tx * f + ox * o,
+            hualienDep.elevation + 0.075,
+            hualienDep.zoneCenter.z + tz * f + oz * o,
+            hualienDep.yaw + Math.PI * 0.5,
+          );
+        }
       }
       this.chunkStreamer.setExternalScooters(mats);
     }
@@ -1046,6 +1078,7 @@ export class World implements IWorldMap {
     this.lastAtmosphere = atmo;
     const night01 = Math.max(0, Math.min(1, 1 - atmo.dayFactor * 1.25));
     this.chunkStreamer.setNightFactor(night01);
+    this.trafficSystem.setNightFactor(night01);
     SignAtlas.forScene(this.scene).setNightGlow(night01);
     setSurfaceWetness(this.scene, wetness ?? rainIntensity);
   }

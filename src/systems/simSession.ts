@@ -21,6 +21,13 @@ import {
 } from "../engine/weatherStates";
 import { QUALITY, HARDWARE_SCALING, IS_LOW, USE_ENV, qualityLabel, type Quality } from "../quality";
 import { shouldAbortDocking } from "../world/phase9Specs";
+import { getHeavyGarageClearance, P11_VEHICLE_ARCHETYPES, garageBayOffsets } from "../world/phase11Specs";
+import {
+  createRouteGuidanceState,
+  evaluateRouteGuidance,
+  resetRouteGuidanceState,
+  type RouteGuidanceState,
+} from "../world/routeGuidance";
 import { clamp, wrapAngle, worldRightFromYaw } from "../engine/coords";
 import type { CameraRig, CameraMode, CabSeatConfig } from "../engine/cameraRig";
 import type { IAudioEngine, VehicleCameraAnchor } from "./interfaces";
@@ -176,6 +183,7 @@ export class SimSession {
   private tunnelFactorNow = 0;
   private routeTargetDepotId = "";
   private routeCursor = 0;
+  private routeGuideState: RouteGuidanceState = createRouteGuidanceState();
   private routeCheckAccum = 0;
   private rerouteCooldownSec = 0;
   private remainingRouteDistM = 0;
@@ -626,7 +634,7 @@ export class SimSession {
     return next;
   }
 
-  /** Phase-7: player truck pin + per-origin deadhead road distances + depot map coordinates for Freight Market preview. */
+  /** Phase-7/11: player truck pin + road-Graph corridor splines + terrain/coast context for Job Board map. */
   private buildMarketContext() {
     const { world, truck } = this.deps;
     const deadheadKmByFrom: Record<string, number> = {};
@@ -637,7 +645,55 @@ export class SimSession {
       const distM = r && r.found ? r.totalLengthM : Math.hypot(d.zoneCenter.x - truck.x, d.zoneCenter.z - truck.z);
       deadheadKmByFrom[d.id] = +(distM * DISTANCE_SCALE_KM).toFixed(1);
     }
-    return { truckX: truck.x, truckZ: truck.z, deadheadKmByFrom, depotPositions };
+    // Real RoadGraph corridor polylines (台11線 / 台9線 / 台11甲 / 台30線) sampled in world XZ.
+    const corridorPolylines: { routeCode: string; points: { x: number; z: number; y: number }[] }[] = [];
+    for (const e of world.graph.edges) {
+      if (!["台11線", "台9線", "台11甲", "台30線"].includes(e.routeCode)) continue;
+      const pts: { x: number; z: number; y: number }[] = [];
+      const stride = e.samples.length > 42 ? 2 : 1;
+      for (let i = 0; i < e.samples.length; i += stride) {
+        const sm = e.samples[i];
+        pts.push({ x: +sm.x.toFixed(1), z: +sm.z.toFixed(1), y: +sm.y.toFixed(1) });
+      }
+      const last = e.samples[e.samples.length - 1];
+      pts.push({ x: +last.x.toFixed(1), z: +last.z.toFixed(1), y: +last.y.toFixed(1) });
+      corridorPolylines.push({ routeCode: e.routeCode, points: pts });
+    }
+    // Actual coastline polyline from map analytical coastXAtZ.
+    const b = world.graph.bounds;
+    const coastline: { x: number; z: number }[] = [];
+    for (let z = b.minZ - 260; z <= b.maxZ + 260; z += 110) {
+      coastline.push({ x: +world.map.coastXAtZ(z).toFixed(1), z: +z.toFixed(1) });
+    }
+    // Coarse terrain elevation grid for subtle shaded backdrop context (from TerrainField).
+    const gridCols = 16, gridRows = 20;
+    const gMinX = b.minX - 420, gMaxX = b.maxX + 420;
+    const gMinZ = b.minZ - 300, gMaxZ = b.maxZ + 300;
+    const heights: number[] = [];
+    for (let r = 0; r < gridRows; r++) {
+      for (let c = 0; c < gridCols; c++) {
+        const gx = gMinX + ((c + 0.5) / gridCols) * (gMaxX - gMinX);
+        const gz = gMinZ + ((r + 0.5) / gridRows) * (gMaxZ - gMinZ);
+        heights.push(+world.terrainField.getTerrainHeight(gx, gz).toFixed(1));
+      }
+    }
+    // Cached exact A* depot-to-depot routes for the highlighted multi-corridor job leg splines.
+    const routeCache = new Map<string, { x: number; z: number }[]>();
+    const routePolylineFor = (fromId: string, toId: string): { x: number; z: number }[] => {
+      const key = `${fromId}|${toId}`;
+      const hit = routeCache.get(key);
+      if (hit) return hit;
+      const r = world.findRouteBetweenDepots(fromId, toId, this.routePreference);
+      const pts = r.found ? r.polyline.map((p) => ({ x: +p.x.toFixed(1), z: +p.z.toFixed(1) })) : [];
+      routeCache.set(key, pts);
+      return pts;
+    };
+    return {
+      truckX: truck.x, truckZ: truck.z, deadheadKmByFrom, depotPositions,
+      corridorPolylines, coastline,
+      terrainGrid: { minX: gMinX, maxX: gMaxX, minZ: gMinZ, maxZ: gMaxZ, cols: gridCols, rows: gridRows, heights },
+      routePolylineFor,
+    };
   }
 
   acceptFreightContract(contractId: string): boolean {
@@ -1487,11 +1543,12 @@ export class SimSession {
     this.routeTargetDepotId = target.id;
     this.activeRoute = world.findRouteFromPosToDepot(truck.x, truck.z, target.id, this.routePreference);
     this.routeCursor = 0;
+    resetRouteGuidanceState(this.routeGuideState);
     this.rerouteCooldownSec = 2.5;
-    this.updateRouteProgress(false);
+    this.updateRouteProgress(false, 0);
   }
 
-  private updateRouteProgress(allowReroute = true): void {
+  private updateRouteProgress(allowReroute = true, dtSec = 0.12): void {
     const { truck } = this.deps;
     const route = this.activeRoute;
     const job = this.jobs.getState();
@@ -1501,39 +1558,25 @@ export class SimSession {
     if (!route || !route.found || route.polyline.length === 0) {
       this.remainingRouteDistM = straightDist;
       this.nextTurnHint = null;
+      resetRouteGuidanceState(this.routeGuideState);
       return;
     }
 
     const poly = route.polyline;
-    // Search in a generous window around routeCursor so progress is monotonic & fast
-    let bestIdx = this.routeCursor;
-    let bestDistSq = Infinity;
-    const lo = Math.max(0, this.routeCursor - 14);
-    const hi = Math.min(poly.length - 1, this.routeCursor + 48);
-    for (let i = lo; i <= hi; i++) {
-      const dx = poly[i].x - truck.x;
-      const dz = poly[i].z - truck.z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestIdx = i;
-      }
-    }
-    // If far from local window, scan full polyline
-    if (bestDistSq > 95 * 95) {
-      for (let i = 0; i < poly.length; i++) {
-        const dx = poly[i].x - truck.x;
-        const dz = poly[i].z - truck.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
-          bestIdx = i;
-        }
-      }
-    }
-
+    // Phase 11: robust directed route-polyline projection + sustained wrong-way detection.
+    const guidance = evaluateRouteGuidance(
+      poly,
+      route.instructions,
+      truck.x,
+      truck.z,
+      truck.yaw,
+      dtSec,
+      this.routeGuideState,
+    );
+    const bestIdx = guidance.bestIdx;
+    const progressM = guidance.progressM;
+    const bestDistM = guidance.bestDistM;
     this.routeCursor = bestIdx;
-    const progressM = poly[bestIdx].distAlongRouteM;
     this.remainingRouteDistM = Math.max(straightDist < 85 ? straightDist : 0, route.totalLengthM - progressM);
 
     // During docking / after delivery summary, guide by the active bay (or stop
@@ -1547,27 +1590,22 @@ export class SimSession {
       return;
     }
 
-    // Find next upcoming turn instruction ahead of current progressM
+    // Find next upcoming turn instruction ahead of current progressM.
     let hint: NextTurnHint | null = null;
-    for (const inst of route.instructions) {
+    const inst = guidance.nextInstruction;
+    if (inst) {
       const dAhead = inst.distanceAlongRouteM - progressM;
-      if (dAhead >= -15) {
-        hint = {
-          action: inst.action,
-          distM: Math.max(0, dAhead),
-          nodeNameZh: inst.nodeNameZh,
-          nextRouteCode: inst.nextRouteCode,
-          nextEdgeNameZh: inst.nextEdgeNameZh,
-        };
-        break;
-      }
+      hint = {
+        action: inst.action,
+        distM: Math.max(0, dAhead),
+        nodeNameZh: inst.nodeNameZh,
+        nextRouteCode: inst.nextRouteCode as RoadRouteCode,
+        nextEdgeNameZh: inst.nextEdgeNameZh,
+      };
     }
-    // Phase 8: if the truck is facing opposite the route's initial travel direction
-    // (e.g. parked facing South while the pickup depot lies North), show an explicit
-    // U-turn prompt instead of the misleading "ahead X km arrive ..." text.
-    const routeDirYaw = poly[Math.min(poly.length - 1, bestIdx + 1)].yaw;
-    const facingAgainstRoute = Math.cos(wrapAngle(truck.yaw - routeDirYaw)) < -0.35;
-    if (facingAgainstRoute) {
+    // Trigger 請迴轉 ONLY when the rig genuinely faces opposite the directed route
+    // tangent (dot < -0.35 sustained) or overshoots/misses an active junction.
+    if (guidance.uTurn) {
       hint = {
         action: hint?.action ?? "straight",
         distM: 0,
@@ -1580,7 +1618,7 @@ export class SimSession {
     this.nextTurnHint = hint;
 
     // Auto-reroute if player drove > 75 m off the planned route (never recursively, and with 2.5s cooldown when off-road!)
-    if (allowReroute && this.rerouteCooldownSec <= 0 && Math.sqrt(bestDistSq) > 75 && straightDist > 60) {
+    if (allowReroute && this.rerouteCooldownSec <= 0 && bestDistM > 75 && straightDist > 60) {
       this.recomputeActiveRoute(true);
     }
   }
@@ -1615,8 +1653,9 @@ export class SimSession {
       if (this.rerouteCooldownSec > 0) this.rerouteCooldownSec = Math.max(0, this.rerouteCooldownSec - dt);
       this.routeCheckAccum += dt;
       if (this.routeCheckAccum >= 0.12) {
+        const routeStepDt = this.routeCheckAccum;
         this.routeCheckAccum = 0;
-        this.updateRouteProgress(true);
+        this.updateRouteProgress(true, routeStepDt);
         if (this.started && !offroad && Math.abs(truck.speed) > 1.0) {
           this.recordExploredEdgeAt(truck.x, truck.z, true);
         }
@@ -2006,6 +2045,12 @@ export class SimSession {
         stepCount: this.activeRoute.steps.length,
         corridors: Array.from(new Set(this.activeRoute.steps.map((s) => s.edge.routeCode))),
         nextTurn: this.nextTurnHint,
+        // Phase 11 directed route-guidance diagnostics
+        progressM: +this.routeGuideState.progressM.toFixed(1),
+        yawDot: +this.routeGuideState.yawDot.toFixed(3),
+        wrongWaySec: +this.routeGuideState.wrongWaySec.toFixed(3),
+        routeDirYaw: +this.routeGuideState.routeDirYaw.toFixed(3),
+        missedJunction: this.routeGuideState.missedJunction,
       } : null,
       chunks: chunkStats,
       traffic: {
@@ -2021,6 +2066,9 @@ export class SimSession {
         minSameLaneGapM: trafficStats.minSameLaneGapM,
         visibleCount: trafficStats.visibleCount,
         density: trafficStats.density,
+        nightFactor: trafficStats.nightFactor,
+        headlightActiveCount: trafficStats.headlightActiveCount,
+        archetypeCount: trafficStats.archetypeCount,
       },
       job: {
         contractId: job.contractId, mode: job.mode,
@@ -2136,6 +2184,19 @@ export class SimSession {
         signAtlas: SignAtlas.forScene(scene).getStats(),
         speedLimitKmh: this.currentSpeedLimitKmh,
         fuelStations: Array.from(world.chunkStreamer.fuelDebug.entries()).map(([id, v]) => ({ id, ...v })),
+      },
+      phase11: {
+        chunk: world.chunkStreamer.getPhase11Stats(),
+        garages: world.chunkStreamer.getGarageOverlayState(),
+        garageSpec: getHeavyGarageClearance(),
+        vehicleArchetypes: P11_VEHICLE_ARCHETYPES.map((a) => ({ id: a.id, nameZh: a.nameZh, nameEn: a.nameEn, atlasKey: a.atlasKey })),
+        garageBayOffsets: [...garageBayOffsets()],
+        fourWayHubs: world.map.fourWayHubs.map((h) => ({
+          ...h,
+          kind: world.graph.getNode(h.nodeId)?.kind ?? "",
+          connectedEdges: world.graph.getConnectedEdges(h.nodeId).length,
+          crossEdgeLengthM: Math.round(world.graph.getEdge(h.crossEdgeId)?.length ?? 0),
+        })),
       },
       careerOpen: this.careerOpen,
       performance: this.getPerformanceSettings(),
@@ -3076,6 +3137,7 @@ export class SimSession {
     this.setMoneyNT(res.moneyAfterNT);
     profile.save();
     this.applyGarageToTruck();
+    this.syncOwnedGaragesWorld();
     const def = getRegionalGarageDef(depotId);
     hud.toast(`🏭 已於 ${def?.nameZh ?? depotId} 購置區域車庫（1/3 車位）！3D 世界已更新自營招牌與暖色車位照明`, "good");
     hud.refreshSettings(profile.data);

@@ -27,11 +27,28 @@ export interface FreightMarketCallbacks {
   onClose(): void;
 }
 
+export interface JobBoardCorridorPolyline {
+  routeCode: string;
+  points: { x: number; z: number; y: number }[];
+}
+
+export interface JobBoardTerrainGrid {
+  minX: number; maxX: number; minZ: number; maxZ: number;
+  cols: number; rows: number;
+  heights: number[];
+}
+
 export interface FreightMarketPlayerContext {
   truckX: number;
   truckZ: number;
   deadheadKmByFrom: Record<string, number>;
   depotPositions?: Record<string, { x: number; z: number; nameEn?: string }>;
+  /** Phase 11: real RoadGraph corridor splines for Job Board preview map. */
+  corridorPolylines?: JobBoardCorridorPolyline[];
+  coastline?: { x: number; z: number }[];
+  terrainGrid?: JobBoardTerrainGrid;
+  /** Phase 11: exact A* road route polyline between two depots. */
+  routePolylineFor?: (fromId: string, toId: string) => { x: number; z: number }[];
 }
 
 export const FREIGHT_MARKET_CSS = `
@@ -102,6 +119,10 @@ export const FREIGHT_MARKET_CSS = `
 .fmPreviewLegend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:3px;vertical-align:middle}
 #fmFooter{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-size:11.5px;color:#b8d4e6;flex:0 0 auto;flex-wrap:wrap}
 @media (max-width:900px){#fmBodyGrid{grid-template-columns:1fr}#fmPreviewPanel{max-height:210px}}
+/* Phase 11: clean bottom scroll padding + subtle fade mask so rows/cards never slice in half */
+#fmTableWrap{scroll-padding-bottom:22px;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 20px),rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 20px),rgba(0,0,0,0) 100%)}
+#fmTable tbody tr.fmBottomSpacer td{height:136px}
+#fmPreviewPanel{padding-bottom:16px;scroll-padding-bottom:16px;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 16px),rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 16px),rgba(0,0,0,0) 100%)}
 `;
 
 interface DepotPos { x: number; z: number; nameEn?: string }
@@ -583,47 +604,127 @@ export class FreightMarketModal {
     const positions = this.depotPositions;
     const allPts = Object.values(positions);
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const p of allPts) {
-      if (p.x < minX) minX = p.x;
-      if (p.x > maxX) maxX = p.x;
-      if (p.z < minZ) minZ = p.z;
-      if (p.z > maxZ) maxZ = p.z;
-    }
+    const expand = (px: number, pz: number) => {
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (pz < minZ) minZ = pz;
+      if (pz > maxZ) maxZ = pz;
+    };
+    for (const p of allPts) expand(p.x, p.z);
+    for (const cp of this.ctx.corridorPolylines ?? []) for (const p of cp.points) expand(p.x, p.z);
+    for (const c of this.ctx.coastline ?? []) expand(c.x, c.z);
     if (!Number.isFinite(minX)) { minX = -2200; maxX = 1600; minZ = -4400; maxZ = 4400; }
-    minX -= 360; maxX += 360; minZ -= 360; maxZ += 360;
+    // Keep the classic East Taiwan Rift Valley / Pacific preview framing generous & stable.
+    minX = Math.min(minX, -2500) - 260;
+    maxX = Math.max(maxX, 1320) + 280;
+    minZ = Math.max(Math.min(minZ, -4700) - 260, -5000);
+    maxZ = Math.min(Math.max(maxZ, 4450) + 260, 4700);
     const W = 280, H = 210, pad = 18;
     // Temporary local map: world X -> screen X (valley on left, coast on right), Z North(+)->top
     const mapX = (wx: number) => pad + ((wx - minX) / (maxX - minX)) * (W - pad * 2);
     const mapY = (wz: number) => pad + ((maxZ - wz) / (maxZ - minZ)) * (H - pad * 2);
 
+    const tg = this.ctx.terrainGrid;
     const svg: string[] = [];
-    svg.push(`<svg id="fmRouteSvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Route preview">`);
-    svg.push(`<defs><pattern id="fmGrid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="rgba(120,180,210,0.09)" stroke-width="1"/></pattern></defs>`);
+    const corridorKinds = new Set((this.ctx.corridorPolylines ?? []).map((p) => p.routeCode));
+    svg.push(`<svg id="fmRouteSvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Route preview" data-corridor-count="${corridorKinds.size}" data-has-terrain="${tg ? "1" : "0"}">`);
+    svg.push(`<defs><pattern id="fmGrid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="rgba(120,180,210,0.07)" stroke-width="1"/></pattern></defs>`);
     svg.push(`<rect width="${W}" height="${H}" fill="#08161f"/><rect width="${W}" height="${H}" fill="url(#fmGrid)"/>`);
-    // Ocean wedge on the right (east)
-    const oceanX = mapX(maxX - 480);
-    svg.push(`<path d="M ${oceanX} 0 L ${W} 0 L ${W} ${H} L ${oceanX + 8} ${H} Z" fill="rgba(20,88,132,0.32)"/>`);
-    svg.push(`<text x="${W - 8}" y="${H - 8}" text-anchor="end" font-size="7.5" fill="rgba(140,205,240,0.55)" font-family="system-ui,sans-serif">PACIFIC · 太平洋</text>`);
-    svg.push(`<text x="${W * 0.42}" y="${H * 0.5}" text-anchor="middle" font-size="7" fill="rgba(160,205,175,0.35)" font-family="system-ui,sans-serif" transform="rotate(-70 ${W * 0.42} ${H * 0.5})">海岸山脈</text>`);
 
-    // Corridor spine lines (topological East/West)
-    const eastOrder = ["hualien", "fengbin", "chenggong", "taitung"];
-    const westOrder = ["fenglin", "guangfu", "yuli", "chishang"];
-    const drawSpine = (order: string[], color: string) => {
-      const pts = order.map((id) => positions[id]).filter(Boolean) as DepotPos[];
-      if (pts.length < 2) return;
-      svg.push(`<polyline fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round" opacity="0.58" points="${pts.map((p) => `${mapX(p.x).toFixed(1)},${mapY(p.z).toFixed(1)}`).join(" ")}"/>`);
+    // Phase 11: subtle hypsometric terrain backdrop from real TerrainField samples (not an empty grid).
+    if (tg) {
+      let hMin = Infinity, hMax = -Infinity;
+      for (const h of tg.heights) { if (h < hMin) hMin = h; if (h > hMax) hMax = h; }
+      const spanH = Math.max(1, hMax - hMin);
+      const cw = (tg.maxX - tg.minX) / tg.cols;
+      const ch = (tg.maxZ - tg.minZ) / tg.rows;
+      for (let r = 0; r < tg.rows; r++) {
+        for (let c = 0; c < tg.cols; c++) {
+          const hv = (tg.heights[r * tg.cols + c] - hMin) / spanH;
+          const wx = tg.minX + (c + 0.5) * cw;
+          const wz = tg.minZ + (r + 0.5) * ch;
+          const x0 = mapX(wx - cw * 0.5), y0 = mapY(wz + ch * 0.5);
+          const x1 = mapX(wx + cw * 0.5), y1 = mapY(wz - ch * 0.5);
+          const w = Math.max(0.5, x1 - x0), h = Math.max(0.5, y1 - y0);
+          if (x1 < 0 || x0 > W || y1 < 0 || y0 > H) continue;
+          // Low valley emerald → mid amber foothill → high slate-grey ridge (very subtle opacity)
+          let fill: string;
+          if (hv < 0.22) fill = `rgba(46,104,92,${(0.12 + hv * 0.28).toFixed(2)})`;
+          else if (hv < 0.48) fill = `rgba(86,118,78,${(0.16 + hv * 0.16).toFixed(2)})`;
+          else if (hv < 0.74) fill = `rgba(116,109,80,${(0.17 + (hv - 0.48) * 0.16).toFixed(2)})`;
+          else fill = `rgba(104,112,122,${(0.18 + (hv - 0.74) * 0.18).toFixed(2)})`;
+          svg.push(`<rect class="fmTerrainCell" x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${fill}"/>`);
+        }
+      }
+    }
+
+    // Actual analytical Pacific coastline polygon (from map.coastXAtZ).
+    const coast = this.ctx.coastline ?? [];
+    if (coast.length >= 2) {
+      const ordered = [...coast].sort((a, b) => b.z - a.z);
+      const pts: string[] = [];
+      for (const p of ordered) pts.push(`${mapX(p.x).toFixed(1)},${mapY(p.z).toFixed(1)}`);
+      pts.push(`${W},${mapY(ordered[ordered.length - 1].z).toFixed(1)}`);
+      pts.push(`${W},${mapY(ordered[0].z).toFixed(1)}`);
+      svg.push(`<polygon data-coastline="1" fill="rgba(18,82,124,0.42)" stroke="rgba(120,200,235,0.30)" stroke-width="0.6" points="${pts.join(" ")}"/>`);
+    } else {
+      const oceanX = mapX(maxX - 480);
+      svg.push(`<path d="M ${oceanX} 0 L ${W} 0 L ${W} ${H} L ${oceanX + 8} ${H} Z" fill="rgba(20,88,132,0.32)"/>`);
+    }
+    svg.push(`<text x="${W - 8}" y="${H - 8}" text-anchor="end" font-size="7.5" fill="rgba(140,205,240,0.60)" font-family="system-ui,sans-serif">PACIFIC · 太平洋</text>`);
+    svg.push(`<text x="${W * 0.36}" y="${H * 0.5}" text-anchor="middle" font-size="7" fill="rgba(180,215,185,0.42)" font-family="system-ui,sans-serif" transform="rotate(-72 ${W * 0.36} ${H * 0.5})">海岸山脈 · COASTAL RANGE</text>`);
+    // Subtle Rift Valley floor label
+    svg.push(`<text x="${W * 0.70}" y="${H * 0.18}" text-anchor="middle" font-size="6.5" fill="rgba(165,215,180,0.42)" font-family="system-ui,sans-serif">花東縱谷 RIFT VALLEY</text>`);
+
+    // Phase 11: REAL RoadGraph corridor polylines (台11線 / 台9線 / 台11甲 / 台30線)
+    const corridorColors: Record<string, string> = {
+      "台11線": "#64d3f2",
+      "台9線": "#86e6a1",
+      "台11甲": "#f2c14e",
+      "台30線": "#ff9f63",
     };
-    drawSpine(eastOrder, "#7ce0ff");
-    drawSpine(westOrder, "#8ef2ac");
-    // Legal Coastal Range crossings (dashed)
-    const drawCross = (a: string, b: string) => {
-      const pa = positions[a], pb = positions[b];
-      if (!pa || !pb) return;
-      svg.push(`<line x1="${mapX(pa.x).toFixed(1)}" y1="${mapY(pa.z).toFixed(1)}" x2="${mapX(pb.x).toFixed(1)}" y2="${mapY(pb.z).toFixed(1)}" stroke="rgba(245,196,93,0.38)" stroke-width="1.3" stroke-dasharray="3 3"/>`);
+    const corridorPolys = this.ctx.corridorPolylines ?? [];
+    let corridorDrawn = 0;
+    const longestByCode = new Map<string, { x: number; z: number }[]>();
+    for (const cp of corridorPolys) {
+      if (cp.points.length < 2) continue;
+      const ptsStr = cp.points.map((p) => `${mapX(p.x).toFixed(1)},${mapY(p.z).toFixed(1)}`).join(" ");
+      const col = corridorColors[cp.routeCode] ?? "#9fd0e0";
+      // Dark casing under lay-by line for legibility over terrain cells
+      svg.push(`<polyline data-corridor-casing="${cp.routeCode}" fill="none" stroke="rgba(4,12,18,0.72)" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round" points="${ptsStr}"/>`);
+      svg.push(`<polyline data-corridor="${cp.routeCode}" fill="none" stroke="${col}" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" opacity="0.88" points="${ptsStr}"/>`);
+      corridorDrawn++;
+      const prev = longestByCode.get(cp.routeCode);
+      if (!prev || cp.points.length > prev.length) longestByCode.set(cp.routeCode, cp.points);
+    }
+    // Small bilingual corridor shields (direct <text>, never collide with stop-label plates)
+    const labelSpots: Record<string, [number, number]> = {
+      "台11線": [0.89, 0.32], "台9線": [0.12, 0.28], "台11甲": [0.48, 0.24], "台30線": [0.48, 0.60],
     };
-    drawCross("guangfu", "fengbin");
-    drawCross("yuli", "chenggong");
+    for (const [code, pts] of longestByCode) {
+      const spot = labelSpots[code] ?? [0.5, 0.5];
+      let best = pts[0], bestD = Infinity;
+      for (const p of pts) {
+        const tx = mapX(p.x), ty = mapY(p.z);
+        const d = Math.abs(tx - spot[0] * W) + Math.abs(ty - spot[1] * H);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      const lx = Math.max(18, Math.min(W - 18, mapX(best.x)));
+      const ly = Math.max(12, Math.min(H - 12, mapY(best.z)));
+      svg.push(`<text data-corridor-label="${code}" x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-size="6.6" font-weight="800" fill="${corridorColors[code] ?? "#cfe5f2"}" stroke="rgba(4,12,18,0.85)" stroke-width="1.8" paint-order="stroke" font-family="system-ui,sans-serif">${code}</text>`);
+    }
+    if (corridorDrawn === 0) {
+      // Fallback skeletal corridors only if no graph context was supplied.
+      const eastOrder = ["hualien", "fengbin", "chenggong", "taitung"];
+      const westOrder = ["fenglin", "guangfu", "yuli", "chishang"];
+      const drawSpine = (order: string[], color: string) => {
+        const pts = order.map((id) => positions[id]).filter(Boolean) as DepotPos[];
+        if (pts.length < 2) return;
+        svg.push(`<polyline fill="none" stroke="${color}" stroke-width="2.0" stroke-linecap="round" opacity="0.58" points="${pts.map((p) => `${mapX(p.x).toFixed(1)},${mapY(p.z).toFixed(1)}`).join(" ")}"/>`);
+      };
+      drawSpine(eastOrder, "#7ce0ff");
+      drawSpine(westOrder, "#8ef2ac");
+    }
 
     // Route stops = origin + intermediate + destination
     const stops: { id: string; zh: string; label: string }[] = [];
@@ -660,9 +761,31 @@ export class FreightMarketModal {
       svg.push(`<g transform="translate(${truckPx.toFixed(1)},${truckPy.toFixed(1)})"><circle r="6.2" fill="rgba(255,91,74,0.22)"/><path d="M0,-5 L4.4,4 L0,2 L-4.4,4 Z" fill="#ff5b4a" stroke="#fff" stroke-width="1"/></g>`);
     }
 
-    // Route polyline connecting stops
+    // Phase 11: real A* road-network route highlight following multi-corridor splines (not straight chords)
     if (stopPts.length >= 2) {
-      svg.push(`<polyline fill="none" stroke="#f6c445" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" points="${stopPts.map((s) => `${mapX(s.p.x).toFixed(1)},${mapY(s.p.z).toFixed(1)}`).join(" ")}"/>`);
+      let highlightPts = 0;
+      const legPts: { x: number; z: number }[] = [];
+      for (let li = 0; li < stopPts.length - 1; li++) {
+        const a = stopPts[li], b = stopPts[li + 1];
+        const actual = this.ctx.routePolylineFor?.(a.id, b.id) ?? [];
+        if (actual.length >= 2) {
+          for (let k = 0; k < actual.length; k++) {
+            if (li > 0 && k === 0) continue;
+            legPts.push(actual[k]);
+          }
+        } else {
+          if (legPts.length === 0) legPts.push(a.p);
+          legPts.push(b.p);
+        }
+      }
+      if (legPts.length >= 2) {
+        highlightPts = legPts.length;
+        const routePointsStr = legPts.map((p) => `${mapX(p.x).toFixed(1)},${mapY(p.z).toFixed(1)}`).join(" ");
+        // Soft glow casing + crisp yellow route highlight
+        svg.push(`<polyline data-route-casing="1" fill="none" stroke="rgba(8,22,30,0.85)" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round" points="${routePointsStr}"/>`);
+        svg.push(`<polyline data-route-highlight="1" fill="none" stroke="#f6c445" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round" points="${routePointsStr}"/>`);
+      }
+      void highlightPts;
     }
 
     // Numbered leg pins (destination pins numbered 1..n; origin has a small 起 badge)

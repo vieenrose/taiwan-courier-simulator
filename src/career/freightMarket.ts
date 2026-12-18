@@ -379,7 +379,9 @@ export function generateFreightMarket(opts: {
       ? generateMultiLegRoute({
           depots,
           getRouteDistanceM,
-          seed: (opts.seed ?? 42024) * 31 + idx * 977,
+          // Force an odd derived seed so the alternating crossing logic visits BOTH
+          // transverse corridors on every board (台30 玉長公路 & 台11甲 光豐公路).
+          seed: (((opts.seed ?? 42024) * 31 + idx * 977) | 1),
           legCount: 2 + (idx % 3),
           startDepotId: fromDep.id,
           express: cargo.modifiers.includes("urgent"),
