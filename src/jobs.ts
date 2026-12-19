@@ -19,6 +19,11 @@ import {
 } from "./career/freightMarket";
 import { cargoDamageClaimNT, requiredLevelForModifiers } from "./career/phase6";
 import {
+  listOwnedTrailerIds,
+  type OwnedTrailerId,
+  type OwnedTrailerState,
+} from "./career/trailerFleet";
+import {
   evaluateDocking,
   getDepotBays,
   getTrailerCenterWorld,
@@ -89,6 +94,10 @@ export interface JobState {
   finalDepot: DepotDef;
   deadlineSec: number | null;
   express: boolean;
+  /** Phase 14 WP14.3: Cargo Market contract using a player-owned trailer + livery. */
+  cargoMarket?: boolean;
+  ownedTrailerId?: OwnedTrailerId;
+  ownedTrailerLiveryId?: string;
 }
 
 export interface JobEvents {
@@ -117,6 +126,7 @@ export class Jobs {
   private hintCooldown = 0;
   private skillsProvider: () => SkillRanks = () => defaultSkillRanks();
   private driverLevelProvider: () => number = () => 99;
+  private ownedTrailersProvider: () => readonly OwnedTrailerState[] = () => [];
   private choiceDismissedUntilExit = false;
 
   constructor(world: World, events: JobEvents) {
@@ -137,6 +147,16 @@ export class Jobs {
     this.refreshMarket(this.marketSeed);
   }
 
+  /** Phase 14 WP14.3: owned trailers unlock Cargo Market contracts. */
+  setOwnedTrailersProvider(fn: () => readonly OwnedTrailerState[]): void {
+    this.ownedTrailersProvider = fn;
+    this.refreshMarket(this.marketSeed);
+  }
+
+  ownedTrailerIds(): OwnedTrailerId[] {
+    return listOwnedTrailerIds(this.ownedTrailersProvider());
+  }
+
   driverLevel(): number { return this.driverLevelProvider(); }
 
   private rand(): number {
@@ -154,6 +174,7 @@ export class Jobs {
       seed: this.marketSeed,
       count: 16,
       driverLevel: this.driverLevelProvider(),
+      ownedTrailers: this.ownedTrailerIds(),
     });
     return this.market;
   }
@@ -168,8 +189,13 @@ export class Jobs {
     const completed = this.state?.deliveriesCompleted ?? 0;
     const phase: JobPhase = startInDeliver ? "toDeliver" : "toPickup";
     const pickupBay = getDepotBays(from).pickupBay;
+    const ownedTrailer = contract.cargoMarket && contract.requiredOwnedTrailerId
+      ? this.ownedTrailersProvider().find((t) => t.id === contract.requiredOwnedTrailerId)
+      : undefined;
     return {
       contractId: contract.id,
+      cargoMarket: !!contract.cargoMarket,
+      ...(ownedTrailer ? { ownedTrailerId: ownedTrailer.id, ownedTrailerLiveryId: ownedTrailer.liveryId } : {}),
       mode: contract.mode,
       phase,
       cargoZh: contract.cargoZh,
@@ -233,6 +259,13 @@ export class Jobs {
     if (needLvl > this.driverLevelProvider()) {
       this.events.onMessage(`🔒 ${contract.cargoZh} 需要駕駛等級 ${needLvl}（目前等級 ${this.driverLevelProvider()}）— Level ${needLvl} required`, "warn");
       return null;
+    }
+    if (contract.cargoMarket && contract.requiredOwnedTrailerId) {
+      const owned = this.ownedTrailersProvider().find((t) => t.id === contract.requiredOwnedTrailerId);
+      if (!owned) {
+        this.events.onMessage(`🔒 ${contract.cargoZh} 需要自購拖車「${contract.requiredTrailerLabelZh ?? contract.requiredOwnedTrailerId}」— own the matching trailer first`, "warn");
+        return null;
+      }
     }
     this.choiceDismissedUntilExit = false;
     this.hintCooldown = 4;

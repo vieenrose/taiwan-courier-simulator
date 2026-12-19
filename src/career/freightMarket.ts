@@ -14,6 +14,10 @@
 import type { TrailerVariant } from "../truck/trailerVariants";
 import { DISTANCE_SCALE_KM } from "../sim";
 import {
+  getOwnedTrailerDef,
+  type OwnedTrailerId,
+} from "./trailerFleet";
+import {
   deadlineSecFor,
   generateMultiLegRoute,
   isCargoUnlocked,
@@ -285,10 +289,16 @@ export interface FreightContract {
   readonly unlockBadge?: string;
   /** Phase-7: short teaser specialization label. */
   readonly teaserTagZh?: string;
+  /** Phase 14 WP14.3: dedicated Cargo Market contract unlocked by owning a trailer. */
+  readonly cargoMarket?: boolean;
+  /** Phase 14 WP14.3: trailer id that must be owned to accept this Cargo Market contract. */
+  readonly requiredOwnedTrailerId?: OwnedTrailerId;
+  /** Phase 14 WP14.3: bilingual owned-trailer requirement label. */
+  readonly requiredTrailerLabelZh?: string;
 }
 
 export interface FreightMarketFilter {
-  mode: "all" | JobMode;
+  mode: "all" | JobMode | "cargo";
   originId: string; // "all" or depot id
   trailer: "all" | TrailerVariant;
   sortBy: "pay" | "payPerKm" | "distance" | "mass";
@@ -322,6 +332,8 @@ export function generateFreightMarket(opts: {
   count?: number;
   /** Phase-6: informational — contracts carry requiredLevel; Jobs rejects locked accepts. Board shows locks. */
   driverLevel?: number;
+  /** Phase 14 WP14.3: owned trailer ids (informational; Cargo Market contracts stay listed until owned). */
+  ownedTrailers?: readonly OwnedTrailerId[];
 }): FreightContract[] {
   const { depots, getRouteDistanceM, skills } = opts;
   void isCargoUnlocked;
@@ -580,6 +592,86 @@ export function generateFreightMarket(opts: {
     });
   }
 
+  // Phase 14 WP14.3: dedicated Cargo Market contracts for the 3 purchasable owned trailers.
+  // They use the player's own trailer + livery and pay a small owner-operator premium.
+  const cargoMarketSpecs: readonly {
+    trailerId: OwnedTrailerId;
+    cargoId: string;
+    cargoZh: string;
+    cargoEn: string;
+    trailer: TrailerVariant;
+    mass: number;
+    modifiers: CargoModifier[];
+    fromId: string;
+    toId: string;
+  }[] = [
+    {
+      trailerId: "container40", cargoId: "cm_container_export",
+      cargoZh: "自有貨櫃・花蓮港精密電子出口", cargoEn: "Owned Container · Hualien Precision Electronics Export",
+      trailer: "container", mass: 22, modifiers: ["highValue", "fragile"], fromId: "hualien", toId: "yuli",
+    },
+    {
+      trailerId: "reefer", cargoId: "cm_reefer_seafood",
+      cargoZh: "自有冷鏈・成功漁港冰鮮直送", cargoEn: "Owned Reefer · Chenggong Chilled Seafood Direct",
+      trailer: "reefer", mass: 18, modifiers: ["coldChain", "urgent"], fromId: "chenggong", toId: "hualien",
+    },
+    {
+      trailerId: "lowbed", cargoId: "cm_lowbed_turbine",
+      cargoZh: "自有低床・縱谷風機葉片重運", cargoEn: "Owned Lowbed · Rift Valley Turbine Blade Heavy Haul",
+      trailer: "flatbed", mass: 34, modifiers: ["heavy", "oversize", "fragile"], fromId: "hualien", toId: "chishang",
+    },
+  ];
+  for (const spec of cargoMarketSpecs) {
+    const trailerDef = getOwnedTrailerDef(spec.trailerId);
+    if (!trailerDef) continue;
+    const fromDep = depots.find((d) => d.id === spec.fromId) ?? depots[0];
+    const toDep = depots.find((d) => d.id === spec.toId) ?? depots[depots.length - 1];
+    const distanceM = Math.max(1200, getRouteDistanceM(fromDep.id, toDep.id));
+    const distanceKmShown = +(distanceM * DISTANCE_SCALE_KM).toFixed(1);
+    const basePay = computeContractPay({
+      distanceKmShown,
+      cargoMassTonnes: spec.mass,
+      mode: "freight",
+      modifiers: spec.modifiers,
+      skills,
+      legCount: 1,
+    });
+    const ownerBonus = 1.12;
+    const basePayNT = Math.round((basePay.basePayNT * ownerBonus) / 50) * 50;
+    const skillRate = basePay.basePayNT > 0 ? basePay.skillBonusNT / basePay.basePayNT : 0;
+    const skillBonusNT = Math.round((basePayNT * skillRate) / 50) * 50;
+    const estimatedPayNT = basePayNT + skillBonusNT;
+    const isExpress = spec.modifiers.includes("urgent");
+    contracts.push({
+      id: `cm_${spec.trailerId}_${(opts.seed ?? 1)}`,
+      mode: "freight",
+      cargoId: spec.cargoId,
+      cargoZh: spec.cargoZh,
+      cargoEn: spec.cargoEn,
+      trailer: spec.trailer,
+      cargoMassTonnes: spec.mass,
+      modifiers: [...spec.modifiers],
+      fromId: fromDep.id,
+      fromZh: fromDep.nameZh,
+      toId: toDep.id,
+      toZh: toDep.nameZh,
+      distanceM: Math.round(distanceM),
+      distanceKmShown,
+      basePayNT,
+      skillBonusNT,
+      estimatedPayNT,
+      payPerKmNT: Math.round(estimatedPayNT / Math.max(1, distanceKmShown)),
+      baseXp: basePay.baseXp + 30,
+      urgentDeadlineSec: isExpress ? Math.max(95, Math.round(distanceM / 11.5)) : null,
+      deadlineSec: deadlineSecFor(distanceM, isExpress),
+      express: isExpress,
+      requiredLevel: requiredLevelForModifiers(spec.modifiers),
+      cargoMarket: true,
+      requiredOwnedTrailerId: spec.trailerId,
+      requiredTrailerLabelZh: trailerDef.nameZh,
+    });
+  }
+
   return contracts;
 }
 
@@ -588,7 +680,13 @@ export function filterAndSortContracts(
   filter: FreightMarketFilter,
 ): FreightContract[] {
   const filtered = contracts.filter((c) => {
-    if (filter.mode !== "all" && c.mode !== filter.mode) return false;
+    if (filter.mode === "cargo") {
+      if (!c.cargoMarket) return false;
+    } else if (filter.mode !== "all") {
+      if (c.mode !== filter.mode) return false;
+      // Cargo Market has its own tab; keep legacy Freight/Quick filters unchanged.
+      if (c.cargoMarket) return false;
+    }
     if (filter.originId !== "all" && c.fromId !== filter.originId) return false;
     if (filter.trailer !== "all" && c.trailer !== filter.trailer) return false;
     return true;

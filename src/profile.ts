@@ -45,6 +45,16 @@ import {
   type HiredDriver,
   type TruckModelId,
 } from "./career/phase6";
+import {
+  isDriverSpecialtyId,
+  normalizeDriverSpecialties,
+  pickPrimarySpecialty,
+} from "./career/driverSpecialties";
+import {
+  sanitizeOwnedTrailers,
+  type OwnedTrailerState,
+} from "./career/trailerFleet";
+import type { FleetDayHistoryPoint } from "./career/fleetTrend";
 
 export const LEGACY_PROFILE_KEY = "tts-profile-v1";
 export const PROFILE_V2_KEY = "tts-profile-v2";
@@ -113,6 +123,10 @@ export interface Phase6ProfileData {
   /** Phase 10: daily AI fleet ledger clock + lifetime itemized totals. */
   fleetLedgerDay: number;
   fleetLifetime: { grossNT: number; fuelNT: number; wageNT: number; maintNT: number; netNT: number };
+  /** Phase 14 WP14.3: player-owned trailers (container40 / reefer / lowbed) + 4 liveries. */
+  ownedTrailers: OwnedTrailerState[];
+  /** Phase 14 WP14.3: settled daily fleet ledger points powering the HQ 7-day chart. */
+  fleetHistory: FleetDayHistoryPoint[];
 }
 
 export function defaultPhase6(): Phase6ProfileData {
@@ -132,6 +146,8 @@ export function defaultPhase6(): Phase6ProfileData {
     garageSlots: {},
     fleetLedgerDay: 0,
     fleetLifetime: { grossNT: 0, fuelNT: 0, wageNT: 0, maintNT: 0, netNT: 0 },
+    ownedTrailers: [],
+    fleetHistory: [],
   };
 }
 
@@ -310,6 +326,20 @@ export function createShowcaseCareerProfile(): ProfileData {
   p.phase6.achievements = ["first_delivery", "ten_deliveries", "clean_streak", "level_5", "millionaire", "earnings_1m", "explorer_25", "long_hauler", "multi_leg", "express", "fleet_owner"];
   p.phase6.fleetLedgerDay = 88;
   p.phase6.fleetLifetime = { grossNT: 1_286_400, fuelNT: 412_800, wageNT: 218_000, maintNT: 96_400, netNT: 559_200 };
+  p.phase6.ownedTrailers = [
+    { id: "container40", liveryId: "ronglian_teal" },
+    { id: "reefer", liveryId: "pacific_navy" },
+    { id: "lowbed", liveryId: "sunrise_gold" },
+  ];
+  p.phase6.fleetHistory = [
+    { dayIndex: 82, grossNT: 26450, fuelNT: 5320, wageNT: 9133, maintNT: 2260, netNT: 9737 },
+    { dayIndex: 83, grossNT: 28900, fuelNT: 5640, wageNT: 9133, maintNT: 2380, netNT: 11747 },
+    { dayIndex: 84, grossNT: 25100, fuelNT: 5010, wageNT: 9133, maintNT: 2140, netNT: 8817 },
+    { dayIndex: 85, grossNT: 31200, fuelNT: 5950, wageNT: 9133, maintNT: 2570, netNT: 13547 },
+    { dayIndex: 86, grossNT: 33450, fuelNT: 6240, wageNT: 9133, maintNT: 2740, netNT: 15337 },
+    { dayIndex: 87, grossNT: 27800, fuelNT: 5480, wageNT: 9133, maintNT: 2310, netNT: 10877 },
+    { dayIndex: 88, grossNT: 30150, fuelNT: 5790, wageNT: 9133, maintNT: 2490, netNT: 12737 },
+  ];
   p.settings.quality = "high";
   return p;
 }
@@ -499,13 +529,21 @@ export function sanitizeProfile(raw: unknown): ProfileData {
         const truckModel = typeof x.truckModel === "string" && ownedTrucks.includes(x.truckModel as TruckModelId)
           ? (x.truckModel as TruckModelId)
           : undefined;
+        const id = typeof x.id === "string" && x.id ? x.id : `drv_custom_${i}`;
+        const skill = Math.floor(num(x.skill, 2, 1, 5));
+        const specialties = normalizeDriverSpecialties(x.specialties, id, skill);
+        const primarySpecialty = isDriverSpecialtyId(x.primarySpecialty)
+          ? x.primarySpecialty
+          : pickPrimarySpecialty(id, specialties);
         return {
-          id: typeof x.id === "string" && x.id ? x.id : `drv_custom_${i}`,
+          id,
           nameZh: typeof x.nameZh === "string" && x.nameZh ? x.nameZh.slice(0, 16) : "駕駛",
           nameEn: typeof x.nameEn === "string" && x.nameEn ? x.nameEn.slice(0, 24) : "Driver",
           wagePerMonthNT: Math.round(num(x.wagePerMonthNT, 50000, 0, 1e7)),
-          skill: Math.floor(num(x.skill, 2, 1, 5)),
+          skill,
           active: typeof x.active === "boolean" ? x.active : true,
+          specialties,
+          primarySpecialty,
           ...(garageId && slotIndex !== undefined ? { garageId, slotIndex } : {}),
           ...(truckModel ? { truckModel } : {}),
         };
@@ -527,6 +565,24 @@ export function sanitizeProfile(raw: unknown): ProfileData {
   d.phase6.fleetLifetime.wageNT = Math.round(num(fl.wageNT, 0, 0, 1e12));
   d.phase6.fleetLifetime.maintNT = Math.round(num(fl.maintNT, 0, 0, 1e12));
   d.phase6.fleetLifetime.netNT = Math.round(num(fl.netNT, 0, -1e12, 1e12));
+  // Phase 14 WP14.3: validate owned trailers, liveries (must match catalog) & 30-day history.
+  d.phase6.ownedTrailers = sanitizeOwnedTrailers(p6.ownedTrailers);
+  if (Array.isArray(p6.fleetHistory)) {
+    const byDay = new Map<number, FleetDayHistoryPoint>();
+    for (const item of p6.fleetHistory as unknown[]) {
+      if (!item || typeof item !== "object") continue;
+      const obj = item as Record<string, unknown>;
+      if (typeof obj.dayIndex !== "number" || !Number.isFinite(obj.dayIndex)) continue;
+      const dayIndex = Math.max(0, Math.min(1_000_000, Math.floor(obj.dayIndex)));
+      const grossNT = Math.round(num(obj.grossNT, 0, 0, 1e12));
+      const fuelNT = Math.round(num(obj.fuelNT, 0, 0, 1e12));
+      const wageNT = Math.round(num(obj.wageNT, 0, 0, 1e12));
+      const maintNT = Math.round(num(obj.maintNT, 0, 0, 1e12));
+      const netNT = Math.round(num(obj.netNT, grossNT - fuelNT - wageNT - maintNT, -1e12, 1e12));
+      byDay.set(dayIndex, { dayIndex, grossNT, fuelNT, wageNT, maintNT, netNT });
+    }
+    d.phase6.fleetHistory = [...byDay.values()].sort((a, b) => a.dayIndex - b.dayIndex).slice(-30);
+  }
   const validAch = new Set<string>(ACHIEVEMENTS.map((a) => a.id));
   if (Array.isArray(p6.achievements)) {
     d.phase6.achievements = [...new Set(p6.achievements.filter((a: unknown) => typeof a === "string" && validAch.has(a as string)))] as string[];

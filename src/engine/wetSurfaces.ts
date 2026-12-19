@@ -178,6 +178,34 @@ export function getWetSurfaceTelemetry(scene: Scene): {
   };
 }
 
+/**
+ * Phase 14 gate: pre-compile the wet clearcoat shader variant at boot so the first
+ * rainy frame does not trigger a PBR recompile hitch (which delayed wiper updates
+ * in headless Phase-5 verification). Restores the current dry wetness afterwards.
+ */
+export async function prewarmWetSurfaceShaders(scene: Scene): Promise<void> {
+  const list = WET_MATERIALS.get(scene) ?? [];
+  const tasks: Promise<unknown>[] = [];
+  for (const entry of list) {
+    if (!entry.isPbr) continue;
+    const pbr = entry.mat as PBRMaterial;
+    const cc = pbr.clearCoat;
+    if (!cc) continue;
+    const mesh = scene.meshes.find((m) => m.material === pbr && !m.isDisposed());
+    if (!mesh) continue;
+    cc.isEnabled = true;
+    cc.intensity = 0.01;
+    const force = (pbr as unknown as { forceCompilationAsync?: (m: unknown) => Promise<unknown> }).forceCompilationAsync;
+    if (typeof force === "function") {
+      try { tasks.push(Promise.resolve(force.call(pbr, mesh)).catch(() => undefined)); } catch { /* ignore */ }
+    }
+  }
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+  }
+  setSurfaceWetness(scene, LAST_WETNESS.get(scene) ?? 0);
+}
+
 export const WET_PROFILES = Object.freeze({
   asphalt: Object.freeze({
     name: "asphalt",

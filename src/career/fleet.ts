@@ -13,6 +13,14 @@
 
 import { getTruckModel, type HiredDriver, type TruckModelId } from "./phase6";
 import type { Phase6ProfileData } from "../profile";
+import {
+  computeDriverSpecialtyModifiers,
+  getDriverSpecialties,
+  getDriverSpecialtyDef,
+  pickPrimarySpecialty,
+  type DriverSpecialtyId,
+  type DriverSpecialtyRanks,
+} from "./driverSpecialties";
 
 export const GARAGE_DEPOT_IDS = Object.freeze(["hualien", "yuli", "taitung"] as const);
 export type GarageDepotId = (typeof GARAGE_DEPOT_IDS)[number];
@@ -374,6 +382,13 @@ export interface FleetDriverDayLedger {
   readonly driverNameZh: string;
   readonly driverNameEn: string;
   readonly skill: number;
+  readonly specialties: DriverSpecialtyRanks;
+  readonly primarySpecialtyId: DriverSpecialtyId;
+  readonly primarySpecialtyZh: string;
+  readonly specialtyGrossMult: number;
+  readonly specialtyFuelMult: number;
+  readonly specialtyMaintMult: number;
+  readonly specialtyNetDeltaNT: number;
   readonly active: boolean;
   readonly assigned: boolean;
   readonly garageId: string | null;
@@ -400,6 +415,8 @@ export interface FleetDayLedgerTotals {
   readonly netProfitNT: number;
   readonly activeDrivers: number;
   readonly assignedDrivers: number;
+  /** Phase 14 WP14.3: aggregate daily net margin uplift from driver specialties. */
+  readonly specialtyBoostNT: number;
   /** Phase 12 WP12.4: active dispatched drivers (always <= ownedFleetTrucks). */
   readonly activeDispatchedDrivers: number;
   /** Phase 12 WP12.4: active drivers awaiting a free tractor / bay (NT$0 shift). */
@@ -481,11 +498,20 @@ export function simulateDriverDayRun(
   const garageDef = slot ? getRegionalGarageDef(slot.garageId) : undefined;
 
   if (!assigned || !slot || !truckModel) {
+    const unassignedSpecialties = getDriverSpecialties(driver);
+    const unassignedPrimary = pickPrimarySpecialty(driver.id, unassignedSpecialties);
     return {
       driverId: driver.id,
       driverNameZh: driver.nameZh,
       driverNameEn: driver.nameEn,
       skill: driver.skill,
+      specialties: unassignedSpecialties,
+      primarySpecialtyId: unassignedPrimary,
+      primarySpecialtyZh: getDriverSpecialtyDef(unassignedPrimary).nameZh,
+      specialtyGrossMult: 1,
+      specialtyFuelMult: 1,
+      specialtyMaintMult: 1,
+      specialtyNetDeltaNT: 0,
       active: driver.active,
       assigned: false,
       garageId: slot?.garageId ?? null,
@@ -512,24 +538,42 @@ export function simulateDriverDayRun(
   const route = pickPool[Math.floor(pickHash * pickPool.length) % pickPool.length];
 
   const model = getTruckModel(truckModel);
+  const specialtyMods = computeDriverSpecialtyModifiers(driver, {
+    distanceKm: route.distanceKm,
+    cargoZh: route.cargoZh,
+    cargoEn: route.cargoEn,
+  });
+  const specialtyPrimaryDef = getDriverSpecialtyDef(specialtyMods.primarySpecialty);
   const dayVar = 0.88 + hash01(`${driver.id}|day|${dayIndex}`, 19) * 0.26; // 0.88..1.14
   const skillFactor = 1 + Math.max(0, driver.skill - 1) * 0.055;
   const speedFactor = 1 + Math.max(0, driver.skill - 2) * 0.03;
-  const distanceKm = Math.round(route.distanceKm * dayVar * speedFactor * 10) / 10;
+  const distanceKm = Math.round(route.distanceKm * dayVar * speedFactor * specialtyMods.distanceMult * 10) / 10;
 
-  const grossIncomeNT = round50(route.baseRateNTperKm * distanceKm * skillFactor * (0.92 + dayVar * 0.08));
+  const baseGrossIncomeNT = round50(route.baseRateNTperKm * distanceKm * skillFactor * (0.92 + dayVar * 0.08));
+  const grossIncomeNT = round50(baseGrossIncomeNT * specialtyMods.grossMult);
   const litresPer100km = (29.5 + Math.max(0, model.hp - 460) * 0.006) * model.fuelMult;
   const fuelLitres = (distanceKm / 100) * litresPer100km * (1 + (route.corridorZh.includes("公路") ? 0.09 : 0.03));
-  const fuelCostNT = round10(fuelLitres * FLEET_DIESEL_PRICE_NT * (0.98 + hash01(`${driver.id}|fuel|${dayIndex}`, 31) * 0.04));
+  const baseFuelCostNT = round10(fuelLitres * FLEET_DIESEL_PRICE_NT * (0.98 + hash01(`${driver.id}|fuel|${dayIndex}`, 31) * 0.04));
+  const fuelCostNT = round10(baseFuelCostNT * specialtyMods.fuelMult);
   const driverWageNT = Math.round(driver.wagePerMonthNT / 30);
-  const maintenanceNT = round10(distanceKm * (2.15 + dayVar * 0.25) + 180 + Math.max(0, model.hp - 540) * 0.35);
+  const baseMaintenanceNT = round10(distanceKm * (2.15 + dayVar * 0.25) + 180 + Math.max(0, model.hp - 540) * 0.35);
+  const maintenanceNT = round10(baseMaintenanceNT * specialtyMods.maintMult);
   const netProfitNT = grossIncomeNT - fuelCostNT - driverWageNT - maintenanceNT;
+  const baselineNetNT = baseGrossIncomeNT - baseFuelCostNT - driverWageNT - baseMaintenanceNT;
+  const specialtyNetDeltaNT = netProfitNT - baselineNetNT;
 
   return {
     driverId: driver.id,
     driverNameZh: driver.nameZh,
     driverNameEn: driver.nameEn,
     skill: driver.skill,
+    specialties: specialtyMods.ranks,
+    primarySpecialtyId: specialtyMods.primarySpecialty,
+    primarySpecialtyZh: specialtyPrimaryDef.nameZh,
+    specialtyGrossMult: specialtyMods.grossMult,
+    specialtyFuelMult: specialtyMods.fuelMult,
+    specialtyMaintMult: specialtyMods.maintMult,
+    specialtyNetDeltaNT,
     active: driver.active,
     assigned: true,
     garageId: slot.garageId,
@@ -559,7 +603,7 @@ export function simulateFleetDayLedger(
   const drivers = phase6.hiredDrivers.map((d) =>
     simulateDriverDayRun(d, day, phase6, plan.get(d.id) ?? null),
   );
-  let grossIncomeNT = 0, fuelCostNT = 0, driverWageNT = 0, maintenanceNT = 0, totalDistanceKm = 0;
+  let grossIncomeNT = 0, fuelCostNT = 0, driverWageNT = 0, maintenanceNT = 0, totalDistanceKm = 0, specialtyBoostNT = 0;
   let activeDrivers = 0, assignedDrivers = 0;
   for (let i = 0; i < drivers.length; i++) {
     const row = drivers[i];
@@ -570,6 +614,7 @@ export function simulateFleetDayLedger(
     driverWageNT += row.driverWageNT;
     maintenanceNT += row.maintenanceNT;
     totalDistanceKm += row.distanceKm;
+    specialtyBoostNT += row.specialtyNetDeltaNT;
   }
   const netProfitNT = grossIncomeNT - fuelCostNT - driverWageNT - maintenanceNT;
   const ownedFleetTrucks = phase6.trucksOwned.length;
@@ -587,6 +632,7 @@ export function simulateFleetDayLedger(
       netProfitNT,
       activeDrivers,
       assignedDrivers,
+      specialtyBoostNT,
       activeDispatchedDrivers: assignedDrivers,
       standbyDrivers: Math.max(0, activeDrivers - assignedDrivers),
       ownedFleetTrucks,
@@ -600,7 +646,7 @@ export function projectFleetMonthLedger(
   phase6: Pick<Phase6ProfileData, "ownedGarages" | "garageSlots" | "trucksOwned" | "hiredDrivers">,
   startDayIndex: number,
 ): FleetDayLedgerTotals {
-  let grossIncomeNT = 0, fuelCostNT = 0, driverWageNT = 0, maintenanceNT = 0, totalDistanceKm = 0;
+  let grossIncomeNT = 0, fuelCostNT = 0, driverWageNT = 0, maintenanceNT = 0, totalDistanceKm = 0, specialtyBoostNT = 0;
   let activeDrivers = 0, assignedDrivers = 0, standbyDrivers = 0;
   for (let i = 0; i < 30; i++) {
     const day = simulateFleetDayLedger(phase6, startDayIndex + i);
@@ -609,6 +655,7 @@ export function projectFleetMonthLedger(
     driverWageNT += day.totals.driverWageNT;
     maintenanceNT += day.totals.maintenanceNT;
     totalDistanceKm += day.totals.totalDistanceKm;
+    specialtyBoostNT += day.totals.specialtyBoostNT;
     activeDrivers = Math.max(activeDrivers, day.totals.activeDrivers);
     assignedDrivers = Math.max(assignedDrivers, day.totals.assignedDrivers);
     standbyDrivers = Math.max(standbyDrivers, day.totals.standbyDrivers);
@@ -621,6 +668,7 @@ export function projectFleetMonthLedger(
     netProfitNT: grossIncomeNT - fuelCostNT - driverWageNT - maintenanceNT,
     activeDrivers,
     assignedDrivers,
+    specialtyBoostNT,
     activeDispatchedDrivers: assignedDrivers,
     standbyDrivers,
     ownedFleetTrucks: phase6.trucksOwned.length,

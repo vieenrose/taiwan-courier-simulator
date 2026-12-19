@@ -93,6 +93,19 @@ import {
 } from "../career/fleet";
 import { getDepotBays, isDockingTriggerAligned } from "../career/dockingController";
 import {
+  DRIVER_SPECIALTIES,
+  getDriverSpecialties,
+  trainDriverSpecialty as trainDriverSpecialtyRank,
+} from "../career/driverSpecialties";
+import {
+  OWNED_TRAILERS,
+  TRAILER_LIVERIES,
+  purchaseOwnedTrailer,
+  setOwnedTrailerLivery,
+  type OwnedTrailerId,
+} from "../career/trailerFleet";
+import { getFleetTrend7Days, recordFleetHistoryDay } from "../career/fleetTrend";
+import {
   ACHIEVEMENTS,
   HIRABLE_DRIVERS,
   buyTruckModel as buyTruckModelP6,
@@ -372,6 +385,7 @@ export class SimSession {
     });
     this.jobs.setSkillsProvider(() => profile.data.career.skills);
     this.jobs.setDriverLevelProvider(() => profile.data.career.level);
+    this.jobs.setOwnedTrailersProvider(() => profile.data.phase6.ownedTrailers);
     this.jobs.money = profile.data.money;
     this.jobs.state.deliveriesCompleted = profile.data.lifetime.deliveries;
     this.syncCargoMass();
@@ -652,7 +666,7 @@ export class SimSession {
 
   /** Phase-7/11: player truck pin + road-Graph corridor splines + terrain/coast context for Job Board map. */
   private buildMarketContext() {
-    const { world, truck } = this.deps;
+    const { world, truck, profile } = this.deps;
     const deadheadKmByFrom: Record<string, number> = {};
     const depotPositions: Record<string, { x: number; z: number; nameEn?: string }> = {};
     for (const d of world.depots) {
@@ -713,6 +727,7 @@ export class SimSession {
       corridorPolylines, coastline,
       terrainGrid: { minX: gMinX, maxX: gMaxX, minZ: gMinZ, maxZ: gMaxZ, cols: gridCols, rows: gridRows, heights },
       routePolylineFor,
+      ownedTrailerIds: profile.data.phase6.ownedTrailers.map((t) => t.id),
     };
   }
 
@@ -743,7 +758,13 @@ export class SimSession {
       truck.setPose(bobX, bobZ, bays.pickupBay.yaw, false);
       truck.placeTrailerUncoupled(bays.pickupBay.idealKingpinX, bays.pickupBay.idealKingpinZ, bays.pickupBay.yaw);
       world.setActiveDockingBay(bays.pickupBay, "#eef5ff");
-      hud.toast(`📋 已承接貨運市場：${job.cargoZh} (${job.cargoMassTonnes}t) — 請倒車對準拖車按 T 實體連結！`, "good");
+      if (job.cargoMarket) {
+        const trDef = OWNED_TRAILERS.find((x) => x.id === job.ownedTrailerId);
+        const livery = TRAILER_LIVERIES.find((l) => l.id === job.ownedTrailerLiveryId);
+        hud.toast(`🧰 已承接自有拖車合約：${job.cargoZh} — ${trDef?.nameZh ?? "自有拖車"} · ${livery?.nameZh ?? "標準塗裝"}，請倒車按 T 連結！`, "good");
+      } else {
+        hud.toast(`📋 已承接貨運市場：${job.cargoZh} (${job.cargoMassTonnes}t) — 請倒車對準拖車按 T 實體連結！`, "good");
+      }
     } else {
       // Quick Job: employer-supplied rig starts coupled cleanly at origin depot ready to roll!
       truck.setPose(bays.pickupBay.idealKingpinX, bays.pickupBay.idealKingpinZ, bays.pickupBay.yaw, false);
@@ -1308,6 +1329,7 @@ export class SimSession {
                 : mode === "orbit" ? "orbit"
                   : "chase";
     this.deps.cameraRig.setMode(m, this.cameraAnchor());
+    this.deps.hud.syncCameraCleanCab(m);
     // Phase 3: NEVER hide cab shell in Cab View!
     this.deps.truck.setCabVisible(true);
     this.deps.mirrorSystem.markDirty();
@@ -2422,6 +2444,36 @@ export class SimSession {
       })(),
       phase14: {
         ...(world.getPhase14Stats() as Record<string, unknown>),
+        career: (() => {
+          const p6 = profile.data.phase6;
+          const trend7 = getFleetTrend7Days(p6);
+          const led = simulateFleetDayLedger(p6, p6.fleetLedgerDay);
+          const cargoCons = this.jobs.market.filter((c) => c.cargoMarket);
+          return {
+            driverSpecialties: DRIVER_SPECIALTIES.length,
+            specialtyIds: DRIVER_SPECIALTIES.map((s) => s.id),
+            specialtyPerksUnique: new Set(DRIVER_SPECIALTIES.map((s) => s.perkZh)).size === DRIVER_SPECIALTIES.length,
+            driverSpecialtyRanks: p6.hiredDrivers.map((d) => ({ id: d.id, primarySpecialty: d.primarySpecialty, ranks: getDriverSpecialties(d) })),
+            ownedTrailers: p6.ownedTrailers.map((t) => ({ ...t })),
+            ownedTrailerCount: p6.ownedTrailers.length,
+            ownedTrailerIds: p6.ownedTrailers.map((t) => t.id),
+            ownedTrailerLiveries: TRAILER_LIVERIES.length,
+            liveryIds: TRAILER_LIVERIES.map((l) => l.id),
+            trendDays: trend7.length,
+            trendHistory: trend7.filter((d) => d.source === "history").length,
+            trendLatest: trend7[trend7.length - 1] ?? null,
+            trendTotals: {
+              grossNT: trend7.reduce((s, d) => s + d.grossNT, 0),
+              fuelNT: trend7.reduce((s, d) => s + d.fuelNT, 0),
+              netNT: trend7.reduce((s, d) => s + d.netNT, 0),
+            },
+            cargoMarketContractCount: cargoCons.length,
+            cargoMarketContractIds: cargoCons.map((c) => c.id),
+            cargoMarketOwnedUnlockCount: cargoCons.filter((c) => c.requiredOwnedTrailerId && p6.ownedTrailers.some((t) => t.id === c.requiredOwnedTrailerId)).length,
+            specialtyBoostNT: led.totals.specialtyBoostNT,
+            fleetHistoryLength: p6.fleetHistory.length,
+          };
+        })(),
         audioPhysics: (() => {
           const a = (this.deps.audio.getTelemetry ? this.deps.audio.getTelemetry() : null) as {
             initialized?: boolean; samplesLoaded?: number; samplesTotal?: number;
@@ -2618,6 +2670,9 @@ export class SimSession {
       onAssignDriverSlot: (driverId, garageId, slotIndex) => this.assignDriverToBay(driverId, garageId, slotIndex),
       onAssignDriverTruck: (driverId, modelId) => this.assignDriverTruckModel(driverId, modelId),
       onToggleDriverActive: (driverId, active) => this.toggleDriverActive(driverId, active),
+      onTrainDriverSpecialty: (driverId, specialtyId) => this.trainDriverSpecialty(driverId, specialtyId),
+      onBuyOwnedTrailer: (id) => this.buyOwnedTrailer(id),
+      onSetOwnedTrailerLivery: (id, liveryId) => this.setOwnedTrailerLivery(id, liveryId),
       onCreateSlot: (name) => {
         // Switching careers live would leak the old session's cached
         // vehicle/money state into the new slot on the next autosave, so
@@ -3270,6 +3325,8 @@ export class SimSession {
     const p6 = profile.data.phase6;
     // Phase 10: settle the itemized daily AI fleet dispatch ledger for the completed day.
     const ledger = simulateFleetDayLedger(p6, p6.fleetLedgerDay);
+    // Phase 14 WP14.3: persist the settled day for the 7-day HQ trend chart.
+    recordFleetHistoryDay(p6, ledger);
     const netNT = ledger.totals.netProfitNT;
     if (ledger.totals.assignedDrivers > 0) {
       this.setMoneyNT(profile.data.money + netNT);
@@ -3520,6 +3577,66 @@ export class SimSession {
     return true;
   }
 
+  /** Phase 14 WP14.3: train one of the five driver specialties using company cash. */
+  trainDriverSpecialty(driverId: string, specialtyId: string): boolean {
+    const { profile, hud } = this.deps;
+    const d = profile.data.phase6.hiredDrivers.find((x) => x.id === driverId);
+    if (!d) return false;
+    const res = trainDriverSpecialtyRank(d, specialtyId, profile.data.money);
+    if (!res.ok) {
+      if (res.reason === "max_rank") hud.toast("🎓 此專長已達 Lv.5 上限", "warn");
+      else if (res.reason === "invalid_specialty") hud.toast("⚠ 無效的專長類型", "warn");
+      else hud.toast(`🎓 資金不足：專長培訓需 NT$ ${res.costNT.toLocaleString()}`, "warn");
+      return false;
+    }
+    this.setMoneyNT(res.moneyAfterNT);
+    profile.save();
+    hud.refreshSettings(profile.data);
+    const def = DRIVER_SPECIALTIES.find((s) => s.id === specialtyId);
+    hud.toast(`🎓 ${d.nameZh} 專長培訓完成：${def?.nameZh ?? specialtyId} Lv.${res.rankAfter}（-NT$ ${res.costNT.toLocaleString()}）`, "good");
+    return true;
+  }
+
+  /** Phase 14 WP14.3: purchase one of the three owned trailers for Cargo Market contracts. */
+  buyOwnedTrailer(trailerId: string): boolean {
+    const { profile, hud } = this.deps;
+    const p6 = profile.data.phase6;
+    const res = purchaseOwnedTrailer(p6.ownedTrailers, profile.data.money, trailerId);
+    if (!res.ok) {
+      if (res.reason === "already_owned") hud.toast("🧰 已擁有此自有拖車", "warn");
+      else if (res.reason === "invalid_trailer") hud.toast("⚠ 無效的拖車類型", "warn");
+      else hud.toast(`🧰 資金不足：需 NT$ ${res.costNT.toLocaleString()}`, "warn");
+      return false;
+    }
+    this.setMoneyNT(res.moneyAfterNT);
+    profile.save();
+    const list = this.jobs.refreshMarket();
+    if (this.freightMarketOpen) {
+      this.deps.hud.freightMarket.setContracts(list, this.jobs.getState().contractId, profile.data.career.level, this.buildMarketContext());
+    }
+    hud.refreshSettings(profile.data);
+    const def = OWNED_TRAILERS.find((t) => t.id === trailerId);
+    hud.toast(`🧰 已購入${def?.nameZh ?? trailerId}！Cargo Market 自有拖車合約已解鎖`, "good");
+    return true;
+  }
+
+  /** Phase 14 WP14.3: apply one of the four trailer liveries to an owned trailer. */
+  setOwnedTrailerLivery(trailerId: string, liveryId: string): boolean {
+    const { profile, hud } = this.deps;
+    const res = setOwnedTrailerLivery(profile.data.phase6.ownedTrailers, trailerId as OwnedTrailerId, liveryId);
+    if (!res.ok) {
+      hud.toast(res.reason === "invalid_livery" ? "⚠ 無效的拖車塗裝" : "🧰 尚未擁有此拖車", "warn");
+      return false;
+    }
+    profile.save();
+    this.jobs.refreshMarket();
+    hud.refreshSettings(profile.data);
+    const def = OWNED_TRAILERS.find((t) => t.id === trailerId);
+    const liv = TRAILER_LIVERIES.find((l) => l.id === liveryId);
+    hud.toast(`🎨 ${def?.nameZh ?? trailerId} 塗裝已套用：${liv?.nameZh ?? liveryId}`, "good");
+    return true;
+  }
+
   teleportToPoi(kind: "checkpoint" | "toll" | "rest" | "nightMarket", id?: string): void {
     const { world } = this.deps;
     const poi = world.poiSystem;
@@ -3552,6 +3669,10 @@ export class SimSession {
       garageSlots: { ...p6.garageSlots },
       fleetLedgerDay: p6.fleetLedgerDay,
       fleetLifetime: { ...p6.fleetLifetime },
+      ownedTrailers: p6.ownedTrailers.map((t) => ({ ...t })),
+      fleetHistory: p6.fleetHistory.map((h) => ({ ...h })),
+      fleetTrend7: getFleetTrend7Days(p6),
+      driverSpecialties: DRIVER_SPECIALTIES.map((s) => ({ id: s.id, nameZh: s.nameZh, nameEn: s.nameEn, perkZh: s.perkZh })),
       fleetLedgerToday: simulateFleetDayLedger(p6, p6.fleetLedgerDay),
       garageOverlay: this.deps.world.chunkStreamer.getGarageOverlayState(),
       policeStopActive: this.policeStopTimerSec > 0,

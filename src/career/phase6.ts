@@ -9,6 +9,11 @@
  */
 
 import type { CargoModifier } from "./economy";
+import {
+  makeDriverSpecialties,
+  type DriverSpecialtyId,
+  type DriverSpecialtyRanks,
+} from "./driverSpecialties";
 
 // ---------------------------------------------------------------------------
 // Cargo classes & driver-level unlocks
@@ -497,15 +502,19 @@ export interface HiredDriver {
   slotIndex?: number;
   /** Phase 10: assigned fleet tractor model. */
   truckModel?: TruckModelId;
+  /** Phase 14 WP14.3: five trainable specialties (ranks 0..5). */
+  specialties?: DriverSpecialtyRanks;
+  /** Phase 14 WP14.3: current primary specialty id. */
+  primarySpecialty?: DriverSpecialtyId;
 }
 
 export const HIRABLE_DRIVERS: readonly HiredDriver[] = Object.freeze([
-  { id: "drv_aming", nameZh: "林志明", nameEn: "Lin Chih-Ming", wagePerMonthNT: 42000, skill: 2, active: true },
-  { id: "drv_aguang", nameZh: "陳建宏", nameEn: "Chen Chien-Hung", wagePerMonthNT: 58000, skill: 3, active: true },
-  { id: "drv_xiaowen", nameZh: "張家豪", nameEn: "Chang Chia-Hao", wagePerMonthNT: 76000, skill: 4, active: true },
-  { id: "drv_laoshi", nameZh: "黃淑芬", nameEn: "Huang Shu-Fen", wagePerMonthNT: 98000, skill: 5, active: true },
-  { id: "drv_meiling", nameZh: "林美玲", nameEn: "Lin Mei-Ling", wagePerMonthNT: 52000, skill: 3, active: true },
-  { id: "drv_junjie", nameZh: "李俊傑", nameEn: "Li Chun-Chieh", wagePerMonthNT: 70000, skill: 4, active: true },
+  { id: "drv_aming", nameZh: "林志明", nameEn: "Lin Chih-Ming", wagePerMonthNT: 42000, skill: 2, active: true, specialties: makeDriverSpecialties("ecoDriving", 2), primarySpecialty: "ecoDriving" },
+  { id: "drv_aguang", nameZh: "陳建宏", nameEn: "Chen Chien-Hung", wagePerMonthNT: 58000, skill: 3, active: true, specialties: makeDriverSpecialties("coldChainUrgent", 3), primarySpecialty: "coldChainUrgent" },
+  { id: "drv_xiaowen", nameZh: "張家豪", nameEn: "Chang Chia-Hao", wagePerMonthNT: 76000, skill: 4, active: true, specialties: makeDriverSpecialties("heavyOversize", 4), primarySpecialty: "heavyOversize" },
+  { id: "drv_laoshi", nameZh: "黃淑芬", nameEn: "Huang Shu-Fen", wagePerMonthNT: 98000, skill: 5, active: true, specialties: makeDriverSpecialties("fragile", 5), primarySpecialty: "fragile" },
+  { id: "drv_meiling", nameZh: "林美玲", nameEn: "Lin Mei-Ling", wagePerMonthNT: 52000, skill: 3, active: true, specialties: makeDriverSpecialties("longDistance", 3, { ecoDriving: 1 }), primarySpecialty: "longDistance" },
+  { id: "drv_junjie", nameZh: "李俊傑", nameEn: "Li Chun-Chieh", wagePerMonthNT: 70000, skill: 4, active: true, specialties: makeDriverSpecialties("heavyOversize", 3, { coldChainUrgent: 2 }), primarySpecialty: "heavyOversize" },
 ]);
 
 /** Stub monthly gross earnings for a hired driver (deterministic per driver+month). */

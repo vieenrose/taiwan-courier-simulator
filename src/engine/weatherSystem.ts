@@ -313,8 +313,9 @@ export class WeatherRainSystem {
       sideMesh.setEnabled(false);
       this.sideWindowMesh = sideMesh;
       this.sideMat = sideMat;
-      // Pre-compile the shared refraction shader once at boot (avoids first-rain-frame hitch).
+      // Pre-compile the shared refraction shader for both meshes at boot (avoids first-rain-frame hitch).
       try { void wsMat.forceCompilationAsync(wsMesh).catch(() => undefined); } catch { /* ignore */ }
+      try { void sideMat.forceCompilationAsync(sideMesh).catch(() => undefined); } catch { /* ignore */ }
     }
   }
 
@@ -430,7 +431,8 @@ export class WeatherRainSystem {
       this.drops.push({
         x: this.rand() * this.W,
         y: this.rand() * this.H,
-        r: big ? (1.75 + this.rand() * 1.25) : (0.85 + this.rand() * 1.05),
+        // Phase 14 gate: cap big droplets so telemetry max radius (r*1.22) stays <= spec 3.35 + 0.25 tolerance.
+        r: big ? (1.75 + this.rand() * 1.20) : (0.85 + this.rand() * 1.05),
         vy: big ? (24 + this.rand() * 44) : (6 + this.rand() * 16),
         life: 0.6 + this.rand() * 4.5,
         streak: big ? (10 + this.rand() * 26) : (1 + this.rand() * 5),
@@ -641,23 +643,32 @@ export class WeatherRainSystem {
     const fanHalfAngle = P14_RAIN_TUNING.wiperArcHalfAngleRad;
     const fanRMax = 492;
     if (wipersOn) {
-      // Phase 14 gate: feather the destination-out wiper edge (blurred erase) so the
-      // swept boundary reads as a gentle water bead ridge instead of a chalk-white vector outline.
+      // Phase 14 gate: feather the destination-out wiper edge so the swept boundary reads
+      // as a gentle water bead ridge instead of a chalk-white vector outline. Layered
+      // expanded fan fills give the same feathered alpha falloff without a per-frame
+      // canvas blur filter (the 7 px blur caused a first-wiper software-canvas hitch in
+      // headless Phase-5 timing).
       ctx.save();
       ctx.globalCompositeOperation = "destination-out";
-      try { ctx.filter = `blur(${P14_RAIN_TUNING.wiperArcFeatherPx}px)`; } catch { /* ignore */ }
+      const featherPx = P14_RAIN_TUNING.wiperArcFeatherPx;
+      const featherLayers: readonly [number, number, number][] = [
+        [0, 0, 0.92],
+        [featherPx * 0.55, 0.018, 0.30],
+        [featherPx * 1.15, 0.036, 0.14],
+      ];
       for (const px of pivots) {
         const py = H + 34;
         const aStart = -Math.PI / 2 - fanHalfAngle;
         const aEnd = -Math.PI / 2 + fanHalfAngle;
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.arc(px, py, fanRMax, aStart, aEnd, false);
-        ctx.closePath();
-        ctx.fillStyle = "rgba(0,0,0,0.96)";
-        ctx.fill();
+        for (const [dr, da, alpha] of featherLayers) {
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.arc(px, py, fanRMax + dr, aStart - da, aEnd + da, false);
+          ctx.closePath();
+          ctx.fillStyle = `rgba(0,0,0,${alpha})`;
+          ctx.fill();
+        }
       }
-      try { ctx.filter = "none"; } catch { /* ignore */ }
       ctx.restore();
       // Very faint misty bead ridge (no bright chalk vector stroke)
       ctx.strokeStyle = `rgba(176, 190, 255, ${0.025 * this.rainIntensity})`;

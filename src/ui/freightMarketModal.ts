@@ -51,6 +51,8 @@ export interface FreightMarketPlayerContext {
   terrainGrid?: JobBoardTerrainGrid;
   /** Phase 11: exact A* road route polyline between two depots. */
   routePolylineFor?: (fromId: string, toId: string) => { x: number; z: number }[];
+  /** Phase 14 WP14.3: player-owned trailers unlocking Cargo Market contracts. */
+  ownedTrailerIds?: readonly string[];
 }
 
 export const FREIGHT_MARKET_CSS = `
@@ -96,6 +98,7 @@ export const FREIGHT_MARKET_CSS = `
 .fmModeChip{display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;margin-right:4px}
 .fmModeChip.freight{background:rgba(235,176,42,.22);border:1px solid rgba(242,196,75,.55);color:#ffe082}
 .fmModeChip.quick{background:rgba(66,162,235,.22);border:1px solid rgba(102,192,255,.5);color:#9ee0ff}
+.fmModeChip.cargo{background:rgba(88,201,138,.20);border:1px solid rgba(108,228,164,.55);color:#a3f5c8}
 .fmModChip{display:inline-block;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;margin:2px 3px 0 0;color:#fff}
 .fmTrailerChip{display:inline-block;padding:2px 6px;border-radius:5px;font-size:10.5px;font-weight:700;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.16);color:#d8ecf8}
 .fmPayCell{font-weight:800;color:#9bf2c0;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -238,6 +241,7 @@ export class FreightMarketModal {
             <button class="fmTabBtn active" data-mode="all" type="button">全部 All</button>
             <button class="fmTabBtn" data-mode="freight" type="button">🚛 貨運市場 Freight (1.15×)</button>
             <button class="fmTabBtn" data-mode="quick" type="button">⚡ 快速任務 Quick (0.85×)</button>
+            <button class="fmTabBtn" data-mode="cargo" type="button">🧰 自有拖車 Cargo Market</button>
           </div>
           <select id="fmOriginSel" aria-label="Origin Depot">
             <option value="all">📍 全部出發站 All Depots</option>
@@ -525,11 +529,14 @@ export class FreightMarketModal {
     }
 
     const html: string[] = [];
+    const ownedTrailerIds = new Set(this.ctx.ownedTrailerIds ?? []);
     for (const c of rows) {
       const tv = TRAILER_VARIANT_SPECS[c.trailer];
-      const modeChip = c.mode === "freight"
-        ? `<span class="fmModeChip freight">貨運市場</span>`
-        : `<span class="fmModeChip quick">快速任務</span>`;
+      const modeChip = c.cargoMarket
+        ? `<span class="fmModeChip cargo">自有拖車 CARGO</span>`
+        : c.mode === "freight"
+          ? `<span class="fmModeChip freight">貨運市場</span>`
+          : `<span class="fmModeChip quick">快速任務</span>`;
       const modsHtml = c.modifiers
         .map((m) => {
           const info = MODIFIER_LABELS[m];
@@ -537,7 +544,9 @@ export class FreightMarketModal {
         })
         .join("");
       const isAct = c.id === this.activeContractId;
-      const locked = (c.requiredLevel ?? 1) > this.driverLevel;
+      const needsTrailer = !!(c.cargoMarket && c.requiredOwnedTrailerId && !ownedTrailerIds.has(c.requiredOwnedTrailerId));
+      const locked = (c.requiredLevel ?? 1) > this.driverLevel || needsTrailer;
+      const lockLabel = needsTrailer ? `需自購${c.requiredTrailerLabelZh ?? "拖車"}` : `需 Lv.${c.requiredLevel}`;
       const dh = this.deadheadKmFor(c);
       const dhHtml = `<div class="fmDeadhead ${dh < 0.05 ? "zero" : ""}">📍 距目前位置 ${dh.toFixed(1)} km${dh < 0.05 ? "（已在出發站）" : ""}</div>`;
 
@@ -593,8 +602,8 @@ export class FreightMarketModal {
           </td>
           <td>
             ${locked
-              ? `<button class="fmAcceptBtn" type="button" disabled title="需要等級 ${c.requiredLevel}">🔒 需 Lv.${c.requiredLevel}</button>`
-              : `<button class="fmAcceptBtn" type="button" data-id="${c.id}">承接任務 Accept</button>`}
+              ? `<button class="fmAcceptBtn" type="button" disabled title="${lockLabel}">🔒 ${lockLabel}</button>`
+              : `<button class="fmAcceptBtn" type="button" data-id="${c.id}">${c.cargoMarket ? "承接自有拖車合約" : "承接任務 Accept"}</button>`}
           </td>
         </tr>
       `);
@@ -659,7 +668,8 @@ export class FreightMarketModal {
     if (this.previewCargoTextEl) {
       this.previewCargoTextEl.innerHTML =
         `<b>${previewTv.labelZh}</b>${c.cargoEn} · ⚖ ${c.cargoMassTonnes} t` +
-        (c.modifiers.length ? ` · ${c.modifiers.map((m) => MODIFIER_LABELS[m].zh).join(" / ")}` : "");
+        (c.modifiers.length ? ` · ${c.modifiers.map((m) => MODIFIER_LABELS[m].zh).join(" / ")}` : "") +
+        (c.cargoMarket && c.requiredTrailerLabelZh ? ` · 🧰 需自有：${c.requiredTrailerLabelZh}` : "");
     }
 
     const positions = this.depotPositions;

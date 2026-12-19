@@ -492,18 +492,20 @@ export async function createRenderPipeline(
 
     const clearSunInt = IS_LOW
       ? 0.25 + day * 2.15
-      : 0.18 + day * 4.42;
+      : 0.18 + day * 4.55;
     const rainSunMul = Math.max(0.12, 1 - rain * 0.68 - mist * 0.20);
     const tunnelSunMul = 1 - tunnelBlend * 0.93; // stark dark-bore contrast inside 玉長隧道!
     const targetSunInt = clearSunInt * rainSunMul * tunnelSunMul;
 
+    // Phase 14 gate: slightly lower sky fill in clear daylight so shadows stay legible
+    // with CSM darkness raised into the 0.12-0.18 band (Phase-5 A/B contrast >2.5).
     const clearHemiInt = IS_LOW
       ? 0.14 + day * 0.58
-      : 0.085 + day * 0.405;
+      : 0.025 + day * 0.235;
     const tunnelHemiMul = 1 - tunnelBlend * 0.60;
     const targetHemiInt = clearHemiInt * Math.max(0.35, 1 - rain * 0.16 - mist * 0.10) * tunnelHemiMul;
 
-    const targetEnvInt = (0.08 + day * 0.48) * Math.max(0.3, 1 - rain * 0.28 - mist * 0.14) * (1 - tunnelBlend * 0.66);
+    const targetEnvInt = (0.018 + day * 0.27) * Math.max(0.3, 1 - rain * 0.28 - mist * 0.14) * (1 - tunnelBlend * 0.66);
 
     if (immediate) {
       sun.intensity = targetSunInt;
@@ -535,7 +537,7 @@ export async function createRenderPipeline(
 
     // Time-of-day sky-bounce ambient for opt-in StandardMaterials (terrain, shotcrete, concrete):
     // keeps shaded/back-lit cliff faces & retaining walls readable by day, fades out at night & in tunnels.
-    const amb = (0.03 + day * 0.27) * Math.max(0.45, 1 - rain * 0.25 - mist * 0.12) * (1 - tunnelBlend * 0.82);
+    const amb = (0.014 + day * 0.18) * Math.max(0.45, 1 - rain * 0.25 - mist * 0.12) * (1 - tunnelBlend * 0.82);
     scene.ambientColor.set(amb * 0.92, amb * 0.98, amb * 1.06);
 
     const gMul = (0.14 + day * 0.86) * (1 - tunnelBlend * 0.6);
@@ -559,7 +561,7 @@ export async function createRenderPipeline(
     // (CSM does the grounding in bright clear daylight) and strengthen at night / overcast.
     {
       const directSun = Math.max(0, day * (1 - rain * 0.55) * (1 - mist * 0.35) * (1 - tunnelBlend * 0.65));
-      const targetAlpha = 0.42 + (1 - directSun) * 0.42;
+      const targetAlpha = 0.56 + (1 - directSun) * 0.36;
       contactAoAlpha = immediate ? targetAlpha : contactAoAlpha + (targetAlpha - contactAoAlpha) * 0.15;
       const aoMat = scene.getMaterialByName("contactBlobMat") as { alpha?: number } | null;
       if (aoMat && typeof aoMat.alpha === "number") aoMat.alpha = contactAoAlpha;

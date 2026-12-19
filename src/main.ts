@@ -16,6 +16,7 @@ import type { WiperMode } from "./truck";
 import { AudioEngine } from "./audio/audioEngine";
 import { SimSession } from "./systems/simSession";
 import { pruneUnusedMaterials } from "./engine/meshOptimizer";
+import { prewarmWetSurfaceShaders } from "./engine/wetSurfaces";
 import type { DockingTier, SkillId } from "./career/economy";
 import type { AccessoryId, EngineId, GearboxId, PaintId } from "./career/garage";
 import type { GarageTab } from "./ui/garageModal";
@@ -271,6 +272,9 @@ async function init(): Promise<void> {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") profile.save(); });
   window.addEventListener("beforeunload", () => profile.save());
 
+  // Phase 14 gate: pre-compile PBR wet-clearcoat variants off the first rain frame.
+  try { await prewarmWetSurfaceShaders(scene); } catch { /* ignore */ }
+
   // Main render loop (clamped dt + live FPS & draw-call telemetry)
   let fpsFrames = 0;
   let fpsTimer = 0;
@@ -364,10 +368,16 @@ async function init(): Promise<void> {
     assignDriverSlot: (driverId: string, garageId: string, slotIndex: number) => session.assignDriverToBay(driverId, garageId, slotIndex),
     assignDriverTruck: (driverId: string, modelId: string) => session.assignDriverTruckModel(driverId, modelId as never),
     toggleDriverActive: (driverId: string, active: boolean) => session.toggleDriverActive(driverId, active),
+    trainDriverSpecialty: (driverId: string, specialtyId: string) => session.trainDriverSpecialty(driverId, specialtyId),
+    buyOwnedTrailer: (id: string) => session.buyOwnedTrailer(id),
+    setOwnedTrailerLivery: (id: string, liveryId: string) => session.setOwnedTrailerLivery(id, liveryId),
+    getFleetTrend: () => session.getPhase6Debug().fleetTrend7 as unknown[],
+    phase14Stats: () => session.getDebugState().phase14 as unknown, 
     getGarageOverlay: () => world.chunkStreamer.getGarageOverlayState(),
     getConfiguratorPreview: () => hud.careerModal.getPreviewTelemetry(),
     getCargoThumbnails: () => getCargoThumbCacheStats(),
     getFleetLedger: () => session.getPhase6Debug().fleetLedgerToday,
+    getPhase14Stats: () => session.getDebugState().phase14,
     sampleMirrors: () => mirrorSystem.sampleMirrorStats(),
     setLookOffset: (yawRad: number, pitchRad: number, immediate = true) => cameraRig.setLookOffset(yawRad, pitchRad, immediate),
     resetLook: () => cameraRig.resetLook(true),

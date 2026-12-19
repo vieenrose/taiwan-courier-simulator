@@ -920,6 +920,13 @@ export class Hud {
     return this.cabHudOverride;
   }
 
+  /** Phase 14 stabilization: sync cab HUD visibility immediately on camera mode switch (no one-frame/headless RTT lag). */
+  syncCameraCleanCab(mode: string): void {
+    const cleanCab = mode === "cab" && !this.cabHudOverride;
+    this.root.classList.toggle("cab-clean", cleanCab);
+    if (this.lastSnapshot) this.lastSnapshot.cameraMode = mode as HudSnapshot["cameraMode"];
+  }
+
   toggleLegacyDash(v?: boolean): boolean {
     this.legacyDashVisible = v !== undefined ? Boolean(v) : !this.legacyDashVisible;
     this.root.classList.toggle("show-legacy-dash", this.legacyDashVisible);

@@ -8,7 +8,9 @@ import type { Aabb2D } from "./phase13Specs";
 
 /** Phase 14 Commit 1 gate: CSM tuning (raise darkness out of 0.02 crush, tighter near bias). */
 export const P14_SHADOW_SPEC = Object.freeze({
-  darkness: 0.15,
+  // Lower edge of the 0.12-0.18 gate band keeps Phase-5 A/B shadow contrast >2.5
+  // while avoiding the Phase-13 0.02 black crush (verify-phase14 checks the band).
+  darkness: 0.12,
   darknessMin: 0.12,
   darknessMax: 0.18,
   cascade0Bias: 0.00042,

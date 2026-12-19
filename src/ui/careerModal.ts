@@ -48,6 +48,22 @@ import {
   MAX_GARAGE_SLOTS,
 } from "../career/fleet";
 import { validateProfileJson, type ProfileSlotSummary } from "../profile";
+import {
+  DRIVER_SPECIALTIES,
+  MAX_DRIVER_SPECIALTY_RANK,
+  driverSpecialtySummary,
+  getDriverSpecialties,
+  getDriverSpecialtyDef,
+  primarySpecialtyForDriver,
+  specialtyTrainingCostNT,
+  type DriverSpecialtyId,
+} from "../career/driverSpecialties";
+import {
+  OWNED_TRAILERS,
+  TRAILER_LIVERIES,
+  getOwnedTrailerState,
+} from "../career/trailerFleet";
+import { getFleetTrend7Days, renderFleetTrendSvg } from "../career/fleetTrend";
 import { TruckConfiguratorPreview } from "./truckConfigurator";
 import { installScrollClipGuard, type ScrollClipGuard } from "./scrollViewport";
 
@@ -78,6 +94,10 @@ export interface CareerModalCallbacks {
   onAssignDriverSlot?(driverId: string, garageId: string, slotIndex: number): boolean;
   onAssignDriverTruck?(driverId: string, modelId: TruckModelId): boolean;
   onToggleDriverActive?(driverId: string, active: boolean): boolean;
+  /** Phase 14 WP14.3 additions. */
+  onTrainDriverSpecialty?(driverId: string, specialtyId: string): boolean;
+  onBuyOwnedTrailer?(trailerId: string): boolean;
+  onSetOwnedTrailerLivery?(trailerId: string, liveryId: string): boolean;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -110,7 +130,7 @@ export const CAREER_MODAL_CSS = `
 .cmCard{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 11px;border-radius:9px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.11)}
 .cmCard.equipped{border-color:#f0c85a;background:rgba(160,120,30,.16)}
 .cmCard.locked{opacity:.62}
-.cmCardCol{display:flex;flex-direction:column;align-items:stretch;gap:6px}
+.cmCardCol{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:6px}
 .cmTitle{font-weight:800;font-size:13px;color:#fff}
 .cmSub{font-size:11px;color:#b8d4e6;margin-top:2px;line-height:1.35}
 .cmPill{display:inline-block;padding:1px 6px;border-radius:4px;background:rgba(255,255,255,.1);color:#e6f2fa;font-weight:700;font-size:10.5px;margin:2px 3px 0 0}
@@ -126,8 +146,8 @@ export const CAREER_MODAL_CSS = `
 .cmSlotStats{display:flex;flex-wrap:wrap;gap:3px 8px;margin-top:4px;font-size:10.5px;color:#b8d4e6;font-variant-numeric:tabular-nums}
 .cmSlotStats b{color:#ffe08a}
 .cmActiveBadge{display:inline-block;padding:2px 7px;border-radius:5px;background:rgba(46,196,120,.18);border:1px solid rgba(100,224,162,.5);color:#9bf2c6;font-size:10.5px;font-weight:800;white-space:nowrap}
-.cmGrid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.cmGrid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.cmGrid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:start}
+.cmGrid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:start}
 .cmConfigLayout{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(360px,.88fr);gap:12px;min-height:0}
 .cmPreviewCard{position:relative;border-radius:12px;overflow:hidden;border:1px solid rgba(118,196,238,.35);background:#08121a;display:flex;flex-direction:column}
 #cmTruckPreviewHost{position:relative;width:100%;height:min(48vh,430px);min-height:300px;background:radial-gradient(circle at 50% 35%,#132532,#07111a 72%)}
@@ -160,6 +180,24 @@ export const CAREER_MODAL_CSS = `
 .cmSlotDots{letter-spacing:2px;color:#f0c85a;font-size:13px}
 .cmHqBanner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:10px;background:linear-gradient(90deg,rgba(12,79,60,.55),rgba(12,48,74,.35));border:1px solid rgba(110,220,165,.32);flex-wrap:wrap}
 .cmHqBanner b{color:#fff8e6;font-size:14px}
+.cmTrendCard{display:flex;flex-direction:column;gap:4px;padding:6px 9px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1)}
+.hqTrendSvg{width:100%;max-width:680px;height:auto;display:block;border-radius:10px;border:1px solid rgba(120,175,210,.18);background:#07151f}
+.cmTrendSummary{display:flex;flex-wrap:wrap;gap:5px 14px;font-size:11px;color:#b8d4e6;font-variant-numeric:tabular-nums}
+.cmTrendSummary b{color:#ffe29a}
+.cmSpecList{display:flex;flex-direction:column;gap:3px;margin-top:3px}
+.cmSpecRow{display:flex;justify-content:space-between;align-items:center;gap:5px;padding:3px 6px;border-radius:5px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);font-size:10px;line-height:1.3}
+.cmSpecName{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cmSpecMiniBtn{padding:2px 6px;border-radius:5px;border:1px solid rgba(240,200,90,.4);background:rgba(240,200,90,.16);color:#ffe29a;font-size:9.5px;font-weight:800;cursor:pointer;white-space:nowrap}
+.cmSpecMiniBtn:disabled{opacity:.4;cursor:not-allowed}
+.cmLiveryRow{display:flex;gap:5px;flex-wrap:wrap;margin-top:4px}
+.cmLiveryBtn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 6px;border-radius:7px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.045);color:#dcebf5;font-size:9.5px;font-weight:700;cursor:pointer}
+.cmLiveryBtn:hover{border-color:rgba(118,196,238,.55)}
+.cmLiveryBtn.active{border-color:#f0c85a;background:rgba(160,120,30,.22);color:#fff}
+.cmLiverySwatch{width:34px;height:17px;border-radius:4px;border:1px solid rgba(255,255,255,.35);position:relative;overflow:hidden;display:block}
+.cmLiverySwatch span{position:absolute;left:0;right:0;bottom:0;height:6px}
+.cmTraitCard{padding:7px 9px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1)}
+.cmTraitCard .cmTitle{font-size:12px}
+.cmTraitCard .cmSub{margin-top:1px}
 [data-clip-hidden="1"]{visibility:hidden!important}
 @media (max-width:980px){.cmConfigLayout{grid-template-columns:1fr}.cmDashGrid{grid-template-columns:1fr 1fr}.cmSlotGrid{grid-template-columns:1fr}.cmGrid3{grid-template-columns:1fr}.cmOptGrid{grid-template-columns:1fr}}
 @media (max-width:760px){#careerModal{top:6px;left:6px;right:6px;bottom:6px;padding:10px 11px}#cmTabs{grid-template-columns:repeat(3,1fr)}.cmDashGrid{grid-template-columns:1fr 1fr}.cmGrid2{grid-template-columns:1fr}}
@@ -440,6 +478,8 @@ export class CareerModal {
         <div class="cmDashKpi"><span>駕駛等級 LEVEL</span><b>Lv.${p.career.level}</b></div>
         <div class="cmDashKpi"><span>完成趟次 DELIVERIES</span><b>${p.lifetime.deliveries}</b></div>
       </div>
+      <div class="cmSectionLabel">近 7 日營運趨勢 7-Day Revenue · Fuel · Net Trend</div>
+      ${this.renderFleetTrendCard(p6)}
       <div class="cmSectionLabel">今日調度財務帳 Daily Dispatch Ledger — 第 ${day + 1} 駕駛日（${FLEET_DAY_NAMES_ZH[weekIdx]} ${FLEET_DAY_NAMES_EN[weekIdx]}）</div>
       ${this.renderLedgerHtml(ledger, true)}
       <div class="cmGrid2">
@@ -464,6 +504,24 @@ export class CareerModal {
     `;
   }
 
+  private renderFleetTrendCard(p6: ProfileData["phase6"]): string {
+    const days = getFleetTrend7Days(p6);
+    const grossNT = days.reduce((s, d) => s + d.grossNT, 0);
+    const fuelNT = days.reduce((s, d) => s + d.fuelNT, 0);
+    const netNT = days.reduce((s, d) => s + d.netNT, 0);
+    const avgNet = Math.round(netNT / Math.max(1, days.length));
+    return `<div class="cmTrendCard">
+      ${renderFleetTrendSvg(days)}
+      <div class="cmTrendSummary">
+        <span>7 日合計營收 <b>${nt(grossNT)}</b></span>
+        <span>7 日合計油料 <b>${nt(fuelNT)}</b></span>
+        <span>7 日合計淨利 <b class="${netNT >= 0 ? "cmPos" : "cmNeg"}">${signedNT(netNT)}</b></span>
+        <span>平均日淨利 <b>${signedNT(avgNet)}</b></span>
+        <span>實際結算日 <b>${days.filter((d) => d.source === "history").length}/7</b></span>
+      </div>
+    </div>`;
+  }
+
   private renderLedgerHtml(ledger: ReturnType<typeof simulateFleetDayLedger>, compact = false): string {
     const rows = ledger.drivers;
     if (rows.length === 0) {
@@ -473,7 +531,7 @@ export class CareerModal {
     const body = rows.map((r) => {
       const netCls = r.netProfitNT >= 0 ? "cmPos" : "cmNeg";
       return `<tr>
-        <td><b>${r.driverNameZh}</b> <span style="opacity:.65">${r.driverNameEn}</span><br><span style="font-size:10px;color:#9bbdd3">${r.assigned ? `${r.garageNameZh} ${r.slotIndex}號位 · ${r.truckNameZh} · ${r.routeLabelZh}` : r.routeLabelZh}</span></td>
+        <td><b>${r.driverNameZh}</b> <span style="opacity:.65">${r.driverNameEn}</span><br><span style="font-size:10px;color:#9bbdd3">${r.assigned ? `${r.garageNameZh} ${r.slotIndex}號位 · ${r.truckNameZh} · ${r.routeLabelZh}` : r.routeLabelZh} · 專長 ${r.primarySpecialtyZh}</span></td>
         <td class="num">${r.assigned ? `${r.distanceKm.toFixed(1)} km` : "—"}</td>
         <td class="num cmPos">${nt(r.grossIncomeNT)}</td>
         <td class="num cmNeg">${nt(r.fuelCostNT)}</td>
@@ -486,7 +544,7 @@ export class CareerModal {
     return `<div class="cmTableWrap" style="overflow-x:auto"><table class="cmLedgerTable">
       <thead><tr><th>司機 / 班次 DRIVER · SHIFT</th><th class="num">里程 KM</th><th class="num">貨運收入 GROSS</th><th class="num">油料 FUEL</th><th class="num">司機薪資 WAGE</th><th class="num">保修 MAINT</th><th class="num">淨利 NET</th></tr></thead>
       <tbody>${body}
-        <tr class="total"><td>合計 TOTAL（${t.assignedDrivers}/${t.activeDrivers} 出勤 · ${t.totalDistanceKm.toFixed(1)} km）</td><td class="num">${t.totalDistanceKm.toFixed(1)}</td><td class="num">${nt(t.grossIncomeNT)}</td><td class="num">${nt(t.fuelCostNT)}</td><td class="num">${nt(t.driverWageNT)}</td><td class="num">${nt(t.maintenanceNT)}</td><td class="num">${signedNT(t.netProfitNT)}</td></tr>
+        <tr class="total"><td>合計 TOTAL（${t.assignedDrivers}/${t.activeDrivers} 出勤 · ${t.totalDistanceKm.toFixed(1)} km · 專長加成 ${signedNT(t.specialtyBoostNT)}）</td><td class="num">${t.totalDistanceKm.toFixed(1)}</td><td class="num">${nt(t.grossIncomeNT)}</td><td class="num">${nt(t.fuelCostNT)}</td><td class="num">${nt(t.driverWageNT)}</td><td class="num">${nt(t.maintenanceNT)}</td><td class="num">${signedNT(t.netProfitNT)}</td></tr>
       </tbody>
     </table></div>${compact ? "" : ""}`;
   }
@@ -543,11 +601,40 @@ export class CareerModal {
       </div>`;
     }).join("");
 
+    const ownedTrailerCards = OWNED_TRAILERS.map((def) => {
+      const state = getOwnedTrailerState(p6.ownedTrailers, def.id);
+      const owned = !!state;
+      const currentLivery = state
+        ? TRAILER_LIVERIES.find((l) => l.id === state.liveryId) ?? TRAILER_LIVERIES[0]
+        : null;
+      const liveryButtons = state
+        ? TRAILER_LIVERIES.map((l) => `<button class="cmLiveryBtn ${state.liveryId === l.id ? "active" : ""}" data-act="trailerLivery" data-id="${def.id}" data-livery="${l.id}" type="button" title="${l.nameZh} ${l.nameEn} — ${l.descZh}">
+            <span class="cmLiverySwatch" style="background:${l.primaryHex}"><span style="background:${l.accentHex};border-top:2px solid ${l.stripeHex}"></span></span>
+            ${l.nameZh}${state.liveryId === l.id ? " ✓" : ""}
+          </button>`).join("")
+        : "";
+      return `<div class="cmCard cmCardCol ${owned ? "equipped" : ""}" data-owned-trailer="${def.id}">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;width:100%">
+          <div>
+            <div class="cmTitle">🧰 ${def.nameZh} <span style="color:#9fc6e8;font-size:11px">${def.nameEn}</span></div>
+            <div class="cmSub">${def.descZh}</div>
+            <div><span class="cmPill">${def.cargoClassZh}</span><span class="cmPill">載重 ${def.capacityTonnes} t</span><span class="cmPill">月維護 ${nt(def.monthlyUpkeepNT)}</span></div>
+          </div>
+          ${owned ? `<span class="cmPill green">已擁有 · 4 塗裝</span>` : `<button class="cmBtn" data-act="buyTrailer" data-id="${def.id}" type="button">購置 ${nt(def.priceNT)}</button>`}
+        </div>
+        ${owned && currentLivery
+          ? `<div class="cmSub">目前塗裝：<b>${currentLivery.nameZh} ${currentLivery.nameEn}</b> · 4 種車身塗裝可即時切換（Cargo Market 自有拖車合約）</div><div class="cmLiveryRow">${liveryButtons}</div>`
+          : `<div class="cmSub">購置後解鎖對應的 Cargo Market 自有拖車合約，並可切換 4 種塗裝（榮聯海青／太平洋深藍／縱谷晨曦金／玉石白綠）。</div>`}
+      </div>`;
+    }).join("");
+
     this.bodyEl.innerHTML = `
       <div class="cmSectionLabel">區域車庫 Regional Garages（花蓮港・玉里・富岡臺東 · 1→3 車位 · 共 ${totalSlots} 車位）</div>
       <div class="cmGrid3">${garageCards}</div>
       <div class="cmSectionLabel">車隊卡車 Truck Models（同一 COE 駕駛艙，動力／油耗依車型）</div>
       <div class="cmGrid2">${cards}</div>
+      <div class="cmSectionLabel">自有拖車 Owned Trailers（3 車型 × 4 塗裝 · Cargo Market 合約 ${p6.ownedTrailers.length}/3 已擁有）</div>
+      <div class="cmGrid3">${ownedTrailerCards}</div>
     `;
   }
 
@@ -684,16 +771,28 @@ export class CareerModal {
     const truckOptions = p6.trucksOwned.map((id) => ({ value: id, label: getTruckModel(id).nameZh }));
 
     const hiredCards = p6.hiredDrivers.length === 0
-      ? `<div class="cmCard"><div><div class="cmTitle">尚未聘用司機 No drivers hired</div><div class="cmSub">聘用後系統會自動指派至第一個自有車庫車位與車隊卡車；您也可以手動調整車位與車輛。</div></div></div>`
+      ? `<div class="cmCard"><div><div class="cmTitle">尚未聘用司機 No drivers hired</div><div class="cmSub">聘用後系統會自動指派至第一個自有車庫車位與車隊卡車；您也可以手動調整車位與車輛，並培訓五項專長提升每日調度淨利。</div></div></div>`
       : p6.hiredDrivers.map((d) => {
         const curSlot = d.garageId && typeof d.slotIndex === "number" ? `${d.garageId}:${d.slotIndex}` : "";
         const slotOpts = `<option value="">未指派 Unassigned</option>` + ownedSlotOptions.map((o) => `<option value="${o.value}" ${o.value === curSlot ? "selected" : ""}>${o.label}</option>`).join("");
         const truckOpts = `<option value="">未指派 Unassigned</option>` + truckOptions.map((o) => `<option value="${o.value}" ${o.value === d.truckModel ? "selected" : ""}>${o.label}</option>`).join("");
         const row = ledger.drivers.find((r) => r.driverId === d.id);
+        const ranks = getDriverSpecialties(d);
+        const primaryDef = getDriverSpecialtyDef(primarySpecialtyForDriver(d));
+        const specRows = DRIVER_SPECIALTIES.map((spec) => {
+          const rank = ranks[spec.id] ?? 0;
+          const maxed = rank >= MAX_DRIVER_SPECIALTY_RANK;
+          const cost = specialtyTrainingCostNT(rank);
+          const afford = p.money >= cost;
+          return `<div class="cmSpecRow" data-specialty-row="${d.id}:${spec.id}">
+            <span class="cmSpecName">${spec.icon} <b>${spec.nameZh}</b> Lv.${rank}/${MAX_DRIVER_SPECIALTY_RANK} — ${spec.perkZh}</span>
+            <button class="cmSpecMiniBtn" data-act="trainSpecialty" data-driver="${d.id}" data-specialty="${spec.id}" type="button" ${maxed || !afford ? "disabled" : ""}>${maxed ? "MAX" : `培訓 ${nt(cost)}`}</button>
+          </div>`;
+        }).join("");
         return `<div class="cmCard cmCardCol ${row?.assigned ? "equipped" : ""}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;flex-wrap:wrap">
             <div><div class="cmTitle">🧑‍✈️ ${d.nameZh} <span style="color:#9fc6e8;font-size:11px">${d.nameEn}</span></div>
-            <div class="cmSub">技能 ${"⭐".repeat(d.skill)} · 月薪 ${nt(d.wagePerMonthNT)} · ${d.active ? "在職 Active" : "停用 Inactive"} · ${row?.assigned ? `今日跑班 ${row.routeLabelZh}（${row.distanceKm.toFixed(1)} km）` : (row?.routeLabelZh ?? "待命 Standby — 無出勤")}</div></div>
+            <div class="cmSub">技能 ${"⭐".repeat(d.skill)} · 月薪 ${nt(d.wagePerMonthNT)} · 專長 <b>${primaryDef.nameZh} ${primaryDef.nameEn}</b> · ${d.active ? "在職 Active" : "停用 Inactive"} · ${row?.assigned ? `今日跑班 ${row.routeLabelZh}（${row.distanceKm.toFixed(1)} km · 專長加成 ${signedNT(row.specialtyNetDeltaNT)}）` : (row?.routeLabelZh ?? "待命 Standby — 無出勤")}</div></div>
             <div class="cmRowBtns">
               <button class="cmBtn alt" data-act="toggleDriverActive" data-id="${d.id}" type="button">${d.active ? "停用 Pause" : "啟用 Resume"}</button>
               <button class="cmBtn danger" data-act="fire" data-id="${d.id}" type="button">解僱 Fire</button>
@@ -703,6 +802,7 @@ export class CareerModal {
             <label class="cmSub">車庫車位 Garage bay <select class="cmSelect" data-driver-slot="${d.id}">${slotOpts}</select></label>
             <label class="cmSub">派任卡車 Fleet tractor <select class="cmSelect" data-driver-truck="${d.id}">${truckOpts}</select></label>
           </div>
+          <div class="cmSpecList">${specRows}</div>
         </div>`;
       }).join("");
 
@@ -710,12 +810,17 @@ export class CareerModal {
       const isHired = p6.hiredDrivers.some((h) => h.id === d.id);
       return `<div class="cmCard ${isHired ? "equipped" : ""}">
         <div><div class="cmTitle">${d.nameZh} <span style="color:#9fc6e8;font-size:11px">${d.nameEn}</span></div>
-        <div class="cmSub">技能 ${"⭐".repeat(d.skill)} · 月薪 ${nt(d.wagePerMonthNT)} · 專長花東海岸／縱谷貨運班次</div></div>
+        <div class="cmSub">技能 ${"⭐".repeat(d.skill)} · 月薪 ${nt(d.wagePerMonthNT)} · 專長 ${driverSpecialtySummary(d)}</div></div>
         ${isHired
           ? `<span class="cmPill green">已聘用 Hired</span>`
           : `<button class="cmBtn" data-act="hire" data-id="${d.id}" type="button">聘用 ${nt(d.wagePerMonthNT)}</button>`}
       </div>`;
     }).join("");
+
+    const specialtyLegend = DRIVER_SPECIALTIES.map((spec) => `<div class="cmTraitCard" data-specialty-card="${spec.id}">
+      <div class="cmTitle">${spec.icon} ${spec.nameZh} <span style="color:#9fc6e8;font-size:10.5px">${spec.nameEn}</span></div>
+      <div class="cmSub">${spec.descZh}</div>
+    </div>`).join("");
 
     const weekIdx = day % 7;
     this.bodyEl.innerHTML = `
@@ -726,8 +831,10 @@ export class CareerModal {
       </div>
       <div class="cmSectionLabel">逐日財務帳 Itemized Per-Day Fleet Ledger</div>
       ${this.renderLedgerHtml(ledger)}
+      <div class="cmSectionLabel">五項可培訓司機專長 Five Trainable Driver Specialties</div>
+      <div class="cmGrid2">${specialtyLegend}</div>
       <div class="cmCard"><div><div class="cmTitle">調度說明 Dispatch Notes</div>
-        <div class="cmSub">每位在職且已指派車庫車位與卡車的司機每駕駛日執行一趟東台灣貨運班次（台11線海岸／台9線縱谷／台11甲光豐／台30玉長），逐日計算貨運收入、油料、司機薪資與保養成本並計入公司現金。</div></div></div>
+        <div class="cmSub">每位在職且已指派車庫車位與卡車的司機每駕駛日執行一趟東台灣貨運班次（台11線海岸／台9線縱谷／台11甲光豐／台30玉長），逐日計算貨運收入、油料、司機薪資與保養成本並計入公司現金；五項專長會依路線貨物與里程動態放大班次淨利。</div></div></div>
     `;
   }
 
@@ -927,6 +1034,9 @@ export class CareerModal {
         if (d) cb.onToggleDriverActive?.(id, !d.active);
         break;
       }
+      case "trainSpecialty": cb.onTrainDriverSpecialty?.(btn.dataset.driver ?? "", btn.dataset.specialty as DriverSpecialtyId); break;
+      case "buyTrailer": cb.onBuyOwnedTrailer?.(id); break;
+      case "trailerLivery": cb.onSetOwnedTrailerLivery?.(id, btn.dataset.livery ?? ""); break;
       case "cfgEngine": cb.onSelectEngine?.(id as EngineId); break;
       case "cfgGearbox": cb.onSelectGearbox?.(id as GearboxId); break;
       case "cfgPaint": cb.onSelectPaint?.(id as PaintId); break;
