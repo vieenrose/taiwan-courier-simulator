@@ -2221,6 +2221,11 @@ export class SimSession {
         trailerYaw: truck.trailerYaw, trailerPitch: truck.trailerPitch, trailerRoll: truck.trailerRoll,
         jackknife: tele.jackknife,
         jackknifeWarning: tele.jackknifeWarning,
+        understeerFactor: tele.understeerFactor,
+        tandemScrub: tele.tandemScrub,
+        tandemScrubResistanceN: tele.tandemScrubResistanceN,
+        tandemScrubActive: tele.tandemScrubActive,
+        cabRollDamping: tele.cabRollDamping,
       },
       cameraLook: cameraRig.getLookOffset(),
       input: { ...this.lastInputSnapshot },
@@ -2417,6 +2422,32 @@ export class SimSession {
       })(),
       phase14: {
         ...(world.getPhase14Stats() as Record<string, unknown>),
+        audioPhysics: (() => {
+          const a = (this.deps.audio.getTelemetry ? this.deps.audio.getTelemetry() : null) as {
+            initialized?: boolean; samplesLoaded?: number; samplesTotal?: number;
+            dieselMix?: { idle: number; mid: number; load: number };
+            retarderWhine?: { active: boolean; stage: number; mainGain: number; hiGain: number; loGain: number; rate: number };
+            sampledLayersUsed?: string[]; pureOscillatorFatigue?: boolean;
+            turboSampleActive?: boolean; airBrakeSampleActive?: boolean; indicatorRelaySampleActive?: boolean;
+          } | null;
+          return {
+            audioInitialized: Boolean(a?.initialized),
+            samplesLoaded: a?.samplesLoaded ?? 0,
+            samplesTotal: a?.samplesTotal ?? 0,
+            dieselMix: a?.dieselMix ?? null,
+            retarderWhine: a?.retarderWhine ?? null,
+            sampledLayersUsed: a?.sampledLayersUsed ?? [],
+            pureOscillatorFatigue: a?.pureOscillatorFatigue ?? false,
+            turboSampleActive: a?.turboSampleActive ?? false,
+            airBrakeSampleActive: a?.airBrakeSampleActive ?? false,
+            indicatorRelaySampleActive: a?.indicatorRelaySampleActive ?? false,
+            understeerFactor: tele.understeerFactor,
+            tandemScrub: tele.tandemScrub,
+            tandemScrubResistanceN: tele.tandemScrubResistanceN,
+            tandemScrubActive: tele.tandemScrubActive,
+            cabRollDamping: tele.cabRollDamping,
+          };
+        })(),
         specs: {
           shadow: P14_SHADOW_SPEC,
           rain: P14_RAIN_SPEC,

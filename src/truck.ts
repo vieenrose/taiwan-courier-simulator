@@ -122,6 +122,12 @@ export interface TruckTelemetry {
   knockedCone: boolean;
   impactKmh: number;      // closing speed (km/h) of this step's collision, 0 if none
   couplingStatus: CouplingCheck;
+  /** Phase 14 WP14.2: understeer / tandem scrub / cab roll damping telemetry. */
+  understeerFactor: number;
+  tandemScrub: number;
+  tandemScrubResistanceN: number;
+  tandemScrubActive: boolean;
+  cabRollDamping: number;
 }
 
 /** Exact cab-local positions for external RTT mirror surfaces (matched to coe-tractor.glb housings). */
@@ -3945,6 +3951,11 @@ export class Truck {
       knockedCone: this.knockedConeFlag,
       impactKmh: s.impactKmh,
       couplingStatus: s.couplingStatus,
+      understeerFactor: s.understeerFactor,
+      tandemScrub: s.tandemScrub,
+      tandemScrubResistanceN: s.tandemScrubResistanceN,
+      tandemScrubActive: s.tandemScrubActive,
+      cabRollDamping: s.cabRollDamping,
     };
   }
 }

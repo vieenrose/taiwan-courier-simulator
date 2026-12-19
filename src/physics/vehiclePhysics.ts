@@ -32,6 +32,7 @@ import {
   type CabSuspensionState,
   type CabSuspensionTelemetry,
 } from "./cabSuspension";
+import { P14_PHYSICS_TUNING, computeUndersteerFactor, computeTandemScrub } from "../world/phase14Specs";
 
 /**
  * Fixed-120 Hz 3D Sprung Articulated Heavy-Truck Physics Engine (6x4 Tractor + Tri-Axle Trailer).
@@ -215,6 +216,12 @@ export interface PhysicsSnapshot {
   airHissEvent: boolean;
   shiftEvent: boolean;
   blinkerTickEvent: boolean;
+  /** Phase 14 WP14.2: understeer, tandem scrub & tactile cab roll damping telemetry. */
+  understeerFactor: number;
+  tandemScrub: number;
+  tandemScrubResistanceN: number;
+  tandemScrubActive: boolean;
+  cabRollDamping: number;
   couplingStatus: CouplingCheck;
   propHits: PropHitEvent[];
 }
@@ -252,6 +259,10 @@ export class VehiclePhysics {
   speed = 0; // signed longitudinal m/s
   yawRate = 0;
   steerAngle = 0; // rad, visual front wheel pivot rotation.y (+ = screen-right)
+  private understeerFactor = 1;
+  private tandemScrub = 0;
+  private tandemScrubResistanceN = 0;
+  private tandemScrubActive = false;
   private kbSteerAxis = 0;
   private wetGripFactor = 1.0;
 
@@ -757,13 +768,30 @@ export class VehiclePhysics {
     if (this.drivetrain.shiftEvent) this.frameShift = true;
 
     // 4) Longitudinal Velocity Integration (F = m * a; rain slightly reduces wet-road traction/braking grip!)
+    // Phase 14 WP14.2: speed-dependent understeer & multi-axle tandem scrub resistance.
+    const cargoT = this.getActiveCargoMassTonnes();
+    const relArt = this.coupled ? wrapAngle(this.yaw - this.trailerYaw) : 0;
+    this.understeerFactor = computeUndersteerFactor({
+      speedMps: this.speed, steerAngleRad: this.steerAngle, wetGripFactor: this.wetGripFactor, cargoTonnes: cargoT,
+    });
+    const scrub = computeTandemScrub({
+      coupled: this.coupled, speedMps: this.speed, articulationRad: relArt, steerAngleRad: this.steerAngle, cargoTonnes: cargoT,
+    });
+    this.tandemScrub = scrub.scrub;
+    this.tandemScrubResistanceN = scrub.resistanceN;
+    this.tandemScrubActive = scrub.active;
     this.prevSpeed = this.speed;
     if (dtRes.holdZero) {
       this.speed = 0;
       this.lastAccel = 0;
     } else {
-      const accel = (dtRes.netLongitudinalForceN * this.wetGripFactor) / totalMassKg;
+      const driveDir = Math.sign(this.speed || this.prevSpeed) || 0;
+      const scrubForce = scrub.resistanceN > 0 && Math.abs(this.prevSpeed) > 0.2 ? driveDir * scrub.resistanceN : 0;
+      const accel = (dtRes.netLongitudinalForceN * this.wetGripFactor - scrubForce) / totalMassKg;
       this.speed += accel * dt;
+      if (scrubForce !== 0 && Math.sign(this.speed) !== Math.sign(this.prevSpeed) && this.prevSpeed !== 0) {
+        this.speed = 0;
+      }
       // Prevent brake-hold latch or handbrake from crossing zero into reverse
       if (this.drivetrain.brakeHoldLatched && this.prevSpeed >= 0 && this.speed < 0) {
         this.speed = 0;
@@ -782,8 +810,9 @@ export class VehiclePhysics {
       this.applyCabFrontImpulse(0.12);
     }
 
-    // 5) Tractor Planar Ackermann Kinematics
-    this.yawRate = (this.speed / TRACTOR_WHEELBASE_M) * Math.tan(this.steerAngle);
+    // 5) Tractor Planar Ackermann Kinematics + speed-dependent understeer & tight-reversal tandem scrub damping
+    const scrubYawDamp = 1 - P14_PHYSICS_TUNING.tandemScrubYawDamp * this.tandemScrub;
+    this.yawRate = (this.speed / TRACTOR_WHEELBASE_M) * Math.tan(this.steerAngle) * this.understeerFactor * scrubYawDamp;
     this.yaw = wrapAngle(this.yaw + this.yawRate * dt);
     const fwd = worldForwardFromYaw(this.yaw);
     this.x += fwd.x * this.speed * dt;
@@ -1064,7 +1093,8 @@ export class VehiclePhysics {
     const latAccel = this.speed * this.yawRate; // m/s^2 (+ = turning right)
     const cgRollGain = this.coupled ? 0.0115 : 0.0085;
     const targetDynRoll = clamp(latAccel * cgRollGain, -0.075, 0.075);
-    const rollAcc = -34 * (this.dynRoll - targetDynRoll) - 9.2 * this.dynRollVel;
+    // Phase 14 WP14.2: firmer tactile cab/chassis roll damping (less oscillation over coastal dips).
+    const rollAcc = -P14_PHYSICS_TUNING.cabRollStiffness * (this.dynRoll - targetDynRoll) - P14_PHYSICS_TUNING.cabRollDamping * this.dynRollVel;
     this.dynRollVel += rollAcc * dt;
     this.dynRoll = clamp(this.dynRoll + this.dynRollVel * dt, -0.09, 0.09);
 
@@ -1253,6 +1283,11 @@ export class VehiclePhysics {
       airHissEvent: this.frameAirHiss,
       shiftEvent: this.frameShift,
       blinkerTickEvent: this.frameBlinkerTick,
+      understeerFactor: +this.understeerFactor.toFixed(4),
+      tandemScrub: +this.tandemScrub.toFixed(4),
+      tandemScrubResistanceN: this.tandemScrubResistanceN,
+      tandemScrubActive: this.tandemScrubActive,
+      cabRollDamping: P14_PHYSICS_TUNING.cabRollDamping,
       couplingStatus: this.checkCouplingStatus(),
       propHits: this.framePropHits,
     };

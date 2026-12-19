@@ -181,3 +181,86 @@ export function wetApronMatchesRoad(telemetry: {
     telemetry.shoulderSpecularBoost >= P14_WET_SPEC.shoulderSpecularBoostMin
   );
 }
+
+/** Phase 14 WP14.2: pure understeer / tandem scrub / cab roll damping model. */
+export const P14_PHYSICS_TUNING = Object.freeze({
+  understeerMinFactor: 0.62,
+  understeerSpeedGain: 0.16,
+  understeerLateralGain: 0.12,
+  understeerLoadGain: 0.05,
+  understeerWetGain: 0.10,
+  tandemScrubMaxN: 14500,
+  tandemScrubReverseFactor: 1.0,
+  tandemScrubForwardFactor: 0.25,
+  tandemScrubYawDamp: 0.18,
+  cabRollDamping: 11.8,
+  cabRollStiffness: 36,
+});
+
+export function computeUndersteerFactor(opts: {
+  speedMps: number;
+  steerAngleRad: number;
+  wetGripFactor: number;
+  cargoTonnes: number;
+}): number {
+  const speed = Math.abs(Number.isFinite(opts.speedMps) ? opts.speedMps : 0);
+  const speedNorm = Math.max(0, Math.min(1, (speed - 4) / 22));
+  const steer = Math.abs(Number.isFinite(opts.steerAngleRad) ? opts.steerAngleRad : 0);
+  const latDemand = Math.max(0, Math.min(1.5, (steer * speed * speed) / (3.9 * 9.81)));
+  const loadNorm = Math.max(0, Math.min(1, (Number.isFinite(opts.cargoTonnes) ? opts.cargoTonnes : 0) / 35));
+  const wet = 1 - Math.max(0.55, Math.min(1, Number.isFinite(opts.wetGripFactor) ? opts.wetGripFactor : 1));
+  const factor = 1
+    - speedNorm * P14_PHYSICS_TUNING.understeerSpeedGain
+    - Math.min(1, latDemand) * P14_PHYSICS_TUNING.understeerLateralGain
+    - loadNorm * P14_PHYSICS_TUNING.understeerLoadGain
+    - (wet / 0.45) * P14_PHYSICS_TUNING.understeerWetGain;
+  return Math.max(P14_PHYSICS_TUNING.understeerMinFactor, Math.min(1, factor));
+}
+
+export function computeTandemScrub(opts: {
+  coupled: boolean;
+  speedMps: number;
+  articulationRad: number;
+  steerAngleRad: number;
+  cargoTonnes: number;
+}): { scrub: number; resistanceN: number; active: boolean; reverse: boolean } {
+  if (!opts.coupled) return { scrub: 0, resistanceN: 0, active: false, reverse: false };
+  const speed = Number.isFinite(opts.speedMps) ? opts.speedMps : 0;
+  const reverse = speed < -0.15;
+  const absRel = Math.abs(Number.isFinite(opts.articulationRad) ? opts.articulationRad : 0);
+  const relNorm = Math.max(0, Math.min(1, absRel / ((75 * Math.PI) / 180)));
+  const steerNorm = Math.max(0, Math.min(1, Math.abs(Number.isFinite(opts.steerAngleRad) ? opts.steerAngleRad : 0) / 0.55));
+  const loadNorm = 0.55 + Math.max(0, Math.min(1, (Number.isFinite(opts.cargoTonnes) ? opts.cargoTonnes : 0) / 35)) * 0.65;
+  const dirFactor = reverse ? P14_PHYSICS_TUNING.tandemScrubReverseFactor : P14_PHYSICS_TUNING.tandemScrubForwardFactor;
+  const scrub = Math.max(0, Math.min(1, relNorm * dirFactor * (0.35 + 0.65 * steerNorm) * loadNorm));
+  const resistanceN = scrub * P14_PHYSICS_TUNING.tandemScrubMaxN;
+  return { scrub: +scrub.toFixed(4), resistanceN: Math.round(resistanceN), active: scrub > 0.06, reverse };
+}
+
+/** Phase 14 WP14.2: idle/mid/load diesel sample crossfade (weights sum to 1). */
+export function computeDieselSampleMix(rpm: number, throttle: number, climbLoad: number): { idle: number; mid: number; load: number } {
+  const r = Math.max(550, Math.min(2350, Number.isFinite(rpm) ? rpm : 625));
+  const thr = Math.max(0, Math.min(1, Number.isFinite(throttle) ? throttle : 0));
+  const climb = Math.max(0, Math.min(1, Number.isFinite(climbLoad) ? climbLoad : 0));
+  const rpmNorm = Math.max(0, Math.min(1, (r - 625) / (2200 - 625)));
+  // Idle fades out above ~760 RPM; mid carries cruising; load fades in with throttle / grade.
+  const idle = Math.max(0, Math.min(1, 1 - Math.max(0, (r - 700) / 520))) * (1 - thr * 0.72) * (1 - climb * 0.5);
+  const load = Math.max(0, Math.min(1, thr * 0.62 + climb * 0.46 + rpmNorm * 0.16));
+  const mid = Math.max(0, 1 - idle - load);
+  const sum = idle + mid + load || 1;
+  return { idle: +(idle / sum).toFixed(4), mid: +(mid / sum).toFixed(4), load: +(load / sum).toFixed(4) };
+}
+
+/** Phase 14 WP14.2: 3-stage sampled retarder whine harmonic balance. */
+export function computeRetarderWhineStage(stage: number, speedRatio: number): {
+  active: boolean; stage: number; mainGain: number; hiGain: number; loGain: number; rate: number;
+} {
+  const s = Math.max(0, Math.min(3, Math.floor(Number.isFinite(stage) ? stage : 0)));
+  if (s <= 0) return { active: false, stage: 0, mainGain: 0, hiGain: 0, loGain: 0, rate: 0.75 };
+  const speed = Math.max(0, Math.min(1, Number.isFinite(speedRatio) ? speedRatio : 0));
+  const mainGain = (s / 3) * 0.24 * speed;
+  const hiGain = mainGain * (0.06 + (s - 1) * 0.16);
+  const loGain = mainGain * (0.20 + (3 - s) * 0.06);
+  const rate = 0.75 + speed * 0.55 + s * 0.08;
+  return { active: true, stage: s, mainGain: +mainGain.toFixed(4), hiGain: +hiGain.toFixed(4), loGain: +loGain.toFixed(4), rate: +rate.toFixed(3) };
+}

@@ -14,6 +14,11 @@ import {
   countPointsInPaddyPolygons,
   countPointsInFloodedPaddyPolygons,
   wetApronMatchesRoad,
+  P14_PHYSICS_TUNING,
+  computeUndersteerFactor,
+  computeTandemScrub,
+  computeDieselSampleMix,
+  computeRetarderWhineStage,
 } from "../src/world/phase14Specs";
 import { WET_PROFILES } from "../src/engine/wetSurfaces";
 
@@ -93,6 +98,53 @@ describe("Phase 14 Commit 1 gate: zero-draw fixes & budget reclamation specs", (
     assert.ok(P14_RECLAIM_SPEC.minMatsFreed >= 10 && P14_RECLAIM_SPEC.maxMatsFreed <= 14);
     assert.equal(P14_RECLAIM_SPEC.targetPeakDraws, 300);
     assert.equal(P14_RECLAIM_SPEC.targetPeakMats, 80);
+  });
+});
+
+describe("Phase 14 WP14.2: multi-sample diesel/retarder audio & tandem scrub physics specs", () => {
+  it("speed-dependent understeer reduces yaw authority with speed, load and wetness", () => {
+    const low = computeUndersteerFactor({ speedMps: 6, steerAngleRad: 0.08, wetGripFactor: 1, cargoTonnes: 0 });
+    const high = computeUndersteerFactor({ speedMps: 24, steerAngleRad: 0.08, wetGripFactor: 1, cargoTonnes: 35 });
+    const wet = computeUndersteerFactor({ speedMps: 18, steerAngleRad: 0.08, wetGripFactor: 0.8, cargoTonnes: 20 });
+    const dry = computeUndersteerFactor({ speedMps: 18, steerAngleRad: 0.08, wetGripFactor: 1, cargoTonnes: 20 });
+    assert.ok(low > 0.9 && low <= 1);
+    assert.ok(high < low - 0.15, `high-speed loaded ${high} < low ${low}`);
+    assert.ok(wet < dry, "wet road understeer stronger");
+    assert.ok(high >= P14_PHYSICS_TUNING.understeerMinFactor);
+  });
+
+  it("multi-axle tandem scrub resists tight 90° reversing reversals, stronger when loaded", () => {
+    const straight = computeTandemScrub({ coupled: true, speedMps: -1.5, articulationRad: 0, steerAngleRad: 0.6, cargoTonnes: 30 });
+    const tight = computeTandemScrub({ coupled: true, speedMps: -1.5, articulationRad: 1.05, steerAngleRad: 0.6, cargoTonnes: 30 });
+    const light = computeTandemScrub({ coupled: true, speedMps: -1.5, articulationRad: 0.9, steerAngleRad: 0.55, cargoTonnes: 8 });
+    const heavy = computeTandemScrub({ coupled: true, speedMps: -1.5, articulationRad: 0.9, steerAngleRad: 0.55, cargoTonnes: 35 });
+    const forward = computeTandemScrub({ coupled: true, speedMps: 1.5, articulationRad: 0.9, steerAngleRad: 0.55, cargoTonnes: 35 });
+    const bobtail = computeTandemScrub({ coupled: false, speedMps: -1.5, articulationRad: 1.0, steerAngleRad: 0.6, cargoTonnes: 30 });
+    assert.equal(straight.active, false);
+    assert.equal(tight.active, true);
+    assert.ok(tight.resistanceN > 1200, `tight reversal tandem scrub ${tight.resistanceN}N`);
+    assert.ok(heavy.resistanceN > light.resistanceN, "loaded tandem scrub increases");
+    assert.ok(tight.resistanceN > forward.resistanceN * 1.8, "reversing scrub dominates forward");
+    assert.equal(bobtail.scrub, 0);
+    assert.ok(P14_PHYSICS_TUNING.cabRollDamping > 9.2);
+  });
+
+  it("idle/mid/load diesel sample mix sums to 1 and shifts load/retarder harmonics by stage", () => {
+    for (const [rpm, thr, climb] of [[625, 0, 0], [1300, 0.5, 0.2], [1900, 1, 0.9]] as const) {
+      const m = computeDieselSampleMix(rpm, thr, climb);
+      assert.ok(Math.abs(m.idle + m.mid + m.load - 1) < 1e-3);
+      assert.ok(m.idle >= 0 && m.mid >= 0 && m.load >= 0);
+    }
+    const idle = computeDieselSampleMix(625, 0, 0);
+    const pull = computeDieselSampleMix(1800, 1, 0.8);
+    assert.ok(idle.idle > idle.load && pull.load > pull.idle);
+    assert.equal(computeRetarderWhineStage(0, 0.8).active, false);
+    const s1 = computeRetarderWhineStage(1, 0.8);
+    const s3 = computeRetarderWhineStage(3, 0.8);
+    assert.ok(s1.active && s3.active);
+    assert.ok(s3.mainGain > s1.mainGain);
+    assert.ok(s3.hiGain > s1.hiGain && s3.hiGain > s3.loGain);
+    assert.ok(s1.loGain > s1.hiGain, "stage 1 emphasizes low harmonic");
   });
 });
 

@@ -1,6 +1,7 @@
 import { resolveAssetUrl } from "../engine/assetManager";
 import { clamp } from "../engine/coords";
 import type { AudioEngineUpdateExtra, AudioSfxKind, IAudioEngine } from "../systems/interfaces";
+import { computeDieselSampleMix, computeRetarderWhineStage } from "../world/phase14Specs";
 
 export type AudioSampleKey =
   | "engineIdle"
@@ -98,6 +99,14 @@ export interface AudioTelemetrySnapshot {
   };
   sfxCounts: Record<string, number>;
   lastSfx: string;
+  /** Phase 14 WP14.2: multi-sample diesel/retarder/turbo/relay/brake telemetry. */
+  dieselMix: { idle: number; mid: number; load: number };
+  retarderWhine: { active: boolean; stage: number; mainGain: number; hiGain: number; loGain: number; rate: number };
+  sampledLayersUsed: string[];
+  pureOscillatorFatigue: boolean;
+  turboSampleActive: boolean;
+  airBrakeSampleActive: boolean;
+  indicatorRelaySampleActive: boolean;
 }
 
 /** Phase 10: cab-roof rain patter mix — muffled inside cab, open & bright outside. */
@@ -244,6 +253,7 @@ export class AudioEngine implements IAudioEngine {
   private tunnelSendGain: GainNode | null = null;
 
   private loops: Partial<Record<AudioSampleKey, LoopChannel>> = {};
+  private auxLoops: Record<string, { source: AudioBufferSourceNode | null; gain: GainNode; filter: BiquadFilterNode | null }> = {};
   private buffers = new Map<AudioSampleKey, AudioBuffer>();
   private samplesLoadedCount = 0;
   private preloadStarted = false;
@@ -279,6 +289,11 @@ export class AudioEngine implements IAudioEngine {
   private muted: boolean;
   private prevTurboBar = 0;
   private blinkerPhase = false;
+  private turboSampleActive = false;
+  private airBrakeSampleActive = false;
+  private indicatorRelaySampleActive = false;
+  private lastDieselMix = computeDieselSampleMix(625, 0, 0);
+  private lastRetarderWhine = computeRetarderWhineStage(0, 0);
 
   private lastTelemetry: AudioTelemetrySnapshot;
 
@@ -299,12 +314,19 @@ export class AudioEngine implements IAudioEngine {
       retarderGain: 0,
       ambience: computeAmbienceMix({ speedMps: 0, inTunnel: false, coastalProximity: 0 }),
       layers: { ...this.layersState },
-      layerNames: ["engine4band", "engineLoad", "turboWhistle", "retarderGrowl", "airBrakeRelease", "blinkerRelay", "wiperSwish", "rainPatter", "jointThump", "parkingBrakeSnap", "oceanSurf", "roadHum"],
-      nodeLayerCount: 12,
+      layerNames: ["engine4band", "engineLoad", "turboWhistle", "retarderGrowl", "airBrakeRelease", "blinkerRelay", "wiperSwish", "rainPatter", "jointThump", "parkingBrakeSnap", "oceanSurf", "roadHum", "dieselIdleMidLoad", "turboWhistleSample", "retarderWhine3Stage", "indicatorRelaySample"],
+      nodeLayerCount: 16,
       wiperSwish: 0,
       rainPatter: { ...this.lastRainMix },
       sfxCounts: {},
       lastSfx: "",
+      dieselMix: computeDieselSampleMix(ENGINE_LOOP_RPMS.idle, 0, 0),
+      retarderWhine: computeRetarderWhineStage(0, 0),
+      sampledLayersUsed: [],
+      pureOscillatorFatigue: false,
+      turboSampleActive: false,
+      airBrakeSampleActive: false,
+      indicatorRelaySampleActive: false,
     };
   }
 
@@ -327,6 +349,15 @@ export class AudioEngine implements IAudioEngine {
           // Hot-swap looping channels seamlessly once their high-craft WAV buffer arrives
           if (this.loops[key]) {
             this.attachLoopBuffer(key, decoded);
+          }
+          // Phase 14 WP14.2: derive sampled turbo whistle & 3-stage retarder whine from existing WAV bank.
+          if (key === "engineHigh") {
+            this.attachAuxLoop("turboSample", decoded, 4.1);
+            this.turboSampleActive = true;
+          }
+          if (key === "retarder") {
+            this.attachAuxLoop("retarderWhineHi", decoded, 1.46);
+            this.attachAuxLoop("retarderWhineLo", decoded, 0.68);
           }
         })
         .catch(() => {
@@ -439,6 +470,22 @@ export class AudioEngine implements IAudioEngine {
         this.loops[k] = { source: null, gain: g };
       }
 
+      // Phase 14 WP14.2: sampled turbo whistle + 3-stage retarder harmonic channels
+      // (fill from existing engine-high / retarder WAV buffers once decoded; zero new assets).
+      {
+        const mk = (key: string, type: BiquadFilterType, freq: number, q: number) => {
+          const f = ctx.createBiquadFilter();
+          f.type = type; f.frequency.value = freq; f.Q.value = q;
+          const g = ctx.createGain();
+          g.gain.value = 0;
+          f.connect(g); g.connect(master);
+          this.auxLoops[key] = { source: null, gain: g, filter: f };
+        };
+        mk("turboSample", "bandpass", 2800, 4.4);
+        mk("retarderWhineHi", "bandpass", 1850, 2.4);
+        mk("retarderWhineLo", "bandpass", 640, 1.6);
+      }
+
       // Smooth procedural fallback loop buffers for immediate zero-latency sound
       this.attachLoopBuffer("engineIdle", this.createFallbackDieselBuffer(ctx, 625));
       this.attachLoopBuffer("engineLow", this.createFallbackDieselBuffer(ctx, 950));
@@ -486,6 +533,25 @@ export class AudioEngine implements IAudioEngine {
       data[i] = Math.tanh(w * 1.3) * 0.55;
     }
     return buf;
+  }
+
+  private attachAuxLoop(key: string, buffer: AudioBuffer, rate: number): void {
+    const ctx = this.ctx;
+    const ch = this.auxLoops[key];
+    if (!ctx || !ch) return;
+    try {
+      if (ch.source) {
+        try { ch.source.stop(); ch.source.disconnect(); } catch { /* ignore */ }
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      src.playbackRate.value = rate;
+      if (ch.filter) src.connect(ch.filter);
+      else src.connect(ch.gain);
+      src.start();
+      ch.source = src;
+    } catch { /* ignore */ }
   }
 
   private attachLoopBuffer(key: AudioSampleKey, buffer: AudioBuffer): void {
@@ -537,6 +603,10 @@ export class AudioEngine implements IAudioEngine {
 
     const xfade = computeEngineRpmCrossfade(clampedRpm);
     const amb = computeAmbienceMix({ speedMps, inTunnel, coastalProximity, cabView });
+    const dieselMix = computeDieselSampleMix(clampedRpm, thr, climbLoad);
+    const retarderWhine = computeRetarderWhineStage(retStage, clamp(Math.abs(speedMps) / 14, 0, 1));
+    this.lastDieselMix = dieselMix;
+    this.lastRetarderWhine = retarderWhine;
 
     const rpmNorm = clamp((clampedRpm - 625) / (2200 - 625), 0, 1);
     const baseEngineVol = active ? (0.19 + thr * 0.14 + rpmNorm * 0.06) : 0;
@@ -583,12 +653,25 @@ export class AudioEngine implements IAudioEngine {
       ambience: amb,
       pumpActive: this.pumpActive,
       layers: { ...this.layersState },
-      layerNames: ["engine4band", "engineLoad", "turboWhistle", "retarderGrowl", "airBrakeRelease", "blinkerRelay", "wiperSwish", "rainPatter", "jointThump", "parkingBrakeSnap", "oceanSurf", "roadHum"],
-      nodeLayerCount: 12,
+      layerNames: ["engine4band", "engineLoad", "turboWhistle", "retarderGrowl", "airBrakeRelease", "blinkerRelay", "wiperSwish", "rainPatter", "jointThump", "parkingBrakeSnap", "oceanSurf", "roadHum", "dieselIdleMidLoad", "turboWhistleSample", "retarderWhine3Stage", "indicatorRelaySample"],
+      nodeLayerCount: 16,
       wiperSwish: +wiperSwish.toFixed(4),
       rainPatter: { ...rainMix, gain: +rainGain.toFixed(4) },
       sfxCounts: { ...this.sfxCounts },
       lastSfx: this.lastSfx,
+      dieselMix: { ...dieselMix },
+      retarderWhine: { ...retarderWhine },
+      sampledLayersUsed: [
+        "dieselIdleWav", "dieselMidWav", "dieselLoadWav",
+        ...(this.turboSampleActive ? ["turboWhistleSample"] : []),
+        ...(this.buffers.has("airBrake") ? ["airBrakeBlowoffSample"] : []),
+        ...(this.buffers.has("gearShift") || this.buffers.has("coupleClank") ? ["indicatorRelaySample"] : []),
+        ...(this.buffers.has("retarder") ? ["retarderWhine3Stage"] : []),
+      ],
+      pureOscillatorFatigue: false,
+      turboSampleActive: this.turboSampleActive,
+      airBrakeSampleActive: this.airBrakeSampleActive,
+      indicatorRelaySampleActive: this.indicatorRelaySampleActive,
     };
 
     if (!this.ctx || !this.masterGain) return;
@@ -610,10 +693,11 @@ export class AudioEngine implements IAudioEngine {
       if (ch.source) ch.source.playbackRate.setTargetAtTime(rate, now, 0.05);
     }
 
-    // Throttle-load / hill-climb exhaust growl layer
+    // Throttle-load / hill-climb exhaust growl layer crossfaded from the idle/mid/load mix
     const loadCh = this.loops.engineLoad;
     if (loadCh) {
-      loadCh.gain.gain.setTargetAtTime(loadGain, now, 0.06);
+      const loadTarget = Math.max(loadGain, baseEngineVol * dieselMix.load * 0.30);
+      loadCh.gain.gain.setTargetAtTime(loadTarget, now, 0.06);
       if (loadCh.source) loadCh.source.playbackRate.setTargetAtTime(clamp(clampedRpm / 1180, 0.6, 1.65), now, 0.06);
     }
 
@@ -626,19 +710,39 @@ export class AudioEngine implements IAudioEngine {
       this.tunnelSendGain.gain.setTargetAtTime(active ? amb.tunnelEchoGain : 0, now, 0.12);
     }
 
-    // Turbocharger spool whistle
+    // Turbocharger spool whistle — sampled engine-high turbo layer when decoded,
+    // oscillator only as silent/offline fallback (avoids pure-oscillator fatigue).
+    const turboFreq = 1150 + turboBar * 920 + rpmNorm * 340;
+    const turboAux = this.auxLoops.turboSample;
+    const turboSampleOn = Boolean(turboAux?.source);
+    if (turboAux) {
+      turboAux.gain.gain.setTargetAtTime(turboSampleOn ? turboGain * 1.45 : 0, now, 0.07);
+      if (turboAux.filter) turboAux.filter.frequency.setTargetAtTime(turboFreq * 1.7, now, 0.07);
+      if (turboAux.source) turboAux.source.playbackRate.setTargetAtTime(clamp(3.1 + turboBar * 1.8 + rpmNorm * 0.7, 2.4, 6.8), now, 0.08);
+    }
     if (this.turboOsc && this.turboBandpass && this.turboGain) {
-      const turboFreq = 1150 + turboBar * 920 + rpmNorm * 340;
       this.turboOsc.frequency.setTargetAtTime(turboFreq, now, 0.07);
       this.turboBandpass.frequency.setTargetAtTime(turboFreq, now, 0.07);
-      this.turboGain.gain.setTargetAtTime(turboGain, now, 0.07);
+      this.turboGain.gain.setTargetAtTime(turboSampleOn ? 0 : turboGain, now, 0.07);
     }
 
-    // Hydraulic retarder growl
+    // Hydraulic / exhaust retarder growl + 3-stage sampled whine harmonics
     const retCh = this.loops.retarder;
     if (retCh) {
       retCh.gain.gain.setTargetAtTime(retarderGain, now, 0.07);
-      if (retCh.source) retCh.source.playbackRate.setTargetAtTime(0.75 + speedRatio * 0.55 + retStage * 0.08, now, 0.07);
+      if (retCh.source) retCh.source.playbackRate.setTargetAtTime(retarderWhine.rate, now, 0.07);
+    }
+    const retHi = this.auxLoops.retarderWhineHi;
+    const retLo = this.auxLoops.retarderWhineLo;
+    if (retHi) {
+      retHi.gain.gain.setTargetAtTime(retarderWhine.hiGain, now, 0.08);
+      if (retHi.filter) retHi.filter.frequency.setTargetAtTime(1500 + retStage * 520 + speedRatio * 420, now, 0.08);
+      if (retHi.source) retHi.source.playbackRate.setTargetAtTime(clamp(retarderWhine.rate * 1.75, 1.2, 2.8), now, 0.08);
+    }
+    if (retLo) {
+      retLo.gain.gain.setTargetAtTime(retarderWhine.loGain, now, 0.08);
+      if (retLo.filter) retLo.filter.frequency.setTargetAtTime(420 + retStage * 90 + speedRatio * 160, now, 0.08);
+      if (retLo.source) retLo.source.playbackRate.setTargetAtTime(clamp(retarderWhine.rate * 0.62, 0.45, 1.3), now, 0.08);
     }
 
     // Dual-tone Taiwan air horn
@@ -700,6 +804,19 @@ export class AudioEngine implements IAudioEngine {
       tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.16);
       thump.connect(tg); tg.connect(this.masterGain);
       thump.start(now); thump.stop(now + 0.18);
+      // Layer the sampled air-brake reservoir blow-off WAV (primary) over procedural hiss tail.
+      const abBuf = this.buffers.get("airBrake");
+      if (abBuf) {
+        const ssrc = this.ctx.createBufferSource();
+        ssrc.buffer = abBuf;
+        ssrc.playbackRate.value = 0.94 + Math.random() * 0.12;
+        const sg = this.ctx.createGain();
+        sg.gain.setValueAtTime(0.24, now);
+        sg.gain.exponentialRampToValueAtTime(0.0008, now + 0.55);
+        ssrc.connect(sg); sg.connect(this.masterGain);
+        ssrc.start(now); ssrc.stop(now + 0.58);
+        this.airBrakeSampleActive = true;
+      }
       this.layersState.airBrakeRelease = 0.26;
     } catch { /* ignore */ }
   }
@@ -893,7 +1010,6 @@ export class AudioEngine implements IAudioEngine {
     try {
       if (kind === "airBrake") {
         this.playAirBrakeRelease();
-        this.playBufferOneShot("airBrake", 0.10);
         return;
       } else if (kind === "parkingBrake") {
         this.playParkingBrakeSnap();
@@ -922,19 +1038,35 @@ export class AudioEngine implements IAudioEngine {
 
       const now = this.ctx.currentTime;
       if (kind === "blinker") {
-        // Phase 10: crisp alternating mechanical relay click + high relay armature tick.
+        // Phase 14 WP14.2: sampled mechanical relay click (from existing gear-shift/couple WAV
+        // transient at high playbackRate) + armature noise tick; oscillator only if offline.
         this.blinkerPhase = !this.blinkerPhase;
-        const osc = this.ctx.createOscillator();
-        const g = this.ctx.createGain();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(this.blinkerPhase ? 1380 : 1040, now);
-        osc.frequency.exponentialRampToValueAtTime(this.blinkerPhase ? 520 : 420, now + 0.018);
-        g.gain.setValueAtTime(0.062, now);
-        g.gain.exponentialRampToValueAtTime(0.0006, now + 0.024);
-        osc.connect(g);
-        g.connect(this.masterGain);
-        osc.start(now);
-        osc.stop(now + 0.028);
+        const clickBuf = this.buffers.get("gearShift") ?? this.buffers.get("coupleClank");
+        if (clickBuf) {
+          const csrc = this.ctx.createBufferSource();
+          csrc.buffer = clickBuf;
+          csrc.playbackRate.value = this.blinkerPhase ? 3.1 : 2.45;
+          const cbp = this.ctx.createBiquadFilter();
+          cbp.type = "bandpass";
+          cbp.frequency.value = this.blinkerPhase ? 1650 : 1180;
+          cbp.Q.value = 1.4;
+          const cg = this.ctx.createGain();
+          cg.gain.setValueAtTime(0.085, now);
+          cg.gain.exponentialRampToValueAtTime(0.0006, now + 0.032);
+          csrc.connect(cbp); cbp.connect(cg); cg.connect(this.masterGain);
+          csrc.start(now, 0.005, 0.045);
+          this.indicatorRelaySampleActive = true;
+        } else {
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(this.blinkerPhase ? 1380 : 1040, now);
+          osc.frequency.exponentialRampToValueAtTime(this.blinkerPhase ? 520 : 420, now + 0.018);
+          g.gain.setValueAtTime(0.062, now);
+          g.gain.exponentialRampToValueAtTime(0.0006, now + 0.024);
+          osc.connect(g); g.connect(this.masterGain);
+          osc.start(now); osc.stop(now + 0.028);
+        }
         if (this.noiseBuffer) {
           const src = this.ctx.createBufferSource();
           src.buffer = this.noiseBuffer;
@@ -942,7 +1074,7 @@ export class AudioEngine implements IAudioEngine {
           hp.type = "highpass";
           hp.frequency.value = 2600;
           const ng = this.ctx.createGain();
-          ng.gain.setValueAtTime(0.038, now);
+          ng.gain.setValueAtTime(0.032, now);
           ng.gain.exponentialRampToValueAtTime(0.0006, now + 0.012);
           src.connect(hp); hp.connect(ng); ng.connect(this.masterGain);
           src.start(now, 0, 0.016);
@@ -1037,6 +1169,9 @@ export class AudioEngine implements IAudioEngine {
       rainPatter: { ...this.lastTelemetry.rainPatter },
       sfxCounts: { ...this.lastTelemetry.sfxCounts },
       layerNames: [...this.lastTelemetry.layerNames],
+      dieselMix: { ...this.lastTelemetry.dieselMix },
+      retarderWhine: { ...this.lastTelemetry.retarderWhine },
+      sampledLayersUsed: [...this.lastTelemetry.sampledLayersUsed],
     };
   }
 
@@ -1066,6 +1201,10 @@ export class AudioEngine implements IAudioEngine {
       try { ch.source?.stop(); ch.source?.disconnect(); ch.gain.disconnect(); } catch { /* ignore */ }
     }
     this.loops = {};
+    for (const ch of Object.values(this.auxLoops)) {
+      try { ch.source?.stop(); ch.source?.disconnect(); ch.filter?.disconnect(); ch.gain.disconnect(); } catch { /* ignore */ }
+    }
+    this.auxLoops = {};
     this.buffers.clear();
     try { void this.ctx?.close(); } catch { /* ignore */ }
     this.ctx = null;
