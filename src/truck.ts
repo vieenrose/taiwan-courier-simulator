@@ -706,8 +706,9 @@ function createWindBladeMesh(scene: Scene, name: string): Mesh {
       const tx = lx * Math.cos(twist) - ly * Math.sin(twist);
       const ty = lx * Math.sin(twist) + ly * Math.cos(twist);
       pos.push(cx + tx, cy + ty, z);
-      const shade = 0.88 + 0.10 * (1 - t) - (pi === 4 || pi === 5 ? 0.10 : 0);
-      col.push(shade * 0.97, shade * 0.99, shade * 1.0, 1);
+      // Phase 13 Commit 1: dark-grey composite blade (matches Job Board thumbnail & haul kit).
+      const shade = 0.50 + 0.10 * (1 - t) - (pi === 4 || pi === 5 ? 0.09 : 0);
+      col.push(shade * 0.96, shade * 0.98, shade * 1.02, 1);
       uv.push(pi / ringPts, t * 4.5);
     }
   }
@@ -722,9 +723,9 @@ function createWindBladeMesh(scene: Scene, name: string): Mesh {
   }
   // Root & tip caps
   const capRootIdx = pos.length / 3;
-  pos.push(ringMeta[0].cx, ringMeta[0].cy, zRoot - 0.03); col.push(0.8, 0.82, 0.85, 1); uv.push(0.5, 0.5);
+  pos.push(ringMeta[0].cx, ringMeta[0].cy, zRoot - 0.03); col.push(0.44, 0.46, 0.49, 1); uv.push(0.5, 0.5);
   const capTipIdx = pos.length / 3;
-  pos.push(ringMeta[sections - 1].cx, ringMeta[sections - 1].cy, zTip - 0.02); col.push(0.93, 0.95, 0.96, 1); uv.push(0.5, 0.5);
+  pos.push(ringMeta[sections - 1].cx, ringMeta[sections - 1].cy, zTip - 0.02); col.push(0.57, 0.59, 0.62, 1); uv.push(0.5, 0.5);
   for (let pi = 0; pi < ringPts; pi++) {
     const pj = (pi + 1) % ringPts;
     idx.push(capRootIdx, pi, pj);
@@ -1320,27 +1321,79 @@ export class Truck {
     }
   }
 
-  /** Build soft radial under-chassis & tyre contact AO shadow planes so tractor & trailer NEVER float! */
+  /** Build tight oriented wheel/axle contact-AO decals so tractor & trailer NEVER float! */
   private buildChassisContactShadows(): void {
     const scene = this.scene;
-    // Phase-5c: reuse the shared contact-blob material (was a duplicate
-    // chassisContactAoMat with an identical radial gradient) — saves a
-    // material slot against the <90 budget.
+    // Phase-5c: reuse the shared contact-blob material (0 extra material slots).
     const mat = getContactBlobMaterial(scene);
 
-    const trShadow = MeshBuilder.CreateGround("contactShadow_tractor", { width: 3.15, height: 7.4 }, scene);
-    trShadow.position.set(0, 0.032, 1.48);
-    trShadow.material = mat;
-    trShadow.parent = this.tractorRoot;
-    trShadow.isPickable = false;
-    trShadow.receiveShadows = false;
+    // Phase 13 Commit 1: replace the muddy 3 m × 7.4 m radial blobs with tight
+    // per-wheel contact ovals + narrow axle soft-box strips, merged into the same
+    // 2 meshes (0 extra draws / 0 extra materials).
+    type Patch = { x: number; z: number; w: number; l: number; a: number };
+    const buildDecalMesh = (name: string, patches: Patch[], y: number): Mesh => {
+      const pos: number[] = [];
+      const norm: number[] = [];
+      const uv: number[] = [];
+      const cols: number[] = [];
+      const idx: number[] = [];
+      for (const p of patches) {
+        const b = pos.length / 3;
+        const hw = p.w * 0.5, hl = p.l * 0.5;
+        const corners: [number, number, number, number][] = [
+          [p.x - hw, p.z - hl, 0, 0],
+          [p.x + hw, p.z - hl, 1, 0],
+          [p.x + hw, p.z + hl, 1, 1],
+          [p.x - hw, p.z + hl, 0, 1],
+        ];
+        for (const [cx, cz, u, v] of corners) {
+          pos.push(cx, 0, cz);
+          norm.push(0, 1, 0);
+          uv.push(u, v);
+          cols.push(1, 1, 1, p.a);
+        }
+        idx.push(b, b + 2, b + 1, b, b + 3, b + 2);
+      }
+      const m = new Mesh(name, scene);
+      const vd = new VertexData();
+      vd.positions = pos; vd.normals = norm; vd.uvs = uv; vd.indices = idx;
+      vd.applyToMesh(m, false);
+      m.material = mat;
+      m.isPickable = false;
+      m.receiveShadows = false;
+      m.position.y = y;
+      return m;
+    };
 
-    const tlShadow = MeshBuilder.CreateGround("contactShadow_trailer", { width: 3.25, height: 13.2 }, scene);
-    tlShadow.position.set(0, 0.032, -5.65);
-    tlShadow.material = mat;
+    // Tractor: steer axle z=3.90 (±1.02), tag axle z=0.75 (±0.95), drive axle z=-0.62 (±0.95)
+    const tractorPatches: Patch[] = [
+      // Tight wheel contact ovals (slightly longer than wide, hugging tread footprint)
+      { x: -1.02, z: 3.90, w: 0.72, l: 1.16, a: 1 }, { x: 1.02, z: 3.90, w: 0.72, l: 1.16, a: 1 },
+      { x: -0.98, z: 0.75, w: 0.78, l: 1.12, a: 1 }, { x: 0.98, z: 0.75, w: 0.78, l: 1.12, a: 1 },
+      { x: -0.98, z: -0.62, w: 0.82, l: 1.18, a: 1 }, { x: 0.98, z: -0.62, w: 0.82, l: 1.18, a: 1 },
+      // Narrow oriented chassis/axle contact shadow strips bridging the axles
+      { x: 0, z: 3.90, w: 1.62, l: 0.62, a: 0.86 },
+      { x: 0, z: 0.75, w: 1.76, l: 0.58, a: 0.82 },
+      { x: 0, z: -0.62, w: 1.80, l: 0.64, a: 0.86 },
+      { x: 0, z: 1.64, w: 1.28, l: 3.20, a: 0.55 },
+    ];
+    const trShadow = buildDecalMesh("contactShadow_tractor", tractorPatches, 0.030);
+    trShadow.parent = this.tractorRoot;
+    trShadow.metadata = { ...(trShadow.metadata ?? {}), contactAoKind: "wheel-axle-tight", patchCount: tractorPatches.length };
+
+    // Trailer: tri-axle z=-6.10, -7.40, -8.70 (±1.03) + narrow landing/underbody strip
+    const trailerPatches: Patch[] = [];
+    for (const az of [-6.10, -7.40, -8.70]) {
+      trailerPatches.push(
+        { x: -1.03, z: az, w: 0.78, l: 1.16, a: 1 },
+        { x: 1.03, z: az, w: 0.78, l: 1.16, a: 1 },
+        { x: 0, z: az, w: 1.82, l: 0.56, a: 0.82 },
+      );
+    }
+    trailerPatches.push({ x: 0, z: -7.40, w: 1.18, l: 3.60, a: 0.48 });
+    const tlShadow = buildDecalMesh("contactShadow_trailer", trailerPatches, 0.030);
     tlShadow.parent = this.trailerRoot;
-    tlShadow.isPickable = false;
-    tlShadow.receiveShadows = false;
+    tlShadow.metadata = { ...(tlShadow.metadata ?? {}), contactAoKind: "wheel-axle-tight", patchCount: trailerPatches.length };
   }
 
   /**
@@ -1461,15 +1514,15 @@ export class Truck {
       srcMat.name = `hero_${key}`;
       srcMat.maxSimultaneousLights = 6;
       if (key === "TruckClearcoatPaint") {
-        // Phase-5c paint roll-off: slightly rougher base + softer clearcoat +
-        // lower env so white cab/roofs highlight-roll instead of clipping
-        // to pure white under ACES (sun vs hemisphere rebalance in pipeline).
-        srcMat.metallic = 0.10;
-        srcMat.roughness = 0.46;
+        // Phase-5c/13 paint roll-off: slightly rougher base + softer clearcoat +
+        // lower env so white cab/roofs highlight-roll instead of clipping to
+        // chalky blown-out white under ACES direct sun.
+        srcMat.metallic = 0.08;
+        srcMat.roughness = 0.52;
         srcMat.clearCoat.isEnabled = true;
-        srcMat.clearCoat.intensity = 0.85;
-        srcMat.clearCoat.roughness = 0.17;
-        srcMat.environmentIntensity = 1.02;
+        srcMat.clearCoat.intensity = 0.62;
+        srcMat.clearCoat.roughness = 0.20;
+        srcMat.environmentIntensity = 0.88;
       } else if (key === "TruckMetallic") {
         // Brushed aluminium / chrome: brighter polished rims & tanks with a
         // whisper of emissive lift so deep-dished rims never read as holes.
@@ -1655,7 +1708,12 @@ export class Truck {
     if (!this.cabPaintMesh || !this.cabPaintBaseColors) return;
 
     const spec = getPaintSpec(paintId);
-    const [pr, pg, pb] = this.hexToLinearRgb(spec.primaryHex);
+    const rawPrimary = this.hexToLinearRgb(spec.primaryHex);
+    // Phase 13 Commit 1: tame chalky blown-out white cab albedo under direct sun (still reads white/pastel).
+    const sunAlbedoScale = 0.82;
+    const pr = rawPrimary[0] * sunAlbedoScale;
+    const pg = rawPrimary[1] * sunAlbedoScale;
+    const pb = rawPrimary[2] * sunAlbedoScale;
     let accentHex = spec.accentHex;
     const trimCol = Color3.FromHexString(this.modelTrimHex);
     const trimHex = "#" + trimCol.toHexString().slice(1);
@@ -2180,6 +2238,9 @@ export class Truck {
     flatbedKits: { key: string; name: string; vertices: number; triangles: number; metadata: Record<string, unknown> }[];
     containerRibs: number;
     tipperHeapRows: number;
+    cabPaintSunScale: number;
+    cabPaintRoughness: number;
+    windBladeDarkGrey: boolean;
   } {
     const verts = (m: Mesh | null | undefined) => (m ? m.getTotalVertices() : 0);
     const tris = (m: Mesh | null | undefined) => (m ? Math.round(m.getTotalIndices() / 3) : 0);
@@ -2238,6 +2299,9 @@ export class Truck {
       flatbedKits,
       containerRibs: Number((container?.metadata as { corrugatedRibs?: number } | null)?.corrugatedRibs ?? 0),
       tipperHeapRows: Number((tipper?.metadata as { heapRows?: number } | null)?.heapRows ?? 0),
+      cabPaintSunScale: 0.82,
+      cabPaintRoughness: 0.52,
+      windBladeDarkGrey: true,
     };
   }
 

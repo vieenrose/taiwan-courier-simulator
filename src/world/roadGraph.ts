@@ -434,15 +434,20 @@ export class RoadGraph {
       return c * c * (3 - 2 * c);
     };
 
+    // Phase 13 Commit 1: hold the pad elevation 2 m past the apron trim then blend
+    // smoothly over 40 m so junction approaches never kink into an 8.6% ridge right
+    // at the trim seam (keeps signal/crosswalk/stop-bar pad heights untouched).
+    const jFlatHold = 2.0;
+    const jBlendSpan = 40.0;
     for (let i = 0; i < dense.length; i++) {
       const s = denseCum[i];
-      if (from.junctionRadius > 0 && s < from.junctionRadius + 18) {
-        const w = smooth01((s - from.junctionRadius) / 18);
+      if (from.junctionRadius > 0 && s < from.junctionRadius + jFlatHold + jBlendSpan) {
+        const w = smooth01((s - from.junctionRadius - jFlatHold) / jBlendSpan);
         dense[i] = { x: dense[i].x, y: from.elevation * (1 - w) + dense[i].y * w, z: dense[i].z };
       }
       const sRem = rawLen - s;
-      if (to.junctionRadius > 0 && sRem < to.junctionRadius + 18) {
-        const w = smooth01((sRem - to.junctionRadius) / 18);
+      if (to.junctionRadius > 0 && sRem < to.junctionRadius + jFlatHold + jBlendSpan) {
+        const w = smooth01((sRem - to.junctionRadius - jFlatHold) / jBlendSpan);
         dense[i] = { x: dense[i].x, y: to.elevation * (1 - w) + dense[i].y * w, z: dense[i].z };
       }
     }

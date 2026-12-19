@@ -38,10 +38,12 @@ export function getContactBlobMaterial(scene: Scene): StandardMaterial {
   return MaterialRegistry.forScene(scene).getOrCreate("contactBlobMat", () => {
     const tex = canvasTexture(scene, "contactBlobTex", 128, 128, (ctx, w, h) => {
       ctx.clearRect(0, 0, w, h);
-      const g = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.10, w * 0.5, h * 0.5, w * 0.48);
-      g.addColorStop(0.0, "rgba(5,7,10,0.85)");
-      g.addColorStop(0.55, "rgba(7,9,13,0.62)");
-      g.addColorStop(0.82, "rgba(9,11,15,0.20)");
+      const g = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.06, w * 0.5, h * 0.5, w * 0.48);
+      // Phase 13 Commit 1: tight contact occlusion (was a smoky broad gradient).
+      g.addColorStop(0.0, "rgba(5,7,10,0.82)");
+      g.addColorStop(0.38, "rgba(7,9,13,0.46)");
+      g.addColorStop(0.68, "rgba(9,11,15,0.14)");
+      g.addColorStop(0.88, "rgba(9,11,15,0.02)");
       g.addColorStop(1.0, "rgba(9,11,15,0)");
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w, h);
@@ -57,7 +59,7 @@ export function getContactBlobMaterial(scene: Scene): StandardMaterial {
     mat.disableLighting = true;
     mat.disableDepthWrite = true;
     mat.backFaceCulling = false;
-    mat.alpha = 0.9;
+    mat.alpha = 0.78;
     mat.fogEnabled = true;
     return mat;
   });

@@ -863,6 +863,11 @@ export class ChunkStreamer {
   private p12FuelEntryFillets = 0;
   private p12LegacyShedPurged = 0;
   private p12DebugWhitePurged = 0;
+  // Phase 13 Commit 1 telemetry
+  private p12SeamStepM = 0;
+  private p13UtilityWallSupportLoops = 0;
+  private p13PortOfficeFlatShaded = false;
+  private p13GarageBayPlaqueCount = 0;
 
   // Phase 8: clean glowing additive perimeter frame + corner guide pylons
   // (removed stray ground ring, animated chevrons & floating yard grates).
@@ -956,17 +961,8 @@ export class ChunkStreamer {
     const reg = MaterialRegistry.forScene(scene);
     // Shares the existing depotLampWarm emissive material for the eave strip (0 extra slots).
     const warmMat = reg.getSolid("depotLampWarm", "#fff0c4", { emissive: "#ffd77a" });
-    // Crisp warm floating bay hologram material (subtle, never an opaque floor slab).
-    const bayMat = reg.getOrCreate("ownedGarageBayMat", () => {
-      const m = new StandardMaterial("ownedGarageBayMat", scene);
-      m.diffuseColor = new Color3(1.0, 0.84, 0.54);
-      m.emissiveColor = new Color3(0.95, 0.68, 0.26);
-      m.specularColor = new Color3(0, 0, 0);
-      m.alpha = 0.68;
-      m.backFaceCulling = false;
-      m.disableLighting = true;
-      return m;
-    });
+    // Phase 13 Commit 1: clean SignAtlas bay-number plaques replace the tangled
+    // floating wireframe/chevron glyphs above the 3 bays (0 extra materials).
     const atlas = SignAtlas.forScene(scene);
     const spec = P11_HEAVY_GARAGE;
     const bayOffs = garageBayOffsets();
@@ -1043,29 +1039,24 @@ export class ChunkStreamer {
         merged.parent = root;
       }
 
-      // 1→3 floating holographic portal markers (small glowing chevron frames above each bay,
-      // replacing the old opaque bright-orange floor slabs!).
+      // 1→3 clean bay-number plaques hung under the portal header beam (replaces the
+      // previous suspended chevron-wireframe glyph tangle; shares the SignAtlas material).
       const bays: Mesh[] = [];
       bayOffs.forEach((df, i) => {
-        const mkBar = (tag: string, lx: number, ly: number, lz: number, w: number, h: number, d: number): Mesh => {
-          const m = MeshBuilder.CreateBox(`ownedGarageBay_${dep.id}_${i + 1}_${tag}`, { width: w, height: h, depth: d }, scene);
-          m.position.copyFrom(place(gl.f + df + lx, frontO - 0.92 + lz, baseLy + spec.doorHeightM - 0.34 + ly));
-          m.rotation.y = yaw;
-          return m;
-        };
-        const top = mkBar("top", 0, 0.20, 0, 1.9, 0.08, 0.06);
-        const left = mkBar("l", -0.92, 0, 0, 0.08, 0.42, 0.06);
-        const right = mkBar("r", 0.92, 0, 0, 0.08, 0.42, 0.06);
-        const chevL = mkBar("cl", -0.22, -0.18, 0, 0.42, 0.055, 0.05);
-        const chevR = mkBar("cr", 0.22, -0.18, 0, 0.42, 0.055, 0.05);
-        chevL.rotation.z = 0.56;
-        chevR.rotation.z = -0.56;
-        const bay = Mesh.MergeMeshes([top, left, right, chevL, chevR], true, true, undefined, false, false)!;
-        bay.name = `ownedGarageBay_${dep.id}_${i + 1}`;
-        bay.material = bayMat;
+        const bay = MeshBuilder.CreatePlane(`ownedGarageBay_${dep.id}_${i + 1}`, { width: 0.92, height: 0.58 }, scene);
+        bay.position.copyFrom(place(gl.f + df, frontO - 0.36, baseLy + spec.doorHeightM - 0.26));
+        bay.rotation.y = Math.atan2(outX, outZ);
         bay.isPickable = false;
-        bay.receiveShadows = false;
         bay.parent = root;
+        atlas.applySlot(bay, `garageBayNum:${i + 1}`, (ctx, w, h) => {
+          ctx.fillStyle = "#10394c"; ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 10; ctx.strokeRect(6, 6, w - 12, h - 12);
+          ctx.fillStyle = "#fff6da";
+          ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.font = "900 94px system-ui,sans-serif";
+          ctx.fillText(String(i + 1), w * 0.5, h * 0.53);
+        });
+        bay.computeWorldMatrix(true);
         bay.setEnabled(false);
         bays.push(bay);
       });
@@ -2197,6 +2188,8 @@ export class ChunkStreamer {
         this.p12DirectionSignPosts += jb.phase11.directionSignPosts ?? 0;
         this.p12PocketLabels += jb.phase11.pocketLabels ?? 0;
         this.p12ThermoplasticArrows += jb.phase11.thermoplasticArrows ?? 0;
+        this.p12SeamStepM = Math.max(this.p12SeamStepM, jb.phase11.seamStepM ?? 0);
+        this.p12RampMaxStepM = Math.max(this.p12RampMaxStepM, jb.phase11.rampMaxStepM ?? 0);
       }
     }
 
@@ -3022,10 +3015,21 @@ export class ChunkStreamer {
         for (const [sf, so, ly, tint, ry] of stacks) {
           addTexturedCargo("quayCtr", sf, so, ly + 1.35, 6.0, 2.42, 2.58, tint, ry);
         }
-        // Port administration/CFS office near landward corner (grounded 1:1 two-storey block)
-        addSolid("portOffice", -25.5, -4.5, 3.4, 7.2, 4.4, 6.6, "#c9d0d2");
-        addSolid("portOfficeRoof", -25.5, -4.5, 6.85, 7.8, 4.9, 0.28, "#5f7078", { casts: false });
+        // Port administration/CFS office near landward corner (grounded 1:1 two-storey block).
+        // Phase 13 Commit 1: split into two storey bands + supporting corner pilasters, sill/floor
+        // bands and parapet loops (all flat-shaded, merged into the existing vertex-color solid mesh
+        // -> 0 extra draws / 0 extra materials; kills stretched-quad diagonal normal banding).
+        addSolid("portOfficeLower", -25.5, -4.5, 1.78, 7.2, 4.4, 3.12, "#c9d0d2");
+        addSolid("portOfficeUpper", -25.5, -4.5, 4.98, 7.0, 4.28, 3.12, "#c2cacd");
+        addSolid("portOfficeFloorBand", -25.5, -4.5, 3.38, 7.36, 4.56, 0.20, "#9fa9ad", { casts: false });
+        for (const [sf, so] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+          addSolid(`portOfficePilaster_${sf}_${so}`, -25.5 + sf * 3.52, -4.5 + so * 2.12, 3.36, 0.26, 0.26, 6.42, "#d2d9db", { casts: false });
+        }
+        addSolid("portOfficeRoofParapet", -25.5, -4.5, 6.66, 7.42, 4.62, 0.36, "#aab3b6", { casts: false });
+        addSolid("portOfficeRoof", -25.5, -4.5, 6.87, 7.8, 4.9, 0.26, "#5f7078", { casts: false });
         addSolid("portOfficePlinth", -25.5, -4.5, 0.35, 7.4, 4.6, 0.7, "#8f979a", { casts: false });
+        this.p13UtilityWallSupportLoops = 4 + 3; // 4 pilasters, 2 storey bands + parapet loop
+        this.p13PortOfficeFlatShaded = true;
         for (let wf = 0; wf < 2; wf++) {
           addSolid(`portOfficeWinFront${wf}`, -25.5, -6.73, 2.1 + wf * 2.8, 4.6, 0.06, 1.05, "#2b4150", { casts: false });
           addSolid(`portOfficeWinBack${wf}`, -25.5, -2.27, 2.1 + wf * 2.8, 4.6, 0.06, 1.05, "#2b4150", { casts: false });
@@ -3291,7 +3295,7 @@ export class ChunkStreamer {
           addTruckPart(`wheel_${wz}_${ws}`, ws * 1.02, 0.42, 0.4 + wz, 0.28, 0.78, 0.78, "#171a1e");
         }
         // Soft contact shadow blob under static truck
-        const blob = MeshBuilder.CreateGround(`contactShadow_${dep.id}_truck${ti}`, { width: 3.0, height: 7.4 }, scene);
+        const blob = MeshBuilder.CreateGround(`contactShadow_${dep.id}_truck${ti}`, { width: 2.35, height: 6.6 }, scene);
         blob.position.set(base.x + fw.x * 0.5, y + 0.066, base.z + fw.z * 0.5);
         blob.rotation.y = tyaw;
         blob.material = getContactBlobMaterial(scene);
@@ -5267,6 +5271,11 @@ export class ChunkStreamer {
       junctionPadVertices: this.p12JunctionPadVertices,
       rampBlendM: this.p12RampBlendM,
       rampMaxStepM: +this.p12RampMaxStepM.toFixed(4),
+      junctionSeamStepM: +this.p12SeamStepM.toFixed(5),
+      junctionPadSkirtRing: true,
+      utilityWallSupportLoops: this.p13UtilityWallSupportLoops,
+      portOfficeFlatShaded: this.p13PortOfficeFlatShaded,
+      garageBayPlaques: [...this.garageOverlay.values()].reduce((a, g) => a + g.bays.length, 0),
       directionSignPosts: this.p12DirectionSignPosts,
       pocketLabels: this.p12PocketLabels,
       thermoplasticArrows: this.p12ThermoplasticArrows,

@@ -342,14 +342,16 @@ function drawWindBlade(ctx: Ctx2D): void {
     [26, 41.2],
     [14, 42.0],
   ];
+  // Phase 13 Commit 1: match the actual hauled dark-grey composite blade on yellow cradles
+  // (was a bright white rounded blade that clashed with the 3D flatbed cargo mesh).
   const bgrad = ctx.createLinearGradient(0, 22, 0, 43);
-  bgrad.addColorStop(0, "#ffffff");
-  bgrad.addColorStop(0.44, "#e7eff2");
-  bgrad.addColorStop(0.78, "#c3d2d9");
-  bgrad.addColorStop(1, "#97abb5");
-  poly(ctx, blade, bgrad, "rgba(255,255,255,0.72)", 0.7);
+  bgrad.addColorStop(0, "#7b8792");
+  bgrad.addColorStop(0.44, "#5e6a74");
+  bgrad.addColorStop(0.78, "#46515a");
+  bgrad.addColorStop(1, "#323b42");
+  poly(ctx, blade, bgrad, "rgba(190,205,216,0.55)", 0.7);
   // Subtle structural spar line + green tip band
-  ctx.strokeStyle = "rgba(110,138,150,0.55)";
+  ctx.strokeStyle = "rgba(160,178,190,0.45)";
   ctx.lineWidth = 0.8;
   ctx.beginPath();
   ctx.moveTo(18, 37.0);
@@ -359,15 +361,15 @@ function drawWindBlade(ctx: Ctx2D): void {
   // Root metal pitch hub ring
   ctx.beginPath();
   ctx.ellipse(94.2, 29.6, 2.5, 5.2, 0.1, 0, Math.PI * 2);
-  ctx.fillStyle = "#56646e";
+  ctx.fillStyle = "#3a434a";
   ctx.fill();
-  ctx.strokeStyle = "#c9d5dc";
+  ctx.strokeStyle = "#9aa8b1";
   ctx.lineWidth = 0.8;
   ctx.stroke();
   // Yellow transport cradles (3) + orange straps
   for (const cx of [26, 53, 80]) {
-    poly(ctx, [[cx - 4.6, 47.6], [cx - 2.4, 36.4], [cx + 2.4, 36.4], [cx + 4.6, 47.6]], "#d7a41d", "rgba(255,226,133,0.6)", 0.6);
-    fillRR(ctx, cx - 2.8, 35.2, 5.6, 2.0, 0.6, "#f1c232");
+    poly(ctx, [[cx - 4.6, 47.6], [cx - 2.4, 36.4], [cx + 2.4, 36.4], [cx + 4.6, 47.6]], "#e6b41f", "rgba(255,230,140,0.75)", 0.7);
+    fillRR(ctx, cx - 2.8, 35.2, 5.6, 2.0, 0.6, "#f4c83b");
     // orange ratchet strap
     fillRR(ctx, cx - 0.7, 24.0, 1.6, 23.4, 0.4, "#e27f1f");
     fillRR(ctx, cx - 1.5, 32.0, 4.2, 1.9, 0.4, "#333b42");

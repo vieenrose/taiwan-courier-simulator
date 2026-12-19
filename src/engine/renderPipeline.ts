@@ -386,11 +386,14 @@ export async function createRenderPipeline(
     csm.cascadeBlendPercentage = 0.14;
     csm.shadowMaxZ = shadowDistanceM;
     csm.autoCalcDepthBounds = false;
-    csm.depthClamp = true;
-    csm.bias = 0.00045;
-    csm.normalBias = 0.015;
+    // Phase 13 Commit 1: disable depthClamp + slightly larger normal/bias and PCF
+    // medium filtering to eliminate diagonal shadow-acne sawteeth on tall building
+    // walls (Hualien port utility block) while keeping contact shadows crisp.
+    csm.depthClamp = false;
+    csm.bias = 0.0008;
+    csm.normalBias = 0.04;
     csm.usePercentageCloserFiltering = true;
-    csm.filteringQuality = ShadowGenerator.QUALITY_LOW;
+    csm.filteringQuality = 2;
     // Deep crisp directional shadow occlusion while bounced hemi keeps shadowed cliffs/portals legible!
     csm.darkness = 0.06;
     csm.setTransparencyShadow(true);

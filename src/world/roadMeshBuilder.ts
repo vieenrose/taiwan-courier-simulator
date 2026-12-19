@@ -786,6 +786,33 @@ export function buildRoadEdgeSlice(
   const shW = edge.shoulderWidth;
   const variant = asphaltVariantForEdge(edge);
 
+  // Phase 13 Commit 1: exact 12 m junction approach blend. The apron at trimStart /
+  // trimEnd sits at node.elevation + 0.03; blend the ribbon from that exact pad height
+  // to the graded edge profile over 12 m with a C1 ease so there is zero seam step,
+  // no tilted-normal lighting crease and no abrupt ramp kink at the zebra crossing.
+  const fromNode = graph.getNode(edge.fromNode);
+  const toNode = graph.getNode(edge.toNode);
+  const fromJct = (fromNode?.junctionRadius ?? 0) > 0 && edge.trimStart > 0;
+  const toJct = (toNode?.junctionRadius ?? 0) > 0 && edge.trimEnd > 0;
+  const J_BLEND_M = 12;
+  const smooth01 = (t: number) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
+  const junctionBlendFactor = (sVal: number): number => {
+    let f = 1;
+    if (fromJct) f = Math.min(f, smooth01((sVal - edge.trimStart) / J_BLEND_M));
+    if (toJct) f = Math.min(f, smooth01((edge.length - edge.trimEnd - sVal) / J_BLEND_M));
+    return f;
+  };
+  const blendedY = (sVal: number, sampleY: number): number => {
+    let nodeElev: number | null = null;
+    if (fromJct && sVal - edge.trimStart < J_BLEND_M) nodeElev = fromNode!.elevation;
+    if (toJct && (edge.length - edge.trimEnd) - sVal < J_BLEND_M) {
+      nodeElev = nodeElev === null ? toNode!.elevation : Math.min(nodeElev, toNode!.elevation);
+    }
+    if (nodeElev === null) return sampleY;
+    const f = junctionBlendFactor(sVal);
+    return nodeElev * (1 - f) + sampleY * f;
+  };
+
   // 1) Main Asphalt Ribbon (elevated +0.03 m above graded roadbed so terrain never clips through!)
   {
     const n = sliceSamples.length;
@@ -793,16 +820,25 @@ export function buildRoadEdgeSlice(
     const norm = new Float32Array(n * 2 * 3);
     const uv = new Float32Array(n * 2 * 2);
     const idx: number[] = [];
+    // Precompute blended centreline Y & smooth longitudinal grade for clean normals.
+    const sampleY: number[] = sliceSamples.map((sm) => blendedY(sm.s, sm.y));
+    const sampleGrade: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+      const ds = Math.max(0.01, sliceSamples[b].s - sliceSamples[a].s);
+      sampleGrade.push((sampleY[b] - sampleY[a]) / ds);
+    }
 
     for (let i = 0; i < n; i++) {
       const s = sliceSamples[i];
+      const baseY = sampleY[i];
       const bankDy = Math.sin(s.bankAngle) * hw;
       // Left edge (index 2*i) and Right edge (index 2*i+1)
       const lx = s.x + s.lx * hw;
-      const ly = s.y + 0.03 + bankDy;
+      const ly = baseY + 0.03 + bankDy;
       const lz = s.z + s.lz * hw;
       const rx = s.x + s.rx * hw;
-      const ry = s.y + 0.03 - bankDy;
+      const ry = baseY + 0.03 - bankDy;
       const rz = s.z + s.rz * hw;
 
       const vL = i * 2;
@@ -810,10 +846,11 @@ export function buildRoadEdgeSlice(
       pos[vL * 3] = lx; pos[vL * 3 + 1] = ly; pos[vL * 3 + 2] = lz;
       pos[vR * 3] = rx; pos[vR * 3 + 1] = ry; pos[vR * 3 + 2] = rz;
 
-      // Surface normal tilted gently with pitch & bank
-      const nx = -s.tx * s.ty;
-      const ny = Math.max(0.5, Math.sqrt(Math.max(0.01, 1 - s.ty * s.ty)));
-      const nz = -s.tz * s.ty;
+      // Surface normal tilted gently with the blended pitch & bank (flat at pad seam)
+      const ty = sampleGrade[i];
+      const nx = -s.tx * ty;
+      const ny = Math.max(0.5, Math.sqrt(Math.max(0.01, 1 - ty * ty)));
+      const nz = -s.tz * ty;
       const nl = Math.hypot(nx, ny, nz) || 1;
       norm[vL * 3] = nx / nl; norm[vL * 3 + 1] = ny / nl; norm[vL * 3 + 2] = nz / nl;
       norm[vR * 3] = nx / nl; norm[vR * 3 + 1] = ny / nl; norm[vR * 3 + 2] = nz / nl;
@@ -875,6 +912,7 @@ export function buildRoadEdgeSlice(
         const s = shSamples[i];
         const nxDir = side === 1 ? s.lx : s.rx;
         const nzDir = side === 1 ? s.lz : s.rz;
+        const shBaseY = blendedY(s.s, s.y);
         const bankDy = (side === 1 ? 1 : -1) * Math.sin(s.bankAngle) * hw;
         const vCoord = s.s / 10;
         const prof = [...profBase];
@@ -900,7 +938,7 @@ export function buildRoadEdgeSlice(
           const chunkH = tx2 >= tz2
             ? h00 + tx2 * (h10 - h00) + tz2 * (h11 - h10)
             : h00 + tx2 * (h11 - h01) + tz2 * (h01 - h00);
-          return chunkH - tuck - s.y - bankDy;
+          return chunkH - tuck - shBaseY - bankDy;
         };
         // Phase 8: keep the outer shoulder band slightly ABOVE the exact terrain chunk
         // surface out to a smooth 15 m-grid-following edge (fixes sawtooth teeth where the
@@ -917,7 +955,7 @@ export function buildRoadEdgeSlice(
         prof.push([shW + 0.90, skRaw !== null ? skRaw : fadeDy - 0.3, 1.3, 0.72, 0.74, 0.64]);
         for (const [latOff, dy, uC, tr, tg, tb] of prof) {
           const lat = hw + latOff;
-          pos.push(s.x + nxDir * lat, s.y + dy + bankDy, s.z + nzDir * lat);
+          pos.push(s.x + nxDir * lat, shBaseY + dy + bankDy, s.z + nzDir * lat);
           norm.push(0, 1, 0);
           uv.push(uC, vCoord);
           cols.push(tr, tg, tb, 1);
@@ -1252,6 +1290,7 @@ export function buildJunctionBundle(
   phase11: {
     isFourWay: boolean; crosswalkBars: number; leftTurnArrows: number; leftTurnPockets: number;
     padYStdDev?: number; padVertices?: number; rampBlendM?: number; rampMaxStepM?: number;
+    padSkirtRing?: boolean; seamStepM?: number;
     directionSignPosts?: number; pocketLabels?: number; thermoplasticArrows?: number;
   };
 } {
@@ -1318,6 +1357,52 @@ export function buildJunctionBundle(
     else idx.push(0, b, a);
   }
 
+  // Phase 12 WP12.2: junction apron grade telemetry (flat interior pad Y variance <= 0.015 m).
+  // Measured strictly over the top pad vertices (before adding the perimeter skirt ring).
+  let padYSum = 0, padYCount = 0;
+  for (let i = 1; i < pos.length; i += 3) { padYSum += pos[i]; padYCount++; }
+  const padYMean = padYCount > 0 ? padYSum / padYCount : y;
+  let padYVar = 0;
+  for (let i = 1; i < pos.length; i += 3) { const d = pos[i] - padYMean; padYVar += d * d; }
+  const padYStdDev = padYCount > 0 ? Math.sqrt(padYVar / padYCount) : 0;
+  let rampMaxStepM = 0;
+  for (const adj of connected) {
+    const e = adj.edge;
+    const isStart = adj.direction === 1;
+    const trimS = isStart ? e.trimStart : e.length - e.trimEnd;
+    const dirOut = isStart ? 1 : -1;
+    let prevY = graph.sampleEdgeAtS(e, trimS).y;
+    for (let m = 3; m <= 12; m += 3) {
+      const sM = Math.max(0, Math.min(e.length, trimS + dirOut * m));
+      const yM = graph.sampleEdgeAtS(e, sM).y;
+      rampMaxStepM = Math.max(rampMaxStepM, Math.abs(yM - prevY) / 3);
+      prevY = yM;
+    }
+  }
+  // Phase 13 Commit 1: close the 21 cm apron slab edge into terrain with an inward-tucked
+  // perimeter skirt ring in the same mesh (0 extra draws / 0 extra materials, no floating lip).
+  {
+    const topRingStart = 1;
+    const topRingCount = poly.length;
+    const skirtBase = pos.length / 3;
+    const skirtDrop = 0.72;
+    for (let i = 0; i < topRingCount; i++) {
+      const pi = topRingStart + i;
+      pos.push(pos[pi * 3], y - skirtDrop, pos[pi * 3 + 2]);
+      norm.push(norm[pi * 3], norm[pi * 3 + 1], norm[pi * 3 + 2]);
+      uv.push(uv[pi * 2], uv[pi * 2 + 1]);
+    }
+    for (let i = 0; i < topRingCount; i++) {
+      const a = topRingStart + i;
+      const b = topRingStart + ((i + 1) % topRingCount);
+      const sa = skirtBase + i;
+      const sb = skirtBase + ((i + 1) % topRingCount);
+      // Double-wound side skirt so it reads from both ground sides without culling holes.
+      idx.push(a, sa, sb, a, sb, b);
+      idx.push(a, sb, sa, a, b, sb);
+    }
+  }
+
   const apron = new Mesh(`jctApron_${node.id}_roadMesh`, scene);
   const vd = new VertexData();
   vd.positions = pos;
@@ -1331,28 +1416,6 @@ export function buildJunctionBundle(
   apron.computeWorldMatrix(true);
   apron.freezeWorldMatrix();
   meshes.push(apron);
-
-  // Phase 12 WP12.2: junction apron grade telemetry (flat interior pad Y variance <= 0.015 m)
-  let padYSum = 0, padYCount = 0;
-  for (let i = 1; i < pos.length; i += 3) { padYSum += pos[i]; padYCount++; }
-  const padYMean = padYCount > 0 ? padYSum / padYCount : y;
-  let padYVar = 0;
-  for (let i = 1; i < pos.length; i += 3) { const d = pos[i] - padYMean; padYVar += d * d; }
-  const padYStdDev = padYCount > 0 ? Math.sqrt(padYVar / padYCount) : 0;
-  let rampMaxStepM = 0;
-  for (const adj of connected) {
-    const e = adj.edge;
-    const isStart = adj.direction === 1;
-    const trimS = isStart ? e.trimStart : e.length - e.trimEnd;
-    const dirOut = isStart ? 1 : -1;
-    let prevY = node.elevation;
-    for (let m = 3; m <= 12; m += 3) {
-      const sM = Math.max(0, Math.min(e.length, trimS + dirOut * m));
-      const yM = graph.sampleEdgeAtS(e, sM).y;
-      rampMaxStepM = Math.max(rampMaxStepM, Math.abs(yM - prevY) / 3);
-      prevY = yM;
-    }
-  }
 
   // Crisp stop bars + Taiwan bilingual green cantilever direction signs on approaching branches
   const signAtlas = SignAtlas.forScene(scene);
@@ -1627,6 +1690,12 @@ export function buildJunctionBundle(
       isFourWay, crosswalkBars: p11CrosswalkBars, leftTurnArrows: p11LeftTurnArrows, leftTurnPockets: p11LeftTurnPockets,
       padYStdDev: +padYStdDev.toFixed(5), padVertices: padYCount,
       rampBlendM: 12, rampMaxStepM: +rampMaxStepM.toFixed(4),
+      padSkirtRing: true,
+      seamStepM: +Math.max(...connected.map((adj) => {
+        const e = adj.edge;
+        const trimS = adj.direction === 1 ? e.trimStart : e.length - e.trimEnd;
+        return Math.abs(graph.sampleEdgeAtS(e, trimS).y - node.elevation);
+      })).toFixed(5),
       directionSignPosts: p11DirectionSignPosts, pocketLabels: p11PocketLabels,
       thermoplasticArrows: p11ThermoplasticArrows,
     },
