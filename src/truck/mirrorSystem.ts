@@ -19,6 +19,7 @@ import { QUALITY, IS_LOW, type Quality } from "../quality";
 import type { Truck } from "../truck";
 import { EXTERNAL_MIRROR_MOUNTS } from "../truck";
 import type { World } from "../world";
+import { computeMirrorExposure, computeMirrorAmbientFloor } from "../world/phase13Specs";
 
 export type MirrorChannelId = "leftMain" | "rightMain" | "leftWide" | "rightWide";
 export type HudMirrorMode = "off" | "both" | "right";
@@ -312,9 +313,9 @@ export class MirrorSystem {
         prevSun = sun?.intensity ?? 0;
         lightList.length = 0;
         const n = Math.max(0, Math.min(1, this.nightFactor));
-        const exp = 1.0 + n * 0.45 + Math.min(1, this.rainIntensity) * 0.06;
+        const exp = computeMirrorExposure(n, this.rainIntensity);
         this.mirrorExposure = exp;
-        this.ambientFloor = Math.max(prevAmbientR, 0.010 + 0.032 * n);
+        this.ambientFloor = Math.max(prevAmbientR, computeMirrorAmbientFloor(n));
         this.envFloor = Math.max(prevEnv, 0.05 + 0.07 * n);
         if (n > 0.04) {
           this.scene.ambientColor.set(
@@ -462,7 +463,7 @@ export class MirrorSystem {
     if (typeof opts.rainIntensity === "number" && Number.isFinite(opts.rainIntensity)) {
       this.rainIntensity = Math.max(0, Math.min(1, opts.rainIntensity));
     }
-    this.mirrorExposure = 1.0 + this.nightFactor * 0.45 + this.rainIntensity * 0.06;
+    this.mirrorExposure = computeMirrorExposure(this.nightFactor, this.rainIntensity);
     const showHud = opts.started && !opts.photoMode && this.hudMode !== "off";
     const need3DMirrors = this.config.enabled3D && (opts.cameraMode === "cab" || opts.cameraMode === "leanout");
     const needAnyRtt = opts.started && (need3DMirrors || showHud);

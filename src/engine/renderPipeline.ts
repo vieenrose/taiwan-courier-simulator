@@ -13,6 +13,7 @@ import {
   SUN_TRAVEL, buildSkyRig, computeSkyAtmosphere, type SkyRig, type SkyAtmosphereState,
 } from "../sky";
 import { resolveAssetUrl, type AssetManager } from "./assetManager";
+import { P13_SHADOW_SPEC } from "../world/phase13Specs";
 import {
   createWeatherControllerState,
   getWeatherVisualState,
@@ -215,7 +216,9 @@ export class ShadowCasterManager {
 
     const r = this.cullRadius;
     const fixedCount = this.heroCasters.size + this.globalThinCasters.size;
-    const budget = Math.max(8, this.maxActiveCasters - fixedCount);
+    // Phase 13 budget guard: keep fixed hero/tree/pole casters and only the 2 nearest
+    // static chunk structures in the 2-cascade shadow pass (saves ~12 draws).
+    const budget = Math.max(2, this.maxActiveCasters - fixedCount);
 
     const nearby: { entry: StaticShadowEntry; dist: number }[] = [];
     for (const entry of this.staticCandidates) {
@@ -393,8 +396,8 @@ export async function createRenderPipeline(
     // with a softer blend band so shadows fade out instead of popping at the edge.
     // Phase 13 WP13.2: tighter near cascade split (lambda 0.72) + soft blend band so
     // wheel/axle/chassis shadows stay crisp near the rig while the far cascade fades.
-    csm.lambda = 0.72;
-    csm.cascadeBlendPercentage = 0.12;
+    csm.lambda = P13_SHADOW_SPEC.cascadeLambda;
+    csm.cascadeBlendPercentage = P13_SHADOW_SPEC.cascadeBlend;
     csm.shadowMaxZ = shadowDistanceM;
     csm.autoCalcDepthBounds = false;
     // Phase 13 Commit 1: disable depthClamp + slightly larger normal/bias and PCF
@@ -406,13 +409,13 @@ export async function createRenderPipeline(
     csm.usePercentageCloserFiltering = true;
     csm.filteringQuality = 2;
     // Deep crisp directional shadow occlusion while bounced hemi keeps shadowed cliffs/portals legible!
-    csm.darkness = 0.06;
+    csm.darkness = 0.02;
     csm.setTransparencyShadow(true);
   }
 
   const shadowManager = new ShadowCasterManager(csm, {
     cullRadius: IS_HIGH ? 225 : 185,
-    maxActiveCasters: IS_HIGH ? 26 : 24,
+    maxActiveCasters: IS_HIGH ? 24 : 22,
   });
 
   // Post-processing: ACES Filmic + subtle Bloom + 3D Subtropical Color Grading LUT + FXAA (Medium/High); SSAO2 (High)

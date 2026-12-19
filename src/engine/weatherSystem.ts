@@ -281,7 +281,7 @@ export class WeatherRainSystem {
       const svd = new VertexData();
       svd.positions = sp; svd.normals = sn; svd.uvs = suv; svd.indices = sidx;
       svd.applyToMesh(sideMesh, false);
-      const sideMat = this.createRefractionMaterial("sideWindowRainStreakMat", wsTex);
+      const sideMat = this.createRefractionMaterial("sideWindowRainRefractionMat", wsTex);
       sideMesh.material = sideMat;
       sideMesh.parent = cabGroup;
       sideMesh.isPickable = false;
@@ -291,6 +291,9 @@ export class WeatherRainSystem {
       sideMesh.setEnabled(false);
       this.sideWindowMesh = sideMesh;
       this.sideMat = sideMat;
+      // Pre-compile both refraction shaders at boot (avoids first-rain-frame hitch).
+      try { void wsMat.forceCompilationAsync(wsMesh).catch(() => undefined); } catch { /* ignore */ }
+      try { void sideMat.forceCompilationAsync(sideMesh).catch(() => undefined); } catch { /* ignore */ }
     }
   }
 

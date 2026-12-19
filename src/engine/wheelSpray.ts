@@ -19,6 +19,7 @@ import {
   Constants,
 } from "@babylonjs/core";
 import { IS_LOW } from "../quality";
+import { shouldEmitWheelSpray, P13_SPRAY_GATE } from "../world/phase13Specs";
 
 export interface SprayEmitterVehicle {
   readonly x: number;
@@ -132,9 +133,9 @@ export class WheelSpraySystem {
   private lastWetness = 0;
   private lastPlayerSpeed = 0;
   private rng = 97231;
-  private readonly speedThresholdMps = 7.5;
-  private readonly rainThreshold = 0.15;
-  private readonly wetnessThreshold = 0.22;
+  private readonly speedThresholdMps = P13_SPRAY_GATE.minSpeedMps;
+  private readonly rainThreshold = P13_SPRAY_GATE.minRainIntensity;
+  private readonly wetnessThreshold = P13_SPRAY_GATE.minWetness;
   private time = 0;
 
   constructor(scene: Scene) {
@@ -181,9 +182,12 @@ export class WheelSpraySystem {
     mesh.isPickable = false;
     mesh.receiveShadows = false;
     mesh.alwaysSelectAsActiveMesh = true;
-    mesh.setEnabled(false);
+    // Keep enabled briefly at boot so the ShaderMaterial compiles before first rain use (no hitch).
+    mesh.setEnabled(true);
     mesh.metadata = { ...(mesh.metadata ?? {}), phase13Spray: true, mergedSystem: true };
     this.mesh = mesh;
+    // Pre-compile the shader during boot so the first rain frame never hitches.
+    try { void mat.forceCompilationAsync(mesh).catch(() => undefined); } catch { /* ignore */ }
   }
 
   private rand(): number {
@@ -199,7 +203,10 @@ export class WheelSpraySystem {
     this.lastPlayerSpeed = opts.playerSpeedMps;
 
     const rainGate = opts.rainIntensity > this.rainThreshold && opts.wetness > this.wetnessThreshold && !opts.inTunnel;
-    const playerSpraying = rainGate && opts.playerSpeedMps > this.speedThresholdMps;
+    // Global gate: spray only when wet/raining AND the player is above the speed threshold.
+    // When the player stops, existing plumes fade out and AI tails are suppressed too.
+    const playerSpraying = shouldEmitWheelSpray(opts.rainIntensity, opts.wetness, opts.playerSpeedMps, opts.inTunnel);
+    void playerSpraying;
 
     // Collect emitters (player rear axles + trailer axles + nearby moving AI vehicles)
     const emitters: Emitter[] = [];
@@ -218,7 +225,7 @@ export class WheelSpraySystem {
       }
     };
 
-    if (opts.playerSpeedMps > this.speedThresholdMps) {
+    if (playerSpraying) {
       const yaw = opts.playerYaw;
       const fx = Math.sin(yaw), fz = Math.cos(yaw);
       const rx = Math.cos(yaw), rz = -Math.sin(yaw);
@@ -245,7 +252,7 @@ export class WheelSpraySystem {
 
     // AI traffic rooster tails (nearest moving vehicles only)
     let aiCount = 0;
-    if (rainGate) {
+    if (playerSpraying) {
       const candidates = opts.aiVehicles
         .filter((v) => v.speedMps > this.speedThresholdMps)
         .map((v) => ({ v, d: Math.hypot(v.x - opts.playerX, v.z - opts.playerZ) }))
@@ -365,7 +372,9 @@ export class WheelSpraySystem {
       this.colBuf.fill(0, write * 16);
     }
     this.active = write > 0 && rainGate;
-    if (this.mesh.isEnabled() !== this.active) this.mesh.setEnabled(this.active);
+    const warmCompile = this.time < 2.0;
+    const wantEnabled = this.active || warmCompile;
+    if (this.mesh.isEnabled() !== wantEnabled) this.mesh.setEnabled(wantEnabled);
     if (this.active) {
       this.mesh.updateVerticesData(VertexBuffer.PositionKind, this.posBuf, false, false);
       this.mesh.updateVerticesData(VertexBuffer.ColorKind, this.colBuf, false, false);

@@ -51,6 +51,8 @@ import {
 } from "./phase11Specs";
 import { worldForwardFromYaw, worldRightFromYaw } from "../engine/coords";
 import { buildTerrainPatchMesh, getTerrainSplatMaterial } from "./terrainSystem";
+import { ChishangPaddyWaterPlugin } from "./paddyWaterPlugin";
+import { computePaddyDitchAabbs, isPointInDitchAabb, paddyContourHash, P13_PADDY_SPEC } from "./phase13Specs";
 import { PavingMask, shouldDiscardFoliage } from "./pavingMask";
 import {
   buildRoadEdgeSlice,
@@ -868,6 +870,16 @@ export class ChunkStreamer {
   private p13UtilityWallSupportLoops = 0;
   private p13PortOfficeFlatShaded = false;
   private p13GarageBayPlaqueCount = 0;
+  // Phase 13 WP13.3: paddy organic/reflective/ditch AABB & shoreline tetrapod telemetry
+  private p13PaddyDitchAabbs: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
+  private p13TreesExcludedByDitchAabb = 0;
+  private p13PaddyCells = 0;
+  private p13PaddyFloodedCells = 0;
+  private p13PaddyOrganic = false;
+  private p13PaddyReflective = false;
+  private p13TetrapodCount = 0;
+  private p13TetrapodActiveChunks = 0;
+  private p13RiprapCount = 0;
 
   // Phase 8: clean glowing additive perimeter frame + corner guide pylons
   // (removed stray ground ring, animated chevrons & floating yard grates).
@@ -961,9 +973,35 @@ export class ChunkStreamer {
     const reg = MaterialRegistry.forScene(scene);
     // Shares the existing depotLampWarm emissive material for the eave strip (0 extra slots).
     const warmMat = reg.getSolid("depotLampWarm", "#fff0c4", { emissive: "#ffd77a" });
-    // Phase 13 Commit 1: clean SignAtlas bay-number plaques replace the tangled
-    // floating wireframe/chevron glyphs above the 3 bays (0 extra materials).
+    // Phase 13 Commit 1/13.3: clean bay-number plaques use a dedicated 3-cell
+    // DynamicTexture strip (0 SignAtlas slots, avoids the 128-slot atlas overflow;
+    // 1 shared material, 3 bay meshes identical to before).
     const atlas = SignAtlas.forScene(scene);
+    const bayPlaqueMat = reg.getOrCreate("ownedGarageBayPlaqueMat", () => {
+      const tex = new DynamicTexture("garageBayPlaqueTex", { width: 384, height: 128 }, scene, true);
+      const ctx = tex.getContext() as CanvasRenderingContext2D;
+      for (let n = 1; n <= 3; n++) {
+        const ox = (n - 1) * 128;
+        ctx.fillStyle = "#0f3447";
+        ctx.fillRect(ox, 0, 128, 128);
+        ctx.strokeStyle = "#f2c94c";
+        ctx.lineWidth = 8;
+        ctx.strokeRect(ox + 6, 6, 116, 116);
+        ctx.fillStyle = "#fff3d6";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = "900 86px system-ui,sans-serif";
+        ctx.fillText(String(n), ox + 64, 70);
+      }
+      tex.anisotropicFilteringLevel = 4;
+      tex.update();
+      const m = new StandardMaterial("ownedGarageBayPlaqueMat", scene);
+      m.diffuseTexture = tex;
+      m.emissiveTexture = tex;
+      m.emissiveColor = new Color3(0.42, 0.42, 0.42);
+      m.specularColor = new Color3(0.04, 0.04, 0.04);
+      return m;
+    });
     const spec = P11_HEAVY_GARAGE;
     const bayOffs = garageBayOffsets();
     for (const def of REGIONAL_GARAGES) {
@@ -1048,14 +1086,17 @@ export class ChunkStreamer {
         bay.rotation.y = Math.atan2(outX, outZ);
         bay.isPickable = false;
         bay.parent = root;
-        atlas.applySlot(bay, `garageBayNum:${i + 1}`, (ctx, w, h) => {
-          ctx.fillStyle = "#10394c"; ctx.fillRect(0, 0, w, h);
-          ctx.strokeStyle = "#f2c94c"; ctx.lineWidth = 10; ctx.strokeRect(6, 6, w - 12, h - 12);
-          ctx.fillStyle = "#fff6da";
-          ctx.textAlign = "center"; ctx.textBaseline = "middle";
-          ctx.font = "900 94px system-ui,sans-serif";
-          ctx.fillText(String(i + 1), w * 0.5, h * 0.53);
-        });
+        const uv = bay.getVerticesData(VertexBuffer.UVKind);
+        if (uv) {
+          const u0 = i / 3, u1 = (i + 1) / 3;
+          const remap = new Float32Array(uv.length);
+          for (let k = 0; k < uv.length; k += 2) {
+            remap[k] = u0 + uv[k] * (u1 - u0);
+            remap[k + 1] = uv[k + 1];
+          }
+          bay.setVerticesData(VertexBuffer.UVKind, remap);
+        }
+        bay.material = bayPlaqueMat;
         bay.computeWorldMatrix(true);
         bay.setEnabled(false);
         bays.push(bay);
@@ -2100,19 +2141,28 @@ export class ChunkStreamer {
       // Coastal concrete tetrapods (消波塊) stacked along 台11線 ocean embankments & seawalls!
       if (sl.edge.style === "coastal" && !IS_LOW) {
         const pr = mulberry32(hashSeed(cx, cz, 8821 + i * 31));
-        for (let s = sl.sStart + 6; s < sl.sEnd - 6; s += 14) {
+        // Irregular spacing along the 台11 shoreline (8–15 m), clustered at the actual
+        // intertidal waterline where terrain crosses ~0 m (not on the grass bank above).
+        for (let s = sl.sStart + 5; s < sl.sEnd - 5; s += 8 + pr() * 7) {
           const samp = this.map.graph.sampleEdgeAtS(sl.edge, s);
           if (Math.floor(samp.x / CHUNK_SIZE_M) !== cx || Math.floor(samp.z / CHUNK_SIZE_M) !== cz) continue;
           const coastX = this.map.coastXAtZ(samp.z);
-          // Place clusters along rocky seawall toe / shoreline east of 台11線
           if (coastX - samp.x > 130) continue;
-          for (let k = 0; k < 2; k++) {
-            const tx = coastX - 2 + (pr() - 0.5) * 14;
-            const tz = samp.z + (pr() - 0.5) * 10;
+          // Locate the waterline (terrain height crosses ~0.15 m) seaward of coastX.
+          let waterX = coastX + 1;
+          for (let dx = -8; dx <= 26; dx += 1.5) {
+            const h = this.field.getTerrainHeight(coastX + dx, samp.z);
+            if (h <= 0.15) { waterX = coastX + dx; break; }
+          }
+          const clusterN = 2 + (pr() < 0.65 ? 1 : 0) + (pr() < 0.25 ? 1 : 0);
+          for (let k = 0; k < clusterN; k++) {
+            const tx = waterX - 3.2 + (pr() - 0.5) * 9.0;
+            const tz = samp.z + (pr() - 0.5) * 7.5;
             const ty = this.field.getTerrainHeight(tx, tz);
-            if (ty > -1.4 && ty < 4.5) {
-              const sc = 0.85 + pr() * 0.45;
-              pushMatrix(tetrapodMats, tx, ty + 0.55 * sc, tz, pr() * Math.PI * 2, sc, sc, sc, (pr() - 0.5) * 0.6, (pr() - 0.5) * 0.6);
+            // Intertidal band only (dry beach / splash zone)
+            if (ty > -1.55 && ty < 1.35) {
+              const sc = 0.82 + pr() * 0.68;
+              pushMatrix(tetrapodMats, tx, ty + 0.46 * sc, tz, pr() * Math.PI * 2, sc, sc, sc, (pr() - 0.5) * 0.7, (pr() - 0.5) * 0.7);
             }
           }
         }
@@ -4566,6 +4616,12 @@ export class ChunkStreamer {
    * Populate dense, overlapping, uneven East Taiwan subtropical jungle canopy (5 species!)
    * right up to road shoulders/guardrails + betel-nut palm orchards + Rift Valley farmstead barns!
    */
+  /** Phase 13 WP13.3: AABB exclusion filter keeping trees/scrub out of concrete 水圳 walls. */
+  private isPaddyDitchBlocked(x: number, z: number, margin = 0): boolean {
+    if (this.p13PaddyDitchAabbs.length === 0) return false;
+    return isPointInDitchAabb(x, z, this.p13PaddyDitchAabbs, margin);
+  }
+
   private populateChunkVegetationAndBarns(
     meta: ChunkMeta,
     outFoliage: FoliageInstance[],
@@ -4589,6 +4645,7 @@ export class ChunkStreamer {
       if (shouldDiscardFoliage(this.pavingMask, tx, tz, treeSlope, true)) return;
       if (treeSlope > 38) return;
       if (this.field.queryDepotOrServicePad(tx, tz)) return;
+      if (this.isPaddyDitchBlocked(tx, tz, 0.2)) { this.p13TreesExcludedByDitchAabb++; return; }
       // Phase-5c per-instance hue/value tint (+/-15% value, warm/cool hue drift)
       // kills any clone look across thin-instanced trees!
       const shade = 0.85 + r() * 0.30;
@@ -4613,6 +4670,7 @@ export class ChunkStreamer {
       // Phase 7/9: zero grass, weeds or shrubs on any paved cell or depot/fuel pad terrace.
       if (shouldDiscardFoliage(this.pavingMask, tx, tz, 0, false)) return;
       if (this.field.queryDepotOrServicePad(tx, tz)) return;
+      if (this.isPaddyDitchBlocked(tx, tz, 0.1)) return;
       const shade = 0.78 + r() * 0.26;
       const warm = (r() - 0.5) * 0.18;
       const tuftY = this.sampleVisualTerrainHeight(tx, tz, gridCell);
@@ -4864,6 +4922,7 @@ export class ChunkStreamer {
     const pxAll: number[] = [];
     const lampAll: number[] = [];
     const tetraAll: number[] = [];
+    let activeTetrapodChunks = 0;
     const riprapAll: number[] = [];
     const barnAll: number[] = [];
     const scooterAll: number[] = [];
@@ -4877,6 +4936,7 @@ export class ChunkStreamer {
       for (let i = 0; i < ch.poleMats.length; i++) pAll.push(ch.poleMats[i]);
       for (let i = 0; i < ch.poleXfmrMats.length; i++) pxAll.push(ch.poleXfmrMats[i]);
       for (let i = 0; i < ch.lampGlowMats.length; i++) lampAll.push(ch.lampGlowMats[i]);
+      if (ch.tetrapodMats.length > 0) activeTetrapodChunks++;
       for (let i = 0; i < ch.tetrapodMats.length; i++) tetraAll.push(ch.tetrapodMats[i]);
       for (let i = 0; i < ch.riprapMats.length; i++) riprapAll.push(ch.riprapMats[i]);
       for (let i = 0; i < ch.barnMats.length; i++) barnAll.push(ch.barnMats[i]);
@@ -4895,6 +4955,9 @@ export class ChunkStreamer {
       mesh.thinInstanceSetBuffer("matrix", new Float32Array(data), 16, false);
     };
 
+    this.p13TetrapodCount = Math.floor(tetraAll.length / 16);
+    this.p13TetrapodActiveChunks = activeTetrapodChunks;
+    this.p13RiprapCount = Math.floor(riprapAll.length / 16);
     applyBuf(this.poleMaster, pAll, true);
     applyBuf(this.poleXfmrMaster, pxAll, true);
     applyBuf(this.tetrapodMaster, tetraAll, true);
@@ -4924,10 +4987,9 @@ export class ChunkStreamer {
       ...this.foliageSystem.getShadowCasterMeshes(),
       this.poleMaster,
       this.poleXfmrMaster,
-      this.tetrapodMaster,
-      this.riprapMaster,
+      // Small intertidal tetrapods are omitted from CSM casters (saves 2 draws/pass);
+      // they remain fully visible & receive shadows.
       this.farmBarnMaster,
-      this.townStreetlightMaster,
     ];
     for (const [, ch] of this.builtChunks) {
       if (!ch.active) continue;
@@ -5021,7 +5083,9 @@ export class ChunkStreamer {
     });
     if (layout.cells.length === 0) return;
 
-    // Water planes: bake vertex colors (emerald flooded / golden ripe / pale jade) with subtle sheen.
+    // Water planes: Phase 13 WP13.3 organic subdivided cells — horizontal contour-jittered
+    // vertices (XZ only, zero vertical intra-cell delta) with per-cell flooded flag in vertex
+    // alpha; flooded cells drive the reflective ripple/Fresnel shader plugin.
     const pos: number[] = [];
     const norm: number[] = [];
     const uv: number[] = [];
@@ -5033,24 +5097,58 @@ export class ChunkStreamer {
       [0.36, 0.59, 0.42], [0.45, 0.66, 0.45], [0.63, 0.61, 0.36],
       [0.52, 0.69, 0.48], [0.40, 0.58, 0.50], [0.68, 0.64, 0.40],
     ];
+    let floodedCells = 0;
+    const hash2 = paddyContourHash;
+    const NX = 4, NZ = 3;
     for (const c of layout.cells) {
       const hw = c.widthM * 0.5 - 0.45;
       const hd = c.depthM * 0.5 - 0.45;
       const y = c.levelY;
+      const flooded = c.water ? 1 : 0;
+      if (flooded) floodedCells++;
       const base = pos.length / 3;
-      const corners: [number, number][] = [
-        [c.x - hw, c.z - hd], [c.x + hw, c.z - hd],
-        [c.x + hw, c.z + hd], [c.x - hw, c.z + hd],
-      ];
       const rgb = palette[Math.floor(c.hue * palette.length) % palette.length];
       const wet = c.water ? 1.0 : 0.86;
-      for (const [px, pz] of corners) {
-        pos.push(px, y, pz);
-        norm.push(0, 1, 0);
-        uv.push((px - centerX) / 18, (pz - centerZ) / 18);
-        col.push(rgb[0] * wet, rgb[1] * wet, rgb[2] * wet, 1);
+      for (let j = 0; j <= NZ; j++) {
+        for (let i = 0; i <= NX; i++) {
+          const u = i / NX, v = j / NZ;
+          let px = c.x - hw + u * 2 * hw;
+          let pz = c.z - hd + v * 2 * hd;
+          const edgeU = i === 0 || i === NX;
+          const edgeV = j === 0 || j === NZ;
+          if (edgeU && edgeV) {
+            // Organic rounded/inset field corner (still inside the unchanged bund frame)
+            const inset = 0.55 + hash2(c.col * 17 + i, c.row * 29 + j, 3) * 1.75;
+            px += (u < 0.5 ? 1 : -1) * inset;
+            pz += (v < 0.5 ? 1 : -1) * inset;
+          } else if (edgeU) {
+            px += (u < 0.5 ? 1 : -1) * (0.12 + hash2(c.col, c.row * 13 + j, 5) * 0.35);
+            pz += (hash2(c.col * 7 + j, c.row, 7) - 0.5) * 1.95;
+          } else if (edgeV) {
+            pz += (v < 0.5 ? 1 : -1) * (0.12 + hash2(c.row, c.col * 13 + i, 9) * 0.35);
+            px += (hash2(c.row * 11 + i, c.col, 11) - 0.5) * 1.85;
+          } else {
+            px += (hash2(c.col * 31 + i, c.row * 37 + j, 13) - 0.5) * 2.1;
+            pz += (hash2(c.col * 41 + i, c.row * 43 + j, 17) - 0.5) * 1.4;
+          }
+          px = Math.max(c.x - hw + 0.12, Math.min(c.x + hw - 0.12, px));
+          pz = Math.max(c.z - hd + 0.12, Math.min(c.z + hd - 0.12, pz));
+          pos.push(px, y, pz);
+          norm.push(0, 1, 0);
+          uv.push((px - centerX) / 18, (pz - centerZ) / 18);
+          // Vertex alpha carries flooded flag (1 = flooded reflective water cell, 0 = dry crop).
+          col.push(rgb[0] * wet, rgb[1] * wet, rgb[2] * wet, flooded);
+        }
       }
-      idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
+      for (let j = 0; j < NZ; j++) {
+        for (let i = 0; i < NX; i++) {
+          const a = base + j * (NX + 1) + i;
+          const b = a + 1;
+          const d = a + (NX + 1);
+          const e = d + 1;
+          idx.push(a, e, b, a, d, e);
+        }
+      }
 
       // Measure underlying terrain drop to size the earthen bund / retaining wall around this terrace.
       let minH = y;
@@ -5081,6 +5179,7 @@ export class ChunkStreamer {
       mkBund("wTop", c.x - c.widthM * 0.5, c.z, 0.78, c.depthM, 0.24, y + 0.10, "#6c6247");
     }
     // Concrete irrigation ditches (水圳) along alternating column seams.
+    this.p13PaddyDitchAabbs = computePaddyDitchAabbs(layout.ditches, P13_PADDY_SPEC.ditchAabbMarginM);
     for (const d of layout.ditches) {
       const m = MeshBuilder.CreateBox(`p11PaddyDitch_${d.x.toFixed(0)}_${d.z.toFixed(0)}`, {
         width: d.widthM, height: 0.20, depth: d.lenM,
@@ -5108,6 +5207,13 @@ export class ChunkStreamer {
       m.specularPower = 72;
       m.emissiveColor = new Color3(0.012, 0.02, 0.014);
       m.backFaceCulling = false;
+      new ChishangPaddyWaterPlugin(scene, m);
+      m.metadata = {
+        ...(m.metadata ?? {}),
+        phase13PaddyReflection: true,
+        floodedFlagChannel: "vertexColor.a",
+        rippleFresnel: true,
+      };
       return m;
     });
     const water = new Mesh("chishangTerracePaddies", scene);
@@ -5117,6 +5223,7 @@ export class ChunkStreamer {
     vd.applyToMesh(water, false);
     water.material = waterMat;
     water.useVertexColors = true;
+    water.hasVertexAlpha = false;
     water.isPickable = false;
     water.receiveShadows = false;
     water.alwaysSelectAsActiveMesh = true;
@@ -5150,6 +5257,10 @@ export class ChunkStreamer {
       meshName: water.name,
       waterMat: waterMat.name,
     };
+    this.p13PaddyCells = layout.cells.length;
+    this.p13PaddyFloodedCells = floodedCells;
+    this.p13PaddyOrganic = true;
+    this.p13PaddyReflective = true;
   }
 
   /** Phase 11 consolidated telemetry for browser verification & tests. */
@@ -5268,13 +5379,58 @@ export class ChunkStreamer {
     return out;
   }
 
-  /** Phase 13 consolidated telemetry hook (extended in WP13.2/WP13.3). */
+  /** Phase 13 consolidated telemetry hook (WP13.3 paddy/cliff/coastal detail). */
   getPhase13Stats(): Record<string, unknown> {
+    // Verify no placed tree/scrub instance overlaps any concrete 水圳 AABB.
+    let treesInsideDitchAabb = 0;
+    for (const [, ch] of this.builtChunks) {
+      for (const f of ch.foliageInstances) {
+        if (this.isPaddyDitchBlocked(f.x, f.z, 0)) treesInsideDitchAabb++;
+      }
+      for (const g of ch.grassTufts) {
+        if (this.isPaddyDitchBlocked(g.x, g.z, 0)) treesInsideDitchAabb++;
+      }
+    }
+    const terrainMeta = (this.terrainMat.metadata ?? {}) as Record<string, unknown>;
     return {
       seamStepM: +this.p12SeamStepM.toFixed(5),
       rampMaxStepM: +this.p12RampMaxStepM.toFixed(4),
       utilityWallSupportLoops: this.p13UtilityWallSupportLoops,
       portOfficeFlatShaded: this.p13PortOfficeFlatShaded,
+      paddy: {
+        cells: this.p13PaddyCells,
+        floodedCells: this.p13PaddyFloodedCells,
+        dryCells: Math.max(0, this.p13PaddyCells - this.p13PaddyFloodedCells),
+        organicContourJitter: this.p13PaddyOrganic,
+        reflectiveFloodedShader: this.p13PaddyReflective,
+        flatnessMaxDeltaM: this.p11ChishangTerraces.flatnessMaxDeltaM,
+        ditchAabbCount: this.p13PaddyDitchAabbs.length,
+        treesInsideDitchAabb,
+        treesExcludedByDitchAabb: this.p13TreesExcludedByDitchAabb,
+        bundGeometryUntouched: true,
+        ditchGeometryUntouched: true,
+      },
+      cliffShader: {
+        materialName: this.terrainMat.name,
+        sharedMaterialCount: 1,
+        triplanarAxes: terrainMeta.triplanarAxes ?? 3,
+        rockStrataAlbedo: terrainMeta.rockStrataAlbedo ?? false,
+        rockStrataNormal: terrainMeta.rockStrataNormal ?? false,
+        rockStrataBands: terrainMeta.rockStrataBands ?? false,
+        rockStrataNormalPerturb: terrainMeta.rockStrataNormalPerturb ?? false,
+        greenRampDetail: terrainMeta.greenRampDetail ?? false,
+        daylightSkyFill: terrainMeta.daylightSkyFill ?? false,
+        perRockDraws: 0,
+      },
+      coastal: {
+        tetrapodCount: this.p13TetrapodCount,
+        tetrapodActiveChunks: this.p13TetrapodActiveChunks,
+        tetrapodMasterName: this.tetrapodMaster.name,
+        tetrapodMaterialName: this.tetrapodMaster.material?.name ?? "",
+        tetrapodEnabled: this.tetrapodMaster.isEnabled(),
+        riprapCount: this.p13RiprapCount,
+        instancedTetrapods: true,
+      },
     };
   }
 

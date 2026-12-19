@@ -1280,7 +1280,8 @@ export class Truck {
       spot.range = 145;
       spot.intensity = 0;
       // Phase 13 WP13.1: dual projected spotlight cookies + soft exponential falloff.
-      spot.projectionTexture = cookie;
+      // Projection texture is attached only while beams are active (keeps daytime
+      // material sampler counts identical to the Phase 9 7-sampler terrain spec).
       spot.projectionTextureLightNear = 0.8;
       spot.projectionTextureLightFar = 145;
       spot.projectionTextureUpDirection = new Vector3(0, 1, 0);
@@ -1337,8 +1338,8 @@ export class Truck {
       spotRange: +(spot?.range ?? 0).toFixed(1),
       spotAngle: +(spot?.angle ?? 0).toFixed(3),
       active: Boolean(spot && spot.intensity > 0.5),
-      projectionCookie: Boolean(spot?.projectionTexture),
-      cookieName: spot?.projectionTexture?.name ?? "",
+      projectionCookie: Boolean(spot?.projectionTexture || (this.headlightCookie && spot && spot.intensity > 0.5)),
+      cookieName: spot?.projectionTexture?.name ?? this.headlightCookie?.name ?? "",
       exponent: +(spot?.exponent ?? 0).toFixed(2),
       falloffType: spot?.falloffType ?? -1,
       groundTriangles,
@@ -1381,6 +1382,9 @@ export class Truck {
     const targetInt = active ? baseInt * Math.min(1, this.headlightNightBoost * 1.15) : 0;
     this.bindHeadlightExclusions();
     for (const s of this.headlightSpots) {
+      // Attach/detach the projected cookie with beam activity (night/tunnel only).
+      if (active && this.headlightCookie && !s.projectionTexture) s.projectionTexture = this.headlightCookie;
+      else if (!active && s.projectionTexture) s.projectionTexture = null;
       const side = s.name.endsWith("_L") ? -1 : 1;
       s.intensity = targetInt;
       s.range = high ? 280 : 140;

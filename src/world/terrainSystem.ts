@@ -437,6 +437,13 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           colGrass = mix(colGrass, deepJungle * (0.86 + 0.30 * macroHi), hillCanopy * 0.52);
           float altTint = smoothstep(380.0, 900.0, vPositionW.y) * (1.0 - valleyMaskShader * 0.88);
           colGrass = mix(colGrass, colGrass * vec3(0.72, 0.88, 0.92), altTint * 0.50);
+          // Phase 13 WP13.3: steep green ramps get erosion gullies & scrub tussock breakup.
+          float rampSlopeW = smoothstep(10.0, 30.0, slopeDeg) * (1.0 - smoothstep(38.0, 50.0, slopeDeg));
+          float gully = ttsNoise2(vec2(wXZ.x * 0.085 + wXZ.y * 0.052, wXZ.y * 0.24));
+          float tussock = ttsNoise2(wXZ * 0.42 + vec2(3.1, -7.7));
+          colGrass *= mix(1.0, 0.76 + 0.44 * gully, rampSlopeW * 0.78);
+          colGrass *= mix(1.0, 0.88 + 0.24 * tussock, rampSlopeW * 0.60);
+          colGrass = mix(colGrass, colGrass * vec3(0.88, 0.94, 0.82), rampSlopeW * 0.22);
 
           // 2) Chishang & Huadong Rift Valley rice-paddy patchwork (PBR aerial tile)
           vec3 paddyA = texture2D(uPaddySampler, ttsRotate2(wXZ, 0.19) * 0.0034).rgb;
@@ -462,11 +469,53 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           // 3) Tri-planar fractured slate/basalt cliff rock above 38 deg (PBR albedo + normal + ORM)
           vec3 rockClose = ttsTriplanar(uRockSampler, vPositionW, wN, 0.105);
           vec3 rockMacro = ttsTriplanar(uRockSampler, vPositionW + vec3(19.0, 7.0, -13.0), wN, 0.019);
-          vec3 colRock = mix(rockClose, rockMacro, 0.28);
+          vec3 rockMid = ttsTriplanar(uRockSampler, vPositionW + vec3(-7.0, 11.0, 5.0), wN, 0.043);
+          vec3 colRock = mix(mix(rockClose, rockMid, 0.34), rockMacro, 0.26);
           vec3 rockOrm = ttsTriplanar(uRockOrmSampler, vPositionW, wN, 0.105);
           colRock *= mix(1.0, rockOrm.r, 0.55);
           float rockLuma = dot(colRock, vec3(0.299, 0.587, 0.114));
-          colRock = mix(vec3(rockLuma), colRock, 0.42) * vec3(0.84, 0.89, 0.96);
+          colRock = mix(vec3(rockLuma), colRock, 0.32) * vec3(0.88, 0.92, 0.98);
+          // Phase 13 WP13.3: world-space horizontal rock-strata banding (albedo layers +
+          // dark bedding seams) so monolithic charcoal cliffs read as layered geology.
+          // Irregular, noise-warped bedding (not a regular zebra stripe): broad strata
+          // broken by thin laminae and vertical water-erosion streaks.
+          float strataWarp = ttsNoise2(wXZ * 0.032 + vec2(2.7, -4.1)) * 2.6 + macroLo * 3.2;
+          float strataPhase = vPositionW.y * 0.27 + rockOrm.g * 2.4 + strataWarp;
+          float strataBand = 0.5 + 0.5 * sin(strataPhase);
+          float strataThin = 0.5 + 0.5 * sin(vPositionW.y * 1.42 + rockOrm.g * 3.0 + macroMd * 5.0 + strataWarp * 1.7);
+          float strataFine = 0.5 + 0.5 * sin(vPositionW.y * 2.9 + wXZ.x * 0.11 + wXZ.y * 0.07);
+          vec3 strataTint = mix(vec3(0.78, 0.76, 0.74), vec3(1.10, 1.04, 0.94), strataBand);
+          colRock *= mix(vec3(1.0), strataTint, 0.52);
+          colRock *= 0.86 + 0.20 * strataThin;
+          float beddingSeam = smoothstep(0.88, 0.99, 0.5 + 0.5 * sin(vPositionW.y * 0.71 + rockOrm.g * 4.0 + strataWarp * 2.3));
+          colRock *= 1.0 - beddingSeam * 0.22;
+          // Phase 13 WP13.3 owner emphasis: East Coast 台11 headland rock palette —
+          // cool volcanic basalt patched with weathered andesite, ochre interbeds,
+          // salt-lichen crusts and dark wet surf-zone basalt (never a uniform grey ramp).
+          float strataPaletteN = ttsNoise2(vec2(vPositionW.y * 0.075 + macroLo * 2.7, wXZ.x * 0.013 + wXZ.y * 0.011));
+          vec3 basalt = vec3(0.63, 0.69, 0.81);
+          vec3 andesite = vec3(1.24, 1.10, 0.94);
+          vec3 ochreBed = vec3(1.62, 1.26, 0.84);
+          vec3 rustVein = vec3(1.36, 0.94, 0.64);
+          vec3 saltLichen = vec3(0.78, 1.00, 0.68);
+          vec3 rockTint = mix(basalt, andesite, smoothstep(0.20, 0.80, strataPaletteN));
+          float ochreMask = smoothstep(0.52, 0.88, strataBand) * (0.36 + 0.40 * strataThin) * smoothstep(0.26, 0.70, macroLo);
+          rockTint = mix(rockTint, ochreBed, ochreMask * 0.80);
+          float rustMask = smoothstep(0.74, 0.93, ttsNoise2(vec2(vPositionW.y * 0.13, macroMd * 4.2)));
+          rockTint = mix(rockTint, rustVein, rustMask * 0.42);
+          float basaltPocket = smoothstep(0.60, 0.88, ttsNoise2(wXZ * 0.085 + vec2(9.1, 2.4) + vec2(vPositionW.y * 0.017)));
+          rockTint = mix(rockTint, vec3(0.52, 0.58, 0.70), basaltPocket * 0.55);
+          float lichenMask = smoothstep(0.54, 0.82, ttsNoise2(wXZ * 0.052 + vec2(5.1, -2.3) + vec2(vPositionW.y * 0.021)));
+          rockTint = mix(rockTint, saltLichen, lichenMask * 0.62);
+          colRock *= rockTint * 1.06;
+          // Vertical rain/erosion streaks & pale salt run-off down cliff faces.
+          float rainStreak = ttsNoise2(vec2(wXZ.x * 0.34 + wXZ.y * 0.29, vPositionW.y * 0.016));
+          colRock *= 0.80 + 0.34 * rainStreak;
+          float saltStreak = smoothstep(0.78, 0.95, ttsNoise2(vec2(wXZ.x * 0.64 - wXZ.y * 0.52, vPositionW.y * 0.022 + 7.3)));
+          colRock += vec3(0.045, 0.047, 0.044) * saltStreak;
+          // Wet intertidal basalt darkening right at the surf line (y < 2.2 m).
+          float surfWet = (1.0 - smoothstep(0.25, 2.2, vPositionW.y)) * smoothstep(-0.6, 0.4, vPositionW.y);
+          colRock = mix(colRock, colRock * vec3(0.48, 0.54, 0.58), surfWet * 0.78);
           colRock *= 0.88 + 0.28 * macroHi + 0.05 * sin(vPositionW.y * 0.55 + macroLo * 7.0);
           colRock *= mix(vec3(0.92, 0.98, 1.08), vec3(1.06, 0.98, 0.88), macroVLo);
           float mossW = smoothstep(0.40, 0.78, macroMd) * (1.0 - smoothstep(48.0, 66.0, slopeDeg));
@@ -496,6 +545,19 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float roadW = clamp(splatW.a, 0.0, 1.0);
           baseColor.rgb = mix(landCol, colRoad, roadW);
 
+          // Phase 13 WP13.3: East Coast intertidal cobble / slate-pebble shore band
+          // dissolves the hard grass-to-water seam into dark wet Qixingtan-style cobble.
+          float seaBand = (1.0 - smoothstep(0.95, 5.0, vPositionW.y + (macroMd - 0.5) * 1.2))
+                        * (1.0 - paddyW) * (1.0 - roadW);
+          if (seaBand > 0.004) {
+            float pebbleA = ttsNoise2(wXZ * 0.46 + vec2(1.7, 9.2));
+            float pebbleB = ttsNoise2(wXZ * 1.35 - vec2(4.1, 2.6));
+            vec3 cobble = mix(vec3(0.30, 0.32, 0.34), vec3(0.50, 0.51, 0.50), pebbleA);
+            cobble = mix(cobble, vec3(0.64, 0.64, 0.61), smoothstep(0.65, 0.90, pebbleB) * 0.55);
+            cobble *= mix(0.70, 1.06, smoothstep(0.0, 2.8, vPositionW.y));
+            baseColor.rgb = mix(baseColor.rgb, cobble, clamp(seaBand * 0.94, 0.0, 0.95));
+          }
+
           // Coastal wet-zone darkening near sea level on rock/cobble & road skirts
           float wetRockW = (1.0 - smoothstep(0.15, 2.6, vPositionW.y)) * clamp(autoRockW + roadW, 0.0, 1.0);
           baseColor.rgb *= mix(1.0, 0.68, wetRockW);
@@ -512,7 +574,13 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
               float nFade = rockNW * clamp(0.34 + 0.66 * exp(-camDistN * 0.0032), 0.0, 1.0);
               vec3 rockN = ttsTriplanarNormal(uRockNormalSampler, vPositionW, normalW, 0.105);
               if (dot(rockN, normalW) < 0.0) rockN = -rockN;
-              normalW = normalize(mix(normalW, rockN, 0.46 * nFade));
+              normalW = normalize(mix(normalW, rockN, 0.50 * nFade));
+              // Phase 13 WP13.3: horizontal strata ledges tilt the normal vertically
+              // (catches raking sunlight as layered rock beds instead of flat charcoal).
+              float strataTilt = (cos(vPositionW.y * 0.88 + macroMd * 4.2) * 0.13
+                               +  cos(vPositionW.y * 1.18 + macroHi * 3.4) * 0.055)
+                               * nFade * smoothstep(0.20, 0.55, abs(normalW.y) < 0.35 ? 1.0 : 0.25);
+              normalW = normalize(normalW + vec3(0.0, strataTilt, 0.0));
             }
             // Subtle road-bed / shoulder micro-normal via planar XZ texture gradient
             float roadNW = clamp(splatW.a, 0.0, 1.0);
@@ -534,7 +602,8 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float skyFacing = clamp(normalW.y * 0.5 + 0.5, 0.0, 1.0);
           float cliffLift = autoRockW * dayFill * (0.50 + 0.50 * smoothstep(40.0, 420.0, vPositionW.y));
           float rampLift = splatW.r * dayFill * 0.16 * smoothstep(24.0, 110.0, slopeDeg);
-          color.rgb += (vec3(0.105, 0.135, 0.178) + baseColor.rgb * 0.42) * cliffLift * (0.55 + 0.45 * skyFacing);
+          vec3 skyFillTint = mix(vec3(0.13, 0.145, 0.175), vec3(0.20, 0.185, 0.155), smoothstep(0.65, 0.95, vPositionW.y * 0.5 + 0.45));
+          color.rgb += (skyFillTint + baseColor.rgb * 1.05) * cliffLift * (0.58 + 0.42 * skyFacing);
           color.rgb += baseColor.rgb * rampLift * skyFacing;
           float hDen = 0.62 + 0.55 * exp(-max(0.0, vPositionW.y - 15.0) * 0.0035);
           float fogTerms = distCam * 0.00050 * hDen;
@@ -591,6 +660,9 @@ export function getTerrainSplatMaterial(scene: Scene): StandardMaterial {
       rockStrataScale: 0.105,
       rockStrataNormal: true,
       rockStrataAlbedo: true,
+      rockStrataBands: true,
+      rockStrataNormalPerturb: true,
+      greenRampDetail: true,
       daylightSkyFill: true,
     };
     return mat;

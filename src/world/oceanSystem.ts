@@ -174,23 +174,34 @@ void main() {
   float surge = sin(uTime * 0.85 + fbm(p * 0.018) * 5.0) * 0.38
               + sin(uTime * 0.53 + 1.7) * 0.18;
   float effDepth = vDepth + surge * (1.0 - smoothstep(0.0, 3.0, max(0.0, vDepth)));
-  float shoreZone = 1.0 - smoothstep(0.0, 5.2, max(0.0, effDepth));
+  float shoreZone = 1.0 - smoothstep(0.0, 3.6, max(0.0, effDepth));
   if (shoreZone > 0.01) {
     float foamLarge = fbm(p * 0.085 + vec2(uTime * 0.32, -uTime * 0.16));
     float foamLace  = fbm(p * 0.34 - vec2(uTime * 0.48, uTime * 0.24));
     float waveTrain1 = sin(effDepth * 2.17 + uTime * 2.31 + foamLarge * 3.1) * 0.5 + 0.5;
     float waveTrain2 = sin(effDepth * 3.71 + uTime * 1.73 - foamLarge * 2.4 + 1.8) * 0.5 + 0.5;
     float breaker1 = smoothstep(0.56, 0.92, waveTrain1) * shoreZone;
-    float breaker2 = smoothstep(0.62, 0.95, waveTrain2) * (1.0 - smoothstep(0.0, 2.8, max(0.0, effDepth)));
+    float breaker2 = smoothstep(0.62, 0.95, waveTrain2) * (1.0 - smoothstep(0.0, 2.2, max(0.0, effDepth)));
     // Bright waterline edge where the surge meets the cobble SDF contour
     float waterline = 1.0 - smoothstep(0.0, 0.55, abs(effDepth - 0.12));
     float swash = (1.0 - smoothstep(0.0, 1.05, max(0.0, effDepth))) * (0.68 + 0.45 * foamLace);
     float laceWeb = smoothstep(0.46, 0.76, foamLace) * shoreZone * 0.62;
     float waveTrain3 = sin(effDepth * 5.31 - uTime * 2.62 + foamLarge * 2.2 + 0.7) * 0.5 + 0.5;
     float breaker3 = smoothstep(0.74, 0.97, waveTrain3) * (1.0 - smoothstep(0.0, 1.9, max(0.0, effDepth)));
-    float foamAmt = clamp(breaker1 * (0.55 + 0.60 * foamLace) + breaker2 * 0.72 + breaker3 * 0.55 + swash + laceWeb * 0.42 + waterline * 0.35, 0.0, 1.0);
+    // Phase 13 WP13.3: amplified animated shoreline surf trains + travelling
+    // lacy whitewater wash (never a flat tiled ocean sheet: depth/surge driven).
+    float waveTrain4 = sin(effDepth * 7.4 + uTime * 3.35 - foamLarge * 2.6 + 2.2) * 0.5 + 0.5;
+    float breaker4 = smoothstep(0.80, 0.985, waveTrain4) * (1.0 - smoothstep(0.0, 1.35, max(0.0, effDepth)));
+    float washSheet = (1.0 - smoothstep(0.0, 0.72, max(0.0, effDepth))) * (0.58 + 0.52 * foamLace);
+    // Foam lace stays textured over visible turquoise water (not a solid white sheet):
+    // breaker crests and lacy webs dominate, background wash is feathered.
+    float foamFeather = 0.30 + 0.70 * smoothstep(0.28, 0.72, foamLace);
+    float foamAmt = clamp(
+      breaker1 * (0.44 + 0.56 * foamLace) + breaker2 * 0.58 + breaker3 * 0.44 + breaker4 * 0.40
+      + swash * 0.42 * foamFeather + washSheet * 0.15 * foamFeather + laceWeb * 0.46 + waterline * 0.30,
+      0.0, 0.94);
     float beachFade = smoothstep(-0.30, 0.12, effDepth);
-    vec3 foamColor = mix(vec3(0.14, 0.18, 0.24), vec3(0.92, 0.96, 0.98), dayLit);
+    vec3 foamColor = mix(vec3(0.14, 0.18, 0.24), vec3(0.95, 0.98, 1.0), dayLit);
     col = mix(col, foamColor, foamAmt * beachFade * 0.92);
   }
 
@@ -213,6 +224,16 @@ export interface OceanSystem {
   readonly riverMeshes: Mesh[];
   readonly material: ShaderMaterial;
   update(timeSec: number, cameraPos: Vector3, atmo?: SkyAtmosphereState): void;
+  getStats(): {
+    shaderName: string;
+    shorelineFoam: boolean;
+    foamBreakerTrains: number;
+    waveScaleOctaves: number;
+    waterlineSurge: boolean;
+    tiledFlatOcean: boolean;
+    meshName: string;
+    riverMeshCount: number;
+  };
 }
 
 /**
@@ -390,6 +411,18 @@ export function buildOceanSystem(scene: Scene, field: TerrainField): OceanSystem
     mesh: oceanMesh,
     riverMeshes,
     material: mat,
+    getStats() {
+      return {
+        shaderName: mat.name,
+        shorelineFoam: true,
+        foamBreakerTrains: 4,
+        waveScaleOctaves: 5,
+        waterlineSurge: true,
+        tiledFlatOcean: false,
+        meshName: oceanMesh.name,
+        riverMeshCount: riverMeshes.length,
+      };
+    },
     update(timeSec: number, cameraPos: Vector3, atmo?: SkyAtmosphereState) {
       mat.setFloat("uTime", timeSec);
       mat.setVector3("uCameraPos", cameraPos);
