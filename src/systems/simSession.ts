@@ -39,6 +39,7 @@ import type { IAudioEngine, VehicleCameraAnchor } from "./interfaces";
 import type { AssetManager } from "../engine/assetManager";
 import type { RenderPipelineBundle } from "../engine/renderPipeline";
 import { WeatherRainSystem } from "../engine/weatherSystem";
+import { WheelSpraySystem } from "../engine/wheelSpray";
 import type { MirrorSystem, HudMirrorMode } from "../truck/mirrorSystem";
 import {
   TRAILER_VARIANT_SPECS,
@@ -147,6 +148,7 @@ export class SimSession {
   readonly deps: SimSessionDeps;
   readonly jobs: Jobs;
   readonly weatherRain: WeatherRainSystem;
+  readonly wheelSpray: WheelSpraySystem;
 
   started = false;
   paused = false;
@@ -240,6 +242,7 @@ export class SimSession {
     this.tutorialStep = profile.data.phase6.tutorialDone ? 99 : 0;
     this.exploredEdgeSet = new Set<string>(profile.data.exploredEdges);
     this.weatherRain = new WeatherRainSystem(deps.scene, truck.cabGroup);
+    this.wheelSpray = new WheelSpraySystem(deps.scene);
 
     // Apply persisted Phase-2, Phase-3 & Phase-4 Garage upgrades (Engine, Gearbox, Paint, 3D Accessories)
     truck.setTransmissionMode(profile.data.settings.transmissionMode);
@@ -2005,6 +2008,32 @@ export class SimSession {
       truck.wiperRightPivot.rotation.z,
       truck.speed,
     );
+    // Phase 13 WP13.2: merged GPU wet-road wheel spray (rooster tails behind player & AI).
+    this.wheelSpray.update({
+      dtSec: dt,
+      rainIntensity: rainAmt,
+      wetness: renderPipeline.getWetness(),
+      inTunnel: this.inTunnelNow,
+      cameraPos: cameraRig.camera.position,
+      playerX: truck.x,
+      playerY: truck.y,
+      playerZ: truck.z,
+      playerYaw: truck.yaw,
+      playerSpeedMps: Math.abs(truck.speed),
+      trailerX: truck.trailerX,
+      trailerZ: truck.trailerZ,
+      trailerYaw: tele.trailerHeading,
+      coupled: truck.coupled,
+      aiVehicles: world.traffic.map((v) => ({
+        x: v.pos.x,
+        z: v.pos.z,
+        yaw: v.yaw,
+        speedMps: v.speed,
+        len: v.len,
+        width: v.width,
+        isScooter: v.vehicleClass === "scooter",
+      })),
+    });
     this.updateHud(tele);
   }
 
@@ -2373,6 +2402,7 @@ export class SimSession {
         const skyMat = renderPipeline.skyRig?.material.albedoColor;
         return {
           ...base,
+          wheelSpray: this.wheelSpray.getStats(),
           tunnelSky: {
             skyDayFactor: +atmo.dayFactor.toFixed(3),
             tunnelFactor: +renderPipeline.getTunnelFactor().toFixed(3),

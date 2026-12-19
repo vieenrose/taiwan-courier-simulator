@@ -49,6 +49,15 @@ export interface ShadowDiagnostics {
   readonly thinCasterCount: number;
   readonly staticCasterCount: number;
   readonly receiverCount: number;
+  /** Phase 13 WP13.2 cascaded shadow & contact AO tuning diagnostics. */
+  readonly cascadeCount: number;
+  readonly cascadeLambda: number;
+  readonly cascadeBlend: number;
+  readonly cascadeSplitNearM: number;
+  readonly contactAoDecalCount: number;
+  readonly contactAoAlpha: number;
+  readonly contactAoFadeUnderShadow: boolean;
+  readonly contactAoOrientedSoftBox: boolean;
 }
 
 /**
@@ -382,8 +391,10 @@ export async function createRenderPipeline(
     csm.stabilizeCascades = true;
     // Phase-5b longer logarithmic cascade split (~280 m High / ~225 m Medium)
     // with a softer blend band so shadows fade out instead of popping at the edge.
-    csm.lambda = 0.85;
-    csm.cascadeBlendPercentage = 0.14;
+    // Phase 13 WP13.2: tighter near cascade split (lambda 0.72) + soft blend band so
+    // wheel/axle/chassis shadows stay crisp near the rig while the far cascade fades.
+    csm.lambda = 0.72;
+    csm.cascadeBlendPercentage = 0.12;
     csm.shadowMaxZ = shadowDistanceM;
     csm.autoCalcDepthBounds = false;
     // Phase 13 Commit 1: disable depthClamp + slightly larger normal/bias and PCF
@@ -459,6 +470,7 @@ export async function createRenderPipeline(
   }
 
   let tunnelBlend = 0;
+  let contactAoAlpha = 0.78;
 
   const applyAtmosphere = (immediate = false) => {
     curAtmo = computeSkyAtmosphere(timeOfDayHours, weather.rain, weather.mist);
@@ -535,6 +547,15 @@ export async function createRenderPipeline(
         : defaultPipeline.imageProcessing.exposure + (targetExp - defaultPipeline.imageProcessing.exposure) * 0.15;
     }
 
+    // Phase 13 WP13.2: oriented soft-box contact AO decals fade under direct sun shadows
+    // (CSM does the grounding in bright clear daylight) and strengthen at night / overcast.
+    {
+      const directSun = Math.max(0, day * (1 - rain * 0.55) * (1 - mist * 0.35) * (1 - tunnelBlend * 0.65));
+      const targetAlpha = 0.42 + (1 - directSun) * 0.42;
+      contactAoAlpha = immediate ? targetAlpha : contactAoAlpha + (targetAlpha - contactAoAlpha) * 0.15;
+      const aoMat = scene.getMaterialByName("contactBlobMat") as { alpha?: number } | null;
+      if (aoMat && typeof aoMat.alpha === "number") aoMat.alpha = contactAoAlpha;
+    }
     // Phase 13 WP13.1: expose daylight factor to terrain cliff daylight-fill shader.
     (scene as unknown as { __ttsDayFill?: number }).__ttsDayFill = day * (1 - tunnelBlend * 0.12);
     if (skyRig) {
@@ -573,8 +594,10 @@ export async function createRenderPipeline(
   const getShadowDiagnostics = (): ShadowDiagnostics => {
     const counts = shadowManager.getCounts();
     let receiverCount = 0;
+    let contactAoDecalCount = 0;
     for (const m of scene.meshes) {
       if (!m.isDisposed() && m.isEnabled() && m.isVisible && m.receiveShadows) receiverCount++;
+      if (!m.isDisposed() && /contactShadow_/.test(m.name) && m.metadata?.contactAoKind) contactAoDecalCount++;
     }
     return {
       shadowsEnabled: scene.shadowsEnabled,
@@ -588,6 +611,14 @@ export async function createRenderPipeline(
       thinCasterCount: counts.thin,
       staticCasterCount: counts.statics,
       receiverCount,
+      cascadeCount: csm?.numCascades ?? 0,
+      cascadeLambda: csm?.lambda ?? 0.72,
+      cascadeBlend: csm?.cascadeBlendPercentage ?? 0.12,
+      cascadeSplitNearM: +(shadowDistanceM * (IS_HIGH ? 0.30 : 0.34)).toFixed(1),
+      contactAoDecalCount,
+      contactAoAlpha: +contactAoAlpha.toFixed(3),
+      contactAoFadeUnderShadow: true,
+      contactAoOrientedSoftBox: true,
     };
   };
 

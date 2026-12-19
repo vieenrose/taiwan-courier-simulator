@@ -36,18 +36,29 @@ export type SurfaceMaterial = StandardMaterial | PBRMaterial;
  */
 export function getContactBlobMaterial(scene: Scene): StandardMaterial {
   return MaterialRegistry.forScene(scene).getOrCreate("contactBlobMat", () => {
+    // Phase 13 WP13.2: oriented soft-box contact AO texture (superellipse falloff,
+    // rounded-rectangle shaped so wheel/axle/chassis decals read as tight soft boxes,
+    // never muddy circular blobs).
     const tex = canvasTexture(scene, "contactBlobTex", 128, 128, (ctx, w, h) => {
       ctx.clearRect(0, 0, w, h);
-      const g = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.06, w * 0.5, h * 0.5, w * 0.48);
-      // Phase 13 Commit 1: tight contact occlusion (was a smoky broad gradient).
-      g.addColorStop(0.0, "rgba(5,7,10,0.82)");
-      g.addColorStop(0.38, "rgba(7,9,13,0.46)");
-      g.addColorStop(0.68, "rgba(9,11,15,0.14)");
-      g.addColorStop(0.88, "rgba(9,11,15,0.02)");
-      g.addColorStop(1.0, "rgba(9,11,15,0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
+      const img = ctx.createImageData(w, h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const nx = Math.abs((x + 0.5) / w - 0.5) * 2;
+          const ny = Math.abs((y + 0.5) / h - 0.5) * 2;
+          // Superellipse p=4 -> soft box with rounded corners; fade near border
+          const d = Math.pow(nx, 4) + Math.pow(ny, 4);
+          if (d >= 1.0) continue;
+          const edge = Math.min(1, (1.0 - d) * 3.2);
+          const body = Math.pow(1.0 - d, 0.75);
+          const a = Math.round(Math.max(0, Math.min(1, (0.36 + 0.50 * body) * edge)) * 255);
+          const o = (y * w + x) * 4;
+          img.data[o] = 5; img.data[o + 1] = 7; img.data[o + 2] = 10; img.data[o + 3] = a;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
     });
+    tex.name = "contactBlobTex";
     tex.hasAlpha = true;
     const mat = new StandardMaterial("contactBlobMat", scene);
     mat.diffuseTexture = tex;

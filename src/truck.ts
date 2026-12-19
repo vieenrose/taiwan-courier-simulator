@@ -1448,7 +1448,7 @@ export class Truck {
     ];
     const trShadow = buildDecalMesh("contactShadow_tractor", tractorPatches, 0.030);
     trShadow.parent = this.tractorRoot;
-    trShadow.metadata = { ...(trShadow.metadata ?? {}), contactAoKind: "wheel-axle-tight", patchCount: tractorPatches.length };
+    trShadow.metadata = { ...(trShadow.metadata ?? {}), contactAoKind: "oriented-softbox", fadeUnderShadow: true, patchCount: tractorPatches.length };
 
     // Trailer: tri-axle z=-6.10, -7.40, -8.70 (±1.03) + narrow landing/underbody strip
     const trailerPatches: Patch[] = [];
@@ -1462,7 +1462,7 @@ export class Truck {
     trailerPatches.push({ x: 0, z: -7.40, w: 1.18, l: 3.60, a: 0.48 });
     const tlShadow = buildDecalMesh("contactShadow_trailer", trailerPatches, 0.030);
     tlShadow.parent = this.trailerRoot;
-    tlShadow.metadata = { ...(tlShadow.metadata ?? {}), contactAoKind: "wheel-axle-tight", patchCount: trailerPatches.length };
+    tlShadow.metadata = { ...(tlShadow.metadata ?? {}), contactAoKind: "oriented-softbox", fadeUnderShadow: true, patchCount: trailerPatches.length };
   }
 
   /**
