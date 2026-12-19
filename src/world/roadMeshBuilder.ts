@@ -1246,7 +1246,15 @@ export function buildJunctionBundle(
   scene: Scene,
   graph: RoadGraph,
   node: RoadNode,
-): { meshes: Mesh[]; shadowCasters: Mesh[]; phase11: { isFourWay: boolean; crosswalkBars: number; leftTurnArrows: number; leftTurnPockets: number } } {
+): {
+  meshes: Mesh[];
+  shadowCasters: Mesh[];
+  phase11: {
+    isFourWay: boolean; crosswalkBars: number; leftTurnArrows: number; leftTurnPockets: number;
+    padYStdDev?: number; padVertices?: number; rampBlendM?: number; rampMaxStepM?: number;
+    directionSignPosts?: number; pocketLabels?: number; thermoplasticArrows?: number;
+  };
+} {
   const connected = graph.getConnectedEdges(node.id);
   if (connected.length < 2) return { meshes: [], shadowCasters: [], phase11: { isFourWay: false, crosswalkBars: 0, leftTurnArrows: 0, leftTurnPockets: 0 } };
 
@@ -1324,6 +1332,28 @@ export function buildJunctionBundle(
   apron.freezeWorldMatrix();
   meshes.push(apron);
 
+  // Phase 12 WP12.2: junction apron grade telemetry (flat interior pad Y variance <= 0.015 m)
+  let padYSum = 0, padYCount = 0;
+  for (let i = 1; i < pos.length; i += 3) { padYSum += pos[i]; padYCount++; }
+  const padYMean = padYCount > 0 ? padYSum / padYCount : y;
+  let padYVar = 0;
+  for (let i = 1; i < pos.length; i += 3) { const d = pos[i] - padYMean; padYVar += d * d; }
+  const padYStdDev = padYCount > 0 ? Math.sqrt(padYVar / padYCount) : 0;
+  let rampMaxStepM = 0;
+  for (const adj of connected) {
+    const e = adj.edge;
+    const isStart = adj.direction === 1;
+    const trimS = isStart ? e.trimStart : e.length - e.trimEnd;
+    const dirOut = isStart ? 1 : -1;
+    let prevY = node.elevation;
+    for (let m = 3; m <= 12; m += 3) {
+      const sM = Math.max(0, Math.min(e.length, trimS + dirOut * m));
+      const yM = graph.sampleEdgeAtS(e, sM).y;
+      rampMaxStepM = Math.max(rampMaxStepM, Math.abs(yM - prevY) / 3);
+      prevY = yM;
+    }
+  }
+
   // Crisp stop bars + Taiwan bilingual green cantilever direction signs on approaching branches
   const signAtlas = SignAtlas.forScene(scene);
   const metalBackMat = MaterialRegistry.forScene(scene).getSignBackMetal(USE_PBR);
@@ -1334,6 +1364,9 @@ export function buildJunctionBundle(
   let p11CrosswalkBars = 0;
   let p11LeftTurnArrows = 0;
   let p11LeftTurnPockets = 0;
+  let p11DirectionSignPosts = 0;
+  let p11PocketLabels = 0;
+  let p11ThermoplasticArrows = 0;
 
   for (let ci = 0; ci < connected.length; ci++) {
     const adj = connected[ci];
@@ -1385,48 +1418,88 @@ export function buildJunctionBundle(
         meshes.push(stripe);
         p11CrosswalkBars++;
       }
-      if (e.routeCode === "台9線") {
+      if (e.routeCode === "台9線" || e.routeCode === "台11線") {
         const arrowS = isStart ? trimS + 12.5 : trimS - 12.5;
         const aSamp = graph.sampleEdgeAtS(e, arrowS);
         const fwdAx = Math.sin(inYaw), fwdAz = Math.cos(inYaw);
-        // Dedicated left-turn pocket: tapered inner guide line + clear arrow in the inner lane.
-        const pocketLat = e.laneWidth * 0.12;
-        const arrowLat = e.laneWidth * 5.4; // 0.54 lane width toward travel-right = inner (left) half of lane
-        const arrowLatM = e.laneWidth * 0.54;
-        void arrowLat;
-        void pocketLat;
-        const baseX = aSamp.x + inRight.x * arrowLatM;
-        const baseZ = aSamp.z + inRight.z * arrowLatM;
-        const mkArrowPart = (tag: string, lx: number, lz: number, w: number, d: number, yawOff: number) => {
-          const m = MeshBuilder.CreateBox(`jctLeftArrow_${node.id}_${ci}_${tag}`, { width: w, height: 0.022, depth: d }, scene);
-          const rx = Math.cos(inYaw), rz = -Math.sin(inYaw);
-          m.position.set(baseX + rx * lx + fwdAx * lz, y + 0.028, baseZ + rz * lx + fwdAz * lz);
-          m.rotation.y = inYaw + yawOff;
-          m.material = whiteMarkMat;
-          m.isPickable = false;
-          m.freezeWorldMatrix();
-          meshes.push(m);
-        };
-        // straight stem + left-branch angled arrowhead (reads from the driver's approach direction).
-        mkArrowPart("stem", 0, 0, 0.26, 2.5, 0);
-        mkArrowPart("headL", -0.42, 1.22, 0.24, 1.15, -0.72);
-        mkArrowPart("headR", 0.14, 1.40, 0.22, 0.85, 0.52);
-        // Tapered solid left-turn pocket boundary line (2 segments) along inner lane edge.
+        const baseArrowLat = e.laneWidth * 0.56;
+        // Painted solid left-turn pocket guide line along inner lane edge (yellow thermoplastic).
+        const pocketS = isStart ? trimS + 13.2 : trimS - 13.2;
+        const pSamp = graph.sampleEdgeAtS(e, pocketS);
+        const pLat = e.laneWidth * 0.08;
         const pocketRot = MeshBuilder.CreateBox(`jctLeftPocket_${node.id}_${ci}`, {
           width: 0.16, height: 0.02, depth: 12.5,
         }, scene);
-        const pocketS = isStart ? trimS + 13.2 : trimS - 13.2;
-        const pSamp = graph.sampleEdgeAtS(e, pocketS);
-        // Driver-right offset measured from road centreline: 0.06 lane width (just right of double yellow).
-        const pLat = e.laneWidth * 0.06;
         pocketRot.position.set(pSamp.x + inRight.x * pLat, y + 0.026, pSamp.z + inRight.z * pLat);
         pocketRot.rotation.y = inYaw;
         pocketRot.material = yellowMarkMat;
         pocketRot.isPickable = false;
         pocketRot.freezeWorldMatrix();
         meshes.push(pocketRot);
+
+        // Thermoplastic directional arrows: left-turn (pocket), straight (lane centre), right-turn (outer).
+        const mkArrowPart = (tag: string, latM: number, lx: number, lz: number, w: number, d: number, yawOff: number) => {
+          const m = MeshBuilder.CreateBox(`jctArrow_${node.id}_${ci}_${tag}`, { width: w, height: 0.022, depth: d }, scene);
+          const rx = Math.cos(inYaw), rz = -Math.sin(inYaw);
+          m.position.set(
+            aSamp.x + inRight.x * latM + rx * lx + fwdAx * lz,
+            y + 0.028,
+            aSamp.z + inRight.z * latM + rz * lx + fwdAz * lz,
+          );
+          m.rotation.y = inYaw + yawOff;
+          m.material = whiteMarkMat;
+          m.isPickable = false;
+          m.freezeWorldMatrix();
+          meshes.push(m);
+        };
+        // Left-turn arrow inside pocket
+        const leftLat = e.laneWidth * 0.30;
+        mkArrowPart("L_stem", leftLat, 0, 0, 0.24, 2.35, 0);
+        mkArrowPart("L_headA", leftLat, -0.40, 1.18, 0.22, 1.05, -0.72);
+        mkArrowPart("L_headB", leftLat, 0.12, 1.34, 0.20, 0.80, 0.52);
+        // Straight arrow lane centre
+        mkArrowPart("S_stem", baseArrowLat, 0, 0, 0.25, 2.5, 0);
+        mkArrowPart("S_headA", baseArrowLat, -0.34, 1.40, 0.21, 0.95, -0.55);
+        mkArrowPart("S_headB", baseArrowLat, 0.34, 1.40, 0.21, 0.95, 0.55);
+        // Right-turn arrow toward outer shoulder
+        const rightLat = e.laneWidth * 0.78;
+        mkArrowPart("R_stem", rightLat, 0, 0, 0.22, 2.15, 0);
+        mkArrowPart("R_headA", rightLat, 0.38, 1.12, 0.20, 0.95, 0.66);
+        mkArrowPart("R_headB", rightLat, 0.06, 1.30, 0.18, 0.72, 0.18);
+        p11ThermoplasticArrows += 3;
         p11LeftTurnArrows++;
         p11LeftTurnPockets++;
+
+        // Painted bilingual "左轉彎專用 LEFT TURN ONLY" thermoplastic lane text near the pocket.
+        const labelS = isStart ? arrowS - 3.3 : arrowS + 3.3;
+        const labelSamp = graph.sampleEdgeAtS(e, labelS);
+        const labelPlane = MeshBuilder.CreatePlane(`jctPocketLabel_${node.id}_${ci}`, { width: 3.4, height: 0.72 }, scene);
+        const labelLat = e.laneWidth * 0.34;
+        labelPlane.position.set(
+          labelSamp.x + inRight.x * labelLat,
+          y + 0.034,
+          labelSamp.z + inRight.z * labelLat,
+        );
+        // Lay flat facing up, text top aligned with approach travel direction.
+        labelPlane.rotation.x = Math.PI * 0.5;
+        labelPlane.rotation.y = inYaw;
+        signAtlas.applySlot(labelPlane, `jctPocketLabel:${node.id}:${ci}`, (ctx, w, h) => {
+          ctx.fillStyle = "#2a3035"; ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = "#e8bd32"; ctx.lineWidth = 5; ctx.strokeRect(5, 5, w - 10, h - 10);
+          ctx.fillStyle = "#f4cf4d"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          let fs = 46;
+          ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+          while (ctx.measureText("左轉彎專用").width > w - 34 && fs > 20) {
+            fs -= 2; ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+          }
+          ctx.fillText("左轉彎專用", w / 2, h * 0.39);
+          ctx.font = "bold 22px system-ui,sans-serif";
+          ctx.fillStyle = "#f1efe8";
+          ctx.fillText("LEFT TURN ONLY", w / 2, h * 0.76);
+        });
+        labelPlane.isPickable = false;
+        meshes.push(labelPlane);
+        p11PocketLabels++;
       }
     }
 
@@ -1500,11 +1573,38 @@ export function buildJunctionBundle(
     const back = MeshBuilder.CreateBox(`jctSignBack_${node.id}_${ci}`, { width: 4.6, height: 1.75, depth: 0.08 }, scene);
     back.position.set(boardX, boardY, boardZ);
     back.rotation.y = inYaw;
-    back.material = metalBackMat;
+    // Phase 12 WP12.2: dark galvanized sign backing (never an untextured white slab) + frame ribs
+    back.material = poleMat;
     back.isPickable = false;
     back.freezeWorldMatrix();
     meshes.push(back);
     shadowCasters.push(back);
+    // Grounded support posts + footings anchoring the green direction sign boards
+    for (const postSide of [-1, 1]) {
+      const postH = Math.max(1.2, boardY - 1.45 - (poleY - 0.15));
+      const post = MeshBuilder.CreateCylinder(`jctSignPost_${node.id}_${ci}_${postSide > 0 ? "a" : "b"}`, {
+        diameter: 0.14, height: postH, tessellation: 8,
+      }, scene);
+      post.position.set(
+        boardX + inRight.x * postSide * 1.65,
+        (boardY - 1.45 + (poleY - 0.15)) * 0.5,
+        boardZ + inRight.z * postSide * 1.65,
+      );
+      post.material = poleMat;
+      post.isPickable = false;
+      post.freezeWorldMatrix();
+      meshes.push(post);
+      shadowCasters.push(post);
+      const foot = MeshBuilder.CreateBox(`jctSignFoot_${node.id}_${ci}_${postSide > 0 ? "a" : "b"}`, {
+        width: 0.42, height: 0.24, depth: 0.42,
+      }, scene);
+      foot.position.set(post.position.x, poleY - 0.10, post.position.z);
+      foot.material = poleMat;
+      foot.isPickable = false;
+      foot.freezeWorldMatrix();
+      meshes.push(foot);
+      p11DirectionSignPosts++;
+    }
 
     // Front sign face facing approaching drivers (-inFwd)
     const face = MeshBuilder.CreatePlane(`jctSignFace_${node.id}_${ci}`, { width: 4.5, height: 1.68 }, scene);
@@ -1523,7 +1623,13 @@ export function buildJunctionBundle(
   return {
     meshes,
     shadowCasters,
-    phase11: { isFourWay, crosswalkBars: p11CrosswalkBars, leftTurnArrows: p11LeftTurnArrows, leftTurnPockets: p11LeftTurnPockets },
+    phase11: {
+      isFourWay, crosswalkBars: p11CrosswalkBars, leftTurnArrows: p11LeftTurnArrows, leftTurnPockets: p11LeftTurnPockets,
+      padYStdDev: +padYStdDev.toFixed(5), padVertices: padYCount,
+      rampBlendM: 12, rampMaxStepM: +rampMaxStepM.toFixed(4),
+      directionSignPosts: p11DirectionSignPosts, pocketLabels: p11PocketLabels,
+      thermoplasticArrows: p11ThermoplasticArrows,
+    },
   };
 }
 

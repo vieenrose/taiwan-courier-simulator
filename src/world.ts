@@ -917,6 +917,17 @@ export class World implements IWorldMap {
     this.chunkStreamer.setOwnedGarages(owned, slots, companyName);
   }
 
+  /** Phase 12 WP12.2/12.1 consolidated world telemetry for verification. */
+  getPhase12Stats() {
+    const chunk = this.chunkStreamer.getPhase12Stats();
+    return {
+      ...chunk,
+      signalGeometry: this.trafficLights.getGeometrySpec(),
+      garageLotDepots: this.chunkStreamer.getGarageLotDepots().sort(),
+      garages: this.chunkStreamer.getGarageOverlayState(),
+    };
+  }
+
   setActiveDockingBay(bay: DockingBayPose | null, colorHex = "#ffb32c", aligned = false): void {
     this.chunkStreamer.setActiveDockingBay(bay, colorHex, aligned);
   }

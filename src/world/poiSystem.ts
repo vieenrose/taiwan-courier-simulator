@@ -1392,8 +1392,8 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     const txp = fs.x - fs.outward.x * inwardFromStation + tx * alongOff;
     const tzp = fs.z - fs.outward.z * inwardFromStation + tz * alongOff;
     const ty = clampedY(txp, tzp, fs.y, 0.8);
-    box(`${fs.id}_totem`, 0.55, 5.0, 0.55, txp, ty + 2.5, tzp, roadYaw, "#14539a");
-    box(`${fs.id}_totemBase`, 1.6, 0.5, 1.2, txp, ty + 0.25, tzp, roadYaw, "#9aa0a4");
+    box(`${fs.id}_totem`, 0.55, 5.15, 0.55, txp, ty + 2.42, tzp, roadYaw, "#14539a");
+    // Phase 12 WP12.2: removed crooked grey base plank under price totem; pole grounded flush at terrain.
     const price = stationFuelPriceNTperLitre(fs.id);
     const drawTotemLed = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
         ctx.fillStyle = "#071018"; ctx.fillRect(0, 0, w, h);

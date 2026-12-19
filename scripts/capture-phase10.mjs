@@ -351,12 +351,13 @@ try {
     const tf = t.truck;
     tf.tractorRoot.setEnabled(false); tf.trailerRoot.setEnabled(false); tf.tireMasterMesh?.setEnabled(false); tf.rimMasterMesh?.setEnabled(false);
     const ox = dep.outward.x, oz = dep.outward.z, tx = dep.tangent.x, tz = dep.tangent.z;
-    const glF = -25, glO = 8, baseY = dep.zoneCenter.y;
+    // Phase 12 WP12.2: re-bind p10-garage-owned canary to the canonical 1:1 3-bay Hualien garage (花蓮港車庫).
+    const glF = -42.5, glO = 5.5, baseY = dep.zoneCenter.y;
     const place = (f, o, ly) => [dep.zoneCenter.x + tx * f + ox * o, baseY + ly, dep.zoneCenter.z + tz * f + oz * o];
-    // 3/4 front-left eye-level angle (local depot frame) clear of neighbouring warehouse.
-    const cp = place(glF - 9, glO - 10, 6.0);
-    const tp = place(glF, glO - 2.4, 1.8);
-    t.setCamOverride(cp[0], cp[1], cp[2], tp[0], tp[1], tp[2], 0.78);
+    // 3/4 front-left eye-level angle (local depot frame) matching p11-garage-3bay-scale, clear of warehouse.
+    const cp = place(-32.5, -21.5, 6.9);
+    const tp = place(-42.5, 0.4, 2.9);
+    t.setCamOverride(cp[0], cp[1], cp[2], tp[0], tp[1], tp[2], 0.94);
   })()`);
   await sleep(1000);
   await setRa(false);

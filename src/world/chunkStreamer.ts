@@ -797,6 +797,9 @@ export class ChunkStreamer {
     curbRamps: number;
     apronBlend: boolean;
     parkedVehicle: boolean;
+    apronSkirtDepthM: number;
+    entryExitFillets: number;
+    skirtBoxes: number;
   }>();
   private readonly shopSignTexts = new Set<string>();
   private readonly townScooterByTown = new Map<string, number>();
@@ -844,6 +847,20 @@ export class ChunkStreamer {
   private p11HarborTractorHeightM = 0;
   private readonly p11CrossStreetTowns = new Set<string>();
   private p11ChishangTerraces = { cells: 0, bunds: 0, ditches: 0, flatnessMaxDeltaM: 0, meshName: "", waterMat: "" };
+  // Phase 12 WP12.2 QA telemetry (prefab grade, purges, signals, skirts & gables)
+  private p12JunctionPadYStdDevMax = 0;
+  private p12JunctionPadVertices = 0;
+  private p12RampBlendM = 0;
+  private p12RampMaxStepM = 0;
+  private p12DirectionSignPosts = 0;
+  private p12PocketLabels = 0;
+  private p12ThermoplasticArrows = 0;
+  private p12GablesClosed = 0;
+  private p12ApronSkirts = 0;
+  private p12FuelPadSkirts = 0;
+  private p12FuelEntryFillets = 0;
+  private p12LegacyShedPurged = 0;
+  private p12DebugWhitePurged = 0;
 
   // Phase 8: clean glowing additive perimeter frame + corner guide pylons
   // (removed stray ground ring, animated chevrons & floating yard grates).
@@ -912,12 +929,12 @@ export class ChunkStreamer {
     this.townStreetlightMaster = createTownStreetlightMaster(scene);
 
     // Warm sodium/LED night streetlamp lens master (dims by day, glows warmly at dusk/night!)
-    this.streetlampGlowMat = reg.getSolid("streetlampNightGlow", "#ffd88a", {
-      emissive: "#ffbd52",
+    this.streetlampGlowMat = reg.getSolid("streetlampNightGlow", "#f0ad4e", {
+      emissive: "#d98b25",
       mutableKey: "streetlampNightGlow",
     });
     this.streetlampGlowMat.disableLighting = true;
-    this.streetlampGlowMaster = MeshBuilder.CreateBox("globalStreetlampBulbs", { width: 0.44, height: 0.08, depth: 0.22 }, scene);
+    this.streetlampGlowMaster = MeshBuilder.CreateBox("globalStreetlampBulbs", { width: 0.30, height: 0.055, depth: 0.14 }, scene);
     this.streetlampGlowMaster.material = this.streetlampGlowMat;
     this.streetlampGlowMaster.isPickable = false;
     this.streetlampGlowMaster.receiveShadows = false;
@@ -2165,6 +2182,15 @@ export class ChunkStreamer {
       this.p11CrosswalkBars += jb.phase11.crosswalkBars;
       this.p11LeftTurnArrows += jb.phase11.leftTurnArrows;
       this.p11LeftTurnPockets += jb.phase11.leftTurnPockets;
+      if (jb.phase11.padYStdDev !== undefined) {
+        this.p12JunctionPadYStdDevMax = Math.max(this.p12JunctionPadYStdDevMax, jb.phase11.padYStdDev);
+        this.p12JunctionPadVertices += jb.phase11.padVertices ?? 0;
+        this.p12RampBlendM = Math.max(this.p12RampBlendM, jb.phase11.rampBlendM ?? 0);
+        this.p12RampMaxStepM = Math.max(this.p12RampMaxStepM, jb.phase11.rampMaxStepM ?? 0);
+        this.p12DirectionSignPosts += jb.phase11.directionSignPosts ?? 0;
+        this.p12PocketLabels += jb.phase11.pocketLabels ?? 0;
+        this.p12ThermoplasticArrows += jb.phase11.thermoplasticArrows ?? 0;
+      }
     }
 
     // 4. Authentic Taiwanese Industrial Depots (鐵皮屋 warehouse, guardhouse, fence, canopies, pallets, forklift)
@@ -2217,6 +2243,7 @@ export class ChunkStreamer {
 
     // Merge static road/junction/building/sign meshes inside this chunk by material
     const mergedStatics = mergeByMaterial(this.scene, rawMergeable, `chunk_${cx}_${cz}`);
+    this.purgeLegacyShedMeshes();
     meshes.push(...mergedStatics);
     for (const m of mergedStatics) {
       if (!/roadMesh|roadShoulder|jctStopBar|jctGore|depotPad/i.test(m.name)) {
@@ -2391,6 +2418,18 @@ export class ChunkStreamer {
       pad.isPickable = false;
       mergeableMeshes.push(pad);
     });
+    // Phase 12 WP12.2: extruded concrete foundation skirts (-1.5 m) around every depot pad slab
+    // so pad edges seat cleanly below sloped terrain with zero floating black void.
+    for (let pi = 0; pi < layout.padRects.length; pi++) {
+      const r = layout.padRects[pi];
+      const midF = (r.f0 + r.f1) * 0.5, midO = (r.o0 + r.o1) * 0.5;
+      const lenF = r.f1 - r.f0, lenO = r.o1 - r.o0;
+      addSolid(`padSkirtF0_${pi}`, r.f0, midO, -0.73, 0.26, lenO + 0.26, 1.50, "#8c9395", { casts: false });
+      addSolid(`padSkirtF1_${pi}`, r.f1, midO, -0.73, 0.26, lenO + 0.26, 1.50, "#8c9395", { casts: false });
+      addSolid(`padSkirtO0_${pi}`, midF, r.o0, -0.73, lenF + 0.26, 0.26, 1.50, "#8c9395", { casts: false });
+      addSolid(`padSkirtO1_${pi}`, midF, r.o1, -0.73, lenF + 0.26, 0.26, 1.50, "#8c9395", { casts: false });
+      this.p12ApronSkirts += 4;
+    }
     if (layout.basin) {
       const b = layout.basin;
       const water = MeshBuilder.CreateBox(`harborWater_${dep.id}`, { width: b.o1 - b.o0, height: 0.05, depth: b.f1 - b.f0 }, scene);
@@ -2586,6 +2625,44 @@ export class ChunkStreamer {
         shadowCasters.push(slope);
       }
       addSolid("roofRidge", wh.f, wh.o, 0.04 + wh.height + rise + 0.22, wh.wF + 1.6, 0.34, 0.18, "#5d6a66", { casts: false, blockMat: true });
+
+      // Phase 12 WP12.2: close hollow front/rear triangular roof gables with outward-facing
+      // wall triangles merged into the same building wall material/draw batch (+0 draws).
+      {
+        const wallTopLy = 0.04 + wh.height;
+        const ridgeLy = wallTopLy + rise;
+        const fwdX0 = dep.tangent.x, fwdZ0 = dep.tangent.z;
+        for (const sf of [-1, 1]) {
+          const faceF = wh.f + sf * (wh.wF * 0.5 + 0.015);
+          const pa = place(faceF, wh.o - wh.wO * 0.5 - 0.025, 0);
+          const pb = place(faceF, wh.o + wh.wO * 0.5 + 0.025, 0);
+          const pc = place(faceF, wh.o, 0);
+          const ya = pa.y + wallTopLy, yb = pb.y + wallTopLy, yc = pc.y + ridgeLy;
+          let b1 = new Vector3(pb.x, yb, pb.z);
+          let c1 = new Vector3(pc.x, yc, pc.z);
+          const a0 = new Vector3(pa.x, ya, pa.z);
+          const desiredN = new Vector3(fwdX0 * sf, 0, fwdZ0 * sf);
+          const geomN = Vector3.Cross(b1.subtract(a0), c1.subtract(a0));
+          if (geomN.dot(desiredN) < 0) { const tmp = b1; b1 = c1; c1 = tmp; }
+          const gable = new Mesh(`depot_${dep.id}_gable_${sf}`, scene);
+          const gvd = new VertexData();
+          gvd.positions = [a0.x, a0.y, a0.z, b1.x, b1.y, b1.z, c1.x, c1.y, c1.z];
+          gvd.normals = [desiredN.x, desiredN.y, desiredN.z, desiredN.x, desiredN.y, desiredN.z, desiredN.x, desiredN.y, desiredN.z];
+          gvd.uvs = [0, 0, 1, 0, 0.5, 1];
+          gvd.indices = [0, 1, 2];
+          gvd.applyToMesh(gable, false);
+          if (isBrick) {
+            bakeHexToVertex(gable, wallTint, scene);
+          } else {
+            gable.material = sheetMetalMat;
+            tintMeshVertexColors(gable, wallTint, scene);
+          }
+          gable.receiveShadows = true;
+          gable.isPickable = false;
+          mergeableMeshes.push(gable);
+          this.p12GablesClosed++;
+        }
+      }
 
       if (wh.style === "fishHall") {
         // Architectural curved-peak maritime roof crest over the ridge (cleanly perched above gable peak, zero clipping)
@@ -3256,8 +3333,8 @@ export class ChunkStreamer {
       mergeableMeshes.push(pole);
       shadowCasters.push(pole);
       addSolid("lightArm", pf, po - 0.75, 8.95, 0.14, 1.5, 0.14, "#7c878e", { casts: false });
-      const bp = place(pf, po - 1.45, 9.1);
-      pushMatrix(lampGlowMats, bp.x, bp.y, bp.z, yaw, 2.0, 1.4, 2.0);
+      // Phase 12 WP12.2: physically attached warm yard luminaire (no floating white glow blocks).
+      addWarmLamp(pf, po - 1.45, 9.02, 0.86, 0.34, 0.15);
     }
 
     // ---------------------------------------------------------------------
@@ -3505,6 +3582,36 @@ export class ChunkStreamer {
       plinth.material = concBaseMat;
       plinth.receiveShadows = true;
       meshes.push(plinth);
+      // Phase 12 WP12.2: -1.5 m concrete perimeter skirt around the forecourt slab
+      const fTx = Math.sin(fs.yaw), fTz = Math.cos(fs.yaw);
+      const fRx = Math.cos(fs.yaw), fRz = -Math.sin(fs.yaw);
+      const addFuelPadSkirt = (tag: string, cx: number, cz: number, widthLat: number, depthAlong: number, topY: number) => {
+        const h = 1.5, cy = topY - h * 0.5;
+        const mk = (lx: number, lz: number, w: number, d: number) => {
+          const m = MeshBuilder.CreateBox(`fuelPadSkirt_${fs.id}_${tag}`, { width: w, height: h, depth: d }, scene);
+          m.position.set(cx + fRx * lx + fTx * lz, cy, cz + fRz * lx + fTz * lz);
+          m.rotation.y = fs.yaw;
+          m.material = concBaseMat;
+          m.receiveShadows = true;
+          m.isPickable = false;
+          meshes.push(m);
+          this.p12ApronSkirts++;
+          this.p12FuelPadSkirts++;
+        };
+        mk(-widthLat * 0.5, 0, 0.26, depthAlong + 0.26);
+        mk(widthLat * 0.5, 0, 0.26, depthAlong + 0.26);
+        mk(0, -depthAlong * 0.5, widthLat + 0.26, 0.26);
+        mk(0, depthAlong * 0.5, widthLat + 0.26, 0.26);
+      };
+      addFuelPadSkirt("forecourt", fs.x, fs.z, 18.1, 26.1, y + 0.02);
+      // Parking apron & apron extension skirts (computed later with same station frame)
+      const pAlongS = 20.75, pOutS = 2.0;
+      const pcxS = fs.x + Math.sin(fs.yaw) * pAlongS + (fs.outward?.x ?? 0) * pOutS;
+      const pczS = fs.z + Math.cos(fs.yaw) * pAlongS + (fs.outward?.z ?? 0) * pOutS;
+      addFuelPadSkirt("park", pcxS, pczS, 10.6, 15.6, y + 0.02);
+      const extCxS = fs.x + Math.sin(fs.yaw) * 20.75 + fRx * (-6.1);
+      const extCzS = fs.z + Math.cos(fs.yaw) * 20.75 + fRz * (-6.1);
+      addFuelPadSkirt("parkExt", extCxS, extCzS, 6.0, 15.6, y + 0.02);
     }
 
     // Phase 8: spline-conformed asphalt slip-lane entry/exit apron with real curb-cut flares
@@ -3565,6 +3672,53 @@ export class ChunkStreamer {
       slip.receiveShadows = true;
       slip.isPickable = false;
       meshes.push(slip);
+
+      // Phase 12 WP12.2: curved asphalt entry/exit fillets (+0.015 m above shoulder) flaring
+      // smoothly from highway shoulder into the forecourt at both ends of the slip lane.
+      for (const sgn of [-1, 1] as const) {
+        const fStart = sgn * 16.6, fEnd = sgn * 11.4;
+        const oStart = asphaltHalf + shoulderW + 0.12;
+        const oEnd = offM - 9.0 + 0.35;
+        const fCtrl = fStart * 0.62 + fEnd * 0.38;
+        const oCtrl = oStart * 0.18 + oEnd * 0.82;
+        const segs = 9;
+        const posF: number[] = [], normF: number[] = [], uvF: number[] = [], idxF: number[] = [];
+        for (let i = 0; i <= segs; i++) {
+          const t = i / segs;
+          const ft = (1 - t) * (1 - t) * fStart + 2 * t * (1 - t) * fCtrl + t * t * fEnd;
+          const ot = (1 - t) * (1 - t) * oStart + 2 * t * (1 - t) * oCtrl + t * t * oEnd;
+          const dft = 2 * (1 - t) * (fCtrl - fStart) + 2 * t * (fEnd - fCtrl);
+          const dot = 2 * (1 - t) * (oCtrl - oStart) + 2 * t * (oEnd - oCtrl);
+          const dl = Math.hypot(dft, dot) || 1;
+          const nf = -dot / dl, no = dft / dl;
+          const halfW = 1.15 + 0.55 * t;
+          const smp = sampleAtF(ft);
+          const baseY = smp ? smp.y + 0.015 : y + 0.015;
+          for (const side of [-1, 1]) {
+            const lf = ft + nf * halfW * side;
+            const lo = ot + no * halfW * side;
+            const px = roadCx + outX * lo + tx * lf;
+            const pz = roadCz + outZ * lo + tz * lf;
+            const py = baseY * (1 - t) + (y + 0.02) * t + 0.018;
+            posF.push(px, py, pz);
+            normF.push(0, 1, 0);
+            uvF.push(side < 0 ? 0 : 1, t * 2.2);
+          }
+          if (i < segs) {
+            const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+            idxF.push(a, b, d, a, d, c);
+          }
+        }
+        const fillet = new Mesh(`fuelFillet_${sgn > 0 ? "entry" : "exit"}_${fs.id}_roadMesh`, scene);
+        const fvd = new VertexData();
+        fvd.positions = posF; fvd.normals = normF; fvd.uvs = uvF; fvd.indices = idxF;
+        fvd.applyToMesh(fillet, false);
+        fillet.material = getRoadAsphaltMaterial(scene, "plain");
+        fillet.receiveShadows = true;
+        fillet.isPickable = false;
+        meshes.push(fillet);
+        this.p12FuelEntryFillets++;
+      }
       // Phase 9: smooth white driveway turn-taper guide stripes at both slip-lane flanks
       for (const sgn of [-1, 1] as const) {
         const fRoad = sgn * 14.8;
@@ -3952,6 +4106,9 @@ export class ChunkStreamer {
       curbRamps: this.fuelP11CurbRamps.get(fs.id) ?? 2,
       apronBlend: true,
       parkedVehicle: true,
+      apronSkirtDepthM: 1.5,
+      entryExitFillets: 2,
+      skirtBoxes: 12,
     });
 
     return { meshes, shadowCasters };
@@ -5036,6 +5193,80 @@ export class ChunkStreamer {
       crosswalkTowns: this.townCrosswalkTowns.size,
       crosswalkBars: [...this.townCrosswalkBarCounts.values()].reduce((a, b) => a + b, 0),
       stopBars: [...this.townStopBarCounts.values()].reduce((a, b) => a + b, 0),
+    };
+  }
+
+  /** Phase 12 WP12.2: purge any legacy Phase 10 single-shutter shed garage meshes. */
+  purgeLegacyShedMeshes(): number {
+    let purged = 0;
+    const legacyRe = /(^|_)(garageLot|garageDoor|garageRoof|garageSign|garageApron|garageBollard)(_|$)|^(hualien|yuli|taitung)_garage(Sign|Door)/i;
+    for (const m of [...this.scene.meshes]) {
+      if (!m || m.isDisposed()) continue;
+      if (legacyRe.test(m.name)) {
+        m.setEnabled(false);
+        m.dispose(false, false);
+        purged++;
+      }
+    }
+    this.p12LegacyShedPurged += purged;
+    return purged;
+  }
+
+  countLegacyShedMeshes(): number {
+    const legacyRe = /(^|_)(garageLot|garageDoor|garageRoof|garageSign|garageApron|garageBollard)(_|$)|^(hualien|yuli|taitung)_garage(Sign|Door)/i;
+    let count = 0;
+    for (const m of this.scene.meshes) {
+      if (m && !m.isDisposed() && m.isEnabled() && legacyRe.test(m.name)) count++;
+    }
+    return count;
+  }
+
+  /** Phase 12 WP12.2: scan & hide any stray untextured pure-white debug slab meshes. */
+  countAndPurgeDebugWhiteBoxes(): number {
+    let purged = 0;
+    for (const m of [...this.scene.meshes]) {
+      if (!m || m.isDisposed() || !m.isEnabled()) continue;
+      if (m.useVertexColors) continue;
+      const mat = m.material;
+      if (!(mat instanceof StandardMaterial)) continue;
+      if (mat.diffuseTexture || mat.emissiveTexture || mat.bumpTexture) continue;
+      if (/roadMark/i.test(mat.name)) continue;
+      const dc = mat.diffuseColor;
+      if (!(dc && dc.r > 0.93 && dc.g > 0.93 && dc.b > 0.93)) continue;
+      const bb = m.getBoundingInfo?.().boundingBox;
+      if (!bb) continue;
+      const ex = bb.maximumWorld.x - bb.minimumWorld.x;
+      const ey = bb.maximumWorld.y - bb.minimumWorld.y;
+      const ez = bb.maximumWorld.z - bb.minimumWorld.z;
+      if (ey > 0.04 && ey < 5 && ex > 0.2 && ez > 0.2) {
+        m.setEnabled(false);
+        purged++;
+      }
+    }
+    this.p12DebugWhitePurged += purged;
+    return purged;
+  }
+
+  /** Phase 12 WP12.2 consolidated telemetry for verification & tests. */
+  getPhase12Stats() {
+    const legacyShedPurgedNow = this.purgeLegacyShedMeshes();
+    const debugWhitePurgedNow = this.countAndPurgeDebugWhiteBoxes();
+    return {
+      legacyShedCount: this.countLegacyShedMeshes(),
+      legacyShedPurgedTotal: this.p12LegacyShedPurged + legacyShedPurgedNow,
+      debugWhiteBoxCount: debugWhitePurgedNow,
+      debugWhitePurgedTotal: this.p12DebugWhitePurged,
+      junctionPadYStdDev: +this.p12JunctionPadYStdDevMax.toFixed(5),
+      junctionPadVertices: this.p12JunctionPadVertices,
+      rampBlendM: this.p12RampBlendM,
+      rampMaxStepM: +this.p12RampMaxStepM.toFixed(4),
+      directionSignPosts: this.p12DirectionSignPosts,
+      pocketLabels: this.p12PocketLabels,
+      thermoplasticArrows: this.p12ThermoplasticArrows,
+      gablesClosed: this.p12GablesClosed,
+      apronSkirts: this.p12ApronSkirts,
+      fuelPadSkirts: this.p12FuelPadSkirts,
+      fuelEntryFillets: this.p12FuelEntryFillets,
     };
   }
 

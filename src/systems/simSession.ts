@@ -2363,6 +2363,7 @@ export class SimSession {
         speedLimitKmh: this.currentSpeedLimitKmh,
         fuelStations: Array.from(world.chunkStreamer.fuelDebug.entries()).map(([id, v]) => ({ id, ...v })),
       },
+      phase12: world.getPhase12Stats(),
       phase11: {
         chunk: world.chunkStreamer.getPhase11Stats(),
         garages: world.chunkStreamer.getGarageOverlayState(),

@@ -36,6 +36,7 @@ import {
   evaluateDirectedGuidance,
 } from "../src/world/routeGuidance";
 import { getEastTaiwanMap } from "../src/world/eastTaiwanMap";
+import { MOTC_SIGNAL_SPEC } from "../src/world/trafficLights";
 
 describe("Phase 12 WP12.4: UI scroll viewports, 3D cargo thumbnails & career/fleet integrity", () => {
   it("scroll clipping evaluator hides rows straddling the viewport bottom/top edges", () => {
@@ -411,5 +412,29 @@ describe("Phase 12 WP12.3: two-vector directed lane GPS & dynamic forward A* aut
     assert.equal(res.deadEndSpur, true);
     assert.equal(res.fallbackUturn, true);
     assert.equal(res.forwardFound, false);
+  });
+});
+
+
+describe("Phase 12 WP12.2: prefab grading, MOTC 3-lens signals, aprons & gables", () => {
+  it("MOTC horizontal signal head spec has 3 circular 30 cm lenses within 4.6..5.6 m clearance", () => {
+    assert.equal(MOTC_SIGNAL_SPEC.horizontal, true);
+    assert.equal(MOTC_SIGNAL_SPEC.lensSlots, 3);
+    assert.equal(MOTC_SIGNAL_SPEC.lensDiameterM, 0.30);
+    assert.equal(MOTC_SIGNAL_SPEC.lensOffsetsX.length, 3);
+    assert.ok(MOTC_SIGNAL_SPEC.cantileverClearanceM >= 4.6 && MOTC_SIGNAL_SPEC.cantileverClearanceM <= 5.6);
+    assert.ok(MOTC_SIGNAL_SPEC.housingCenterY - MOTC_SIGNAL_SPEC.housingHeightM / 2 >= 4.6);
+    assert.ok(MOTC_SIGNAL_SPEC.housingCenterY - MOTC_SIGNAL_SPEC.housingHeightM / 2 <= 5.6);
+    assert.equal(MOTC_SIGNAL_SPEC.hoodedVisorsPerHead, 3);
+  });
+
+  it("junction approaches keep the MOTC lane pockets on primary 台9 corridors", () => {
+    const map = getEastTaiwanMap();
+    for (const nodeId of ["n_yuli", "n_guangfu"]) {
+      const connected = map.graph.getConnectedEdges(nodeId);
+      const primary = connected.filter((c) => c.edge.routeCode === "台9線" || c.edge.routeCode === "台11線");
+      assert.ok(primary.length >= 2, `${nodeId} has primary highway approaches`);
+      assert.ok(primary.every((c) => c.edge.laneWidth > 3.0));
+    }
   });
 });

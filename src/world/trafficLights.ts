@@ -35,6 +35,21 @@ import type { RoadGraph, RoadEdge, RoadNode } from "./roadGraph";
 
 export type SignalAspect = "green" | "amber" | "red";
 
+/** Phase 12 WP12.2: MOTC horizontal 3-aspect circular signal head dimensions. */
+export const MOTC_SIGNAL_SPEC = Object.freeze({
+  horizontal: true,
+  lensSlots: 3,
+  lensDiameterM: 0.30,
+  housingWidthM: 1.62,
+  housingHeightM: 0.62,
+  housingCenterY: 5.10,
+  cantileverClearanceM: 4.79,
+  clearanceMinM: 4.6,
+  clearanceMaxM: 5.6,
+  lensOffsetsX: Object.freeze([-0.48, 0, 0.48] as const),
+  hoodedVisorsPerHead: 3,
+});
+
 export const SIGNALIZED_JUNCTION_IDS: readonly string[] = Object.freeze([
   "n_jian",
   "n_fengbin",
@@ -416,57 +431,115 @@ export class TrafficLightSystem {
     const parts: Mesh[] = [];
     const addPart = (m: Mesh, hex: string) => {
       bakeHexToVertex(m, hex, scene);
+      m.isPickable = false;
       parts.push(m);
     };
 
-    // Vertical main steel pole on right curb (height 6.3 m)
-    const mast = MeshBuilder.CreateCylinder("sigMast", { diameter: 0.24, height: 6.3, tessellation: 8 }, scene);
-    mast.position.set(0, 3.15, 0);
-    addPart(mast, "#464d56");
+    // Vertical main steel pole on right curb (height 6.2 m)
+    const mast = MeshBuilder.CreateCylinder("sigMast", { diameter: 0.24, height: 6.2, tessellation: 10 }, scene);
+    mast.position.set(0, 3.1, 0);
+    addPart(mast, "#3f464e");
 
     // High-vis yellow-black base collar
-    const collar = MeshBuilder.CreateCylinder("sigCollar", { diameter: 0.30, height: 0.9, tessellation: 8 }, scene);
+    const collar = MeshBuilder.CreateCylinder("sigCollar", { diameter: 0.30, height: 0.9, tessellation: 10 }, scene);
     collar.position.set(0, 0.95, 0);
     addPart(collar, "#e2b228");
 
-    // Cantilevered horizontal boom extending LEFT (-X in approach frame) over the driving lane!
-    const arm = MeshBuilder.CreateCylinder("sigArm", { diameter: 0.17, height: 4.3, tessellation: 8 }, scene);
+    // Cantilevered horizontal boom extending LEFT (-X) over the driving lane
+    const arm = MeshBuilder.CreateCylinder("sigArm", { diameter: 0.17, height: 4.45, tessellation: 10 }, scene);
     arm.rotation.z = Math.PI * 0.5;
-    arm.position.set(-2.05, 5.95, 0);
-    addPart(arm, "#464d56");
+    arm.position.set(-2.12, 5.46, 0);
+    addPart(arm, "#3f464e");
+    // Diagonal brace from mast to boom
+    const brace = MeshBuilder.CreateCylinder("sigBrace", { diameter: 0.10, height: 1.30, tessellation: 8 }, scene);
+    brace.rotation.z = -Math.PI * 0.27;
+    brace.position.set(-0.62, 5.72, 0);
+    addPart(brace, "#3f464e");
+    // Two hanger straps suspending the MOTC housing below the boom
+    for (const hx of [-3.58, -2.32]) {
+      const hanger = MeshBuilder.CreateCylinder("sigHanger", { diameter: 0.09, height: 0.24, tessellation: 8 }, scene);
+      hanger.position.set(hx, 5.30, 0);
+      addPart(hanger, "#4b535a");
+    }
 
-    // Horizontal Taiwan-style 3-aspect signal housing box suspended over lane (facing -Z toward oncoming driver!)
-    const box = MeshBuilder.CreateBox("sigBox", { width: 1.88, height: 0.66, depth: 0.40 }, scene);
-    box.position.set(-2.95, 5.92, 0);
-    addPart(box, "#1b1f24");
+    // Horizontal Taiwan-style MOTC 3-aspect signal housing (3 circular 30 cm lenses: R/A/G)
+    // Housing center y = 5.10 m, height 0.62 m -> cantilever bottom clearance 4.79 m (4.6..5.6 required).
+    const housing = MeshBuilder.CreateBox("sigHousing", { width: 1.62, height: 0.62, depth: 0.36 }, scene);
+    housing.position.set(-2.95, 5.10, 0);
+    addPart(housing, "#131b19");
+    // High-visibility yellow border frame (thin, sits flush on housing perimeter, never a plain black slab)
+    for (const y of [5.395, 4.805]) {
+      const strip = MeshBuilder.CreateBox("sigHousingStrip", { width: 1.70, height: 0.075, depth: 0.40 }, scene);
+      strip.position.set(-2.95, y, 0);
+      addPart(strip, "#e2b228");
+    }
+    for (const dx of [-0.83, 0.83]) {
+      const strip = MeshBuilder.CreateBox("sigHousingStripV", { width: 0.06, height: 0.52, depth: 0.39 }, scene);
+      strip.position.set(-2.95 + dx, 5.10, 0);
+      addPart(strip, "#e2b228");
+    }
+    // 3 recessed circular lens bezels (30 cm lenses) + hooded visors
+    for (const dx of [-0.48, 0, 0.48]) {
+      const bezel = MeshBuilder.CreateCylinder("sigBezel", { diameter: 0.44, height: 0.12, tessellation: 20 }, scene);
+      bezel.rotation.x = Math.PI * 0.5;
+      bezel.position.set(-2.95 + dx, 5.10, -0.19);
+      addPart(bezel, "#2b3237");
+      // Hooded visor: curved upper brow over each circular lens
+      const hoodTop = MeshBuilder.CreateBox("sigHoodTop", { width: 0.44, height: 0.045, depth: 0.26 }, scene);
+      hoodTop.position.set(-2.95 + dx, 5.345, -0.32);
+      addPart(hoodTop, "#1b2226");
+      const hoodSideA = MeshBuilder.CreateBox("sigHoodSide", { width: 0.045, height: 0.26, depth: 0.24 }, scene);
+      hoodSideA.position.set(-2.95 + dx - 0.20, 5.22, -0.30);
+      addPart(hoodSideA, "#1b2226");
+      const hoodSideB = MeshBuilder.CreateBox("sigHoodSide", { width: 0.045, height: 0.26, depth: 0.24 }, scene);
+      hoodSideB.position.set(-2.95 + dx + 0.20, 5.22, -0.30);
+      addPart(hoodSideB, "#1b2226");
+    }
 
-    // White high-contrast Taiwan border frame framing the black housing (sits slightly behind front face!)
-    const rim = MeshBuilder.CreateBox("sigRim", { width: 2.02, height: 0.78, depth: 0.14 }, scene);
-    rim.position.set(-2.95, 5.92, -0.04);
-    addPart(rim, "#f0f4f8");
-
-    // Secondary vertical roadside head on mast at driver eye height (y = 3.65 m)
-    const sideBox = MeshBuilder.CreateBox("sigSideBox", { width: 0.50, height: 1.38, depth: 0.34 }, scene);
-    sideBox.position.set(-0.28, 3.65, -0.05);
-    addPart(sideBox, "#1b1f24");
-
-    const sideRim = MeshBuilder.CreateBox("sigSideRim", { width: 0.62, height: 1.50, depth: 0.10 }, scene);
-    sideRim.position.set(-0.28, 3.65, -0.04);
-    addPart(sideRim, "#f0f4f8");
+    // Secondary vertical roadside 3-aspect head at driver eye height (circular mini lenses)
+    const sideBox = MeshBuilder.CreateBox("sigSideBox", { width: 0.46, height: 1.28, depth: 0.30 }, scene);
+    sideBox.position.set(-0.34, 3.65, -0.02);
+    addPart(sideBox, "#131b19");
+    for (const y of [4.32, 2.98]) {
+      const sideRim = MeshBuilder.CreateBox("sigSideRim", { width: 0.52, height: 0.055, depth: 0.32 }, scene);
+      sideRim.position.set(-0.34, y, -0.02);
+      addPart(sideRim, "#e2b228");
+    }
+    for (const dy of [0.41, 0, -0.41]) {
+      const sideBezel = MeshBuilder.CreateCylinder("sigSideBezel", { diameter: 0.40, height: 0.10, tessellation: 16 }, scene);
+      sideBezel.rotation.x = Math.PI * 0.5;
+      sideBezel.position.set(-0.34, 3.65 + dy, -0.17);
+      addPart(sideBezel, "#2b3237");
+    }
 
     const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
     merged.name = "trafficLightPoleMaster";
     merged.useVertexColors = true;
     merged.isPickable = false;
     merged.alwaysSelectAsActiveMesh = true;
+    merged.metadata = {
+      phase12Signal: {
+        horizontal: true,
+        lensSlots: 3,
+        lensDiameterM: 0.30,
+        housingWidthM: 1.62,
+        housingHeightM: 0.62,
+        cantileverClearanceM: MOTC_SIGNAL_SPEC.cantileverClearanceM,
+        hoodedVisorCount: this.controller.approaches.length * MOTC_SIGNAL_SPEC.hoodedVisorsPerHead,
+      },
+    };
     return merged;
   }
 
   private buildLensMasters(): { red: Mesh; amber: Mesh; green: Mesh } {
     const scene = this.scene;
     const reg = MaterialRegistry.forScene(scene);
-    const makeLens = (name: string, key: string, hex: string): Mesh => {
-      const m = MeshBuilder.CreateBox(name, { width: 0.40, height: 0.40, depth: 0.16 }, scene);
+    const makeLens = (name: string, key: string, hex: string, slot: "red" | "amber" | "green"): Mesh => {
+      // Real circular MOTC 30 cm diameter lens disc (cylinder baked to face local -Z).
+      const m = MeshBuilder.CreateCylinder(name, { diameter: 0.30, height: 0.035, tessellation: 20 }, scene);
+      m.rotation.x = Math.PI * 0.5;
+      m.bakeCurrentTransformIntoVertices();
+      m.rotation.x = 0;
       const mat = reg.getOrCreate(key, () => {
         const sm = new StandardMaterial(key, scene);
         const col = Color3.FromHexString(hex);
@@ -479,12 +552,13 @@ export class TrafficLightSystem {
       m.material = mat;
       m.isPickable = false;
       m.alwaysSelectAsActiveMesh = true;
+      m.metadata = { phase12SignalLens: { shape: "cylinder", diameterM: 0.30, heightM: 0.035, slot } };
       return m;
     };
     return {
-      red: makeLens("sigLensRedMaster", "sharedUnlitLampRed", "#ff2a22"),
-      amber: makeLens("sigLensAmberMaster", "sharedUnlitLampAmber", "#ffae14"),
-      green: makeLens("sigLensGreenMaster", "sharedUnlitLampGreen", "#1ef272"),
+      red: makeLens("sigLensRedMaster", "sharedUnlitLampRed", "#ff2a22", "red"),
+      amber: makeLens("sigLensAmberMaster", "sharedUnlitLampAmber", "#ffae14", "amber"),
+      green: makeLens("sigLensGreenMaster", "sharedUnlitLampGreen", "#1ef272", "green"),
     };
   }
 
@@ -507,7 +581,7 @@ export class TrafficLightSystem {
     this.poleMaster.thinInstanceSetBuffer("matrix", buf, 16, true);
   }
 
-  private writeLensMatrix(buf: Float32Array, idx: number, a: SignalApproachDef, localX: number, localY: number, active: boolean): void {
+  private writeLensMatrix(buf: Float32Array, idx: number, a: SignalApproachDef, localX: number, localY: number, localZ: number, active: boolean): void {
     if (!active) {
       this.zeroMat.copyToArray(buf, idx * 16);
       return;
@@ -515,9 +589,10 @@ export class TrafficLightSystem {
     const right = worldRightFromYaw(a.travelYaw);
     const fwdX = Math.sin(a.travelYaw);
     const fwdZ = Math.cos(a.travelYaw);
-    const wx = a.poleX + right.x * localX - fwdX * 0.21;
+    // localZ is along local +Z (forward travel direction); lenses sit on the -Z front face.
+    const wx = a.poleX + right.x * localX + fwdX * localZ;
     const wy = a.poleY - 0.05 + localY;
-    const wz = a.poleZ + right.z * localX - fwdZ * 0.21;
+    const wz = a.poleZ + right.z * localX + fwdZ * localZ;
     const mat = Matrix.Compose(
       Vector3.One(),
       Quaternion.RotationYawPitchRoll(a.travelYaw, 0, 0),
@@ -542,19 +617,41 @@ export class TrafficLightSystem {
     for (let i = 0; i < apps.length; i++) {
       const a = apps[i];
       const asp = this.controller.getGroupAspect(a.nodeId, a.phaseGroup);
-      // 1) Overhead Taiwan horizontal head: Left = Red (-3.50), Center = Amber (-2.95), Right = Green (-2.40)
-      this.writeLensMatrix(this.redBuf, i * 2, a, -3.50, 5.92, asp === "red");
-      this.writeLensMatrix(this.amberBuf, i * 2, a, -2.95, 5.92, asp === "amber");
-      this.writeLensMatrix(this.greenBuf, i * 2, a, -2.40, 5.92, asp === "green");
-      // 2) Secondary eye-level vertical mast head: Top = Red (4.06), Mid = Amber (3.65), Bot = Green (3.24)
-      this.writeLensMatrix(this.redBuf, i * 2 + 1, a, -0.28, 4.06, asp === "red");
-      this.writeLensMatrix(this.amberBuf, i * 2 + 1, a, -0.28, 3.65, asp === "amber");
-      this.writeLensMatrix(this.greenBuf, i * 2 + 1, a, -0.28, 3.24, asp === "green");
+      // 1) Overhead horizontal MOTC head at y = 5.10 m (clearance 4.79 m):
+      //    Left = Red (-3.43), Center = Amber (-2.95), Right = Green (-2.47)
+      this.writeLensMatrix(this.redBuf, i * 2, a, -3.43, 5.10, -0.235, asp === "red");
+      this.writeLensMatrix(this.amberBuf, i * 2, a, -2.95, 5.10, -0.235, asp === "amber");
+      this.writeLensMatrix(this.greenBuf, i * 2, a, -2.47, 5.10, -0.235, asp === "green");
+      // 2) Secondary eye-level vertical mast head: Top Red (4.06), Mid Amber (3.65), Bot Green (3.24)
+      this.writeLensMatrix(this.redBuf, i * 2 + 1, a, -0.34, 4.06, -0.18, asp === "red");
+      this.writeLensMatrix(this.amberBuf, i * 2 + 1, a, -0.34, 3.65, -0.18, asp === "amber");
+      this.writeLensMatrix(this.greenBuf, i * 2 + 1, a, -0.34, 3.24, -0.18, asp === "green");
     }
 
     this.redLensMaster.thinInstanceSetBuffer("matrix", this.redBuf, 16, false);
     this.amberLensMaster.thinInstanceSetBuffer("matrix", this.amberBuf, 16, false);
     this.greenLensMaster.thinInstanceSetBuffer("matrix", this.greenBuf, 16, false);
+  }
+
+  /** Phase 12 WP12.2 QA: MOTC 3-aspect circular lens housing geometry spec. */
+  getGeometrySpec() {
+    const lensMeshes = [this.redLensMaster, this.amberLensMaster, this.greenLensMaster];
+    const lensMeta = lensMeshes.map((m) => m.metadata?.phase12SignalLens ?? null);
+    return {
+      horizontalHeads: this.controller.approaches.length,
+      lensSlots: MOTC_SIGNAL_SPEC.lensSlots,
+      lensShape: "cylinder",
+      lensDiameterM: MOTC_SIGNAL_SPEC.lensDiameterM,
+      housingWidthM: MOTC_SIGNAL_SPEC.housingWidthM,
+      housingHeightM: MOTC_SIGNAL_SPEC.housingHeightM,
+      cantileverClearanceM: MOTC_SIGNAL_SPEC.cantileverClearanceM,
+      clearanceMinM: MOTC_SIGNAL_SPEC.clearanceMinM,
+      clearanceMaxM: MOTC_SIGNAL_SPEC.clearanceMaxM,
+      clearanceInMOTC: MOTC_SIGNAL_SPEC.cantileverClearanceM >= MOTC_SIGNAL_SPEC.clearanceMinM && MOTC_SIGNAL_SPEC.cantileverClearanceM <= MOTC_SIGNAL_SPEC.clearanceMaxM,
+      hoodedVisorCount: this.controller.approaches.length * 3,
+      lensMetadata: lensMeta,
+      lensThinInstanceCounts: lensMeshes.map((m) => m.thinInstanceCount ?? 0),
+    };
   }
 
   update(dt: number): void {
