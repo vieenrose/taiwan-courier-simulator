@@ -7,7 +7,7 @@ import type { BlinkerState } from "../physics/vehiclePhysics";
 import { Jobs, type JobState } from "../jobs";
 import type { Hud } from "../hud";
 import type { GamepadReader, PadState } from "../gamepad";
-import { ProfileStore, keyLabel, validateProfileJson, type Keybinds } from "../profile";
+import { ProfileStore, keyLabel, validateProfileJson, createFreshCareerProfile, createShowcaseCareerProfile, type Keybinds } from "../profile";
 import {
   SIM_CONFIG, DISTANCE_SCALE_KM, clampPct, fuelLitresPerSec, damageFromImpact, SpeedTrapTracker, fineForSpeed,
 } from "../sim";
@@ -647,8 +647,12 @@ export class SimSession {
     }
     // Real RoadGraph corridor polylines (台11線 / 台9線 / 台11甲 / 台30線) sampled in world XZ.
     const corridorPolylines: { routeCode: string; points: { x: number; z: number; y: number }[] }[] = [];
+    // Phase 12 WP12.4: omit the disconnected south-of-Yuli 台9 spur from the
+    // base corridor backdrop (A* route highlights still draw every leg legibly).
+    const omittedCorridorEdges = new Set(["e_ta9_yuli_chishang", "e_ta9_chishang_guanshan", "e_ta9_guanshan_taitung"]);
     for (const e of world.graph.edges) {
       if (!["台11線", "台9線", "台11甲", "台30線"].includes(e.routeCode)) continue;
+      if (omittedCorridorEdges.has(e.id)) continue;
       const pts: { x: number; z: number; y: number }[] = [];
       const stride = e.samples.length > 42 ? 2 : 1;
       for (let i = 0; i < e.samples.length; i += stride) {
@@ -1506,6 +1510,46 @@ export class SimSession {
     if (!this.serviceApplicableHere() && this.jobs.interact(this.deps.truck.x, this.deps.truck.z, this.deps.truck.speed)) {
       this.deps.hud.toast(job.phase === "toPickup" ? "裝貨中… Loading" : "卸貨中… Unloading");
     }
+  }
+
+  /**
+   * Phase 12 WP12.4: explicit mid-career showcase/test seed (Lv.6 · 18 deliveries ·
+   * 4h20m playtime · NT$3.486M · 3 owned garages × 3 bays · 4 drivers / 4 tractors).
+   * Keeps fresh career init isolated from showcase state.
+   */
+  debugSeedShowcaseCareer() {
+    const next = createShowcaseCareerProfile();
+    this.deps.profile.data = next;
+    this.deps.profile.save();
+    this.fuelLitres = next.vehicle.fuelLitres;
+    this.truckDamagePct = next.vehicle.truckDamagePct;
+    this.fatiguePct = next.vehicle.fatiguePct;
+    this.cargoDamagePct = 0;
+    this.jobFinesNT = 0;
+    this.applyGarageToTruck();
+    this.syncOwnedGaragesWorld();
+    this.deps.truck.setTruckModelVisuals(next.phase6.currentTruckModel);
+    this.deps.hud.refreshSettings(next);
+    this.recomputeActiveRoute(true);
+    return this.getDebugState();
+  }
+
+  /** Phase 12 WP12.4: restore a pristine fresh-career profile (Lv.1 · NT$5,000 · 0 trips · 0s). */
+  debugSeedFreshCareer() {
+    const next = createFreshCareerProfile();
+    this.deps.profile.data = next;
+    this.deps.profile.save();
+    this.fuelLitres = next.vehicle.fuelLitres;
+    this.truckDamagePct = next.vehicle.truckDamagePct;
+    this.fatiguePct = next.vehicle.fatiguePct;
+    this.cargoDamagePct = 0;
+    this.jobFinesNT = 0;
+    this.applyGarageToTruck();
+    this.syncOwnedGaragesWorld();
+    this.deps.truck.setTruckModelVisuals(next.phase6.currentTruckModel);
+    this.deps.hud.refreshSettings(next);
+    this.recomputeActiveRoute(true);
+    return this.getDebugState();
   }
 
   debugSetSim(o: Record<string, unknown> | null | undefined) {

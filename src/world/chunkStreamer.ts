@@ -1224,7 +1224,9 @@ export class ChunkStreamer {
     proto.setEnabled(false);
     const old = this.parkedScooterMaster;
     this.parkedScooterMaster = proto;
-    old.dispose(false, true);
+    // Never dispose the shared vertex-colour material here: bakeHexToVertex meshes
+    // across the whole world (poles, landmarks, depots, signals) reuse worldSolidVertexMat.
+    old.dispose(false, false);
     const adopted = new Set<unknown>([bodyGLB, trimGLB, proto]);
     for (const r of inst.rootNodes) {
       if (!adopted.has(r) && !r.isDisposed()) r.dispose();

@@ -49,6 +49,7 @@ import {
 } from "../career/fleet";
 import { validateProfileJson, type ProfileSlotSummary } from "../profile";
 import { TruckConfiguratorPreview } from "./truckConfigurator";
+import { installScrollClipGuard, type ScrollClipGuard } from "./scrollViewport";
 
 export type CareerTab = "overview" | "trucks" | "configurator" | "drivers" | "bank" | "saves" | "hire" | "achievements";
 
@@ -92,7 +93,7 @@ export const CAREER_MODAL_CSS = `
 .cmTabBtn{padding:8px 5px;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.055);color:#cbe0ee;font-size:12px;font-weight:800;cursor:pointer;text-align:center;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cmTabBtn:hover{background:rgba(255,255,255,.11)}
 .cmTabBtn.active{background:linear-gradient(180deg,#a97a22,#75510f);border-color:#f0c85a;color:#fff;box-shadow:0 0 12px rgba(240,200,90,.22)}
-#cmBody{overflow-y:auto;overflow-x:hidden;flex:1;display:flex;flex-direction:column;gap:8px;padding-right:4px;padding-bottom:20px;scroll-padding-bottom:20px;min-width:0;scrollbar-color:#3d6a86 #0c1620;scrollbar-width:thin;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 18px),rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 18px),rgba(0,0,0,0) 100%)}
+#cmBody{--cmMaskCut:100%;--cmMaskFade:14px;overflow-y:auto;overflow-x:hidden;flex:1;display:flex;flex-direction:column;gap:8px;padding-right:4px;padding-bottom:26px;scroll-padding-bottom:36px;min-width:0;scrollbar-color:#3d6a86 #0c1620;scrollbar-width:thin;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(var(--cmMaskCut) - var(--cmMaskFade)),rgba(0,0,0,0) var(--cmMaskCut));mask-image:linear-gradient(to bottom,#000 0%,#000 calc(var(--cmMaskCut) - var(--cmMaskFade)),rgba(0,0,0,0) var(--cmMaskCut))}
 #cmBody>*{flex-shrink:0}
 #cmBody::-webkit-scrollbar{width:9px}
 #cmBody::-webkit-scrollbar-track{background:#0c1620;border-radius:6px}
@@ -134,7 +135,7 @@ export const CAREER_MODAL_CSS = `
 #cmTruckPreviewCanvas:active{cursor:grabbing}
 .cmPreviewHint{padding:6px 10px;font-size:11px;color:#a9cbe0;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid rgba(255,255,255,.08)}
 .cmPreviewBadges{display:flex;flex-wrap:wrap;gap:4px;padding:0 10px 8px}
-.cmConfigPanel{display:flex;flex-direction:column;gap:6px;min-width:0;max-height:min(62vh,590px);overflow-y:auto;padding-right:4px;padding-bottom:22px;scroll-padding-bottom:22px;scrollbar-color:#3d6a86 #0c1620;scrollbar-width:thin;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 17px),rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 17px),rgba(0,0,0,0) 100%)}
+.cmConfigPanel{--cmMaskCut:100%;--cmMaskFade:12px;display:flex;flex-direction:column;gap:6px;min-width:0;max-height:min(62vh,590px);overflow-y:auto;padding-right:4px;padding-bottom:28px;scroll-padding-bottom:36px;scrollbar-color:#3d6a86 #0c1620;scrollbar-width:thin;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(var(--cmMaskCut) - var(--cmMaskFade)),rgba(0,0,0,0) var(--cmMaskCut));mask-image:linear-gradient(to bottom,#000 0%,#000 calc(var(--cmMaskCut) - var(--cmMaskFade)),rgba(0,0,0,0) var(--cmMaskCut))}
 .cmOptGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .cmOptBtn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.045);color:#e8f3fa;cursor:pointer;text-align:left;font-size:11.5px;font-weight:700}
 .cmOptBtn:hover{border-color:rgba(118,196,238,.55)}
@@ -159,6 +160,7 @@ export const CAREER_MODAL_CSS = `
 .cmSlotDots{letter-spacing:2px;color:#f0c85a;font-size:13px}
 .cmHqBanner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:10px;background:linear-gradient(90deg,rgba(12,79,60,.55),rgba(12,48,74,.35));border:1px solid rgba(110,220,165,.32);flex-wrap:wrap}
 .cmHqBanner b{color:#fff8e6;font-size:14px}
+[data-clip-hidden="1"]{visibility:hidden!important}
 @media (max-width:980px){.cmConfigLayout{grid-template-columns:1fr}.cmDashGrid{grid-template-columns:1fr 1fr}.cmSlotGrid{grid-template-columns:1fr}.cmGrid3{grid-template-columns:1fr}.cmOptGrid{grid-template-columns:1fr}}
 @media (max-width:760px){#careerModal{top:6px;left:6px;right:6px;bottom:6px;padding:10px 11px}#cmTabs{grid-template-columns:repeat(3,1fr)}.cmDashGrid{grid-template-columns:1fr 1fr}.cmGrid2{grid-template-columns:1fr}}
 `;
@@ -197,6 +199,8 @@ export class CareerModal {
   private readonly previewCanvas: HTMLCanvasElement;
   private preview: TruckConfiguratorPreview | null = null;
   private previewInitError = "";
+  private bodyClipGuard: ScrollClipGuard | null = null;
+  private panelClipGuard: ScrollClipGuard | null = null;
 
   constructor(parent: HTMLElement) {
     const el = document.createElement("div");
@@ -232,6 +236,11 @@ export class CareerModal {
     this.previewCanvas.height = 430;
 
     this.tabBtns.forEach((btn) => btn.addEventListener("click", () => this.setTab((btn.dataset.tab as CareerTab) ?? "overview")));
+    this.bodyClipGuard = installScrollClipGuard(this.bodyEl, ".cmCard, .cmTableWrap");
+    this.bodyEl.addEventListener("scroll", () => this.applyDynamicScrollMask(this.bodyEl), { passive: true });
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", () => { if (this.open) this.syncScrollMasks(); });
+    }
     (el.querySelector("#cmCloseBtn") as HTMLButtonElement).addEventListener("click", () => this.callbacks?.onClose());
     this.bodyEl.addEventListener("click", (e) => this.onBodyClick(e));
     this.root.addEventListener("change", (e) => this.onRootChange(e));
@@ -302,6 +311,66 @@ export class CareerModal {
     }
   }
 
+  /** Phase 12 WP12.4: align a fade mask to the first partially clipped child so no card slices through glyphs. */
+  private applyDynamicScrollMask(el: HTMLElement | null): void {
+    if (!el) return;
+    const er = el.getBoundingClientRect();
+    if (er.height < 4) return;
+    const top = er.top + el.clientTop;
+    const bottom = top + el.clientHeight;
+    const children = Array.from(el.children) as HTMLElement[];
+    let partial: HTMLElement | null = null;
+    let lastFullBottom = -Infinity;
+    for (const ch of children) {
+      const cs = getComputedStyle(ch);
+      if (cs.display === "none" || cs.position === "absolute" || cs.position === "sticky") continue;
+      const r = ch.getBoundingClientRect();
+      if (r.height < 1) continue;
+      if (r.bottom <= bottom + 0.5 && r.top >= top - 0.5) {
+        if (r.bottom > lastFullBottom) lastFullBottom = r.bottom;
+      } else if (r.top >= top - 0.5 && r.top < bottom - 0.5 && r.bottom > bottom + 0.5) {
+        partial = ch;
+        break;
+      }
+    }
+    if (el.scrollHeight <= el.clientHeight + 1) {
+      el.style.setProperty("--cmMaskCut", "100%");
+      el.style.setProperty("--cmMaskFade", "0px");
+      el.dataset.maskCutPx = String(Math.round(el.clientHeight));
+      return;
+    }
+    if (partial) {
+      const cutPx = Math.max(0, partial.getBoundingClientRect().top - top);
+      const gap = Math.max(0, partial.getBoundingClientRect().top - lastFullBottom);
+      const fade = Math.min(10, gap);
+      el.style.setProperty("--cmMaskCut", `${cutPx.toFixed(1)}px`);
+      el.style.setProperty("--cmMaskFade", `${fade.toFixed(1)}px`);
+      el.dataset.maskCutPx = cutPx.toFixed(1);
+    } else {
+      el.style.setProperty("--cmMaskCut", "100%");
+      el.style.setProperty("--cmMaskFade", "14px");
+      el.dataset.maskCutPx = String(Math.round(el.clientHeight));
+    }
+  }
+
+  private syncScrollMasks(): void {
+    this.applyDynamicScrollMask(this.bodyEl);
+    const panel = this.root.querySelector(".cmConfigPanel") as HTMLElement | null;
+    if (panel) {
+      this.applyDynamicScrollMask(panel);
+      if (!panel.dataset.maskBound) {
+        panel.dataset.maskBound = "1";
+        panel.addEventListener("scroll", () => this.applyDynamicScrollMask(panel), { passive: true });
+      }
+      if (!this.panelClipGuard) {
+        this.panelClipGuard = installScrollClipGuard(panel, ".cmOptBtn, .cmCard, .cmInputRow, .cmSectionLabel");
+      } else {
+        this.panelClipGuard.update();
+      }
+    }
+    this.bodyClipGuard?.update();
+  }
+
   private render(): void {
     const p = this.lastProfile;
     if (!p) return;
@@ -321,6 +390,10 @@ export class CareerModal {
     else if (tab === "drivers") this.renderDrivers(p);
     else if (tab === "bank") this.renderBank(p);
     else this.renderSaves(p);
+    this.syncScrollMasks();
+    if (typeof requestAnimationFrame !== "undefined") {
+      requestAnimationFrame(() => this.syncScrollMasks());
+    }
   }
 
   // ---------------------------------------------------------------- Overview / HQ
@@ -396,7 +469,7 @@ export class CareerModal {
     const body = rows.map((r) => {
       const netCls = r.netProfitNT >= 0 ? "cmPos" : "cmNeg";
       return `<tr>
-        <td><b>${r.driverNameZh}</b> <span style="opacity:.65">${r.driverNameEn}</span><br><span style="font-size:10px;color:#9bbdd3">${r.assigned ? `${r.garageNameZh} ${r.slotIndex}號位 · ${r.truckNameZh} · ${r.routeLabelZh}` : "待指派車庫與車輛"}</span></td>
+        <td><b>${r.driverNameZh}</b> <span style="opacity:.65">${r.driverNameEn}</span><br><span style="font-size:10px;color:#9bbdd3">${r.assigned ? `${r.garageNameZh} ${r.slotIndex}號位 · ${r.truckNameZh} · ${r.routeLabelZh}` : r.routeLabelZh}</span></td>
         <td class="num">${r.assigned ? `${r.distanceKm.toFixed(1)} km` : "—"}</td>
         <td class="num cmPos">${nt(r.grossIncomeNT)}</td>
         <td class="num cmNeg">${nt(r.fuelCostNT)}</td>
@@ -616,7 +689,7 @@ export class CareerModal {
         return `<div class="cmCard cmCardCol ${row?.assigned ? "equipped" : ""}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;flex-wrap:wrap">
             <div><div class="cmTitle">🧑‍✈️ ${d.nameZh} <span style="color:#9fc6e8;font-size:11px">${d.nameEn}</span></div>
-            <div class="cmSub">技能 ${"⭐".repeat(d.skill)} · 月薪 ${nt(d.wagePerMonthNT)} · ${d.active ? "在職 Active" : "停用 Inactive"} · ${row?.assigned ? `今日跑班 ${row.routeLabelZh}（${row.distanceKm.toFixed(1)} km）` : "待指派 — 無出勤"}</div></div>
+            <div class="cmSub">技能 ${"⭐".repeat(d.skill)} · 月薪 ${nt(d.wagePerMonthNT)} · ${d.active ? "在職 Active" : "停用 Inactive"} · ${row?.assigned ? `今日跑班 ${row.routeLabelZh}（${row.distanceKm.toFixed(1)} km）` : (row?.routeLabelZh ?? "待命 Standby — 無出勤")}</div></div>
             <div class="cmRowBtns">
               <button class="cmBtn alt" data-act="toggleDriverActive" data-id="${d.id}" type="button">${d.active ? "停用 Pause" : "啟用 Resume"}</button>
               <button class="cmBtn danger" data-act="fire" data-id="${d.id}" type="button">解僱 Fire</button>

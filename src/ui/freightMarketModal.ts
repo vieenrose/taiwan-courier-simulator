@@ -20,6 +20,8 @@ import {
   type MarketDepotLike,
 } from "../career/freightMarket";
 import { TRAILER_VARIANT_SPECS, type TrailerVariant } from "../truck/trailerVariants";
+import { cargoThumbInlineSvg, getCargoThumbCacheStats, warmCargoThumbnails } from "./cargoThumbnails";
+import { installScrollClipGuard, type ScrollClipGuard } from "./scrollViewport";
 
 export interface FreightMarketCallbacks {
   onAcceptContract(contractId: string): void;
@@ -77,11 +79,13 @@ export const FREIGHT_MARKET_CSS = `
 #fmTable tbody tr.fmTeaserRow:hover{background:rgba(255,255,255,.055)}
 #fmTable tbody tr.fmTeaserRow.fmSelected{background:rgba(156,111,228,.16);box-shadow:inset 3px 0 0 #c79bff;opacity:1}
 .fmCargoHead{display:flex;align-items:flex-start;gap:7px}
-.fmTrailerIcon{flex:0 0 34px;width:34px;height:24px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.13)}
-.fmTrailerIcon svg{width:30px;height:20px;display:block}
+.fmTrailerIcon{flex:0 0 62px;width:62px;height:37px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;background:rgba(8,20,30,.72);border:1px solid rgba(132,196,228,.28);overflow:hidden}
+.fmTrailerIcon svg{width:60px;height:34px;display:block;border-radius:4px}
+.fmThumbSvg{width:100%;height:100%;display:block}
+.fmThumbSvgLarge{width:126px;height:71px;display:block;border-radius:6px}
 #fmPreviewCargo{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:7px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.09);font-size:10.5px;color:#cfe4f2}
-#fmPreviewCargo .fmPreviewIcon{flex:0 0 62px;width:62px;height:42px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;background:rgba(120,190,230,.1);border:1px solid rgba(120,190,230,.25)}
-#fmPreviewCargo .fmPreviewIcon svg{width:58px;height:38px;display:block}
+#fmPreviewCargo .fmPreviewIcon{flex:0 0 132px;width:132px;height:76px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;background:rgba(8,20,30,.78);border:1px solid rgba(120,190,230,.32);overflow:hidden}
+#fmPreviewCargo .fmPreviewIcon svg{width:128px;height:72px;display:block;border-radius:6px}
 #fmPreviewCargo b{color:#ffe29a;font-size:11.5px;display:block;margin-bottom:1px}
 #fmTable tbody tr.fmTeaserRow td{padding-top:9px;padding-bottom:9px}
 #fmTable tbody tr:last-child td{padding-bottom:14px}
@@ -120,9 +124,10 @@ export const FREIGHT_MARKET_CSS = `
 #fmFooter{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-size:11.5px;color:#b8d4e6;flex:0 0 auto;flex-wrap:wrap}
 @media (max-width:900px){#fmBodyGrid{grid-template-columns:1fr}#fmPreviewPanel{max-height:210px}}
 /* Phase 11: clean bottom scroll padding + subtle fade mask so rows/cards never slice in half */
-#fmTableWrap{scroll-padding-bottom:22px;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 20px),rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 20px),rgba(0,0,0,0) 100%)}
-#fmTable tbody tr.fmBottomSpacer td{height:136px}
-#fmPreviewPanel{padding-bottom:16px;scroll-padding-bottom:16px;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 16px),rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 16px),rgba(0,0,0,0) 100%)}
+#fmTableWrap{scroll-padding-bottom:36px;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 5px),rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 5px),rgba(0,0,0,0) 100%)}
+#fmTable tbody tr.fmBottomSpacer td{height:152px}
+#fmPreviewPanel{padding-bottom:20px;scroll-padding-bottom:36px;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 14px),rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 14px),rgba(0,0,0,0) 100%)}
+[data-clip-hidden="1"]{visibility:hidden!important}
 `;
 
 interface DepotPos { x: number; z: number; nameEn?: string }
@@ -208,8 +213,14 @@ export class FreightMarketModal {
     truckX: 1020, truckZ: 4220, deadheadKmByFrom: {}, depotPositions: FALLBACK_DEPOT_POS,
   };
   private teaserUnlockHint = "";
+  private clipGuard: ScrollClipGuard | null = null;
 
   constructor(parent: HTMLElement, depots: readonly MarketDepotLike[]) {
+    // Phase 12 WP12.4: render all 128x72 cargo/trailer thumbnails once at boot & cache.
+    warmCargoThumbnails();
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", () => { if (this.open) this.fitTableWrapHeight(); });
+    }
     const el = document.createElement("div");
     el.id = "freightMarketModal";
     const originOpts = depots.map((d) => `<option value="${d.id}">${d.nameZh} (${d.nameEn})</option>`).join("");
@@ -350,10 +361,17 @@ export class FreightMarketModal {
       const row = (ev.target as HTMLElement).closest("tr[data-contract-id], tr[data-teaser-id]") as HTMLTableRowElement | null;
       selectRow(row, false);
     });
+    const wrapEl = el.querySelector("#fmTableWrap") as HTMLElement | null;
+    this.clipGuard = installScrollClipGuard(wrapEl, "tr[data-contract-id], tr[data-teaser-id]");
   }
 
   setCallbacks(cb: FreightMarketCallbacks): void {
     this.callbacks = cb;
+  }
+
+  /** Phase 12 WP12.4 QA hook: thumbnails cache stats (128x72 PNG data URLs rendered once). */
+  getThumbnailCacheStats(): ReturnType<typeof getCargoThumbCacheStats> {
+    return getCargoThumbCacheStats();
   }
 
   setOpen(open: boolean, filterPatch?: Partial<FreightMarketFilter>): void {
@@ -376,8 +394,49 @@ export class FreightMarketModal {
       // Always sync the inspector with a visible playable row when opening the board.
       this.selectedContractId = firstPlayable?.id ?? "";
       this.renderRows();
+      this.fitTableWrapHeight();
       this.focusSelectedRow();
+      this.clipGuard?.update();
     }
+  }
+
+  /**
+   * Phase 12 WP12.4: size the Job Board scroll viewport to an exact row boundary
+   * so at scrollTop=0 no row is sliced through Chinese/English glyphs. The
+   * table remains scrollable through every remaining row + 152px bottom spacer.
+   */
+  private fitTableWrapHeight(): void {
+    const wrap = this.root.querySelector("#fmTableWrap") as HTMLElement | null;
+    if (!wrap || this.root.style.display === "none") return;
+    wrap.style.boxSizing = "border-box";
+    wrap.style.height = "";
+    const wr = wrap.getBoundingClientRect();
+    if (wr.height < 60) return;
+    const cs = getComputedStyle(wrap);
+    const borderV = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    const thead = wrap.querySelector("thead") as HTMLElement | null;
+    const headH = thead ? thead.getBoundingClientRect().height : 0;
+    const rows = Array.from(this.tbody.querySelectorAll("tr")) as HTMLElement[];
+    const top = wr.top;
+    const viewBottom = wr.bottom;
+    let lastFullBottom = top + borderV + headH;
+    let fitted = 0;
+    for (const row of rows) {
+      const rr = row.getBoundingClientRect();
+      if (rr.height < 1) continue;
+      if (rr.bottom <= viewBottom - borderV + 0.25) {
+        lastFullBottom = rr.bottom;
+        fitted++;
+      } else {
+        break;
+      }
+    }
+    if (fitted === 0) return;
+    // End the viewport at the selected row's bottom edge (plus border) so the next
+    // row starts exactly outside the clipped content box (zero half-glyph rows).
+    const target = Math.ceil(lastFullBottom - top + borderV + 0.02);
+    wrap.style.height = `${Math.max(80, target)}px`;
+    this.clipGuard?.update();
   }
 
   /** Scroll the highlighted contract row into the table viewport so inspector and row match. */
@@ -510,7 +569,7 @@ export class FreightMarketModal {
         <tr class="${isAct ? "activeContract" : ""} ${c.id === this.selectedContractId ? "fmSelected" : ""}" data-contract-id="${c.id}" style="${locked ? "opacity:.7" : ""}">
           <td>
             <div class="fmCargoHead">
-              <span class="fmTrailerIcon" title="${tv.labelZh}">${cargoTrailerIconSvg(c.trailer)}</span>
+              <span class="fmTrailerIcon" title="${tv.labelZh}">${cargoThumbInlineSvg(c.trailer, c.cargoZh, c.cargoEn, tv.labelZh)}</span>
               <div style="min-width:0">
                 <div class="fmCargoZh">${modeChip}${c.cargoZh}</div>
                 <div class="fmCargoEn">${c.cargoEn}</div>
@@ -556,7 +615,7 @@ export class FreightMarketModal {
         <tr class="fmTeaserRow ${c.id === this.selectedContractId ? "fmSelected" : ""}" data-teaser-id="${c.id}">
           <td>
             <div class="fmCargoHead">
-              <span class="fmTrailerIcon" title="${tv.labelZh}">${cargoTrailerIconSvg(c.trailer)}</span>
+              <span class="fmTrailerIcon" title="${tv.labelZh}">${cargoThumbInlineSvg(c.trailer, c.cargoZh, c.cargoEn, tv.labelZh)}</span>
               <div style="min-width:0">
                 <div class="fmCargoZh"><span class="fmTeaserTag">${c.teaserTagZh ?? "高階專案"}</span>${c.cargoZh}</div>
                 <div class="fmCargoEn">${c.cargoEn}</div>
@@ -581,6 +640,8 @@ export class FreightMarketModal {
     html.push(`<tr class="fmBottomSpacer"><td colspan="6"></td></tr>`);
     this.tbody.innerHTML = html.join("");
     this.renderPreview();
+    this.fitTableWrapHeight();
+    this.clipGuard?.update();
   }
 
   private renderPreview(): void {
@@ -594,7 +655,7 @@ export class FreightMarketModal {
     const isTeaser = !!(c.lockedTeaser || c.unlockBadge);
     const previewTv = TRAILER_VARIANT_SPECS[c.trailer];
     this.previewTitleEl.textContent = `${isTeaser ? "🔒" : "🗺"} ${c.cargoZh} · ${c.fromZh} → ${c.toZh}`;
-    if (this.previewCargoIconEl) this.previewCargoIconEl.innerHTML = cargoTrailerIconSvg(c.trailer, true);
+    if (this.previewCargoIconEl) this.previewCargoIconEl.innerHTML = cargoThumbInlineSvg(c.trailer, c.cargoZh, c.cargoEn, previewTv.labelZh, true);
     if (this.previewCargoTextEl) {
       this.previewCargoTextEl.innerHTML =
         `<b>${previewTv.labelZh}</b>${c.cargoEn} · ⚖ ${c.cargoMassTonnes} t` +
@@ -623,6 +684,25 @@ export class FreightMarketModal {
     // Temporary local map: world X -> screen X (valley on left, coast on right), Z North(+)->top
     const mapX = (wx: number) => pad + ((wx - minX) / (maxX - minX)) * (W - pad * 2);
     const mapY = (wz: number) => pad + ((maxZ - wz) / (maxZ - minZ)) * (H - pad * 2);
+    // Phase 12: dense screen-space polyline samples used to keep stop labels >=4 px clear.
+    const routeCollisionPx: { x: number; y: number }[] = [];
+    const pushCollisionPolyline = (points: readonly { x: number; z: number }[]) => {
+      let prev: { x: number; y: number } | null = null;
+      for (const p of points) {
+        const cur = { x: mapX(p.x), y: mapY(p.z) };
+        if (prev) {
+          const dx = cur.x - prev.x, dy = cur.y - prev.y;
+          const dist = Math.hypot(dx, dy);
+          const steps = Math.max(1, Math.ceil(dist / 1.5));
+          for (let k = 1; k <= steps; k++) {
+            routeCollisionPx.push({ x: prev.x + (dx * k) / steps, y: prev.y + (dy * k) / steps });
+          }
+        } else {
+          routeCollisionPx.push(cur);
+        }
+        prev = cur;
+      }
+    };
 
     const tg = this.ctx.terrainGrid;
     const svg: string[] = [];
@@ -688,6 +768,7 @@ export class FreightMarketModal {
     const longestByCode = new Map<string, { x: number; z: number }[]>();
     for (const cp of corridorPolys) {
       if (cp.points.length < 2) continue;
+      pushCollisionPolyline(cp.points);
       const ptsStr = cp.points.map((p) => `${mapX(p.x).toFixed(1)},${mapY(p.z).toFixed(1)}`).join(" ");
       const col = corridorColors[cp.routeCode] ?? "#9fd0e0";
       // Dark casing under lay-by line for legibility over terrain cells
@@ -780,6 +861,7 @@ export class FreightMarketModal {
       }
       if (legPts.length >= 2) {
         highlightPts = legPts.length;
+        pushCollisionPolyline(legPts);
         const routePointsStr = legPts.map((p) => `${mapX(p.x).toFixed(1)},${mapY(p.z).toFixed(1)}`).join(" ");
         // Soft glow casing + crisp yellow route highlight
         svg.push(`<polyline data-route-casing="1" fill="none" stroke="rgba(8,22,30,0.85)" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round" points="${routePointsStr}"/>`);
@@ -825,9 +907,20 @@ export class FreightMarketModal {
       const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
       return ox > 0 && oy > 0 ? ox * oy : 0;
     };
+    const LABEL_ROUTE_CLEAR_PX = 4.6;
+    const countRouteHits = (rect: { x0: number; y0: number; x1: number; y1: number }): number => {
+      const x0 = rect.x0 - LABEL_ROUTE_CLEAR_PX, x1 = rect.x1 + LABEL_ROUTE_CLEAR_PX;
+      const y0 = rect.y0 - LABEL_ROUTE_CLEAR_PX, y1 = rect.y1 + LABEL_ROUTE_CLEAR_PX;
+      let hits = 0;
+      for (let i = 0; i < routeCollisionPx.length; i++) {
+        const p = routeCollisionPx[i];
+        if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) hits++;
+      }
+      return hits;
+    };
     const placeLabel = (text: string, px: number, py: number, fill: string, fs = 6.9, pinR = 8) => {
       const tw = estTextW(text, fs), th = fs + 5.2;
-      const candidates: [number, number][] = [
+      const baseCandidates: [number, number][] = [
         [px + pinR + 3, py - th / 2],
         [px - pinR - 3 - tw, py - th / 2],
         [px - tw / 2, py - pinR - 3 - th],
@@ -836,28 +929,52 @@ export class FreightMarketModal {
         [px + pinR * 0.7, py + pinR * 0.7],
         [px - pinR * 0.7 - tw, py - pinR * 0.7 - th],
         [px - pinR * 0.7 - tw, py + pinR * 0.7],
+        [px + pinR + 13, py - th / 2],
+        [px - pinR - 13 - tw, py - th / 2],
+        [px - tw / 2, py - pinR - 13 - th],
+        [px - tw / 2, py + pinR + 13],
       ];
-      let best: { x: number; y: number; score: number } | null = null;
-      for (const [cx0, cy0] of candidates) {
+      const evalCandidate = (cx0: number, cy0: number) => {
         const x = Math.max(3, Math.min(W - tw - 3, cx0));
         const y = Math.max(3, Math.min(H - th - 3, cy0));
         const rect = { x0: x, y0: y, x1: x + tw, y1: y + th };
         let score = 0;
-        for (const pr of placedRects) score += rectOverlapArea(rect, pr) * 8;
+        let overlap = 0;
+        for (const pr of placedRects) overlap += rectOverlapArea(rect, pr);
+        score += overlap * 8;
+        let pinPenalty = 0;
         for (const pp of pinPositions) {
-          // Penalize labels sitting directly over any pin/route vertex
           const dx = Math.max(rect.x0 - pp.px, 0, pp.px - rect.x1);
           const dy = Math.max(rect.y0 - pp.py, 0, pp.py - rect.y1);
-          if (Math.hypot(dx, dy) < pp.r + 1.2) score += 90;
+          if (Math.hypot(dx, dy) < pp.r + 1.2) pinPenalty += 90;
         }
+        score += pinPenalty;
+        const routeHits = countRouteHits(rect);
+        score += routeHits * 4000;
         // Mild preference for staying inside the preview frame away from edges
         score += (x <= 3.5 ? 20 : 0) + (x + tw >= W - 3.5 ? 20 : 0);
-        if (!best || score < best.score) best = { x, y, score };
+        score += Math.hypot(x - cx0, y - cy0) * 0.02;
+        return { x, y, score, hard: overlap > 0.01 || routeHits > 0 || pinPenalty > 0 };
+      };
+      let best: { x: number; y: number; score: number; hard: boolean } | null = null;
+      for (const [cx0, cy0] of baseCandidates) {
+        const cand = evalCandidate(cx0, cy0);
+        if (!best || cand.score < best.score) best = cand;
+      }
+      // If every anchor candidate still touches a polyline/pin, search a 4px grid for a fully clear plate.
+      if (!best || best.hard) {
+        for (let gy = 3; gy <= H - th - 3; gy += 4) {
+          for (let gx = 3; gx <= W - tw - 3; gx += 4) {
+            const cand = evalCandidate(gx, gy);
+            if (!best || cand.score < best.score) best = cand;
+            if (!cand.hard && Math.hypot(gx - px, gy - py) < 34) best = cand;
+          }
+        }
       }
       const bx = best?.x ?? px + pinR + 3;
       const by = best?.y ?? Math.max(3, Math.min(H - th - 3, py - th / 2));
       placedRects.push({ x0: bx, y0: by, x1: bx + tw, y1: by + th });
-      svg.push(`<g><rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${tw.toFixed(1)}" height="${th.toFixed(1)}" rx="2.6" fill="rgba(6,16,26,0.86)" stroke="rgba(125,190,220,0.28)" stroke-width="0.6"/><text x="${(bx + 3.5).toFixed(1)}" y="${(by + th - 2.9).toFixed(1)}" font-size="${fs}" fill="${fill}" font-family="system-ui,sans-serif">${text}</text></g>`);
+      svg.push(`<g data-route-clear="4"><rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${tw.toFixed(1)}" height="${th.toFixed(1)}" rx="2.6" fill="rgba(6,16,26,0.86)" stroke="rgba(125,190,220,0.28)" stroke-width="0.6"/><text x="${(bx + 3.5).toFixed(1)}" y="${(by + th - 2.9).toFixed(1)}" font-size="${fs}" fill="${fill}" font-family="system-ui,sans-serif">${text}</text></g>`);
     };
 
     if (originPos) placeLabel("目前位置", truckPx, truckPy, "#ffd3cc", 6.8, 6.8);

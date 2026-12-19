@@ -40,6 +40,7 @@ import {
   defaultBankState,
   ACHIEVEMENTS,
   TRUCK_MODELS,
+  HIRABLE_DRIVERS,
   type BankState,
   type HiredDriver,
   type TruckModelId,
@@ -225,6 +226,100 @@ export function defaultProfile(): ProfileData {
     keybinds: { ...DEFAULT_KEYBINDS },
     vehicle: { fuelLitres: TANK_CAPACITY_LITRES, truckDamagePct: 0, fatiguePct: 0 },
   };
+}
+
+/**
+ * Phase 12 WP12.4 — Fresh career initialization vs mid-career showcase/test seed.
+ *
+ * A brand-new driver always starts at Lv.1 / NT$ 5,000 / 0 deliveries / 0s playtime.
+ * Showcase captures, integration fixtures and debug review states use this explicit
+ * seed helper instead of mutating money alone (which previously produced an
+ * inconsistent "Lv.1 · 0 趟 · 5s alongside NT$ 3.48M" HQ header).
+ */
+export const FRESH_CAREER_SEED = Object.freeze({
+  level: 1,
+  moneyNT: 5000,
+  deliveries: 0,
+  playTimeSec: 0,
+});
+
+export const SHOWCASE_CAREER_SEED = Object.freeze({
+  level: 6,
+  moneyNT: 3_486_500,
+  deliveries: 18,
+  playTimeSec: 15_600,
+  totalDistanceKm: 4_820.5,
+  totalEarningsNT: 1_286_400,
+  loanPrincipalNT: 150_000,
+  monthsElapsed: 4,
+});
+
+export function createFreshCareerProfile(): ProfileData {
+  const p = defaultProfile();
+  p.money = FRESH_CAREER_SEED.moneyNT;
+  p.lifetime = { deliveries: FRESH_CAREER_SEED.deliveries, totalEarningsNT: 0, totalDistanceKm: 0, playTimeSec: FRESH_CAREER_SEED.playTimeSec };
+  p.career = { xp: 0, level: FRESH_CAREER_SEED.level, skillPoints: 0, skills: defaultSkillRanks() };
+  return p;
+}
+
+/** Build a coherent mid-career showcase/test profile (Lv.6 · 18 deliveries · 4h20m · 3 garages × 3 bays). */
+export function createShowcaseCareerProfile(): ProfileData {
+  const p = createFreshCareerProfile();
+  const s = SHOWCASE_CAREER_SEED;
+  // 350 + 550 + 750 + 950 + 1150 = 3750 XP reaches Lv.6 exactly.
+  p.career.xp = 3750;
+  p.career.level = 6;
+  p.career.skillPoints = 4;
+  p.career.skills = { ...defaultSkillRanks(), longDistance: 2, highValue: 1, fragile: 1, urgent: 0, ecoDriving: 0 };
+  p.money = s.moneyNT;
+  p.lifetime = {
+    deliveries: s.deliveries,
+    totalEarningsNT: s.totalEarningsNT,
+    totalDistanceKm: s.totalDistanceKm,
+    playTimeSec: s.playTimeSec,
+  };
+  p.garage = {
+    ...defaultGarageState(),
+    ownedEngines: ["eng_380", "eng_460", "eng_540", "eng_620"],
+    equippedEngine: "eng_620",
+    ownedGearboxes: ["gb_12", "gb_12_heavy"],
+    equippedGearbox: "gb_12_heavy",
+    ownedPaint: ["ivory_emerald", "pacific_navy"],
+    equippedPaint: "ivory_emerald",
+    ownedAccessories: ["roof_deflector", "front_bullbar", "twin_exhaust"],
+    equippedAccessories: ["roof_deflector", "front_bullbar", "twin_exhaust"],
+    equippedChassis: "6x4",
+    equippedOrnament: "jade",
+    companyName: "太平洋車隊 PACIFIC FLEET",
+  };
+  p.phase6.bank = { loanPrincipalNT: s.loanPrincipalNT, monthsElapsed: s.monthsElapsed, totalInterestPaidNT: 18_750 };
+  p.phase6.ownedGarages = ["hualien", "yuli", "taitung"];
+  p.phase6.garageSlots = { hualien: 3, yuli: 3, taitung: 3 };
+  p.phase6.trucksOwned = ["formosa_460", "alishan_540", "pacific_king_620", "valley_runner_380"];
+  p.phase6.currentTruckModel = "formosa_460";
+  p.phase6.hiredDrivers = [
+    { ...HIRABLE_DRIVERS[0], garageId: "hualien", slotIndex: 0, truckModel: "formosa_460" },
+    { ...HIRABLE_DRIVERS[1], garageId: "hualien", slotIndex: 1, truckModel: "alishan_540" },
+    { ...HIRABLE_DRIVERS[2], garageId: "yuli", slotIndex: 0, truckModel: "pacific_king_620" },
+    { ...HIRABLE_DRIVERS[3], garageId: "taitung", slotIndex: 0, truckModel: "valley_runner_380" },
+  ];
+  p.phase6.cleanDeliveries = 14;
+  p.phase6.multiLegTripsCompleted = 5;
+  p.phase6.expressOnTimeDeliveries = 3;
+  p.phase6.tutorialDone = true;
+  p.phase6.achievements = ["first_delivery", "ten_deliveries", "clean_streak", "level_5", "millionaire", "earnings_1m", "explorer_25", "long_hauler", "multi_leg", "express", "fleet_owner"];
+  p.phase6.fleetLedgerDay = 88;
+  p.phase6.fleetLifetime = { grossNT: 1_286_400, fuelNT: 412_800, wageNT: 218_000, maintNT: 96_400, netNT: 559_200 };
+  p.settings.quality = "high";
+  return p;
+}
+
+/** Apply the explicit mid-career showcase seed to a live profile store (persists). */
+export function applyShowcaseCareerSeed(store: ProfileStore): ProfileData {
+  const next = createShowcaseCareerProfile();
+  store.data = next;
+  store.save();
+  return next;
 }
 
 function num(v: unknown, fallback: number, lo: number, hi: number): number {

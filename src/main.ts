@@ -5,6 +5,7 @@ import { Truck } from "./truck";
 import { Hud } from "./hud";
 import { GamepadReader } from "./gamepad";
 import { ProfileStore, keyLabel } from "./profile";
+import { getCargoThumbCacheStats, warmCargoThumbnails } from "./ui/cargoThumbnails";
 import { HARDWARE_SCALING, QUALITY } from "./quality";
 import { AssetManager } from "./engine/assetManager";
 import { createRenderPipeline } from "./engine/renderPipeline";
@@ -34,6 +35,8 @@ engine.setHardwareScalingLevel(bootBaseScaling / bootRenderScale);
 init().catch((e) => console.error("[TTS] fatal", e));
 
 async function init(): Promise<void> {
+  // Phase 12 WP12.4: pre-render 128x72 cargo/trailer thumbnails once at boot & cache.
+  warmCargoThumbnails();
   const assetManager = new AssetManager(scene);
   const cameraRig = new CameraRig(scene, "camera");
   const renderPipeline = await createRenderPipeline(scene, cameraRig.camera, assetManager);
@@ -360,6 +363,7 @@ async function init(): Promise<void> {
     toggleDriverActive: (driverId: string, active: boolean) => session.toggleDriverActive(driverId, active),
     getGarageOverlay: () => world.chunkStreamer.getGarageOverlayState(),
     getConfiguratorPreview: () => hud.careerModal.getPreviewTelemetry(),
+    getCargoThumbnails: () => getCargoThumbCacheStats(),
     getFleetLedger: () => session.getPhase6Debug().fleetLedgerToday,
     sampleMirrors: () => mirrorSystem.sampleMirrorStats(),
     setLookOffset: (yawRad: number, pitchRad: number, immediate = true) => cameraRig.setLookOffset(yawRad, pitchRad, immediate),
@@ -375,6 +379,8 @@ async function init(): Promise<void> {
     togglePhotoMode: (v?: boolean) => session.togglePhotoMode(v),
     isPhotoMode: () => session.photoMode,
     resetProfile: () => session.doResetProfile(),
+    seedShowcaseCareer: () => session.debugSeedShowcaseCareer(),
+    seedFreshCareer: () => session.debugSeedFreshCareer(),
     saveProfile: () => profile.save(),
     // Phase-4 Freight Market, Docking, Truck Garage, Skills, Route Advisor & Traffic Light hooks
     toggleFreightMarket: (v?: boolean, originId?: string) => session.toggleFreightMarket(v, originId),

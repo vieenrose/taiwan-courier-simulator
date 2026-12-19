@@ -61,7 +61,8 @@ export const REGIONAL_GARAGES: readonly RegionalGarageDef[] = Object.freeze([
   },
 ]);
 
-export const MAX_GARAGE_SLOTS = 3;
+export const GARAGE_CAPACITY_SLOTS = 3;
+export const MAX_GARAGE_SLOTS = GARAGE_CAPACITY_SLOTS;
 export const GARAGE_UPGRADE_COSTS_NT: Readonly<Record<number, number>> = Object.freeze({
   2: 160_000,
   3: 280_000,
@@ -86,10 +87,9 @@ export function garageSlotCount(ownedGarages: readonly string[], garageSlots: Re
   return Math.max(1, Math.min(MAX_GARAGE_SLOTS, slots));
 }
 
-export function totalOwnedGarageSlots(ownedGarages: readonly string[], garageSlots: Readonly<Record<string, number>> | undefined): number {
-  let total = 0;
-  for (const id of ownedGarages) total += garageSlotCount(ownedGarages, garageSlots, id);
-  return total;
+/** Phase 12 WP12.4: fleet-level bay capacity constant (3 bays per owned garage; 3 garages = 9 slots). */
+export function totalOwnedGarageSlots(ownedGarages: readonly string[], _garageSlots?: Readonly<Record<string, number>> | undefined): number {
+  return ownedGarages.length * GARAGE_CAPACITY_SLOTS;
 }
 
 export function nextGarageUpgradeCostNT(currentSlots: number): number | null {
@@ -218,8 +218,8 @@ export function findFreeFleetTruck(
   for (const t of ownedTrucks) {
     if (!used.has(t)) return t;
   }
-  // More drivers than trucks: allow sharing the newest owned fleet truck (double-shift).
-  return ownedTrucks.length > 0 ? ownedTrucks[ownedTrucks.length - 1] : null;
+  // Phase 12 WP12.4: one active dispatched driver per owned tractor; extra drivers stay Standby.
+  return null;
 }
 
 /** Auto-assign a driver after hiring to the first free garage bay + fleet tractor. */
@@ -248,7 +248,7 @@ export function autoAssignDriver(
 
 export interface DriverAssignmentResult {
   ok: boolean;
-  reason?: "driver_not_found" | "garage_not_owned" | "slot_out_of_range" | "slot_occupied" | "truck_not_owned";
+  reason?: "driver_not_found" | "garage_not_owned" | "slot_out_of_range" | "slot_occupied" | "truck_not_owned" | "truck_in_use";
   driver?: HiredDriver;
 }
 
@@ -284,6 +284,8 @@ export function assignDriverTruck(
   const driver = drivers.find((d) => d.id === driverId);
   if (!driver) return { ok: false, reason: "driver_not_found" };
   if (!trucksOwned.includes(modelId)) return { ok: false, reason: "truck_not_owned" };
+  const takenBy = drivers.find((d) => d.id !== driverId && d.active && d.truckModel === modelId);
+  if (takenBy) return { ok: false, reason: "truck_in_use" };
   driver.truckModel = modelId;
   return { ok: true, driver };
 }
@@ -398,6 +400,11 @@ export interface FleetDayLedgerTotals {
   readonly netProfitNT: number;
   readonly activeDrivers: number;
   readonly assignedDrivers: number;
+  /** Phase 12 WP12.4: active dispatched drivers (always <= ownedFleetTrucks). */
+  readonly activeDispatchedDrivers: number;
+  /** Phase 12 WP12.4: active drivers awaiting a free tractor / bay (NT$0 shift). */
+  readonly standbyDrivers: number;
+  readonly ownedFleetTrucks: number;
   readonly totalDistanceKm: number;
 }
 
@@ -426,14 +433,50 @@ export const FLEET_GARAGE_BIAS_ROUTE: Readonly<Record<string, readonly string[]>
   taitung: ["rt_taitung_chenggong", "rt_chishang_taitung", "rt_fengbin_chenggong"],
 });
 
+/**
+ * Phase 12 WP12.4: resolve legal fleet dispatches so active dispatches never
+ * exceed owned fleet tractors. Each tractor can be assigned to at most one
+ * active dispatched driver; excess or unassigned drivers stay Standby (NT$0).
+ */
+export function resolveFleetDispatchAssignments(
+  phase6: Pick<Phase6ProfileData, "ownedGarages" | "garageSlots" | "trucksOwned" | "hiredDrivers">,
+): Map<string, TruckModelId> {
+  const out = new Map<string, TruckModelId>();
+  const usedTrucks = new Set<TruckModelId>();
+  const usedBays = new Set<string>();
+  for (const d of phase6.hiredDrivers) {
+    if (!d.active) continue;
+    const slot = driverAssignedSlot(d);
+    if (!slot || !phase6.ownedGarages.includes(slot.garageId)) continue;
+    if (slot.slotIndex >= garageSlotCount(phase6.ownedGarages, phase6.garageSlots, slot.garageId)) continue;
+    const bayKey = `${slot.garageId}:${slot.slotIndex}`;
+    if (usedBays.has(bayKey)) continue;
+    if (!d.truckModel || !phase6.trucksOwned.includes(d.truckModel)) continue;
+    if (usedTrucks.has(d.truckModel)) continue;
+    if (usedTrucks.size >= phase6.trucksOwned.length) continue;
+    usedBays.add(bayKey);
+    usedTrucks.add(d.truckModel);
+    out.set(d.id, d.truckModel);
+  }
+  return out;
+}
+
+export function countActiveDispatchedDrivers(
+  phase6: Pick<Phase6ProfileData, "ownedGarages" | "garageSlots" | "trucksOwned" | "hiredDrivers">,
+): number {
+  return resolveFleetDispatchAssignments(phase6).size;
+}
+
 /** Simulate one deterministic AI driver shift/day run on an East Taiwan corridor. */
 export function simulateDriverDayRun(
   driver: HiredDriver,
   dayIndex: number,
   phase6: Pick<Phase6ProfileData, "ownedGarages" | "garageSlots" | "trucksOwned">,
+  dispatchedTruck: TruckModelId | null | undefined = undefined,
 ): FleetDriverDayLedger {
   const slot = driverAssignedSlot(driver);
-  const truckModel = driver.truckModel && phase6.trucksOwned.includes(driver.truckModel) ? driver.truckModel : null;
+  const autonomousTruck = driver.truckModel && phase6.trucksOwned.includes(driver.truckModel) ? driver.truckModel : null;
+  const truckModel = dispatchedTruck === undefined ? autonomousTruck : dispatchedTruck;
   const assigned = Boolean(driver.active && slot && phase6.ownedGarages.includes(slot.garageId) && truckModel);
   const garageDef = slot ? getRegionalGarageDef(slot.garageId) : undefined;
 
@@ -451,7 +494,7 @@ export function simulateDriverDayRun(
       truckModel,
       truckNameZh: truckModel ? getTruckModel(truckModel).nameZh : "—",
       routeId: "unassigned",
-      routeLabelZh: "待指派車庫與車輛",
+      routeLabelZh: driver.active ? "待命 Standby" : "停用 Inactive",
       corridorZh: "—",
       distanceKm: 0,
       grossIncomeNT: 0,
@@ -512,7 +555,10 @@ export function simulateFleetDayLedger(
   dayIndex: number,
 ): FleetDayLedger {
   const day = Math.max(0, Math.floor(dayIndex));
-  const drivers = phase6.hiredDrivers.map((d) => simulateDriverDayRun(d, day, phase6));
+  const plan = resolveFleetDispatchAssignments(phase6 as Pick<Phase6ProfileData, "ownedGarages" | "garageSlots" | "trucksOwned" | "hiredDrivers">);
+  const drivers = phase6.hiredDrivers.map((d) =>
+    simulateDriverDayRun(d, day, phase6, plan.get(d.id) ?? null),
+  );
   let grossIncomeNT = 0, fuelCostNT = 0, driverWageNT = 0, maintenanceNT = 0, totalDistanceKm = 0;
   let activeDrivers = 0, assignedDrivers = 0;
   for (let i = 0; i < drivers.length; i++) {
@@ -526,6 +572,10 @@ export function simulateFleetDayLedger(
     totalDistanceKm += row.distanceKm;
   }
   const netProfitNT = grossIncomeNT - fuelCostNT - driverWageNT - maintenanceNT;
+  const ownedFleetTrucks = phase6.trucksOwned.length;
+  if (assignedDrivers > ownedFleetTrucks) {
+    throw new Error(`fleet dispatch invariant violated: ${assignedDrivers} active dispatches > ${ownedFleetTrucks} trucks`);
+  }
   return {
     dayIndex: day,
     drivers,
@@ -537,6 +587,9 @@ export function simulateFleetDayLedger(
       netProfitNT,
       activeDrivers,
       assignedDrivers,
+      activeDispatchedDrivers: assignedDrivers,
+      standbyDrivers: Math.max(0, activeDrivers - assignedDrivers),
+      ownedFleetTrucks,
       totalDistanceKm: Math.round(totalDistanceKm * 10) / 10,
     },
   };
@@ -548,7 +601,7 @@ export function projectFleetMonthLedger(
   startDayIndex: number,
 ): FleetDayLedgerTotals {
   let grossIncomeNT = 0, fuelCostNT = 0, driverWageNT = 0, maintenanceNT = 0, totalDistanceKm = 0;
-  let activeDrivers = 0, assignedDrivers = 0;
+  let activeDrivers = 0, assignedDrivers = 0, standbyDrivers = 0;
   for (let i = 0; i < 30; i++) {
     const day = simulateFleetDayLedger(phase6, startDayIndex + i);
     grossIncomeNT += day.totals.grossIncomeNT;
@@ -558,6 +611,7 @@ export function projectFleetMonthLedger(
     totalDistanceKm += day.totals.totalDistanceKm;
     activeDrivers = Math.max(activeDrivers, day.totals.activeDrivers);
     assignedDrivers = Math.max(assignedDrivers, day.totals.assignedDrivers);
+    standbyDrivers = Math.max(standbyDrivers, day.totals.standbyDrivers);
   }
   return {
     grossIncomeNT,
@@ -567,6 +621,9 @@ export function projectFleetMonthLedger(
     netProfitNT: grossIncomeNT - fuelCostNT - driverWageNT - maintenanceNT,
     activeDrivers,
     assignedDrivers,
+    activeDispatchedDrivers: assignedDrivers,
+    standbyDrivers,
+    ownedFleetTrucks: phase6.trucksOwned.length,
     totalDistanceKm: Math.round(totalDistanceKm * 10) / 10,
   };
 }
