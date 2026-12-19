@@ -938,6 +938,29 @@ export class World implements IWorldMap {
   }
 
   /** Phase 13 consolidated telemetry (WP13.1/13.2/13.3). */
+  /** Phase 14 consolidated telemetry (gate fixes, urban corridors, enclosed garage, crowd). */
+  getPhase14Stats(): Record<string, unknown> {
+    const chunk = (this.chunkStreamer as unknown as { getPhase14Stats?: () => Record<string, unknown> }).getPhase14Stats?.() ?? {};
+    const poi = this.poiSystem.getState();
+    return {
+      ...chunk,
+      poi: {
+        nightMarketArcadeModules: poi.nightMarketArcadeModules,
+        nightMarketArcadeLightboxes: poi.nightMarketArcadeLightboxes,
+        nightMarketArcadeLanterns: poi.nightMarketArcadeLanterns,
+        lowPolyHumanCount: poi.lowPolyHumanCount,
+        lowPolyHumanTrianglesPerFigure: poi.lowPolyHumanTrianglesPerFigure,
+        lowPolyHumanBoxCount: poi.lowPolyHumanBoxCount,
+        lowPolyHumanPoseCount: poi.lowPolyHumanPoseCount,
+        crowdTriangleCount: poi.crowdTriangleCount,
+        crowdMaterialName: poi.crowdMaterialName,
+        patronCount: poi.patronCount,
+        nightMarketPatronCards: poi.nightMarketPatronCards,
+        nightMarketVendorCards: poi.nightMarketVendorCards,
+      },
+    };
+  }
+
   getPhase13Stats(mirrors?: Record<string, unknown>) {
     const chunk = this.chunkStreamer as unknown as { getPhase13Stats?: () => Record<string, unknown> };
     const base = chunk.getPhase13Stats?.() ?? {};

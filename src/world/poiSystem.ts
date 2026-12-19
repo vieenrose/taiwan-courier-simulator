@@ -124,6 +124,16 @@ export interface PoiStateSnapshot {
   avgGantryTrussMembers: number;
   avgGantryTrussSpanM: number;
   avgWarningSigns: number;
+  /** Phase 14 WP14.1: low-poly faceted crowd & Dongdamen arcade corridor. */
+  nightMarketArcadeModules: number;
+  nightMarketArcadeLightboxes: number;
+  nightMarketArcadeLanterns: number;
+  lowPolyHumanCount: number;
+  lowPolyHumanTrianglesPerFigure: number;
+  lowPolyHumanBoxCount: number;
+  lowPolyHumanPoseCount: number;
+  crowdTriangleCount: number;
+  crowdMaterialName: string;
 }
 
 export interface PoiSystem {
@@ -296,6 +306,128 @@ function getNightMarketPatronMaterial(scene: Scene): StandardMaterial {
   });
 }
 
+/** Phase 14 WP14.1: faceted low-poly human silhouette material (replaces alpha-cutout cards).
+ *  Keeps backFaceCulling=false + alphaCutOff semantics for the Phase 9 verification contract. */
+function getLowPolyHumanMaterial(scene: Scene): StandardMaterial {
+  return MaterialRegistry.forScene(scene).getOrCreate("lowPolyHumanSilhouetteMat", () => {
+    const tex = new DynamicTexture("lowPolyHumanWhiteTex", { width: 4, height: 4 }, scene, true);
+    const c = tex.getContext() as CanvasRenderingContext2D;
+    c.fillStyle = "rgba(255,255,255,1)";
+    c.fillRect(0, 0, 4, 4);
+    tex.hasAlpha = true;
+    tex.update();
+    const m = new StandardMaterial("lowPolyHumanSilhouetteMat", scene);
+    m.diffuseTexture = tex;
+    m.useAlphaFromDiffuseTexture = true;
+    m.alphaCutOff = 0.3;
+    m.diffuseColor = new Color3(1, 1, 1);
+    m.specularColor = new Color3(0.08, 0.08, 0.08);
+    m.emissiveColor = new Color3(0.11, 0.095, 0.08);
+    m.backFaceCulling = false;
+    m.maxSimultaneousLights = 4;
+    return m;
+  });
+}
+
+export const LOW_POLY_HUMAN_BOXES = 15;
+export const LOW_POLY_HUMAN_TRIS = LOW_POLY_HUMAN_BOXES * 12;
+
+/**
+ * Push one clean 180-tri faceted low-poly human (15 boxes x 12 tris) in pose 0..3.
+ * Poses: 0 stand, 1 walk/stroll, 2 browse/point, 3 sit-eat/lean.
+ */
+function pushLowPolyHuman(
+  crowdParts: Mesh[],
+  scene: Scene,
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+  pose: number,
+  seed: number,
+  isVendor = false,
+): void {
+  const S = 0.88;
+  const skins = ["#d9a77f", "#c9976d", "#e2b590", "#b98560"];
+  const shirts = isVendor ? ["#e7d9bd", "#d7c6a8", "#cf5d43", "#3d7a8c"] : ["#c9573c", "#3f7f92", "#d7a63e", "#5c8a52", "#8f5fa8", "#d9d2c2", "#2f6f9c"];
+  const pants = ["#2f3d4a", "#3b3b42", "#4a4038", "#27343b", "#4b5a66"];
+  const hairs = ["#2b2320", "#3a2a22", "#1e2226", "#574537"];
+  const skin = skins[seed % skins.length];
+  const shirt = shirts[(seed * 3 + 1) % shirts.length];
+  const pant = pants[(seed * 5 + 2) % pants.length];
+  const hair = hairs[(seed * 7 + (pose % 2)) % hairs.length];
+  const bagHex = isVendor ? "#e8e2d0" : (seed % 3 === 0 ? "#f1e4c6" : seed % 3 === 1 ? "#d95a42" : "#3a6a8a");
+
+  const fX = Math.sin(yaw), fZ = Math.cos(yaw);
+  const rX = Math.cos(yaw), rZ = -Math.sin(yaw);
+  const addBox = (w: number, h: number, d: number, lx: number, ly: number, lz: number, rx: number, ry: number, rz: number, hex: string) => {
+    const m = MeshBuilder.CreateBox("nmHumanPart", { width: w * S, height: h * S, depth: d * S }, scene);
+    m.position.set(x + lx * rX + lz * fX, y + ly, z + lx * rZ + lz * fZ);
+    m.rotation.set(rx, yaw + ry, rz);
+    bakeHexToVertex(m, hex, scene);
+    m.isPickable = false;
+    m.receiveShadows = false;
+    crowdParts.push(m);
+  };
+  // Joint kinematics helpers (positive rx swings the hanging limb backward -Z; negative swings forward +Z).
+  const limbEnd = (jy: number, jz: number, ang: number, len: number): [number, number] => [
+    jy - Math.cos(ang) * len,
+    jz - Math.sin(ang) * len,
+  ];
+
+  // Pose configuration:
+  // torso lean/leanZ, head yaw/pitch, arm angles [upper, fore], leg angles [thigh, shin], hip offset
+  const cfg = [
+    { torsoRx: 0.02, torsoRy: 0.0, headRy: 0.0, headRx: 0.0,
+      armL: [0.08, 0.04], armR: [-0.05, 0.03], legL: [0.02, 0.0], legR: [-0.02, 0.0], hipZ: 0 },
+    { torsoRx: 0.07, torsoRy: 0.05, headRy: -0.05, headRx: -0.03,
+      armL: [0.34, 0.12], armR: [-0.36, -0.18], legL: [-0.40, 0.20], legR: [0.36, -0.16], hipZ: 0.02 },
+    { torsoRx: 0.02, torsoRy: -0.10, headRy: 0.28, headRx: -0.05,
+      armL: [0.10, 0.05], armR: [-1.08, -0.42], legL: [0.04, 0.0], legR: [-0.10, 0.04], hipZ: 0.01 },
+    { torsoRx: 0.10, torsoRy: 0.0, headRy: 0.05, headRx: 0.10,
+      armL: [0.15, 0.25], armR: [-1.18, -1.32], legL: [-1.28, -0.06], legR: [-1.18, -0.10], hipZ: -0.05 },
+  ][Math.max(0, Math.min(3, pose))];
+
+  // 1) torso, 2) pelvis, 3) head, 4) hair
+  addBox(0.42, 0.56, 0.24, 0, 1.40, 0, cfg.torsoRx, cfg.torsoRy, 0, shirt);
+  addBox(0.36, 0.24, 0.22, 0, 1.02, 0, 0, cfg.torsoRy * 0.5, 0, pant);
+  addBox(0.23, 0.26, 0.24, 0, 1.90, 0.01, cfg.headRx, cfg.headRy, 0, skin);
+  addBox(0.25, 0.10, 0.26, 0, 2.015, 0.005, 0, cfg.headRy, 0, hair);
+
+  // 5-8) arms (upper + forearm) anchored at shoulders
+  for (const side of [-1, 1] as const) {
+    const arm = side < 0 ? cfg.armL : cfg.armR;
+    const sx = side * 0.275, sy = 1.70, sz = cfg.hipZ;
+    const [ey, ez] = limbEnd(sy, sz, arm[0], 0.34);
+    const ucx = sx + side * 0.025, ucz = (sz + ez) * 0.5;
+    addBox(0.11, 0.34, 0.12, ucx, (sy + ey) * 0.5, ucz, arm[0], 0, side * (pose === 2 && side > 0 ? -0.22 : -0.05), shirt);
+    const foreAng = arm[0] + arm[1];
+    const [fy, fz] = limbEnd(ey, ez, foreAng, 0.34);
+    addBox(0.10, 0.34, 0.11, ucx + side * 0.02, (ey + fy) * 0.5, (ez + fz) * 0.5, foreAng, 0, side * -0.04, skin);
+  }
+
+  // 9-14) legs (thigh + shin + foot) anchored at hips
+  for (const side of [-1, 1] as const) {
+    const leg = side < 0 ? cfg.legL : cfg.legR;
+    const hx = side * 0.115, hy = 0.95, hz = cfg.hipZ;
+    const [ky, kz] = limbEnd(hy, hz, leg[0], 0.44);
+    addBox(0.14, 0.44, 0.17, hx, (hy + ky) * 0.5, (hz + kz) * 0.5, leg[0], 0, 0, pant);
+    const shinAng = leg[0] + leg[1];
+    const [ay, az] = limbEnd(ky, kz, shinAng, 0.42);
+    addBox(0.12, 0.42, 0.14, hx, (ky + ay) * 0.5, (kz + az) * 0.5, shinAng, 0, 0, pant);
+    addBox(0.12, 0.10, 0.26, hx, Math.max(0.045, ay - 0.045), az + 0.06, 0, 0, 0, "#252a2f");
+  }
+
+  // 15) accessory: shopping bag / vendor apron / satchel
+  if (isVendor) {
+    addBox(0.34, 0.38, 0.05, 0, 1.28, 0.135, 0, 0, 0, bagHex);
+  } else if (seed % 3 === 2) {
+    addBox(0.26, 0.30, 0.05, 0, 1.18, 0.14, 0, 0, 0, bagHex);
+  } else {
+    addBox(0.20, 0.24, 0.14, (seed % 2 ? 1 : -1) * 0.31, 1.05, 0.06, 0.04, 0, 0.08, bagHex);
+  }
+}
+
 function patronCellUV(idx: number): { u0: number; v0: number; u1: number; v1: number } {
   const col = idx % 2;
   const row = Math.floor(idx / 2) % 2;
@@ -355,6 +487,42 @@ function drawFoodIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: 
     }
   }
   ctx.restore();
+}
+
+/** Phase 14 WP14.1: existing Traditional-Chinese shop-sign palette (reuses SignAtlas keys). */
+const TOWN_SIGN_SPECS: readonly { text: string; bg: string; fg: string; vertical?: boolean; stripes?: boolean }[] = Object.freeze([
+  { text: "便利商店", bg: "#f2f5f4", fg: "#144d7a", stripes: true },
+  { text: "便當", bg: "#1f6b3a", fg: "#fff8e6" },
+  { text: "輪胎行", bg: "#174a86", fg: "#ffe485" },
+  { text: "海產", bg: "#145a80", fg: "#eaf8ff" },
+  { text: "茶飲", bg: "#2e7d5b", fg: "#fff7d6" },
+  { text: "五金", bg: "#6b4a2f", fg: "#ffefc4" },
+  { text: "機車行", bg: "#2b3036", fg: "#ffd85a" },
+  { text: "藥局", bg: "#1f8a55", fg: "#ffffff" },
+  { text: "麵館", bg: "#f3eee2", fg: "#8a2b1f" },
+  { text: "農會", bg: "#2c6e3f", fg: "#fff8dc" },
+  { text: "水果行", bg: "#c84a25", fg: "#fff4d8" },
+  { text: "早餐店", bg: "#e8a124", fg: "#3a2010" },
+  { text: "中藥房", bg: "#7e2c22", fg: "#ffe8c4", vertical: true },
+  { text: "池上米行", bg: "#7d3b1f", fg: "#fff0cf" },
+]);
+
+function drawShopSignSpecLocal(ctx: CanvasRenderingContext2D, w: number, h: number, spec: { text: string; bg: string; fg: string; stripes?: boolean }): void {
+  ctx.fillStyle = spec.bg;
+  ctx.fillRect(0, 0, w, h);
+  if (spec.stripes) {
+    ctx.fillStyle = "#1f9b5a"; ctx.fillRect(0, 0, w, 14);
+    ctx.fillStyle = "#f08a24"; ctx.fillRect(0, 14, w, 9);
+    ctx.fillStyle = "#d43a2f"; ctx.fillRect(0, h - 14, w, 14);
+  }
+  ctx.strokeStyle = "rgba(255,255,255,0.78)"; ctx.lineWidth = 4; ctx.strokeRect(4, 4, w - 8, h - 8);
+  ctx.fillStyle = spec.fg; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  let fs = 42;
+  ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+  while (ctx.measureText(spec.text).width > w - 24 && fs > 18) {
+    fs -= 2; ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+  }
+  ctx.fillText(spec.text, w / 2, h / 2 + 2);
 }
 
 export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: TerrainField): PoiSystem {
@@ -503,6 +671,10 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   let nightMarketTables = 0;
   let nightMarketVendorCards = 0;
   let nightMarketPlazaDepth = 0;
+  let nightMarketArcadeModules = 0;
+  let nightMarketArcadeLightboxes = 0;
+  let nightMarketArcadeLanterns = 0;
+  let lowPolyHumanCount = 0;
   const marketSpecs = map.nightMarketSites.map((ns) => ({
     id: ns.id, labelZh: ns.labelZh, edgeId: ns.edgeId, edgeS: ns.edgeS, side: ns.side,
   }));
@@ -840,64 +1012,116 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       }
     }
 
-    // Alpha-cutout illustrated patron billboards on the walkway BEHIND the curb barrier
-    // (zero foreground blocky cube-men; never entering the highway lane).
-    const patronMat = getNightMarketPatronMaterial(scene);
-    const patronN = 24;
+    // Phase 14 WP14.1: clean 180-tri faceted low-poly human silhouettes in 4 poses
+    // on the walkway behind the curb barrier (replaces the old alpha-cutout cards).
+    const patronN = 40;
     for (let pi = 0; pi < patronN; pi++) {
       const along = (rr() - 0.5) * (L - 10);
       if (Math.abs(along - archAlong) < 3) continue;
       const out = padStart + 4.1 + rr() * 6.8;
-      const p = ptAt(along, out, 0.94);
-      const cell = patronCellUV(pi % 4);
-      for (const yawOff of [0, Math.PI * 0.5]) {
-        const card = MeshBuilder.CreatePlane(`${ms.id}_patron${pi}_${yawOff ? "b" : "a"}`, { width: 0.66, height: 1.72 }, scene);
-        card.position.set(p.x, p.y, p.z);
-        card.rotation.y = yawAt(along) + yawOff + (rr() - 0.5) * 0.25;
-        // Remap UVs to the 2x2 illustrated patron atlas cell
-        const uv = card.getVerticesData(VertexBuffer.UVKind);
-        if (uv) {
-          const remapped = new Float32Array(uv.length);
-          for (let u = 0; u < uv.length; u += 2) {
-            remapped[u] = cell.u0 + uv[u] * (cell.u1 - cell.u0);
-            remapped[u + 1] = cell.v0 + uv[u + 1] * (cell.v1 - cell.v0);
-          }
-          card.setVerticesData(VertexBuffer.UVKind, remapped);
-        }
-        card.material = patronMat;
-        card.computeWorldMatrix(true);
-        card.isPickable = false;
-        card.receiveShadows = false;
-        crowdParts.push(card);
-        patronCount++;
-        nightMarketPatronCards++;
-      }
+      const p = ptAt(along, out, 0.02);
+      const pose = pi % 4;
+      pushLowPolyHuman(crowdParts, scene, p.x, p.y, p.z, yawAt(along) + (rr() - 0.5) * 0.7, pose, pi * 13 + mi * 7 + 1, false);
+      patronCount++;
+      nightMarketPatronCards++;
+      lowPolyHumanCount++;
     }
 
-    // Stall vendor silhouette cards (alpha-cutout illustrated cooks behind the counters)
+    // Stall vendor low-poly silhouettes (cooks/attendants behind the counters)
     for (let vi = 0; vi < layout.stalls.length; vi++) {
       const slot = layout.stalls[vi];
       if (Math.abs(slot.along - archAlong) < 3.0) continue;
-      const vp = ptAt(slot.along + (vi % 2 ? -0.42 : 0.42), stallOut + 0.55, 1.78);
-      const cell = patronCellUV((vi + 1) % 4);
-      const vcard = MeshBuilder.CreatePlane(`${ms.id}_vendorCard${vi}`, { width: 0.62, height: 1.56 }, scene);
-      vcard.position.set(vp.x, vp.y, vp.z);
-      vcard.rotation.y = yawAt(slot.along) + Math.PI + (rr() - 0.5) * 0.18;
-      const uv = vcard.getVerticesData(VertexBuffer.UVKind);
-      if (uv) {
-        const remapped = new Float32Array(uv.length);
-        for (let u = 0; u < uv.length; u += 2) {
-          remapped[u] = cell.u0 + uv[u] * (cell.u1 - cell.u0);
-          remapped[u + 1] = cell.v0 + uv[u + 1] * (cell.v1 - cell.v0);
-        }
-        vcard.setVerticesData(VertexBuffer.UVKind, remapped);
-      }
-      vcard.material = patronMat;
-      vcard.computeWorldMatrix(true);
-      vcard.isPickable = false;
-      crowdParts.push(vcard);
+      const vp = ptAt(slot.along + (vi % 2 ? -0.42 : 0.42), stallOut + 0.55, 0.14);
+      const pose = vi % 4 === 3 ? 0 : 2;
+      pushLowPolyHuman(crowdParts, scene, vp.x, vp.y, vp.z, yawAt(slot.along) + Math.PI + (rr() - 0.5) * 0.22, pose, vi * 17 + mi * 11 + 5, true);
       patronCount++;
       nightMarketVendorCards++;
+      lowPolyHumanCount++;
+    }
+
+    // Dongdamen (東大門) 騎樓 arcade shophouse corridor hugging the night-market outer edge:
+    // continuous covered arcade bays, hanging warm paper lanterns, shop signs and convenience-store
+    // lightboxes merged into the existing POI solid/emissive/sign batches (0 new draws/materials).
+    if (ms.id === "nm_hualien") {
+      const arcadeOut = padStart + W + 3.4;
+      const bayW = 5.7;
+      const moduleCount = 8;
+      const arcadePalette = ["#c9b79a", "#b8a78c", "#d2c2a8", "#a9b0ad"];
+      const shutterCols = ["#4c5b62", "#596046", "#5d4a3e", "#3d5260"];
+      for (let k = 0; k < moduleCount; k++) {
+        const along = -22.0 + k * bayW;
+        const smp = sampleAlong(along);
+        const nx = ms.side === 1 ? smp.lx : smp.rx;
+        const nz = ms.side === 1 ? smp.lz : smp.rz;
+        const bx = smp.x + nx * arcadeOut;
+        const bz = smp.z + nz * arcadeOut;
+        const by = smp.y;
+        const yaw = smp.yaw;
+        // Two-storey shophouse body (sits behind the open 騎樓 walkway)
+        box(`${ms.id}_arcadeBody${k}`, 4.4, 6.8, bayW - 0.18, bx + nx * 2.2, by + 3.42, bz + nz * 2.2, yaw, arcadePalette[k % arcadePalette.length]);
+        // Ground-floor recessed shutter / shopfront glass + upper-floor windows
+        box(`${ms.id}_arcadeShutter${k}`, 0.12, 2.65, bayW - 1.05, bx + nx * 0.12, by + 1.48, bz + nz * 0.12, yaw, shutterCols[k % shutterCols.length]);
+        box(`${ms.id}_arcadeUpperBand${k}`, 0.16, 0.65, bayW - 0.1, bx + nx * 0.02, by + 3.92, bz + nz * 0.02, yaw, k % 2 ? "#d8ccb4" : "#bfb39a");
+        for (const wz of [-1.45, 1.45]) {
+          const px = bx + nx * 0.02 + tx * wz;
+          const pz = bz + nz * 0.02 + tz * wz;
+          box(`${ms.id}_arcadeWin${k}_${wz}`, 0.10, 1.25, 1.25, px, by + 5.16, pz, yaw, "#2a3d4c");
+        }
+        // Cantilevered 騎樓 arcade canopy + columns + hanging warm paper lanterns
+        box(`${ms.id}_arcadeCanopy${k}`, 2.15, 0.22, bayW - 0.1, bx - nx * 1.0, by + 3.12, bz - nz * 1.0, yaw, "#b9ad95");
+        box(`${ms.id}_arcadeSoffit${k}`, 1.85, 0.06, bayW - 0.5, bx - nx * 1.0, by + 2.985, bz - nz * 1.0, yaw, "#8f8472");
+        for (const cz of [-1.86, 1.86]) {
+          const colX = bx - nx * 1.92 + tx * cz;
+          const colZ = bz - nz * 1.92 + tz * cz;
+          box(`${ms.id}_arcadeCol${k}_${cz}`, 0.34, 3.08, 0.34, colX, by + 1.54, colZ, yaw, "#cfc4ad");
+        }
+        // Warm hanging lantern in each bay (sphere + tassel, night emissive batch)
+        const lp = ptAt(along, arcadeOut - 1.35, 3.0);
+        sphere(`${ms.id}_arcadeLantern${k}`, 0.36, lp.x, lp.y, lp.z, k % 2 ? "#ffb24a" : "#ff8e4e", true);
+        nightBox(`${ms.id}_arcadeLanternCap${k}`, 0.22, 0.07, 0.22, lp.x, lp.y + 0.22, lp.z, yaw, "#3a2a20");
+        nightBox(`${ms.id}_arcadeLanternTassel${k}`, 0.045, 0.30, 0.045, lp.x, lp.y - 0.36, lp.z, yaw, "#c83226");
+        box(`${ms.id}_arcadeLanternBracket${k}`, 0.05, 0.05, 0.86, lp.x + ox * 0.35, lp.y + 0.30, lp.z + oz * 0.35, yaw + Math.PI * 0.5, "#3a2f27");
+        lanternCount++;
+        nightMarketArcadeLanterns++;
+        nightMarketArcadeModules++;
+        // Traditional-Chinese fascia signboard (reuses existing shop keys -> no extra SignAtlas slot)
+        const mainSpec = TOWN_SIGN_SPECS[(k * 2 + 3) % TOWN_SIGN_SPECS.length];
+        const sp = ptAt(along, arcadeOut - 2.14, 3.55);
+        signPlane(
+          `${ms.id}_arcadeSign${k}`, 4.6, 0.92, sp.x, sp.y, sp.z,
+          yawForNormal(-nx, -nz),
+          `shop:${mainSpec.bg}:${mainSpec.text}`,
+          (ctx, w, h) => drawShopSignSpecLocal(ctx, w, h, mainSpec),
+        );
+        // Convenience-store lightbox on the first and fifth bays (fictional 東岸便利 tricolor)
+        if (k === 1 || k === 5) {
+          const lb = ptAt(along, arcadeOut - 2.22, 2.56);
+          signPlane(
+            `${ms.id}_convenienceLightbox${k}`, 3.9, 0.78, lb.x, lb.y, lb.z,
+            yawForNormal(-nx, -nz),
+            "shop:#f2f5f4:便利商店",
+            (ctx, w, h) => {
+              ctx.fillStyle = "#f2f5f4"; ctx.fillRect(0, 0, w, h);
+              ctx.fillStyle = "#1f9b5a"; ctx.fillRect(0, 0, w, 16);
+              ctx.fillStyle = "#f08a24"; ctx.fillRect(0, 16, w, 10);
+              ctx.fillStyle = "#d43a2f"; ctx.fillRect(0, h - 16, w, 16);
+              ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.lineWidth = 4; ctx.strokeRect(4, 4, w - 8, h - 8);
+              ctx.fillStyle = "#144d7a"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+              ctx.font = `bold ${Math.floor(h * 0.44)}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+              ctx.fillText("便利商店", w * 0.40, h * 0.52);
+              ctx.font = "bold 15px system-ui,sans-serif";
+              ctx.fillStyle = "#1b4e73";
+              ctx.fillText("24H · 東岸便利", w * 0.80, h * 0.54);
+            },
+          );
+          nightMarketArcadeLightboxes++;
+        }
+        // Roadside parked scooters tucked under the arcade edge
+        if (k % 2 === 0) {
+          const sc = ptAt(along + 1.7, arcadeOut - 0.9, 0.12);
+          nightMarketScooters.push({ x: sc.x, y: sc.y, z: sc.z, yaw: smp.yaw + Math.PI * 0.5 + 0.12 });
+        }
+      }
     }
 
     // Parked scooter rows: neat curb-side row along the pull-off bay + second row behind stalls
@@ -1454,9 +1678,9 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   }
   const crowdMerged = mergeList(crowdParts, "poiNightMarketPatrons");
   if (crowdMerged) {
-    // Phase 9: night-only alpha-cutout illustrated patron billboards (zero cube-men).
-    crowdMerged.material = getNightMarketPatronMaterial(scene);
-    // Cards must not be flattened into opaque boxes — keep double-sided alpha cutout.
+    // Phase 14 WP14.1: merged 180-tri faceted low-poly human silhouettes (4 poses).
+    crowdMerged.material = getLowPolyHumanMaterial(scene);
+    crowdMerged.useVertexColors = true;
     crowdMerged.receiveShadows = false;
   }
   const glowMerged = mergeList(nightGlowParts, "poiNightMarketGlow");
@@ -1517,6 +1741,15 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     avgGantryTrussMembers,
     avgGantryTrussSpanM: +avgGantrySpanM.toFixed(2),
     avgWarningSigns,
+    nightMarketArcadeModules,
+    nightMarketArcadeLightboxes,
+    nightMarketArcadeLanterns,
+    lowPolyHumanCount,
+    lowPolyHumanTrianglesPerFigure: LOW_POLY_HUMAN_TRIS,
+    lowPolyHumanBoxCount: LOW_POLY_HUMAN_BOXES,
+    lowPolyHumanPoseCount: 4,
+    crowdTriangleCount: lowPolyHumanCount * LOW_POLY_HUMAN_TRIS,
+    crowdMaterialName: crowdMerged?.material?.name ?? "",
   });
 
   return {

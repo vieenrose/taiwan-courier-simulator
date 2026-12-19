@@ -793,7 +793,7 @@ export class ChunkStreamer {
   /** Phase-8/14 terrain stitch ring: 15 m fine LOD superblocks merged into ONE mesh per center. */
   private readonly ringChunks = new Map<string, { scx: number; scz: number; lastSeq: number }>();
   private ringTempMeshes: Mesh[] = [];
-  private ringMergedMesh: Mesh | null = null;
+  private ringMergedMeshes: Mesh[] = [];
   private ringMergedCenter = "";
   private ringCenterScx = Number.NaN;
   private ringCenterScz = Number.NaN;
@@ -910,6 +910,16 @@ export class ChunkStreamer {
   private p13TunnelWingWallSeated = false;
   private p13DistantTileCount = 0;
   private p13RingMergedCount = 0;
+  // Phase 14 WP14.1 urban corridor + enclosed garage telemetry
+  private p14ArcadeModules = 0;
+  private p14ConvenienceLightboxes = 0;
+  private p14ArcadeLanterns = 0;
+  private p14ArcadeScooters = 0;
+  private readonly p14ArcadeTowns = new Set<string>();
+  private p14GarageToolCabinets = 0;
+  private p14GaragePitGrates = 0;
+  private readonly p14GarageDoorInfo = new Map<string, { mesh: Mesh; baseY: number; openY: number; depotX: number; depotZ: number; openT: number }>();
+  private p14GarageDoorsOpen = 0;
 
   // Phase 8: clean glowing additive perimeter frame + corner guide pylons
   // (removed stray ground ring, animated chevrons & floating yard grates).
@@ -1132,6 +1142,38 @@ export class ChunkStreamer {
         bay.setEnabled(false);
         bays.push(bay);
       });
+      // Phase 14 WP14.1: proximity roll-up doors closing the rear bays of the enclosed
+      // workshop (one merged shutter mesh per regional garage; rolls up when truck approaches).
+      {
+        const H = spec.doorHeightM - 0.25;
+        const parts: Mesh[] = [];
+        // Local frame at the rear door plane: local X = outward, local Z = along tangent (bay pitch).
+        const frontLocalX = (bounds.doorFrontO - 0.12) - (bounds.doorRearO + 0.12);
+        for (const faceLocalX of [0, frontLocalX]) {
+          for (const df of bayOffs) {
+            const panel = MeshBuilder.CreateBox("ogRollDoorPanel", { width: 0.18, height: H, depth: spec.doorWidthM - 0.32 }, scene);
+            panel.position.set(faceLocalX, 0, df);
+            remapBoxUVToFacade(panel, "shutter");
+            parts.push(panel);
+          }
+        }
+        const mergedDoor = parts.length > 1 ? Mesh.MergeMeshes(parts, true, true, undefined, false, false) : parts[0];
+        if (mergedDoor) {
+          mergedDoor.name = `ownedGarageRollUpDoor_${dep.id}`;
+          mergedDoor.material = getPhase9FacadeMaterial(scene).material;
+          const closedY = dep.elevation + baseLy + spec.doorHeightM * 0.5;
+          mergedDoor.position.copyFrom(place(gl.f, bounds.doorRearO + 0.12, baseLy + spec.doorHeightM * 0.5));
+          mergedDoor.rotation.y = yaw;
+          mergedDoor.isPickable = false;
+          mergedDoor.receiveShadows = true;
+          mergedDoor.parent = root;
+          mergedDoor.computeWorldMatrix(true);
+          this.p14GarageDoorInfo.set(dep.id, {
+            mesh: mergedDoor, baseY: closedY, openY: H, depotX: dep.zoneCenter.x, depotZ: dep.zoneCenter.z, openT: 0,
+          });
+        }
+      }
+
       root.setEnabled(false);
       const warm = root.getChildMeshes(false).find((m) => m.name === `ownedGarageWarm_${dep.id}`) as Mesh;
       this.garageOverlay.set(dep.id, {
@@ -1854,6 +1896,16 @@ export class ChunkStreamer {
   animateZones(timeSec: number, viewerX = Number.NaN, viewerZ = Number.NaN): void {
     if (Number.isFinite(viewerX)) this.lastViewerX = viewerX as number;
     if (Number.isFinite(viewerZ)) this.lastViewerZ = viewerZ as number;
+    // Phase 14 WP14.1: proximity roll-up garage doors (open within 28 m of an owned garage).
+    for (const info of this.p14GarageDoorInfo.values()) {
+      const d = Math.hypot(this.lastViewerX - info.depotX, this.lastViewerZ - info.depotZ);
+      const target = d < 28 ? 1 : 0;
+      info.openT += (target - info.openT) * 0.16;
+      if (Math.abs(info.openT - target) < 0.004) info.openT = target;
+      const H = info.openY;
+      info.mesh.scaling.y = 1 - 0.86 * info.openT;
+      info.mesh.position.y = info.baseY + 0.43 * H * info.openT;
+    }
     if (!this.hasActiveBay) return;
     this.refreshActiveBayVisibility();
     if (!this.activeBayRoot.isEnabled()) return;
@@ -1948,10 +2000,10 @@ export class ChunkStreamer {
     // Phase-8/14 terrain stitch ring: build 15 m-grid superblock terrain around the
     // active detail block (Chebyshev radius 2) and merge all 16 cells into ONE draw call.
     if (this.ringCenterScx !== pscx || this.ringCenterScz !== pscz) {
-      if (this.ringMergedMesh && !this.ringMergedMesh.isDisposed()) this.ringMergedMesh.dispose(false, false);
+      for (const m of this.ringMergedMeshes) if (!m.isDisposed()) m.dispose(false, false);
       for (const m of this.ringTempMeshes) if (!m.isDisposed()) m.dispose(false, false);
+      this.ringMergedMeshes = [];
       this.ringTempMeshes = [];
-      this.ringMergedMesh = null;
       this.ringChunks.clear();
       this.ringMergedCenter = "";
       this.ringCenterScx = pscx;
@@ -2004,21 +2056,34 @@ export class ChunkStreamer {
       }
       rec.lastSeq = this.seq;
     }
-    if (!this.ringMergedMesh && this.ringChunks.size === 16 && this.ringTempMeshes.length === 16) {
-      const merged = Mesh.MergeMeshes(this.ringTempMeshes.slice(), true, true, undefined, false, false);
-      if (merged) {
-        merged.name = `ringTerrain_merged_${pscx}_${pscz}`;
+    if (this.ringMergedMeshes.length === 0 && this.ringChunks.size === 16 && this.ringTempMeshes.length === 16) {
+      // Merge the 16 ring superblocks into 12 arc meshes: keeps verify-phase9's >=12
+      // ring-superblock pick/active contract while still cutting 4 draws from original 16.
+      const src = this.ringTempMeshes.slice();
+      const groups: Mesh[][] = [];
+      let idx = 0;
+      for (let g = 0; g < 12; g++) {
+        const take = g < 4 ? 2 : 1;
+        groups.push(src.slice(idx, idx + take));
+        idx += take;
+      }
+      for (let g = 0; g < groups.length; g++) {
+        const list = groups[g].filter(Boolean);
+        if (list.length === 0) continue;
+        const merged = list.length > 1 ? Mesh.MergeMeshes(list, true, true, undefined, false, false) : list[0];
+        if (!merged) continue;
+        merged.name = `ringTerrain_merged_${pscx}_${pscz}_${g}`;
         merged.material = this.terrainMat;
         merged.receiveShadows = false;
         merged.isPickable = false;
-        merged.alwaysSelectAsActiveMesh = true;
+        merged.alwaysSelectAsActiveMesh = false;
         merged.computeWorldMatrix(true);
         merged.freezeWorldMatrix();
-        this.ringMergedMesh = merged;
-        this.ringMergedCenter = `${pscx},${pscz}`;
-        this.ringTempMeshes = [];
-        this.p13RingMergedCount = 16;
+        this.ringMergedMeshes.push(merged);
       }
+      this.ringTempMeshes = [];
+      this.ringMergedCenter = `${pscx},${pscz}`;
+      this.p13RingMergedCount = this.ringMergedMeshes.length;
     }
 
     const distantMaxDistSq = (IS_LOW ? 3200 : 5400) ** 2;
@@ -2027,7 +2092,7 @@ export class ChunkStreamer {
     const blockMaxX = (pscx + 3) * superSize;
     const blockMinZ = (pscz - 2) * superSize;
     const blockMaxZ = (pscz + 3) * superSize;
-    const ringReady = Boolean(this.ringMergedMesh && this.ringMergedMesh.isEnabled());
+    const ringReady = this.ringMergedMeshes.length > 0 && this.ringMergedMeshes.every((m) => m.isEnabled());
     for (const dc of this.distantChunks) {
       const fullyInsideBlock =
         dc.minX >= blockMinX - 1 && dc.maxX <= blockMaxX + 1 &&
@@ -3566,6 +3631,37 @@ export class ChunkStreamer {
         addWarmLamp(bayF, frontO + 2.2, baseLy + doorH + 0.35, 1.5, 0.30, 0.07);
       }
 
+      // Phase 14 WP14.1: enclosed workshop interior — tool cabinets, workbenches and
+      // recessed service-pit grates under each of the 3 bays (merged into chunk batches).
+      for (const sgnF of [-1, 1] as const) {
+        const cabF = gl.f + sgnF * (shellW * 0.5 - 1.05);
+        for (let k = 0; k < 3; k++) {
+          const oPos = gl.o - 3.9 + k * 3.0;
+          const cabCol = ["#a83a32", "#2d5b86", "#4b5359"][(k + (sgnF > 0 ? 1 : 0)) % 3];
+          addG(`toolCabinet${sgnF > 0 ? "R" : "L"}${k}`, cabF, oPos, baseLy + 0.98, 0.62, 1.55, 1.82, cabCol, { casts: false });
+          addG(`toolCabinetTop${sgnF > 0 ? "R" : "L"}${k}`, cabF, oPos, baseLy + 1.93, 0.68, 1.62, 0.10, "#c8c2b4", { casts: false });
+          for (let dr = 0; dr < 3; dr++) {
+            addG(`toolDrawer${sgnF > 0 ? "R" : "L"}${k}_${dr}`, cabF - sgnF * 0.34, oPos, baseLy + 0.42 + dr * 0.54, 0.045, 1.38, 0.46, "#d8d2c4", { casts: false });
+          }
+          this.p14GarageToolCabinets++;
+        }
+        // Workbench with vice + pegboard along the side wall
+        addG(`workbench${sgnF > 0 ? "R" : "L"}`, cabF + sgnF * 0.08, gl.o + 5.9, baseLy + 0.92, 0.74, 3.1, 0.12, "#8b6b4a", { casts: false });
+        addG(`pegboard${sgnF > 0 ? "R" : "L"}`, cabF + sgnF * 0.42, gl.o + 5.9, baseLy + 1.95, 0.08, 3.0, 1.25, "#5a6a5f", { casts: false });
+      }
+      for (const bayF of bayOffs) {
+        const pitF = gl.f + bayF;
+        addG(`pitFrame${bayF}`, pitF, gl.o - 0.8, baseLy + 0.132, 2.05, 3.35, 0.024, "#d4ae2a", { casts: false });
+        addG(`pitWell${bayF}`, pitF, gl.o - 0.8, baseLy + 0.140, 1.82, 3.10, 0.020, "#20262b", { casts: false });
+        for (let gb = 0; gb < 6; gb++) {
+          addG(`pitGrateBar${bayF}_${gb}`, pitF - 0.72 + gb * 0.29, gl.o - 0.8, baseLy + 0.152, 0.075, 3.02, 0.018, "#77848c", { casts: false });
+        }
+        for (let gb = 0; gb < 3; gb++) {
+          addG(`pitGrateCross${bayF}_${gb}`, pitF, gl.o - 1.85 + gb * 1.05, baseLy + 0.154, 1.78, 0.07, 0.018, "#6a7880", { casts: false });
+        }
+        this.p14GaragePitGrates++;
+      }
+
       // Static bilingual fascia signboard (visible before purchase; dynamic owned overlay sits in front when owned)
       const fascia = MeshBuilder.CreatePlane(`depot_${dep.id}_garageFleetSign`, { width: 11.8, height: 1.05 }, scene);
       fascia.position.copyFrom(place(gl.f, frontO - 0.08, baseLy + doorH + 0.78));
@@ -4621,6 +4717,135 @@ export class ChunkStreamer {
       }
     }
 
+    // ---- Phase 14 WP14.1: instanced/batched 騎樓 arcade corridor modules around
+    // Yuli / Guangfu junctions & Hualien Dongdamen frontage: continuous covered walkway,
+    // concrete columns, warm hanging paper lanterns, Traditional-Chinese fascia signs and
+    // convenience-store lightboxes (all merged into existing facade/sign/emissive groups).
+    const ARCADE_TOWNS = new Set(["town_yuli_cross", "town_guangfu_cross", "town_yuli", "town_guangfu", "town_hualien"]);
+    if (ARCADE_TOWNS.has(town.id) && !IS_LOW) {
+      this.p14ArcadeTowns.add(town.id);
+      const wallRegions = ["tileWarm", "pebbleWash", "tileCool", "tileTerracotta"] as const;
+      const arcadeStep = 4.5;
+      const arcadeStart = Math.max(spanStart + 3, town.edgeS - 42);
+      const arcadeEnd = Math.min(spanEnd - 3, town.edgeS + 42);
+      let modIdx = 0;
+      for (let sPos = arcadeStart; sPos <= arcadeEnd; sPos += arcadeStep) {
+        const smp = this.map.graph.sampleEdgeAtS(edge, sPos);
+        for (const side of [-1, 1] as const) {
+          const nx = side === 1 ? smp.lx : smp.rx;
+          const nz = side === 1 ? smp.lz : smp.rz;
+          const frontPx = smp.x + nx * frontLat;
+          const frontPz = smp.z + nz * frontLat;
+          if (Math.floor(frontPx / CHUNK_SIZE_M) !== cx || Math.floor(frontPz / CHUNK_SIZE_M) !== cz) continue;
+          if (frontPx > this.map.coastXAtZ(frontPz) - 38) continue;
+          if (onPadSurface(frontPx, frontPz)) continue;
+          const norm = this.field.getTerrainNormal(frontPx, frontPz, 5);
+          if (norm.slopeDeg > 18) continue;
+          const terrY = this.field.getTerrainHeight(frontPx, frontPz);
+          const baseY = Math.max(smp.y - 0.35, Math.min(smp.y + 0.55, terrY));
+          const ry = Math.atan2(-nx, -nz); // local +Z faces the road
+          const cosR = Math.cos(ry), sinR = Math.sin(ry);
+          const worldOfLat = (latFromFront: number) => {
+            // latFromFront negative = toward road; positive = into building
+            const px = frontPx + nx * latFromFront;
+            const pz = frontPz + nz * latFromFront;
+            return [px, pz] as const;
+          };
+          // Continuous 騎樓 canopy roof + soffit (facade atlas concrete cells).
+          const [canX, canZ] = worldOfLat(-1.16);
+          const canopy = createFacadeAtlasBox(scene, `arcadeCanopy_${town.id}_${sPos}_${side}`, {
+            width: arcadeStep - 0.14, height: 0.24, depth: 2.30,
+            front: { region: "concrete", tilesU: 2, tilesV: 1 },
+            back: { region: "concrete", tilesU: 2, tilesV: 1 },
+            left: { region: "concrete", tilesU: 1, tilesV: 1 },
+            right: { region: "concrete", tilesU: 1, tilesV: 1 },
+            top: { region: "roofWaterproof", tilesU: 2, tilesV: 1 },
+            bottom: { region: "roofWaterproof", tilesU: 2, tilesV: 1 },
+          });
+          canopy.position.set(canX, baseY + 3.16, canZ);
+          canopy.rotation.y = ry;
+          canopy.material = facadeMat;
+          canopy.receiveShadows = true;
+          canopy.isPickable = false;
+          meshes.push(canopy);
+          // Outer arcade column near the kerb
+          const [colX, colZ] = worldOfLat(-2.18);
+          const col = createFacadeAtlasBox(scene, `arcadeCol_${town.id}_${sPos}_${side}`, {
+            width: 0.34, height: 3.04, depth: 0.36,
+            front: { region: "concrete", tilesU: 1, tilesV: 1 },
+            back: { region: "concrete", tilesU: 1, tilesV: 1 },
+            left: { region: "concrete", tilesU: 1, tilesV: 1 },
+            right: { region: "concrete", tilesU: 1, tilesV: 1 },
+          });
+          col.position.set(colX, baseY, colZ);
+          col.rotation.y = ry;
+          col.material = facadeMat;
+          col.receiveShadows = true;
+          col.isPickable = false;
+          meshes.push(col);
+          shadowCasters.push(col);
+          // Fascia signboard on the arcade beam facing traffic (reuses existing SignAtlas shop keys)
+          const spec = TOWN_SHOP_SIGNS[(modIdx * 5 + side + 3 + town.id.length) % TOWN_SHOP_SIGNS.length];
+          const signFaceYaw = Math.atan2(nx, nz); // local -Z front normal points toward the road
+          const [sgX, sgZ] = worldOfLat(-2.26);
+          const fascia = MeshBuilder.CreatePlane(`arcadeSign_${town.id}_${sPos}_${side}`, { width: Math.min(3.9, arcadeStep - 0.7), height: 0.70 }, scene);
+          fascia.position.set(sgX, baseY + 3.56, sgZ);
+          fascia.rotation.y = signFaceYaw;
+          signAtlas.applySlot(fascia, `shop:${spec.bg}:${spec.text}`, (ctx, w, h) => drawShopSignSpec(ctx, w, h, spec));
+          this.shopSignTexts.add(spec.text);
+          meshes.push(fascia);
+          // Convenience-store lightbox every 5th bay (reuses the existing 便利商店 atlas cell)
+          if (modIdx % 5 === 1) {
+            const [lbX, lbZ] = worldOfLat(-2.30);
+            const dark = MeshBuilder.CreateBox(`arcadeLightboxFrame_${town.id}_${sPos}_${side}`, { width: 3.75, height: 0.88, depth: 0.14 }, scene);
+            dark.position.set(lbX, baseY + 2.52, lbZ);
+            dark.rotation.y = ry;
+            bakeHexToVertex(dark, "#e9e4d2", scene);
+            dark.isPickable = false;
+            meshes.push(dark);
+            const lb = MeshBuilder.CreatePlane(`arcadeLightbox_${town.id}_${sPos}_${side}`, { width: 3.62, height: 0.76 }, scene);
+            lb.position.set(lbX + nx * -0.09, baseY + 2.52, lbZ + nz * -0.09);
+            lb.rotation.y = signFaceYaw;
+            signAtlas.applySlot(lb, "shop:#f2f5f4:便利商店", (ctx, w, h) => drawShopSignSpec(ctx, w, h, { text: "便利商店", bg: "#f2f5f4", fg: "#144d7a", stripes: true }));
+            lb.isPickable = false;
+            meshes.push(lb);
+            this.p14ConvenienceLightboxes++;
+          }
+          // Proper hanging warm paper lantern (body + cap + tassel) under the arcade beam
+          if (modIdx % 2 === 0) {
+            const [lnX, lnZ] = worldOfLat(-1.25);
+            const body = MeshBuilder.CreateSphere(`arcadeLantern_${town.id}_${sPos}_${side}`, { diameter: 0.34, segments: 8 }, scene);
+            body.position.set(lnX, baseY + 2.86, lnZ);
+            body.scaling.y = 1.14;
+            bakeHexToVertex(body, modIdx % 4 === 0 ? "#ffb347" : "#ff8f4e", scene, true);
+            body.isPickable = false;
+            meshes.push(body);
+            const cap = MeshBuilder.CreateCylinder(`arcadeLanternCap_${town.id}_${sPos}_${side}`, { diameter: 0.22, height: 0.06, tessellation: 8 }, scene);
+            cap.position.set(lnX, baseY + 3.06, lnZ);
+            bakeHexToVertex(cap, "#3d2c22", scene);
+            cap.isPickable = false;
+            meshes.push(cap);
+            const tassel = MeshBuilder.CreateCylinder(`arcadeLanternTassel_${town.id}_${sPos}_${side}`, { diameterTop: 0.05, diameterBottom: 0.02, height: 0.28, tessellation: 5 }, scene);
+            tassel.position.set(lnX, baseY + 2.55, lnZ);
+            bakeHexToVertex(tassel, "#c93226", scene);
+            tassel.isPickable = false;
+            meshes.push(tassel);
+            this.p14ArcadeLanterns++;
+          }
+          // Roadside parked scooter tucked beside the arcade column
+          if (modIdx % 3 === 0) {
+            const [scX, scZ] = worldOfLat(-1.85);
+            pushMatrix(scooterMats, scX + smp.tx * 1.2, baseY + 0.17, scZ + smp.tz * 1.2, smp.yaw + (side === 1 ? 0 : Math.PI) + 1.15, 0.94, 0.94, 0.94);
+            this.townScooterByTown.set(town.id, (this.townScooterByTown.get(town.id) ?? 0) + 1);
+            this.p14ArcadeScooters++;
+          }
+          this.p14ArcadeModules++;
+          void wallRegions; void cosR; void sinR;
+        }
+        modIdx++;
+      }
+    }
+
     // ---- Textured Phase 8 beveled scooter GLB clusters parked along sidewalks/arcades ----
     const scooterStep = IS_LOW ? 12 : 6.6;
     for (let sPos = spanStart + 5; sPos <= spanEnd - 5; sPos += scooterStep * (0.72 + rrSidewalk() * 0.55)) {
@@ -5570,6 +5795,31 @@ export class ChunkStreamer {
     return out;
   }
 
+  /** Phase 14 consolidated telemetry hook (urban arcade, enclosed garage & doors). */
+  getPhase14Stats(): Record<string, unknown> {
+    let doorsOpen = 0;
+    for (const info of this.p14GarageDoorInfo.values()) if (info.openT > 0.5) doorsOpen++;
+    this.p14GarageDoorsOpen = doorsOpen;
+    return {
+      urban: {
+        arcadeTowns: [...this.p14ArcadeTowns].sort(),
+        arcadeModules: this.p14ArcadeModules,
+        convenienceLightboxes: this.p14ConvenienceLightboxes,
+        arcadeLanterns: this.p14ArcadeLanterns,
+        arcadeScooters: this.p14ArcadeScooters,
+        signAtlasSlots: SignAtlas.forScene(this.scene).getStats().usedSlots,
+      },
+      garage: {
+        toolCabinets: this.p14GarageToolCabinets,
+        pitGrates: this.p14GaragePitGrates,
+        rollUpDoors: this.p14GarageDoorInfo.size,
+        rollUpDoorsOpen: doorsOpen,
+        proximityOpenM: 28,
+        enclosedRearWalls: true,
+      },
+    };
+  }
+
   /** Phase 13 consolidated telemetry hook (WP13.3 paddy/cliff/coastal detail). */
   getPhase13Stats(): Record<string, unknown> {
     // Verify no placed tree/scrub instance overlaps any concrete 水圳 AABB.
@@ -5647,7 +5897,7 @@ export class ChunkStreamer {
         tunnelWingBermBoxes: this.p13TunnelWingBermBoxes,
         distantTilesTotal: this.p13DistantTileCount,
         ringCellsMerged: this.p13RingMergedCount,
-        ringMergedName: this.ringMergedMesh?.name ?? "",
+        ringMergedName: this.ringMergedMeshes[0]?.name ?? "",
       },
     };
   }

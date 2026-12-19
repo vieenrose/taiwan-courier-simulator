@@ -122,6 +122,11 @@ export class TruckConfiguratorPreview {
   private lastPointerX = 0;
   private lastPointerY = 0;
   private framesRendered = 0;
+  private studioBackdropMeshes = 0;
+  private studioRollUpDoors = 0;
+  private studioToolCabinets = 0;
+  private studioPitGrates = 0;
+  private studioBackdrop = "enclosed-3bay-garage";
   private modelTrimHex = "#1f8a5a";
   private lastWheelTireCount = 0;
   private onLoadedCb: (() => void) | null = null;
@@ -159,7 +164,7 @@ export class TruckConfiguratorPreview {
     this.canvas.addEventListener("pointercancel", end);
     this.canvas.addEventListener("wheel", (ev) => {
       ev.preventDefault();
-      this.radius = Math.max(7.4, Math.min(18.5, this.radius + ev.deltaY * 0.008));
+      this.radius = Math.max(7.4, Math.min(13.6, this.radius + ev.deltaY * 0.008));
       this.updateCamera();
     }, { passive: false });
   }
@@ -195,7 +200,7 @@ export class TruckConfiguratorPreview {
       this.engine.setHardwareScalingLevel(1 / dpr);
       const scene = new Scene(this.engine);
       this.scene = scene;
-      scene.clearColor = new Color4(0.032, 0.052, 0.071, 1);
+      scene.clearColor = new Color4(0.035, 0.045, 0.052, 1);
       try { buildEnvironment(scene); scene.environmentIntensity = 0.95; } catch { /* ignore */ }
       const cam = new FreeCamera("previewCam", new Vector3(7, 4, 10), scene);
       cam.fov = 0.72;
@@ -216,21 +221,8 @@ export class TruckConfiguratorPreview {
       rim.intensity = 1.15;
       rim.diffuse = new Color3(0.62, 0.80, 1.0);
 
-      // Studio stage disc + subtle rim ring
-      const stageMat = new StandardMaterial("previewStageMat", scene);
-      stageMat.diffuseColor = new Color3(0.11, 0.15, 0.18);
-      stageMat.specularColor = new Color3(0.18, 0.22, 0.26);
-      stageMat.specularPower = 48;
-      const stage = MeshBuilder.CreateCylinder("previewStage", { diameter: 12.2, height: 0.22, tessellation: 56 }, scene);
-      stage.position.y = -0.13;
-      stage.material = stageMat;
-      const ringMat = new StandardMaterial("previewRingMat", scene);
-      ringMat.diffuseColor = new Color3(0.95, 0.72, 0.26);
-      ringMat.emissiveColor = new Color3(0.72, 0.50, 0.12);
-      ringMat.specularColor = new Color3(0, 0, 0);
-      const ring = MeshBuilder.CreateTorus("previewRimRing", { diameter: 12.15, thickness: 0.07, tessellation: 56 }, scene);
-      ring.position.y = -0.02;
-      ring.material = ringMat;
+      // Phase 14 WP14.1: enclosed 3-bay owned-garage studio backdrop (replaces black void turntable)
+      this.buildStudioBackdrop(scene);
 
       this.updateCamera();
       void this.loadTruck();
@@ -238,6 +230,163 @@ export class TruckConfiguratorPreview {
     } catch (err) {
       this.loadError = String(err);
     }
+  }
+
+  /** Phase 14 WP14.1: enclosed 3-bay garage studio backdrop for the 3D Configurator. */
+  private buildStudioBackdrop(scene: Scene): void {
+    const root = new TransformNode("configuratorStudioBackdrop", scene);
+    const meshParts: Mesh[] = [];
+    const makeCanvasTex = (name: string, w: number, h: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void): DynamicTexture => {
+      const tex = new DynamicTexture(name, { width: w, height: h }, scene, true);
+      const ctx = tex.getContext() as CanvasRenderingContext2D;
+      draw(ctx, w, h);
+      tex.wrapU = 2; tex.wrapV = 2;
+      tex.update();
+      return tex;
+    };
+    // Weathered workshop floor concrete with expansion joints + oil stains
+    const floorTex = makeCanvasTex("studioFloorTex", 512, 512, (ctx, w, h) => {
+      ctx.fillStyle = "#6f7476"; ctx.fillRect(0, 0, w, h);
+      let rs = 9127;
+      const rr = () => { rs = (Math.imul(rs, 1664525) + 1013904223) | 0; return (rs >>> 0) / 4294967296; };
+      for (let i = 0; i < 4200; i++) {
+        ctx.fillStyle = rr() > 0.5 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.07)";
+        ctx.fillRect(rr() * w, rr() * h, 2, 2);
+      }
+      for (let i = 0; i < 16; i++) {
+        const x = rr() * w, y = rr() * h;
+        const g = ctx.createRadialGradient(x, y, 1, x, y, 20 + rr() * 44);
+        g.addColorStop(0, "rgba(20,22,24,0.24)"); g.addColorStop(1, "rgba(20,22,24,0)");
+        ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, 16 + rr() * 25, 8 + rr() * 14, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.strokeStyle = "rgba(25,27,28,0.55)"; ctx.lineWidth = 4;
+      for (let k = 1; k < 4; k++) { ctx.beginPath(); ctx.moveTo((w / 4) * k, 0); ctx.lineTo((w / 4) * k, h); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, (h / 4) * k); ctx.lineTo(w, (h / 4) * k); ctx.stroke(); }
+    });
+    // Corrugated workshop wall sheets
+    const wallTex = makeCanvasTex("studioWallTex", 512, 256, (ctx, w, h) => {
+      ctx.fillStyle = "#9aa5a8"; ctx.fillRect(0, 0, w, h);
+      for (let x = 0; x < w; x += 16) {
+        ctx.fillStyle = "rgba(24,30,34,0.30)"; ctx.fillRect(x, 0, 4, h);
+        ctx.fillStyle = "rgba(240,244,246,0.26)"; ctx.fillRect(x + 4, 0, 4, h);
+      }
+      ctx.fillStyle = "#73787a"; ctx.fillRect(0, h - 56, w, 56);
+      ctx.fillStyle = "rgba(30,32,32,0.45)"; ctx.fillRect(0, h - 58, w, 4);
+      for (let i = 0; i < 18; i++) {
+        const x = (i * 79) % w;
+        ctx.fillStyle = "rgba(110,72,48,0.16)"; ctx.fillRect(x, 20, 3 + (i % 3), 60 + (i % 5) * 18);
+      }
+    });
+    // Roll-up shutter slats
+    const shutterTex = makeCanvasTex("studioShutterTex", 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = "#5b656b"; ctx.fillRect(0, 0, w, h);
+      for (let y = 0; y < h; y += 24) {
+        ctx.fillStyle = "rgba(12,16,18,0.55)"; ctx.fillRect(0, y, w, 5);
+        ctx.fillStyle = "rgba(220,228,232,0.22)"; ctx.fillRect(0, y + 5, w, 4);
+        ctx.fillStyle = "rgba(10,12,14,0.20)"; ctx.fillRect(0, y + 16, w, 4);
+      }
+    });
+    const floorMat = new StandardMaterial("studioFloorMat", scene);
+    floorMat.diffuseTexture = floorTex; floorMat.specularColor = new Color3(0.22, 0.24, 0.26); floorMat.specularPower = 42;
+    const wallMat = new StandardMaterial("studioWallMat", scene);
+    wallMat.diffuseTexture = wallTex; wallMat.specularColor = new Color3(0.18, 0.20, 0.22); wallMat.specularPower = 28;
+    const roofMat = new StandardMaterial("studioRoofMat", scene);
+    roofMat.diffuseColor = new Color3(0.16, 0.19, 0.20); roofMat.specularColor = new Color3(0.12, 0.14, 0.16);
+    const trimMat = new StandardMaterial("studioTrimMat", scene);
+    trimMat.diffuseColor = new Color3(0.22, 0.26, 0.29); trimMat.specularColor = new Color3(0.3, 0.32, 0.34); trimMat.specularPower = 40;
+    const yellowMat = new StandardMaterial("studioYellowMat", scene);
+    yellowMat.diffuseColor = new Color3(0.88, 0.68, 0.16); yellowMat.emissiveColor = new Color3(0.16, 0.11, 0.02);
+    const shutterMat = new StandardMaterial("studioShutterMat", scene);
+    shutterMat.diffuseTexture = shutterTex; shutterMat.specularColor = new Color3(0.24, 0.26, 0.28); shutterMat.specularPower = 34;
+    const redMat = new StandardMaterial("studioCabinetRedMat", scene);
+    redMat.diffuseColor = new Color3(0.52, 0.15, 0.12); redMat.specularColor = new Color3(0.18, 0.12, 0.12);
+    const blueMat = new StandardMaterial("studioCabinetBlueMat", scene);
+    blueMat.diffuseColor = new Color3(0.12, 0.26, 0.42); blueMat.specularColor = new Color3(0.12, 0.16, 0.22);
+    const darkMat = new StandardMaterial("studioDarkMat", scene);
+    darkMat.diffuseColor = new Color3(0.05, 0.06, 0.07); darkMat.specularColor = new Color3(0.05, 0.05, 0.05);
+    const lightMat = new StandardMaterial("studioLightMat", scene);
+    lightMat.diffuseColor = new Color3(1, 0.88, 0.64); lightMat.emissiveColor = new Color3(1.0, 0.78, 0.44); lightMat.disableLighting = true;
+    const pegMat = new StandardMaterial("studioPegboardMat", scene);
+    pegMat.diffuseColor = new Color3(0.28, 0.35, 0.31);
+
+    const pushBox = (name: string, w: number, h: number, d: number, x: number, y: number, z: number, mat: StandardMaterial, ry = 0) => {
+      const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
+      m.position.set(x, y, z);
+      m.rotation.y = ry;
+      m.material = mat;
+      m.isPickable = false;
+      m.parent = root;
+      meshParts.push(m);
+      return m;
+    };
+
+    // Floor slab + 3 bay outlines + recessed service pit grates (one per bay)
+    pushBox("studioFloor", 30, 0.24, 30, 0, -0.13, 2, floorMat);
+    const bayX = [-5.6, 0, 5.6];
+    for (let bi = 0; bi < 3; bi++) {
+      const bx = bayX[bi];
+      for (const sgn of [-1, 1]) pushBox("studioBayLine", 0.14, 0.012, 10.4, bx + sgn * 2.35, 0.012, 1.0, yellowMat);
+      pushBox("studioBayFront", 4.84, 0.012, 0.14, bx, 0.012, -4.2, yellowMat);
+      // Service pit frame/well + steel grate bars
+      pushBox("studioPitFrame", 1.92, 0.025, 2.86, bx, 0.022, 0.6, yellowMat);
+      pushBox("studioPitWell", 1.72, 0.03, 2.66, bx, 0.032, 0.6, darkMat);
+      for (let gb = 0; gb < 7; gb++) pushBox("studioPitBar", 0.075, 0.036, 2.58, bx - 0.72 + gb * 0.24, 0.048, 0.6, trimMat);
+      for (let gb = 0; gb < 3; gb++) pushBox("studioPitCross", 1.70, 0.036, 0.07, bx, 0.050, -0.35 + gb * 0.95, trimMat);
+      this.studioPitGrates++;
+    }
+    // Rear wall with 3 roll-up doors + side walls + roof trusses/roof
+    pushBox("studioRearWall", 30, 7.4, 0.5, 0, 3.7, -9.2, wallMat);
+    for (let bi = 0; bi < 3; bi++) {
+      const bx = bayX[bi];
+      pushBox("studioDoorFrame", 5.15, 5.55, 0.35, bx, 2.9, -8.88, trimMat);
+      const door = pushBox("studioRollUpDoor", 4.82, 5.24, 0.18, bx, 2.86, -8.66, shutterMat);
+      if (bi === 1) door.position.y += 1.65; // center bay partially raised, revealing shop depth
+      for (const sgn of [-1, 1]) pushBox("studioDoorJamb", 0.18, 5.4, 0.34, bx + sgn * 2.48, 2.88, -8.84, yellowMat);
+      pushBox("studioDoorLintel", 5.16, 0.22, 0.36, bx, 5.66, -8.84, trimMat);
+      this.studioRollUpDoors++;
+    }
+    pushBox("studioSideWallL", 0.5, 7.4, 30, -13.8, 3.7, 2, wallMat);
+    pushBox("studioSideWallR", 0.5, 7.4, 30, 13.8, 3.7, 2, wallMat);
+    pushBox("studioFrontHeader", 27.6, 1.4, 0.5, 0, 6.55, 13.8, wallMat);
+    pushBox("studioRoof", 29.5, 0.35, 29.5, 0, 7.55, 2, roofMat);
+    for (let ti = -3; ti <= 3; ti++) {
+      pushBox("studioRoofTruss", 27.2, 0.28, 0.26, 0, 7.18, 2 + ti * 3.3, trimMat);
+      pushBox("studioRoofBeam", 0.34, 0.50, 26, ti * 4.4, 7.10, 2, trimMat);
+    }
+    // Warm overhead LED strip luminaires over each bay
+    for (const bx of bayX) {
+      pushBox("studioLampHousing", 3.4, 0.14, 0.42, bx, 6.86, 1.5, trimMat);
+      pushBox("studioLampStrip", 3.1, 0.06, 0.28, bx, 6.77, 1.5, lightMat);
+    }
+    // Tool cabinets, workbench & pegboards along both side walls + oil drums
+    const cabMats = [redMat, blueMat, trimMat];
+    for (let side = -1; side <= 1; side += 2) {
+      const wx = side * 12.35;
+      for (let k = 0; k < 4; k++) {
+        const cz = -5.6 + k * 2.35;
+        const cab = pushBox("studioToolCabinet", 0.78, 1.85, 1.85, wx, 0.94, cz, cabMats[(k + (side > 0 ? 1 : 0)) % 3]);
+        pushBox("studioToolCabTop", 0.84, 0.10, 1.92, wx, 1.91, cz, trimMat);
+        for (let dr = 0; dr < 3; dr++) {
+          pushBox("studioToolDrawer", 0.04, 0.44, 1.64, wx - side * 0.41, 0.42 + dr * 0.54, cz, floorMat);
+          void cab;
+        }
+        this.studioToolCabinets++;
+      }
+      pushBox("studioWorkbench", 0.9, 0.12, 4.8, wx - side * 0.15, 0.94, 4.2, floorMat);
+      for (const lz of [2.0, 6.4]) pushBox("studioBenchLeg", 0.7, 0.88, 0.16, wx - side * 0.15, 0.44, lz, trimMat);
+      pushBox("studioPegboard", 0.10, 1.55, 4.9, wx + side * 0.18, 2.25, 4.2, pegMat);
+      for (const oz of [6.2, 7.0]) pushBox("studioOilDrum", 1.05, 1.35, 1.05, wx - side * 1.0, 0.68, oz, blueMat);
+    }
+    // Two warm point lights inside the enclosed studio (preview scene only)
+    const l1 = new HemisphericLight("studioFill", new Vector3(0, 1, 0), scene);
+    l1.intensity = 0.22; l1.diffuse = new Color3(1.0, 0.85, 0.62);
+    root.metadata = {
+      studioBackdrop: this.studioBackdrop,
+      rollUpDoors: this.studioRollUpDoors,
+      toolCabinets: this.studioToolCabinets,
+      pitGrates: this.studioPitGrates,
+      meshes: meshParts.length,
+    };
+    this.studioBackdropMeshes = meshParts.length;
   }
 
   private startLoop(): void {
@@ -606,6 +755,11 @@ export class TruckConfiguratorPreview {
     orbitPitch: number;
     sceneMeshes: number;
     sceneMaterials: number;
+    studioBackdrop: string;
+    studioBackdropMeshes: number;
+    studioRollUpDoors: number;
+    studioToolCabinets: number;
+    studioPitGrates: number;
   } {
     const accVisible: string[] = [];
     for (const [id, mesh] of this.accessoryMeshes) if (mesh.isEnabled()) accVisible.push(id);
@@ -624,6 +778,11 @@ export class TruckConfiguratorPreview {
       orbitPitch: +this.pitch.toFixed(3),
       sceneMeshes: this.scene?.meshes.length ?? 0,
       sceneMaterials: this.scene?.materials.length ?? 0,
+      studioBackdrop: this.studioBackdrop,
+      studioBackdropMeshes: this.studioBackdropMeshes,
+      studioRollUpDoors: this.studioRollUpDoors,
+      studioToolCabinets: this.studioToolCabinets,
+      studioPitGrates: this.studioPitGrates,
     };
   }
 

@@ -22,6 +22,7 @@ import {
 import { QUALITY, HARDWARE_SCALING, IS_LOW, USE_ENV, qualityLabel, type Quality } from "../quality";
 import { shouldAbortDocking } from "../world/phase9Specs";
 import { getHeavyGarageClearance, P11_VEHICLE_ARCHETYPES, garageBayOffsets } from "../world/phase11Specs";
+import { P14_SHADOW_SPEC, P14_RAIN_SPEC, P14_OCEAN_SPEC, P14_PADDY_SPEC, P14_WET_SPEC, P14_RECLAIM_SPEC, P14_URBAN_SPEC, P14_AUDIO_PHYSICS_SPEC, P14_CAREER_SPEC } from "../world/phase14Specs";
 import {
   createDirectedGuidanceState,
   createRouteGuidanceState,
@@ -2414,6 +2415,20 @@ export class SimSession {
           },
         };
       })(),
+      phase14: {
+        ...(world.getPhase14Stats() as Record<string, unknown>),
+        specs: {
+          shadow: P14_SHADOW_SPEC,
+          rain: P14_RAIN_SPEC,
+          ocean: P14_OCEAN_SPEC,
+          paddy: P14_PADDY_SPEC,
+          wet: P14_WET_SPEC,
+          reclaim: P14_RECLAIM_SPEC,
+          urban: P14_URBAN_SPEC,
+          audioPhysics: P14_AUDIO_PHYSICS_SPEC,
+          career: P14_CAREER_SPEC,
+        },
+      },
       craft: this.deps.truck.getCraftTelemetry(),
       phase11: {
         chunk: world.chunkStreamer.getPhase11Stats(),
