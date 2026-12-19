@@ -556,9 +556,8 @@ export class World implements IWorldMap {
 
     const containerAsset = await assetManager.loadGlb("models/taiwan-freight-container.glb");
     if (containerTransforms.length > 0) {
-      const spawnedContainers = assetManager.spawnGlbInstances(containerAsset, containerTransforms, {
+      const spawnedContainers = assetManager.spawnMergedSolidGlbInstances(containerAsset, containerTransforms, {
         namePrefix: "glbFreightContainer",
-        mode: "thin",
         receiveShadows: true,
         freezeWorldMatrix: true,
       });

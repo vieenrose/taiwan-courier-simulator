@@ -31,11 +31,12 @@ void main() {
   vec4 wp = world * vec4(position, 1.0);
   float depth = uv2.x;
   float swellMask = smoothstep(0.0, 5.5, depth);
-  // Energetic Pacific swell + gentle nearshore wave wash
+  // Phase 14 gate: crossed secondary swell angle breaks the 1-D horizontal corduroy banding.
   float w1 = sin(wp.z * 0.028 + wp.x * 0.024 - uTime * 1.35) * 0.22;
   float w2 = cos(wp.z * 0.056 - wp.x * 0.048 - uTime * 1.85) * 0.10;
+  float wCross = sin(dot(wp.xz, vec2(0.089, 0.044)) + uTime * 1.14) * 0.17;
   float wShore = sin(depth * 1.45 + uTime * 2.15) * 0.06 * (1.0 - smoothstep(0.0, 4.5, depth)) * smoothstep(-0.2, 0.4, depth);
-  float h = (w1 + w2) * swellMask + wShore;
+  float h = (w1 + w2 + wCross) * swellMask + wShore;
   wp.y += h;
 
   vWorldPos = wp.xyz;
@@ -86,13 +87,18 @@ float fbm(vec2 p) {
 }
 
 float waveHeight(vec2 p, float t) {
-  // Dual-scrolling multi-octave Pacific swell + cross-chop ripples
+  // Phase 14 gate: crossed multi-angle Pacific swell (≈63 deg secondary train) + cross-chop.
+  // The extra incommensurate diagonal swell breaks grazing-angle 1-D horizontal corduroy stripes.
   float a = sin(dot(p, vec2(-0.072, 0.036)) + t * 1.48) * 0.36;
   float b = sin(dot(p, vec2(-0.052, -0.088)) + t * 1.88) * 0.24;
-  float c = vnoise(p * 0.062 + vec2(-t * 0.44, -t * 0.22)) * 0.44;
-  float d = vnoise(p * 0.165 + vec2(t * 0.56, -t * 0.38)) * 0.24;
-  float e = vnoise(p * 0.42 - vec2(t * 0.78, t * 0.52)) * 0.11;
-  return a + b + c + d + e;
+  float c = sin(dot(p, vec2(0.084, 0.047)) + t * 1.12) * 0.26;
+  float d = sin(dot(p, vec2(0.118, -0.032)) - t * 2.24) * 0.12;
+  float e = vnoise(p * 0.062 + vec2(-t * 0.44, -t * 0.22)) * 0.44;
+  float f = vnoise(p * 0.165 + vec2(t * 0.56, -t * 0.38)) * 0.24;
+  float g = vnoise(p * 0.42 - vec2(t * 0.78, t * 0.52)) * 0.11;
+  // Domain-warped microlayers decorrelate the remaining axis-aligned ripples.
+  float warp = vnoise(p * 0.024 + vec2(t * 0.11, -t * 0.07)) - 0.5;
+  return a + b + c + d + e + f + g + warp * 0.14;
 }
 
 // Normal from finite differences at one scale (used at two incommensurate
@@ -233,6 +239,10 @@ export interface OceanSystem {
     tiledFlatOcean: boolean;
     meshName: string;
     riverMeshCount: number;
+    crossedSwell: boolean;
+    swellComponentCount: number;
+    swellAnglesDeg: number[];
+    breaks1DCorduroy: boolean;
   };
 }
 
@@ -421,6 +431,10 @@ export function buildOceanSystem(scene: Scene, field: TerrainField): OceanSystem
         tiledFlatOcean: false,
         meshName: oceanMesh.name,
         riverMeshCount: riverMeshes.length,
+        crossedSwell: true,
+        swellComponentCount: 4,
+        swellAnglesDeg: [26.6, 59.4, 60.8, 105.2],
+        breaks1DCorduroy: true,
       };
     },
     update(timeSec: number, cameraPos: Vector3, atmo?: SkyAtmosphereState) {

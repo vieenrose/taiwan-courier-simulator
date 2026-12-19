@@ -104,6 +104,7 @@ uniform sampler2D textureSampler;
 uniform float uExposure;
 uniform float uNight;
 uniform float uRain;
+uniform float uGain;
 vec3 acesFilm(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
@@ -112,7 +113,7 @@ void main() {
   vec3 col = c.rgb;
   // Lift minimum night ambient floor so mirror rectangles never read black.
   col += vec3(0.004, 0.006, 0.010) * uNight;
-  col *= uExposure;
+  col *= uExposure * uGain;
   // Soft shoulder exposure roll-off (kept gentle so night mirrors stay moonlit, not daylight).
   col = col / (1.0 + col * 0.34);
   col = acesFilm(col * 0.92);
@@ -148,7 +149,7 @@ export class MirrorSystem {
   readonly config: MirrorQualityConfig;
 
   private readonly channels = new Map<MirrorChannelId, MirrorChannel>();
-  private readonly fallbackMat: StandardMaterial;
+  private readonly fallbackMat: StandardMaterial | null;
   private hudMode: HudMirrorMode = "off";
   private hudLeftPlane: Mesh | null = null;
   private hudRightPlane: Mesh | null = null;
@@ -183,12 +184,18 @@ export class MirrorSystem {
     this.mainCamera = mainCamera;
     this.config = getMirrorConfigForQuality(QUALITY);
 
-    // Clean sky-tinted reflective fallback material (used on Low preset when F2 is off)
-    this.fallbackMat = new StandardMaterial("mirrorFallbackMat", scene);
-    this.fallbackMat.diffuseColor = new Color3(0.46, 0.56, 0.64);
-    this.fallbackMat.specularColor = new Color3(0.85, 0.90, 0.96);
-    this.fallbackMat.emissiveColor = new Color3(0.14, 0.20, 0.26);
-    this.fallbackMat.specularPower = 64;
+    // Phase 14 gate: High/Medium always render live RTT glass, so only Low needs the
+    // sky-tinted fallback material (reclaims 1 unused material on High).
+    if (!this.config.enabled3D) {
+      const fm = new StandardMaterial("mirrorFallbackMat", scene);
+      fm.diffuseColor = new Color3(0.46, 0.56, 0.64);
+      fm.specularColor = new Color3(0.85, 0.90, 0.96);
+      fm.emissiveColor = new Color3(0.14, 0.20, 0.26);
+      fm.specularPower = 64;
+      this.fallbackMat = fm;
+    } else {
+      this.fallbackMat = null;
+    }
 
     this.buildMirrorChannels();
     this.buildHudMirrorQuads();
@@ -216,8 +223,8 @@ export class MirrorSystem {
         width: this.config.mainWidth,
         height: this.config.mainHeight,
         fov: 1.20,
-        camLocal: [1.44, 2.38, 4.96],
-        tgtLocal: [1.58, 1.88, -12.0],
+        camLocal: [1.52, 2.38, 4.54],
+        tgtLocal: [1.62, 1.92, -12.0],
       },
       {
         id: "leftWide",
@@ -232,8 +239,8 @@ export class MirrorSystem {
         width: this.config.wideSize,
         height: this.config.wideSize,
         fov: 1.28,
-        camLocal: [1.44, 2.00, 4.96],
-        tgtLocal: [2.85, 1.02, -9.0],
+        camLocal: [1.52, 2.00, 4.54],
+        tgtLocal: [2.85, 1.05, -9.0],
       },
     ];
 
@@ -278,7 +285,7 @@ export class MirrorSystem {
       const pp = new PostProcess(
         `mirrorTonemap_${s.id}`,
         "mirrorTonemap",
-        ["uExposure", "uNight", "uRain"],
+        ["uExposure", "uNight", "uRain", "uGain"],
         null,
         1.0,
         cam,
@@ -286,10 +293,12 @@ export class MirrorSystem {
         this.scene.getEngine(),
         false,
       );
+      const rightSideGain = s.id === "rightMain" ? 1.22 : s.id === "rightWide" ? 1.34 : 1.0;
       pp.onApplyObservable.add((effect) => {
         effect.setFloat("uExposure", this.mirrorExposure);
         effect.setFloat("uNight", this.nightFactor);
         effect.setFloat("uRain", this.rainIntensity);
+        effect.setFloat("uGain", rightSideGain);
       });
       rtt.addPostProcess(pp);
       rtt.useCameraPostProcesses = false;
@@ -349,12 +358,14 @@ export class MirrorSystem {
       mat.specularColor = new Color3(0, 0, 0);
       mat.emissiveColor = new Color3(0, 0, 0);
       mat.disableLighting = true;
+      // Double-sided glass so the right-hand mirror plane stays visible from the LHD eye point.
+      mat.backFaceCulling = false;
 
       const plane = MeshBuilder.CreatePlane(`mirrorGlass3D_${s.id}`, { width: mount.w, height: mount.h }, this.scene);
       plane.position.set(mount.x, mount.y, mount.z);
       plane.rotation.set(0, mount.rotY, 0);
       plane.parent = this.truck.cabAirRideNode;
-      plane.material = this.config.enabled3D ? mat : this.fallbackMat;
+      plane.material = this.config.enabled3D ? mat : (this.fallbackMat ?? mat);
       plane.isPickable = false;
 
       this.channels.set(s.id, {
@@ -435,7 +446,7 @@ export class MirrorSystem {
     if (IS_LOW) {
       for (const id of ["leftMain", "rightMain"] as MirrorChannelId[]) {
         const ch = this.channels.get(id);
-        if (ch) ch.plane3D.material = mode !== "off" ? ch.mat3D : this.fallbackMat;
+        if (ch) ch.plane3D.material = mode !== "off" ? ch.mat3D : (this.fallbackMat ?? ch.mat3D);
       }
     }
   }
@@ -722,6 +733,6 @@ export class MirrorSystem {
     this.hudRightPlane?.dispose();
     this.hudLeftFrame?.dispose();
     this.hudRightFrame?.dispose();
-    this.fallbackMat.dispose();
+    this.fallbackMat?.dispose();
   }
 }

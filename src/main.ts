@@ -15,6 +15,7 @@ import type { TrailerVariant } from "./truck/trailerVariants";
 import type { WiperMode } from "./truck";
 import { AudioEngine } from "./audio/audioEngine";
 import { SimSession } from "./systems/simSession";
+import { pruneUnusedMaterials } from "./engine/meshOptimizer";
 import type { DockingTier, SkillId } from "./career/economy";
 import type { AccessoryId, EngineId, GearboxId, PaintId } from "./career/garage";
 import type { GarageTab } from "./ui/garageModal";
@@ -63,6 +64,8 @@ async function init(): Promise<void> {
   } catch (err) {
     console.error("[TTS] GLB asset load failed:", err);
   }
+  // Phase 14 gate: drop orphaned GLB materials after the merged container/atlas swaps.
+  pruneUnusedMaterials(scene);
 
   // Instantiate working 3D RenderTargetTexture (RTT) external & F2 virtual HUD mirrors
   const mirrorSystem = new MirrorSystem(scene, truck, world, cameraRig.camera);

@@ -1,10 +1,11 @@
 import {
   Scene, SceneLoader, AssetContainer, Texture, CubeTexture, RawCubeTexture,
-  Constants, Mesh, Matrix, TransformNode, Vector3, Quaternion,
+  Constants, Mesh, Matrix, TransformNode, Vector3, Quaternion, Color3, VertexBuffer,
 } from "@babylonjs/core";
 // Register glTF 2.0 / binary GLB loader plugin for Babylon ESM builds.
 import "@babylonjs/loaders/glTF";
 import { SUN_POS } from "../sky";
+import { getWorldSolidVertexMat } from "./meshOptimizer";
 
 export type PbrColorSpace = "srgb" | "linear";
 
@@ -230,6 +231,82 @@ export class AssetManager {
     });
     this.spawnedInstanceTotal += transforms.length;
     return { mode: "instanced", roots, meshes, instanceCount: transforms.length };
+  }
+
+  /**
+   * Phase 14 gate: spawn a multi-material solid-colour GLB prop (e.g. the 4-primitive
+   * freight container) as ONE thin-instanced mesh on the shared vertex-colour world
+   * material — reclaims 3 materials and 3 draws per container batch.
+   */
+  spawnMergedSolidGlbInstances(
+    container: AssetContainer,
+    transforms: SpawnGlbTransform[],
+    opts: { namePrefix: string; receiveShadows?: boolean; freezeWorldMatrix?: boolean },
+  ): SpawnGlbResult {
+    if (transforms.length === 0) return { mode: "thin", roots: [], meshes: [], instanceCount: 0 };
+    const inst = container.instantiateModelsToScene((n) => `${opts.namePrefix}_${n}`, false);
+    const protoRoot = new TransformNode(`${opts.namePrefix}_mergedRoot`, this.scene);
+    for (const r of inst.rootNodes) r.parent = protoRoot;
+    protoRoot.computeWorldMatrix(true);
+    const worldMat = getWorldSolidVertexMat(this.scene, false);
+    const parts: Mesh[] = [];
+    for (const r of inst.rootNodes) {
+      const nodes = [r, ...r.getChildMeshes(false)];
+      for (const node of nodes) {
+        if (!(node instanceof Mesh) || node.getTotalVertices() === 0) continue;
+        node.computeWorldMatrix(true);
+        const wm = node.getWorldMatrix().clone();
+        const part = node.clone(`${opts.namePrefix}_part${parts.length}`, null, true, true) as Mesh;
+        if (!part) continue;
+        part.parent = null;
+        part.rotationQuaternion = null;
+        part.position.set(0, 0, 0);
+        part.rotation.set(0, 0, 0);
+        part.scaling.set(1, 1, 1);
+        part.bakeTransformIntoVertices(wm);
+        const mat = node.material as unknown as { albedoColor?: Color3; diffuseColor?: Color3 } | null;
+        const cRaw = mat?.albedoColor ?? mat?.diffuseColor ?? new Color3(0.7, 0.7, 0.7);
+        const c = typeof (cRaw as Color3).toGammaSpace === "function" ? (cRaw as Color3).toGammaSpace() : cRaw;
+        const vc = part.getTotalVertices();
+        const cols = new Float32Array(vc * 4);
+        for (let i = 0; i < vc; i++) {
+          cols[i * 4] = c.r; cols[i * 4 + 1] = c.g; cols[i * 4 + 2] = c.b; cols[i * 4 + 3] = 1;
+        }
+        part.setVerticesData(VertexBuffer.ColorKind, cols, false, 4);
+        part.useVertexColors = true;
+        part.material = worldMat;
+        parts.push(part);
+      }
+    }
+    const merged = parts.length > 0
+      ? (parts.length > 1 ? Mesh.MergeMeshes(parts, true, true, undefined, false, false) : parts[0])
+      : null;
+    for (const r of inst.rootNodes) if (!r.isDisposed()) r.dispose();
+    protoRoot.dispose();
+    if (!merged) {
+      for (const m of parts) if (!m.isDisposed()) m.dispose(false, false);
+      return { mode: "thin", roots: [], meshes: [], instanceCount: 0 };
+    }
+    merged.name = `${opts.namePrefix}_merged`;
+    merged.material = worldMat;
+    merged.useVertexColors = true;
+    merged.receiveShadows = opts.receiveShadows ?? true;
+    merged.isPickable = false;
+    const worldMats = transforms.map((t) =>
+      Matrix.Compose(
+        new Vector3(t.sx ?? 1, t.sy ?? 1, t.sz ?? 1),
+        Quaternion.FromEulerAngles(t.rx ?? 0, t.ry ?? 0, t.rz ?? 0),
+        new Vector3(t.x, t.y, t.z),
+      ),
+    );
+    const buf = new Float32Array(worldMats.length * 16);
+    for (let i = 0; i < worldMats.length; i++) worldMats[i].copyToArray(buf, i * 16);
+    merged.thinInstanceSetBuffer("matrix", buf, 16, true);
+    merged.thinInstanceRefreshBoundingInfo(false);
+    merged.computeWorldMatrix(true);
+    if (opts.freezeWorldMatrix !== false) merged.freezeWorldMatrix();
+    this.spawnedInstanceTotal += transforms.length;
+    return { mode: "thin", roots: [], meshes: [merged], instanceCount: transforms.length };
   }
 
   /**

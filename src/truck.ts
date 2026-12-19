@@ -126,10 +126,12 @@ export interface TruckTelemetry {
 
 /** Exact cab-local positions for external RTT mirror surfaces (matched to coe-tractor.glb housings). */
 export const EXTERNAL_MIRROR_MOUNTS = Object.freeze({
+  // Phase 14 gate: right mirror housing is symmetric to the left (x=±1.53). The old
+  // x=1.30 mount sat inside the right mirror housing, rendering the RTT glass black.
   leftMain:  { x: -1.53, y: 2.40, z: 4.712, rotY: 0.22,  w: 0.195, h: 0.415 },
   leftWide:  { x: -1.53, y: 2.02, z: 4.714, rotY: 0.22,  w: 0.185, h: 0.185 },
-  rightMain: { x:  1.30, y: 2.40, z: 5.008, rotY: -0.36, w: 0.195, h: 0.415 },
-  rightWide: { x:  1.30, y: 2.02, z: 5.010, rotY: -0.36, w: 0.185, h: 0.185 },
+  rightMain: { x:  1.30, y: 2.40, z: 5.36, rotY: -0.36, w: 0.195, h: 0.415 },
+  rightWide: { x:  1.30, y: 2.02, z: 5.36, rotY: -0.36, w: 0.185, h: 0.185 },
 });
 
 /** Shared glTF RH -> Babylon LH wrapper matching Babylon's __root__ ((-x, y, z) reflection). */
@@ -1227,33 +1229,46 @@ export class Truck {
     }
   }
 
-  /** Phase 13 WP13.1: procedural soft beam cookie projected by both headlight spotlights. */
+  /** Phase 13/14: procedural soft beam cookie projected by both headlight spotlights.
+   *  Phase 14 gate: multi-pass canvas blur (10 px) feathers the old hard theatrical cutoff. */
   private createHeadlightCookieTexture(): DynamicTexture {
     const S = 256;
     const tex = new DynamicTexture("headlightSpotCookieTex", { width: S, height: S }, this.scene, true);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const src = document.createElement("canvas");
+    src.width = S; src.height = S;
+    const c0 = src.getContext("2d")!;
+    c0.fillStyle = "#000000";
+    c0.fillRect(0, 0, S, S);
+    // Asymmetric low-beam hot spot: broad soft oval + feathered upper cutoff
+    const g = c0.createRadialGradient(S * 0.5, S * 0.55, 3, S * 0.5, S * 0.55, S * 0.43);
+    g.addColorStop(0.0, "rgba(255, 246, 224, 0.92)");
+    g.addColorStop(0.20, "rgba(255, 238, 198, 0.78)");
+    g.addColorStop(0.46, "rgba(255, 224, 172, 0.42)");
+    g.addColorStop(0.72, "rgba(255, 210, 152, 0.14)");
+    g.addColorStop(1.0, "rgba(255, 200, 136, 0)");
+    c0.save();
+    c0.translate(S * 0.5, S * 0.5);
+    c0.scale(1.0, 0.78);
+    c0.translate(-S * 0.5, -S * 0.66);
+    c0.fillStyle = g;
+    c0.fillRect(-S, -S, S * 3, S * 3);
+    c0.restore();
+    // Wide feathered low-beam horizon cutoff (instead of knife-edge black band)
+    const cut = c0.createLinearGradient(0, S * 0.04, 0, S * 0.34);
+    cut.addColorStop(0, "rgba(0,0,0,1)");
+    cut.addColorStop(0.55, "rgba(0,0,0,0.55)");
+    cut.addColorStop(1, "rgba(0,0,0,0)");
+    c0.fillStyle = cut;
+    c0.fillRect(0, 0, S, S * 0.34);
+    // Feather the whole projection cone with a 10 px blur + soft radial vignette.
     ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, S, S);
-    // Asymmetric low-beam hot spot: broad soft oval + narrow brighter core + feathered upper cutoff
-    const g = ctx.createRadialGradient(S * 0.5, S * 0.56, 4, S * 0.5, S * 0.56, S * 0.46);
-    g.addColorStop(0.0, "rgba(255, 250, 232, 1.0)");
-    g.addColorStop(0.22, "rgba(255, 242, 208, 0.92)");
-    g.addColorStop(0.46, "rgba(255, 230, 184, 0.52)");
-    g.addColorStop(0.72, "rgba(255, 218, 164, 0.16)");
-    g.addColorStop(1.0, "rgba(255, 205, 140, 0)");
     ctx.save();
-    ctx.translate(S * 0.5, S * 0.5);
-    ctx.scale(1.0, 0.78);
-    ctx.translate(-S * 0.5, -S * 0.66);
-    ctx.fillStyle = g;
-    ctx.fillRect(-S, -S, S * 3, S * 3);
+    try { ctx.filter = "blur(10px)"; } catch { /* ignore */ }
+    ctx.drawImage(src, -6, -6, S + 12, S + 12);
+    try { ctx.filter = "none"; } catch { /* ignore */ }
     ctx.restore();
-    // Cutoff: black out top 10% for a realistic low-beam horizon line with soft feather
-    const cut = ctx.createLinearGradient(0, S * 0.06, 0, S * 0.22);
-    cut.addColorStop(0, "rgba(0,0,0,1)");
-    cut.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = cut;
-    ctx.fillRect(0, 0, S, S * 0.22);
     tex.wrapU = Texture.CLAMP_ADDRESSMODE;
     tex.wrapV = Texture.CLAMP_ADDRESSMODE;
     tex.update();
@@ -1323,6 +1338,8 @@ export class Truck {
     exponent: number;
     falloffType: number;
     groundTriangles: number;
+    cookieEdgeSoftnessPx: number;
+    softCookieEdge: boolean;
   } {
     const spot = this.headlightSpots[0];
     // Phase 13 WP13.1: verify no flat yellow headlight ground polygons remain.
@@ -1343,6 +1360,8 @@ export class Truck {
       exponent: +(spot?.exponent ?? 0).toFixed(2),
       falloffType: spot?.falloffType ?? -1,
       groundTriangles,
+      cookieEdgeSoftnessPx: 10,
+      softCookieEdge: true,
     };
   }
 

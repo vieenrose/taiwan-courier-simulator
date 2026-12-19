@@ -14,6 +14,7 @@ import {
 } from "../sky";
 import { resolveAssetUrl, type AssetManager } from "./assetManager";
 import { P13_SHADOW_SPEC } from "../world/phase13Specs";
+import { P14_SHADOW_SPEC } from "../world/phase14Specs";
 import {
   createWeatherControllerState,
   getWeatherVisualState,
@@ -55,6 +56,11 @@ export interface ShadowDiagnostics {
   readonly cascadeLambda: number;
   readonly cascadeBlend: number;
   readonly cascadeSplitNearM: number;
+  readonly cascade0Bias: number;
+  readonly cascade0NormalBias: number;
+  readonly cascade1Bias: number;
+  readonly cascade1NormalBias: number;
+  readonly contactAoTireLift: number;
   readonly contactAoDecalCount: number;
   readonly contactAoAlpha: number;
   readonly contactAoFadeUnderShadow: boolean;
@@ -216,8 +222,7 @@ export class ShadowCasterManager {
 
     const r = this.cullRadius;
     const fixedCount = this.heroCasters.size + this.globalThinCasters.size;
-    // Phase 13 budget guard: keep fixed hero/tree/pole casters and only the 2 nearest
-    // static chunk structures in the 2-cascade shadow pass (saves ~12 draws).
+    // Phase 14 gate: fixed hero/tree/pole casters + the nearest static structures.
     const budget = Math.max(2, this.maxActiveCasters - fixedCount);
 
     const nearby: { entry: StaticShadowEntry; dist: number }[] = [];
@@ -396,26 +401,26 @@ export async function createRenderPipeline(
     // with a softer blend band so shadows fade out instead of popping at the edge.
     // Phase 13 WP13.2: tighter near cascade split (lambda 0.72) + soft blend band so
     // wheel/axle/chassis shadows stay crisp near the rig while the far cascade fades.
-    csm.lambda = P13_SHADOW_SPEC.cascadeLambda;
-    csm.cascadeBlendPercentage = P13_SHADOW_SPEC.cascadeBlend;
+    // Phase 14 gate: tighter near-cascade split + bias so cascade-0 chassis shadows stop
+    // stair-stepping / detaching, and raise darkness from 0.02 so concrete shadows stay legible.
+    csm.lambda = P14_SHADOW_SPEC.cascadeLambda;
+    csm.cascadeBlendPercentage = P14_SHADOW_SPEC.cascadeBlend;
     csm.shadowMaxZ = shadowDistanceM;
     csm.autoCalcDepthBounds = false;
-    // Phase 13 Commit 1: disable depthClamp + slightly larger normal/bias and PCF
-    // medium filtering to eliminate diagonal shadow-acne sawteeth on tall building
-    // walls (Hualien port utility block) while keeping contact shadows crisp.
     csm.depthClamp = false;
-    csm.bias = 0.0008;
-    csm.normalBias = 0.04;
+    csm.bias = P14_SHADOW_SPEC.cascade0Bias;
+    csm.normalBias = P14_SHADOW_SPEC.cascade0NormalBias;
     csm.usePercentageCloserFiltering = true;
     csm.filteringQuality = 2;
-    // Deep crisp directional shadow occlusion while bounced hemi keeps shadowed cliffs/portals legible!
-    csm.darkness = 0.02;
+    csm.darkness = P14_SHADOW_SPEC.darkness;
     csm.setTransparencyShadow(true);
   }
 
+  // Phase 14 gate: trim CSM to 19 active casters (hero 7 + global thin 9 + 3 nearest statics)
+  // so the 2-cascade pass reclaims ~10 shadow draws without losing hero/tree/pole shadows.
   const shadowManager = new ShadowCasterManager(csm, {
     cullRadius: IS_HIGH ? 225 : 185,
-    maxActiveCasters: IS_HIGH ? 24 : 22,
+    maxActiveCasters: IS_HIGH ? 19 : 18,
   });
 
   // Post-processing: ACES Filmic + subtle Bloom + 3D Subtropical Color Grading LUT + FXAA (Medium/High); SSAO2 (High)
@@ -615,8 +620,13 @@ export async function createRenderPipeline(
       staticCasterCount: counts.statics,
       receiverCount,
       cascadeCount: csm?.numCascades ?? 0,
-      cascadeLambda: csm?.lambda ?? 0.72,
-      cascadeBlend: csm?.cascadeBlendPercentage ?? 0.12,
+      cascadeLambda: csm?.lambda ?? P14_SHADOW_SPEC.cascadeLambda,
+      cascadeBlend: csm?.cascadeBlendPercentage ?? P14_SHADOW_SPEC.cascadeBlend,
+      cascade0Bias: P14_SHADOW_SPEC.cascade0Bias,
+      cascade0NormalBias: P14_SHADOW_SPEC.cascade0NormalBias,
+      cascade1Bias: P14_SHADOW_SPEC.cascade1Bias,
+      cascade1NormalBias: P14_SHADOW_SPEC.cascade1NormalBias,
+      contactAoTireLift: P14_SHADOW_SPEC.contactAoTireLift,
       cascadeSplitNearM: +(shadowDistanceM * (IS_HIGH ? 0.30 : 0.34)).toFixed(1),
       contactAoDecalCount,
       contactAoAlpha: +contactAoAlpha.toFixed(3),

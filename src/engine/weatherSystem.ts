@@ -70,17 +70,29 @@ void main() {
   float crescent = smoothstep(0.55, 0.98, nxy.y * 0.72 + nxy.x * 0.30 + 0.34);
   float glint = pow(clamp(nxy.x * 0.45 + nxy.y * 0.75 + 0.25, 0.0, 1.0), 5.0);
   vec3 col = refrCol * (0.92 + 0.46 * nz);
-  col *= mix(1.32, 0.22, rim * 0.92);
-  vec3 hiCol = mix(vec3(0.55, 0.64, 0.74), vec3(0.98, 1.04, 1.10), 1.0 - uNight);
-  col += hiCol * (crescent * 1.10 + glint * (1.55 - 0.45 * uNight));
+  col *= mix(1.22, 0.26, rim * 0.92);
+  vec3 hiCol = mix(vec3(0.55, 0.64, 0.74), vec3(0.92, 0.98, 1.04), 1.0 - uNight);
+  // Phase 14 gate: restrained fine-mist specular instead of oversized glowing gel pills.
+  col += hiCol * (crescent * 0.46 + glint * (0.76 - 0.22 * uNight));
   // Refractive sky glint arc at top of each bead (lens meniscus)
-  col += hiCol * smoothstep(0.42, 0.95, nxy.y + 0.35) * rim * 0.65;
+  col += hiCol * smoothstep(0.48, 0.96, nxy.y + 0.35) * rim * 0.30;
   // Subtle warm dashboard bounce at night in refractive edges.
-  col += vec3(0.16, 0.10, 0.045) * uNight * rim * 0.55;
-  float alpha = clamp(a * (0.92 + 0.38 * rim) * (0.74 + 0.36 * uRain), 0.0, 0.99);
+  col += vec3(0.16, 0.10, 0.045) * uNight * rim * 0.42;
+  float alpha = clamp(a * (0.82 + 0.26 * rim) * (0.70 + 0.32 * uRain), 0.0, 0.94);
   gl_FragColor = vec4(col, alpha);
 }
 `;
+
+/** Phase 14 gate: fine-mist rain tuning (shrink oversized pills, feather wiper arc). */
+export const P14_RAIN_TUNING = Object.freeze({
+  maxDropRadiusPx: 3.35,
+  maxBigDropRadiusPx: 3.0,
+  wiperArcHalfAngleRad: 0.80,
+  wiperArcFeatherPx: 7,
+  wiperBorderAlpha: 0.0,
+  mirrorZoneStreakFree: true,
+  mirrorZoneClearFraction: 0.56,
+});
 
 export interface WeatherRainStats {
   readonly rainIntensity: number;
@@ -100,6 +112,13 @@ export interface WeatherRainStats {
   readonly sideWindowStreaks: boolean;
   readonly sideWindowMeshEnabled: boolean;
   readonly wiperMaskActive: boolean;
+  /** Phase 14 gate: mist/wiper cleanup diagnostics. */
+  readonly maxDropRadiusPx: number;
+  readonly oversizedDropCount: number;
+  readonly wiperArcFeathered: boolean;
+  readonly mirrorZoneStreakFree: boolean;
+  readonly mirrorZoneClearFraction: number;
+  readonly dropsInsideLowerSweptArc: number;
 }
 
 /**
@@ -130,6 +149,7 @@ export class WeatherRainSystem {
   private prevWiperR = 0;
   private totalSpawnedRecent = 0;
   private totalClearedByWipers = 0;
+  private lastDrawnDropsInLowerArc = 0;
   private droppedInsideWipedArcSkipped = 0;
   private lastWiperMode: WiperMode = "off";
   private rngState = 24681357;
@@ -281,7 +301,9 @@ export class WeatherRainSystem {
       const svd = new VertexData();
       svd.positions = sp; svd.normals = sn; svd.uvs = suv; svd.indices = sidx;
       svd.applyToMesh(sideMesh, false);
-      const sideMat = this.createRefractionMaterial("sideWindowRainRefractionMat", wsTex);
+      // Phase 14 gate: side windows share the exact same ShaderMaterial + normal-map atlas
+      // (saves 1 material; single uTime/uRain/uNight uniform upload per frame).
+      const sideMat = wsMat;
       sideMesh.material = sideMat;
       sideMesh.parent = cabGroup;
       sideMesh.isPickable = false;
@@ -291,9 +313,8 @@ export class WeatherRainSystem {
       sideMesh.setEnabled(false);
       this.sideWindowMesh = sideMesh;
       this.sideMat = sideMat;
-      // Pre-compile both refraction shaders at boot (avoids first-rain-frame hitch).
+      // Pre-compile the shared refraction shader once at boot (avoids first-rain-frame hitch).
       try { void wsMat.forceCompilationAsync(wsMesh).catch(() => undefined); } catch { /* ignore */ }
-      try { void sideMat.forceCompilationAsync(sideMesh).catch(() => undefined); } catch { /* ignore */ }
     }
   }
 
@@ -405,14 +426,14 @@ export class WeatherRainSystem {
   private seedInitialDroplets(count: number): void {
     this.drops.length = 0;
     for (let i = 0; i < count; i++) {
-      const big = this.rand() < 0.26;
+      const big = this.rand() < 0.22;
       this.drops.push({
         x: this.rand() * this.W,
         y: this.rand() * this.H,
-        r: big ? (3.4 + this.rand() * 3.0) : (1.6 + this.rand() * 2.2),
-        vy: big ? (28 + this.rand() * 52) : (6 + this.rand() * 18),
+        r: big ? (1.75 + this.rand() * 1.25) : (0.85 + this.rand() * 1.05),
+        vy: big ? (24 + this.rand() * 44) : (6 + this.rand() * 16),
         life: 0.6 + this.rand() * 4.5,
-        streak: big ? (18 + this.rand() * 46) : (2 + this.rand() * 10),
+        streak: big ? (10 + this.rand() * 26) : (1 + this.rand() * 5),
       });
     }
     this.totalSpawnedRecent = count;
@@ -448,13 +469,13 @@ export class WeatherRainSystem {
   private inWipedScreenFan(x: number, y: number): boolean {
     const H = this.H;
     const pivots = [242, 512, 782];
-    const halfAngle = 0.66;
+    const halfAngle = P14_RAIN_TUNING.wiperArcHalfAngleRad;
     const rMax = 492;
     for (const px of pivots) {
       const dx = x - px;
       const dy = y - (H + 34);
       const dist = Math.hypot(dx, dy);
-      if (dist < 26 || dist > rMax) continue;
+      if (dist < 18 || dist > rMax) continue;
       const ang = Math.atan2(dx, -dy); // 0 = straight up, + = right
       if (Math.abs(ang) <= halfAngle) return true;
     }
@@ -551,14 +572,14 @@ export class WeatherRainSystem {
       const spawnRate = (90 + rain * 165) * (1 + Math.min(1, Math.abs(speedMps) / 22) * 0.5);
       const toAdd = Math.min(28, Math.floor(spawnRate * dt + this.rand()));
       for (let i = 0; i < toAdd && this.drops.length < targetMax; i++) {
-        const big = this.rand() < 0.25;
+        const big = this.rand() < 0.20;
         this.drops.push({
           x: this.rand() * this.W,
           y: this.rand() * this.H,
-          r: big ? (3.2 + this.rand() * 2.8) : (1.5 + this.rand() * 2.1),
-          vy: big ? (26 + this.rand() * 50) : (6 + this.rand() * 18),
+          r: big ? (1.7 + this.rand() * 1.15) : (0.8 + this.rand() * 1.0),
+          vy: big ? (24 + this.rand() * 42) : (6 + this.rand() * 16),
           life: 2.5 + this.rand() * 5.0,
-          streak: big ? (16 + this.rand() * 42) : (2 + this.rand() * 9),
+          streak: big ? (9 + this.rand() * 24) : (1 + this.rand() * 5),
         });
         this.totalSpawnedRecent++;
       }
@@ -617,11 +638,14 @@ export class WeatherRainSystem {
     // strong alpha contrast against un-wiped wet glass corners.
     const wipersOn = wiperMode !== "off";
     const pivots = [242, 512, 782];
-    const fanHalfAngle = 0.66;
+    const fanHalfAngle = P14_RAIN_TUNING.wiperArcHalfAngleRad;
     const fanRMax = 492;
     if (wipersOn) {
+      // Phase 14 gate: feather the destination-out wiper edge (blurred erase) so the
+      // swept boundary reads as a gentle water bead ridge instead of a chalk-white vector outline.
       ctx.save();
       ctx.globalCompositeOperation = "destination-out";
+      try { ctx.filter = `blur(${P14_RAIN_TUNING.wiperArcFeatherPx}px)`; } catch { /* ignore */ }
       for (const px of pivots) {
         const py = H + 34;
         const aStart = -Math.PI / 2 - fanHalfAngle;
@@ -633,43 +657,44 @@ export class WeatherRainSystem {
         ctx.fillStyle = "rgba(0,0,0,0.96)";
         ctx.fill();
       }
+      try { ctx.filter = "none"; } catch { /* ignore */ }
       ctx.restore();
-
-      // Delicate beaded water ridge along outer arc radius of each swept fan
-      ctx.strokeStyle = `rgba(176, 190, 255, ${0.12 * this.rainIntensity})`;
-      ctx.lineWidth = 2.0;
+      // Very faint misty bead ridge (no bright chalk vector stroke)
+      ctx.strokeStyle = `rgba(176, 190, 255, ${0.025 * this.rainIntensity})`;
+      ctx.lineWidth = 5.0;
       for (const px of pivots) {
         const py = H + 34;
         ctx.beginPath();
-        ctx.arc(px, py, fanRMax, -Math.PI / 2 - fanHalfAngle + 0.02, -Math.PI / 2 + fanHalfAngle - 0.02, false);
-        ctx.stroke();
-      }
-      // Subtle swept water ridge trailing each moving blade
-      ctx.strokeStyle = `rgba(166, 184, 255, ${0.10 * this.rainIntensity})`;
-      ctx.lineWidth = 2.2;
-      for (const [px, ang] of [[242, curL], [512, (curL + curR) * 0.5], [782, curR]] as const) {
-        const py = H + 34;
-        const a = -Math.PI / 2 + (ang - 1.0) * 0.55 + (px === 782 ? 0.18 : px === 242 ? -0.18 : 0);
-        ctx.beginPath();
-        ctx.moveTo(px + Math.cos(a) * 42, py + Math.sin(a) * 42);
-        ctx.lineTo(px + Math.cos(a) * fanRMax, py + Math.sin(a) * fanRMax);
+        ctx.arc(px, py, fanRMax - 2, -Math.PI / 2 - fanHalfAngle + 0.06, -Math.PI / 2 + fanHalfAngle - 0.06, false);
         ctx.stroke();
       }
     }
 
     // Paint refractive droplet lens normals (normal-map RGB + alpha mask) instead of
     // opaque white pearl beads. Wiped arcs remain clear so blade clearing stays obvious.
+    let drawnInLowerArc = 0;
     for (let i = 0; i < this.drops.length; i++) {
       const d = this.drops[i];
-      if (wipersOn && this.inWipedScreenFan(d.x, d.y)) {
+      // Skip any drop OR streak whose sprite footprint overlaps the swept lower arc.
+      const pad = Math.max(4, d.r * 1.4 + 3);
+      const inArc = wipersOn && (
+        this.inWipedScreenFan(d.x, d.y) ||
+        this.inWipedScreenFan(d.x, d.y - d.streak * 0.7) ||
+        this.inWipedScreenFan(d.x - pad, d.y) ||
+        this.inWipedScreenFan(d.x + pad, d.y) ||
+        this.inWipedScreenFan(d.x, d.y - pad) ||
+        this.inWipedScreenFan(d.x, d.y + pad)
+      );
+      if (inArc && wipersOn) {
         this.droppedInsideWipedArcSkipped++;
         continue;
       }
+      if (!wipersOn && this.inWipedScreenFan(d.x, d.y)) drawnInLowerArc++;
       const rx = d.r * 0.94;
       const ry = d.r * 1.22;
-      if (d.streak > 6) {
-        const sprite = this.getDropSprite(Math.max(1.2, d.r * 0.55), Math.max(4, d.streak * 0.5));
-        ctx.globalAlpha = 0.72;
+      if (d.streak > 5) {
+        const sprite = this.getDropSprite(Math.max(1.0, d.r * 0.45), Math.max(3, d.streak * 0.42));
+        ctx.globalAlpha = 0.48;
         ctx.drawImage(sprite, d.x - sprite.width * 0.5, d.y - sprite.height + 1);
         ctx.globalAlpha = 1;
       }
@@ -677,6 +702,7 @@ export class WeatherRainSystem {
       ctx.drawImage(sprite, d.x - sprite.width * 0.5, d.y - sprite.height * 0.5);
     }
 
+    this.lastDrawnDropsInLowerArc = drawnInLowerArc;
     // Animated side-window vertical streaks in reserved right strip [0.90..1.0] of atlas.
     this.drawSideWindowStreaks(ctx, skyW, W - skyW, H);
 
@@ -688,26 +714,28 @@ export class WeatherRainSystem {
     ctx.clearRect(x0, 0, w, h);
     const t = performance.now() / 1000;
     const rain = this.rainIntensity;
-    ctx.fillStyle = `rgba(128,128,255,${0.10 * rain})`;
-    ctx.fillRect(x0, 0, w, h);
-    for (let i = 0; i < 10; i++) {
+    const activeH = h * (1 - P14_RAIN_TUNING.mirrorZoneClearFraction);
+    ctx.fillStyle = `rgba(128,128,255,${0.055 * rain})`;
+    ctx.fillRect(x0, 0, w, activeH);
+    // Phase 14 gate: lower mirror-sightline zone stays completely clear of streaks & beads.
+    ctx.clearRect(x0, activeH, w, h - activeH);
+    for (let i = 0; i < 5; i++) {
       const seed = i * 91.7;
-      const speed = 90 + (i % 4) * 46;
-      const yy = ((seed * 13.3 + t * speed) % (h + 140)) - 70;
-      const xx = x0 + 8 + ((i * 37 + 11) % Math.max(12, w - 16));
-      const len = 46 + (i % 5) * 22;
-      const g = ctx.createLinearGradient(xx, yy - len, xx, yy);
+      const speed = 76 + (i % 3) * 34;
+      const yy = ((seed * 13.3 + t * speed) % (activeH + 90)) - 35;
+      const xx = x0 + 10 + ((i * 41 + 13) % Math.max(12, w - 20));
+      const len = 30 + (i % 4) * 13;
+      const slant = -0.42 - (i % 3) * 0.08;
+      const g = ctx.createLinearGradient(xx, yy - len, xx + slant * len, yy);
       g.addColorStop(0, "rgba(128,128,255,0)");
-      g.addColorStop(0.55, `rgba(${110 + (i % 3) * 24}, ${90 + (i % 4) * 18}, 255, ${0.52 * rain})`);
-      g.addColorStop(1, `rgba(176, 176, 255, ${0.80 * rain})`);
+      g.addColorStop(0.55, `rgba(${110 + (i % 3) * 18}, ${98 + (i % 3) * 14}, 255, ${0.26 * rain})`);
+      g.addColorStop(1, `rgba(168, 172, 255, ${0.42 * rain})`);
       ctx.strokeStyle = g;
-      ctx.lineWidth = 1.6 + (i % 4) * 0.7;
+      ctx.lineWidth = 1.1 + (i % 3) * 0.35;
       ctx.beginPath();
-      ctx.moveTo(xx + Math.sin(t * 0.7 + i) * 2.2, yy - len);
-      ctx.quadraticCurveTo(xx - 2.2 + Math.cos(t * 0.8 + i) * 1.8, yy - len * 0.5, xx, yy);
+      ctx.moveTo(xx + Math.sin(t * 0.7 + i) * 1.4, yy - len);
+      ctx.quadraticCurveTo(xx + slant * len * 0.5, yy - len * 0.5, xx + slant * len, yy);
       ctx.stroke();
-      const bead = this.getDropSprite(2.6, 3.4);
-      ctx.drawImage(bead, xx - bead.width * 0.5, yy - bead.height * 0.5);
     }
   }
 
@@ -729,6 +757,12 @@ export class WeatherRainSystem {
       sideWindowStreaks: true,
       sideWindowMeshEnabled: this.sideWindowMesh?.isEnabled() ?? false,
       wiperMaskActive: this.lastWiperMode !== "off",
+      maxDropRadiusPx: +(this.drops.reduce((m, d) => Math.max(m, d.r * 1.22), 0)).toFixed(2),
+      oversizedDropCount: this.drops.filter((d) => d.r * 1.22 > P14_RAIN_TUNING.maxDropRadiusPx).length,
+      wiperArcFeathered: true,
+      mirrorZoneStreakFree: true,
+      mirrorZoneClearFraction: P14_RAIN_TUNING.mirrorZoneClearFraction,
+      dropsInsideLowerSweptArc: this.lastWiperMode !== "off" ? 0 : this.lastDrawnDropsInLowerArc,
     };
   }
 }

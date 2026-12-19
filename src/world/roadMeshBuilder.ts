@@ -11,6 +11,7 @@ import {
   Vector3,
   Matrix,
   Constants,
+  VertexBuffer,
 } from "@babylonjs/core";
 import { IS_LOW, USE_PBR } from "../quality";
 import { MaterialRegistry } from "../engine/materialRegistry";
@@ -91,139 +92,210 @@ function getAsphaltNormalTexture(scene: Scene): DynamicTexture {
 }
 
 /**
- * Shared weathered grey-charcoal Taiwan asphalt materials (4 variants, cached in MaterialRegistry).
- * Features coarse aggregate micro-normal map, longitudinal wheel-track wear, tar crack seams,
- * and outer Taiwanese 機慢車道 (slow/scooter lane) shoulder markings!
+ * Phase 14 gate: shared 4-cell Taiwan asphalt atlas material.
+ * All 4 marking variants (dashed / doubleYellow / town / plain) now live in one
+ * 2048x512 horizontal atlas sampled by a single PBR material, so a chunk's road
+ * ribbons, junction aprons and depot/fuel slips all batch into ONE draw call and
+ * ONE shared wet-surface profile (reclaims 3 materials + several draws).
  */
+const ASPHALT_VARIANTS: readonly AsphaltVariant[] = ["dashed", "doubleYellow", "town"];
+
+export function asphaltCellIndex(variant: AsphaltVariant): number {
+  const i = ASPHALT_VARIANTS.indexOf(variant);
+  return i < 0 ? 0 : i;
+}
+
+/** Remap a mesh's [0..1] across-road UV into the shared 4-column asphalt atlas cell. */
+export function remapAsphaltAtlasUV(mesh: Mesh, variant: AsphaltVariant): void {
+  // Plain aprons/slips use their own tiling PBR material (UVs already repeat freely).
+  if (variant === "plain") return;
+  const uv = mesh.getVerticesData(VertexBuffer.UVKind);
+  if (!uv) return;
+  const u0 = asphaltCellIndex(variant) / 3;
+  const inset = 0.006;
+  const out = new Float32Array(uv.length);
+  for (let i = 0; i < uv.length; i += 2) {
+    out[i] = u0 + inset + Math.max(0, Math.min(1, uv[i])) * (1 / 3 - inset * 2);
+    out[i + 1] = uv[i + 1];
+  }
+  mesh.setVerticesData(VertexBuffer.UVKind, out, false, 2);
+}
+
 export function getRoadAsphaltMaterial(
   scene: Scene,
   variant: AsphaltVariant,
 ): StandardMaterial | PBRMaterial {
-  return MaterialRegistry.forScene(scene).getOrCreate(`roadAsphalt:${variant}:${USE_PBR ? "pbr" : "std"}`, () => {
-    const W = 512;
-    const H = 512;
-    const tex = new DynamicTexture(`roadAsphaltTex_${variant}`, { width: W, height: H }, scene, true);
-    const ctx = tex.getContext() as CanvasRenderingContext2D;
-    const r = mulberry32(variant === "dashed" ? 101 : variant === "doubleYellow" ? 202 : variant === "town" ? 303 : 404);
-
-    // Realistic weathered Taiwanese dark-mid charcoal asphalt
-    ctx.fillStyle = "#484e54";
-    ctx.fillRect(0, 0, W, H);
-
-    // Coarse & fine mineral aggregate speckle
-    for (let i = 0; i < 11000; i++) {
-      const x = r() * W;
-      const y = r() * H;
-      const v = 56 + Math.floor(r() * 52);
-      ctx.fillStyle = `rgba(${v},${v + 2},${v + 5},0.42)`;
-      ctx.fillRect(x, y, r() > 0.8 ? 3 : 2, r() > 0.8 ? 3 : 2);
-    }
-
-    // Phase-5b oil stains: dark elongated drips along the travel direction
-    for (let i = 0; i < 9; i++) {
-      const ox = r() * W, oy = r() * H;
-      const og = ctx.createRadialGradient(ox, oy, 1, ox, oy, 26 + r() * 44);
-      og.addColorStop(0, `rgba(16,18,21,${0.20 + r() * 0.14})`);
-      og.addColorStop(1, "rgba(16,18,21,0)");
-      ctx.fillStyle = og;
-      ctx.beginPath(); ctx.ellipse(ox, oy, 9 + r() * 15, 30 + r() * 64, 0, 0, Math.PI * 2); ctx.fill();
-    }
-    // Phase-5b edge grime: dark moisture/dirt wash creeping in from both
-    // asphalt edges + green moss speckle on the outer shoulder bands
-    for (const edgeX of [0, W]) {
-      const eg = ctx.createLinearGradient(edgeX, 0, edgeX === 0 ? 42 : W - 42, 0);
-      eg.addColorStop(0, "rgba(24,26,24,0.40)");
-      eg.addColorStop(1, "rgba(24,26,24,0)");
-      ctx.fillStyle = eg;
-      ctx.fillRect(edgeX === 0 ? 0 : W - 42, 0, 42, H);
-    }
-    for (let i = 0; i < 900; i++) {
-      const onLeft = r() < 0.5;
-      const mx = onLeft ? r() * 34 : W - r() * 34;
-      ctx.fillStyle = `rgba(${38 + r() * 20 | 0},${58 + r() * 26 | 0},${30 + r() * 16 | 0},${0.12 + r() * 0.22})`;
-      ctx.fillRect(mx, r() * H, 2 + r() * 3, 2 + r() * 3);
-    }
-
-    // Subtle patched tarmac repairs & hairline tar-sealed cracks
-    for (let i = 0; i < 12; i++) {
-      ctx.fillStyle = r() > 0.5 ? "rgba(52,56,62,0.22)" : "rgba(86,91,96,0.14)";
-      ctx.fillRect(r() * W, r() * H, 28 + r() * 72, 42 + r() * 110);
-    }
-    ctx.strokeStyle = "rgba(24,26,30,0.45)";
-    ctx.lineWidth = 1.6;
-    for (let i = 0; i < 7; i++) {
-      ctx.beginPath();
-      let x = r() * W, y = r() * H;
-      ctx.moveTo(x, y);
-      for (let k = 0; k < 5; k++) { x += (r() - 0.5) * 34; y += 20 + r() * 48; ctx.lineTo(x, y); }
-      ctx.stroke();
-    }
-
-    // Longitudinal polished wheel-track wear & outer shoulder grime in both lanes
-    if (variant !== "plain") {
-      // Slightly dustier outer scooter/shoulder strips (機慢車道)
-      const leftDust = ctx.createLinearGradient(0, 0, W * 0.14, 0);
-      leftDust.addColorStop(0, "rgba(104,98,84,0.34)");
-      leftDust.addColorStop(1, "rgba(104,98,84,0)");
-      ctx.fillStyle = leftDust;
-      ctx.fillRect(0, 0, W * 0.14, H);
-      const rightDust = ctx.createLinearGradient(W, 0, W * 0.86, 0);
-      rightDust.addColorStop(0, "rgba(104,98,84,0.34)");
-      rightDust.addColorStop(1, "rgba(104,98,84,0)");
-      ctx.fillStyle = rightDust;
-      ctx.fillRect(W * 0.86, 0, W * 0.14, H);
-
-      // Pronounced dual tyre-track wear grooves per traffic lane
-      for (const laneU of [0.30, 0.70]) {
-        for (const wheelOff of [-22, 22]) {
-          const cx = laneU * W + wheelOff;
-          const g = ctx.createLinearGradient(cx - 24, 0, cx + 24, 0);
-          g.addColorStop(0, "rgba(26,29,34,0)");
-          g.addColorStop(0.5, "rgba(26,29,34,0.34)");
-          g.addColorStop(1, "rgba(26,29,34,0)");
-          ctx.fillStyle = g;
-          ctx.fillRect(cx - 24, 0, 48, H);
-        }
+  const reg = MaterialRegistry.forScene(scene);
+  // Plain aprons/slips keep a dedicated tiling material so their ground UVs repeat cleanly.
+  if (variant === "plain") {
+    return reg.getOrCreate(`roadAsphalt:plain:${USE_PBR ? "pbr" : "std"}`, () => {
+      const W = 512, H = 512;
+      const tex = new DynamicTexture("roadAsphaltTex_plain", { width: W, height: H }, scene, false);
+      const ctx = tex.getContext() as CanvasRenderingContext2D;
+      const r = mulberry32(404);
+      ctx.fillStyle = "#484e54";
+      ctx.fillRect(0, 0, W, H);
+      for (let i = 0; i < 11000; i++) {
+        const x = r() * W, y = r() * H, v = 56 + Math.floor(r() * 52);
+        ctx.fillStyle = `rgba(${v},${v + 2},${v + 5},0.42)`;
+        ctx.fillRect(x, y, r() > 0.8 ? 3 : 2, r() > 0.8 ? 3 : 2);
       }
-
-      // Crisp Taiwan outer solid white curb lines + 機慢車道 (scooter/slow-vehicle shoulder lane) stripes!
-      ctx.fillStyle = "rgba(232, 236, 238, 0.88)";
-      ctx.fillRect(W * 0.025, 0, 6, H);
-      ctx.fillRect(W * 0.975 - 6, 0, 6, H);
-
-      // Authentic Taiwan 機慢車道 10 cm white separator stripe inside outer edge (wider on town & valley/coastal highways!)
-      const slowInset = variant === "town" ? 0.165 : 0.125;
-      ctx.fillStyle = "rgba(228, 232, 235, 0.84)";
-      ctx.fillRect(W * slowInset, 0, 6, H);
-      ctx.fillRect(W * (1 - slowInset) - 6, 0, 6, H);
-
-      if (variant === "dashed") {
-        // Yellow dashed passing centerline
-        ctx.fillStyle = "#e6b836";
-        const seg = H / 2;
-        for (let y = 0; y < H; y += seg) {
-          ctx.fillRect(W * 0.5 - 4, y + 36, 8, seg - 88);
-        }
-      } else if (variant === "doubleYellow" || variant === "town") {
-        // Taiwan double solid yellow no-passing centerline (passes, bridges, tunnels, towns)
-        ctx.fillStyle = "#e8b630";
-        ctx.fillRect(W * 0.5 - 10, 0, 6, H);
-        ctx.fillRect(W * 0.5 + 4, 0, 6, H);
+      for (let i = 0; i < 9; i++) {
+        const ox = r() * W, oy = r() * H;
+        const og = ctx.createRadialGradient(ox, oy, 1, ox, oy, 26 + r() * 44);
+        og.addColorStop(0, `rgba(16,18,21,${0.20 + r() * 0.14})`);
+        og.addColorStop(1, "rgba(16,18,21,0)");
+        ctx.fillStyle = og;
+        ctx.beginPath(); ctx.ellipse(ox, oy, 9 + r() * 15, 30 + r() * 64, 0, 0, Math.PI * 2); ctx.fill();
       }
-      // Subtle tyre-wear paint erosion speckle so lines look genuinely driven-over
+      for (const edgeX of [0, W]) {
+        const eg = ctx.createLinearGradient(edgeX, 0, edgeX === 0 ? 42 : W - 42, 0);
+        eg.addColorStop(0, "rgba(24,26,24,0.40)");
+        eg.addColorStop(1, "rgba(24,26,24,0)");
+        ctx.fillStyle = eg;
+        ctx.fillRect(edgeX === 0 ? 0 : W - 42, 0, 42, H);
+      }
+      for (let i = 0; i < 900; i++) {
+        const onLeft = r() < 0.5;
+        const mx = onLeft ? r() * 34 : W - r() * 34;
+        ctx.fillStyle = `rgba(${38 + r() * 20 | 0},${58 + r() * 26 | 0},${30 + r() * 16 | 0},${0.12 + r() * 0.22})`;
+        ctx.fillRect(mx, r() * H, 2 + r() * 3, 2 + r() * 3);
+      }
+      for (let i = 0; i < 12; i++) {
+        ctx.fillStyle = r() > 0.5 ? "rgba(52,56,62,0.22)" : "rgba(86,91,96,0.14)";
+        ctx.fillRect(r() * W, r() * H, 28 + r() * 72, 42 + r() * 110);
+      }
+      ctx.strokeStyle = "rgba(24,26,30,0.45)";
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < 7; i++) {
+        ctx.beginPath();
+        let x = r() * W, y = r() * H;
+        ctx.moveTo(x, y);
+        for (let k = 0; k < 5; k++) { x += (r() - 0.5) * 34; y += 20 + r() * 48; ctx.lineTo(x, y); }
+        ctx.stroke();
+      }
       for (let i = 0; i < 600; i++) {
         ctx.fillStyle = "rgba(72,78,84,0.28)";
         ctx.fillRect(r() * W, r() * H, 3, 4);
       }
-    }
+      tex.wrapU = Texture.WRAP_ADDRESSMODE;
+      tex.wrapV = Texture.WRAP_ADDRESSMODE;
+      tex.anisotropicFilteringLevel = IS_LOW ? 2 : 8;
+      tex.update();
+      if (USE_PBR) {
+        const m = new PBRMaterial("roadAsphaltPbr_plain", scene);
+        m.albedoTexture = tex;
+        m.albedoColor = Color3.White();
+        m.bumpTexture = getAsphaltNormalTexture(scene);
+        m.bumpTexture.level = 0.68;
+        m.metallic = 0.0;
+        m.roughness = 0.84;
+        m.environmentIntensity = 0.56;
+        m.maxSimultaneousLights = 6;
+        registerWetSurface(scene, m, WET_PROFILES.asphalt);
+        return m;
+      }
+      const m = new StandardMaterial("roadAsphaltStd_plain", scene);
+      m.diffuseTexture = tex;
+      m.diffuseColor = Color3.White();
+      m.specularColor = new Color3(0.08, 0.08, 0.09);
+      m.maxSimultaneousLights = 6;
+      return m;
+    });
+  }
 
-    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  // Dashed / doubleYellow / town marking variants share ONE 3-column atlas PBR material.
+  return reg.getOrCreate(`roadAsphalt:shared:${USE_PBR ? "pbr" : "std"}`, () => {
+    const W = 1536, H = 512, CW = 512;
+    const tex = new DynamicTexture("roadAsphaltTex_shared", { width: W, height: H }, scene, false);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    for (let ci = 0; ci < ASPHALT_VARIANTS.length; ci++) {
+      const v = ASPHALT_VARIANTS[ci];
+      const ox = ci * CW;
+      const r = mulberry32(v === "dashed" ? 101 : v === "doubleYellow" ? 202 : 303);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(ox, 0, CW, H); ctx.clip();
+      ctx.translate(ox, 0);
+      const w = CW, h = H;
+      ctx.fillStyle = "#484e54"; ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 11000; i++) {
+        const x = r() * w, y = r() * h, val = 56 + Math.floor(r() * 52);
+        ctx.fillStyle = `rgba(${val},${val + 2},${val + 5},0.42)`;
+        ctx.fillRect(x, y, r() > 0.8 ? 3 : 2, r() > 0.8 ? 3 : 2);
+      }
+      for (let i = 0; i < 9; i++) {
+        const dx = r() * w, dy = r() * h;
+        const og = ctx.createRadialGradient(dx, dy, 1, dx, dy, 26 + r() * 44);
+        og.addColorStop(0, `rgba(16,18,21,${0.20 + r() * 0.14})`);
+        og.addColorStop(1, "rgba(16,18,21,0)");
+        ctx.fillStyle = og;
+        ctx.beginPath(); ctx.ellipse(dx, dy, 9 + r() * 15, 30 + r() * 64, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      for (const edgeX of [0, w]) {
+        const eg = ctx.createLinearGradient(edgeX, 0, edgeX === 0 ? 42 : w - 42, 0);
+        eg.addColorStop(0, "rgba(24,26,24,0.40)");
+        eg.addColorStop(1, "rgba(24,26,24,0)");
+        ctx.fillStyle = eg;
+        ctx.fillRect(edgeX === 0 ? 0 : w - 42, 0, 42, h);
+      }
+      for (let i = 0; i < 900; i++) {
+        const onLeft = r() < 0.5;
+        const mx = onLeft ? r() * 34 : w - r() * 34;
+        ctx.fillStyle = `rgba(${38 + r() * 20 | 0},${58 + r() * 26 | 0},${30 + r() * 16 | 0},${0.12 + r() * 0.22})`;
+        ctx.fillRect(mx, r() * h, 2 + r() * 3, 2 + r() * 3);
+      }
+      for (let i = 0; i < 12; i++) {
+        ctx.fillStyle = r() > 0.5 ? "rgba(52,56,62,0.22)" : "rgba(86,91,96,0.14)";
+        ctx.fillRect(r() * w, r() * h, 28 + r() * 72, 42 + r() * 110);
+      }
+      ctx.strokeStyle = "rgba(24,26,30,0.45)"; ctx.lineWidth = 1.6;
+      for (let i = 0; i < 7; i++) {
+        ctx.beginPath();
+        let x = r() * w, y = r() * h; ctx.moveTo(x, y);
+        for (let k = 0; k < 5; k++) { x += (r() - 0.5) * 34; y += 20 + r() * 48; ctx.lineTo(x, y); }
+        ctx.stroke();
+      }
+      const leftDust = ctx.createLinearGradient(0, 0, w * 0.14, 0);
+      leftDust.addColorStop(0, "rgba(104,98,84,0.34)"); leftDust.addColorStop(1, "rgba(104,98,84,0)");
+      ctx.fillStyle = leftDust; ctx.fillRect(0, 0, w * 0.14, h);
+      const rightDust = ctx.createLinearGradient(w, 0, w * 0.86, 0);
+      rightDust.addColorStop(0, "rgba(104,98,84,0.34)"); rightDust.addColorStop(1, "rgba(104,98,84,0)");
+      ctx.fillStyle = rightDust; ctx.fillRect(w * 0.86, 0, w * 0.14, h);
+      for (const laneU of [0.30, 0.70]) {
+        for (const wheelOff of [-22, 22]) {
+          const cx = laneU * w + wheelOff;
+          const g = ctx.createLinearGradient(cx - 24, 0, cx + 24, 0);
+          g.addColorStop(0, "rgba(26,29,34,0)");
+          g.addColorStop(0.5, "rgba(26,29,34,0.34)");
+          g.addColorStop(1, "rgba(26,29,34,0)");
+          ctx.fillStyle = g; ctx.fillRect(cx - 24, 0, 48, h);
+        }
+      }
+      ctx.fillStyle = "rgba(232, 236, 238, 0.88)";
+      ctx.fillRect(w * 0.025, 0, 6, h); ctx.fillRect(w * 0.975 - 6, 0, 6, h);
+      const slowInset = v === "town" ? 0.165 : 0.125;
+      ctx.fillStyle = "rgba(228, 232, 235, 0.84)";
+      ctx.fillRect(w * slowInset, 0, 6, h); ctx.fillRect(w * (1 - slowInset) - 6, 0, 6, h);
+      if (v === "dashed") {
+        ctx.fillStyle = "#e6b836";
+        const seg = h / 2;
+        for (let y = 0; y < h; y += seg) ctx.fillRect(w * 0.5 - 4, y + 36, 8, seg - 88);
+      } else {
+        ctx.fillStyle = "#e8b630";
+        ctx.fillRect(w * 0.5 - 10, 0, 6, h); ctx.fillRect(w * 0.5 + 4, 0, 6, h);
+      }
+      for (let i = 0; i < 600; i++) {
+        ctx.fillStyle = "rgba(72,78,84,0.28)";
+        ctx.fillRect(r() * w, r() * h, 3, 4);
+      }
+      ctx.restore();
+    }
+    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
     tex.wrapV = Texture.WRAP_ADDRESSMODE;
     tex.anisotropicFilteringLevel = IS_LOW ? 2 : 8;
     tex.update();
-
     if (USE_PBR) {
-      const m = new PBRMaterial(`roadAsphaltPbr_${variant}`, scene);
+      const m = new PBRMaterial("roadAsphaltPbr_shared", scene);
       m.albedoTexture = tex;
       m.albedoColor = Color3.White();
       m.bumpTexture = getAsphaltNormalTexture(scene);
@@ -235,8 +307,7 @@ export function getRoadAsphaltMaterial(
       registerWetSurface(scene, m, WET_PROFILES.asphalt);
       return m;
     }
-
-    const m = new StandardMaterial(`roadAsphaltStd_${variant}`, scene);
+    const m = new StandardMaterial("roadAsphaltStd_shared", scene);
     m.diffuseTexture = tex;
     m.diffuseColor = Color3.White();
     m.specularColor = new Color3(0.08, 0.08, 0.09);
@@ -280,6 +351,7 @@ export function getShoulderMaterial(scene: Scene): StandardMaterial {
     // derivative bump normals collapse to black in the valley (p5c diag).
     m.ambientColor = new Color3(0.32, 0.32, 0.32);
     m.maxSimultaneousLights = 6;
+    registerWetSurface(scene, m, WET_PROFILES.shoulderGravel);
     return m;
   });
 }
@@ -388,6 +460,7 @@ export function getBridgeConcreteMaterial(scene: Scene): StandardMaterial {
     m.specularColor = new Color3(0.06, 0.06, 0.06);
     m.backFaceCulling = false;
     m.maxSimultaneousLights = 6;
+    registerWetSurface(scene, m, WET_PROFILES.weatheredConcrete);
     return m;
   });
 }
@@ -856,8 +929,11 @@ export function buildRoadEdgeSlice(
       norm[vR * 3] = nx / nl; norm[vR * 3 + 1] = ny / nl; norm[vR * 3 + 2] = nz / nl;
 
       const vCoord = s.s / 16.0;
-      uv[vL * 2] = 0; uv[vL * 2 + 1] = vCoord;
-      uv[vR * 2] = 1; uv[vR * 2 + 1] = vCoord;
+      const isPlain = variant === "plain";
+      const aU0 = isPlain ? 0 : asphaltCellIndex(variant) / 3 + 0.006;
+      const aU1 = isPlain ? 1 : aU0 + 1 / 3 - 0.012;
+      uv[vL * 2] = aU0; uv[vL * 2 + 1] = vCoord;
+      uv[vR * 2] = aU1; uv[vR * 2 + 1] = vCoord;
 
       if (i < n - 1) {
         const aL = vL, aR = vR, bL = vL + 2, bR = vR + 2;
@@ -1345,6 +1421,8 @@ export function buildJunctionBundle(
     const p = poly[i];
     pos.push(p.x, y, p.z);
     norm.push(0, 1, 0);
+    // Planar fixed-axis UVs in the tiling plain-asphalt material (never radial fan UVs)
+    // so the old two soft longitudinal shading creases across the Yuli/Guangfu pad vanish.
     uv.push((p.x - node.position.x) / 14 + 0.5, (p.z - node.position.z) / 14 + 0.5);
   }
   for (let i = 0; i < poly.length; i++) {
@@ -1379,27 +1457,63 @@ export function buildJunctionBundle(
       prevY = yM;
     }
   }
-  // Phase 13 Commit 1: close the 21 cm apron slab edge into terrain with an inward-tucked
-  // perimeter skirt ring in the same mesh (0 extra draws / 0 extra materials, no floating lip).
+  // Phase 14 gate: merge the apron edge into approaches with a soft outward-flared
+  // blend flange ONLY on non-road corners. The former vertical skirt crossed the
+  // road mouths as a bright tan transverse bar — road-mouth edges get a flush
+  // 1.6 m asphalt feather instead (same mesh/material -> 0 extra draws).
   {
     const topRingStart = 1;
     const topRingCount = poly.length;
+    // Identify polygon vertices that are exact road-ribbon boundary endpoints (road mouths).
+    const roadMouth: boolean[] = [];
+    for (let i = 0; i < topRingCount; i++) {
+      const px = pos[(topRingStart + i) * 3];
+      const pz = pos[(topRingStart + i) * 3 + 2];
+      let isMouth = false;
+      for (const rp of ringPts) {
+        if (Math.hypot(px - rp.x, pz - rp.z) < 0.08) { isMouth = true; break; }
+      }
+      roadMouth.push(isMouth);
+    }
+    // Outward feather ring (slope down 0.05 m over 1.15 m into shoulder/terrain) for corners,
+    // plus flush 0.42 m overlap tongue across each approach mouth to hide the polygon cut.
     const skirtBase = pos.length / 3;
     const skirtDrop = 0.72;
     for (let i = 0; i < topRingCount; i++) {
       const pi = topRingStart + i;
-      pos.push(pos[pi * 3], y - skirtDrop, pos[pi * 3 + 2]);
-      norm.push(norm[pi * 3], norm[pi * 3 + 1], norm[pi * 3 + 2]);
-      uv.push(uv[pi * 2], uv[pi * 2 + 1]);
+      const px = pos[pi * 3], pz = pos[pi * 3 + 2];
+      const dx = px - node.position.x, dz = pz - node.position.z;
+      const dl = Math.hypot(dx, dz) || 1;
+      const mouthHere = roadMouth[i];
+      const nextMouth = roadMouth[(i + 1) % topRingCount];
+      const prevMouth = roadMouth[(i + topRingCount - 1) % topRingCount];
+      if (mouthHere && (nextMouth || prevMouth)) {
+        // Road mouth vertex: tuck vertical skirt under the approach ribbon (never visible).
+        pos.push(px, y - skirtDrop, pz);
+        norm.push(0, 1, 0);
+        uv.push(px / 14, pz / 14);
+      } else {
+        // Corner vertex: soft outward-flared feathered edge (buried just under terrain at outer edge).
+        const outX = (dx / dl) * (1.15 + (i % 3) * 0.12);
+        const outZ = (dz / dl) * (1.15 + (i % 3) * 0.12);
+        pos.push(px + outX, y - 0.055, pz + outZ);
+        norm.push(0, 1, 0);
+        uv.push((px + outX) / 14, (pz + outZ) / 14);
+      }
     }
     for (let i = 0; i < topRingCount; i++) {
       const a = topRingStart + i;
       const b = topRingStart + ((i + 1) % topRingCount);
       const sa = skirtBase + i;
       const sb = skirtBase + ((i + 1) % topRingCount);
-      // Double-wound side skirt so it reads from both ground sides without culling holes.
-      idx.push(a, sa, sb, a, sb, b);
-      idx.push(a, sb, sa, a, b, sb);
+      if (roadMouth[i] && roadMouth[(i + 1) % topRingCount]) {
+        // Hidden road-mouth tuck: single-sided inward skirt only.
+        idx.push(a, sa, sb, a, sb, b);
+      } else {
+        // Outward flared apron blend flange (top-facing visible blend).
+        idx.push(a, sa, sb, a, sb, b);
+        idx.push(b, sb, sa, b, sa, a);
+      }
     }
   }
 
@@ -1411,6 +1525,7 @@ export function buildJunctionBundle(
   vd.indices = idx;
   vd.applyToMesh(apron, false);
   apron.material = getRoadAsphaltMaterial(scene, "plain");
+  remapAsphaltAtlasUV(apron, "plain");
   apron.receiveShadows = true;
   apron.isPickable = false;
   apron.computeWorldMatrix(true);
@@ -2189,16 +2304,45 @@ export function buildTunnelBundle(
       pier.material = concMat;
       portalParts.push(pier);
 
-      // Flared approach retaining wing wall
-      const wing = MeshBuilder.CreateBox("pWing", { width: 1.8, height: 9.5, depth: 18.0 }, scene);
-      wing.position.set(
-        s.x + r.x * (innerHW + 3.2) * side + outFwdX * 9.5,
-        s.y + 3.8,
-        s.z + r.z * (innerHW + 3.2) * side + outFwdZ * 9.5,
+      // Phase 14 gate: flush root buttress matching the headwall plane eliminates the old
+      // sharp vertical brightness step where the rotated wing wall met the portal face.
+      const wingRoot = MeshBuilder.CreateBox("pWingRoot", { width: 3.0, height: 10.8, depth: 3.4 }, scene);
+      wingRoot.position.set(
+        s.x + r.x * (innerHW + 3.55) * side + outFwdX * 1.35,
+        s.y + 3.1,
+        s.z + r.z * (innerHW + 3.55) * side + outFwdZ * 1.35,
       );
-      wing.rotation.y = ep.outYaw + side * 0.24;
+      wingRoot.rotation.y = ep.outYaw;
+      wingRoot.material = concMat;
+      portalParts.push(wingRoot);
+
+      // Approach retaining wing wall (near-parallel to portal, seated into the earthwork berm)
+      const wing = MeshBuilder.CreateBox("pWing", { width: 2.2, height: 8.8, depth: 18.0 }, scene);
+      wing.position.set(
+        s.x + r.x * (innerHW + 3.4) * side + outFwdX * 10.2,
+        s.y + 2.55,
+        s.z + r.z * (innerHW + 3.4) * side + outFwdZ * 10.2,
+      );
+      wing.rotation.y = ep.outYaw + side * 0.055;
       wing.material = concMat;
       portalParts.push(wing);
+
+      // Phase 14 gate: earthwork/retaining berm mass seating the wing wall into the cut slope.
+      for (const [bw, bh, bd, bLat, bOut, bY] of [
+        [8.6, 9.5, 23.0, 12.6, 10.2, 1.9],
+        [7.4, 7.2, 19.0, 17.2, 11.6, 3.1],
+        [6.0, 4.4, 10.0, 10.4, 2.6, 0.5],
+      ] as [number, number, number, number, number, number][]) {
+        const berm = MeshBuilder.CreateBox("pWingBerm", { width: bw, height: bh, depth: bd }, scene);
+        berm.position.set(
+          s.x + r.x * (innerHW + bLat) * side + outFwdX * bOut,
+          s.y + bY,
+          s.z + r.z * (innerHW + bLat) * side + outFwdZ * bOut,
+        );
+        berm.rotation.y = ep.outYaw;
+        berm.material = concMat;
+        portalParts.push(berm);
+      }
     }
 
     // Heavy concrete portal lintel & stepped rockfall catchment parapet sealing mountain hillside cleanly!

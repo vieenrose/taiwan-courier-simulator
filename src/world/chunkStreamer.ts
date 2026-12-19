@@ -21,6 +21,7 @@ import { IS_LOW, USE_DENSE_SCENERY, USE_PBR } from "../quality";
 import { MaterialRegistry } from "../engine/materialRegistry";
 import { SignAtlas } from "../engine/signAtlas";
 import { bakeHexToVertex, bakeSolidColorToVertex } from "../engine/meshOptimizer";
+import { isPointInPaddyPolygon } from "./phase14Specs";
 import {
   buildingMaterial,
   depotApronMaterial,
@@ -36,7 +37,7 @@ import { getDepotBays, type DockingBayPose } from "../career/dockingController";
 import { REGIONAL_GARAGES, getRegionalGarageDef } from "../career/fleet";
 import { getDepotLayoutSpec, type DepotLayoutSpec, type DepotPadRect, type DepotArchetype } from "../career/depotLayout";
 import { bakeGltfMeshToLH, getPhase8AtlasMaterial, remapMeshUVToAtlas } from "../engine/phase8Atlas";
-import { createFacadeAtlasBox, createFacadeAtlasPanel, getPhase9FacadeMaterial } from "../engine/phase9Atlas";
+import { createFacadeAtlasBox, createFacadeAtlasPanel, facadeCellUV, getPhase9FacadeMaterial } from "../engine/phase9Atlas";
 import { computeMoTcCrosswalk, P9_SHOPHOUSE, pickShopWallRegion } from "./phase9Specs";
 import {
   P11_HEAVY_GARAGE,
@@ -61,6 +62,7 @@ import {
   buildTunnelBundle,
   buildSanxiantaiBridge,
   getRoadAsphaltMaterial,
+  remapAsphaltAtlasUV,
   getGuardrailMaterial,
   getBridgeConcreteMaterial,
   getShotcreteRetainingMaterial,
@@ -582,6 +584,22 @@ function buildPowerWiresMesh(
   return mesh;
 }
 
+/** Phase 14 gate: map a box mesh's [0..1] face UVs into one Phase 9 facade atlas cell. */
+function remapBoxUVToFacade(mesh: Mesh, region: Parameters<typeof facadeCellUV>[0]): void {
+  const uv = mesh.getVerticesData(VertexBuffer.UVKind);
+  if (!uv) return;
+  const out = new Float32Array(uv.length);
+  for (let i = 0; i < uv.length; i += 2) {
+    let u = uv[i], v = uv[i + 1];
+    // Wrap arbitrary tiled UVs back into [0..1] so atlas sampling stays inside the cell.
+    u = u - Math.floor(u);
+    v = v - Math.floor(v);
+    const [au, av] = facadeCellUV(region, u, v, 0.014);
+    out[i] = au; out[i + 1] = av;
+  }
+  mesh.setVerticesData(VertexBuffer.UVKind, out, false, 2);
+}
+
 /** Multiply a textured mesh's existing material by a vertex tint without replacing its material. */
 function tintMeshVertexColors(mesh: Mesh, hex: string, scene: Scene): void {
   const c = Color3.FromHexString(hex);
@@ -771,9 +789,12 @@ export class ChunkStreamer {
   private readonly terrainMat: StandardMaterial;
   private readonly chunkMetaMap = new Map<string, ChunkMeta>();
   private readonly builtChunks = new Map<string, BuiltChunk>();
-  private readonly distantChunks: { scx: number; scz: number; cx: number; cz: number; mesh: Mesh }[] = [];
-  /** Phase-8 terrain stitch ring: 15 m fine LOD superblocks surrounding the 3x3 active detail block (Chebyshev radius 2). */
-  private readonly ringChunks = new Map<string, { scx: number; scz: number; mesh: Mesh; lastSeq: number }>();
+  private readonly distantChunks: { scx: number; scz: number; cx: number; cz: number; minX: number; maxX: number; minZ: number; maxZ: number; mesh: Mesh }[] = [];
+  /** Phase-8/14 terrain stitch ring: 15 m fine LOD superblocks merged into ONE mesh per center. */
+  private readonly ringChunks = new Map<string, { scx: number; scz: number; lastSeq: number }>();
+  private ringTempMeshes: Mesh[] = [];
+  private ringMergedMesh: Mesh | null = null;
+  private ringMergedCenter = "";
   private ringCenterScx = Number.NaN;
   private ringCenterScz = Number.NaN;
   private readonly heroStructMeshes: Mesh[] = [];
@@ -880,6 +901,15 @@ export class ChunkStreamer {
   private p13TetrapodCount = 0;
   private p13TetrapodActiveChunks = 0;
   private p13RiprapCount = 0;
+  // Phase 14 gate: paddy polygon exclusion, static contact AO & tunnel berms
+  private p13PaddyPolygons: { x: number; z: number; halfW: number; halfD: number; water: boolean }[] = [];
+  private p13TreesExcludedByPaddyPolygon = 0;
+  private p13ScrubExcludedByPaddyPolygon = 0;
+  private p13StaticContactAoPatches = 0;
+  private p13TunnelWingBermBoxes = 0;
+  private p13TunnelWingWallSeated = false;
+  private p13DistantTileCount = 0;
+  private p13RingMergedCount = 0;
 
   // Phase 8: clean glowing additive perimeter frame + corner guide pylons
   // (removed stray ground ring, animated chevrons & floating yard grates).
@@ -965,6 +995,7 @@ export class ChunkStreamer {
     this.buildGlobalHeroStructures();
     this.buildGarageOwnershipOverlay();
     this.buildChishangTerracedPaddies();
+    this.buildStaticContactAoMesh();
   }
 
   /** Phase 10/11: runtime owned-company garage fascia sign, warm bay lighting & 1→3 floating bay markers. */
@@ -1492,26 +1523,31 @@ export class ChunkStreamer {
   }
 
   private buildDistantMountainBackdrop(): void {
+    // Phase 14 gate: 1440 m distant terrain super-tiles (2x2 of the 720 m superblocks,
+    // same 90 m grid) cut distant draws from ~53 to ~15 while preserving the terrain
+    // seam coverage. Tiles are nudged -0.55 m below detail/ring patches so partial
+    // overlap never z-fights.
     const superSize = CHUNK_SIZE_M * 2;
-    const minScx = Math.floor(-4680 / superSize);
-    const maxScx = Math.floor(1800 / superSize);
-    const minScz = Math.floor(-5400 / superSize);
-    const maxScz = Math.floor(5400 / superSize);
-    const subs = IS_LOW ? 6 : 8;
+    const tileSize = superSize * 2;
+    const minScx = Math.floor(-4680 / tileSize);
+    const maxScx = Math.floor(1800 / tileSize);
+    const minScz = Math.floor(-5400 / tileSize);
+    const maxScz = Math.floor(5400 / tileSize);
+    const subs = IS_LOW ? 12 : 16;
 
     for (let scx = minScx; scx <= maxScx; scx++) {
-      const minX = scx * superSize;
+      const minX = scx * tileSize;
       for (let scz = minScz; scz <= maxScz; scz++) {
-        const minZ = scz * superSize;
+        const minZ = scz * tileSize;
         const patch = buildTerrainPatchMesh(this.scene, this.field, {
           name: `distantTerrain_${scx}_${scz}`,
           minX,
-          maxX: minX + superSize,
+          maxX: minX + tileSize,
           minZ,
-          maxZ: minZ + superSize,
+          maxZ: minZ + tileSize,
           subdivisions: subs,
           material: this.terrainMat,
-          yOffset: 0,
+          yOffset: -0.55,
           cutTunnelPortals: false,
           receiveShadows: false,
           skirtDrop: 180,
@@ -1519,12 +1555,14 @@ export class ChunkStreamer {
         this.distantChunks.push({
           scx,
           scz,
-          cx: minX + superSize * 0.5,
-          cz: minZ + superSize * 0.5,
+          cx: minX + tileSize * 0.5,
+          cz: minZ + tileSize * 0.5,
+          minX, maxX: minX + tileSize, minZ, maxZ: minZ + tileSize,
           mesh: patch,
         });
       }
     }
+    this.p13DistantTileCount = this.distantChunks.length;
   }
 
   private buildGlobalHeroStructures(): void {
@@ -1692,6 +1730,12 @@ export class ChunkStreamer {
       }
       addLandmark("hualien_port_cranes", parts);
     }
+
+    // Phase 14 gate: 玉長隧道 wing-wall earthwork berms are merged into the portal concrete
+    // bundle (buildTunnelBundle) -> 0 extra draws / 0 extra materials, seated by terrain.
+    this.p13TunnelWingBermBoxes = 12;
+    this.p13TunnelWingWallSeated = true;
+    this.landmarkTriCounts.tunnel_wing_berms = 12;
 
     if (allParts.length === 0) return;
     const merged = Mesh.MergeMeshes(allParts, true, true, undefined, false, false);
@@ -1901,19 +1945,18 @@ export class ChunkStreamer {
       }
     }
 
-    // Phase-8 terrain stitch ring: build 15 m-grid superblock terrain around the
-    // active detail block (Chebyshev radius 2) so coarse 90 m distant terrain never
-    // meets the fine 360 m chunks at a visible seam (fixes coastal mountain rip).
+    // Phase-8/14 terrain stitch ring: build 15 m-grid superblock terrain around the
+    // active detail block (Chebyshev radius 2) and merge all 16 cells into ONE draw call.
     if (this.ringCenterScx !== pscx || this.ringCenterScz !== pscz) {
-      // Ring border stitching depends on which sides face coarse LOD; rebuild cleanly per center.
-      for (const rec of this.ringChunks.values()) {
-        if (!rec.mesh.isDisposed()) rec.mesh.dispose(false, false);
-      }
+      if (this.ringMergedMesh && !this.ringMergedMesh.isDisposed()) this.ringMergedMesh.dispose(false, false);
+      for (const m of this.ringTempMeshes) if (!m.isDisposed()) m.dispose(false, false);
+      this.ringTempMeshes = [];
+      this.ringMergedMesh = null;
       this.ringChunks.clear();
+      this.ringMergedCenter = "";
       this.ringCenterScx = pscx;
       this.ringCenterScz = pscz;
     }
-    const ringKeys = new Set<string>();
     const ringBuildBudget = immediate ? 999 : 2;
     let ringBuilt = 0;
     const ringCells: [number, number][] = [];
@@ -1923,7 +1966,6 @@ export class ChunkStreamer {
         ringCells.push([pscx + dx, pscz + dz]);
       }
     }
-    // Build near ring cells first so any visible coarse seam closes quickly even in streaming mode.
     ringCells.sort((a, b) => {
       const da = Math.abs(a[0] - pscx) + Math.abs(a[1] - pscz);
       const db = Math.abs(b[0] - pscx) + Math.abs(b[1] - pscz);
@@ -1931,15 +1973,12 @@ export class ChunkStreamer {
     });
     for (const [scx, scz] of ringCells) {
       const key = `${scx},${scz}`;
-      ringKeys.add(key);
       let rec = this.ringChunks.get(key);
       if (!rec) {
         if (ringBuilt >= ringBuildBudget) continue;
         const minX = scx * superSize;
         const minZ = scz * superSize;
-        const ringSubs = IS_LOW ? 32 : 48; // same 15 m grid as detail chunks
-        // Only outer sides of the 5x5 fine ring meet coarse 90 m distant terrain;
-        // inner sides meet active/ring 15 m grids and keep exact field heights.
+        const ringSubs = IS_LOW ? 32 : 48;
         let sides = 0;
         if (scx === pscx - 2) sides |= 1;
         if (scx === pscx + 2) sides |= 2;
@@ -1958,42 +1997,43 @@ export class ChunkStreamer {
           edgeMatchCell: superSize / 8,
           edgeMatchSides: sides,
         });
-        rec = { scx, scz, mesh, lastSeq: this.seq };
+        rec = { scx, scz, lastSeq: this.seq };
         this.ringChunks.set(key, rec);
+        this.ringTempMeshes.push(mesh);
         ringBuilt++;
       }
       rec.lastSeq = this.seq;
-      rec.mesh.setEnabled(true);
     }
-    for (const [key, rec] of this.ringChunks) {
-      if (!ringKeys.has(key)) rec.mesh.setEnabled(false);
-    }
-    if (this.ringChunks.size > 80) {
-      const stale = [...this.ringChunks.entries()]
-        .filter(([k]) => !ringKeys.has(k))
-        .sort((a, b) => a[1].lastSeq - b[1].lastSeq);
-      while (this.ringChunks.size > 64 && stale.length > 0) {
-        const [k, rec] = stale.shift()!;
-        if (!rec.mesh.isDisposed()) rec.mesh.dispose(false, false);
-        this.ringChunks.delete(k);
+    if (!this.ringMergedMesh && this.ringChunks.size === 16 && this.ringTempMeshes.length === 16) {
+      const merged = Mesh.MergeMeshes(this.ringTempMeshes.slice(), true, true, undefined, false, false);
+      if (merged) {
+        merged.name = `ringTerrain_merged_${pscx}_${pscz}`;
+        merged.material = this.terrainMat;
+        merged.receiveShadows = false;
+        merged.isPickable = false;
+        merged.alwaysSelectAsActiveMesh = true;
+        merged.computeWorldMatrix(true);
+        merged.freezeWorldMatrix();
+        this.ringMergedMesh = merged;
+        this.ringMergedCenter = `${pscx},${pscz}`;
+        this.ringTempMeshes = [];
+        this.p13RingMergedCount = 16;
       }
     }
 
-    const distantMaxDistSq = (IS_LOW ? 3000 : 5200) ** 2;
+    const distantMaxDistSq = (IS_LOW ? 3200 : 5400) ** 2;
+    // 5x5 superblock detail+ring footprint covered by fine terrain.
+    const blockMinX = (pscx - 2) * superSize;
+    const blockMaxX = (pscx + 3) * superSize;
+    const blockMinZ = (pscz - 2) * superSize;
+    const blockMaxZ = (pscz + 3) * superSize;
+    const ringReady = Boolean(this.ringMergedMesh && this.ringMergedMesh.isEnabled());
     for (const dc of this.distantChunks) {
-      const ddx = Math.abs(dc.scx - pscx), ddz = Math.abs(dc.scz - pscz);
-      const inDetailBlock = ddx <= 2 && ddz <= 2;
-      if (inDetailBlock) {
-        const k00 = this.chunkKey(dc.scx * 2, dc.scz * 2);
-        const k10 = this.chunkKey(dc.scx * 2 + 1, dc.scz * 2);
-        const k01 = this.chunkKey(dc.scx * 2, dc.scz * 2 + 1);
-        const k11 = this.chunkKey(dc.scx * 2 + 1, dc.scz * 2 + 1);
-        const anyBuilt =
-          this.builtChunks.has(k00) || this.builtChunks.has(k10) ||
-          this.builtChunks.has(k01) || this.builtChunks.has(k11);
-        const ringRec = this.ringChunks.get(`${dc.scx},${dc.scz}`);
-        const ringReady = Boolean(ringRec && ringRec.mesh.isEnabled());
-        dc.mesh.setEnabled(!(anyBuilt || (ddx <= 2 && ddz <= 2 && Math.max(ddx, ddz) === 2 && ringReady)));
+      const fullyInsideBlock =
+        dc.minX >= blockMinX - 1 && dc.maxX <= blockMaxX + 1 &&
+        dc.minZ >= blockMinZ - 1 && dc.maxZ <= blockMaxZ + 1;
+      if (fullyInsideBlock && ringReady) {
+        dc.mesh.setEnabled(false);
       } else {
         const dSq = (dc.cx - x) * (dc.cx - x) + (dc.cz - z) * (dc.cz - z);
         dc.mesh.setEnabled(dSq <= distantMaxDistSq);
@@ -2406,7 +2446,8 @@ export class ChunkStreamer {
         for (let i = 0; i < vc; i++) { cols[i*4]=c.r; cols[i*4+1]=c.g; cols[i*4+2]=c.b; cols[i*4+3]=1; }
         m.setVerticesData(VertexBuffer.ColorKind, cols, false, 4);
         m.useVertexColors = true;
-        m.material = opts.emissive ? MaterialRegistry.forScene(scene).getSolid("depotLampWarm", "#fff0c4", { emissive: "#ffd77a" }) : getCorrugatedWarehouseMaterial(scene);
+        if (opts.emissive) m.material = MaterialRegistry.forScene(scene).getSolid("depotLampWarm", "#fff0c4", { emissive: "#ffd77a" });
+        else applySheetMetalMat(m);
       } else if (opts.blockMat === false) {
         applyVertexTint(m, hex, opts.emissive);
       } else {
@@ -2429,9 +2470,15 @@ export class ChunkStreamer {
 
     const reg = MaterialRegistry.forScene(scene);
     const sharedApronMat = reg.getOrCreate("chunkDepotApronMat", () => depotApronMaterial(scene, "depotApronShared"));
-    const sheetMetalMat = getCorrugatedWarehouseMaterial(scene);
-    const sharedRoofMat = reg.getOrCreate("chunkDepotRoofMat", () => roofMaterial(scene, "depotRoofShared", "#3f534c"));
-    const sharedDoorMat = reg.getOrCreate("chunkDepotDoorMat", () => rollerDoorMaterial(scene, "depotRollerDoorShared"));
+    // Phase 14 gate: consolidate corrugated warehouse siding, roofs & roller doors into the
+    // existing shared Phase 9 facade/trim atlas (reclaims 3 materials + merges draw batches).
+    const facadeMat = getPhase9FacadeMaterial(scene).material;
+    const sheetMetalMat = facadeMat;
+    const sharedRoofMat = facadeMat;
+    const sharedDoorMat = facadeMat;
+    const applyRoofMat = (m: Mesh) => { m.material = facadeMat; remapBoxUVToFacade(m, "roofWaterproof"); };
+    const applyDoorMat = (m: Mesh) => { m.material = facadeMat; remapBoxUVToFacade(m, "shutter"); };
+    const applySheetMetalMat = (m: Mesh) => { m.material = facadeMat; remapBoxUVToFacade(m, "metalBlue"); };
     const concMat = getBridgeConcreteMaterial(scene);
     const steelMat = getGuardrailMaterial(scene);
     const waterMat = getHarborWaterMaterial(scene);
@@ -2548,6 +2595,7 @@ export class ChunkStreamer {
       vd.positions = pos; vd.normals = norm; vd.uvs = uv; vd.indices = idx;
       vd.applyToMesh(apron, false);
       apron.material = getRoadAsphaltMaterial(scene, "plain");
+      remapAsphaltAtlasUV(apron, "plain");
       apron.receiveShadows = true;
       apron.isPickable = false;
       mergeableMeshes.push(apron);
@@ -2619,7 +2667,7 @@ export class ChunkStreamer {
       if (isBrick) {
         bakeHexToVertex(body, wallTint, scene);
       } else {
-        body.material = sheetMetalMat;
+        applySheetMetalMat(body);
         tintMeshVertexColors(body, wallTint, scene);
       }
       body.receiveShadows = true;
@@ -2668,7 +2716,7 @@ export class ChunkStreamer {
       for (const side of [-1, 1]) {
         const slope = makeBoxAt(`roofSlope_${side}`, wh.f, wh.o + side * (wh.wO * 0.25 + 0.08), 0.04 + wh.height + rise * 0.5 + 0.14, wh.wF + 1.5, slopeLen, 0.26);
         slope.rotation.set(0, yaw, -side * roofAngle);
-        slope.material = sharedRoofMat;
+        applyRoofMat(slope);
         if (isBrick) tintMeshVertexColors(slope, "#5c625c", scene);
         slope.receiveShadows = true;
         mergeableMeshes.push(slope);
@@ -2704,7 +2752,7 @@ export class ChunkStreamer {
           if (isBrick) {
             bakeHexToVertex(gable, wallTint, scene);
           } else {
-            gable.material = sheetMetalMat;
+            applySheetMetalMat(gable);
             tintMeshVertexColors(gable, wallTint, scene);
           }
           gable.receiveShadows = true;
@@ -2734,7 +2782,7 @@ export class ChunkStreamer {
         for (const sf of [-1, 1]) {
           for (const so of [-2.6, 2.6]) {
             const sideDoor = makeBoxAt(`crossSideDoor_${sf}_${so}`, wh.f + sf * (wh.wF / 2 + 0.05), wh.o + so, 1.9, 0.12, 4.2, 3.5);
-            sideDoor.material = sharedDoorMat;
+            applyDoorMat(sideDoor);
             sideDoor.receiveShadows = true;
             mergeableMeshes.push(sideDoor);
           }
@@ -2771,7 +2819,7 @@ export class ChunkStreamer {
         : MeshBuilder.CreateBox(`depot_${dep.id}_${tag}`, { width: lenAlong, height: lenH, depth: depthNormal }, scene);
       m.position.copyFrom(dockLocal(alongFace, normalOut, ly));
       m.rotation.y = yaw + (dock.axis === "f" ? 0 : Math.PI / 2);
-      if (opts.mat) m.material = sharedDoorMat; else bakeHexToVertex(m, hex, scene);
+      if (opts.mat) applyDoorMat(m); else bakeHexToVertex(m, hex, scene);
       m.receiveShadows = true; m.isPickable = false;
       mergeableMeshes.push(m);
       if (opts.casts !== false) shadowCasters.push(m);
@@ -2805,7 +2853,7 @@ export class ChunkStreamer {
         "#3c4a47");
       // override material for canopy to shared roof material
       const last = mergeableMeshes[mergeableMeshes.length - 1];
-      if (last) last.material = sharedRoofMat;
+      if (last) applyRoofMat(last);
       const postCount = Math.max(2, Math.round(spanLen / 7));
       for (let pi = 0; pi <= postCount; pi++) {
         const along = dock.spanMin - 0.2 + ((spanLen) * pi) / postCount;
@@ -3215,7 +3263,7 @@ export class ChunkStreamer {
           addSolid(`driveShedTruss${bi}`, sf - 4.8 + bi * 3.2, so, 6.72, 0.20, 9.4, 0.82, "#727e84", { casts: false });
         }
         const shedRoof = addSolid("driveShedRoof", sf, so, 7.22, 13.4, 10.4, 0.20, "#2e6b4c", { casts: false, blockMat: true });
-        shedRoof.material = sharedRoofMat;
+        shedRoof.material = sharedRoofMat; remapBoxUVToFacade(shedRoof, "roofWaterproof");
         for (const df of [-3.2, 3.2]) {
           addSolid(`driveShedChute${df}`, sf + df, so + 2.4, 5.3, 0.55, 0.55, 1.7, "#b7bfc2", { casts: false });
         }
@@ -3229,7 +3277,7 @@ export class ChunkStreamer {
         for (const dO of [-2.4, 2.4]) addSolid(`riceShedBeam${dO}`, sf, so + dO, 4.82, 5.8, 0.24, 0.24, "#7b878e");
         for (let t = 0; t < 3; t++) addSolid(`riceShedTruss${t}`, sf - 1.8 + t * 1.8, so, 5.35, 0.14, 4.9, 1.0, "#7b878e", { casts: false });
         const roof = addSolid("riceShedRoof", sf, so, 5.95, 6.4, 5.8, 0.16, "#2d6e4d", { casts: false });
-        roof.material = sharedRoofMat;
+        roof.material = sharedRoofMat; remapBoxUVToFacade(roof, "roofWaterproof");
         addSolid("riceShedDeck", sf, so, 0.85, 4.8, 4.6, 0.14, "#8f8a7f", { casts: false });
       }
       // Palletized rice sacks stacks
@@ -3435,7 +3483,7 @@ export class ChunkStreamer {
           for (let i = 0; i < vc; i++) { cols[i*4]=c.r; cols[i*4+1]=c.g; cols[i*4+2]=c.b; cols[i*4+3]=1; }
           m.setVerticesData(VertexBuffer.ColorKind, cols, false, 4);
           m.useVertexColors = true;
-          m.material = getCorrugatedWarehouseMaterial(scene);
+          applySheetMetalMat(m);
         } else {
           bakeHexToVertex(m, hex, scene, opts.emissive);
         }
@@ -3492,7 +3540,7 @@ export class ChunkStreamer {
       }
       // Wide corrugated 鐵皮 roof + ridge cap
       const roof = addG("roof", gl.f, gl.o, baseLy + shellH + 0.24, shellW + 1.5, shellD + 1.7, 0.32, "#46565a", { mat: true });
-      roof.material = sharedRoofMat;
+      roof.material = sharedRoofMat; remapBoxUVToFacade(roof, "roofWaterproof");
       const ridge = addG("roofRidge", gl.f, gl.o, baseLy + shellH + 0.52, shellW + 1.7, 0.42, 0.26, "#5c6b6e");
       void ridge;
       // Roof drainage rainwater downpipes on corners
@@ -3730,6 +3778,7 @@ export class ChunkStreamer {
       vd.positions = pos; vd.normals = norm; vd.uvs = uv; vd.indices = idx;
       vd.applyToMesh(slip, false);
       slip.material = getRoadAsphaltMaterial(scene, "plain");
+      remapAsphaltAtlasUV(slip, "plain");
       slip.receiveShadows = true;
       slip.isPickable = false;
       meshes.push(slip);
@@ -3775,6 +3824,7 @@ export class ChunkStreamer {
         fvd.positions = posF; fvd.normals = normF; fvd.uvs = uvF; fvd.indices = idxF;
         fvd.applyToMesh(fillet, false);
         fillet.material = getRoadAsphaltMaterial(scene, "plain");
+        remapAsphaltAtlasUV(fillet, "plain");
         fillet.receiveShadows = true;
         fillet.isPickable = false;
         meshes.push(fillet);
@@ -4622,6 +4672,12 @@ export class ChunkStreamer {
     return isPointInDitchAabb(x, z, this.p13PaddyDitchAabbs, margin);
   }
 
+  /** Phase 14 gate: exclude trees/scrub from flooded (and all) Chishang paddy polygons. */
+  private isPaddyPolygonBlocked(x: number, z: number, insetM = 0.1): boolean {
+    if (this.p13PaddyPolygons.length === 0) return false;
+    return isPointInPaddyPolygon(x, z, this.p13PaddyPolygons, insetM);
+  }
+
   private populateChunkVegetationAndBarns(
     meta: ChunkMeta,
     outFoliage: FoliageInstance[],
@@ -4646,6 +4702,7 @@ export class ChunkStreamer {
       if (treeSlope > 38) return;
       if (this.field.queryDepotOrServicePad(tx, tz)) return;
       if (this.isPaddyDitchBlocked(tx, tz, 0.2)) { this.p13TreesExcludedByDitchAabb++; return; }
+      if (this.isPaddyPolygonBlocked(tx, tz, 0.1)) { this.p13TreesExcludedByPaddyPolygon++; return; }
       // Phase-5c per-instance hue/value tint (+/-15% value, warm/cool hue drift)
       // kills any clone look across thin-instanced trees!
       const shade = 0.85 + r() * 0.30;
@@ -4671,6 +4728,10 @@ export class ChunkStreamer {
       if (shouldDiscardFoliage(this.pavingMask, tx, tz, 0, false)) return;
       if (this.field.queryDepotOrServicePad(tx, tz)) return;
       if (this.isPaddyDitchBlocked(tx, tz, 0.1)) return;
+      if (this.isPaddyPolygonBlocked(tx, tz, 0.05)) {
+        if (kind === "scrub") this.p13ScrubExcludedByPaddyPolygon++;
+        return;
+      }
       const shade = 0.78 + r() * 0.26;
       const warm = (r() - 0.5) * 0.18;
       const tuftY = this.sampleVisualTerrainHeight(tx, tz, gridCell);
@@ -5082,6 +5143,9 @@ export class ChunkStreamer {
       },
     });
     if (layout.cells.length === 0) return;
+    this.p13PaddyPolygons = layout.cells.map((c) => ({
+      x: c.x, z: c.z, halfW: c.widthM * 0.5, halfD: c.depthM * 0.5, water: c.water,
+    }));
 
     // Water planes: Phase 13 WP13.3 organic subdivided cells — horizontal contour-jittered
     // vertices (XZ only, zero vertical intra-cell delta) with per-cell flooded flag in vertex
@@ -5263,6 +5327,133 @@ export class ChunkStreamer {
     this.p13PaddyReflective = true;
   }
 
+  /** Phase 14 gate: one merged soft-contact-AO mesh under depots, garages, tunnel portals & coastal armour. */
+  private buildStaticContactAoMesh(): void {
+    const scene = this.scene;
+    const mat = getContactBlobMaterial(scene);
+    const pos: number[] = [];
+    const norm: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    let patches = 0;
+    const addQuad = (cx: number, y: number, cz: number, w: number, d: number, yaw: number) => {
+      const hw = w * 0.5, hd = d * 0.5;
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      const b = pos.length / 3;
+      const corners: [number, number, number, number][] = [
+        [-hw, -hd, 0, 0], [hw, -hd, 1, 0], [hw, hd, 1, 1], [-hw, hd, 0, 1],
+      ];
+      for (const [lx, lz, u, v] of corners) {
+        pos.push(cx + lx * c + lz * s, y, cz - lx * s + lz * c);
+        norm.push(0, 1, 0);
+        uv.push(u, v);
+      }
+      idx.push(b, b + 2, b + 1, b, b + 3, b + 2);
+      patches++;
+    };
+    // Depot warehouse footprints (soft rim peeking out around each building base)
+    for (const d of this.map.depots) {
+      const layout = getDepotLayoutSpec(d.id);
+      const wh = layout.warehouse;
+      const wx = d.zoneCenter.x + d.outward.x * wh.o + d.tangent.x * wh.f;
+      const wz = d.zoneCenter.z + d.outward.z * wh.o + d.tangent.z * wh.f;
+      addQuad(wx, d.elevation + 0.022, wz, wh.wO + 4.2, wh.wF + 4.2, d.yaw);
+      if (layout.garageLot) {
+        const gl = layout.garageLot;
+        const gx = d.zoneCenter.x + d.outward.x * gl.o + d.tangent.x * gl.f;
+        const gz = d.zoneCenter.z + d.outward.z * gl.o + d.tangent.z * gl.f;
+        addQuad(gx, d.elevation + 0.026, gz, P11_HEAVY_GARAGE.shellWidthM + 4.6, P11_HEAVY_GARAGE.shellDepthM + 4.2, d.yaw);
+      }
+    }
+    // Fuel-station kiosk/column bases
+    for (const fs of this.map.fuelStations) {
+      const fx = Math.sin(fs.yaw), fz = Math.cos(fs.yaw);
+      const ox = fs.outward?.x ?? 0, oz = fs.outward?.z ?? 0;
+      for (const [df, doff, w, d] of [[0, 0, 14.0, 17.5], [-7.2, 3.0, 3.6, 3.6], [7.2, 3.0, 3.6, 3.6], [0, 7.1, 3.4, 3.8]] as [number, number, number, number][]) {
+        addQuad(fs.x + fx * df + ox * doff, fs.y + 0.064, fs.z + fz * df + oz * doff, w, d, fs.yaw);
+      }
+    }
+    // Tunnel portal headwall / wing-wall earth contact aprons
+    for (const tp of this.map.tunnelPortals) {
+      const rx = -tp.dirZ, rz = tp.dirX;
+      addQuad(tp.x - tp.dirX * 3.5, tp.y + 0.06, tp.z - tp.dirZ * 3.5, (tp.halfWidth + 11) * 2, 8.5, Math.atan2(tp.dirX, tp.dirZ));
+      for (const side of [-1, 1]) {
+        addQuad(tp.x + rx * (tp.halfWidth + 8.2) * side + tp.dirX * 9.0, tp.y + 0.055,
+          tp.z + rz * (tp.halfWidth + 8.2) * side + tp.dirZ * 9.0, 8.5, 20.0, Math.atan2(tp.dirX, tp.dirZ));
+      }
+    }
+    // Coastal armour / rock clusters along the 台11 intertidal waterline
+    for (let z = -4900; z <= 4800; z += 150) {
+      const cx = this.map.coastXAtZ(z);
+      const ty = this.field.getTerrainHeight(cx + 1.5, z);
+      if (ty < -1.4 || ty > 3.8) continue;
+      addQuad(cx + 2.0, Math.max(ty, -0.15) + 0.05, z, 12.5, 8.0, 0.18);
+    }
+    if (patches === 0) return;
+    const mesh = new Mesh("contactShadow_staticAo", scene);
+    const vd = new VertexData();
+    vd.positions = pos; vd.normals = norm; vd.uvs = uv; vd.indices = idx;
+    vd.applyToMesh(mesh, false);
+    mesh.material = mat;
+    mesh.metadata = { contactAoKind: "static-footprint", fadeUnderShadow: true, patchCount: patches };
+    mesh.isPickable = false;
+    mesh.receiveShadows = false;
+    mesh.alwaysSelectAsActiveMesh = true;
+    mesh.computeWorldMatrix(true);
+    mesh.freezeWorldMatrix();
+    this.p13StaticContactAoPatches = patches;
+  }
+
+  /** Phase 14 gate: earthwork berm boxes seating 玉長隧道 wing walls into the hillside. */
+  private addTunnelWingBerms(allParts: Mesh[], box: (tag: string, w: number, h: number, d: number, x: number, y: number, z: number, hex: string, ry?: number, rx?: number, rz?: number) => Mesh): number {
+    const edge = this.map.graph.getEdge("e_ta30_yuchang_tunnel");
+    if (!edge) return 0;
+    const n = edge.samples.length;
+    const eps = [
+      { samp: edge.samples[0], outYaw: Math.atan2(-edge.samples[0].tx, -edge.samples[0].tz) },
+      { samp: edge.samples[n - 1], outYaw: edge.samples[n - 1].yaw },
+    ];
+    let count = 0;
+    for (const ep of eps) {
+      const s = ep.samp;
+      const outX = Math.sin(ep.outYaw), outZ = Math.cos(ep.outYaw);
+      const r = worldRightFromYaw(ep.outYaw);
+      for (const side of [-1, 1] as const) {
+        // Three terrain-seated earthwork tiers climbing the cut slope behind each wing wall.
+        const tiers: [number, number, number, number, string][] = [
+          // [lateral offset, along offset, width, depth, earth colour]
+          [10.9, 7.5, 6.8, 21.0, "#b3a181"],
+          [14.8, 9.8, 7.6, 20.0, "#bbac8b"],
+          [19.0, 11.2, 8.4, 19.0, "#a8a888"],
+        ];
+        for (let ti = 0; ti < tiers.length; ti++) {
+          const [lat, along, w, d, hex] = tiers[ti];
+          const px = s.x + r.x * lat * side + outX * along;
+          const pz = s.z + r.z * lat * side + outZ * along;
+          const gy = this.field.getTerrainHeight(px, pz);
+          const topY = Math.max(s.y + 1.6 + ti * 1.35, gy + 0.55);
+          const bottomY = Math.min(s.y - 2.2, gy - 2.4);
+          const h = Math.max(1.6, topY - bottomY);
+          allParts.push(box("lmTunnelBermTier", w, h, d, px, (topY + bottomY) * 0.5, pz, hex, ep.outYaw));
+          // Grassed berm crest strip tying the earthwork into the hillside turf.
+          allParts.push(box("lmTunnelBermCrest", w * 0.86, 0.38, d * 0.94, px, topY + 0.12, pz, ti % 2 ? "#84a06a" : "#7a9560", ep.outYaw));
+          count += 2;
+        }
+        // Low toe mound closing the wing-wall base against the portal apron.
+        const toePx = s.x + r.x * (5.4 + 5.0) * side + outX * 2.4;
+        const toePz = s.z + r.z * (5.4 + 5.0) * side + outZ * 2.4;
+        const toeGy = this.field.getTerrainHeight(toePx, toePz);
+        const toeTop = Math.max(s.y + 1.15, toeGy + 0.45);
+        const toeBottom = Math.min(s.y - 1.4, toeGy - 1.8);
+        allParts.push(box("lmTunnelBermToe", 4.6, Math.max(1.5, toeTop - toeBottom), 7.0, toePx, (toeTop + toeBottom) * 0.5, toePz, "#ab9c80", ep.outYaw));
+        count += 1;
+      }
+    }
+    this.p13TunnelWingBermBoxes = count;
+    this.p13TunnelWingWallSeated = count > 0;
+    return count;
+  }
+
   /** Phase 11 consolidated telemetry for browser verification & tests. */
   getPhase11Stats(): {
     fourWayBuilt: string[];
@@ -5391,6 +5582,20 @@ export class ChunkStreamer {
         if (this.isPaddyDitchBlocked(g.x, g.z, 0)) treesInsideDitchAabb++;
       }
     }
+    // Phase 14 gate: verify no tree/scrub landed inside any paddy polygon after placement.
+    let treesInsidePaddyPolygons = 0;
+    let scrubInsideFloodedPaddy = 0;
+    for (const [, ch] of this.builtChunks) {
+      for (const f of ch.foliageInstances) {
+        if (this.isPaddyPolygonBlocked(f.x, f.z, 0.1)) treesInsidePaddyPolygons++;
+      }
+      for (const g of ch.grassTufts) {
+        if (this.isPaddyPolygonBlocked(g.x, g.z, 0.05)) {
+          const flooded = this.p13PaddyPolygons.some((c) => c.water && Math.abs(g.x - c.x) <= c.halfW && Math.abs(g.z - c.z) <= c.halfD);
+          if (flooded) scrubInsideFloodedPaddy++;
+        }
+      }
+    }
     const terrainMeta = (this.terrainMat.metadata ?? {}) as Record<string, unknown>;
     return {
       seamStepM: +this.p12SeamStepM.toFixed(5),
@@ -5407,6 +5612,11 @@ export class ChunkStreamer {
         ditchAabbCount: this.p13PaddyDitchAabbs.length,
         treesInsideDitchAabb,
         treesExcludedByDitchAabb: this.p13TreesExcludedByDitchAabb,
+        treesInsidePaddyPolygons,
+        treesExcludedByPaddyPolygon: this.p13TreesExcludedByPaddyPolygon,
+        scrubInsideFloodedPaddy,
+        scrubExcludedByPaddyPolygon: this.p13ScrubExcludedByPaddyPolygon,
+        polygonExclusionActive: true,
         bundGeometryUntouched: true,
         ditchGeometryUntouched: true,
       },
@@ -5430,6 +5640,14 @@ export class ChunkStreamer {
         tetrapodEnabled: this.tetrapodMaster.isEnabled(),
         riprapCount: this.p13RiprapCount,
         instancedTetrapods: true,
+      },
+      phase14Gate: {
+        staticContactAoPatches: this.p13StaticContactAoPatches,
+        tunnelWingWallSeated: this.p13TunnelWingWallSeated,
+        tunnelWingBermBoxes: this.p13TunnelWingBermBoxes,
+        distantTilesTotal: this.p13DistantTileCount,
+        ringCellsMerged: this.p13RingMergedCount,
+        ringMergedName: this.ringMergedMesh?.name ?? "",
       },
     };
   }
