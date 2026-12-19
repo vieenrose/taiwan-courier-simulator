@@ -430,6 +430,8 @@ async function init(): Promise<void> {
     checkAchievements: () => session.checkAchievements(),
     teleportToPoi: (kind: string, id?: string) => session.teleportToPoi(kind as never, id),
     phase6: () => session.getPhase6Debug(),
+    craftTelemetry: () => session.getDebugState().craft,
+    phase12Stats: () => world.getPhase12Stats(),
     setPoliceAlert: (on: boolean) => world.poiSystem.setPoliceAlert(on),
     acknowledgeCitation: () => session.acknowledgeCitation(),
     setClockHours: (h: number) => { session.setTimeOfDay(h); return world.poiSystem.getState(); },

@@ -1583,64 +1583,73 @@ function generateAiBlueTruck() {
 function generateAiBus() {
   const b = new PB("vehicle");
   const t = new PB("vehicle");
-  const W = 2.46, L = 10.4;
+  const W = 2.48, L = 10.4;
+  const liveryTeal = lin("#0c6357");
+  const liveryGold = lin("#e2b34a");
+  const liveryNavy = lin("#12324a");
+  // ---------------- Body shell (atlas paint region, per-instance coach paint) ----------------
   b.col(WHITE);
-  // lower hull & roof shell
-  b.addBevelBox(0, 1.28, 0, W, 1.42, L, 0.10, 1, { region: "paint", uScale: 0.75, vScale: 0.75 });
-  b.addBevelBox(0, 2.02, 0, W - 0.02, 0.28, L - 0.30, 0.08, 1, { region: "paint", uScale: 0.75 });
-  b.addBevelBox(0, 2.90, 0, W - 0.12, 1.12, L - 0.10, 0.12, 1, { region: "paint", uScale: 0.75 });
-  b.addBevelBox(0, 3.30, 0.02, W - 0.26, 0.32, L - 0.55, 0.10, 1, { region: "paint", uScale: 0.75 });
-  // wheel arch painted lips
+  b.addBevelBox(0, 1.30, 0, W, 1.46, L, 0.12, 1, { region: "paint", uScale: 0.75, vScale: 0.75 });
+  b.addBevelBox(0, 2.04, 0, W - 0.04, 0.22, L - 0.14, 0.07, 1, { region: "paint", uScale: 0.75 });
+  b.addBevelBox(0, 2.94, 0, W - 0.18, 0.42, L - 0.16, 0.10, 1, { region: "paint", uScale: 0.75 });
+  b.addBevelBox(0, 3.26, 0.04, W - 0.42, 0.22, L - 0.62, 0.08, 1, { region: "paint", uScale: 0.75 });
+  b.addBevelBox(0, 3.48, 0.45, 1.70, 0.28, 2.85, 0.07, 1, { region: "darkPlastic" });
   for (const sx of [-1, 1]) {
+    b.addBevelBox(sx * (W / 2 + 0.006), 1.02, 0, 0.022, 0.10, L - 0.9, 0.01, 1, { region: "chromeAlloy" });
     for (const wz of [3.35, -3.35]) {
-      b.addTube(archPts(sx * (W / 2 - 0.015), 0.50, wz, 0.545), 0.045, 0.036, 4, false, false, { region: "paint", color: WHITE });
-    }
-    // luggage bay door seams (dark trim)
-    for (const dz of [-0.7, -1.8, 1.8]) {
-      t.addBox(sx * (W / 2 + 0.004), 1.12, dz, 0.014, 0.72, 0.94, { region: "darkPlastic" });
+      b.addTube(archPts(sx * (W / 2 - 0.005), 0.54, wz, 0.56), 0.048, 0.038, 5, false, false, { region: "paint", color: WHITE });
     }
   }
-  // trim: panoramic window band (paint pillars over glass band)
+
+  // ---------------- Trim atlas: two-tone livery, panoramic glass, arches, emissive lamps ----------------
   t.col(WHITE);
   for (const sx of [-1, 1]) {
-    // dark window band backing
-    t.addBevelBox(sx * (W / 2 - 0.03), 2.24, 0, 0.08, 0.98, L - 0.5, 0.02, 1, { region: "glass" });
-    // pillars dividing windows
-    for (let pz = -4.3; pz <= 4.0; pz += 1.25) {
-      b.addBox(sx * (W / 2 - 0.005), 2.24, pz, 0.045, 1.02, 0.12, { region: "paint" });
+    t.addBevelBox(sx * (W / 2 + 0.015), 1.52, 0, 0.022, 0.34, L - 1.0, 0.012, 1, { region: "paint", color: liveryTeal, repeat: false });
+    t.addBevelBox(sx * (W / 2 + 0.020), 1.75, 0, 0.018, 0.075, L - 1.05, 0.008, 1, { region: "paint", color: liveryGold, repeat: false });
+    t.addBevelBox(sx * (W / 2 + 0.012), 0.80, 0, 0.020, 0.30, L - 1.4, 0.012, 1, { region: "darkPlastic", color: liveryNavy, repeat: false });
+    // Dark tinted panoramic side glass band (proud of body skin, split by painted pillars)
+    t.addBevelBox(sx * (W / 2 - 0.030), 2.38, 0, 0.036, 0.98, L - 1.15, 0.015, 1, { region: "glass" });
+    for (let pz = -4.42; pz <= 4.24; pz += 1.08) {
+      t.addBevelBox(sx * (W / 2 - 0.004), 2.38, pz, 0.052, 1.06, 0.115, 0.018, 1, { region: "paint", color: WHITE });
+    }
+    t.addBevelBox(sx * (W / 2 - 0.006), 1.87, 0, 0.050, 0.08, L - 1.05, 0.015, 1, { region: "darkPlastic" });
+    t.addBevelBox(sx * (W / 2 - 0.006), 2.895, 0, 0.050, 0.08, L - 1.05, 0.015, 1, { region: "darkPlastic" });
+    for (const dz of [-1.8, -0.65, 0.65, 1.8]) {
+      t.addBevelBox(sx * (W / 2 + 0.010), 1.22, dz, 0.024, 0.58, 0.96, 0.015, 1, { region: "corrugatedBed", color: lin("#d2d7da") });
+      t.addBox(sx * (W / 2 + 0.024), 1.22, dz + 0.44, 0.018, 0.62, 0.045, { region: "darkPlastic" });
     }
   }
-  // front & rear windshields (sloped)
-  addQuadPanel(t, [-1.10, 1.78, 5.20], [1.10, 1.78, 5.20], [1.04, 2.86, 4.98], [-1.04, 2.86, 4.98], "glass", { outwardHint: [0, 0.2, 1] });
-  addQuadPanel(t, [-1.06, 1.82, -5.20], [1.06, 1.82, -5.20], [1.00, 2.84, -4.98], [-1.00, 2.84, -4.98], "glass", { outwardHint: [0, 0.2, -1] });
-  // front destination display strip + headlights + bumper
-  t.addBevelBox(0, 2.98, 5.01, 1.72, 0.28, 0.045, 0.02, 1, { region: "darkPlastic" });
-  t.addBox(0, 2.98, 5.036, 1.60, 0.18, 0.012, { region: "lampWhite", color: [1.0, 0.72, 0.18, 1] });
-  t.addBevelBox(0, 0.72, 5.21, W + 0.04, 0.42, 0.22, 0.06, 1, { region: "darkPlastic" });
-  t.addBevelBox(0, 0.72, -5.21, W + 0.04, 0.42, 0.22, 0.06, 1, { region: "darkPlastic" });
-  for (const sx of [-1, 1]) {
-    t.addBevelBox(sx * 0.86, 1.02, 5.21, 0.42, 0.22, 0.05, 0.02, 1, { region: "darkPlastic" });
-    t.addPanel([sx * 0.86 - 0.16, 0.94, 5.24], [sx * 0.86 + 0.16, 0.94, 5.24], [sx * 0.86 + 0.16, 1.10, 5.24], [sx * 0.86 - 0.16, 1.10, 5.24], "lampWhite", { outwardHint: [0, 0, 1] });
-    t.addPanel([sx * 0.90 - 0.14, 1.16, -5.24], [sx * 0.90 + 0.14, 1.16, -5.24], [sx * 0.90 + 0.14, 1.52, -5.24], [sx * 0.90 - 0.14, 1.52, -5.24], "lampRed", { outwardHint: [0, 0, -1] });
-    // big coach mirrors on arms
-    t.addTube([[sx * 1.18, 2.72, 4.74], [sx * 1.42, 2.70, 4.86], [sx * 1.42, 2.74, 4.95]], 0.022, 0.022, 6, false, true, { region: "darkPlastic" });
-    t.addBevelBox(sx * 1.42, 2.36, 4.98, 0.18, 0.48, 0.12, 0.04, 1, { region: "darkPlastic" });
-    t.addTube([[sx * 1.22, 1.90, 4.68], [sx * 1.42, 1.92, 4.86], [sx * 1.42, 2.06, 4.96]], 0.022, 0.022, 6, false, true, { region: "darkPlastic" });
+  addQuadPanel(t, [-1.10, 1.82, 5.214], [1.10, 1.82, 5.214], [1.03, 2.86, 5.036], [-1.03, 2.86, 5.036], "glass", { outwardHint: [0, 0.2, 1] });
+  addQuadPanel(t, [-1.04, 1.86, -5.214], [1.04, 1.86, -5.214], [0.98, 2.86, -5.036], [-0.98, 2.86, -5.036], "glass", { outwardHint: [0, 0.2, -1] });
+  for (const sz of [1, -1]) {
+    t.addBevelBox(0, 1.80, sz * 5.225, 2.28, 0.07, 0.04, 0.015, 1, { region: "darkPlastic" });
+    t.addBevelBox(0, 2.88, sz * 5.035, 2.14, 0.08, 0.05, 0.015, 1, { region: "darkPlastic" });
   }
-  // roof AC unit
-  t.addBevelBox(0, 3.52, 0.4, 1.62, 0.30, 2.75, 0.06, 1, { region: "darkPlastic" });
-  t.addBox(0, 3.69, 0.4, 1.28, 0.05, 2.30, { region: "corrugatedBed", color: WHITE });
-  // wheels
+  t.addBevelBox(0, 3.04, 5.075, 1.82, 0.28, 0.055, 0.02, 1, { region: "darkPlastic" });
+  t.addBox(0, 3.04, 5.108, 1.62, 0.17, 0.012, { region: "lampWhite", color: lin("#ffb43a") });
+  t.addBevelBox(0, 0.72, 5.235, W + 0.06, 0.44, 0.20, 0.065, 1, { region: "darkPlastic" });
+  t.addBevelBox(0, 0.72, -5.235, W + 0.06, 0.44, 0.20, 0.065, 1, { region: "darkPlastic" });
+  t.addBevelBox(0, 1.16, 5.236, 1.46, 0.42, 0.045, 0.018, 1, { region: "corrugatedBed", color: lin("#b9c2c8") });
+  for (const sx of [-1, 1]) {
+    t.addBevelBox(sx * 0.88, 1.13, 5.225, 0.46, 0.26, 0.055, 0.018, 1, { region: "darkPlastic" });
+    t.addBevelBox(sx * 0.78, 1.15, 5.250, 0.19, 0.17, 0.018, 0.008, 1, { region: "lampWhite" });
+    t.addBevelBox(sx * 0.99, 1.15, 5.250, 0.19, 0.17, 0.018, 0.008, 1, { region: "lampWhite" });
+    t.addBevelBox(sx * 0.90, 0.90, 5.262, 0.30, 0.07, 0.015, 0.006, 1, { region: "lampWhite", color: lin("#ffb43a") });
+    t.addBevelBox(sx * 0.88, 1.14, -5.238, 0.46, 0.32, 0.055, 0.018, 1, { region: "darkPlastic" });
+    t.addBevelBox(sx * 0.88, 1.14, -5.264, 0.36, 0.20, 0.020, 0.008, 1, { region: "lampRed" });
+    t.addTube([[sx * 1.18, 2.74, 4.76], [sx * 1.43, 2.72, 4.88], [sx * 1.43, 2.76, 4.97]], 0.022, 0.022, 6, false, true, { region: "darkPlastic" });
+    t.addBevelBox(sx * 1.43, 2.38, 4.99, 0.19, 0.48, 0.13, 0.045, 1, { region: "darkPlastic" });
+    t.addTube([[sx * 1.22, 1.92, 4.68], [sx * 1.43, 1.94, 4.86], [sx * 1.43, 2.08, 4.96]], 0.022, 0.022, 6, false, true, { region: "darkPlastic" });
+  }
+  for (let az = -0.7; az <= 1.5; az += 0.28) {
+    t.addBox(0, 3.635, 0.45 + az, 1.30, 0.035, 0.12, { region: "darkPlastic" });
+  }
   for (const sx of [-1, 1]) {
     for (const wz of [3.35, -3.35]) {
       const rr = 0.49;
       addWheel(t, sx * 1.08, rr, wz, rr, 0.30, sx);
-      t.addBevelBox(sx * 0.98, 0.62, wz, 0.34, 0.66, 1.06, 0.06, 1, { region: "darkPlastic" });
+      addWheelArch(t, sx * (W / 2 + 0.012), rr, wz, 0.535, 0.055);
     }
-  }
-  // coach side livery stripe (trim paint region tinted via vertex color? body mesh tint covers color; add white/silver stripe)
-  for (const sx of [-1, 1]) {
-    t.addBevelBox(sx * (W / 2 + 0.004), 1.48, 0, 0.016, 0.10, L - 0.9, 0.006, 1, { region: "paint", color: [0.85, 0.85, 0.85, 1] });
   }
   const res = buildGlb("AiBus", "VehicleAtlasPBR", [
     { name: "VehicleBody", builder: b },
@@ -1729,25 +1738,18 @@ function generateAiDumpTruck() {
 function generateAiScooter() {
   const b = new PB("vehicle");
   const t = new PB("vehicle");
-  // body fairing parts (tinted by instance color)
+  const r = new PB("vehicle");
   b.col(WHITE);
-  // front leg shield / cowl
   b.addBevelBox(0, 0.70, 0.46, 0.46, 0.66, 0.26, 0.10, 1, { region: "paint", rot: [-0.18, 0, 0], uScale: 2.0 });
-  // front mudguard
   b.addBevelBox(0, 0.36, 0.66, 0.20, 0.16, 0.42, 0.06, 1, { region: "paint", uScale: 2.0 });
-  // rear body side bulges
   b.addBevelBox(0, 0.58, -0.38, 0.44, 0.42, 0.86, 0.11, 1, { region: "paint", uScale: 2.0 });
   b.addBevelBox(0, 0.80, -0.62, 0.36, 0.16, 0.56, 0.07, 1, { region: "paint", uScale: 2.0 });
-  // handlebar cowl
   b.addBevelBox(0, 1.00, 0.44, 0.34, 0.16, 0.26, 0.07, 1, { region: "paint", uScale: 2.0 });
 
-  // trim: wheels, seat, floorboard, bars, lamps, rider
+  // trim: wheels, seat, floorboard, bars, lamps, rear rack (NO rider!)
   t.col(WHITE);
-  // floorboard
   t.addBevelBox(0, 0.32, 0.05, 0.44, 0.09, 0.72, 0.04, 1, { region: "darkPlastic" });
-  // seat
   t.addBevelBox(0, 0.88, -0.36, 0.34, 0.12, 0.70, 0.055, 1, { region: "seatLeather" });
-  // wheels
   t.addLathe([
     [-0.07, 0.135], [-0.07 * 0.9, 0.185], [-0.05, 0.215], [-0.02, 0.225],
     [0.02, 0.225], [0.05, 0.215], [0.07 * 0.9, 0.185], [0.07, 0.135],
@@ -1760,45 +1762,42 @@ function generateAiScooter() {
   ], "x", 0, 0.232, -0.64, 16, { region: "tireTread", uRepeat: 2, vRepeat: 1, color: WHITE });
   addDisc(t, 0.085, 0.232, -0.64, 0.14, "x", 1, 12, "chromeAlloy");
   addDisc(t, -0.085, 0.232, -0.64, 0.14, "x", -1, 12, "chromeAlloy");
-  // front fork tubes + rear swingarm/exhaust
   for (const sx of [-1, 1]) {
     t.addLathe([[0, 0.024], [0.38, 0.020]], "y", sx * 0.075, 0.58, 0.64, 8, { region: "chromeAlloy" });
   }
   t.addBevelBox(0.16, 0.32, -0.36, 0.08, 0.09, 0.62, 0.025, 1, { region: "darkPlastic" });
   t.addLathe([[0, 0.052], [0.42, 0.064], [0.46, 0.052]], "z", 0.17, 0.38, -0.42, 12, { region: "chromeAlloy" });
-  // handlebars + grips + mirrors
   t.addTube([[-0.32, 1.02, 0.44], [0, 1.03, 0.46], [0.32, 1.02, 0.44]], 0.018, 0.018, 8, false, true, { region: "darkPlastic" });
   for (const sx of [-1, 1]) {
     t.addLathe([[0, 0.026], [0.13, 0.026]], "x", sx * 0.26, 1.02, 0.44, 8, { region: "darkPlastic" });
     t.addTube([[sx * 0.24, 1.03, 0.44], [sx * 0.28, 1.16, 0.46]], 0.008, 0.008, 5, false, true, { region: "darkPlastic" });
     t.addBevelBox(sx * 0.29, 1.19, 0.46, 0.12, 0.08, 0.035, 0.025, 1, { region: "darkPlastic" });
   }
-  // headlight & turn signals & tail lamp
   t.addLathe([[0, 0.01], [0.085, 0.075], [0.10, 0.055]], "z", 0, 0.86, 0.58, 14, { region: "lampWhite" });
   for (const sx of [-1, 1]) {
     t.addBox(sx * 0.24, 0.88, 0.50, 0.08, 0.09, 0.05, { region: "lampWhite", color: [1.0, 0.55, 0.10, 1] });
   }
   t.addPanel([-0.12, 0.74, -0.84], [0.12, 0.74, -0.84], [0.12, 0.88, -0.84], [-0.12, 0.88, -0.84], "lampRed", { outwardHint: [0, 0, -1] });
-  // rear rack/box
   t.addBevelBox(0, 0.98, -0.82, 0.36, 0.24, 0.32, 0.04, 1, { region: "scooterPlastic", color: lin("#30343a") });
-  // rider silhouette: torso, arms, thighs/shins, helmet
+
+  // Separate rider geometry (ThinInstance buffer attached ONLY to active moving traffic scooters).
+  r.col(WHITE);
   const jacket = lin("#34465c");
   const pants = lin("#20242a");
-  t.addBevelBox(0, 1.26, -0.14, 0.38, 0.58, 0.28, 0.11, 1, { region: "paint", rot: [-0.18, 0, 0], color: jacket });
-  t.addSphere(0, 1.12, -0.24, 0.21, 0.15, 0.23, 12, 8, { region: "paint", color: pants });
-  // arms reaching to grips
+  r.addBevelBox(0, 1.26, -0.14, 0.38, 0.58, 0.28, 0.11, 1, { region: "paint", rot: [-0.18, 0, 0], color: jacket });
+  r.addSphere(0, 1.12, -0.24, 0.21, 0.15, 0.23, 12, 8, { region: "paint", color: pants });
   for (const sx of [-1, 1]) {
-    t.addTube([[sx * 0.22, 1.46, -0.06], [sx * 0.31, 1.27, 0.18], [sx * 0.30, 1.07, 0.40]], 0.052, 0.046, 8, false, true, { region: "paint", color: jacket });
-    t.addBevelBox(sx * 0.19, 0.86, -0.08, 0.14, 0.15, 0.40, 0.055, 1, { region: "paint", rot: [0.1, 0, 0], color: pants });
-    t.addTube([[sx * 0.19, 0.83, 0.08], [sx * 0.20, 0.54, 0.26], [sx * 0.20, 0.36, 0.34]], 0.058, 0.050, 8, false, true, { region: "paint", color: pants });
-    t.addBevelBox(sx * 0.20, 0.32, 0.38, 0.11, 0.08, 0.24, 0.03, 1, { region: "darkPlastic" });
+    r.addTube([[sx * 0.22, 1.46, -0.06], [sx * 0.31, 1.27, 0.18], [sx * 0.30, 1.07, 0.40]], 0.052, 0.046, 8, false, true, { region: "paint", color: jacket });
+    r.addBevelBox(sx * 0.19, 0.86, -0.08, 0.14, 0.15, 0.40, 0.055, 1, { region: "paint", rot: [0.1, 0, 0], color: pants });
+    r.addTube([[sx * 0.19, 0.83, 0.08], [sx * 0.20, 0.54, 0.26], [sx * 0.20, 0.36, 0.34]], 0.058, 0.050, 8, false, true, { region: "paint", color: pants });
+    r.addBevelBox(sx * 0.20, 0.32, 0.38, 0.11, 0.08, 0.24, 0.03, 1, { region: "darkPlastic" });
   }
-  // helmet + visor
-  t.addSphere(0, 1.68, -0.02, 0.155, 0.165, 0.165, 16, 10, { region: "paint", color: lin("#e6e9ec") });
-  t.addBevelBox(0, 1.67, 0.115, 0.25, 0.09, 0.10, 0.04, 1, { region: "glass", rot: [0.15, 0, 0] });
+  r.addSphere(0, 1.68, -0.02, 0.155, 0.165, 0.165, 16, 10, { region: "paint", color: lin("#e6e9ec") });
+  r.addBevelBox(0, 1.67, 0.115, 0.25, 0.09, 0.10, 0.04, 1, { region: "glass", rot: [0.15, 0, 0] });
   const res = buildGlb("AiScooter", "VehicleAtlasPBR", [
     { name: "VehicleBody", builder: b },
     { name: "VehicleTrim", builder: t },
+    { name: "VehicleRider", builder: r },
   ]);
   writeModel("ai-scooter.glb", res);
 }

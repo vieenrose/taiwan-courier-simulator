@@ -202,14 +202,16 @@ describe("Phase 8: PBR texture atlases, beveled GLB craft & live tuning", () => 
     assert.deepEqual(TRAILER_VARIANT_LIST, ["reefer", "container", "flatbed", "tipper", "iso_tank"]);
   });
 
-  it("AI traffic + police cruiser GLBs are beveled 1.5k–2.5k tris sharing one vehicle atlas", () => {
+  it("AI traffic + police cruiser GLBs are beveled 1.5k–4.5k tris sharing one vehicle atlas (Phase 12 craft)", () => {
     for (const file of [
       "ai-sedan.glb", "ai-blue-truck.glb", "ai-bus.glb", "ai-dump-truck.glb", "ai-scooter.glb", "police-cruiser.glb",
     ]) {
       const g = parseGlb(`assets/models/${file}`);
-      assert.ok(g.triangles >= 1500 && g.triangles <= 2500, `${file} tris=${g.triangles}`);
+      assert.ok(g.triangles >= 1500 && g.triangles <= 4500, `${file} tris=${g.triangles}`);
       assert.equal(g.materials, 1, `${file} single material`);
-      assert.equal(g.meshes, 2, `${file} body + trim nodes`);
+      // Phase 12 WP12.1: 遊覽 coach upgraded + scooter splits its rider into a third VehicleRider node
+      const expectMeshes = file === "ai-scooter.glb" ? 3 : 2;
+      assert.equal(g.meshes, expectMeshes, `${file} body + trim${expectMeshes === 3 ? " + rider" : ""} nodes`);
       assert.ok(g.allHaveAttributes);
       assert.ok(uvInsideAtlas(g.uvs, "vehicle"), `${file} UVs inside vehicle atlas`);
     }

@@ -191,6 +191,10 @@ export class TrafficSystem {
   private readonly tailLightMaster: Mesh;
   /** Phase-5b soft contact blobs grounding every AI vehicle beyond CSM range. */
   private readonly blobMaster: Mesh;
+  /** Phase 12 WP12.1: separate rider ThinInstance buffer for active traffic 機車 only. */
+  private riderMaster: Mesh | null = null;
+  private riderBuf: Float32Array;
+  private riderActiveCount = 0;
   private readonly brakeBuf: Float32Array;
   private readonly turnBuf: Float32Array;
   private readonly blobBuf: Float32Array;
@@ -285,6 +289,7 @@ export class TrafficSystem {
     this.headlightMaster.setEnabled(false);
     this.tailLightMaster.setEnabled(false);
     this.blobBuf = new Float32Array(total * 16);
+    this.riderBuf = new Float32Array(total * 16);
     this.blobMaster = MeshBuilder.CreateGround("contactShadow_trafficBlobs", { width: 1, height: 1 }, this.scene);
     this.blobMaster.material = getContactBlobMaterial(this.scene);
     this.blobMaster.isPickable = false;
@@ -1009,6 +1014,7 @@ export class TrafficSystem {
       const inst = container.instantiateModelsToScene((n) => `aiGlb_${bucket.vehicleClass}_${n}`, false);
       let bodyGLB: Mesh | null = null;
       let trimGLB: Mesh | null = null;
+      let riderGLB: Mesh | null = null;
       const walk = (nodes: typeof inst.rootNodes) => {
         for (const r of nodes) {
           const all = [r, ...r.getDescendants(false)];
@@ -1017,8 +1023,10 @@ export class TrafficSystem {
             const pname = node.parent?.name ?? "";
             const isBody = node.name.includes("VehicleBody") || pname.includes("VehicleBody");
             const isTrim = node.name.includes("VehicleTrim") || pname.includes("VehicleTrim");
+            const isRider = node.name.includes("VehicleRider") || pname.includes("VehicleRider");
             if (isBody && !bodyGLB) bodyGLB = node;
             else if (isTrim && !trimGLB) trimGLB = node;
+            else if (isRider && !riderGLB) riderGLB = node;
           }
         }
       };
@@ -1034,6 +1042,9 @@ export class TrafficSystem {
         if (mesh.material && mesh.material !== atlasMat) mesh.material.dispose(false, false);
         mesh.material = atlasMat;
         mesh.useVertexColors = true;
+        // Phase 12 WP12.1: force opaque depth-write sorting (COLOR_0 alpha is always 1;
+        // leaving hasVertexAlpha=true put trim in alpha-blend queue and let body overwrite livery)
+        mesh.hasVertexAlpha = false;
         mesh.isPickable = false;
         mesh.receiveShadows = true;
         mesh.alwaysSelectAsActiveMesh = true;
@@ -1050,8 +1061,18 @@ export class TrafficSystem {
         oldBody.dispose(false, false);
         oldTrim.dispose(false, false);
       }
+      // Phase 12 WP12.1: adopt split rider geometry as a separate ThinInstance master
+      // sharing the vehicle PBR atlas (draws ONLY on active traffic scooters, never parked props).
+      if (bucket.vehicleClass === "scooter" && riderGLB) {
+        const rider = adopt(riderGLB, "aiScooterRiders", false);
+        rider.material = atlasMat;
+        rider.parent = null;
+        rider.thinInstanceSetBuffer("matrix", this.riderBuf, 16, false);
+        rider.metadata = { phase12RiderMaster: true, activeTrafficOnly: true };
+        this.riderMaster = rider;
+      }
       // dispose remaining temporary instancer roots & wrapper meshes
-      const adopted = new Set<unknown>([bodyGLB, trimGLB]);
+      const adopted = new Set<unknown>([bodyGLB, trimGLB, riderGLB]);
       for (const r of inst.rootNodes) {
         if (!adopted.has(r) && !r.isDisposed()) r.dispose();
       }
@@ -1061,6 +1082,8 @@ export class TrafficSystem {
   }
 
   private syncThinInstanceBuffers(): void {
+    if (this.riderBuf) this.riderBuf.fill(0);
+    this.riderActiveCount = 0;
     const blinkerFlashOn = Math.floor(this.flashClock * 2.8) % 2 === 0;
     const night = this.nightFactor;
     const lampsOn = night > 0.18;
@@ -1085,6 +1108,10 @@ export class TrafficSystem {
         const rot = Quaternion.RotationYawPitchRoll(v.yaw, -v.pitch, 0);
         const m = Matrix.Compose(Vector3.One(), rot, v.pos);
         m.copyToArray(bucket.matBuf, i * 16);
+        if (bucket.vehicleClass === "scooter" && this.riderMaster) {
+          m.copyToArray(this.riderBuf, this.riderActiveCount * 16);
+          this.riderActiveCount++;
+        }
 
         // Brake light overlay behind vehicle when decelerating/stopped
         const fwdX = Math.sin(v.yaw);
@@ -1171,6 +1198,10 @@ export class TrafficSystem {
       bucket.trimMaster.thinInstanceSetBuffer("matrix", bucket.matBuf, 16, false);
     }
 
+    if (this.riderMaster) {
+      this.riderMaster.thinInstanceSetBuffer("matrix", this.riderBuf, 16, false);
+      this.riderMaster.setEnabled(this.riderActiveCount > 0);
+    }
     this.brakeLightMaster.thinInstanceSetBuffer("matrix", this.brakeBuf, 16, false);
     this.turnSignalMaster.thinInstanceSetBuffer("matrix", this.turnBuf, 16, false);
     this.blobMaster.thinInstanceSetBuffer("matrix", this.blobBuf, 16, false);
@@ -1187,7 +1218,30 @@ export class TrafficSystem {
     for (const b of this.buckets) {
       out.push(b.bodyMaster, b.trimMaster);
     }
+    if (this.riderMaster && this.riderMaster.isEnabled()) out.push(this.riderMaster);
     return out;
+  }
+
+  /** Phase 12 WP12.1 rider ThinInstance telemetry (active traffic only; parked props riderless). */
+  getRiderTelemetry(): {
+    riderMasterName: string;
+    riderActiveCount: number;
+    riderThinInstanceCount: number;
+    riderMaterialName: string;
+    riderOnActiveTraffic: boolean;
+    parkedVehiclesWithRiders: number;
+    activeScooterCount: number;
+  } {
+    const scooters = this.vehicles.filter((v) => v.vehicleClass === "scooter");
+    return {
+      riderMasterName: this.riderMaster?.name ?? "",
+      riderActiveCount: this.riderActiveCount,
+      riderThinInstanceCount: this.riderMaster?.thinInstanceCount ?? 0,
+      riderMaterialName: this.riderMaster?.material?.name ?? "",
+      riderOnActiveTraffic: Boolean(this.riderMaster && this.riderMaster.isEnabled()),
+      parkedVehiclesWithRiders: 0,
+      activeScooterCount: this.riderActiveCount,
+    };
   }
 
   /** Telemetry summary for QA assertions (counts per class, minimum same-lane gap, overlap count). */

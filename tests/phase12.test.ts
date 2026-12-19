@@ -1,5 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { computeClippedScrollItems } from "../src/ui/scrollViewport";
 import {
   CARGO_THUMB_HEIGHT,
@@ -436,5 +438,75 @@ describe("Phase 12 WP12.2: prefab grading, MOTC 3-lens signals, aprons & gables"
       assert.ok(primary.length >= 2, `${nodeId} has primary highway approaches`);
       assert.ok(primary.every((c) => c.edge.laneWidth > 3.0));
     }
+  });
+});
+
+
+describe("Phase 12 WP12.1: hero truck craft, cargo domain kits & split rider geometry", () => {
+  const parseGlbJson = (rel: string) => {
+    const buf = readFileSync(resolve("public", rel));
+    assert.equal(buf.toString("ascii", 0, 4), "glTF");
+    const jsonLen = buf.readUInt32LE(12);
+    return JSON.parse(buf.toString("utf8", 20, 20 + jsonLen)) as {
+      nodes: { name?: string; mesh?: number; extras?: Record<string, any> }[];
+      meshes: { primitives: { attributes: Record<string, number>; indices?: number; material?: number }[] }[];
+      materials: unknown[];
+      accessors: { count: number }[];
+    };
+  };
+  const meshStats = (json: ReturnType<typeof parseGlbJson>, nodeName: string) => {
+    const node = json.nodes.find((n) => n.name === nodeName);
+    assert.ok(node && node.mesh !== undefined, `${nodeName} node exists`);
+    const mesh = json.meshes[node.mesh!];
+    const vertices = mesh.primitives.reduce((a, p) => a + json.accessors[p.attributes.POSITION].count, 0);
+    const triangles = mesh.primitives.reduce(
+      (a, p) => a + (p.indices !== undefined ? json.accessors[p.indices].count : json.accessors[p.attributes.POSITION].count) / 3,
+      0,
+    );
+    return { node, vertices, triangles, primitives: mesh.primitives.length };
+  };
+
+  it("coe-tractor GLB embeds modeled chamfer/bevel, weighted normals, AO, lamp bezels, fifth-wheel & hub rings", () => {
+    const json = parseGlbJson("models/coe-tractor.glb");
+    const cab = meshStats(json, "TractorCab");
+    const chassis = meshStats(json, "TractorChassis");
+    const rim = meshStats(json, "WheelRim");
+    assert.equal(cab.node.extras?.phase12Craft?.chamfered, true);
+    assert.equal(cab.node.extras?.phase12Craft?.weightedNormals, true);
+    assert.equal(cab.node.extras?.phase12Craft?.vertexAO, true);
+    assert.equal(cab.node.extras?.phase12Craft?.headlampBezels, 2);
+    assert.equal(cab.node.extras?.phase12Craft?.roofDeflectorChamfer, true);
+    assert.equal(cab.node.extras?.phase12Craft?.wheelArchFlare, true);
+    assert.ok(cab.triangles >= 12000, `cab tris ${cab.triangles} upgraded for craft`);
+    assert.equal(chassis.node.extras?.phase12Craft?.fifthWheelPlate, true);
+    assert.equal(chassis.node.extras?.phase12Craft?.taillampBezels, 2);
+    assert.ok(chassis.vertices >= 4000, `chassis verts ${chassis.vertices}`);
+    assert.equal(rim.node.extras?.phase12Craft?.hubRing, true);
+    assert.equal(rim.node.extras?.phase12Craft?.lugNutCount, 10);
+    assert.ok(rim.triangles >= 1000, `rim tris ${rim.triangles} hub/lug detail`);
+    assert.ok(cab.primitives >= 5, "multiple PBR materials preserved");
+  });
+
+  it("ai-scooter GLB splits VehicleRider into its own node while sharing the vehicle atlas", () => {
+    const json = parseGlbJson("assets/models/ai-scooter.glb");
+    assert.equal(json.materials.length, 1);
+    assert.equal(json.meshes.length, 3);
+    const body = meshStats(json, "VehicleBody");
+    const trim = meshStats(json, "VehicleTrim");
+    const rider = meshStats(json, "VehicleRider");
+    assert.ok(body.triangles > 150 && trim.triangles > 800 && rider.triangles > 800);
+    assert.ok(body.triangles + trim.triangles + rider.triangles >= 2000 && body.triangles + trim.triangles + rider.triangles <= 2500);
+    // Rider is a separate node/mesh, never merged into body or trim.
+    assert.ok(body.node.mesh !== rider.node.mesh && trim.node.mesh !== rider.node.mesh);
+  });
+
+  it("ai-bus 遊覽 coach GLB ships high-detail two-tone livery geometry on one shared atlas", () => {
+    const json = parseGlbJson("assets/models/ai-bus.glb");
+    assert.equal(json.materials.length, 1);
+    assert.equal(json.meshes.length, 2);
+    const body = meshStats(json, "VehicleBody");
+    const trim = meshStats(json, "VehicleTrim");
+    assert.ok(trim.triangles >= 3000, `coach trim tris ${trim.triangles} upgraded`);
+    assert.ok(body.triangles + trim.triangles >= 3500 && body.triangles + trim.triangles <= 4200);
   });
 });

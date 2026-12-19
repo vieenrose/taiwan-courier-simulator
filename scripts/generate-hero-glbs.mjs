@@ -513,6 +513,7 @@ function buildMultiNodeGlb(sceneName, materials, nodeSpecs) {
     meshes.push({ name: spec.name, primitives });
     const nodeObj = { name: spec.name, mesh: meshIndex };
     if (spec.translation) nodeObj.translation = [-spec.translation[0], spec.translation[1], spec.translation[2]];
+    if (spec.extras) nodeObj.extras = spec.extras;
     nodes.push(nodeObj);
   }
 
@@ -703,7 +704,7 @@ function generateCoeTractor() {
     roundedRectRing(2.08, 1.180, 4.74, 2.70, 0.20, 0.14, 0.045),
   ], { closedU: true, outwardCenter: [0, 1.82, 3.75] });
 
-  matte.col(C.TRIM_DARK).addBox(0, 1.05, 3.74, 2.26, 0.06, 2.04);
+  matte.col(aoCol(C.TRIM_DARK, 0.6)).addFilletedBox(0, 1.05, 3.74, 2.26, 0.06, 2.04, 0.02, 2);
 
   // 1b. Hollow Open-Window Upper Cab (slender curved A-pillars, B-pillars, sleeper walls)
   for (const sx of [-1, 1]) {
@@ -745,8 +746,11 @@ function generateCoeTractor() {
       const a = Math.PI * 0.08 + (Math.PI * 0.84) * (k / 12);
       archPts.push([sx * 1.24, 0.525 + Math.sin(a) * 0.62, 3.90 + Math.cos(a) * 0.64]);
     }
-    matte.col(C.TRIM_DARK).addTube(archPts, 0.055, 0.045, 8, false, true);
-    matte.col(C.TRIM_DARK).addFilletedBox(sx * 1.12, 0.78, 3.16, 0.22, 0.54, 0.46, 0.03, 2);
+    matte.col(aoCol(C.TRIM_DARK, 0.55)).addTube(archPts, 0.055, 0.045, 8, false, true);
+    // Chamfered wheel-arch outer lip + deep recessed wheel-well AO pocket
+    paint.col(aoCol(C.WHITE, 0.88)).addTube(archPts.map(([px, py, pz]) => [px + sx * 0.035, py + 0.015, pz]), 0.030, 0.026, 8, false, true);
+    matte.col(aoCol(C.TRIM_DARK, 0.4)).addFilletedBox(sx * 1.165, 0.76, 3.16, 0.24, 0.58, 0.50, 0.045, 2);
+    matte.col(aoCol(C.TRIM_DARK, 0.62)).addFilletedBox(sx * 1.12, 0.78, 3.16, 0.22, 0.54, 0.46, 0.03, 2);
     for (const sy of [0.58, 0.82]) {
       metal.col(C.ALUMINIUM).addBox(sx * 1.17, sy, 3.16, 0.14, 0.032, 0.42);
     }
@@ -781,7 +785,7 @@ function generateCoeTractor() {
   }
   for (const sx of [-1, 1]) {
     metal.col(C.CHROME).addLathe([[0, 0.018], [0.22, 0.024], [0.42, 0.050], [0.50, 0.068], [0.50, 0.052]], "z", sx * 0.80, 3.36, 3.88, 12);
-    matte.col(C.TRIM_DARK).addBox(sx * 0.80, 3.30, 4.08, 0.05, 0.08, 0.08);
+    matte.col(C.TRIM_DARK).addFilletedBox(sx * 0.80, 3.30, 4.08, 0.05, 0.08, 0.08, 0.016, 2);
   }
 
   // 1d. Sculpted Aerodynamic Roof Wind Deflector + Side Cab Extenders
@@ -795,6 +799,11 @@ function generateCoeTractor() {
     defGrid.push(row);
   }
   paint.col(C.WHITE).addSmoothGrid(defGrid, { outwardHint: [0, 1, 0.4] });
+  // Chamfered leading-edge deflector lip
+  paint.col(aoCol(C.WHITE, 0.94)).addTube(
+    [[-0.98, 3.28, 3.70], [-0.50, 3.33, 3.72], [0, 3.34, 3.73], [0.50, 3.33, 3.72], [0.98, 3.28, 3.70]],
+    0.032, 0.028, 10, false, true,
+  );
   for (const sx of [-1, 1]) {
     paint.col(C.WHITE).addExtrudedZY(
       [[3.58, 3.26], [3.10, 3.55], [2.42, 3.84], [2.10, 3.86], [2.10, 3.20], [2.66, 3.20]],
@@ -858,7 +867,7 @@ function generateCoeTractor() {
       pts.push([u * hw, gy, 4.958 + (1 - u * u) * 0.036]);
     }
     metal.col(C.CHROME).addTube(pts, 0.022, 0.038, 8, false, true);
-    matte.col(C.TRIM_DARK).addBox(0, gy - 0.06, 4.948, hw * 1.85, 0.035, 0.028);
+    matte.col(aoCol(C.TRIM_DARK, 0.45 + gi * 0.10)).addFilletedBox(0, gy - 0.06, 4.948, hw * 1.85, 0.035, 0.028, 0.012, 2);
   }
   for (const sx of [-1, 1]) {
     paint.col(C.WHITE).addFilletedBox(sx * 1.15, 1.66, 4.78, 0.16, 0.56, 0.24, 0.04, 2, [0, sx * -0.35, 0]);
@@ -875,14 +884,24 @@ function generateCoeTractor() {
   metal.col(C.ALUMINIUM).addFilletedBox(0, 0.37, 4.91, 2.18, 0.08, 0.08, 0.02, 2);
 
   for (const sx of [-1, 1]) {
-    matte.col(C.FRIT_BLACK).addFilletedBox(sx * 0.94, 1.03, 4.90, 0.48, 0.04, 0.18, 0.01, 2);
-    matte.col(C.FRIT_BLACK).addFilletedBox(sx * 0.94, 0.81, 4.995, 0.48, 0.30, 0.09, 0.03, 2);
-    metal.col(C.CHROME).addFilletedBox(sx * 0.94, 0.81, 5.010, 0.44, 0.26, 0.045, 0.025, 2);
-    lampW.col(C.LAMP_WHITE).addLathe([[0, 0.01], [0.03, 0.072], [0.048, 0.058]], "z", sx * 0.85, 0.85, 5.005, 16);
-    lampW.col(C.LAMP_WHITE).addLathe([[0, 0.01], [0.03, 0.058], [0.045, 0.046]], "z", sx * 1.02, 0.85, 5.005, 16);
-    lampW.col(C.LAMP_WHITE).addBox(sx * 0.94, 0.935, 5.035, 0.40, 0.026, 0.018);
-    lampA.col(C.LAMP_AMBER).addFilletedBox(sx * 0.94, 0.715, 5.028, 0.40, 0.066, 0.03, 0.012, 2);
-    glass.col(C.GLASS_CLEAR).addFilletedBox(sx * 0.94, 0.81, 5.046, 0.48, 0.30, 0.018, 0.025, 2);
+    matte.col(aoCol(C.FRIT_BLACK, 0.55)).addFilletedBox(sx * 0.94, 1.03, 4.90, 0.48, 0.04, 0.18, 0.012, 2);
+    // Deep recessed headlamp bucket with black AO cavity, chrome bezel ring + corner DRL
+    matte.col(aoCol(C.FRIT_BLACK, 0.4)).addFilletedBox(sx * 0.94, 0.81, 4.975, 0.52, 0.34, 0.12, 0.04, 2);
+    matte.col(C.FRIT_BLACK).addFilletedBox(sx * 0.94, 0.81, 5.002, 0.48, 0.30, 0.09, 0.035, 2);
+    metal.col(C.CHROME).addFilletedBox(sx * 0.94, 0.81, 5.012, 0.46, 0.28, 0.045, 0.03, 2);
+    // Circular chrome bezel rings around twin projector lamps
+    for (const [lx, lr] of [[sx * 0.85, 0.088], [sx * 1.02, 0.072]]) {
+      const ring = [];
+      for (let k = 0; k < 14; k++) {
+        const a = (k / 14) * Math.PI * 2;
+        ring.push([lx + Math.cos(a) * lr, 0.85 + Math.sin(a) * lr, 5.056]);
+      }
+      metal.col(C.CHROME).addTube(ring, 0.013, 0.013, 6, true, false);
+      lampW.col(C.LAMP_WHITE).addLathe([[0, 0.01], [0.03, lr * 0.80], [0.050, lr * 0.66]], "z", lx, 0.85, 5.005, 16);
+    }
+    lampW.col(C.LAMP_WHITE).addFilletedBox(sx * 0.94, 0.935, 5.038, 0.40, 0.026, 0.020, 0.008, 2);
+    lampA.col(C.LAMP_AMBER).addFilletedBox(sx * 0.94, 0.715, 5.028, 0.40, 0.066, 0.03, 0.014, 2);
+    glass.col(aoCol(C.GLASS_CLEAR, 0.75)).addFilletedBox(sx * 0.94, 0.81, 5.048, 0.46, 0.28, 0.018, 0.028, 2);
     matte.col(C.FRIT_BLACK).addFilletedBox(sx * 0.84, 0.49, 4.93, 0.18, 0.12, 0.05, 0.015, 2);
     lampW.col(C.LAMP_WHITE).addLathe([[0, 0.01], [0.022, 0.046], [0.032, 0.038]], "z", sx * 0.84, 0.49, 4.94, 12);
     lampA.col(C.LAMP_AMBER).addFilletedBox(sx * 1.255, 1.46, 4.52, 0.035, 0.07, 0.14, 0.012, 2);
@@ -915,7 +934,7 @@ function generateCoeTractor() {
     0.014, 0.013, 8, false, true,
   );
   matte.col(C.TRIM_DARK).addFilletedBox(1.48, 2.82, 4.28, 0.22, 0.08, 0.26, 0.03, 2, [0.32, 0, -0.45]);
-  metal.col(C.CHROME).addBox(1.47, 2.78, 4.28, 0.18, 0.02, 0.22);
+  metal.col(C.CHROME).addFilletedBox(1.47, 2.78, 4.28, 0.18, 0.02, 0.22, 0.008, 2);
 
   // ---------------- NODE 2: TractorChassis (3 primitives total!) ----------------
   const ch = makeBucketMap(idx);
@@ -939,7 +958,13 @@ function generateCoeTractor() {
   // Fifth-wheel saddle at exact z = +0.50, top y = 1.28
   chMetal.col(C.CHASSIS_DARK).addLathe([[0, 0.46], [0.06, 0.46], [0.10, 0.42], [0.12, 0.20]], "y", 0, 1.16, 0.50, 20);
   chMetal.col(C.CHASSIS_DARK).addFilletedBox(0, 1.11, 0.34, 0.78, 0.18, 0.62, 0.04, 2);
+  // Chamfered brushed-steel fifth-wheel coupler plate, twin locking jaws, grease ring & release handle
+  chMetal.col(C.ALUMINIUM).addFilletedBox(0, 1.245, 0.50, 0.96, 0.075, 0.90, 0.030, 2);
+  chMetal.col(aoCol(C.CHASSIS_DARK, 0.6)).addLathe([[0, 0.14], [0.02, 0.16], [0.045, 0.14]], "y", 0, 1.285, 0.50, 18);
+  chMetal.col(C.CHROME).addFilletedBox(-0.18, 1.315, 0.50, 0.30, 0.045, 0.26, 0.014, 2);
+  chMetal.col(C.CHROME).addFilletedBox(0.18, 1.315, 0.50, 0.30, 0.045, 0.26, 0.014, 2);
   chMetal.col(C.CHROME).addTube([[0.42, 1.15, 0.48], [0.88, 1.15, 0.40], [0.96, 1.15, 0.32]], 0.018, 0.018, 8, false, true);
+  chMetal.col(C.ALUMINIUM).addTube([[0.46, 1.27, 0.82], [0.76, 1.27, 0.96], [0.82, 1.24, 1.06]], 0.016, 0.016, 8, false, true);
 
   // 400 L Strapped Brushed Aluminium Fuel Tank (+X) + Battery Box
   chMetal.col(C.ALUMINIUM).addLathe(
@@ -968,9 +993,12 @@ function generateCoeTractor() {
     }
     chMatte.col(C.RUBBER).addSmoothGrid(mgGrid, { outwardHint: [0, 1, 0] });
     chMatte.col(C.RUBBER).addBox(sx * 0.96, 0.44, -1.28, 0.56, 0.62, 0.04);
-    chMatte.col(C.TRIM_DARK).addFilletedBox(sx * 0.88, 0.86, -1.86, 0.52, 0.20, 0.07, 0.015, 2);
-    chLampR.col(C.LAMP_RED).addBox(sx * 0.88 - 0.11, 0.86, -1.90, 0.24, 0.13, 0.025);
-    chLampR.col(C.LAMP_AMBER).addBox(sx * 0.88 + 0.11, 0.86, -1.90, 0.14, 0.13, 0.025);
+    // Recessed dark tail-lamp bezel housing with chrome surround & glowing red/amber lenses
+    chMatte.col(aoCol(C.TRIM_DARK, 0.5)).addFilletedBox(sx * 0.88, 0.86, -1.845, 0.58, 0.26, 0.10, 0.035, 2);
+    chMatte.col(C.TRIM_DARK).addFilletedBox(sx * 0.88, 0.86, -1.88, 0.52, 0.20, 0.07, 0.02, 2);
+    chMetal.col(C.CHROME).addFilletedBox(sx * 0.88, 0.86, -1.905, 0.54, 0.22, 0.045, 0.018, 2);
+    chLampR.col(C.LAMP_RED).addFilletedBox(sx * 0.88 - 0.11, 0.86, -1.928, 0.24, 0.13, 0.028, 0.012, 2);
+    chLampR.col(C.LAMP_AMBER).addFilletedBox(sx * 0.88 + 0.11, 0.86, -1.928, 0.14, 0.13, 0.028, 0.012, 2);
   }
   chMetal.col(C.CHASSIS_DARK).addFilletedBox(0, 0.86, -1.82, 2.28, 0.28, 0.08, 0.02, 2);
   chMetal.col(C.ALUMINIUM).addFilletedBox(0, 0.48, -1.85, 2.22, 0.12, 0.08, 0.02, 2);
@@ -1014,19 +1042,35 @@ function generateCoeTractor() {
     [0.140, 0.296], [0.150, 0.280], [0.130, 0.252], [0.042, 0.208],
     [0.052, 0.130], [0.122, 0.116], [0.138, 0.090], [0.140, 0.005],
   ], "x", 0, 0, 0, 24);
+  // Deep-dished chrome hub ring, center cap & 10 cylindrical lug nuts
+  wheelRim.col(C.ALUMINIUM).addLathe([
+    [0.108, 0.095], [0.132, 0.106], [0.154, 0.100], [0.158, 0.082], [0.140, 0.068], [0.118, 0.058],
+  ], "x", 0, 0, 0, 24);
+  wheelRim.col(C.CHROME).addLathe([
+    [0.138, 0.052], [0.158, 0.050], [0.168, 0.034], [0.170, 0.010], [0.142, 0.010],
+  ], "x", 0, 0, 0, 20);
   for (let li = 0; li < 10; li++) {
     const a = (li / 10) * Math.PI * 2;
-    wheelRim.col(C.ALUMINIUM).addFilletedBox(0.085, Math.cos(a) * 0.160, Math.sin(a) * 0.160, 0.042, 0.026, 0.026, 0.006, 1);
+    const ly = Math.cos(a) * 0.168;
+    const lz = Math.sin(a) * 0.168;
+    wheelRim.col(C.CHROME).addLathe([[0.088, 0.016], [0.112, 0.016], [0.126, 0.014], [0.132, 0.010]], "x", 0, ly, lz, 8);
+    wheelRim.col(C.ALUMINIUM).addLathe([[0.132, 0.010], [0.142, 0.010]], "x", 0, ly, lz, 8);
   }
 
   const res = buildMultiNodeGlb("CoeTractor6x4", materials, [
-    { name: "TractorCab", primitives: cab.toPrimitives() },
-    { name: "TractorChassis", primitives: ch.toPrimitives() },
+    { name: "TractorCab", primitives: cab.toPrimitives(), extras: {
+      phase12Craft: { chamfered: true, weightedNormals: true, vertexAO: true, headlampBezels: 2, roofDeflectorChamfer: true, wheelArchFlare: true },
+    } },
+    { name: "TractorChassis", primitives: ch.toPrimitives(), extras: {
+      phase12Craft: { chamfered: true, weightedNormals: true, vertexAO: true, fifthWheelPlate: true, taillampBezels: 2 },
+    } },
     { name: "WiperLeft", primitives: buildWiper() },
     { name: "WiperRight", primitives: buildWiper() },
     { name: "WiperCenter", primitives: buildWiper() },
     { name: "WheelTire", primitives: [{ builder: wheelTire, materialIndex: idx.TruckMatte }] },
-    { name: "WheelRim", primitives: [{ builder: wheelRim, materialIndex: idx.TruckMetallic }] },
+    { name: "WheelRim", primitives: [{ builder: wheelRim, materialIndex: idx.TruckMetallic }], extras: {
+      phase12Craft: { hubRing: true, lugNutCount: 10, chamfered: true },
+    } },
   ]);
 
   const outPath = resolve(OUT_DIR, "coe-tractor.glb");

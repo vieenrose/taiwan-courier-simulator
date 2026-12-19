@@ -255,10 +255,12 @@ try {
 
   // ---------------------------------------------------------------------
   // 4) Wet coastal highway + sea/mountain coastal mist
+  //    Phase 12 WP12.3: southbound legal lane with northbound 花蓮港 destination
+  //    exercises live forward A* rerouting (no false U-turn banner).
   // ---------------------------------------------------------------------
   await ev(`(() => {
     const t = window.__tts;
-    window.__p10Job('hualien', 'taitung');
+    window.__p10Job('taitung', 'hualien');
     t.setWeatherState('coastal_mist', true);
     t.setWetness(0.90);
     t.setTimeOfDay(8.6);

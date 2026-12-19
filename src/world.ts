@@ -925,6 +925,7 @@ export class World implements IWorldMap {
       signalGeometry: this.trafficLights.getGeometrySpec(),
       garageLotDepots: this.chunkStreamer.getGarageLotDepots().sort(),
       garages: this.chunkStreamer.getGarageOverlayState(),
+      trafficRider: this.trafficSystem.getRiderTelemetry(),
     };
   }
 

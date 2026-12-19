@@ -2364,6 +2364,7 @@ export class SimSession {
         fuelStations: Array.from(world.chunkStreamer.fuelDebug.entries()).map(([id, v]) => ({ id, ...v })),
       },
       phase12: world.getPhase12Stats(),
+      craft: this.deps.truck.getCraftTelemetry(),
       phase11: {
         chunk: world.chunkStreamer.getPhase11Stats(),
         garages: world.chunkStreamer.getGarageOverlayState(),

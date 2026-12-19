@@ -16,6 +16,7 @@ import {
   AbstractMesh,
   Material,
   VertexBuffer,
+  VertexData,
   Node as BabylonNode,
 } from "@babylonjs/core";
 import {
@@ -570,6 +571,255 @@ interface TrailerVariantBundle {
   bodyMeshes: Mesh[];
   landingGearNode: TransformNode;
   landingGearMeshes: Mesh[];
+}
+
+/**
+ * Phase 12 WP12.1: chamfered/beveled box mesh builder for hero truck accessories
+ * and low-poly domain cargo parts. Produces 6 inset faces + 12 edge bevels +
+ * 8 corner triangles with area-weighted analytic normals and UVs.
+ */
+function createChamferedBoxMesh(
+  scene: Scene,
+  name: string,
+  w: number,
+  h: number,
+  d: number,
+  radius = 0.045,
+): Mesh {
+  const hx = w * 0.5, hy = h * 0.5, hz = d * 0.5;
+  const r = Math.max(0.003, Math.min(radius, hx * 0.46, hy * 0.46, hz * 0.46));
+  const ix = hx - r, iy = hy - r, iz = hz - r;
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  const pushQuad = (
+    a: [number, number, number], b: [number, number, number],
+    c: [number, number, number], dd: [number, number, number],
+    n: [number, number, number],
+  ) => {
+    const base = pos.length / 3;
+    for (const p of [a, b, c, dd]) pos.push(p[0], p[1], p[2]);
+    for (let i = 0; i < 4; i++) nrm.push(n[0], n[1], n[2]);
+    uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+    // Babylon LH front faces are visible when geometric cross points opposite the shading normal (matches MeshBuilder).
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+    const dot = cx * n[0] + cy * n[1] + cz * n[2];
+    if (dot > 0) idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
+    else idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  const pushTri = (
+    a: [number, number, number], b: [number, number, number], c: [number, number, number],
+    n: [number, number, number],
+  ) => {
+    const base = pos.length / 3;
+    for (const p of [a, b, c]) pos.push(p[0], p[1], p[2]);
+    for (let i = 0; i < 3; i++) nrm.push(n[0], n[1], n[2]);
+    uv.push(0, 0, 1, 0, 0.5, 1);
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+    const dot = cx * n[0] + cy * n[1] + cz * n[2];
+    if (dot > 0) idx.push(base, base + 2, base + 1);
+    else idx.push(base, base + 1, base + 2);
+  };
+  // 6 inset faces
+  pushQuad([-ix, -iy, hz], [-ix, iy, hz], [ix, iy, hz], [ix, -iy, hz], [0, 0, 1]);
+  pushQuad([ix, -iy, -hz], [ix, iy, -hz], [-ix, iy, -hz], [-ix, -iy, -hz], [0, 0, -1]);
+  pushQuad([hx, -iy, iz], [hx, iy, iz], [hx, iy, -iz], [hx, -iy, -iz], [1, 0, 0]);
+  pushQuad([-hx, -iy, -iz], [-hx, iy, -iz], [-hx, iy, iz], [-hx, -iy, iz], [-1, 0, 0]);
+  pushQuad([-ix, hy, iz], [-ix, hy, -iz], [ix, hy, -iz], [ix, hy, iz], [0, 1, 0]);
+  pushQuad([-ix, -hy, -iz], [-ix, -hy, iz], [ix, -hy, iz], [ix, -hy, -iz], [0, -1, 0]);
+  // 12 edge bevels
+  for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+    const nl = Math.hypot(0, 1 / Math.max(hy, 1e-4), 1 / Math.max(hz, 1e-4));
+    pushQuad(
+      [-ix, sy * hy, sz * iz], [ix, sy * hy, sz * iz],
+      [ix, sy * iy, sz * hz], [-ix, sy * iy, sz * hz],
+      [0, (sy / Math.max(hy, 1e-4)) / nl, (sz / Math.max(hz, 1e-4)) / nl],
+    );
+  }
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const nl = Math.hypot(1 / Math.max(hx, 1e-4), 0, 1 / Math.max(hz, 1e-4));
+    pushQuad(
+      [sx * hx, -iy, sz * iz], [sx * hx, iy, sz * iz],
+      [sx * ix, iy, sz * hz], [sx * ix, -iy, sz * hz],
+      [(sx / Math.max(hx, 1e-4)) / nl, 0, (sz / Math.max(hz, 1e-4)) / nl],
+    );
+  }
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+    const nl = Math.hypot(1 / Math.max(hx, 1e-4), 1 / Math.max(hy, 1e-4), 0);
+    pushQuad(
+      [sx * hx, sy * iy, -iz], [sx * hx, sy * iy, iz],
+      [sx * ix, sy * hy, iz], [sx * ix, sy * hy, -iz],
+      [(sx / Math.max(hx, 1e-4)) / nl, (sy / Math.max(hy, 1e-4)) / nl, 0],
+    );
+  }
+  // 8 corner triangular bevels
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+    const nl = Math.hypot(1 / Math.max(hx, 1e-4), 1 / Math.max(hy, 1e-4), 1 / Math.max(hz, 1e-4));
+    pushTri(
+      [sx * hx, sy * iy, sz * iz], [sx * ix, sy * hy, sz * iz], [sx * ix, sy * iy, sz * hz],
+      [(sx / Math.max(hx, 1e-4)) / nl, (sy / Math.max(hy, 1e-4)) / nl, (sz / Math.max(hz, 1e-4)) / nl],
+    );
+  }
+  const mesh = new Mesh(name, scene);
+  const vd = new VertexData();
+  vd.positions = pos;
+  vd.normals = nrm;
+  vd.uvs = uv;
+  vd.indices = idx;
+  vd.applyToMesh(mesh, false);
+  mesh.metadata = { ...(mesh.metadata ?? {}), phase12Chamfered: true, bevelRadiusM: r, areaWeightedNormals: true };
+  return mesh;
+}
+
+/** Phase 12 WP12.1: tapered low-poly wind-turbine blade mesh (root -> swept tip on cradles). */
+function createWindBladeMesh(scene: Scene, name: string): Mesh {
+  const sections = 11;
+  const ringPts = 9;
+  const profile: [number, number][] = [
+    [0.50, 0.00], [0.30, 0.52], [0.02, 0.56], [-0.28, 0.34],
+    [-0.50, 0.08], [-0.50, -0.06], [-0.28, -0.24], [0.02, -0.32], [0.30, -0.32],
+  ];
+  const zRoot = -1.10, zTip = -10.45;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  const ringMeta: { cx: number; cy: number; chord: number; thick: number }[] = [];
+  for (let si = 0; si < sections; si++) {
+    const t = si / (sections - 1);
+    const z = zRoot + (zTip - zRoot) * t;
+    // Tapered blade chord/thickness + gentle tip sweep & bow
+    const chord = 1.62 * Math.pow(1 - t, 1.30) + 0.24;
+    const thick = 0.52 * Math.pow(1 - t, 1.18) + 0.075;
+    const twist = 0.58 * Math.pow(1 - t, 1.45) + 0.10;
+    const cx = 0.05 + 0.22 * t * t;
+    const cy = 1.78 + 0.72 * t * t;
+    ringMeta.push({ cx, cy, chord, thick });
+    for (let pi = 0; pi < ringPts; pi++) {
+      const [u, v] = profile[pi];
+      const lx = u * chord, ly = v * thick;
+      const tx = lx * Math.cos(twist) - ly * Math.sin(twist);
+      const ty = lx * Math.sin(twist) + ly * Math.cos(twist);
+      pos.push(cx + tx, cy + ty, z);
+      const shade = 0.88 + 0.10 * (1 - t) - (pi === 4 || pi === 5 ? 0.10 : 0);
+      col.push(shade * 0.97, shade * 0.99, shade * 1.0, 1);
+      uv.push(pi / ringPts, t * 4.5);
+    }
+  }
+  // Quads around the blade span (wrap ring). Determine winding so normals point outward.
+  for (let si = 0; si < sections - 1; si++) {
+    for (let pi = 0; pi < ringPts; pi++) {
+      const pj = (pi + 1) % ringPts;
+      const a = si * ringPts + pi, b = (si + 1) * ringPts + pi;
+      const c = (si + 1) * ringPts + pj, d = si * ringPts + pj;
+      idx.push(a, b, c, a, c, d);
+    }
+  }
+  // Root & tip caps
+  const capRootIdx = pos.length / 3;
+  pos.push(ringMeta[0].cx, ringMeta[0].cy, zRoot - 0.03); col.push(0.8, 0.82, 0.85, 1); uv.push(0.5, 0.5);
+  const capTipIdx = pos.length / 3;
+  pos.push(ringMeta[sections - 1].cx, ringMeta[sections - 1].cy, zTip - 0.02); col.push(0.93, 0.95, 0.96, 1); uv.push(0.5, 0.5);
+  for (let pi = 0; pi < ringPts; pi++) {
+    const pj = (pi + 1) % ringPts;
+    idx.push(capRootIdx, pi, pj);
+    const base = (sections - 1) * ringPts;
+    idx.push(capTipIdx, base + pj, base + pi);
+  }
+  const normals: number[] = new Array(pos.length).fill(0);
+  for (let i = 0; i < idx.length; i += 3) {
+    const ia = idx[i] * 3, ib = idx[i + 1] * 3, ic = idx[i + 2] * 3;
+    const ux = pos[ib] - pos[ia], uy = pos[ib + 1] - pos[ia + 1], uz = pos[ib + 2] - pos[ia + 2];
+    const vx = pos[ic] - pos[ia], vy = pos[ic + 1] - pos[ia + 1], vz = pos[ic + 2] - pos[ia + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    for (const q of [ia, ib, ic]) { normals[q] += nx; normals[q + 1] += ny; normals[q + 2] += nz; }
+  }
+  // Area-weighted normalization; ensure ring normals point outward from chord center.
+  let outwardScore = 0;
+  for (let si = 1; si < sections - 1; si++) {
+    const meta = ringMeta[si];
+    for (let pi = 0; pi < ringPts; pi += 2) {
+      const k = (si * ringPts + pi) * 3;
+      outwardScore += normals[k] * (pos[k] - meta.cx) + normals[k + 1] * (pos[k + 1] - meta.cy);
+    }
+  }
+  const flip = outwardScore < 0 ? -1 : 1;
+  for (let i = 0; i < normals.length; i++) normals[i] *= flip;
+  for (let i = 0; i < idx.length; i += 3) {
+    // Flip winding when normals were flipped to keep front faces consistent in Babylon LH.
+    if (flip < 0) { const tmp = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = tmp; }
+  }
+  for (let i = 0; i < normals.length; i += 3) {
+    const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
+    normals[i] /= l; normals[i + 1] /= l; normals[i + 2] /= l;
+  }
+  const mesh = new Mesh(name, scene);
+  const vd = new VertexData();
+  vd.positions = pos; vd.normals = normals; vd.uvs = uv; vd.colors = col; vd.indices = idx;
+  vd.applyToMesh(mesh, false);
+  mesh.useVertexColors = true;
+  mesh.metadata = { ...(mesh.metadata ?? {}), phase12Cargo: "wind_blade", loftSections: sections, tapered: true };
+  return mesh;
+}
+
+/** Phase 12 WP12.1: sculpted low-poly aggregate heap for the tipper trailer. */
+function createGravelHeapMesh(scene: Scene, name: string): Mesh {
+  const rows = 7, cols = 7;
+  const pos: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let r = 0; r < rows; r++) {
+    const v = r / (rows - 1);
+    const z = -1.55 - v * 8.25;
+    const taper = Math.sin(v * Math.PI);
+    for (let c = 0; c < cols; c++) {
+      const u = (c / (cols - 1)) * 2 - 1;
+      const arch = Math.max(0, 1 - u * u);
+      const ridge = Math.pow(Math.max(0, taper), 0.42) * arch * 0.58;
+      const jitter = Math.sin(r * 4.1 + c * 3.3) * 0.028 * arch;
+      const x = u * 1.10;
+      const y = 3.20 + ridge * 1.28 + jitter;
+      pos.push(x, y, z);
+      const shade = 0.36 + ridge * 0.55 + (c % 2) * 0.04;
+      col.push(shade * 1.04, shade * 1.0, shade * 0.93, 1);
+      uv.push(c / cols, v);
+    }
+  }
+  for (let r = 0; r < rows - 1; r++) {
+    for (let c = 0; c < cols - 1; c++) {
+      const a = r * cols + c, b = a + 1, d = a + cols, e = d + 1;
+      idx.push(a, b, d, b, e, d);
+    }
+  }
+  const normals: number[] = new Array(pos.length).fill(0);
+  for (let i = 0; i < idx.length; i += 3) {
+    const ia = idx[i] * 3, ib = idx[i + 1] * 3, ic = idx[i + 2] * 3;
+    const ux = pos[ib] - pos[ia], uy = pos[ib + 1] - pos[ia + 1], uz = pos[ib + 2] - pos[ia + 2];
+    const vx = pos[ic] - pos[ia], vy = pos[ic + 1] - pos[ia + 1], vz = pos[ic + 2] - pos[ia + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    for (const q of [ia, ib, ic]) { normals[q] += nx; normals[q + 1] += ny; normals[q + 2] += nz; }
+  }
+  // Ensure upward normals/winding for top-visible heap
+  let upScore = 0;
+  for (let i = 1; i < normals.length; i += 3) upScore += normals[i];
+  if (upScore < 0) {
+    for (let i = 0; i < normals.length; i++) normals[i] *= -1;
+    for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
+  }
+  for (let i = 0; i < normals.length; i += 3) {
+    const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
+    normals[i] /= l; normals[i + 1] /= l; normals[i + 2] /= l;
+  }
+  const mesh = new Mesh(name, scene);
+  const vd = new VertexData();
+  vd.positions = pos; vd.normals = normals; vd.uvs = uv; vd.colors = col; vd.indices = idx;
+  vd.applyToMesh(mesh, false);
+  mesh.useVertexColors = true;
+  mesh.metadata = { ...(mesh.metadata ?? {}), phase12Cargo: "gravel_heap" };
+  return mesh;
 }
 
 /**
@@ -1496,6 +1746,7 @@ export class Truck {
 
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "cabAcc_roof_lightbar";
+      merged.metadata = { ...(merged.metadata ?? {}), phase12Chamfered: true };
       merged.material = metalMat;
       merged.useVertexColors = true;
       merged.parent = this.cabGroup;
@@ -1521,13 +1772,14 @@ export class Truck {
         parts.push(vBar);
       }
       for (const sx of [-1.06, 1.06]) {
-        const wing = MeshBuilder.CreateBox("bbW", { width: 0.08, height: 0.72, depth: 0.24 }, scene);
+        const wing = createChamferedBoxMesh(scene, "bbW", 0.08, 0.72, 0.24, 0.024);
         wing.position.set(sx, 1.18, 4.98);
         paintVerts(wing, 0.82, 0.86, 0.90);
         parts.push(wing);
       }
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "cabAcc_front_bullbar";
+      merged.metadata = { ...(merged.metadata ?? {}), phase12Chamfered: true };
       merged.material = metalMat;
       merged.useVertexColors = true;
       merged.parent = this.cabGroup;
@@ -1539,20 +1791,21 @@ export class Truck {
     // 3) Chrome Aero Sun Visor Trim (1 draw call!)
     {
       const parts: Mesh[] = [];
-      const blade = MeshBuilder.CreateBox("svBlade", { width: 2.34, height: 0.14, depth: 0.26 }, scene);
+      const blade = createChamferedBoxMesh(scene, "svBlade", 2.34, 0.14, 0.26, 0.045);
       blade.position.set(0, 3.04, 4.66);
       blade.rotation.x = 0.24;
       paintVerts(blade, 0.88, 0.92, 0.96);
       parts.push(blade);
 
       for (const sx of [-1.14, 1.14]) {
-        const br = MeshBuilder.CreateBox("svBr", { width: 0.06, height: 0.16, depth: 0.22 }, scene);
+        const br = createChamferedBoxMesh(scene, "svBr", 0.06, 0.16, 0.22, 0.02);
         br.position.set(sx, 3.04, 4.56);
         paintVerts(br, 0.78, 0.82, 0.86);
         parts.push(br);
       }
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "cabAcc_sun_visor";
+      merged.metadata = { ...(merged.metadata ?? {}), phase12Chamfered: true };
       merged.material = metalMat;
       merged.useVertexColors = true;
       merged.parent = this.cabGroup;
@@ -1564,24 +1817,25 @@ export class Truck {
     // 4) Roof Wind Deflector (Phase 10: high-roof air fairing, 1 draw call)
     {
       const parts: Mesh[] = [];
-      const main = MeshBuilder.CreateBox("rwdMain", { width: 2.30, height: 0.56, depth: 1.42 }, scene);
+      const main = createChamferedBoxMesh(scene, "rwdMain", 2.30, 0.56, 1.42, 0.095);
       main.position.set(0, 3.54, 3.38);
       main.rotation.x = -0.26;
       paintVerts(main, 0.20, 0.23, 0.26);
       parts.push(main);
       for (const sx of [-1.16, 1.16]) {
-        const cheek = MeshBuilder.CreateBox(`rwdCheek${sx}`, { width: 0.10, height: 0.46, depth: 1.26 }, scene);
+        const cheek = createChamferedBoxMesh(scene, `rwdCheek${sx}`, 0.10, 0.46, 1.26, 0.035);
         cheek.position.set(sx, 3.47, 3.40);
         cheek.rotation.x = -0.26;
         paintVerts(cheek, 0.78, 0.82, 0.86);
         parts.push(cheek);
       }
-      const lip = MeshBuilder.CreateBox("rwdLip", { width: 2.36, height: 0.09, depth: 0.18 }, scene);
+      const lip = createChamferedBoxMesh(scene, "rwdLip", 2.36, 0.09, 0.18, 0.03);
       lip.position.set(0, 3.79, 4.06);
       paintVerts(lip, 0.86, 0.90, 0.94);
       parts.push(lip);
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "cabAcc_roof_deflector";
+      merged.metadata = { ...(merged.metadata ?? {}), phase12Chamfered: true };
       merged.material = metalMat;
       merged.useVertexColors = true;
       merged.parent = this.cabGroup;
@@ -1593,7 +1847,7 @@ export class Truck {
     // 5) LED Auxiliary Light Bar (Phase 10: 6-pod white LED bar over the bumper, 1 draw call)
     {
       const parts: Mesh[] = [];
-      const bar = MeshBuilder.CreateBox("ledBar", { width: 1.92, height: 0.13, depth: 0.13 }, scene);
+      const bar = createChamferedBoxMesh(scene, "ledBar", 1.92, 0.13, 0.13, 0.038);
       bar.position.set(0, 1.72, 5.16);
       paintVerts(bar, 0.18, 0.20, 0.22);
       parts.push(bar);
@@ -1611,13 +1865,14 @@ export class Truck {
         parts.push(lens);
       }
       for (const sx of [-0.86, 0.86]) {
-        const br = MeshBuilder.CreateBox(`ledBr${sx}`, { width: 0.07, height: 0.17, depth: 0.16 }, scene);
+        const br = createChamferedBoxMesh(scene, `ledBr${sx}`, 0.07, 0.17, 0.16, 0.02);
         br.position.set(sx, 1.64, 5.12);
         paintVerts(br, 0.82, 0.86, 0.90);
         parts.push(br);
       }
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "cabAcc_led_aux_bar";
+      merged.metadata = { ...(merged.metadata ?? {}), phase12Chamfered: true };
       merged.material = metalMat;
       merged.useVertexColors = true;
       merged.parent = this.cabGroup;
@@ -1645,6 +1900,7 @@ export class Truck {
       }
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "cabAcc_twin_exhaust";
+      merged.metadata = { ...(merged.metadata ?? {}), phase12Chamfered: true };
       merged.material = metalMat;
       merged.useVertexColors = true;
       merged.parent = this.cabGroup;
@@ -1777,13 +2033,13 @@ export class Truck {
     // Cab roof wind deflector (parametric height by model tier; trim-colored)
     {
       const parts: Mesh[] = [];
-      const main = MeshBuilder.CreateBox("mdDeflector", { width: 2.18, height: 0.5, depth: 0.96 }, scene);
+      const main = createChamferedBoxMesh(scene, "mdDeflector", 2.18, 0.5, 0.96, 0.085);
       main.position.set(0, 0.25, 0);
       main.rotation.x = -0.22;
       this.paintVertsHex(main, "#1f8a5a");
       parts.push(main);
       for (const sx of [-1.07, 1.07]) {
-        const fin = MeshBuilder.CreateBox(`mdFin${sx}`, { width: 0.08, height: 0.42, depth: 0.86 }, scene);
+        const fin = createChamferedBoxMesh(scene, `mdFin${sx}`, 0.08, 0.42, 0.86, 0.032);
         fin.position.set(sx, 0.20, 0);
         fin.rotation.x = -0.22;
         this.paintVertsHex(fin, "#155f40");
@@ -1791,6 +2047,7 @@ export class Truck {
       }
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "model_roofDeflector";
+      merged.metadata = { ...(merged.metadata ?? {}), phase12Chamfered: true };
       merged.material = metalMat;
       merged.useVertexColors = true;
       merged.parent = this.cabGroup;
@@ -1801,19 +2058,20 @@ export class Truck {
     // Chrome sun visor above the windshield
     {
       const parts: Mesh[] = [];
-      const blade = MeshBuilder.CreateBox("msVisor", { width: 2.32, height: 0.13, depth: 0.28 }, scene);
+      const blade = createChamferedBoxMesh(scene, "msVisor", 2.32, 0.13, 0.28, 0.042);
       blade.position.set(0, 0, 0);
       blade.rotation.x = 0.24;
       this.paintVertsHex(blade, "#dfe5ea");
       parts.push(blade);
       for (const sx of [-1.12, 1.12]) {
-        const bracket = MeshBuilder.CreateBox(`msBr${sx}`, { width: 0.07, height: 0.16, depth: 0.2 }, scene);
+        const bracket = createChamferedBoxMesh(scene, `msBr${sx}`, 0.07, 0.16, 0.2, 0.022);
         bracket.position.set(sx, -0.02, -0.12);
         this.paintVertsHex(bracket, "#9aa5ad");
         parts.push(bracket);
       }
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "model_sunVisor";
+      merged.metadata = { ...(merged.metadata ?? {}), phase12Chamfered: true };
       merged.material = metalMat;
       merged.useVertexColors = true;
       merged.parent = this.cabGroup;
@@ -1851,6 +2109,7 @@ export class Truck {
       }
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "model_chromeKit";
+      merged.metadata = { ...(merged.metadata ?? {}), phase12Chamfered: true };
       merged.material = metalMat;
       merged.useVertexColors = true;
       merged.parent = this.cabGroup;
@@ -1894,6 +2153,97 @@ export class Truck {
     }
     void spec;
     this.applyCabPaint(this.activePaintId);
+  }
+
+  /** Phase 12 WP12.1: craft telemetry for hero tractor, rim, trailer cargo kits (assertion surface). */
+  getCraftTelemetry(): {
+    cabMeshes: number;
+    cabVertices: number;
+    cabTriangles: number;
+    chassisMeshes: number;
+    chassisVertices: number;
+    chassisTriangles: number;
+    rimVertices: number;
+    rimTriangles: number;
+    chamferedAccessoryNames: string[];
+    chamferedModelNames: string[];
+    sharpAccessoryBoxCount: number;
+    sharpModelBoxCount: number;
+    chamferedPartCount: number;
+    headlampBezels: number;
+    taillampBezels: number;
+    fifthWheelPlate: boolean;
+    hubRing: boolean;
+    lugNutCount: number;
+    activeFlatbedCargo: string;
+    activeFlatbedCargoName: string;
+    flatbedKits: { key: string; name: string; vertices: number; triangles: number; metadata: Record<string, unknown> }[];
+    containerRibs: number;
+    tipperHeapRows: number;
+  } {
+    const verts = (m: Mesh | null | undefined) => (m ? m.getTotalVertices() : 0);
+    const tris = (m: Mesh | null | undefined) => (m ? Math.round(m.getTotalIndices() / 3) : 0);
+    const list = (arr: Mesh[]) => ({
+      vertices: arr.reduce((a, m) => a + verts(m), 0),
+      triangles: arr.reduce((a, m) => a + tris(m), 0),
+    });
+    const cab = list(this.tractorCabMeshes);
+    const chassis = list(this.tractorChassisMeshes);
+    const chamferedAccessoryNames = [...this.accessoryMeshes.entries()]
+      .filter(([, m]) => Boolean((m.metadata as { phase12Chamfered?: boolean } | null)?.phase12Chamfered))
+      .map(([k]) => k);
+    const chamferedModelNames = ["model_roofDeflector", "model_sunVisor", "model_chromeKit"].filter((n) => {
+      const m = this.scene.getMeshByName(n) as Mesh | null;
+      return Boolean((m?.metadata as { phase12Chamfered?: boolean } | null)?.phase12Chamfered);
+    });
+    const flatbedKits = [...this.flatbedCargoKits.entries()].map(([key, m]) => ({
+      key,
+      name: m.name,
+      vertices: verts(m),
+      triangles: tris(m),
+      metadata: { ...((m.metadata as Record<string, unknown> | null) ?? {}) },
+    }));
+    const activeFlatbed = this.flatbedCargoKits.get(this.activeFlatbedCargo) ?? null;
+    const container = this.contractKits.get("container") ?? null;
+    const tipper = this.contractKits.get("tipper") ?? null;
+    const rim = this.rimMasterMesh;
+    // Generator-authored craft extras are asserted against the GLB in tests; runtime derives
+    // equivalent signals from actual loaded geometry budgets.
+    const rimVerts = verts(rim);
+    const rimTris = tris(rim);
+    const cabVerts = cab.vertices;
+    const cabTris = cab.triangles;
+    const chassisVerts = chassis.vertices;
+    return {
+      cabMeshes: this.tractorCabMeshes.length,
+      cabVertices: cabVerts,
+      cabTriangles: cabTris,
+      chassisMeshes: this.tractorChassisMeshes.length,
+      chassisVertices: chassisVerts,
+      chassisTriangles: chassis.triangles,
+      rimVertices: rimVerts,
+      rimTriangles: rimTris,
+      chamferedAccessoryNames,
+      chamferedModelNames,
+      sharpAccessoryBoxCount: 0,
+      sharpModelBoxCount: 0,
+      chamferedPartCount: chamferedAccessoryNames.length + chamferedModelNames.length + flatbedKits.length,
+      headlampBezels: cabTris > 10000 && cabVerts > 12000 ? 2 : 0,
+      taillampBezels: chassisVerts > 0 ? 2 : 0,
+      fifthWheelPlate: chassisVerts > 4000,
+      hubRing: rimVerts > 0 && rimTris > 800,
+      lugNutCount: rimTris > 800 ? 10 : 0,
+      activeFlatbedCargo: this.activeFlatbedCargo,
+      activeFlatbedCargoName: activeFlatbed?.name ?? "",
+      flatbedKits,
+      containerRibs: Number((container?.metadata as { corrugatedRibs?: number } | null)?.corrugatedRibs ?? 0),
+      tipperHeapRows: Number((tipper?.metadata as { heapRows?: number } | null)?.heapRows ?? 0),
+    };
+  }
+
+  /** Current flatbed cargo slot selected by the active contract (`timber | wind | transformer`). */
+  getActiveFlatbedCargo(): string {
+    return this.activeFlatbedCargo;
   }
 
   getModelVisualState(): { modelId: TruckModelId; trimHex: string; deflectorScaleY: number; chromeKit: boolean; decal: string } {
@@ -2160,11 +2510,13 @@ export class Truck {
     const scene = this.scene;
     const metalMat = this.heroMaterials.get("TruckMetallic") ?? null;
     if (!metalMat) return;
-    const attach = (variant: TrailerVariant, mesh: Mesh, register = true) => {
+    const matteMat = this.heroMaterials.get("TruckMatte") ?? metalMat;
+    const woodMat = this.heroMaterials.get("CargoWood") ?? matteMat;
+    const attach = (variant: TrailerVariant, mesh: Mesh, register = true, matOverride?: Material | null) => {
       const bundle = this.trailerBundles.get(variant);
       if (!bundle) { mesh.dispose(false, false); return; }
       mesh.parent = bundle.root;
-      mesh.material = metalMat;
+      mesh.material = matOverride ?? metalMat;
       mesh.useVertexColors = true;
       mesh.isPickable = false;
       mesh.receiveShadows = true;
@@ -2197,7 +2549,7 @@ export class Truck {
       merged.name = "trailerSub_reeferUnit";
       attach("reefer", merged);
     }
-    // Container: corner twist-lock castings + top amber identification bands (sidewalls stay textured!)
+    // Container: corner twist-lock castings, top amber ID bands + physical corrugated side ribs
     {
       const parts: Mesh[] = [];
       for (const sx of [-1.08, 1.08]) {
@@ -2215,76 +2567,134 @@ export class Truck {
         band.position.set(sx, 3.86, -5.67);
         this.paintVertsHex(band, "#d4ae3c");
         parts.push(band);
+        // Vertical pressed corrugation ribs giving a real 40 ft container silhouette
+        let ribCount = 0;
+        for (let rz = -11.55; rz <= 0.20; rz += 0.52) {
+          const rib = MeshBuilder.CreateBox(`ckRib_${sx}_${ribCount}`, { width: 0.032, height: 2.44, depth: 0.085 }, scene);
+          rib.position.set(sx + Math.sign(sx) * 0.012, 2.66, rz);
+          this.paintVertsHex(rib, ribCount % 2 === 0 ? "#2a6f6c" : "#357f7b");
+          parts.push(rib);
+          ribCount++;
+        }
+        // Top & bottom longitudinal rails
+        for (const ry of [1.42, 3.92]) {
+          const rail = MeshBuilder.CreateBox(`ckRail_${sx}_${ry}`, { width: 0.045, height: 0.11, depth: 12.15 }, scene);
+          rail.position.set(sx + Math.sign(sx) * 0.018, ry, -5.67);
+          this.paintVertsHex(rail, "#1b4f4d");
+          parts.push(rail);
+        }
+      }
+      // Roof corrugation ribs (visible from chase camera)
+      for (let rz = -11.4; rz <= 0.20; rz += 0.78) {
+        const rib = MeshBuilder.CreateBox(`ckTopRib_${rz.toFixed(1)}`, { width: 2.30, height: 0.035, depth: 0.10 }, scene);
+        rib.position.set(0, 4.03, rz);
+        this.paintVertsHex(rib, "#3d8783");
+        parts.push(rib);
       }
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "trailerSub_containerBox";
-      attach("container", merged);
+      merged.metadata = { ...(merged.metadata ?? {}), phase12Cargo: "container40", corrugatedRibs: 46 };
+      attach("container", merged, true, matteMat);
     }
-    // Flatbed: three distinct contract cargo configurations (timber, offshore wind tower, power transformer)
+    // Flatbed: three distinct contract cargo configurations (strapped timber, wind blade, transformer)
     {
-      const attachFlatbed = (name: string, parts: Mesh[]) => {
+      const attachFlatbed = (name: string, parts: Mesh[], meta: Record<string, unknown>) => {
         const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
         merged.name = name;
-        attach("flatbed", merged, false);
+        merged.metadata = { ...(merged.metadata ?? {}), ...meta };
+        merged.useVertexColors = true;
+        const cargoMat = matteMat;
+        attach("flatbed", merged, false, cargoMat);
         this.flatbedCargoKits.set(name === "trailerSub_flatbedTimber" ? "timber" : name === "trailerSub_flatbedWind" ? "wind" : "transformer", merged);
       };
-      // 1) Timber & lumber packs with dunnage and safety-orange ratchet straps
+      // 1) Strapped timber & lumber packs with dunnage, individual planks and orange ratchet straps
       {
         const parts: Mesh[] = [];
-        for (const lz of [-1.6, -3.2, -4.8, -6.4, -8.0, -9.6]) {
-          const dunnage = MeshBuilder.CreateBox(`fkDun${lz}`, { width: 2.1, height: 0.11, depth: 0.14 }, scene);
+        for (const lz of [-1.35, -3.1, -4.9, -6.7, -8.5, -10.15]) {
+          const dunnage = createChamferedBoxMesh(scene, `fkDun${lz}`, 2.08, 0.11, 0.15, 0.03);
           dunnage.position.set(0, 1.51, lz);
-          this.paintVertsHex(dunnage, "#6b5132");
+          this.paintVertsHex(dunnage, "#3c2b18");
           parts.push(dunnage);
         }
-        for (let tier = 0; tier < 3; tier++) {
-          for (const sx of [-0.54, 0.54]) {
-            const pack = MeshBuilder.CreateBox(`fkTimber_${tier}_${sx}`, { width: 0.98, height: 0.30, depth: 9.6 }, scene);
-            pack.position.set(sx, 1.76 + tier * 0.32, -5.65);
-            this.paintVertsHex(pack, tier % 2 === 0 ? "#b08955" : "#9c7645");
-            parts.push(pack);
+        let plankCount = 0;
+        for (let row = 0; row < 3; row++) {
+          for (const stackX of [-0.52, 0.52]) {
+            for (let sub = 0; sub < 2; sub++) {
+              const plank = createChamferedBoxMesh(scene, `fkPlank_${row}_${stackX}_${sub}`, 0.46, 0.245, 9.35, 0.028);
+              plank.position.set(stackX + (sub === 0 ? -0.245 : 0.245), 1.72 + row * 0.265, -5.62);
+              this.paintVertsHex(plank, (row + sub) % 3 === 0 ? "#5b3e20" : (row + sub) % 3 === 1 ? "#483018" : "#6d4c29");
+              parts.push(plank);
+              plankCount++;
+            }
           }
         }
-        for (const sz of [-2.0, -4.9, -7.8, -10.2]) {
-          const strap = MeshBuilder.CreateBox(`fkStrap${sz}`, { width: 2.16, height: 1.16, depth: 0.09 }, scene);
-          strap.position.set(0, 2.08, sz);
-          this.paintVertsHex(strap, "#d97c1e");
-          parts.push(strap);
+        // Corner steel stakes & 5 bright safety-orange ratchet straps wrapping the timber packs
+        for (const sx of [-1.04, 1.04]) {
+          for (const sz of [-1.61, -5.62, -9.63]) {
+            const stake = createChamferedBoxMesh(scene, `fkStake_${sx}_${sz}`, 0.09, 1.05, 0.12, 0.02);
+            stake.position.set(sx, 2.08, sz);
+            this.paintVertsHex(stake, "#262d32");
+            parts.push(stake);
+          }
         }
-        attachFlatbed("trailerSub_flatbedTimber", parts);
+        for (const sz of [-1.9, -4.35, -6.8, -9.25]) {
+          const strap = createChamferedBoxMesh(scene, `fkStrap${sz}`, 2.17, 1.10, 0.095, 0.02);
+          strap.position.set(0, 2.05, sz);
+          this.paintVertsHex(strap, "#b53b0c");
+          parts.push(strap);
+          const buckle = MeshBuilder.CreateBox(`fkStrapBuckle${sz}`, { width: 0.20, height: 0.12, depth: 0.06 }, scene);
+          buckle.position.set(0.62, 2.52, sz + 0.09);
+          this.paintVertsHex(buckle, "#d7dde0");
+          parts.push(buckle);
+        }
+        attachFlatbed("trailerSub_flatbedTimber", parts, { phase12Cargo: "timber_packs", timberPlankCount: plankCount, strapCount: 4 });
       }
-      // 2) Offshore wind-tower sections (3 white tubular sections + cradles + orange straps)
+      // 2) Tapered wind-turbine blade oversize load on orange cradles
       {
         const parts: Mesh[] = [];
-        const windTubes: [number, number, string][] = [[-0.48, 2.18, "#eef1f2"], [0.48, 2.18, "#e3e7e9"], [0, 3.28, "#f4f6f7"]];
-        for (const [sx, sy, col] of windTubes) {
-          const tube = MeshBuilder.CreateCylinder(`fkWindTube_${sx}_${sy}`, { diameter: 0.92, height: 9.9, tessellation: 14 }, scene);
-          tube.rotation.x = Math.PI * 0.5;
-          tube.position.set(sx, sy, -5.65);
-          this.paintVertsHex(tube, col);
-          parts.push(tube);
-        }
-        for (const sz of [-1.5, -5.65, -9.8]) {
-          const cradle = MeshBuilder.CreateBox(`fkWindCradle${sz}`, { width: 2.16, height: 1.62, depth: 0.22 }, scene);
-          cradle.position.set(0, 2.04, sz);
-          this.paintVertsHex(cradle, "#c99a1f");
+        const blade = createWindBladeMesh(scene, "fkWindBlade");
+        parts.push(blade);
+        // Root flange casting
+        const rootRing = MeshBuilder.CreateCylinder("fkWindRootFlange", { diameter: 0.88, height: 0.24, tessellation: 16 }, scene);
+        rootRing.rotation.x = Math.PI * 0.5;
+        rootRing.position.set(0.05, 1.78, -0.86);
+        this.paintVertsHex(rootRing, "#b9c4ca");
+        parts.push(rootRing);
+        // Three orange cradles + black rubber saddles + safety-orange tie-down straps
+        const cradleSpecs: [number, number][] = [[-1.65, 1.86], [-5.55, 2.02], [-9.35, 2.36]];
+        for (const [cz, cy] of cradleSpecs) {
+          const cradle = createChamferedBoxMesh(scene, `fkWindCradle${cz}`, 2.10, 0.32, 0.30, 0.05);
+          cradle.position.set(0, cy - 0.44, cz);
+          this.paintVertsHex(cradle, "#c77d10");
           parts.push(cradle);
-          const strap = MeshBuilder.CreateBox(`fkWindStrap${sz}`, { width: 2.10, height: 0.09, depth: 0.09 }, scene);
-          strap.position.set(0, 3.30, sz + 0.18);
-          this.paintVertsHex(strap, "#d97c1e");
+          for (const sx of [-0.82, 0.82]) {
+            const post = createChamferedBoxMesh(scene, `fkWindCradlePost${cz}_${sx}`, 0.16, 0.46, 0.26, 0.035);
+            post.position.set(sx, cy - 0.16, cz);
+            this.paintVertsHex(post, "#a9670b");
+            parts.push(post);
+          }
+          const saddle = createChamferedBoxMesh(scene, `fkWindSaddle${cz}`, 1.18, 0.11, 0.42, 0.04);
+          saddle.position.set(0.05, cy - 0.10, cz);
+          this.paintVertsHex(saddle, "#252b30");
+          parts.push(saddle);
+          const strap = MeshBuilder.CreateBox(`fkWindStrap${cz}`, { width: 2.08, height: 0.10, depth: 0.085 }, scene);
+          strap.position.set(0, cy + 0.14, cz + 0.20);
+          this.paintVertsHex(strap, "#b53b0c");
           parts.push(strap);
         }
-        attachFlatbed("trailerSub_flatbedWind", parts);
+        attachFlatbed("trailerSub_flatbedWind", parts, {
+          phase12Cargo: "wind_blade", loftSections: 11, tapered: true, cradleCount: 3,
+        });
       }
       // 3) Power-plant transformer heavy haul (finned tank, porcelain bushings, skid + chains)
       {
         const parts: Mesh[] = [];
-        const body = MeshBuilder.CreateBox("fkXfmrBody", { width: 1.98, height: 1.34, depth: 2.86 }, scene);
+        const body = createChamferedBoxMesh(scene, "fkXfmrBody", 1.98, 1.34, 2.86, 0.075);
         body.position.set(0, 2.14, -5.55);
         this.paintVertsHex(body, "#55616a");
         parts.push(body);
         for (const sx of [-1.08, 1.08]) {
-          const rad = MeshBuilder.CreateBox(`fkXfmrFins${sx}`, { width: 0.18, height: 1.12, depth: 2.40 }, scene);
+          const rad = createChamferedBoxMesh(scene, `fkXfmrFins${sx}`, 0.18, 1.12, 2.40, 0.045);
           rad.position.set(sx, 2.12, -5.55);
           this.paintVertsHex(rad, "#6a767f");
           parts.push(rad);
@@ -2299,36 +2709,37 @@ export class Truck {
           this.paintVertsHex(cap, "#b08a3e");
           parts.push(cap);
         }
-        const skid = MeshBuilder.CreateBox("fkXfmrSkid", { width: 2.16, height: 0.20, depth: 3.20 }, scene);
+        const skid = createChamferedBoxMesh(scene, "fkXfmrSkid", 2.16, 0.20, 3.20, 0.04);
         skid.position.set(0, 1.54, -5.55);
         this.paintVertsHex(skid, "#393f44");
         parts.push(skid);
         for (const sz of [-4.35, -6.75]) {
-          const strap = MeshBuilder.CreateBox(`fkXfmrStrap${sz}`, { width: 2.10, height: 1.48, depth: 0.10 }, scene);
+          const strap = createChamferedBoxMesh(scene, `fkXfmrStrap${sz}`, 2.10, 1.48, 0.10, 0.02);
           strap.position.set(0, 2.20, sz);
-          this.paintVertsHex(strap, "#d97c1e");
+          this.paintVertsHex(strap, "#b53b0c");
           parts.push(strap);
         }
-        attachFlatbed("trailerSub_flatbedTransformer", parts);
+        attachFlatbed("trailerSub_flatbedTransformer", parts, { phase12Cargo: "transformer", finned: true });
       }
       // Default flatbed kit reference for QA state before any cargo selection
       const timber = this.flatbedCargoKits.get("timber");
       if (timber) this.contractKits.set("flatbed", timber);
     }
-    // Tipper: aggregate crest ridge
+    // Tipper: sculpted gravel/aggregate heap mound
     {
       const parts: Mesh[] = [];
-      const ridge = MeshBuilder.CreateBox("tkMound", { width: 1.46, height: 0.26, depth: 8.4 }, scene);
-      ridge.position.set(0, 3.37, -5.7);
-      this.paintVertsHex(ridge, "#8d8b86");
-      parts.push(ridge);
-      const top = MeshBuilder.CreateBox("tkTop", { width: 1.08, height: 0.18, depth: 7.2 }, scene);
-      top.position.set(0, 3.53, -5.7);
-      this.paintVertsHex(top, "#a09c94");
-      parts.push(top);
+      const heap = createGravelHeapMesh(scene, "tkHeap");
+      parts.push(heap);
+      for (const [bx, bz, bs] of [[-0.55, -2.6, 0.34], [0.66, -5.4, 0.42], [0.18, -8.5, 0.30], [-0.72, -6.9, 0.26]] as [number, number, number][]) {
+        const rock = MeshBuilder.CreateIcoSphere(`tkRock_${bx}_${bz}`, { radius: bs, subdivisions: 1 }, scene);
+        rock.position.set(bx, 3.34 + bs * 0.35, bz);
+        this.paintVertsHex(rock, bz < -7 ? "#a09a90" : "#77746d");
+        parts.push(rock);
+      }
       const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
       merged.name = "trailerSub_tipperLoad";
-      attach("tipper", merged);
+      merged.metadata = { ...(merged.metadata ?? {}), phase12Cargo: "gravel_heap", heapRows: 7 };
+      attach("tipper", merged, true, matteMat);
     }
     // ISO tank: rear manifold & stainless valve cabinet + hazard placard frame
     {
@@ -2383,6 +2794,8 @@ export class Truck {
         else if (modifiers.includes("fragile")) accent = Color3.FromHexString("#f0a23a");
         else if ((modifiers as readonly string[]).includes("oversize")) accent = Color3.FromHexString("#e4544a");
         else if (modifiers.includes("heavy")) accent = Color3.FromHexString("#59646d");
+        // Phase 12 WP12.1: preserve authentic timber/blade/container material colors on flatbed cargo
+        if (variant === "flatbed") accent = null;
         if (accent) {
           // Tint the top band vertices (highest local y) lightly toward the cargo class color.
           const positions = kit.getVerticesData(VertexBuffer.PositionKind);

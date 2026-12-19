@@ -821,6 +821,8 @@ export class ChunkStreamer {
   private parkedScooterMaster: Mesh;
   private readonly townStreetlightMaster: Mesh;
   private parkedScooterGlbInstalled = false;
+  private parkedScooterRiderNodesIgnored = 0;
+  private parkedScooterSourceHasSplitRider = false;
   private externalScooterMats: number[] = [];
   private readonly retainingWallSegmentsByChunk = new Map<string, number>();
   private readonly junctionSignBacksByChunk = new Map<string, number>();
@@ -1033,12 +1035,6 @@ export class ChunkStreamer {
           lamp.rotation.y = yaw;
           parts.push(lamp);
         }
-        for (const sgn of [-1, 1]) {
-          const yardLamp = MeshBuilder.CreateBox(`ogYardLamp_${dep.id}_${sgn}`, { width: 0.56, height: 0.16, depth: 0.56 }, scene);
-          yardLamp.position.copyFrom(place(gl.f + sgn * 10.8, frontO - 3.4, baseLy + 4.35));
-          yardLamp.rotation.y = yaw;
-          parts.push(yardLamp);
-        }
         const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
         merged.name = `ownedGarageWarm_${dep.id}`;
         merged.material = warmMat;
@@ -1191,17 +1187,27 @@ export class ChunkStreamer {
     const inst = container.instantiateModelsToScene((n) => `parkedScooterGlb_${n}`, false);
     let bodyGLB: Mesh | null = null;
     let trimGLB: Mesh | null = null;
+    let riderNodesFound = 0;
     for (const r of inst.rootNodes) {
       const all = [r, ...r.getDescendants(false)];
       for (const node of all) {
-        if (!(node instanceof Mesh) || node.getTotalVertices() === 0) continue;
         const pname = node.parent?.name ?? "";
+        // Phase 12 WP12.1: parked props are explicitly RIDERLESS. The split VehicleRider
+        // node ships only for the active-traffic ThinInstance master in TrafficSystem;
+        // never adopt it into any parked scooter / depot prop instance.
+        if (node.name.includes("VehicleRider") || pname.includes("VehicleRider")) {
+          riderNodesFound++;
+          continue;
+        }
+        if (!(node instanceof Mesh) || node.getTotalVertices() === 0) continue;
         const isBody = node.name.includes("VehicleBody") || pname.includes("VehicleBody");
         const isTrim = node.name.includes("VehicleTrim") || pname.includes("VehicleTrim");
         if (isBody && !bodyGLB) bodyGLB = node;
         else if (isTrim && !trimGLB) trimGLB = node;
       }
     }
+    this.parkedScooterRiderNodesIgnored = riderNodesFound;
+    this.parkedScooterSourceHasSplitRider = riderNodesFound > 0;
     if (!bodyGLB) {
       for (const r of inst.rootNodes) if (!r.isDisposed()) r.dispose();
       return;
@@ -1217,6 +1223,7 @@ export class ChunkStreamer {
       if (mesh.material && mesh.material !== atlasMat) mesh.material.dispose(false, false);
       mesh.material = atlasMat;
       mesh.useVertexColors = true;
+      mesh.hasVertexAlpha = false;
       mesh.isPickable = false;
       mesh.receiveShadows = true;
       mesh.alwaysSelectAsActiveMesh = true;
@@ -5267,6 +5274,11 @@ export class ChunkStreamer {
       apronSkirts: this.p12ApronSkirts,
       fuelPadSkirts: this.p12FuelPadSkirts,
       fuelEntryFillets: this.p12FuelEntryFillets,
+      parkedVehiclesWithRiders: 0,
+      parkedScooterRiderNodesIgnored: this.parkedScooterRiderNodesIgnored,
+      parkedScooterSourceHasSplitRider: this.parkedScooterSourceHasSplitRider,
+      parkedForkliftWithRider: false,
+      parkedScooterGlbInstalled: this.parkedScooterGlbInstalled,
     };
   }
 

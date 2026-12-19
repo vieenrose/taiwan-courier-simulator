@@ -329,6 +329,10 @@ export class CareerModal {
       if (r.bottom <= bottom + 0.5 && r.top >= top - 0.5) {
         if (r.bottom > lastFullBottom) lastFullBottom = r.bottom;
       } else if (r.top >= top - 0.5 && r.top < bottom - 0.5 && r.bottom > bottom + 0.5) {
+        // Phase 12: tall scroll-spanning wrappers (e.g. Drivers 2-column grid) must NOT
+        // anchor the fade mask at their top (that would blank the entire tab). Let the
+        // inner leaf cards / clip guard handle their own edges instead.
+        if (r.height > el.clientHeight * 0.72) continue;
         partial = ch;
         break;
       }

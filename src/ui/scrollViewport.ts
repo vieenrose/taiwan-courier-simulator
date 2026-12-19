@@ -62,14 +62,22 @@ export function installScrollClipGuard(container: HTMLElement | null, itemSelect
       return { top: r.top, bottom: r.bottom };
     });
     const result = computeClippedScrollItems(rects, box.top, box.bottom, 1.0);
-    const hiddenSet = new Set(result.hidden);
+    // Never hide a tall scroll-owning row/card that is taller than the viewport itself:
+    // it legitimately spans the viewport while the user scrolls through its content.
+    const viewportH = box.height;
+    const hiddenSet = new Set(
+      result.hidden.filter((idx) => {
+        const h = rects[idx].bottom - rects[idx].top;
+        return h <= Math.max(40, viewportH - 8);
+      }),
+    );
     // Do not hide when the container itself is not visible (modal closed).
     const modalVisible = box.height > 20 && box.width > 20;
     items.forEach((el, idx) => {
       if (modalVisible && hiddenSet.has(idx)) el.setAttribute("data-clip-hidden", "1");
       else el.removeAttribute("data-clip-hidden");
     });
-    return result;
+    return { hidden: [...hiddenSet], visible: result.visible };
   };
   let raf = 0;
   const schedule = () => {
