@@ -10,6 +10,10 @@ import {
   Vector3,
   AbstractMesh,
   Camera,
+  PostProcess,
+  Effect,
+  HemisphericLight,
+  DirectionalLight,
 } from "@babylonjs/core";
 import { QUALITY, IS_LOW, type Quality } from "../quality";
 import type { Truck } from "../truck";
@@ -90,6 +94,34 @@ interface MirrorChannel {
   refreshCount: number;
 }
 
+// Phase 13 WP13.1: tone-mapped exposure boost for night RTT mirror cameras.
+if (typeof Effect !== "undefined" && !Effect.ShadersStore["mirrorTonemapFragmentShader"]) {
+  Effect.ShadersStore["mirrorTonemapFragmentShader"] = `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D textureSampler;
+uniform float uExposure;
+uniform float uNight;
+uniform float uRain;
+vec3 acesFilm(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+void main() {
+  vec4 c = texture2D(textureSampler, vUV);
+  vec3 col = c.rgb;
+  // Lift minimum night ambient floor so mirror rectangles never read black.
+  col += vec3(0.004, 0.006, 0.010) * uNight;
+  col *= uExposure;
+  // Soft shoulder exposure roll-off (kept gentle so night mirrors stay moonlit, not daylight).
+  col = col / (1.0 + col * 0.34);
+  col = acesFilm(col * 0.92);
+  // Moon/sodium tint slightly cool, restrained to avoid neon mirrors.
+  col = mix(col, col * vec3(0.92, 0.97, 1.08), uNight * 0.35);
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+}
+
 export interface MirrorPixelStats {
   id: MirrorChannelId;
   width: number;
@@ -134,6 +166,14 @@ export class MirrorSystem {
 
   private readonly tmpPos = new Vector3();
   private readonly tmpTgt = new Vector3();
+  // Phase 13 WP13.1 night mirror exposure & light-list state
+  private nightFactor = 0;
+  private rainIntensity = 0;
+  private mirrorExposure = 1;
+  private ambientFloor = 0;
+  private envFloor = 0;
+  private nightLightBoxSize = 0;
+  private readonly mirrorPostProcesses: PostProcess[] = [];
 
   constructor(scene: Scene, truck: Truck, world: World, mainCamera: Camera) {
     this.scene = scene;
@@ -232,14 +272,72 @@ export class MirrorSystem {
       // Staggered manual scheduling: only the 1 channel picked each frame is placed in scene.customRenderTargets!
       rtt.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONEVERYFRAME;
 
+      // Phase 13 WP13.1: tone-mapped exposure boost + minimum ambient floor during
+      // night RTT passes so side mirrors reflect readable lit road/trailer instead of black.
+      const pp = new PostProcess(
+        `mirrorTonemap_${s.id}`,
+        "mirrorTonemap",
+        ["uExposure", "uNight", "uRain"],
+        null,
+        1.0,
+        cam,
+        Texture.BILINEAR_SAMPLINGMODE,
+        this.scene.getEngine(),
+        false,
+      );
+      pp.onApplyObservable.add((effect) => {
+        effect.setFloat("uExposure", this.mirrorExposure);
+        effect.setFloat("uNight", this.nightFactor);
+        effect.setFloat("uRain", this.rainIntensity);
+      });
+      rtt.addPostProcess(pp);
+      rtt.useCameraPostProcesses = false;
+      this.mirrorPostProcesses.push(pp);
+
       // Disable expensive shadow sampling inside RTT mirror passes (keeps mirrors fast & crisp!)
       let prevShadows = true;
+      let prevAmbientR = 0, prevAmbientG = 0, prevAmbientB = 0;
+      let prevEnv = 0, prevHemi = 0, prevSun = 0;
+      const hemi = this.scene.lights.find((l) => l instanceof HemisphericLight) as HemisphericLight | undefined;
+      const sun = this.scene.lights.find((l) => l instanceof DirectionalLight) as DirectionalLight | undefined;
+      const lightList: string[] = [];
       rtt.onBeforeRenderObservable.add(() => {
         prevShadows = this.scene.shadowsEnabled;
         this.scene.shadowsEnabled = false;
+        prevAmbientR = this.scene.ambientColor.r;
+        prevAmbientG = this.scene.ambientColor.g;
+        prevAmbientB = this.scene.ambientColor.b;
+        prevEnv = this.scene.environmentIntensity;
+        prevHemi = hemi?.intensity ?? 0;
+        prevSun = sun?.intensity ?? 0;
+        lightList.length = 0;
+        const n = Math.max(0, Math.min(1, this.nightFactor));
+        const exp = 1.0 + n * 0.45 + Math.min(1, this.rainIntensity) * 0.06;
+        this.mirrorExposure = exp;
+        this.ambientFloor = Math.max(prevAmbientR, 0.010 + 0.032 * n);
+        this.envFloor = Math.max(prevEnv, 0.05 + 0.07 * n);
+        if (n > 0.04) {
+          this.scene.ambientColor.set(
+            Math.max(prevAmbientR, 0.015 * n + 0.010),
+            Math.max(prevAmbientG, 0.021 * n + 0.012),
+            Math.max(prevAmbientB, 0.032 * n + 0.016),
+          );
+          this.scene.environmentIntensity = Math.max(prevEnv, 0.05 + 0.06 * n);
+          if (hemi) hemi.intensity = Math.max(prevHemi, 0.085 + 0.05 * n);
+          if (sun) sun.intensity = Math.max(prevSun, 0.18 + 0.06 * n);
+        }
+        // Attach night-active light list (hemi + moon/sun + truck headlights) for the RTT pass.
+        for (const l of this.scene.lights) {
+          if (l.isEnabled() && (l.intensity > 0.02 || l === hemi || l === sun)) lightList.push(l.name);
+        }
+        this.nightLightBoxSize = lightList.length;
       });
       rtt.onAfterRenderObservable.add(() => {
         this.scene.shadowsEnabled = prevShadows;
+        this.scene.ambientColor.set(prevAmbientR, prevAmbientG, prevAmbientB);
+        this.scene.environmentIntensity = prevEnv;
+        if (hemi) hemi.intensity = prevHemi;
+        if (sun) sun.intensity = prevSun;
       });
 
       // Physical 3D mirror glass plane mounted right inside coe-tractor.glb mirror housing
@@ -355,7 +453,16 @@ export class MirrorSystem {
     photoMode: boolean;
     started: boolean;
     nowMs: number;
+    nightFactor?: number;
+    rainIntensity?: number;
   }): void {
+    if (typeof opts.nightFactor === "number" && Number.isFinite(opts.nightFactor)) {
+      this.nightFactor = Math.max(0, Math.min(1, opts.nightFactor));
+    }
+    if (typeof opts.rainIntensity === "number" && Number.isFinite(opts.rainIntensity)) {
+      this.rainIntensity = Math.max(0, Math.min(1, opts.rainIntensity));
+    }
+    this.mirrorExposure = 1.0 + this.nightFactor * 0.45 + this.rainIntensity * 0.06;
     const showHud = opts.started && !opts.photoMode && this.hudMode !== "off";
     const need3DMirrors = this.config.enabled3D && (opts.cameraMode === "cab" || opts.cameraMode === "leanout");
     const needAnyRtt = opts.started && (need3DMirrors || showHud);
@@ -414,6 +521,17 @@ export class MirrorSystem {
     const worldMeshes = this.world.getMirrorRenderList(this.truck.x, this.truck.z);
     const rigMeshes = this.truck.getMirrorReflectableMeshes();
     const combined: AbstractMesh[] = [...worldMeshes, ...rigMeshes];
+    // Phase 13 WP13.1: at night, attach night-active emissive light meshes (streetlamps,
+    // AI traffic headlights/tail-lights, tunnel lamps) to the RTT render list so mirrors
+    // reflect the glowing night road instead of empty black glass.
+    if (this.nightFactor > 0.18) {
+      const wl = (this.world as unknown as { getNightLightMeshes?: () => AbstractMesh[] }).getNightLightMeshes?.() ?? [];
+      const tl = (this.truck as unknown as { getNightLightMeshes?: () => AbstractMesh[] }).getNightLightMeshes?.() ?? [];
+      const seen = new Set(combined);
+      for (const m of [...wl, ...tl]) {
+        if (m && !m.isDisposed() && m.isEnabled() && !seen.has(m)) { combined.push(m); seen.add(m); }
+      }
+    }
     this.lastRenderListSize = combined.length;
 
     for (const ch of this.channels.values()) {
@@ -521,6 +639,15 @@ export class MirrorSystem {
       refreshCounts: counts,
       resolutionScale: this.resolutionScale,
       drawDistance: this.drawDistance,
+      nightFactor: +this.nightFactor.toFixed(3),
+      rainIntensity: +this.rainIntensity.toFixed(3),
+      mirrorExposure: +this.mirrorExposure.toFixed(3),
+      minAmbientFloor: +this.ambientFloor.toFixed(3),
+      minEnvFloor: +this.envFloor.toFixed(3),
+      nightActiveLightCount: this.nightLightBoxSize,
+      nightLightListAttached: this.nightFactor > 0.18,
+      tonemappedExposure: this.mirrorPostProcesses.length > 0,
+      postProcessCount: this.mirrorPostProcesses.length,
     };
   }
 
@@ -587,6 +714,8 @@ export class MirrorSystem {
       ch.camera.dispose();
       ch.plane3D.dispose(false, true);
     }
+    for (const pp of this.mirrorPostProcesses) pp.dispose();
+    this.mirrorPostProcesses.length = 0;
     this.channels.clear();
     this.hudLeftPlane?.dispose();
     this.hudRightPlane?.dispose();

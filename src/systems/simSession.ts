@@ -1968,11 +1968,14 @@ export class SimSession {
 
     // Step 3D RTT side/wide mirrors & F2 Virtual HUD mirrors (strictly <= 1 RTT pass/frame!)
     const nowMs = performance.now();
+    const atmoForMirror = this.deps.renderPipeline.getAtmosphere();
     this.deps.mirrorSystem.update({
       cameraMode: cameraRig.getMode(),
       photoMode: this.photoMode,
       started: this.started,
       nowMs,
+      nightFactor: Math.max(0, 1 - atmoForMirror.dayFactor * 1.25),
+      rainIntensity: this.deps.renderPipeline.getRainIntensity(),
     });
 
     renderPipeline.update(truck.x, truck.z, nowMs, truck.y, this.inTunnelNow, dt, this.tunnelFactorNow);
@@ -2364,6 +2367,23 @@ export class SimSession {
         fuelStations: Array.from(world.chunkStreamer.fuelDebug.entries()).map(([id, v]) => ({ id, ...v })),
       },
       phase12: world.getPhase12Stats(),
+      phase13: (() => {
+        const base = world.getPhase13Stats(this.deps.mirrorSystem.getTelemetry()) as Record<string, unknown>;
+        const atmo = renderPipeline.getAtmosphere();
+        const skyMat = renderPipeline.skyRig?.material.albedoColor;
+        return {
+          ...base,
+          tunnelSky: {
+            skyDayFactor: +atmo.dayFactor.toFixed(3),
+            tunnelFactor: +renderPipeline.getTunnelFactor().toFixed(3),
+            exposure: +(renderPipeline.defaultPipeline?.imageProcessing.exposure ?? 1).toFixed(3),
+            skyAlbedoLuma: skyMat ? +(skyMat.r * 0.299 + skyMat.g * 0.587 + skyMat.b * 0.114).toFixed(3) : 0,
+            horizonLuma: +(atmo.horizonColor.r * 0.299 + atmo.horizonColor.g * 0.587 + atmo.horizonColor.b * 0.114).toFixed(3),
+            cliffDaylightLift: +(0.105 + 0.42 * atmo.dayFactor).toFixed(3),
+            daylightCliffFill: true,
+          },
+        };
+      })(),
       craft: this.deps.truck.getCraftTelemetry(),
       phase11: {
         chunk: world.chunkStreamer.getPhase11Stats(),

@@ -5258,6 +5258,26 @@ export class ChunkStreamer {
     return purged;
   }
 
+  /** Phase 13 WP13.1: night-active emissive light meshes for RTT mirror render lists. */
+  getNightLightMeshes(): Mesh[] {
+    const out: Mesh[] = [];
+    if (this.streetlampGlowMaster.isEnabled()) out.push(this.streetlampGlowMaster);
+    for (const m of this.tunnelCullMeshes) {
+      if (m && !m.isDisposed() && m.isEnabled() && /tunnelLights|tunnelLightPools/.test(m.name)) out.push(m);
+    }
+    return out;
+  }
+
+  /** Phase 13 consolidated telemetry hook (extended in WP13.2/WP13.3). */
+  getPhase13Stats(): Record<string, unknown> {
+    return {
+      seamStepM: +this.p12SeamStepM.toFixed(5),
+      rampMaxStepM: +this.p12RampMaxStepM.toFixed(4),
+      utilityWallSupportLoops: this.p13UtilityWallSupportLoops,
+      portOfficeFlatShaded: this.p13PortOfficeFlatShaded,
+    };
+  }
+
   /** Phase 12 WP12.2 consolidated telemetry for verification & tests. */
   getPhase12Stats() {
     const legacyShedPurgedNow = this.purgeLegacyShedMeshes();

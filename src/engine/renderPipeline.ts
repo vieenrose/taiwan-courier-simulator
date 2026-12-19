@@ -535,6 +535,8 @@ export async function createRenderPipeline(
         : defaultPipeline.imageProcessing.exposure + (targetExp - defaultPipeline.imageProcessing.exposure) * 0.15;
     }
 
+    // Phase 13 WP13.1: expose daylight factor to terrain cliff daylight-fill shader.
+    (scene as unknown as { __ttsDayFill?: number }).__ttsDayFill = day * (1 - tunnelBlend * 0.12);
     if (skyRig) {
       skyRig.update(timeOfDayHours, rain, curAtmo);
     }

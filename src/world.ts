@@ -31,7 +31,7 @@ import type {
   RoadRouteCode,
 } from "./world/roadGraph";
 import { isGuardrailGapped } from "./world/roadMeshBuilder";
-import { setSurfaceWetness } from "./engine/wetSurfaces";
+import { setSurfaceWetness, getWetSurfaceTelemetry } from "./engine/wetSurfaces";
 import type { SkyAtmosphereState } from "./sky";
 import { TerrainField } from "./world/terrainField";
 import { buildOceanSystem, type OceanSystem } from "./world/oceanSystem";
@@ -926,6 +926,38 @@ export class World implements IWorldMap {
       garageLotDepots: this.chunkStreamer.getGarageLotDepots().sort(),
       garages: this.chunkStreamer.getGarageOverlayState(),
       trafficRider: this.trafficSystem.getRiderTelemetry(),
+    };
+  }
+
+  /** Phase 13 WP13.1: night-active emissive meshes attached to RTT mirror passes. */
+  getNightLightMeshes(): import("@babylonjs/core").AbstractMesh[] {
+    const out: import("@babylonjs/core").AbstractMesh[] = [];
+    const cs = (this.chunkStreamer as unknown as { getNightLightMeshes?: () => import("@babylonjs/core").AbstractMesh[] }).getNightLightMeshes?.() ?? [];
+    const ts = (this.trafficSystem as unknown as { getNightLightMeshes?: () => import("@babylonjs/core").AbstractMesh[] }).getNightLightMeshes?.() ?? [];
+    for (const m of [...cs, ...ts]) if (m && !m.isDisposed() && m.isEnabled()) out.push(m);
+    return out;
+  }
+
+  /** Phase 13 consolidated telemetry (WP13.1/13.2/13.3). */
+  getPhase13Stats(mirrors?: Record<string, unknown>) {
+    const chunk = this.chunkStreamer as unknown as { getPhase13Stats?: () => Record<string, unknown> };
+    const base = chunk.getPhase13Stats?.() ?? {};
+    return {
+      ...base,
+      mirrors: mirrors ?? {},
+      wetSurfaces: getWetSurfaceTelemetry(this.scene),
+      ocean: (this.ocean as unknown as { getStats?: () => Record<string, unknown> }).getStats?.() ?? {},
+      nightLightMeshCount: this.getNightLightMeshes().length,
+      tunnelSky: (() => {
+        const a = this.lastAtmosphere;
+        return {
+          skyDayFactor: a ? +a.dayFactor.toFixed(3) : 0,
+          tunnelFactor: a ? +(1 - a.dayFactor).toFixed(3) : 0,
+          skyTintLuma: a ? +(a.skyTint.r * 0.299 + a.skyTint.g * 0.587 + a.skyTint.b * 0.114).toFixed(3) : 0,
+          horizonLuma: a ? +(a.horizonColor.r * 0.299 + a.horizonColor.g * 0.587 + a.horizonColor.b * 0.114).toFixed(3) : 0,
+          cliffDaylightLift: a ? +(0.07 + 0.22 * a.dayFactor).toFixed(3) : 0,
+        };
+      })(),
     };
   }
 

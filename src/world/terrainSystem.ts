@@ -305,11 +305,13 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
       ubo: [
         { name: "uHazeColor", size: 3, type: "vec3" },
         { name: "uTime", size: 1, type: "float" },
+        { name: "uDayFill", size: 1, type: "float" },
       ],
       fragment: `
         #ifdef TAIWAN_TERRAIN_SPLAT
           uniform vec3 uHazeColor;
           uniform float uTime;
+          uniform float uDayFill;
         #endif
       `,
     };
@@ -319,6 +321,8 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
     const fc = this.sceneRef.fogColor ?? new Color3(0.68, 0.78, 0.86);
     uniformBuffer.updateColor3("uHazeColor", fc);
     uniformBuffer.updateFloat("uTime", performance.now() / 1000);
+    const dayFill = (this.sceneRef as unknown as { __ttsDayFill?: number }).__ttsDayFill ?? 1;
+    uniformBuffer.updateFloat("uDayFill", dayFill);
     const eff = this._material.getEffect();
     if (eff) {
       eff.setTexture("uGrassSampler", this.grassTex);
@@ -523,11 +527,22 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_BEFORE_FOG: `
         #ifdef TAIWAN_TERRAIN_SPLAT
           float distCam = length(vPositionW - vEyePosition.xyz);
+          // Phase 13 WP13.1/13.3: daylight sky-bounce fill on shadowed rock cliffs and steep
+          // green ramps so backlit coastal mountains / tunnel-portal cliffs read as sunlit
+          // geological faces (strata detail) instead of a midnight-black skybox.
+          float dayFill = clamp(uDayFill, 0.0, 1.0);
+          float skyFacing = clamp(normalW.y * 0.5 + 0.5, 0.0, 1.0);
+          float cliffLift = autoRockW * dayFill * (0.50 + 0.50 * smoothstep(40.0, 420.0, vPositionW.y));
+          float rampLift = splatW.r * dayFill * 0.16 * smoothstep(24.0, 110.0, slopeDeg);
+          color.rgb += (vec3(0.105, 0.135, 0.178) + baseColor.rgb * 0.42) * cliffLift * (0.55 + 0.45 * skyFacing);
+          color.rgb += baseColor.rgb * rampLift * skyFacing;
           float hDen = 0.62 + 0.55 * exp(-max(0.0, vPositionW.y - 15.0) * 0.0035);
           float fogTerms = distCam * 0.00050 * hDen;
           float exp2Fog = 1.0 - exp(-fogTerms * fogTerms);
           float ridgeMist = smoothstep(350.0, 1600.0, distCam) * smoothstep(120.0, 720.0, vPositionW.y) * 0.30;
-          float hazeAmt = clamp(exp2Fog * 0.94 + ridgeMist * (1.0 - exp2Fog), 0.0, 0.90);
+          // Near-cliff atmospheric scatter on tall back-lit faces (> 120 m) keeps them readable by day.
+          float nearCliffHaze = autoRockW * dayFill * smoothstep(120.0, 360.0, vPositionW.y) * 0.22;
+          float hazeAmt = clamp(exp2Fog * 0.94 + ridgeMist * (1.0 - exp2Fog) + nearCliffHaze, 0.0, 0.90);
           vec3 mistCol = mix(uHazeColor, uHazeColor * vec3(0.80, 0.90, 1.10), smoothstep(90.0, 650.0, vPositionW.y));
           color.rgb = mix(color.rgb, mistCol, hazeAmt);
         #endif
@@ -569,6 +584,15 @@ export function getTerrainSplatMaterial(scene: Scene): StandardMaterial {
     const roadNormal = loadTiled("assets/pbr/terrain-road-normal.jpg", false);
 
     new TaiwanTerrainSplatPlugin(scene, mat, { grass, paddy, rock, road, rockNormal, rockOrm, roadNormal });
+    mat.metadata = {
+      ...(mat.metadata ?? {}),
+      phase13TriplanarCliff: true,
+      triplanarAxes: 3,
+      rockStrataScale: 0.105,
+      rockStrataNormal: true,
+      rockStrataAlbedo: true,
+      daylightSkyFill: true,
+    };
     return mat;
   });
 }

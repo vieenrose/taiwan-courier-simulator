@@ -9,6 +9,7 @@ import {
   DynamicTexture,
   Texture,
   SpotLight,
+  Light,
   Mesh,
   Quaternion,
   Matrix,
@@ -1080,6 +1081,9 @@ export class Truck {
   }
 
   private headlightSpots: SpotLight[] = [];
+  private headlightCookie: DynamicTexture | null = null;
+  private cockpitBacklitMat: StandardMaterial | null = null;
+  private cockpitBacklitMesh: Mesh | null = null;
   private headlightNightBoost = 0;
   private headlightExcluded: AbstractMesh[] = [];
   private headlightExclusionTick = 0;
@@ -1223,16 +1227,51 @@ export class Truck {
     }
   }
 
-  /** Build real forward-projecting SpotLight headlight cones for night & tunnel driving! */
+  /** Phase 13 WP13.1: procedural soft beam cookie projected by both headlight spotlights. */
+  private createHeadlightCookieTexture(): DynamicTexture {
+    const S = 256;
+    const tex = new DynamicTexture("headlightSpotCookieTex", { width: S, height: S }, this.scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, S, S);
+    // Asymmetric low-beam hot spot: broad soft oval + narrow brighter core + feathered upper cutoff
+    const g = ctx.createRadialGradient(S * 0.5, S * 0.56, 4, S * 0.5, S * 0.56, S * 0.46);
+    g.addColorStop(0.0, "rgba(255, 250, 232, 1.0)");
+    g.addColorStop(0.22, "rgba(255, 242, 208, 0.92)");
+    g.addColorStop(0.46, "rgba(255, 230, 184, 0.52)");
+    g.addColorStop(0.72, "rgba(255, 218, 164, 0.16)");
+    g.addColorStop(1.0, "rgba(255, 205, 140, 0)");
+    ctx.save();
+    ctx.translate(S * 0.5, S * 0.5);
+    ctx.scale(1.0, 0.78);
+    ctx.translate(-S * 0.5, -S * 0.66);
+    ctx.fillStyle = g;
+    ctx.fillRect(-S, -S, S * 3, S * 3);
+    ctx.restore();
+    // Cutoff: black out top 10% for a realistic low-beam horizon line with soft feather
+    const cut = ctx.createLinearGradient(0, S * 0.06, 0, S * 0.22);
+    cut.addColorStop(0, "rgba(0,0,0,1)");
+    cut.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = cut;
+    ctx.fillRect(0, 0, S, S * 0.22);
+    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    tex.update();
+    return tex;
+  }
+
+  /** Build real forward-projecting SpotLight headlight cones with projected cookies & soft falloff. */
   private buildHeadlightSpotCones(): void {
     const scene = this.scene;
+    const cookie = this.createHeadlightCookieTexture();
+    this.headlightCookie = cookie;
     for (const sx of [-0.94, 0.94]) {
       const spot = new SpotLight(
         `truckHeadlightSpot_${sx < 0 ? "L" : "R"}`,
         new Vector3(sx, 1.12, 5.10),
         new Vector3(sx * 0.05, -0.10, 1.0).normalize(),
         1.18,
-        0.95,
+        4.0,
         scene,
       );
       spot.diffuse = new Color3(1.0, 0.96, 0.86);
@@ -1240,6 +1279,13 @@ export class Truck {
       spot.specular = new Color3(0.12, 0.11, 0.10);
       spot.range = 145;
       spot.intensity = 0;
+      // Phase 13 WP13.1: dual projected spotlight cookies + soft exponential falloff.
+      spot.projectionTexture = cookie;
+      spot.projectionTextureLightNear = 0.8;
+      spot.projectionTextureLightFar = 145;
+      spot.projectionTextureUpDirection = new Vector3(0, 1, 0);
+      spot.falloffType = Light.FALLOFF_STANDARD;
+      spot.exponent = 4.0;
       spot.parent = this.cabGroup;
       this.headlightSpots.push(spot);
     }
@@ -1271,8 +1317,19 @@ export class Truck {
     spotRange: number;
     spotAngle: number;
     active: boolean;
+    projectionCookie: boolean;
+    cookieName: string;
+    exponent: number;
+    falloffType: number;
+    groundTriangles: number;
   } {
     const spot = this.headlightSpots[0];
+    // Phase 13 WP13.1: verify no flat yellow headlight ground polygons remain.
+    let groundTriangles = 0;
+    for (const m of this.scene.meshes) {
+      if (m.isDisposed() || !m.isEnabled()) continue;
+      if (/headlight.*(floor|ground|tri)|headlightBeamFloor|headlightTriangle/i.test(m.name)) groundTriangles++;
+    }
     return {
       mode: this.headlightMode,
       spotCount: this.headlightSpots.length,
@@ -1280,6 +1337,11 @@ export class Truck {
       spotRange: +(spot?.range ?? 0).toFixed(1),
       spotAngle: +(spot?.angle ?? 0).toFixed(3),
       active: Boolean(spot && spot.intensity > 0.5),
+      projectionCookie: Boolean(spot?.projectionTexture),
+      cookieName: spot?.projectionTexture?.name ?? "",
+      exponent: +(spot?.exponent ?? 0).toFixed(2),
+      falloffType: spot?.falloffType ?? -1,
+      groundTriangles,
     };
   }
 
@@ -1306,9 +1368,16 @@ export class Truck {
   /** Update real headlight beam intensity dynamically for night & dark tunnel driving. */
   setHeadlightEnvironment(nightFactor: number, inTunnel: boolean): void {
     this.headlightNightBoost = Math.max(nightFactor, inTunnel ? 0.92 : 0);
+    // Phase 13 WP13.1: faint warm gauge bounce / backlit switchgear varies with night factor.
+    if (this.cockpitBacklitMat) {
+      const b = 0.34 + 0.66 * Math.min(1, Math.max(0, this.headlightNightBoost));
+      this.cockpitBacklitMat.emissiveColor.set(0.86 * b, 0.55 * b, 0.22 * b);
+    }
     const active = this.physics.lightsOn && this.headlightNightBoost > 0.04;
     const high = this.headlightMode === "high";
-    const baseInt = high ? (IS_LOW ? 460 : 1000) : (IS_LOW ? 160 : 320);
+    // Phase 13 WP13.1: with projected cookie + standard exponential falloff, lower
+    // luminous intensity keeps a warm readable pool without blowing the road to white.
+    const baseInt = high ? (IS_LOW ? 92 : 180) : (IS_LOW ? 34 : 46);
     const targetInt = active ? baseInt * Math.min(1, this.headlightNightBoost * 1.15) : 0;
     this.bindHeadlightExclusions();
     for (const s of this.headlightSpots) {
@@ -1429,6 +1498,7 @@ export class Truck {
 
     // 2. Mount Full 3D LHD Cab Interior GLB (Static dash/seats/pillars, 900-deg Wheel, Mazu Charm)
     this.mountCabInteriorGlb(interiorContainer, cockpitContainer);
+    this.buildCockpitBacklitLegends();
 
     // 3. Mount all 4 Trailer GLB variants (only active variant enabled -> 0 draw calls for inactive!)
     this.mountTrailerVariantGlb("reefer", reeferContainer);
@@ -2020,6 +2090,55 @@ export class Truck {
     return clone;
   }
 
+  /**
+   * Phase 13 WP13.1: bake faint warm gauge bounce / backlit rocker legends on the
+   * steering column + centre switchgear panel (1 merged mesh, 1 material, parented to
+   * cabAirRideNode so it rides with cab suspension).
+   */
+  private buildCockpitBacklitLegends(): void {
+    if (this.cockpitBacklitMesh) return;
+    const scene = this.scene;
+    const mat = new StandardMaterial("cockpitBacklitMat", scene);
+    mat.diffuseColor = new Color3(0.22, 0.15, 0.07);
+    mat.emissiveColor = new Color3(0.86, 0.55, 0.22);
+    mat.specularColor = new Color3(0, 0, 0);
+    mat.disableLighting = true;
+    mat.alpha = 1;
+    this.cockpitBacklitMat = mat;
+    const parts: Mesh[] = [];
+    const panel = (tag: string, w: number, h: number, d: number, x: number, y: number, z: number, rz = 0) => {
+      const m = MeshBuilder.CreateBox(`backlit_${tag}`, { width: w, height: h, depth: d }, scene);
+      m.position.set(x, y, z);
+      m.rotation.z = rz;
+      parts.push(m);
+    };
+    // 8 backlit rocker switch legends along the centre switchgear row (warm amber legends)
+    for (let i = 0; i < 8; i++) {
+      panel(`rockerLegend${i}`, 0.052, 0.012, 0.006, 0.055 + i * 0.068, 1.748, 4.196, 0.02 * (i % 2 ? 1 : -1));
+      panel(`rockerTick${i}`, 0.016, 0.006, 0.007, 0.055 + i * 0.068, 1.762, 4.195);
+    }
+    // Backlit knob ring pips + hazard jewel
+    panel("knobPipL", 0.032, 0.008, 0.006, -0.09, 1.94, 4.248);
+    panel("knobPipR", 0.032, 0.008, 0.006, 0.13, 1.94, 4.248);
+    panel("hazardJewel", 0.026, 0.022, 0.008, 0.23, 1.938, 4.248);
+    // Faint warm gauge-bounce strips around cluster hood / steering column cowl
+    panel("gaugeBounceL", 0.016, 0.18, 0.008, -1.00, 2.12, 4.38);
+    panel("gaugeBounceR", 0.016, 0.18, 0.008, -0.24, 2.12, 4.38);
+    // Steering wheel spoke pips (faint warm bounce on the wheel hub)
+    panel("wheelPipL", 0.075, 0.012, 0.010, -0.80, 1.955, 4.015, 0.22);
+    panel("wheelPipR", 0.075, 0.012, 0.010, -0.44, 1.955, 4.015, -0.22);
+    panel("wheelHubGlow", 0.19, 0.022, 0.010, -0.62, 1.965, 4.010);
+    const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false);
+    if (!merged) return;
+    merged.name = "cockpitBacklitLegends";
+    merged.material = mat;
+    merged.parent = this.cabAirRideNode;
+    merged.isPickable = false;
+    merged.receiveShadows = false;
+    merged.metadata = { ...(merged.metadata ?? {}), phase13Backlit: true, legendCount: parts.length };
+    this.cockpitBacklitMesh = merged;
+  }
+
   private mountCabInteriorGlb(
     legacyContainer: Awaited<ReturnType<AssetManager["loadGlb"]>>,
     cockpitContainer: Awaited<ReturnType<AssetManager["loadGlb"]>>,
@@ -2241,6 +2360,9 @@ export class Truck {
     cabPaintSunScale: number;
     cabPaintRoughness: number;
     windBladeDarkGrey: boolean;
+    backlitRockerLegends: boolean;
+    backlitLegendCount: number;
+    gaugeBounce: boolean;
   } {
     const verts = (m: Mesh | null | undefined) => (m ? m.getTotalVertices() : 0);
     const tris = (m: Mesh | null | undefined) => (m ? Math.round(m.getTotalIndices() / 3) : 0);
@@ -2302,6 +2424,9 @@ export class Truck {
       cabPaintSunScale: 0.82,
       cabPaintRoughness: 0.52,
       windBladeDarkGrey: true,
+      backlitRockerLegends: Boolean(this.cockpitBacklitMesh && this.cockpitBacklitMat),
+      backlitLegendCount: Number((this.cockpitBacklitMesh?.metadata as { legendCount?: number } | null)?.legendCount ?? 0),
+      gaugeBounce: Boolean(this.cockpitBacklitMat),
     };
   }
 

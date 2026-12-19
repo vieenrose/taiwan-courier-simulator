@@ -311,6 +311,14 @@ export class TrafficSystem {
     return this.density;
   }
 
+  /** Phase 13 WP13.1: night-active emissive traffic lamp meshes for RTT mirrors. */
+  getNightLightMeshes(): Mesh[] {
+    const out: Mesh[] = [];
+    if (this.headlightMaster.isEnabled()) out.push(this.headlightMaster);
+    if (this.tailLightMaster.isEnabled()) out.push(this.tailLightMaster);
+    return out;
+  }
+
   /** Phase 11: drive crisp emissive traffic headlights/taillights with the 24h day/night cycle. */
   setNightFactor(night01: number): void {
     const n = Math.max(0, Math.min(1, Number.isFinite(night01) ? night01 : 0));
