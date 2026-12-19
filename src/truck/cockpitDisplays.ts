@@ -476,10 +476,10 @@ export class CockpitDisplays {
 
     // Upcoming Turn Instruction
     const turnArrow = d.nextTurn
-      ? (d.nextTurn.uTurn ? "↺" : d.nextTurn.action === "left" ? "↰" : d.nextTurn.action === "right" ? "↱" : "↑")
+      ? (d.nextTurn.rerouting ? "⟳" : d.nextTurn.uTurn ? "↺" : d.nextTurn.action === "left" ? "↰" : d.nextTurn.action === "right" ? "↱" : "↑")
       : "↑";
     const turnDist = d.nextTurn
-      ? (d.nextTurn.uTurn ? "請迴轉 U-TURN" : `${Math.round(d.nextTurn.distM)}m ${d.nextTurn.nextRouteCode}`)
+      ? (d.nextTurn.rerouting ? "重新規劃路線 REROUTING" : d.nextTurn.uTurn ? "請迴轉 U-TURN" : `${Math.round(d.nextTurn.distM)}m ${d.nextTurn.nextRouteCode}`)
       : "直行 FOLLOW ROUTE";
     c.fillStyle = "#fde047";
     c.font = "900 22px system-ui, sans-serif";

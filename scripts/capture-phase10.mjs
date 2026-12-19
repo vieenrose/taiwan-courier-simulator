@@ -155,12 +155,27 @@ try {
   await sleep(900);
   await ev(`window.__tts.setPaused(false); window.__tts.setAutopilot(false);`);
   await hideOverlays();
+  // Phase 12 WP12.3: deterministic forward delivery job so GPS poses always align with the active route.
+  await ev(`(() => {
+    window.__p10Job = (fromId, toId) => {
+      const t = window.__tts;
+      const f = t.world.depots.find(d => d.id === fromId);
+      const to = t.world.depots.find(d => d.id === toId);
+      t.jobs.newJob(f, to);
+      t.jobs.state.phase = "toDeliver";
+      t.jobs.state.targetDepot = to;
+      if (typeof t.recomputeActiveRoute === 'function') t.recomputeActiveRoute(true);
+      return true;
+    };
+    return true;
+  })()`);
 
   // ---------------------------------------------------------------------
   // 1) Cockpit heavy Pacific downpour + articulated 3D wipers clearing arcs
   // ---------------------------------------------------------------------
   await ev(`(() => {
     const t = window.__tts;
+    window.__p10Job('hualien', 'taitung');
     t.setWeatherState('pacific_downpour', true);
     t.setTimeOfDay(14.5);
     const e = t.world.graph.getEdge('e_ta11_hualien_yanliao');
@@ -188,6 +203,7 @@ try {
   await ev(`(() => {
     const t = window.__tts;
     t.setPaused(false);
+    window.__p10Job('hualien', 'taitung');
     t.setWeatherState('coastal_mist', true);
     t.setWetness(0.88);
     t.setTimeOfDay(21.8);
@@ -211,6 +227,7 @@ try {
   // ---------------------------------------------------------------------
   await ev(`(() => {
     const t = window.__tts;
+    window.__p10Job('yuli', 'taitung');
     t.setWeatherState('clear', true);
     t.setTimeOfDay(10.5);
     t.setCabSuspension(1.25);
@@ -232,6 +249,7 @@ try {
   await sleep(450);
   await ev(`window.__tts.debugSetSim({ speedKmh: 24, handbrake: false })`);
   await hideOverlays();
+  await sleep(320);
   await shot("p10-cab-suspension-grade.jpg", 180);
   await ev(`window.__tts.clearCamOverride(); window.__tts.snapCamera(); window.__tts.setCargoMassTonnes(null); window.__tts.setTrailerVariant('reefer'); window.__tts.setCabSuspension(1.0);`);
 
@@ -240,6 +258,7 @@ try {
   // ---------------------------------------------------------------------
   await ev(`(() => {
     const t = window.__tts;
+    window.__p10Job('hualien', 'taitung');
     t.setWeatherState('coastal_mist', true);
     t.setWetness(0.90);
     t.setTimeOfDay(8.6);

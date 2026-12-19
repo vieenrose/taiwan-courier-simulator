@@ -786,6 +786,32 @@ export class World implements IWorldMap {
     return this.graph.findRouteToDepot(x, z, toDep, preference);
   }
 
+  /** Phase 12 WP12.3: directed forward A* reroute (+25 km reverse-edge penalty). */
+  findForwardRouteFromPosToDepot(
+    x: number,
+    z: number,
+    toDepotId: string,
+    preference: RoutePreference = "fastest",
+    explicitDir?: 1 | -1,
+    headingHint?: { x: number; z: number },
+  ) {
+    const toDep = this.map.depots.find((d) => d.id === toDepotId);
+    if (!toDep) {
+      return {
+        route: this.graph.findRoute("", "", preference),
+        forwardFound: false,
+        fallbackUturn: false,
+        currentEdgeId: "",
+        currentDirection: explicitDir ?? 1,
+        startNodeId: "",
+        deadEndSpur: false,
+        reversePenaltySec: 0,
+        usedReverseEdge: false,
+      };
+    }
+    return this.graph.findForwardRouteToDepot(x, z, toDep, preference, explicitDir, headingHint);
+  }
+
   getRouteDistance(fromDepotId: string, toDepotId: string, preference: RoutePreference = "fastest"): number {
     const r = this.findRouteBetweenDepots(fromDepotId, toDepotId, preference);
     return r.found && r.totalLengthM > 10 ? r.totalLengthM : 1500;

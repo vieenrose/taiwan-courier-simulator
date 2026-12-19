@@ -1585,7 +1585,10 @@ export class Hud {
         const iconMap = { straight: "↑", left: "↰", right: "↱", arrive: "🏁" };
         const labelMap = { straight: "直行", left: "左轉", right: "右轉", arrive: "抵達" };
         const routeStr = s.nextTurn.nextRouteCode === "connector" ? "聯絡道" : s.nextTurn.nextRouteCode;
-        if (s.nextTurn.uTurn) {
+        if (s.nextTurn.rerouting) {
+          this.el.gpsTurnIcon.textContent = "⟳";
+          this.el.gpsTurnText.textContent = `重新規劃路線 Rerouting...（${routeStr} · ${s.nextTurn.nodeNameZh}）`;
+        } else if (s.nextTurn.uTurn) {
           this.el.gpsTurnIcon.textContent = "↺";
           this.el.gpsTurnText.textContent = `請迴轉 U-turn 返回路線（${routeStr} · ${s.nextTurn.nodeNameZh}）`;
         } else {

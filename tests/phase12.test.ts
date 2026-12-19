@@ -30,6 +30,12 @@ import {
   sanitizeProfile,
 } from "../src/profile";
 import { HIRABLE_DRIVERS } from "../src/career/phase6";
+import {
+  createDirectedGuidanceState,
+  DIRECTED_GUIDANCE,
+  evaluateDirectedGuidance,
+} from "../src/world/routeGuidance";
+import { getEastTaiwanMap } from "../src/world/eastTaiwanMap";
 
 describe("Phase 12 WP12.4: UI scroll viewports, 3D cargo thumbnails & career/fleet integrity", () => {
   it("scroll clipping evaluator hides rows straddling the viewport bottom/top edges", () => {
@@ -214,5 +220,196 @@ describe("Phase 12 WP12.4: UI scroll viewports, 3D cargo thumbnails & career/fle
     assert.equal(round.phase6.ownedGarages.length, 3);
     assert.equal(round.phase6.hiredDrivers.length, 4);
     assert.equal(round.phase6.trucksOwned.length, 4);
+  });
+});
+
+
+describe("Phase 12 WP12.3: two-vector directed lane GPS & dynamic forward A* auto-rerouting", () => {
+  it("suppresses U-turn and reroute timers inside depot/garage apron yards at low speed", () => {
+    const st = createDirectedGuidanceState();
+    let res = evaluateDirectedGuidance(st, {
+      dLane: -0.9, dRoute: -0.9, speedMps: 3.0, signedSpeedMps: -2.0,
+      lateralRouteDistM: 40, apronDistanceM: 22,
+    }, 0.12);
+    assert.equal(res.suppressed, true);
+    assert.equal(res.uTurnVisible, false);
+    assert.equal(res.wrongSec, 0);
+    res = evaluateDirectedGuidance(st, {
+      dLane: 0.95, dRoute: -0.9, speedMps: 3.0, signedSpeedMps: 3.0,
+      lateralRouteDistM: 40, apronDistanceM: 10, justBound: true,
+    }, 0.12);
+    assert.equal(res.suppressed, true);
+    assert.equal(res.rerouteRequested, false);
+    assert.equal(res.offRouteForwardSec, 0);
+  });
+
+  it("triggers genuine oncoming-lane wrong-way U-turn only after sustained 0.24 s", () => {
+    const st = createDirectedGuidanceState();
+    let res = evaluateDirectedGuidance(st, {
+      dLane: -0.8, dRoute: -0.8, speedMps: 5.0, signedSpeedMps: 5.0,
+      lateralRouteDistM: 1, apronDistanceM: 400,
+    }, 0.10);
+    assert.equal(res.uTurnVisible, false);
+    res = evaluateDirectedGuidance(st, {
+      dLane: -0.8, dRoute: -0.8, speedMps: 5.0, signedSpeedMps: 5.0,
+      lateralRouteDistM: 1, apronDistanceM: 400,
+    }, 0.10);
+    assert.equal(res.uTurnVisible, false);
+    res = evaluateDirectedGuidance(st, {
+      dLane: -0.8, dRoute: -0.8, speedMps: 5.0, signedSpeedMps: 5.0,
+      lateralRouteDistM: 1, apronDistanceM: 400,
+    }, 0.10);
+    assert.equal(res.uTurnVisible, true);
+    assert.ok(res.wrongSec >= DIRECTED_GUIDANCE.wrongTriggerSec);
+    assert.equal(res.branch, "wrong_way");
+  });
+
+  it("triggers sustained reverse U-turn outside aprons and clears when moving forward", () => {
+    const st = createDirectedGuidanceState();
+    let res = evaluateDirectedGuidance(st, {
+      dLane: 1, dRoute: 1, speedMps: 0, signedSpeedMps: -2.2,
+      lateralRouteDistM: 0, apronDistanceM: 500,
+    }, 0.12);
+    assert.equal(res.uTurnVisible, false);
+    res = evaluateDirectedGuidance(st, {
+      dLane: 1, dRoute: 1, speedMps: 0, signedSpeedMps: -2.2,
+      lateralRouteDistM: 0, apronDistanceM: 500,
+    }, 0.12);
+    assert.equal(res.uTurnVisible, true);
+    for (let i = 0; i < 4; i++) {
+      res = evaluateDirectedGuidance(st, {
+        dLane: 1, dRoute: 1, speedMps: 10, signedSpeedMps: 10,
+        lateralRouteDistM: 0, apronDistanceM: 500,
+      }, 0.12);
+    }
+    assert.equal(res.uTurnVisible, false);
+    assert.equal(res.wrongSec, 0);
+  });
+
+  it("preserves Phase 11 stationary opposite-route U-turn detection", () => {
+    const st = createDirectedGuidanceState();
+    for (let i = 0; i < 3; i++) {
+      evaluateDirectedGuidance(st, {
+        dLane: 1, dRoute: -0.95, speedMps: 0, signedSpeedMps: 0,
+        lateralRouteDistM: 0, apronDistanceM: 500,
+      }, 0.12);
+    }
+    assert.equal(st.uTurnVisible, true);
+    assert.equal(st.branch, "wrong_way");
+  });
+
+  it("legal forward off-route travel never shows U-turn and requests forward reroute after 1.5 s", () => {
+    const st = createDirectedGuidanceState();
+    let res = evaluateDirectedGuidance(st, {
+      dLane: 0.95, dRoute: -0.8, speedMps: 10, signedSpeedMps: 10,
+      lateralRouteDistM: 1, apronDistanceM: 200,
+    }, 0.12);
+    assert.equal(res.uTurnVisible, false);
+    assert.equal(res.rerouteRequested, false);
+    assert.equal(res.branch, "forward_off_route");
+    let triggeredAt = -1;
+    for (let i = 0; i < 20; i++) {
+      res = evaluateDirectedGuidance(st, {
+        dLane: 0.95, dRoute: -0.8, speedMps: 10, signedSpeedMps: 10,
+        lateralRouteDistM: 1, apronDistanceM: 200,
+      }, 0.12);
+      assert.equal(res.uTurnVisible, false);
+      if (res.rerouteRequested && triggeredAt < 0) triggeredAt = (i + 1) * 0.12;
+    }
+    assert.ok(triggeredAt >= 1.4 && triggeredAt <= 1.8, `reroute triggered at ${triggeredAt}`);
+    // Cooldown prevents immediate re-trigger within 3 s.
+    let retrigger = false;
+    for (let i = 0; i < 12; i++) {
+      res = evaluateDirectedGuidance(st, {
+        dLane: 0.95, dRoute: -0.8, speedMps: 10, signedSpeedMps: 10,
+        lateralRouteDistM: 1, apronDistanceM: 200,
+      }, 0.12);
+      if (res.rerouteRequested) retrigger = true;
+    }
+    assert.equal(retrigger, false);
+  });
+
+  it("immediate forward reroute on route-bind settle (dLane >= 0.80, moving) and lateral >18 m off-route", () => {
+    const st = createDirectedGuidanceState();
+    const res = evaluateDirectedGuidance(st, {
+      dLane: 0.9, dRoute: -0.5, speedMps: 8, signedSpeedMps: 8,
+      lateralRouteDistM: 2, apronDistanceM: 300, justBound: true,
+    }, 0.12);
+    assert.equal(res.rerouteRequested, true);
+    assert.equal(res.uTurnVisible, false);
+    assert.equal(st.rerouteCooldownSec, DIRECTED_GUIDANCE.rerouteCooldownSec);
+
+    const st2 = createDirectedGuidanceState();
+    let res2 = evaluateDirectedGuidance(st2, {
+      dLane: 0.9, dRoute: 0.9, speedMps: 8, signedSpeedMps: 8,
+      lateralRouteDistM: 24, apronDistanceM: 300,
+    }, 0.12);
+    assert.equal(res2.branch, "forward_off_route");
+    assert.equal(res2.rerouteRequested, false);
+    for (let i = 0; i < 12; i++) {
+      res2 = evaluateDirectedGuidance(st2, {
+        dLane: 0.9, dRoute: 0.9, speedMps: 8, signedSpeedMps: 8,
+        lateralRouteDistM: 24, apronDistanceM: 300,
+      }, 0.12);
+    }
+    assert.equal(res2.rerouteRequested, true);
+  });
+
+  it("directed forward A* routes forward via loops with +25 km reverse-edge penalty (no immediate reverse)", () => {
+    const map = getEastTaiwanMap();
+    const g = map.graph;
+    const edge = g.getEdge("e_ta11_yanliao_fengbin")!;
+    const samp = g.sampleEdgeAtS(edge, edge.length * 0.5);
+    // Northbound legal lane (east side, base lateralOffset > 0) while job target is Fugang (south)
+    const target = map.depots.find((d) => d.id === "taitung")!;
+    const q = g.queryDirectedLane(samp.x + samp.lx * 2.4, samp.z + samp.lz * 2.4, 30);
+    assert.ok(q, "directed lane resolved");
+    assert.equal(q!.edgeId, "e_ta11_yanliao_fengbin");
+    assert.equal(q!.direction, -1);
+    const res = g.findForwardRouteToDepot(
+      samp.x + samp.lx * 2.4, samp.z + samp.lz * 2.4,
+      target, "fastest", q!.direction, { x: samp.tx * -1, z: samp.tz * -1 },
+    );
+    assert.equal(res.forwardFound, true);
+    assert.ok(res.route.found && res.route.steps.length >= 2);
+    assert.ok(res.reversePenaltySec > 800, `reverse penalty ${res.reversePenaltySec}s ~25 km`);
+    assert.equal(res.route.steps[0].edgeId, "e_ta11_yanliao_fengbin");
+    assert.equal(res.route.steps[0].direction, -1);
+    // Never immediately reverses the current directed edge as step 1
+    assert.ok(!(res.route.steps[1] && res.route.steps[1].edgeId === "e_ta11_yanliao_fengbin" && res.route.steps[1].direction === 1));
+  });
+
+  it("directed A* natural forward route runs along the legal lane without unnecessary loops", () => {
+    const map = getEastTaiwanMap();
+    const g = map.graph;
+    const edge = g.getEdge("e_ta11_yanliao_fengbin")!;
+    const samp = g.sampleEdgeAtS(edge, 520);
+    const target = map.depots.find((d) => d.id === "taitung")!;
+    // Right-hand southbound lane (west side: base lateralOffset < 0)
+    const x = samp.x + samp.rx * 2.2;
+    const z = samp.z + samp.rz * 2.2;
+    const q = g.queryDirectedLane(x, z, 30);
+    assert.ok(q && q.direction === 1);
+    const res = g.findForwardRouteToDepot(x, z, target, "fastest", 1, { x: samp.tx, z: samp.tz });
+    assert.equal(res.forwardFound, true);
+    assert.equal(res.fallbackUturn, false);
+    assert.equal(res.reversePenaltySec > 800, true);
+    assert.equal(res.route.steps[0].edgeId, "e_ta11_yanliao_fengbin");
+    assert.equal(res.route.steps[0].direction, 1);
+  });
+
+  it("directed A* emits fallback U-turn on a true degree-1 dead-end spur", () => {
+    const map = getEastTaiwanMap();
+    const g = map.graph;
+    const cross = g.getEdge("e_yuli_cross_w")!;
+    const dead = g.getNode("n_yuli_cross_w")!;
+    // Stand near the dead-end facing into the spur (legal westbound = dir +1 if from n_yuli -> cross)
+    const samp = g.sampleEdgeAtS(cross, cross.length - 8);
+    const heading = cross.fromNode === "n_yuli" ? 1 : -1;
+    const target = map.depots.find((d) => d.id === "hualien")!;
+    const res = g.findForwardRouteToDepot(samp.x, samp.z, target, "fastest", heading, { x: samp.tx * heading, z: samp.tz * heading });
+    assert.equal(res.deadEndSpur, true);
+    assert.equal(res.fallbackUturn, true);
+    assert.equal(res.forwardFound, false);
   });
 });

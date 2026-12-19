@@ -23,9 +23,14 @@ import { QUALITY, HARDWARE_SCALING, IS_LOW, USE_ENV, qualityLabel, type Quality 
 import { shouldAbortDocking } from "../world/phase9Specs";
 import { getHeavyGarageClearance, P11_VEHICLE_ARCHETYPES, garageBayOffsets } from "../world/phase11Specs";
 import {
+  createDirectedGuidanceState,
   createRouteGuidanceState,
+  directedRouteYawAt,
+  evaluateDirectedGuidance,
   evaluateRouteGuidance,
+  resetDirectedGuidanceState,
   resetRouteGuidanceState,
+  type DirectedGuidanceState,
   type RouteGuidanceState,
 } from "../world/routeGuidance";
 import { clamp, wrapAngle, worldRightFromYaw } from "../engine/coords";
@@ -129,6 +134,8 @@ export interface NextTurnHint {
   readonly nextEdgeNameZh: string;
   /** Phase 8: truck currently faces against the route's initial travel direction. */
   readonly uTurn?: boolean;
+  /** Phase 12 WP12.3: directed A* forward reroute feedback banner. */
+  readonly rerouting?: boolean;
 }
 
 /**
@@ -184,6 +191,11 @@ export class SimSession {
   private routeTargetDepotId = "";
   private routeCursor = 0;
   private routeGuideState: RouteGuidanceState = createRouteGuidanceState();
+  private directedGuideState: DirectedGuidanceState = createDirectedGuidanceState();
+  private routeBoundSimSec = -999;
+  private rerouteMessageUntilSec = -999;
+  private rerouteCount = 0;
+  private lastApronDistM = 999;
   private routeCheckAccum = 0;
   private rerouteCooldownSec = 0;
   private remainingRouteDistM = 0;
@@ -1588,12 +1600,54 @@ export class SimSession {
     this.activeRoute = world.findRouteFromPosToDepot(truck.x, truck.z, target.id, this.routePreference);
     this.routeCursor = 0;
     resetRouteGuidanceState(this.routeGuideState);
+    resetDirectedGuidanceState(this.directedGuideState);
+    this.routeBoundSimSec = this.simTimeSec;
     this.rerouteCooldownSec = 2.5;
     this.updateRouteProgress(false, 0);
   }
 
+  /** Phase 12 WP12.3: compute distance to nearest depot/garage apron for yard suppression. */
+  private nearestApronDistanceM(x: number, z: number): number {
+    let best = Infinity;
+    for (const dep of this.deps.world.depots) {
+      const d = Math.hypot(dep.zoneCenter.x - x, dep.zoneCenter.z - z);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  /** Phase 12 WP12.3: perform directed forward A* reroute from the legal forward lane. */
+  private performForwardReroute(target: { id: string; nameZh: string }, laneDir?: 1 | -1): "ok" | "uturn" {
+    const { world, truck } = this.deps;
+    const fx = Math.sin(truck.yaw), fz = Math.cos(truck.yaw);
+    const res = world.findForwardRouteFromPosToDepot(
+      truck.x, truck.z, target.id, this.routePreference, laneDir, { x: fx, z: fz },
+    );
+    if (res.forwardFound && res.route.found && !res.fallbackUturn && res.route.polyline.length > 1) {
+      const prevCount = this.directedGuideState.rerouteTriggerCount;
+      this.activeRoute = res.route;
+      this.routeTargetDepotId = target.id;
+      this.routeCursor = 0;
+      resetRouteGuidanceState(this.routeGuideState);
+      resetDirectedGuidanceState(this.directedGuideState);
+      this.directedGuideState.rerouteTriggerCount = prevCount + 1;
+      this.directedGuideState.rerouteCooldownSec = 3.0;
+      this.rerouteCooldownSec = 3.0;
+      this.rerouteMessageUntilSec = this.simTimeSec + 1.2;
+      this.routeBoundSimSec = -999;
+      this.rerouteCount++;
+      return "ok";
+    }
+    // True dead-end spur / no legal forward cycle: surface genuine turnaround guidance.
+    this.directedGuideState.uTurnVisible = true;
+    this.directedGuideState.offRouteForwardSec = 0;
+    this.rerouteCooldownSec = 3.0;
+    this.directedGuideState.rerouteCooldownSec = 3.0;
+    return "uturn";
+  }
+
   private updateRouteProgress(allowReroute = true, dtSec = 0.12): void {
-    const { truck } = this.deps;
+    const { truck, world } = this.deps;
     const route = this.activeRoute;
     const job = this.jobs.getState();
     const target = this.targetDepotFor(job);
@@ -1603,6 +1657,7 @@ export class SimSession {
       this.remainingRouteDistM = straightDist;
       this.nextTurnHint = null;
       resetRouteGuidanceState(this.routeGuideState);
+      resetDirectedGuidanceState(this.directedGuideState);
       return;
     }
 
@@ -1631,11 +1686,68 @@ export class SimSession {
     }
     if (job.phase === "docking" || job.phase === "summary") {
       this.nextTurnHint = null;
+      this.directedGuideState.uTurnVisible = false;
+      this.directedGuideState.rerouteRequested = false;
       return;
     }
 
-    // Find next upcoming turn instruction ahead of current progressM.
+    // ---- Phase 12 WP12.3: two-vector directed lane GPS state machine ----
+    const fwdX = Math.sin(truck.yaw), fwdZ = Math.cos(truck.yaw);
+    const lane = world.graph.queryDirectedLane(truck.x, truck.z, 26, { x: fwdX, z: fwdZ });
+    const dLane = lane ? fwdX * lane.tx + fwdZ * lane.tz : 1;
+    const routeTangentYaw = directedRouteYawAt(poly, bestIdx);
+    const dRoute = Math.cos(wrapAngle(truck.yaw - routeTangentYaw));
+    const speedAbs = Math.abs(truck.speed);
+    const apronDist = this.nearestApronDistanceM(truck.x, truck.z);
+    this.lastApronDistM = apronDist;
+    const justBound = this.routeBoundSimSec >= 0 && (this.simTimeSec - this.routeBoundSimSec) <= 0.9;
+    const directed = evaluateDirectedGuidance(
+      this.directedGuideState,
+      {
+        dLane,
+        dRoute,
+        speedMps: speedAbs,
+        signedSpeedMps: truck.speed,
+        lateralRouteDistM: bestDistM,
+        apronDistanceM: apronDist,
+        justBound,
+      },
+      dtSec,
+    );
+
     let hint: NextTurnHint | null = null;
+    let directedFallbackUturn = false;
+    if (allowReroute && directed.rerouteRequested && !directed.suppressed) {
+      const res = this.performForwardReroute(target, lane?.direction);
+      if (res === "uturn") {
+        directedFallbackUturn = true;
+      } else {
+        // Fresh directed route installed: show Rerouting... banner until timer expires.
+        this.nextTurnHint = {
+          action: "straight",
+          distM: 0,
+          nodeNameZh: target.nameZh,
+          nextRouteCode: this.activeRoute?.steps[0]?.edge.routeCode ?? "台11線",
+          nextEdgeNameZh: this.activeRoute?.steps[0]?.edge.nameZh ?? target.nameZh,
+          rerouting: true,
+        };
+        return;
+      }
+    }
+    if (directedFallbackUturn) {
+      hint = {
+        action: "straight",
+        distM: 0,
+        nodeNameZh: `前方迴轉 Turn around ahead · ${target.nameZh}`,
+        nextRouteCode: route.steps[0]?.edge.routeCode ?? "台11線",
+        nextEdgeNameZh: target.nameZh,
+        uTurn: true,
+      };
+      this.nextTurnHint = hint;
+      return;
+    }
+
+    // Standard next upcoming turn instruction ahead of current progressM.
     const inst = guidance.nextInstruction;
     if (inst) {
       const dAhead = inst.distanceAlongRouteM - progressM;
@@ -1647,9 +1759,8 @@ export class SimSession {
         nextEdgeNameZh: inst.nextEdgeNameZh,
       };
     }
-    // Trigger 請迴轉 ONLY when the rig genuinely faces opposite the directed route
-    // tangent (dot < -0.35 sustained) or overshoots/misses an active junction.
-    if (guidance.uTurn) {
+    // Genuine oncoming wrong-way / sustained reverse / dead-end fallback U-turn.
+    if (directed.uTurnVisible) {
       hint = {
         action: hint?.action ?? "straight",
         distM: 0,
@@ -1659,10 +1770,22 @@ export class SimSession {
         uTurn: true,
       };
     }
+    // Reroute feedback banner "重新規劃路線 Rerouting..." persists for 1.2 s.
+    if (this.simTimeSec < this.rerouteMessageUntilSec) {
+      hint = {
+        action: hint?.action ?? "straight",
+        distM: hint?.distM ?? 0,
+        nodeNameZh: hint?.nodeNameZh ?? target.nameZh,
+        nextRouteCode: hint?.nextRouteCode ?? "台11線",
+        nextEdgeNameZh: hint?.nextEdgeNameZh ?? target.nameZh,
+        rerouting: true,
+      };
+    }
     this.nextTurnHint = hint;
 
-    // Auto-reroute if player drove > 75 m off the planned route (never recursively, and with 2.5s cooldown when off-road!)
-    if (allowReroute && this.rerouteCooldownSec <= 0 && bestDistM > 75 && straightDist > 60) {
+    // Legacy offroad auto-reroute fallback for stationary off-road positions only
+    // (legal forward miss/teleport is handled by directed A* above with 3s cooldown).
+    if (allowReroute && this.rerouteCooldownSec <= 0 && bestDistM > 95 && straightDist > 80 && speedAbs < 1.5) {
       this.recomputeActiveRoute(true);
     }
   }
@@ -2095,6 +2218,17 @@ export class SimSession {
         wrongWaySec: +this.routeGuideState.wrongWaySec.toFixed(3),
         routeDirYaw: +this.routeGuideState.routeDirYaw.toFixed(3),
         missedJunction: this.routeGuideState.missedJunction,
+        // Phase 12 WP12.3 two-vector directed GPS diagnostics
+        dLane: +this.directedGuideState.dLane.toFixed(3),
+        dRoute: +this.directedGuideState.dRoute.toFixed(3),
+        offRouteForwardSec: +this.directedGuideState.offRouteForwardSec.toFixed(3),
+        uTurnVisible: this.nextTurnHint?.uTurn === true,
+        reroutingVisible: this.simTimeSec < this.rerouteMessageUntilSec,
+        rerouteCount: this.rerouteCount,
+        directedBranch: this.directedGuideState.branch,
+        directedSuppressed: this.directedGuideState.suppressed,
+        apronDistM: Math.round(this.lastApronDistM),
+        nearestLaneEdgeId: world.graph.queryDirectedLane(truck.x, truck.z, 26)?.edgeId ?? "",
       } : null,
       chunks: chunkStats,
       traffic: {

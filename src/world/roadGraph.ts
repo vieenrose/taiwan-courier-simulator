@@ -271,6 +271,41 @@ function defaultWidthsForStyle(style: RoadStyle, laneCount: number, laneWidth: n
  *  - Corridor-weighted A* shortest-path route planner (`findRoute`, `findRouteFromPos`)
  *  - Turn-by-turn instruction & right-hand-lane polyline builder
  */
+export interface DirectedLaneQuery {
+  readonly edge: RoadEdge;
+  readonly edgeId: string;
+  readonly direction: 1 | -1;
+  readonly s: number;
+  readonly lateralOffset: number;
+  readonly distance: number;
+  readonly onCarriageway: boolean;
+  readonly fromNodeId: string;
+  readonly toNodeId: string;
+  /** Legal forward unit tangent XZ on the occupied side of the carriageway. */
+  readonly tx: number;
+  readonly tz: number;
+  readonly yaw: number;
+}
+
+export interface DirectedRouteResult {
+  readonly route: RouteResult;
+  readonly forwardFound: boolean;
+  readonly fallbackUturn: boolean;
+  readonly currentEdgeId: string;
+  readonly currentDirection: 1 | -1;
+  readonly startNodeId: string;
+  readonly deadEndSpur: boolean;
+  readonly reversePenaltySec: number;
+  readonly usedReverseEdge: boolean;
+}
+
+export interface EdgeTravelPenalty {
+  readonly edgeId: string;
+  readonly direction: 1 | -1;
+  /** Virtual cost in seconds added when traversing this directed edge. */
+  readonly costSec: number;
+}
+
 export class RoadGraph {
   readonly nodes: readonly RoadNode[];
   readonly edges: readonly RoadEdge[];
@@ -825,6 +860,7 @@ export class RoadGraph {
     toNodeId: string,
     preference: RoutePreference = "fastest",
     excludeEdgeIds?: ReadonlySet<string>,
+    penalty?: EdgeTravelPenalty,
   ): RouteResult {
     const startNode = this.nodeById.get(fromNodeId);
     const goalNode = this.nodeById.get(toNodeId);
@@ -912,7 +948,11 @@ export class RoadGraph {
       for (const adj of this.getConnectedEdges(current)) {
         if (excludeEdgeIds?.has(adj.edge.id)) continue;
         if (closed.has(adj.toNode)) continue;
-        const tentativeG = curG + this.edgeCost(adj.edge, preference);
+        let stepCost = this.edgeCost(adj.edge, preference);
+        if (penalty && adj.edge.id === penalty.edgeId && adj.direction === penalty.direction) {
+          stepCost += Math.max(0, penalty.costSec);
+        }
+        const tentativeG = curG + stepCost;
         if (tentativeG < (gScore.get(adj.toNode) ?? Infinity)) {
           cameFrom.set(adj.toNode, { prevNode: current, edge: adj.edge, direction: adj.direction });
           gScore.set(adj.toNode, tentativeG);
@@ -1018,6 +1058,179 @@ export class RoadGraph {
       preference,
       steps,
     );
+  }
+
+  /**
+   * Phase 12 WP12.3: resolve the nearest legal directed right-hand lane at XZ.
+   * Side of carriageway determines legal direction: lateralOffset < 0 (right of
+   * base direction) => +1; lateralOffset > 0 => -1.
+   */
+  queryDirectedLane(x: number, z: number, maxRadiusM = 24, headingDotHint?: { x: number; z: number }): DirectedLaneQuery | null {
+    const q = this.queryNearestRoad(x, z, maxRadiusM);
+    if (!q) return null;
+    let direction: 1 | -1 = q.lateralOffset > 0.15 ? -1 : 1;
+    if (Math.abs(q.lateralOffset) <= 0.15 && headingDotHint) {
+      const dPlus = q.tangent.x * headingDotHint.x + q.tangent.z * headingDotHint.z;
+      if (dPlus < 0) direction = -1;
+    }
+    const edge = q.edge;
+    const samp = this.sampleEdgeAtS(edge, q.s);
+    let tx = samp.tx, tz = samp.tz;
+    const tl = Math.hypot(tx, tz) || 1;
+    tx /= tl; tz /= tl;
+    if (direction === -1) { tx = -tx; tz = -tz; }
+    const onCarriageway = q.distance <= edge.asphaltHalfWidth + Math.min(1.4, edge.shoulderWidth * 0.5);
+    return {
+      edge,
+      edgeId: edge.id,
+      direction,
+      s: q.s,
+      lateralOffset: q.lateralOffset,
+      distance: q.distance,
+      onCarriageway,
+      fromNodeId: direction === 1 ? edge.fromNode : edge.toNode,
+      toNodeId: direction === 1 ? edge.toNode : edge.fromNode,
+      tx,
+      tz,
+      yaw: Math.atan2(tx, tz),
+    };
+  }
+
+  /**
+   * Phase 12 WP12.3: directed forward A* reroute from current position to a depot.
+   * Starts at `currentDirectedEdge.toNode` and adds a +25 km virtual penalty on
+   * reverseEdge(currentDirectedEdge). True degree-1 dead-end spurs report
+   * `fallbackUturn: true` so the HUD can show a genuine U-turn instead.
+   */
+  findForwardRouteToDepot(
+    x: number,
+    z: number,
+    depot: DepotPlacement,
+    preference: RoutePreference = "fastest",
+    explicitDir?: 1 | -1,
+    headingHint?: { x: number; z: number },
+  ): DirectedRouteResult {
+    const empty = (msgDir: 1 | -1 = 1): RouteResult => ({
+      found: false, preference, fromNodeId: "", toNodeId: depot.nodeId,
+      steps: [], totalLengthM: 0, estimatedTimeSec: 0, weightedCost: Infinity,
+      instructions: [], polyline: [],
+    });
+    const lane = this.queryDirectedLane(x, z, 28, headingHint);
+    if (!lane) {
+      return {
+        route: empty(), forwardFound: false, fallbackUturn: false,
+        currentEdgeId: "", currentDirection: explicitDir ?? 1, startNodeId: "",
+        deadEndSpur: false, reversePenaltySec: 0, usedReverseEdge: false,
+      };
+    }
+    const dir: 1 | -1 = explicitDir ?? lane.direction;
+    const edge = lane.edge;
+    const q = this.queryNearestRoad(x, z, 40);
+    const curS = q ? q.s : lane.s;
+    const startNodeId = dir === 1 ? edge.toNode : edge.fromNode;
+    const destEdge = this.edgeById.get(depot.edgeId);
+    const deadEndSpur = this.getConnectedEdges(startNodeId).length <= 1;
+    const revDir: 1 | -1 = dir === 1 ? -1 : 1;
+    // +25 km virtual penalty expressed as equivalent travel seconds at edge limit.
+    const speedMps = Math.max(5, edge.speedLimitKmh / 3.6);
+    const reversePenaltySec = 25000 / speedMps;
+    const penalty: EdgeTravelPenalty = { edgeId: edge.id, direction: revDir, costSec: reversePenaltySec };
+    if (!destEdge) {
+      return {
+        route: empty(dir), forwardFound: false, fallbackUturn: true,
+        currentEdgeId: edge.id, currentDirection: dir, startNodeId,
+        deadEndSpur, reversePenaltySec, usedReverseEdge: false,
+      };
+    }
+    if (deadEndSpur) {
+      // No legal forward path leaves a degree-1 spur; surface the U-turn fallback.
+      const fallback = this.findRoute(startNodeId, depot.nodeId, preference, undefined, penalty);
+      return {
+        route: fallback, forwardFound: false, fallbackUturn: true,
+        currentEdgeId: edge.id, currentDirection: dir, startNodeId,
+        deadEndSpur: true, reversePenaltySec, usedReverseEdge: false,
+      };
+    }
+
+    // Current edge partial first leg in the legal direction to `startNodeId`.
+    const remLen = dir === 1 ? Math.max(0, edge.length - curS) : Math.max(0, curS);
+    const destLeg = (endNodeId: string): { steps: RouteStep[]; cost: number; usedRev: boolean }[] => {
+      // Candidate final approach into the destination depot edge from each endpoint.
+      const out: { steps: RouteStep[]; cost: number; usedRev: boolean }[] = [];
+      for (const approachDir of [1, -1] as const) {
+        const approachStart = approachDir === 1 ? destEdge.fromNode : destEdge.toNode;
+        const finalLen = approachDir === 1 ? depot.edgeS : destEdge.length - depot.edgeS;
+        const base = endNodeId === approachStart
+          ? { found: true, steps: [] as RouteStep[], weightedCost: 0, usedRev: false }
+          : (() => {
+              const r = this.findRoute(endNodeId, approachStart, preference, undefined, penalty);
+              let usedRev = false;
+              for (const st of r.steps) {
+                if (st.edgeId === edge.id && st.direction === revDir) usedRev = true;
+              }
+              return { found: r.found, steps: [...r.steps], weightedCost: r.weightedCost, usedRev };
+            })();
+        if (!base.found) continue;
+        let cost = base.weightedCost + this.edgeCost(destEdge, preference, finalLen);
+        let usedRev = base.usedRev;
+        if (destEdge.id === edge.id && approachDir === revDir) {
+          cost += reversePenaltySec;
+          usedRev = true;
+        }
+        const steps = [...base.steps];
+        if (finalLen > 1.5) {
+          steps.push({
+            edgeId: destEdge.id,
+            edge: destEdge,
+            direction: approachDir,
+            startNodeId: approachDir === 1 ? destEdge.fromNode : destEdge.toNode,
+            endNodeId: depot.nodeId,
+            startS: approachDir === 1 ? 0 : destEdge.length,
+            endS: depot.edgeS,
+            lengthM: finalLen,
+          });
+        }
+        out.push({ steps, cost, usedRev });
+      }
+      return out;
+    };
+    const candidates = destLeg(startNodeId).sort((a, b) => a.cost - b.cost);
+    if (candidates.length === 0) {
+      const fallback = this.findRoute(startNodeId, depot.nodeId, preference, undefined, penalty);
+      return {
+        route: fallback, forwardFound: false, fallbackUturn: true,
+        currentEdgeId: edge.id, currentDirection: dir, startNodeId,
+        deadEndSpur: false, reversePenaltySec, usedReverseEdge: false,
+      };
+    }
+    const chosen = candidates[0];
+    const steps: RouteStep[] = [];
+    if (remLen > 4) {
+      steps.push({
+        edgeId: edge.id,
+        edge,
+        direction: dir,
+        startNodeId: dir === 1 ? edge.fromNode : edge.toNode,
+        endNodeId: startNodeId,
+        startS: curS,
+        endS: dir === 1 ? edge.length : 0,
+        lengthM: remLen,
+      });
+    }
+    steps.push(...chosen.steps);
+    const firstNode = dir === 1 ? edge.fromNode : edge.toNode;
+    const route = this.finalizeRoute(firstNode, depot.nodeId, preference, steps);
+    return {
+      route,
+      forwardFound: route.found && chosen.steps.length >= 0 && !deadEndSpur,
+      fallbackUturn: false,
+      currentEdgeId: edge.id,
+      currentDirection: dir,
+      startNodeId,
+      deadEndSpur: false,
+      reversePenaltySec,
+      usedReverseEdge: chosen.usedRev,
+    };
   }
 
   /**

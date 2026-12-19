@@ -198,3 +198,157 @@ export function evaluateRouteGuidance(
     nextInstruction,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Phase 12 WP12.3 — Two-Vector Directed Lane GPS & Forward Auto-Reroute State
+// ---------------------------------------------------------------------------
+
+export interface DirectedGuidanceState {
+  wrongSec: number;
+  offRouteForwardSec: number;
+  rerouteCooldownSec: number;
+  uTurnVisible: boolean;
+  rerouteRequested: boolean;
+  suppressed: boolean;
+  branch: "suppressed" | "wrong_way" | "forward_off_route" | "on_route" | "aligning";
+  dLane: number;
+  dRoute: number;
+  rerouteTriggerCount: number;
+}
+
+export interface DirectedGuidanceInput {
+  /** dot(truckForwardXZ, nearestLegalDirectedLaneTangentXZ) */
+  dLane: number;
+  /** dot(truckForwardXZ, activeRouteSegmentTangentXZ) */
+  dRoute: number;
+  /** Absolute speed magnitude (m/s, always >=0). */
+  speedMps: number;
+  /** Signed longitudinal speed (negative = reversing). */
+  signedSpeedMps: number;
+  /** Lateral distance from active route polyline (m). */
+  lateralRouteDistM: number;
+  /** Distance to nearest active depot / owned garage apron center (m). */
+  apronDistanceM: number;
+  /** True on the first ticks after route bind/teleport settle. */
+  justBound?: boolean;
+}
+
+export interface DirectedGuidanceResult extends DirectedGuidanceState {}
+
+export const DIRECTED_GUIDANCE = Object.freeze({
+  apronSuppressRadiusM: 35,
+  apronSuppressSpeedMps: 4.5,
+  wrongLaneDot: -0.35,
+  wrongLaneMinSpeedMps: 1.0,
+  reverseSignedSpeedMps: -1.0,
+  wrongTriggerSec: 0.24,
+  forwardLaneDot: 0.65,
+  immediateForwardLaneDot: 0.80,
+  routeOppositeDot: -0.25,
+  lateralOffRouteM: 18,
+  forwardSustainSec: 1.5,
+  forwardMinSpeedMps: 1.5,
+  rerouteCooldownSec: 3.0,
+});
+
+export function createDirectedGuidanceState(): DirectedGuidanceState {
+  return {
+    wrongSec: 0,
+    offRouteForwardSec: 0,
+    rerouteCooldownSec: 0,
+    uTurnVisible: false,
+    rerouteRequested: false,
+    suppressed: false,
+    branch: "on_route",
+    dLane: 1,
+    dRoute: 1,
+    rerouteTriggerCount: 0,
+  };
+}
+
+export function resetDirectedGuidanceState(st: DirectedGuidanceState): void {
+  st.wrongSec = 0;
+  st.offRouteForwardSec = 0;
+  st.rerouteCooldownSec = 0;
+  st.uTurnVisible = false;
+  st.rerouteRequested = false;
+  st.suppressed = false;
+  st.branch = "on_route";
+  st.dLane = 1;
+  st.dRoute = 1;
+  st.rerouteTriggerCount = 0;
+}
+
+export function evaluateDirectedGuidance(
+  state: DirectedGuidanceState,
+  input: DirectedGuidanceInput,
+  dtSec: number,
+): DirectedGuidanceResult {
+  const dt = Math.max(0, Math.min(0.5, Number.isFinite(dtSec) ? dtSec : 0));
+  const C = DIRECTED_GUIDANCE;
+  const dLane = Number.isFinite(input.dLane) ? input.dLane : 0;
+  const dRoute = Number.isFinite(input.dRoute) ? input.dRoute : 0;
+  const speed = Math.abs(Number.isFinite(input.speedMps) ? input.speedMps : 0);
+  const signedSpeed = Number.isFinite(input.signedSpeedMps) ? input.signedSpeedMps : 0;
+
+  if (state.rerouteCooldownSec > 0) state.rerouteCooldownSec = Math.max(0, state.rerouteCooldownSec - dt);
+  state.rerouteRequested = false;
+  state.dLane = +dLane.toFixed(3);
+  state.dRoute = +dRoute.toFixed(3);
+
+  // 1) Yard / apron maneuver suppression.
+  if (input.apronDistanceM <= C.apronSuppressRadiusM && speed < C.apronSuppressSpeedMps) {
+    state.wrongSec = 0;
+    state.offRouteForwardSec = 0;
+    state.uTurnVisible = false;
+    state.suppressed = true;
+    state.branch = "suppressed";
+    return state;
+  }
+  state.suppressed = false;
+
+  // 2) Genuine oncoming-lane wrong-way travel OR sustained reversing outside aprons.
+  //    Stationary opposite-route facing preserves Phase 11's reversed-heading fixture.
+  const oncomingWrong = dLane < C.wrongLaneDot && speed > C.wrongLaneMinSpeedMps;
+  const reversing = signedSpeed < C.reverseSignedSpeedMps;
+  const stationaryOppositeRoute = speed < 1.0 && dRoute < C.wrongLaneDot;
+  if (oncomingWrong || reversing || stationaryOppositeRoute) {
+    state.offRouteForwardSec = 0;
+    if (dt > 0) state.wrongSec = Math.min(1.5, state.wrongSec + dt);
+    state.uTurnVisible = state.wrongSec >= C.wrongTriggerSec;
+    state.branch = "wrong_way";
+    return state;
+  }
+
+  // Recover from wrong-way timer when driving forward/on lane again.
+  if (state.wrongSec > 0 && dt > 0) state.wrongSec = Math.max(0, state.wrongSec - dt * 2.8);
+  state.uTurnVisible = false;
+
+  // 3) Legal forward off-route travel -> dynamic forward A* auto-reroute.
+  const forwardOffRoute =
+    dLane >= C.forwardLaneDot &&
+    (dRoute < C.routeOppositeDot || input.lateralRouteDistM > C.lateralOffRouteM);
+  if (forwardOffRoute) {
+    state.wrongSec = 0;
+    if (dt > 0) state.offRouteForwardSec = Math.min(6, state.offRouteForwardSec + dt);
+    const immediateSettle = input.justBound === true && dLane >= C.immediateForwardLaneDot && speed >= C.wrongLaneMinSpeedMps;
+    const sustained = state.offRouteForwardSec >= C.forwardSustainSec && speed >= C.forwardMinSpeedMps;
+    state.branch = "forward_off_route";
+    if ((immediateSettle || sustained) && state.rerouteCooldownSec <= 0) {
+      state.rerouteRequested = true;
+      state.offRouteForwardSec = 0;
+      state.rerouteCooldownSec = C.rerouteCooldownSec;
+      state.rerouteTriggerCount++;
+    }
+    return state;
+  }
+
+  if (dLane >= C.forwardLaneDot) {
+    state.offRouteForwardSec = Math.max(0, state.offRouteForwardSec - dt * 4);
+    state.branch = "on_route";
+  } else {
+    state.offRouteForwardSec = Math.max(0, state.offRouteForwardSec - dt * 2);
+    state.branch = "aligning";
+  }
+  return state;
+}
