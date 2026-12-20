@@ -6,6 +6,7 @@ import {
   type RoadRouteCode,
 } from "./roadGraph";
 import type { Vec3 } from "../engine/coords";
+import { getGameGisRegistration } from "../geo/gisRegistration";
 
 export interface TownZoneDef {
   readonly id: string;
@@ -657,45 +658,10 @@ export function getEastTaiwanMap(): EastTaiwanMapData {
 
   const graph = new RoadGraph(NODE_INPUTS, EDGE_INPUTS);
 
-  // Precompute dense coastal highway X(z) lookup so the Pacific shoreline ALWAYS hugs 台11線 organically
-  const coastalEdges = graph.edges.filter((e) => e.routeCode === "台11線");
-  const coastTable: { z: number; x: number }[] = [];
-  for (const e of coastalEdges) {
-    for (const s of e.samples) {
-      coastTable.push({ z: s.z, x: s.x });
-    }
-  }
-  coastTable.sort((a, b) => a.z - b.z);
-
-  const coastXAtZ = (z: number): number => {
-    // Base X from 台11線 sorted by Z
-    let baseX: number;
-    if (z <= coastTable[0].z) {
-      baseX = coastTable[0].x - (coastTable[0].z - z) * 0.12;
-    } else if (z >= coastTable[coastTable.length - 1].z) {
-      baseX = coastTable[coastTable.length - 1].x - (z - coastTable[coastTable.length - 1].z) * 0.08;
-    } else {
-      let lo = 0;
-      let hi = coastTable.length - 1;
-      while (lo + 1 < hi) {
-        const mid = (lo + hi) >> 1;
-        if (coastTable[mid].z <= z) lo = mid;
-        else hi = mid;
-      }
-      const a = coastTable[lo], b = coastTable[hi];
-      const frac = b.z > a.z ? (z - a.z) / (b.z - a.z) : 0;
-      baseX = a.x + (b.x - a.x) * frac;
-    }
-    // Natural rocky headlands & coves 52..108 m east (+X) of 台11線
-    const coveWave =
-      Math.sin(z * 0.0021) * 18 +
-      Math.cos(z * 0.0053 + 0.7) * 11 +
-      Math.sin(z * 0.0115) * 6;
-    // Deep river-mouth inlet right underneath 東河橋 (z ≈ -2930)
-    const dongheDist = Math.abs(z - -2930);
-    const dongheInlet = dongheDist < 145 ? -190 * Math.pow(Math.cos((dongheDist / 145) * (Math.PI * 0.5)), 2) : 0;
-    return baseX + 74 + coveWave + dongheInlet;
-  };
+  // Phase 16 WP16.1: coastline now comes from the real OSM natural=coastline
+  // surf_polyline transformed into game corridor space by the GIS registration
+  // (replaces the removed procedural coastXAtZ wave/inlet formula).
+  const coastXAtZ = (z: number): number => getGameGisRegistration(graph).coastXAtZ(z);
 
   // Build 8 depot placements strictly outside the highway shoulder
   const depots: DepotPlacement[] = DEPOT_SPECS.map((spec) => {

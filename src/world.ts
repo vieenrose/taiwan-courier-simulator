@@ -871,6 +871,14 @@ export class World implements IWorldMap {
       if (/^terrainChunk_|^ringTerrain_|^distantTerrain_/.test(m.name)) terrain.push(m);
       else if (/roadMesh|roadShoulder|roadConcrete|guardrail/i.test(m.name)) roadish.push(m);
     }
+    // Phase 16: include the shared DTM 3-tier terrain meshes (active near + far + 2 nearest mid)
+    const tiers = this.chunkStreamer.getTerrainTierMeshes();
+    const nearTier = tiers.find((m) => /^terrainChunk_/.test(m.name));
+    const farTier = tiers.find((m) => /^distantTerrain_/.test(m.name));
+    const midTiers = tiers.filter((m) => /^ringTerrain_/.test(m.name)).sort((a, b) => distOf(a) - distOf(b));
+    if (nearTier) terrain.push(nearTier);
+    if (farTier) terrain.push(farTier);
+    for (const m of midTiers.slice(0, 2)) terrain.push(m);
     terrain.sort((a, b) => distOf(a) - distOf(b));
     roadish.sort((a, b) => distOf(a) - distOf(b));
     for (const m of terrain.slice(0, 4)) list.push(m);
@@ -980,6 +988,26 @@ export class World implements IWorldMap {
           cliffDaylightLift: a ? +(0.07 + 0.22 * a.dayFactor).toFixed(3) : 0,
         };
       })(),
+    };
+  }
+
+  /** Phase 16 WP16.1 real DTM + OSM coastline telemetry for verification. */
+  getPhase16Stats(): Record<string, unknown> {
+    const chunk = this.chunkStreamer.getPhase16TerrainTierTelemetry();
+    const oceanStats = (this.ocean as unknown as { getStats?: () => Record<string, unknown> }).getStats?.() ?? {};
+    return {
+      terrain: this.terrainField.getPhase16TerrainTelemetry(),
+      tiers: chunk,
+      ocean: {
+        ...oceanStats,
+        seaPlaneY: this.ocean.mesh?.position?.y ?? 0,
+        seaLevelY: 0,
+      },
+      coastXAtZSample: {
+        z0: +this.map.coastXAtZ(0).toFixed(2),
+        z2000: +this.map.coastXAtZ(2000).toFixed(2),
+        zMinus2000: +this.map.coastXAtZ(-2000).toFixed(2),
+      },
     };
   }
 

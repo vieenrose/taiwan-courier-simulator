@@ -208,12 +208,19 @@ try {
   const chishangInfo = await ev(`(() => {
     const t = window.__tts; const s = t.state(); const sc = t.world.scene;
     const cx = Math.floor(-1975 / 360), cz = Math.floor(-2210 / 360);
+    // Phase 16: the active 8 km near DTM tile is merged; audit its vertices inside
+    // the 360 m Chishang basin window around the old chunk centre.
     const mesh = sc.meshes.find(m => m.name === 'terrainChunk_' + cx + '_' + cz && m.isEnabled());
     let paddyFrac = 0, verts = 0, rockFrac = 0;
     if (mesh) {
+      const pos = mesh.getVerticesData('position');
       const c = mesh.getVerticesData('color');
-      if (c) {
+      if (c && pos) {
+        const ox = mesh.position?.x ?? 0, oz = mesh.position?.z ?? 0;
         for (let i = 0; i < c.length; i += 4) {
+          const wx = ox + pos[(i / 4) * 3];
+          const wz = oz + pos[(i / 4) * 3 + 2];
+          if (Math.abs(wx + 1975) > 180 || Math.abs(wz + 2210) > 180) continue;
           verts++;
           if (c[i + 2] > 0.7) paddyFrac++;
           if (c[i + 2] > 0.9) rockFrac++;
@@ -223,7 +230,7 @@ try {
     }
     return { mesh: mesh?.name ?? null, verts, paddyFrac: +paddyFrac.toFixed(3), snap: s.phase7.phase9.foliageSnap };
   })()`);
-  check("Chishang Basin terrain chunk vertices carry paddy channel weights (>70%)",
+  check("Chishang Basin terrain vertices carry paddy channel weights (>70%)",
     !!chishangInfo.mesh && chishangInfo.verts > 100 && chishangInfo.paddyFrac > 0.7,
     `mesh=${chishangInfo.mesh} verts=${chishangInfo.verts} paddyFrac=${chishangInfo.paddyFrac}`);
 

@@ -11,6 +11,8 @@ import { SUN_POS, type SkyAtmosphereState } from "../sky";
 import { IS_LOW } from "../quality";
 import type { TerrainField } from "./terrainField";
 
+export const OCEAN_PLANE_Y = 0.0;
+
 const OCEAN_VERT = `
 precision highp float;
 
@@ -316,7 +318,7 @@ export function buildOceanSystem(scene: Scene, field: TerrainField): OceanSystem
       const terrainY = field.getTerrainHeight(x, z);
       const depth = -terrainY;
       positions[vi * 3] = x;
-      positions[vi * 3 + 1] = 0.0;
+      positions[vi * 3 + 1] = OCEAN_PLANE_Y;
       positions[vi * 3 + 2] = z;
       uvs[vi * 2] = c / (cols - 1);
       uvs[vi * 2 + 1] = r / (rows - 1);

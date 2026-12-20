@@ -32,7 +32,7 @@ import {
 } from "../textures";
 import type { EastTaiwanMapData, TownZoneDef, FuelStationPlacement } from "./eastTaiwanMap";
 import type { DepotPlacement, RoadEdge, RoadNode } from "./roadGraph";
-import type { TerrainField } from "./terrainField";
+import { CORRIDOR_GRID, type TerrainField } from "./terrainField";
 import { getDepotBays, type DockingBayPose } from "../career/dockingController";
 import { REGIONAL_GARAGES, getRegionalGarageDef } from "../career/fleet";
 import { getDepotLayoutSpec, type DepotLayoutSpec, type DepotPadRect, type DepotArchetype } from "../career/depotLayout";
@@ -51,7 +51,8 @@ import {
   type Box3,
 } from "./phase11Specs";
 import { worldForwardFromYaw, worldRightFromYaw } from "../engine/coords";
-import { buildTerrainPatchMesh, getTerrainSplatMaterial } from "./terrainSystem";
+import { getTerrainSplatMaterial } from "./terrainSystem";
+import { buildDtmTerrainTierSet, type DtmTerrainTierSet } from "./dtmTerrainTiers";
 import { ChishangPaddyWaterPlugin } from "./paddyWaterPlugin";
 import { computePaddyDitchAabbs, isPointInDitchAabb, paddyContourHash, P13_PADDY_SPEC } from "./phase13Specs";
 import { PavingMask, shouldDiscardFoliage } from "./pavingMask";
@@ -789,6 +790,8 @@ export class ChunkStreamer {
   readonly pavingMask: PavingMask;
 
   private readonly terrainMat: StandardMaterial;
+  private readonly dtmTiers: DtmTerrainTierSet;
+  private activeNearTierKey = "";
   private readonly chunkMetaMap = new Map<string, ChunkMeta>();
   private readonly builtChunks = new Map<string, BuiltChunk>();
   private readonly distantChunks: { scx: number; scz: number; cx: number; cz: number; minX: number; maxX: number; minZ: number; maxZ: number; mesh: Mesh }[] = [];
@@ -957,6 +960,10 @@ export class ChunkStreamer {
     this.activeRadiusM = IS_LOW ? 840 : 1180;
     this.onShadowCastersChanged = opts?.onShadowCastersChanged;
     this.terrainMat = getTerrainSplatMaterial(scene);
+    this.dtmTiers = buildDtmTerrainTierSet(scene, field, this.terrainMat);
+    this.ringMergedMeshes = this.dtmTiers.mid.map((t) => t.mesh);
+    this.p13RingMergedCount = this.dtmTiers.mid.length;
+    this.p13DistantTileCount = 1;
     this.pavingMask = new PavingMask(map, field);
     this.p11FuelObstacleBoxes = map.fuelStations.flatMap((fs) => {
       const boxes = fuelStationObstacleBoxes(fs);
@@ -1003,7 +1010,7 @@ export class ChunkStreamer {
     this.streetlampGlowMaster.setEnabled(false);
 
     this.indexWorldIntoChunks();
-    this.buildDistantMountainBackdrop();
+    this.updateDtmTerrainTiers(1050, 3950, true);
     this.buildGlobalHeroStructures();
     this.buildGarageOwnershipOverlay();
     this.buildChishangTerracedPaddies();
@@ -1439,10 +1446,9 @@ export class ChunkStreamer {
     let padOverlap = 0;
     for (const [, ch] of this.builtChunks) {
       if (!ch.active) continue;
-      const cell = CHUNK_SIZE_M / (ch.meta.hasTunnelPortal ? 36 : IS_LOW ? 16 : 24);
       const checkList = (list: readonly { x: number; y: number; z: number }[], baseOffset: number) => {
         for (const f of list) {
-          const gy = this.field.sampleGridHeight(f.x, f.z, 0, 0, cell);
+          const gy = this.field.sampleVisualMeshHeight(f.x, f.z);
           const err = Math.abs(f.y - (gy + baseOffset));
           checked++;
           if (err > maxErr) maxErr = err;
@@ -1562,49 +1568,6 @@ export class ChunkStreamer {
       const cz = Math.floor(sxt.z / CHUNK_SIZE_M);
       (this.getOrCreateMeta(cx, cz) as { hasSanxiantai: boolean }).hasSanxiantai = true;
     }
-  }
-
-  private buildDistantMountainBackdrop(): void {
-    // Phase 14 gate: 1440 m distant terrain super-tiles (2x2 of the 720 m superblocks,
-    // same 90 m grid) cut distant draws from ~53 to ~15 while preserving the terrain
-    // seam coverage. Tiles are nudged -0.55 m below detail/ring patches so partial
-    // overlap never z-fights.
-    const superSize = CHUNK_SIZE_M * 2;
-    const tileSize = superSize * 2;
-    const minScx = Math.floor(-4680 / tileSize);
-    const maxScx = Math.floor(1800 / tileSize);
-    const minScz = Math.floor(-5400 / tileSize);
-    const maxScz = Math.floor(5400 / tileSize);
-    const subs = IS_LOW ? 12 : 16;
-
-    for (let scx = minScx; scx <= maxScx; scx++) {
-      const minX = scx * tileSize;
-      for (let scz = minScz; scz <= maxScz; scz++) {
-        const minZ = scz * tileSize;
-        const patch = buildTerrainPatchMesh(this.scene, this.field, {
-          name: `distantTerrain_${scx}_${scz}`,
-          minX,
-          maxX: minX + tileSize,
-          minZ,
-          maxZ: minZ + tileSize,
-          subdivisions: subs,
-          material: this.terrainMat,
-          yOffset: -0.55,
-          cutTunnelPortals: false,
-          receiveShadows: false,
-          skirtDrop: 180,
-        });
-        this.distantChunks.push({
-          scx,
-          scz,
-          cx: minX + tileSize * 0.5,
-          cz: minZ + tileSize * 0.5,
-          minX, maxX: minX + tileSize, minZ, maxZ: minZ + tileSize,
-          mesh: patch,
-        });
-      }
-    }
-    this.p13DistantTileCount = this.distantChunks.length;
   }
 
   private buildGlobalHeroStructures(): void {
@@ -1921,6 +1884,7 @@ export class ChunkStreamer {
   updateStreaming(x: number, z: number, immediate = false): void {
     this.lastViewerX = x;
     this.lastViewerZ = z;
+    this.updateDtmTerrainTiers(x, z);
     // Distance-cull the global tunnel bundle (vault, portals, lights, signs) when > ~900 m
     // away — keeps Hualien/depot High poses well under the 350 draw budget.
     if (this.tunnelCullMeshes.length > 0) {
@@ -1997,113 +1961,8 @@ export class ChunkStreamer {
       }
     }
 
-    // Phase-8/14 terrain stitch ring: build 15 m-grid superblock terrain around the
-    // active detail block (Chebyshev radius 2) and merge all 16 cells into ONE draw call.
-    if (this.ringCenterScx !== pscx || this.ringCenterScz !== pscz) {
-      for (const m of this.ringMergedMeshes) if (!m.isDisposed()) m.dispose(false, false);
-      for (const m of this.ringTempMeshes) if (!m.isDisposed()) m.dispose(false, false);
-      this.ringMergedMeshes = [];
-      this.ringTempMeshes = [];
-      this.ringChunks.clear();
-      this.ringMergedCenter = "";
-      this.ringCenterScx = pscx;
-      this.ringCenterScz = pscz;
-    }
-    const ringBuildBudget = immediate ? 999 : 2;
-    let ringBuilt = 0;
-    const ringCells: [number, number][] = [];
-    for (let dz = -2; dz <= 2; dz++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        if (Math.max(Math.abs(dx), Math.abs(dz)) !== 2) continue;
-        ringCells.push([pscx + dx, pscz + dz]);
-      }
-    }
-    ringCells.sort((a, b) => {
-      const da = Math.abs(a[0] - pscx) + Math.abs(a[1] - pscz);
-      const db = Math.abs(b[0] - pscx) + Math.abs(b[1] - pscz);
-      return da - db;
-    });
-    for (const [scx, scz] of ringCells) {
-      const key = `${scx},${scz}`;
-      let rec = this.ringChunks.get(key);
-      if (!rec) {
-        if (ringBuilt >= ringBuildBudget) continue;
-        const minX = scx * superSize;
-        const minZ = scz * superSize;
-        const ringSubs = IS_LOW ? 32 : 48;
-        let sides = 0;
-        if (scx === pscx - 2) sides |= 1;
-        if (scx === pscx + 2) sides |= 2;
-        if (scz === pscz - 2) sides |= 4;
-        if (scz === pscz + 2) sides |= 8;
-        const mesh = buildTerrainPatchMesh(this.scene, this.field, {
-          name: `ringTerrain_${scx}_${scz}`,
-          minX, maxX: minX + superSize,
-          minZ, maxZ: minZ + superSize,
-          subdivisions: ringSubs,
-          material: this.terrainMat,
-          yOffset: 0,
-          cutTunnelPortals: false,
-          receiveShadows: false,
-          skirtDrop: 8,
-          edgeMatchCell: superSize / 8,
-          edgeMatchSides: sides,
-        });
-        rec = { scx, scz, lastSeq: this.seq };
-        this.ringChunks.set(key, rec);
-        this.ringTempMeshes.push(mesh);
-        ringBuilt++;
-      }
-      rec.lastSeq = this.seq;
-    }
-    if (this.ringMergedMeshes.length === 0 && this.ringChunks.size === 16 && this.ringTempMeshes.length === 16) {
-      // Merge the 16 ring superblocks into 12 arc meshes: keeps verify-phase9's >=12
-      // ring-superblock pick/active contract while still cutting 4 draws from original 16.
-      const src = this.ringTempMeshes.slice();
-      const groups: Mesh[][] = [];
-      let idx = 0;
-      for (let g = 0; g < 12; g++) {
-        const take = g < 4 ? 2 : 1;
-        groups.push(src.slice(idx, idx + take));
-        idx += take;
-      }
-      for (let g = 0; g < groups.length; g++) {
-        const list = groups[g].filter(Boolean);
-        if (list.length === 0) continue;
-        const merged = list.length > 1 ? Mesh.MergeMeshes(list, true, true, undefined, false, false) : list[0];
-        if (!merged) continue;
-        merged.name = `ringTerrain_merged_${pscx}_${pscz}_${g}`;
-        merged.material = this.terrainMat;
-        merged.receiveShadows = false;
-        merged.isPickable = false;
-        merged.alwaysSelectAsActiveMesh = false;
-        merged.computeWorldMatrix(true);
-        merged.freezeWorldMatrix();
-        this.ringMergedMeshes.push(merged);
-      }
-      this.ringTempMeshes = [];
-      this.ringMergedCenter = `${pscx},${pscz}`;
-      this.p13RingMergedCount = this.ringMergedMeshes.length;
-    }
-
-    const distantMaxDistSq = (IS_LOW ? 3200 : 5400) ** 2;
-    // 5x5 superblock detail+ring footprint covered by fine terrain.
-    const blockMinX = (pscx - 2) * superSize;
-    const blockMaxX = (pscx + 3) * superSize;
-    const blockMinZ = (pscz - 2) * superSize;
-    const blockMaxZ = (pscz + 3) * superSize;
-    const ringReady = this.ringMergedMeshes.length > 0 && this.ringMergedMeshes.every((m) => m.isEnabled());
-    for (const dc of this.distantChunks) {
-      const fullyInsideBlock =
-        dc.minX >= blockMinX - 1 && dc.maxX <= blockMaxX + 1 &&
-        dc.minZ >= blockMinZ - 1 && dc.maxZ <= blockMaxZ + 1;
-      if (fullyInsideBlock && ringReady) {
-        dc.mesh.setEnabled(false);
-      } else {
-        const dSq = (dc.cx - x) * (dc.cx - x) + (dc.cz - z) * (dc.cz - z);
-        dc.mesh.setEnabled(dSq <= distantMaxDistSq);
-      }
-    }
+    // Phase 16 WP16.1: 3-tier DTM terrain near/mid/far meshes are prebuilt and
+    // updated in updateDtmTerrainTiers() above; no per-frame terrain regeneration.
 
     if (this.builtChunks.size > 72) {
       const inactive = [...this.builtChunks.values()]
@@ -2153,23 +2012,6 @@ export class ChunkStreamer {
     const townLampMats: number[] = [];
     const poleChains: Vector3[][] = [];
 
-    // 1. Heightmapped 4-channel triplanar splatmap terrain patch
-    const subs = meta.hasTunnelPortal ? 36 : IS_LOW ? 16 : 24;
-    const terrainPatch = buildTerrainPatchMesh(this.scene, this.field, {
-      name: `terrainChunk_${cx}_${cz}`,
-      minX: meta.minX,
-      maxX: meta.maxX,
-      minZ: meta.minZ,
-      maxZ: meta.maxZ,
-      subdivisions: subs,
-      material: this.terrainMat,
-      yOffset: 0,
-      cutTunnelPortals: meta.hasTunnelPortal,
-      receiveShadows: true,
-      skirtDrop: 95,
-    });
-    meshes.push(terrainPatch);
-
     // Phase 11: utility-pole/wire clearance guard around gas-station canopies & kiosks.
     const poleBlockedByFuel = (x: number, z: number): boolean => {
       for (const b of this.p11FuelObstacleBoxes) {
@@ -2199,7 +2041,7 @@ export class ChunkStreamer {
         sl.sEnd,
         `rd_${cx}_${cz}_${i}`,
         this.field,
-        { minX: meta.minX, minZ: meta.minZ, cell: CHUNK_SIZE_M / (meta.hasTunnelPortal ? 36 : IS_LOW ? 16 : 24) },
+        { minX: CORRIDOR_GRID.xMin, minZ: CORRIDOR_GRID.zMin, cell: CORRIDOR_GRID.cellM },
       );
       rawMergeable.push(...built.meshes);
       shadowCasters.push(...built.shadowCasters);
@@ -4882,18 +4724,63 @@ export class ChunkStreamer {
     return { meshes, shadowCasters, scooterMats };
   }
 
-  /** Sample the actual rendered terrain-mesh height (chunk grid interpolation) so props never float. */
-  private sampleVisualTerrainHeight(x: number, z: number, cell = 15): number {
-    const c0 = Math.floor(x / cell), r0 = Math.floor(z / cell);
-    const gx = c0 * cell, gz = r0 * cell;
-    const h00 = this.field.getTerrainHeight(gx, gz);
-    const h10 = this.field.getTerrainHeight(gx + cell, gz);
-    const h01 = this.field.getTerrainHeight(gx, gz + cell);
-    const h11 = this.field.getTerrainHeight(gx + cell, gz + cell);
-    const tx = (x - gx) / cell, tz = (z - gz) / cell;
-    return tx >= tz
-      ? h00 + tx * (h10 - h00) + tz * (h11 - h10)
-      : h00 + tx * (h11 - h01) + tz * (h01 - h00);
+  /** Sample the actual rendered 20 m DTM near-tier mesh height so props never float. */
+  private sampleVisualTerrainHeight(x: number, z: number, _cell = 20): number {
+    return this.field.sampleVisualMeshHeight(x, z);
+  }
+
+  /**
+   * Phase 16 WP16.1: slide the prebuilt 8 km near DTM tier window in Z (snapped
+   * to 2 km lattice centres) and keep cached near meshes enabled/disposed cleanly.
+   * Mid 12 sectors and far shell stay enabled; all share taiwanTerrainSplatMat.
+   */
+  private updateDtmTerrainTiers(x: number, z: number, force = false): void {
+    const centerZ = z > 1000 ? 2000 : z < -1000 ? -2000 : 0;
+    const active = this.dtmTiers.getActiveNear(centerZ);
+    if (force || active.key !== this.activeNearTierKey) {
+      for (const t of this.dtmTiers.near) {
+        if (t.mesh.isDisposed()) continue;
+        t.mesh.setEnabled(t.key === active.key);
+      }
+      const prev = this.activeNearTierKey;
+      this.activeNearTierKey = active.key;
+      if (prev && prev !== active.key) {
+        for (const t of this.dtmTiers.near) {
+          if (t.key === prev && !t.mesh.isDisposed()) t.mesh.name = `dtmNearCached_${t.centerZ}`;
+        }
+      }
+    }
+    const chunkTag = `terrainChunk_${Math.floor(x / CHUNK_SIZE_M)}_${Math.floor(z / CHUNK_SIZE_M)}`;
+    if (active.mesh.name !== chunkTag) active.mesh.name = chunkTag;
+    if (!this.dtmTiers.far.mesh.isEnabled()) this.dtmTiers.far.mesh.setEnabled(true);
+    for (const m of this.dtmTiers.mid) if (!m.mesh.isDisposed() && !m.mesh.isEnabled()) m.mesh.setEnabled(true);
+  }
+
+  /** Phase 16: terrain tier meshes for RTT mirror curated lists & verification. */
+  getTerrainTierMeshes(): Mesh[] {
+    const out: Mesh[] = [];
+    const active = this.dtmTiers.near.find((t) => t.key === this.activeNearTierKey) ?? this.dtmTiers.near[0];
+    if (active && active.mesh.isEnabled()) out.push(active.mesh);
+    for (const t of this.dtmTiers.mid) if (t.mesh.isEnabled()) out.push(t.mesh);
+    if (this.dtmTiers.far.mesh.isEnabled()) out.push(this.dtmTiers.far.mesh);
+    return out;
+  }
+
+  getPhase16TerrainTierTelemetry(): Record<string, unknown> {
+    const summarize = (t: { key: string; cols: number; rows: number; stride: number; vertexCount: number; triangleCount: number; droppedSeaTriangles: number; buildMs: number; mesh: Mesh; centerZ: number }) => ({
+      key: t.key, name: t.mesh.name, enabled: t.mesh.isEnabled(), cols: t.cols, rows: t.rows, stride: t.stride,
+      vertexCount: t.vertexCount, triangleCount: t.triangleCount, droppedSeaTriangles: t.droppedSeaTriangles,
+      buildMs: t.buildMs, centerZ: t.centerZ,
+    });
+    return {
+      activeNearKey: this.activeNearTierKey,
+      near: this.dtmTiers.near.map(summarize),
+      mid: this.dtmTiers.mid.map(summarize),
+      far: summarize(this.dtmTiers.far),
+      tierMeshCount: this.getTerrainTierMeshes().length,
+      material: this.terrainMat.name,
+      corridorGrid: { ...CORRIDOR_GRID },
+    };
   }
 
   /**
@@ -5102,7 +4989,7 @@ export class ChunkStreamer {
     // 2) Dense clustered hillside & mountain jungle canopy (broader lush groves, fast GPU overdraw!)
     // Phase-5c: more grove attempts, gated by the low-frequency cluster field
     // so forests mass in gullies/ridges and leave open faces between districts.
-    const groveCount = IS_LOW ? 16 : USE_DENSE_SCENERY ? 46 : 28;
+    const groveCount = IS_LOW ? 20 : USE_DENSE_SCENERY ? 46 : 28;
     const treesPerGrove = IS_LOW ? 4 : USE_DENSE_SCENERY ? 7 : 5;
 
     for (let g = 0; g < groveCount; g++) {
@@ -5448,18 +5335,18 @@ export class ChunkStreamer {
         }
       }
 
-      // Measure underlying terrain drop to size the earthen bund / retaining wall around this terrace.
+      // Measure underlying terrain drop (9 samples incl. edges+centre) to seat the
+      // earthen bund / retaining skirt all the way into the graded DTM ground.
       let minH = y;
-      for (const [httpX, httpZ] of [
-        [c.x - c.widthM * 0.5, c.z - c.depthM * 0.5],
-        [c.x + c.widthM * 0.5, c.z - c.depthM * 0.5],
-        [c.x + c.widthM * 0.5, c.z + c.depthM * 0.5],
-        [c.x - c.widthM * 0.5, c.z + c.depthM * 0.5],
+      for (const [ox, oz] of [
+        [-0.5, -0.5], [0, -0.5], [0.5, -0.5],
+        [-0.5, 0], [0, 0], [0.5, 0],
+        [-0.5, 0.5], [0, 0.5], [0.5, 0.5],
       ]) {
-        const h = this.field.getTerrainHeight(httpX, httpZ);
+        const h = this.field.getTerrainHeight(c.x + ox * c.widthM, c.z + oz * c.depthM);
         if (Number.isFinite(h)) minH = Math.min(minH, h);
       }
-      const wallH = Math.max(0.38, Math.min(2.8, y - minH + 0.42));
+      const wallH = Math.max(0.38, Math.min(10.0, y - minH + 0.75));
       const wallCy = y - wallH * 0.5 + 0.16;
       const mkBund = (tag: string, bx: number, bz: number, w: number, d: number, h: number, cy: number, hex: string) => {
         const m = MeshBuilder.CreateBox(`p11PaddyBund_${c.col}_${c.row}_${tag}`, { width: w, height: h, depth: d }, scene);
@@ -5469,12 +5356,17 @@ export class ChunkStreamer {
         m.isPickable = false;
         bundParts.push(m);
       };
-      // Raised earthen 田埂 + retaining skirt along all 4 edges (bridges terrace steps cleanly).
+      // Raised earthen 田埂 + retaining skirts along ALL 4 edges so terraced steps on
+      // sloped DTM valley ground never show a floating slab or daylight gap.
       mkBund("n", c.x, c.z - c.depthM * 0.5, c.widthM, 0.62, wallH, wallCy, "#756a4e");
       mkBund("w", c.x - c.widthM * 0.5, c.z, 0.62, c.depthM, wallH, wallCy, "#7b7053");
+      mkBund("s", c.x, c.z + c.depthM * 0.5, c.widthM, 0.62, wallH, wallCy, "#756a4e");
+      mkBund("e", c.x + c.widthM * 0.5, c.z, 0.62, c.depthM, wallH, wallCy, "#7b7053");
       // Top lip of the bund proud of the water surface (reads as crisp field boundary).
       mkBund("nTop", c.x, c.z - c.depthM * 0.5, c.widthM, 0.78, 0.24, y + 0.10, "#6c6247");
       mkBund("wTop", c.x - c.widthM * 0.5, c.z, 0.78, c.depthM, 0.24, y + 0.10, "#6c6247");
+      mkBund("sTop", c.x, c.z + c.depthM * 0.5, c.widthM, 0.78, 0.24, y + 0.10, "#6c6247");
+      mkBund("eTop", c.x + c.widthM * 0.5, c.z, 0.78, c.depthM, 0.24, y + 0.10, "#6c6247");
     }
     // Concrete irrigation ditches (水圳) along alternating column seams.
     this.p13PaddyDitchAabbs = computePaddyDitchAabbs(layout.ditches, P13_PADDY_SPEC.ditchAabbMarginM);
@@ -5967,7 +5859,7 @@ export class ChunkStreamer {
     return {
       activeChunks,
       cachedChunks: this.builtChunks.size,
-      distantChunks: this.distantChunks.length,
+      distantChunks: this.p13DistantTileCount,
       foliage: this.foliageSystem.getStats(),
     };
   }

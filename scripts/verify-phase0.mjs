@@ -165,17 +165,16 @@ try {
   // Helper to stage clean coastal southbound pose on 台11線 (heading South, Ocean on LEFT +X!)
   const stageCoastalSouthExpr = `(() => {
     const t = window.__tts, w = t.world;
-    // frac 0.161 sits on the open scenic coastal straight heading South beside a GLB kilometre post & Pacific Ocean!
-    const idx = Math.floor(0.161 * w.samples.length);
-    const s = w.sampleAtFloat(idx);
-    const tx = s.pos.x - s.perp.x * 3.6;
-    const tz = s.pos.z - s.perp.z * 3.6;
+    // Southbound coastal straight on 台11線 (Pacific Ocean on driver LEFT/+X).
+    const e = w.graph.getEdge('e_ta11_yanliao_fengbin');
+    const frac = 0.42;
+    const s = w.graph.sampleEdgeAtS(e, e.length * frac);
     t.setAutopilot(false);
-    t.truck.setPose(tx, tz, s.yaw);
-    t.truck.speed = 0;
+    t.teleportToEdge(e.id, frac, 1);
+    t.debugSetSim({ speedKmh: 0, handbrake: false });
     t.snapCamera();
     t.renderPipeline.shadowManager.markDirty();
-    return { tx, tz, yaw: s.yaw, tangent: { x: s.tangent.x, z: s.tangent.z }, left: { x: s.perp.x, z: s.perp.z } };
+    return { tx: s.x, tz: s.z, yaw: s.yaw, tangent: { x: s.tx, z: s.tz }, left: { x: s.lx, z: s.lz } };
   })()`;
 
   // ============================================================== 1. LOW PRESET

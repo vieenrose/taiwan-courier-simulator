@@ -274,7 +274,9 @@ export function computeTerracedPaddyLayout(opts: {
       }
       if (!Number.isFinite(maxH)) continue;
       const quantStep = r % 3 === 0 ? stepM * 1.35 : stepM;
-      const levelY = Math.round(maxH / quantStep) * quantStep + 0.09;
+      // Ceil to the next terrace step so the water/mud plane stays >=0.08 m above
+      // every underlying terrain sample (zero z-fighting on DTM-graded terrain).
+      const levelY = Math.ceil(maxH / quantStep) * quantStep + 0.09;
       cells.push({
         col: c, row: r, x: cx, z: cz,
         widthM: cellW, depthM: cellD,

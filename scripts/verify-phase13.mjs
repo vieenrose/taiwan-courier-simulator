@@ -451,7 +451,10 @@ try {
     const t = window.__tts; const s = t.state();
     const mat = t.scene.materials.find(m => m.name === 'taiwanTerrainSplatMat');
     const eff = mat?.getEffect?.();
-    return { ...s, samplers: eff?.getSamplers?.() ?? [], matMeta: mat?.metaData ?? mat?.metadata ?? null,
+    const allSamplers = eff?.getSamplers?.() ?? [];
+    // Phase 16: isolate the 7 plugin terrain samplers (shadow-map samplers may be appended when CSM is active).
+    const samplers = allSamplers.filter(n => /^u(Grass|Paddy|Rock|Road|RockNormal|RockOrm|RoadNormal)Sampler$/.test(n));
+    return { ...s, samplers, allSamplerCount: allSamplers.length, matMeta: mat?.metaData ?? mat?.metadata ?? null,
       terrainMats: [...new Set(t.scene.meshes.filter(m => /terrainChunk_|distantTerrain_|ringTerrain_/.test(m.name)).map(m => m.material?.name))] };
   })()`);
   recordBudget("High Coastal Cliff Strata", cliff);
