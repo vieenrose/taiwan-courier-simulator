@@ -33,12 +33,12 @@ void main() {
   vec4 wp = world * vec4(position, 1.0);
   float depth = uv2.x;
   float swellMask = smoothstep(0.0, 5.5, depth);
-  // Phase 14 gate: crossed secondary swell angle breaks the 1-D horizontal corduroy banding.
-  float w1 = sin(wp.z * 0.028 + wp.x * 0.024 - uTime * 1.35) * 0.22;
-  float w2 = cos(wp.z * 0.056 - wp.x * 0.048 - uTime * 1.85) * 0.10;
-  float wCross = sin(dot(wp.xz, vec2(0.089, 0.044)) + uTime * 1.14) * 0.17;
-  float wShore = sin(depth * 1.45 + uTime * 2.15) * 0.06 * (1.0 - smoothstep(0.0, 4.5, depth)) * smoothstep(-0.2, 0.4, depth);
-  float h = (w1 + w2 + wCross) * swellMask + wShore;
+  // WP16.1b: two cross-angled swell trains (+29 deg / -23 deg), no 1-D parallel stripes.
+  vec2 d29 = vec2(0.87462, 0.48481);
+  vec2 dM23 = vec2(0.92050, -0.39073);
+  // WP16.1b: keep the GPU ocean surface strictly at Y=0 (no coarse vertex-row
+  // displacement banding); all wave relief is handled by the fragment normal octaves.
+  float h = 0.0;
   wp.y += h;
 
   vWorldPos = wp.xyz;
@@ -89,18 +89,18 @@ float fbm(vec2 p) {
 }
 
 float waveHeight(vec2 p, float t) {
-  // Phase 14 gate: crossed multi-angle Pacific swell (≈63 deg secondary train) + cross-chop.
-  // The extra incommensurate diagonal swell breaks grazing-angle 1-D horizontal corduroy stripes.
-  float a = sin(dot(p, vec2(-0.072, 0.036)) + t * 1.48) * 0.36;
-  float b = sin(dot(p, vec2(-0.052, -0.088)) + t * 1.88) * 0.24;
-  float c = sin(dot(p, vec2(0.084, 0.047)) + t * 1.12) * 0.26;
-  float d = sin(dot(p, vec2(0.118, -0.032)) - t * 2.24) * 0.12;
-  float e = vnoise(p * 0.062 + vec2(-t * 0.44, -t * 0.22)) * 0.44;
-  float f = vnoise(p * 0.165 + vec2(t * 0.56, -t * 0.38)) * 0.24;
-  float g = vnoise(p * 0.42 - vec2(t * 0.78, t * 0.52)) * 0.11;
-  // Domain-warped microlayers decorrelate the remaining axis-aligned ripples.
-  float warp = vnoise(p * 0.024 + vec2(t * 0.11, -t * 0.07)) - 0.5;
-  return a + b + c + d + e + f + g + warp * 0.14;
+  // WP16.1b: two cross-angled normal octaves (+29 deg / -23 deg); each octave has a
+  // primary swell + incommensurate harmonic. Distance attenuation in main() calms
+  // the far horizon; no axis-aligned 1-D parallel corduroy trains.
+  vec2 d29 = vec2(0.87462, 0.48481);
+  vec2 dM23 = vec2(0.92050, -0.39073);
+  float a = sin(dot(p, d29) * 0.059 + t * 1.22) * 0.34;
+  float b = sin(dot(p, d29) * 0.141 - t * 1.78 + 1.3) * 0.13;
+  float c = sin(dot(p, dM23) * 0.067 - t * 1.06 + 0.7) * 0.31;
+  float d = sin(dot(p, dM23) * 0.151 + t * 1.92 - 0.9) * 0.12;
+  float warp = vnoise(p * 0.021 + vec2(t * 0.09, -t * 0.06)) - 0.5;
+  float micro = vnoise(p * 0.165 + vec2(t * 0.36, -t * 0.23)) * 0.12;
+  return a + b + c + d + warp * 0.20 + micro;
 }
 
 // Normal from finite differences at one scale (used at two incommensurate
@@ -122,14 +122,14 @@ void main() {
   // Two-scale wave normals at an irrational ratio (eps vs eps*e): broad
   // swell facets plus fine chop, distance-faded so distant water stays calm
   // and horizon-dissolved instead of sparkling noise.
-  float eps = mix(0.55, 3.4, clamp(dist / 1500.0, 0.0, 1.0));
+  float eps = 1.25;
   float h0 = waveHeight(p, uTime);
-  float nearFade = 1.0 - clamp(dist / 1300.0, 0.0, 1.0);
-  float nScaleNear = mix(0.16, 0.50, nearFade);
-  float nScaleFar = mix(0.50, 0.85, nearFade);
-  vec3 nFine = waveNormal(p, uTime, eps, nScaleNear * 3.4);
-  vec3 nSwell = waveNormal(p, uTime, eps * 2.71828, nScaleFar * 3.4);
+  vec3 nFine = waveNormal(p, uTime, eps, 0.85);
+  vec3 nSwell = waveNormal(p, uTime, eps * 2.71828, 0.65);
   vec3 N = normalize(mix(nSwell, nFine, 0.55));
+  // Distance normal attenuation: far water settles toward a calm horizon mirror.
+  float nDistAtten = 1.0 / (1.0 + dist * 0.0038);
+  N = normalize(mix(vec3(0.0, 1.0, 0.0), N, clamp(nDistAtten, 0.0, 1.0)));
 
   vec3 L = normalize(uSunDir);
 
@@ -141,6 +141,9 @@ void main() {
   vec3 colDeep    = vec3(0.016, 0.095, 0.235);
   vec3 waterBody  = mix(colShallow, colMid, shallowT);
   waterBody       = mix(waterBody, colDeep, deepT);
+  // WP16.1b nearshore shallow turquoise tint for 0 < -terrainY < 3.5 m
+  float nearShoreT = (1.0 - smoothstep(0.0, 3.5, max(0.0, vDepth))) * smoothstep(-0.2, 0.25, vDepth);
+  waterBody = mix(waterBody, vec3(0.11, 0.46, 0.41), nearShoreT * 0.58);
 
   // River-mouth turbid grey-green slate sediment plume mixing organically into Pacific blue!
   if (vSediment > 0.005) {
@@ -155,7 +158,8 @@ void main() {
   waterBody *= dayLit;
 
   // Subsurface emerald-turquoise glow through curling wave crests
-  float sss = pow(max(0.0, dot(V, -L + N * 0.48)), 3.2) * smoothstep(-0.22, 0.24, vWaveH + 0.14);
+  float sssN = vnoise(p * 0.08 + vec2(uTime * 0.18, -uTime * 0.11));
+  float sss = pow(max(0.0, dot(V, -L + N * 0.48)), 3.2) * smoothstep(0.35, 0.72, sssN) * nDistAtten;
   waterBody += vec3(0.04, 0.24, 0.22) * sss * (0.45 + 0.55 * (1.0 - deepT)) * uDayFactor;
 
   // Schlick Fresnel (F0 = 0.02 for water) sky reflection synced to live sky,
@@ -172,8 +176,8 @@ void main() {
   // Sun / moon specular glints across wave facets
   vec3 H = normalize(L + V);
   float ndh = max(dot(N, H), 0.0);
-  float specSharp = pow(ndh, 280.0) * (0.55 + 2.15 * uDayFactor);
-  float specBroad = pow(ndh, 36.0) * (0.06 + 0.20 * uDayFactor);
+  float specSharp = pow(ndh, 280.0) * (0.55 + 2.15 * uDayFactor) * nDistAtten;
+  float specBroad = pow(ndh, 36.0) * (0.06 + 0.20 * uDayFactor) * (0.25 + 0.75 * nDistAtten);
   col += uSunColor * (specSharp + specBroad);
 
   // Depth/SDF-driven animated shore foam: an oscillating surge term shifts
@@ -213,9 +217,10 @@ void main() {
     col = mix(col, foamColor, foamAmt * beachFade * 0.92);
   }
 
-  // Open-ocean Pacific whitecaps on windy swells
-  float capNoise = vnoise(p * 0.26 + vec2(-uTime * 0.5, uTime * 0.3));
-  float capMask = smoothstep(0.86, 1.18, h0 + capNoise * 0.22) * deepT * 0.32;
+  // Open-ocean sparse noise whitecaps (no directional crest-line banding)
+  float capNoise = vnoise(p * 0.17 + vec2(-uTime * 0.35, uTime * 0.21));
+  float capNoise2 = vnoise(p * 0.41 - vec2(uTime * 0.48, -uTime * 0.29));
+  float capMask = smoothstep(0.80, 0.96, capNoise * 0.7 + capNoise2 * 0.3) * deepT * 0.10 * nDistAtten;
   col = mix(col, mix(vec3(0.18, 0.22, 0.28), vec3(0.88, 0.93, 0.96), dayLit), capMask);
 
   // Seamless atmospheric fog matching horizon sky
@@ -428,14 +433,14 @@ export function buildOceanSystem(scene: Scene, field: TerrainField): OceanSystem
         shaderName: mat.name,
         shorelineFoam: true,
         foamBreakerTrains: 4,
-        waveScaleOctaves: 5,
+        waveScaleOctaves: 2,
         waterlineSurge: true,
         tiledFlatOcean: false,
         meshName: oceanMesh.name,
         riverMeshCount: riverMeshes.length,
         crossedSwell: true,
         swellComponentCount: 4,
-        swellAnglesDeg: [26.6, 59.4, 60.8, 105.2],
+        swellAnglesDeg: [29.0, -23.0, 29.0, -23.0],
         breaks1DCorduroy: true,
       };
     },

@@ -86,12 +86,13 @@ export class ChishangPaddyWaterPlugin extends MaterialPluginBase {
               vec3 nWave = normalize(normalW + vec3((w1 * 0.055 + w3 * 0.022), 0.0, (w2 * 0.048 - w1 * 0.036)));
               float fres = pow(1.0 - clamp(dot(nWave, Vp), 0.0, 1.0), 2.4);
               float spec = pow(clamp(dot(reflect(-Vp, nWave), normalize(vec3(0.32, 0.72, -0.28))), 0.0, 1.0), 96.0);
-              vec3 skyRefl = mix(uPaddySkyHorizon, uPaddySkyZenith, 0.46) * (0.22 + 0.78 * uPaddyDay);
-              vec3 waterBody = mix(baseColor.rgb * 0.78, vec3(0.048, 0.150, 0.128) * (0.32 + 0.68 * uPaddyDay), 0.46);
-              vec3 rippleCol = vec3(0.040, 0.055, 0.058) * (w1 * 0.55 + w2 * 0.35) * (0.35 + 0.65 * uPaddyDay);
-              vec3 floodedCol = waterBody + skyRefl * (0.040 + 0.34 * fres) + rippleCol
-                              + vec3(1.0, 0.97, 0.90) * spec * (0.30 + 0.70 * uPaddyDay) * 0.95;
-              baseColor.rgb = mix(baseColor.rgb, floodedCol, paddyFlooded * 0.88);
+              // Roughness ~0.16 flooded paddy: low-roughness sky Fresnel reflection + sun glint.
+              vec3 skyRefl = mix(uPaddySkyHorizon, uPaddySkyZenith, 0.52) * (0.24 + 0.76 * uPaddyDay);
+              vec3 waterBody = mix(baseColor.rgb * 0.90, vec3(0.030, 0.098, 0.082) * (0.36 + 0.64 * uPaddyDay), 0.44);
+              vec3 rippleCol = vec3(0.024, 0.034, 0.036) * (w1 * 0.55 + w2 * 0.35) * (0.35 + 0.65 * uPaddyDay);
+              vec3 floodedCol = waterBody + skyRefl * (0.035 + 0.24 * fres) + rippleCol
+                              + vec3(1.0, 0.97, 0.90) * spec * (0.18 + 0.55 * uPaddyDay) * 0.80;
+              baseColor.rgb = mix(baseColor.rgb, floodedCol, paddyFlooded * 0.90);
             }
           #endif
         #endif

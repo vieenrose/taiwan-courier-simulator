@@ -836,10 +836,19 @@ export function getEastTaiwanMap(): EastTaiwanMapData {
     const outZ = ns.side === 1 ? samp.lz : samp.rz;
     const padStartM = edge.asphaltHalfWidth + edge.shoulderWidth + 1.05;
     const widthM = 20.0;
+    const lengthM = 58;
+    // WP16.1b: flat depot-style lot elevation pinned to the HIGHEST road elevation
+    // along the 58 m frontage so the flattened prefab pad slab always sits level
+    // above terrain/road-shoulder cut instead of being pierced by the uphill grade.
+    let lotY = samp.y;
+    for (const ds of [-lengthM * 0.5, -lengthM * 0.25, 0, lengthM * 0.25, lengthM * 0.5]) {
+      const sPos = Math.max(edge.trimStart + 4, Math.min(edge.length - edge.trimEnd - 4, ns.edgeS + ds));
+      lotY = Math.max(lotY, graph.sampleEdgeAtS(edge, sPos).y);
+    }
     return {
       ...ns,
       x: samp.x + outX * (padStartM + widthM * 0.5),
-      y: samp.y,
+      y: lotY + 0.04,
       z: samp.z + outZ * (padStartM + widthM * 0.5),
       yaw: samp.yaw,
       outX,
@@ -847,7 +856,7 @@ export function getEastTaiwanMap(): EastTaiwanMapData {
       tanX: samp.tx,
       tanZ: samp.tz,
       padStartM,
-      lengthM: 58,
+      lengthM,
       widthM,
     };
   });

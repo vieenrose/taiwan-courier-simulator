@@ -233,6 +233,7 @@ export class SimSession {
   // Phase 7: GPS speed-warning chimes, average-speed zone & refuel modal telemetry
   private cameraWarnArmed = new Map<string, boolean>();
   private avgZoneActive: string | null = null;
+  private avgZoneTeleportSuppress: string | null = null;
   private avgZoneEntryTimeSec = 0;
   private avgZoneLastAvgKmh = 0;
   private avgZoneRemainingM = 0;
@@ -1453,6 +1454,19 @@ export class SimSession {
     this.parkingBrakeLatched = false;
     truck.setPose(x, z, yaw);
     truck.speed = 0;
+    // WP16.1b: reset interval speed-camera (區間測速) accumulator on any pose teleport so
+    // parked/teleported captures never show a stale >120 km/h average-speed state.
+    this.avgZoneActive = null;
+    this.avgZoneEntryTimeSec = 0;
+    this.avgZoneLastAvgKmh = 0;
+    this.avgZoneRemainingM = 0;
+    this.avgZoneTeleportSuppress = null;
+    for (const zone of world.poiSystem.avgSpeedZones) {
+      if (rq && rq.edgeId === zone.edgeId && rq.distance < 16 && rq.s >= zone.entryS && rq.s < zone.exitS) {
+        this.avgZoneTeleportSuppress = zone.id;
+        break;
+      }
+    }
     world.clearTrafficSpawnBubble(x, z, yaw);
     this.recomputeActiveRoute(true);
     cameraRig.snapChase(this.cameraAnchor());
@@ -3790,7 +3804,16 @@ export class SimSession {
     if (avgZones.length > 0) {
       const zone = avgZones[0];
       const rqA = world.queryRoadGraph(truck.x, truck.z);
-      if (rqA && rqA.edgeId === zone.edgeId && rqA.distance < 16) {
+      if (this.avgZoneTeleportSuppress === zone.id) {
+        // Teleported mid-zone: stay reset (no bogus high average) until the truck
+        // leaves the interval zone, so the next normal entry measures cleanly.
+        this.avgZoneActive = null;
+        this.avgZoneLastAvgKmh = 0;
+        this.avgZoneRemainingM = 0;
+        if (!(rqA && rqA.edgeId === zone.edgeId && rqA.distance < 16 && rqA.s >= zone.entryS && rqA.s < zone.exitS)) {
+          this.avgZoneTeleportSuppress = null;
+        }
+      } else if (rqA && rqA.edgeId === zone.edgeId && rqA.distance < 16) {
         if (rqA.s >= zone.entryS && rqA.s < zone.exitS) {
           if (this.avgZoneActive !== zone.id) {
             this.avgZoneActive = zone.id;

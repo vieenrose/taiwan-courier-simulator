@@ -1,13 +1,15 @@
 /**
- * Phase 16 WP16.1 3-tier DTM terrain mesh builder (near / mid / far).
+ * Phase 16 WP16.1b 3-tier DTM terrain mesh builder (near / mid / far).
  *
- * Uses the verified Gemini `buildTerrainTile` typed-array output (positions,
- * normals, UVs, indices, landMask) over the graded real-DTM corridor raster:
- *   - near: 3 prebuilt 401×401 stride-1 (20 m) 8 km windows sliding in Z
- *   - mid : 12 sectors 86×113 stride-2 (40 m) covering the corridor
- *   - far : 1 shell 86×85 stride-8 (160 m) covering the corridor
+ * Every tier vertex comes from a footprint-prefiltered pyramid sample
+ * (`tierCellMeters * max(|JacobianX|, |JacobianZ|)`) projected through the
+ * Gemini anamorphic relief curve, graded/benched and slope-relaxed by
+ * TerrainField:
+ *   - near: 3 prebuilt 401×401 (20 m) 8 km windows sliding in Z (corridor grid)
+ *   - mid : 12 sectors 86×113 (40 m) covering the 13.6×13.44 km corridor
+ *   - far : 1 shell 148×135 (~299 m) covering X[-22000,22000] Z[-14000,26000]
  * All tiers share the single existing `taiwanTerrainSplatMat` material and
- * carry vertex splat colours; no new materials/textures.
+ * carry vertex splat colours; no new materials/textures/draw calls.
  */
 import {
   Scene,
@@ -16,9 +18,7 @@ import {
   VertexBuffer,
   Material,
 } from "@babylonjs/core";
-import { buildTerrainTile } from "../terrain/terrainBuffers";
-import { type DtmRaster } from "../geo/dtmSampler";
-import { type TerrainField, CORRIDOR_GRID, type CorridorGridInfo } from "./terrainField";
+import { type TerrainField, CORRIDOR_GRID, type TierHeightGrid } from "./terrainField";
 
 export type TerrainTierKind = "near" | "mid" | "far";
 
@@ -37,6 +37,7 @@ export interface DtmTerrainTierMesh {
   readonly centerZ: number;
   readonly buildMs: number;
   readonly landVertexCount: number;
+  readonly spacingM: number;
 }
 
 export interface NearTierSpec {
@@ -81,10 +82,16 @@ export const FAR_TIER_SPEC = Object.freeze({
   key: "distantTerrain_0_0",
   originCol: 0,
   originRow: 0,
-  cols: 86,
-  rows: 85,
-  stride: 8,
-  centerZ: 0,
+  cols: 148,
+  rows: 135,
+  stride: 1,
+  xMin: -22000,
+  xMax: 22000,
+  zMin: -14000,
+  zMax: 26000,
+  cellMX: (22000 - -22000) / (148 - 1),
+  cellMZ: (26000 - -14000) / (135 - 1),
+  centerZ: 6000,
 });
 
 interface TileBuildResult {
@@ -94,98 +101,139 @@ interface TileBuildResult {
   droppedSeaTriangles: number;
   landVertexCount: number;
   buildMs: number;
+  spacingM: number;
 }
 
 /**
- * Build one Babylon mesh from Gemini buildTerrainTile buffers + skirts + vertex
- * splat colours. Winding is kept exactly as the validated package emits
- * ((a,b,d),(b,e,d) with +Y cross); the shared terrain material is double-sided
- * (`backFaceCulling=false`), so no winding reversal is required.
+ * Build one Babylon mesh from a TerrainField tier height grid. Winding is kept
+ * exactly as the validated package emits ((a,b,d),(b,e,d) with +Y cross); the
+ * shared terrain material is double-sided (`backFaceCulling=false`).
  */
-function buildTierMesh(
+function buildTierMeshFromGrid(
   scene: Scene,
   field: TerrainField,
   material: Material,
+  grid: TierHeightGrid,
   opts: {
     kind: TerrainTierKind;
     key: string;
-    raster: DtmRaster;
-    grid: CorridorGridInfo;
     originCol: number;
     originRow: number;
     cols: number;
     rows: number;
-    stride: number;
     skirtDrop: number;
     receiveShadows: boolean;
     cutTunnelPortals: boolean;
   },
 ): TileBuildResult {
   const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
-  const tile = buildTerrainTile(opts.raster, {
-    originCol: opts.originCol,
-    originRow: opts.originRow,
-    cols: opts.cols,
-    rows: opts.rows,
-    stride: opts.stride,
-    coordinateSpace: "tile",
-    dropAllSeaTriangles: false,
-  });
-
   const { cols, rows } = opts;
-  const originGameX = CORRIDOR_GRID.xMin + opts.originCol * CORRIDOR_GRID.cellM;
-  const originGameZ = CORRIDOR_GRID.zMax - opts.originRow * CORRIDOR_GRID.cellM;
-  const positions = tile.positions;
-  const normals = tile.normals;
-  const uvs = tile.uvs;
-  const baseIndices = tile.indices;
+  const gCols = grid.cols, gRows = grid.rows;
+  const cellMX = grid.cellMX, cellMZ = grid.cellMZ;
+  const originGameX = grid.xMin + opts.originCol * cellMX;
+  const originGameZ = grid.zMax - opts.originRow * cellMZ;
+  const positions = new Float32Array(cols * rows * 3);
+  const normals = new Float32Array(cols * rows * 3);
+  const uvs = new Float32Array(cols * rows * 2);
+  const colorArr = new Float32Array(cols * rows * 4);
+  const secondDiag: number[] = [];
 
-  // Cut tunnel portal apertures out of near/mid terrain triangles (centroid test).
-  let indices: number[];
-  if (opts.cutTunnelPortals) {
-    indices = [];
-    for (let i = 0; i < baseIndices.length; i += 3) {
-      const a = baseIndices[i], b = baseIndices[i + 1], c = baseIndices[i + 2];
-      const cx = originGameX + (positions[a * 3] + positions[b * 3] + positions[c * 3]) / 3;
-      const cz = originGameZ + (positions[a * 3 + 2] + positions[b * 3 + 2] + positions[c * 3 + 2]) / 3;
-      let cut = false;
-      for (const p of field.map.tunnelPortals) {
-        const dx = cx - p.x, dz = cz - p.z;
-        const along = dx * p.dirX + dz * p.dirZ;
-        const perp = Math.abs(-dx * p.dirZ + dz * p.dirX);
-        if (along >= -18 && along <= 28 && perp <= p.halfWidth + 14) { cut = true; break; }
-      }
-      if (!cut) indices.push(a, b, c);
-    }
-  } else {
-    indices = Array.from(baseIndices);
-  }
+  const corridorSkirt = field.getCorridorRoadSkirtArray();
+  const { info: corridorInfo } = field.getCorridorRaster();
+  const skirtAt = (wx: number, wz: number): number => {
+    const fx = (wx - corridorInfo.xMin) / corridorInfo.cellM;
+    const fr = (corridorInfo.zMax - wz) / corridorInfo.cellM;
+    const c = Math.max(0, Math.min(corridorInfo.cols - 1, Math.round(fx)));
+    const r = Math.max(0, Math.min(corridorInfo.rows - 1, Math.round(fr)));
+    return corridorSkirt[r * corridorInfo.cols + c] / 255;
+  };
 
-  // Vertex splat colours (matches legacy terrainSystem 4-channel layout).
-  const colorArr = new Float32Array(tile.vertexCount * 4);
-  const gridCols = opts.grid.cols;
-  const rasterData = opts.raster.data;
-  const skirtData = field.getCorridorRoadSkirtArray();
   let landCount = 0;
   for (let r = 0; r < rows; r++) {
-    const gridRow = opts.originRow + r * opts.stride;
+    const gr = opts.originRow + r;
+    const lz = -r * cellMZ;
     for (let c = 0; c < cols; c++) {
+      const gc = opts.originCol + c;
       const i = r * cols + c;
-      const gridCol = opts.originCol + c * opts.stride;
-      const lx = positions[i * 3];
-      const ly = positions[i * 3 + 1];
-      const lz = positions[i * 3 + 2];
+      const lx = c * cellMX;
+      const h = grid.heights[gr * gCols + gc];
       const wx = originGameX + lx;
       const wz = originGameZ + lz;
-      const ny = Math.max(-1, Math.min(1, normals[i * 3 + 1]));
-      const slopeDeg = (Math.acos(ny) * 180) / Math.PI;
-      const roadSkirt = skirtData[gridRow * gridCols + gridCol] / 255;
-      const w = field.getSplatWeights(wx, ly, wz, slopeDeg, roadSkirt);
+      positions[i * 3] = lx;
+      positions[i * 3 + 1] = h;
+      positions[i * 3 + 2] = lz;
+      uvs[i * 2] = cols > 1 ? c / (cols - 1) : 0;
+      uvs[i * 2 + 1] = rows > 1 ? r / (rows - 1) : 0;
+
+      const hL = gc > 0 ? grid.heights[gr * gCols + gc - 1] : h;
+      const hR = gc + 1 < gCols ? grid.heights[gr * gCols + gc + 1] : h;
+      const hU = gr > 0 ? grid.heights[(gr - 1) * gCols + gc] : h;
+      const hD = gr + 1 < gRows ? grid.heights[(gr + 1) * gCols + gc] : h;
+      const gx = (hR - hL) / (2 * cellMX);
+      const gz = (hU - hD) / (2 * cellMZ);
+      const invLen = 1 / (Math.hypot(gx, 1, gz) || 1);
+      const nx = -gx * invLen;
+      const ny = invLen;
+      const nz = -gz * invLen;
+      normals[i * 3] = nx;
+      normals[i * 3 + 1] = ny;
+      normals[i * 3 + 2] = nz;
+
+      const slopeDeg = (Math.acos(Math.max(0, Math.min(1, ny))) * 180) / Math.PI;
+      const w = field.getSplatWeights(wx, h, wz, slopeDeg, skirtAt(wx, wz));
       colorArr[i * 4] = w.grass;
       colorArr[i * 4 + 1] = w.rock;
       colorArr[i * 4 + 2] = w.paddy;
       colorArr[i * 4 + 3] = w.road;
-      if (rasterData[gridRow * gridCols + gridCol] * 0.1 - 100 > 0.2) landCount++;
+      if (h > 0.2) landCount++;
+      // shared-seam diagonal bookkeeping not needed (triangle order generated below)
+      secondDiag.push(0);
+    }
+  }
+
+  // Cut tunnel portal apertures out of near/mid terrain triangles (centroid test).
+  let indices: number[] = [];
+  const droppedSea = 0;
+  let triangleCount = 0;
+  for (let r = 0; r < rows - 1; r++) {
+    for (let c = 0; c < cols - 1; c++) {
+      const a = r * cols + c;
+      const b = a + 1;
+      const d = a + cols;
+      const e = d + 1;
+      const tris: [number, number, number][] = [[a, b, d], [b, e, d]];
+      for (const tri of tris) {
+        if (opts.kind === "far") {
+          // Far shell is a background ring around the 13.6x13.44 km corridor:
+          // omit triangles whose centroid lies inside the corridor (near/mid tiers
+          // already cover it) so 300 m far triangles never poke through detailed coast.
+          const ax = positions[tri[0] * 3], az = positions[tri[0] * 3 + 2];
+          const bx = positions[tri[1] * 3], bz = positions[tri[1] * 3 + 2];
+          const cx = positions[tri[2] * 3], cz = positions[tri[2] * 3 + 2];
+          const wx = originGameX + (ax + bx + cx) / 3;
+          const wz = originGameZ + (az + bz + cz) / 3;
+          if (wx >= CORRIDOR_GRID.xMin && wx <= CORRIDOR_GRID.xMax && wz >= CORRIDOR_GRID.zMin && wz <= CORRIDOR_GRID.zMax) {
+            continue;
+          }
+        }
+        triangleCount++;
+        if (opts.cutTunnelPortals) {
+          const ax = positions[tri[0] * 3], az = positions[tri[0] * 3 + 2];
+          const bx = positions[tri[1] * 3], bz = positions[tri[1] * 3 + 2];
+          const cx = positions[tri[2] * 3], cz = positions[tri[2] * 3 + 2];
+          const wx = originGameX + (ax + bx + cx) / 3;
+          const wz = originGameZ + (az + bz + cz) / 3;
+          let cut = false;
+          for (const p of field.map.tunnelPortals) {
+            const dx = wx - p.x, dz = wz - p.z;
+            const along = dx * p.dirX + dz * p.dirZ;
+            const perp = Math.abs(-dx * p.dirZ + dz * p.dirX);
+            if (along >= -18 && along <= 28 && perp <= p.halfWidth + 14) { cut = true; break; }
+          }
+          if (cut) continue;
+        }
+        indices.push(tri[0], tri[1], tri[2]);
+      }
     }
   }
 
@@ -235,7 +283,7 @@ function buildTierMesh(
   mesh.material = material;
   mesh.useVertexColors = true;
   mesh.hasVertexAlpha = false;
-  mesh.isPickable = false;
+  mesh.isPickable = true;
   mesh.receiveShadows = opts.receiveShadows;
   mesh.alwaysSelectAsActiveMesh = opts.kind !== "near";
   mesh.position.set(originGameX, 0, originGameZ);
@@ -244,25 +292,27 @@ function buildTierMesh(
   mesh.removeVerticesData(VertexBuffer.TangentKind);
   mesh.metadata = {
     phase16TerrainTier: opts.kind,
-    dtmSource: "MOI 20m DTM (sampleDtm land-safe)",
-    stride: opts.stride,
-    spacingM: opts.stride * CORRIDOR_GRID.cellM,
+    dtmSource: "MOI 20m DTM pyramid footprint + anamorphic projection",
+    stride: opts.kind === "near" ? 1 : opts.kind === "mid" ? 2 : 1,
+    spacingM: cellMX,
     originCol: opts.originCol,
     originRow: opts.originRow,
     cols,
     rows,
-    droppedSeaTriangles: tile.metadata.droppedTriangles,
+    droppedSeaTriangles: droppedSea,
     winding: "package (a,b,d)/(b,e,d) cross +Y; double-sided material",
     skirtDropM: opts.skirtDrop,
+    footprintMode: grid.footprintMode,
   };
   const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
   return {
     mesh,
-    vertexCount: tile.vertexCount,
-    triangleCount: tile.triangleCount,
-    droppedSeaTriangles: tile.metadata.droppedTriangles,
+    vertexCount: cols * rows,
+    triangleCount,
+    droppedSeaTriangles: droppedSea,
     landVertexCount: landCount,
     buildMs: +(t1 - t0).toFixed(1),
+    spacingM: cellMX,
   };
 }
 
@@ -279,19 +329,18 @@ export function buildDtmTerrainTierSet(
   field: TerrainField,
   material: Material,
 ): DtmTerrainTierSet {
-  const { raster, info } = field.getCorridorRaster();
+  const corridorGrid = field.getCorridorTierGrid();
+  const midGrid = field.getMidTierGrid();
+  const farGrid = field.getFarTierGrid();
   const near: DtmTerrainTierMesh[] = [];
   for (const spec of NEAR_TIER_SPECS) {
-    const r = buildTierMesh(scene, field, material, {
+    const r = buildTierMeshFromGrid(scene, field, material, corridorGrid, {
       kind: "near",
       key: spec.key,
-      raster,
-      grid: info,
       originCol: spec.originCol,
       originRow: spec.originRow,
       cols: spec.cols,
       rows: spec.rows,
-      stride: spec.stride,
       skirtDrop: 12,
       receiveShadows: true,
       cutTunnelPortals: true,
@@ -302,21 +351,20 @@ export function buildDtmTerrainTierSet(
       cols: spec.cols, rows: spec.rows, stride: spec.stride,
       vertexCount: r.vertexCount, triangleCount: r.triangleCount,
       droppedSeaTriangles: r.droppedSeaTriangles, centerZ: spec.centerZ,
-      buildMs: r.buildMs, landVertexCount: r.landVertexCount,
+      buildMs: r.buildMs, landVertexCount: r.landVertexCount, spacingM: r.spacingM,
     });
   }
   const mid: DtmTerrainTierMesh[] = [];
   for (const spec of MID_TIER_SPECS) {
-    const r = buildTierMesh(scene, field, material, {
+    const oCol = spec.originCol / 2;
+    const oRow = spec.originRow / 2;
+    const r = buildTierMeshFromGrid(scene, field, material, midGrid, {
       kind: "mid",
       key: spec.key,
-      raster,
-      grid: info,
-      originCol: spec.originCol,
-      originRow: spec.originRow,
+      originCol: oCol,
+      originRow: oRow,
       cols: spec.cols,
       rows: spec.rows,
-      stride: spec.stride,
       skirtDrop: 18,
       receiveShadows: false,
       cutTunnelPortals: true,
@@ -327,31 +375,27 @@ export function buildDtmTerrainTierSet(
       cols: spec.cols, rows: spec.rows, stride: spec.stride,
       vertexCount: r.vertexCount, triangleCount: r.triangleCount,
       droppedSeaTriangles: r.droppedSeaTriangles, centerZ: spec.centerZ,
-      buildMs: r.buildMs, landVertexCount: r.landVertexCount,
+      buildMs: r.buildMs, landVertexCount: r.landVertexCount, spacingM: r.spacingM,
     });
   }
-  const farSpec = FAR_TIER_SPEC;
-  const fr = buildTierMesh(scene, field, material, {
+  const fr = buildTierMeshFromGrid(scene, field, material, farGrid, {
     kind: "far",
-    key: farSpec.key,
-    raster,
-    grid: info,
-    originCol: farSpec.originCol,
-    originRow: farSpec.originRow,
-    cols: farSpec.cols,
-    rows: farSpec.rows,
-    stride: farSpec.stride,
-    skirtDrop: 90,
+    key: FAR_TIER_SPEC.key,
+    originCol: 0,
+    originRow: 0,
+    cols: FAR_TIER_SPEC.cols,
+    rows: FAR_TIER_SPEC.rows,
+    skirtDrop: 140,
     receiveShadows: false,
     cutTunnelPortals: false,
   });
   const far: DtmTerrainTierMesh = {
-    kind: "far", key: farSpec.key, mesh: fr.mesh,
-    originCol: farSpec.originCol, originRow: farSpec.originRow,
-    cols: farSpec.cols, rows: farSpec.rows, stride: farSpec.stride,
+    kind: "far", key: FAR_TIER_SPEC.key, mesh: fr.mesh,
+    originCol: 0, originRow: 0,
+    cols: FAR_TIER_SPEC.cols, rows: FAR_TIER_SPEC.rows, stride: 1,
     vertexCount: fr.vertexCount, triangleCount: fr.triangleCount,
-    droppedSeaTriangles: fr.droppedSeaTriangles, centerZ: farSpec.centerZ,
-    buildMs: fr.buildMs, landVertexCount: fr.landVertexCount,
+    droppedSeaTriangles: fr.droppedSeaTriangles, centerZ: FAR_TIER_SPEC.centerZ,
+    buildMs: fr.buildMs, landVertexCount: fr.landVertexCount, spacingM: fr.spacingM,
   };
   return {
     near,

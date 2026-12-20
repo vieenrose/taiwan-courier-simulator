@@ -118,6 +118,8 @@ export interface PoiStateSnapshot {
   nightMarketPlazaDepthM: number;
   nightMarketTables: number;
   nightMarketVendorCards: number;
+  /** WP16.1b: open-slat pergola canopy roof sections over the night-market plaza. */
+  nightMarketCanopySections: number;
   speedWarningSignSizeM: number;
   speedWarningPoleHeightM: number;
   avgGantryTrussCount: number;
@@ -669,6 +671,7 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   let nightMarketArcadeLightboxes = 0;
   let nightMarketArcadeLanterns = 0;
   let lowPolyHumanCount = 0;
+  let nightMarketCanopySections = 0;
   const marketSpecs = map.nightMarketSites.map((ns) => ({
     id: ns.id, labelZh: ns.labelZh, edgeId: ns.edgeId, edgeS: ns.edgeS, side: ns.side,
   }));
@@ -693,7 +696,10 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     const archAlong = layout.archAlong;
     const padCx = base.x + ox * (padStart + W * 0.5);
     const padCz = base.z + oz * (padStart + W * 0.5);
-    const padY = base.y;
+    const padY = site?.y ?? (base.y + 0.04);
+    // Flat depot-style lot surface: terrain beneath is stamped to padY - 0.09 so the
+    // prefab plinth/curb skirt exposed height stays <= 0.15 m along the whole plaza.
+    const surfaceY = padY + 0.02;
     const yawSide = base.yaw; // local Z = along highway, local X = lateral
     const faceRoadYaw = yawForNormal(-ox, -oz); // plane front normal toward highway
     const rr = mulberry32(ms.id.length * 131 + 17 + mi * 53);
@@ -705,33 +711,23 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       const smp = sampleAlong(along);
       const nx = ms.side === 1 ? smp.lx : smp.rx;
       const nz = ms.side === 1 ? smp.lz : smp.rz;
-      return new Vector3(smp.x + nx * out, smp.y + yOff, smp.z + nz * out);
+      return new Vector3(smp.x + nx * out, surfaceY - 0.03 + yOff, smp.z + nz * out);
     };
     const yawAt = (along: number) => sampleAlong(along).yaw;
     nightMarketFrontageCount++;
 
     // ---------------------------------------------------------------------
-    // Roadside frontage pad parallel to the highway (visible directly from cab)
+    // Roadside frontage pad parallel to the highway (single flat depot-style lot
+    // instead of per-5.8 m stepped slabs on the authored +8.6% grade).
     // ---------------------------------------------------------------------
-    for (let along = -L * 0.5; along < L * 0.5; along += 5.8) {
-      const mid = along + 2.9;
-      const smp = sampleAlong(mid);
-      const nx = ms.side === 1 ? smp.lx : smp.rx;
-      const nz = ms.side === 1 ? smp.lz : smp.rz;
-      const pcx = smp.x + nx * (padStart + W * 0.5);
-      const pcz = smp.z + nz * (padStart + W * 0.5);
-      // 20 m deep recessed pull-off concrete deck + retaining plinth (grounded cleanly into terrain).
-      box(`${ms.id}_frontagePad${along}`, W, 0.16, 5.95, pcx, smp.y - 0.02, pcz, smp.yaw, "#4a5055", false);
-      box(`${ms.id}_padPlinth${along}`, W + 0.2, 1.35, 6.0, pcx, smp.y - 0.72, pcz, smp.yaw, "#8e8c82", false);
-      // Wide pedestrian pedestrian plaza tiles between curb barrier and vendor stalls.
-      box(`${ms.id}_plaza${along}`, W - 5.0, 0.10, 5.92, smp.x + nx * (padStart + 2.3 + (W - 5.2) * 0.5), smp.y + 0.045, smp.z + nz * (padStart + 2.3 + (W - 5.2) * 0.5), smp.yaw, "#9f9d92", false);
-      // Tactile paving / stone accent stripe down the pedestrian plaza center.
-      box(`${ms.id}_plazaStripe${along}`, 0.75, 0.115, 5.94, smp.x + nx * (padStart + 8.6), smp.y + 0.052, smp.z + nz * (padStart + 8.6), smp.yaw, "#b8b4a4", false);
-      // Curb-side walkway strip beside the barrier.
-      const wcx = smp.x + nx * (padStart + 3.0);
-      const wcz = smp.z + nz * (padStart + 3.0);
-      box(`${ms.id}_walk${along}`, 1.6, 0.12, 5.9, wcx, smp.y + 0.06, wcz, smp.yaw, "#a7a397", false);
-    }
+    box(`${ms.id}_frontagePad`, W, 0.16, L + 0.20, padCx, surfaceY - 0.08, padCz, yawSide, "#858a86", false);
+    box(`${ms.id}_padPlinth`, W + 0.2, 1.35, L + 0.30, padCx, surfaceY - 0.08 - 0.675, padCz, yawSide, "#8e8c82", false);
+    const pcxPlaza = padCx + ox * (-0.30), pczPlaza = padCz + oz * (-0.30);
+    box(`${ms.id}_plaza`, W - 5.0, 0.10, L, pcxPlaza, surfaceY - 0.02, pczPlaza, yawSide, "#9f9d92", false);
+    const pcxStripe = padCx + ox * (-1.40), pczStripe = padCz + oz * (-1.40);
+    box(`${ms.id}_plazaStripe`, 0.75, 0.115, L, pcxStripe, surfaceY + 0.01, pczStripe, yawSide, "#b8b4a4", false);
+    const pcxWalk = padCx + ox * (-W * 0.5 + 3.0), pczWalk = padCz + oz * (-W * 0.5 + 3.0);
+    box(`${ms.id}_walk`, 1.6, 0.12, L, pcxWalk, surfaceY + 0.015, pczWalk, yawSide, "#a7a397", false);
 
     // curb-side concrete barriers / bollards keeping patrons cleanly off the highway
     for (let along = -L * 0.5 + 2; along <= L * 0.5 - 2; along += 4.2) {
@@ -824,7 +820,7 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       const smp = sampleAlong(along);
       const sx = smp.x + (ms.side === 1 ? smp.lx : smp.rx) * stallOut;
       const sz = smp.z + (ms.side === 1 ? smp.lz : smp.rz) * stallOut;
-      const sy = smp.y + 0.12;
+      const sy = surfaceY + 0.03;
       const yaw = smp.yaw;
       const awning = awningColors[(i + mi) % awningColors.length];
       const bodyCol = stallColors[(i + mi) % stallColors.length];
@@ -943,14 +939,18 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       // Timber/steel lantern pole pair staked along the pedestrian plaza
       for (const pOut of [padStart + 3.2, padStart + 10.8]) {
         const pp = ptAt(along, pOut, 2.3);
-        box(`${ms.id}_plazaPole${along}_${pOut.toFixed(0)}`, 0.16, 4.6, 0.16, pp.x, pp.y, pp.z, yawSide, "#5a4a36");
+        box(`${ms.id}_plazaPole${along}_${pOut.toFixed(0)}`, 0.16, 4.6, 0.16, pp.x, pp.y, pp.z, yawSide, "#7a6a50");
         const pl = ptAt(along, pOut, 4.42);
         sphere(`${ms.id}_plazaLantern${along}_${pOut.toFixed(0)}`, 0.38, pl.x, pl.y, pl.z, "#ffb347", true);
         lanternCount++;
       }
       const pA = ptAt(along, padStart + 3.2, 4.15);
       const pB = ptAt(along, padStart + 10.8, 4.15);
-      box(`${ms.id}_crossWire${along}`, 7.7, 0.045, 0.045, (pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5, (pA.z + pB.z) * 0.5, yawSide + Math.PI * 0.5, "#2a2622");
+      // Transverse pergola beam correctly spanning between the two pole rows (fixes the
+      // previous mis-rotated diagonal black strut floating over the grass).
+      const beamDx = pB.x - pA.x, beamDz = pB.z - pA.z;
+      const beamLen = Math.hypot(beamDx, beamDz);
+      box(`${ms.id}_crossWire${along}`, 0.075, 0.075, beamLen, (pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5, (pA.z + pB.z) * 0.5, Math.atan2(beamDx, beamDz), "#6f6857");
       for (let k = 0; k < 7; k++) {
         const t = (k + 0.5) / 7;
         nightBox(
@@ -961,6 +961,21 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
         lanternCount++;
       }
     }
+    // Continuous open-slat pergola canopy roof parented to the pole frame (shared
+    // solid vertex-colour batch, no extra material/draw; verified unclipped).
+    let canopySections = 0;
+    for (let k = 0; k < 2; k++) {
+      const outC = padStart + 5.0 + k * 3.8;
+      const cp = { x: base.x + ox * outC, z: base.z + oz * outC };
+      box(`${ms.id}_canopySlat${k}`, 0.58, 0.06, L - 6.0, cp.x, surfaceY + 4.44, cp.z, yawSide, k % 2 ? "#667e72" : "#5a7366", false);
+      canopySections++;
+    }
+    for (const oEdge of [padStart + 3.2, padStart + 10.8]) {
+      const rp = { x: base.x + ox * oEdge, z: base.z + oz * oEdge };
+      box(`${ms.id}_canopyRail_${oEdge.toFixed(0)}`, 0.14, 0.12, L - 3.6, rp.x, surfaceY + 4.38, rp.z, yawSide, "#6b5a44", false);
+    }
+    nightMarketCanopySections += canopySections;
+
     // Plaza dining tables + stools (crisp warm-lit silhouettes in the pull-off bay)
     for (let ti = 0; ti < 9; ti++) {
       const along = -L * 0.5 + 8 + ti * ((L - 16) / 8) + (ti % 2 ? 1.5 : -1.5);
@@ -1708,6 +1723,7 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
 
   const snapshotState = (): PoiStateSnapshot => ({
     nightMarketOpen: marketOpen,
+    nightMarketCanopySections,
     clockHours,
     lanternCount,
     glowPoolCount,

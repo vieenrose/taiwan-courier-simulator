@@ -491,8 +491,8 @@ export async function createRenderPipeline(
     sun.direction.copyFrom(curAtmo.sunTravel);
 
     const clearSunInt = IS_LOW
-      ? 0.25 + day * 2.15
-      : 0.18 + day * 4.55;
+      ? 0.25 + day * 2.25
+      : 0.18 + day * 5.05;
     const rainSunMul = Math.max(0.12, 1 - rain * 0.78 - mist * 0.20);
     const tunnelSunMul = 1 - tunnelBlend * 0.93; // stark dark-bore contrast inside 玉長隧道!
     const targetSunInt = clearSunInt * rainSunMul * tunnelSunMul;

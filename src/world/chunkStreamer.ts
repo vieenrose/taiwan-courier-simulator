@@ -20,7 +20,7 @@ import {
 import { IS_LOW, USE_DENSE_SCENERY, USE_PBR } from "../quality";
 import { MaterialRegistry } from "../engine/materialRegistry";
 import { SignAtlas } from "../engine/signAtlas";
-import { bakeHexToVertex, bakeSolidColorToVertex } from "../engine/meshOptimizer";
+import { bakeHexToVertex, bakeSolidColorToVertex, getWorldSolidVertexMat } from "../engine/meshOptimizer";
 import { isPointInPaddyPolygon } from "./phase14Specs";
 import {
   buildingMaterial,
@@ -5235,157 +5235,176 @@ export class ChunkStreamer {
    */
   private buildChishangTerracedPaddies(): void {
     const scene = this.scene;
-    const centerX = -1978;
-    const centerZ = -2360;
-    const layout = computeTerracedPaddyLayout({
-      centerX,
-      centerZ,
-      cellsX: 14,
-      cellsZ: 20,
-      cellW: 38,
-      cellD: 27,
-      stepM: 0.45,
-      seed: 1107,
-      elevationAt: (x, z) => this.field.getTerrainHeight(x, z),
-      skipAt: (x, z) => {
-        if (this.pavingMask.isPaved(x, z)) return true;
-        if (this.map.graph.queryNearestRoad(x, z, 26)) return true;
-        for (const d of this.map.depots) {
-          if (Math.hypot(x - d.zoneCenter.x, z - d.zoneCenter.z) < 44) return true;
-        }
-        for (const fs of this.map.fuelStations) {
-          if (Math.hypot(x - fs.x, z - fs.z) < 34) return true;
-        }
-        const nm = Math.hypot((x + 1978) / 560, (z + 2520) / 760);
-        if (nm > 1.18) return true;
-        const n = this.field.getTerrainNormal(x, z, 8);
-        if (n.slopeDeg > 12) return true;
-        return false;
-      },
-    });
+    const pdata = this.field.getPaddyTerraceData();
+    const layout = pdata.layout;
     if (layout.cells.length === 0) return;
     this.p13PaddyPolygons = layout.cells.map((c) => ({
       x: c.x, z: c.z, halfW: c.widthM * 0.5, halfD: c.depthM * 0.5, water: c.water,
     }));
 
-    // Water planes: Phase 13 WP13.3 organic subdivided cells — horizontal contour-jittered
-    // vertices (XZ only, zero vertical intra-cell delta) with per-cell flooded flag in vertex
-    // alpha; flooded cells drive the reflective ripple/Fresnel shader plugin.
+    const cellByParent = new Map<string, (typeof layout.cells)[number]>();
+    for (const c of layout.cells) cellByParent.set(`p_${c.col}_${c.row}`, c);
+    const subByParent = new Map<string, typeof pdata.solution.subParcels>();
+    for (const sp of pdata.solution.subParcels) {
+      const arr = subByParent.get(sp.parentId);
+      if (arr) arr.push(sp); else subByParent.set(sp.parentId, [sp]);
+    }
+
+    // Water planes: flat horizontal subparcel quads (solver waterY = benched target + 0.14)
+    // with flooded flag in vertex alpha and ~25% young-rice emerald variation via vertex colour.
     const pos: number[] = [];
     const norm: number[] = [];
     const uv: number[] = [];
     const col: number[] = [];
     const idx: number[] = [];
-    const bundParts: Mesh[] = [];
-    const ditchParts: Mesh[] = [];
     const palette: [number, number, number][] = [
-      [0.36, 0.59, 0.42], [0.45, 0.66, 0.45], [0.63, 0.61, 0.36],
-      [0.52, 0.69, 0.48], [0.40, 0.58, 0.50], [0.68, 0.64, 0.40],
+      [0.17, 0.30, 0.22], [0.22, 0.35, 0.25], [0.38, 0.34, 0.19],
+      [0.26, 0.38, 0.25], [0.18, 0.31, 0.27], [0.42, 0.36, 0.21],
     ];
+    const youngRice: [number, number, number] = [0.20, 0.42, 0.23];
+    const hashParent = (colIdx: number, rowIdx: number): number => {
+      let h = Math.imul(colIdx * 374761393 + rowIdx * 668265263, 1274126177);
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    };
     let floodedCells = 0;
-    const hash2 = paddyContourHash;
-    const NX = 4, NZ = 3;
-    for (const c of layout.cells) {
-      const hw = c.widthM * 0.5 - 0.45;
-      const hd = c.depthM * 0.5 - 0.45;
-      const y = c.levelY;
-      const flooded = c.water ? 1 : 0;
-      if (flooded) floodedCells++;
-      const base = pos.length / 3;
-      const rgb = palette[Math.floor(c.hue * palette.length) % palette.length];
-      const wet = c.water ? 1.0 : 0.86;
-      for (let j = 0; j <= NZ; j++) {
-        for (let i = 0; i <= NX; i++) {
-          const u = i / NX, v = j / NZ;
-          let px = c.x - hw + u * 2 * hw;
-          let pz = c.z - hd + v * 2 * hd;
-          const edgeU = i === 0 || i === NX;
-          const edgeV = j === 0 || j === NZ;
-          if (edgeU && edgeV) {
-            // Organic rounded/inset field corner (still inside the unchanged bund frame)
-            const inset = 0.55 + hash2(c.col * 17 + i, c.row * 29 + j, 3) * 1.75;
-            px += (u < 0.5 ? 1 : -1) * inset;
-            pz += (v < 0.5 ? 1 : -1) * inset;
-          } else if (edgeU) {
-            px += (u < 0.5 ? 1 : -1) * (0.12 + hash2(c.col, c.row * 13 + j, 5) * 0.35);
-            pz += (hash2(c.col * 7 + j, c.row, 7) - 0.5) * 1.95;
-          } else if (edgeV) {
-            pz += (v < 0.5 ? 1 : -1) * (0.12 + hash2(c.row, c.col * 13 + i, 9) * 0.35);
-            px += (hash2(c.row * 11 + i, c.col, 11) - 0.5) * 1.85;
-          } else {
-            px += (hash2(c.col * 31 + i, c.row * 37 + j, 13) - 0.5) * 2.1;
-            pz += (hash2(c.col * 41 + i, c.row * 43 + j, 17) - 0.5) * 1.4;
-          }
-          px = Math.max(c.x - hw + 0.12, Math.min(c.x + hw - 0.12, px));
-          pz = Math.max(c.z - hd + 0.12, Math.min(c.z + hd - 0.12, pz));
-          pos.push(px, y, pz);
-          norm.push(0, 1, 0);
-          uv.push((px - centerX) / 18, (pz - centerZ) / 18);
-          // Vertex alpha carries flooded flag (1 = flooded reflective water cell, 0 = dry crop).
-          col.push(rgb[0] * wet, rgb[1] * wet, rgb[2] * wet, flooded);
-        }
-      }
-      for (let j = 0; j < NZ; j++) {
-        for (let i = 0; i < NX; i++) {
-          const a = base + j * (NX + 1) + i;
-          const b = a + 1;
-          const d = a + (NX + 1);
-          const e = d + 1;
-          idx.push(a, e, b, a, d, e);
-        }
-      }
-
-      // Measure underlying terrain drop (9 samples incl. edges+centre) to seat the
-      // earthen bund / retaining skirt all the way into the graded DTM ground.
-      let minH = y;
-      for (const [ox, oz] of [
-        [-0.5, -0.5], [0, -0.5], [0.5, -0.5],
-        [-0.5, 0], [0, 0], [0.5, 0],
-        [-0.5, 0.5], [0, 0.5], [0.5, 0.5],
-      ]) {
-        const h = this.field.getTerrainHeight(c.x + ox * c.widthM, c.z + oz * c.depthM);
-        if (Number.isFinite(h)) minH = Math.min(minH, h);
-      }
-      const wallH = Math.max(0.38, Math.min(10.0, y - minH + 0.75));
-      const wallCy = y - wallH * 0.5 + 0.16;
-      const mkBund = (tag: string, bx: number, bz: number, w: number, d: number, h: number, cy: number, hex: string) => {
-        const m = MeshBuilder.CreateBox(`p11PaddyBund_${c.col}_${c.row}_${tag}`, { width: w, height: h, depth: d }, scene);
-        m.position.set(bx, cy, bz);
-        bakeHexToVertex(m, hex, scene);
-        m.receiveShadows = false;
-        m.isPickable = false;
-        bundParts.push(m);
-      };
-      // Raised earthen 田埂 + retaining skirts along ALL 4 edges so terraced steps on
-      // sloped DTM valley ground never show a floating slab or daylight gap.
-      mkBund("n", c.x, c.z - c.depthM * 0.5, c.widthM, 0.62, wallH, wallCy, "#756a4e");
-      mkBund("w", c.x - c.widthM * 0.5, c.z, 0.62, c.depthM, wallH, wallCy, "#7b7053");
-      mkBund("s", c.x, c.z + c.depthM * 0.5, c.widthM, 0.62, wallH, wallCy, "#756a4e");
-      mkBund("e", c.x + c.widthM * 0.5, c.z, 0.62, c.depthM, wallH, wallCy, "#7b7053");
-      // Top lip of the bund proud of the water surface (reads as crisp field boundary).
-      mkBund("nTop", c.x, c.z - c.depthM * 0.5, c.widthM, 0.78, 0.24, y + 0.10, "#6c6247");
-      mkBund("wTop", c.x - c.widthM * 0.5, c.z, 0.78, c.depthM, 0.24, y + 0.10, "#6c6247");
-      mkBund("sTop", c.x, c.z + c.depthM * 0.5, c.widthM, 0.78, 0.24, y + 0.10, "#6c6247");
-      mkBund("eTop", c.x + c.widthM * 0.5, c.z, 0.78, c.depthM, 0.24, y + 0.10, "#6c6247");
+    for (const c of layout.cells) if (c.water) floodedCells++;
+    const parentTargetAvg = new Map<string, number>();
+    for (const [pid, subs] of subByParent) {
+      let sum = 0;
+      for (const s of subs) sum += s.groundY;
+      parentTargetAvg.set(pid, sum / Math.max(1, subs.length));
     }
-    // Concrete irrigation ditches (水圳) along alternating column seams.
+
+    // Bund / ground mesh arrays (single merged solid vertex-colour mesh).
+    const bPos: number[] = [];
+    const bNorm: number[] = [];
+    const bCol: number[] = [];
+    const bIdx: number[] = [];
+
+    const pushQuad = (
+      pArr: number[], nArr: number[], cArr: number[], iArr: number[],
+      pts: [number, number, number][], rgb: [number, number, number], alpha: number,
+    ) => {
+      const base = pArr.length / 3;
+      for (const [x, y, z] of pts) {
+        pArr.push(x, y, z);
+        nArr.push(0, 1, 0);
+        cArr.push(rgb[0], rgb[1], rgb[2], alpha);
+      }
+      iArr.push(base, base + 2, base + 1, base, base + 3, base + 2);
+    };
+
+    let subIdx = 0;
+    for (const sp of pdata.solution.subParcels) {
+      const parent = cellByParent.get(sp.parentId);
+      if (!parent) continue;
+      const flood = parent.water ? 1 : 0;
+      const rgbParent = palette[Math.floor(parent.hue * palette.length) % palette.length];
+      const isYoung = parent.water && hashParent(parent.col * 7 + 1, parent.row * 11 + 3) < 0.25;
+      const rgb: [number, number, number] = isYoung
+        ? [youngRice[0], youngRice[1], youngRice[2]]
+        : [rgbParent[0], rgbParent[1], rgbParent[2]];
+      const wet = parent.water ? 1.0 : 0.86;
+      const waterRgb: [number, number, number] = [rgb[0] * wet, rgb[1] * wet, rgb[2] * wet];
+      const c = sp.corners;
+      const inset = 0.06;
+      const cx = sp.centerX, cz = sp.centerZ;
+      const wpts: [number, number, number][] = c.map(([px, pz]) => {
+        const dx = px - cx, dz = pz - cz;
+        const len = Math.hypot(dx, dz) || 1;
+        const f = Math.max(0, 1 - inset / len);
+        return [cx + dx * f, sp.waterY, cz + dz * f];
+      });
+      // Flat horizontal water quad (double-sided material, constant Y per quad).
+      pushQuad(pos, norm, col, idx, wpts, waterRgb, flood);
+      // Lateral UV patchwork: set uv from world xz.
+      for (let k = 0; k < 4; k++) {
+        const px = pos[(pos.length / 3 - 4 + k) * 3];
+        const pz = pos[(pos.length / 3 - 4 + k) * 3 + 2];
+        uv.push(px / 18, pz / 18);
+      }
+      // Ensure uv ordering matches pushes: pushQuad didn't push uv, so push uv in same count.
+      // (uv appended after vertices; reorder not needed since uv array independent.)
+
+      // Olive-earth benched ground + sloped bund ring (top 0.28 m above ground,
+      // ~0.14 m proud of water; total bund height <= 0.45 m).
+      const gy = sp.groundY;
+      const earthTone = 0.84 + 0.24 * hashParent(parent.col * 13 + subIdx, parent.row * 17 + 5);
+      const gRgb: [number, number, number] = [0.25 * earthTone, 0.23 * earthTone, 0.13 * earthTone];
+      const bRgb: [number, number, number] = [0.29 * earthTone, 0.265 * earthTone, 0.145 * earthTone];
+      const gpts: [number, number, number][] = c.map(([px, pz]) => [px, gy, pz]);
+      pushQuad(bPos, bNorm, bCol, bIdx, gpts, gRgb, 1);
+
+      const H = 0.24;
+      const lipInset = 0.15;
+      const inner: [number, number][] = c.map(([px, pz]) => {
+        const dx = px - cx, dz = pz - cz;
+        const len = Math.hypot(dx, dz) || 1;
+        const f = Math.max(0, 1 - lipInset / len);
+        return [cx + dx * f, cz + dz * f];
+      });
+      for (let e = 0; e < 4; e++) {
+        const n = (e + 1) % 4;
+        const ox0 = c[e][0], oz0 = c[e][1], ox1 = c[n][0], oz1 = c[n][1];
+        const ix0 = inner[e][0], iz0 = inner[e][1], ix1 = inner[n][0], iz1 = inner[n][1];
+        // Sloped bund face: outer base (groundY) -> inner top (groundY + H).
+        const base = bPos.length / 3;
+        const edgeX = ox1 - ox0, edgeZ = oz1 - oz0;
+        const elen = Math.hypot(edgeX, edgeZ) || 1;
+        // outward horizontal normal (corners CCW in X-Z; clockwise? pick sign that points away from center)
+        let nx = -edgeZ / elen, nz = edgeX / elen;
+        const midX = (ox0 + ox1) * 0.5 - cx, midZ = (oz0 + oz1) * 0.5 - cz;
+        if (nx * midX + nz * midZ < 0) { nx = -nx; nz = -nz; }
+        const ny = 0.72;
+        const nlen = Math.hypot(nx, ny, nz) || 1;
+        const nnx = nx / nlen, nny = ny / nlen, nnz = nz / nlen;
+        const verts: [number, number, number, number][] = [
+          [ox0, gy, oz0, 1], [ox1, gy, oz1, 1],
+          [ix1, gy + H, iz1, 1], [ix0, gy + H, iz0, 1],
+        ];
+        for (const [vx, vy, vz] of verts) {
+          bPos.push(vx, vy, vz);
+          bNorm.push(nnx, nny, nnz);
+          bCol.push(bRgb[0], bRgb[1], bRgb[2], 1);
+        }
+        bIdx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      }
+      subIdx++;
+    }
+
+    // Concrete irrigation ditches (水圳) seated on the local benched height.
     this.p13PaddyDitchAabbs = computePaddyDitchAabbs(layout.ditches, P13_PADDY_SPEC.ditchAabbMarginM);
+    const ditchParts: Mesh[] = [];
+    const nearestParentTarget = (x: number, z: number): number => {
+      let best = Infinity;
+      let bestY = 250;
+      for (const c of layout.cells) {
+        const d = Math.abs(x - c.x) + Math.abs(z - c.z);
+        if (d < best) {
+          best = d;
+          bestY = parentTargetAvg.get(`p_${c.col}_${c.row}`) ?? c.levelY;
+        }
+      }
+      return bestY;
+    };
     for (const d of layout.ditches) {
+      const gy = nearestParentTarget(d.x, d.z);
       const m = MeshBuilder.CreateBox(`p11PaddyDitch_${d.x.toFixed(0)}_${d.z.toFixed(0)}`, {
-        width: d.widthM, height: 0.20, depth: d.lenM,
+        width: d.widthM, height: 0.18, depth: d.lenM,
       }, scene);
-      m.position.set(d.x, d.levelY + 0.08, d.z);
+      m.position.set(d.x, gy + 0.09, d.z);
       m.rotation.y = d.yaw;
-      bakeHexToVertex(m, "#aeb2ad", scene);
+      bakeHexToVertex(m, "#4f564c", scene);
       m.receiveShadows = false;
       m.isPickable = false;
       ditchParts.push(m);
       const lip = MeshBuilder.CreateBox(`p11PaddyDitchLip_${d.x.toFixed(0)}_${d.z.toFixed(0)}`, {
-        width: d.widthM + 0.36, height: 0.09, depth: d.lenM,
+        width: d.widthM + 0.36, height: 0.08, depth: d.lenM,
       }, scene);
-      lip.position.set(d.x, d.levelY + 0.21, d.z);
+      lip.position.set(d.x, gy + 0.20, d.z);
       lip.rotation.y = d.yaw;
-      bakeHexToVertex(lip, "#c8cbc5", scene);
+      bakeHexToVertex(lip, "#596156", scene);
       lip.isPickable = false;
       ditchParts.push(lip);
     }
@@ -5403,6 +5422,9 @@ export class ChunkStreamer {
         phase13PaddyReflection: true,
         floodedFlagChannel: "vertexColor.a",
         rippleFresnel: true,
+        skyFresnel: true,
+        roughness: 0.16,
+        youngRiceFraction: 0.25,
       };
       return m;
     });
@@ -5420,15 +5442,20 @@ export class ChunkStreamer {
     water.computeWorldMatrix(true);
     water.freezeWorldMatrix();
 
-    const mergedBunds = bundParts.length > 1 ? Mesh.MergeMeshes(bundParts, true, true, undefined, false, false) : bundParts[0];
-    if (mergedBunds) {
-      mergedBunds.name = "chishangTerraceBunds";
-      mergedBunds.isPickable = false;
-      mergedBunds.receiveShadows = false;
-      mergedBunds.alwaysSelectAsActiveMesh = true;
-      mergedBunds.computeWorldMatrix(true);
-      mergedBunds.freezeWorldMatrix();
-    }
+    const solidMat = getWorldSolidVertexMat(scene, false);
+    const bundMesh = new Mesh("chishangTerraceBunds", scene);
+    const bvd = new VertexData();
+    bvd.positions = bPos; bvd.normals = bNorm; bvd.indices = bIdx;
+    bvd.colors = bCol;
+    bvd.applyToMesh(bundMesh, false);
+    bundMesh.material = solidMat;
+    bundMesh.useVertexColors = true;
+    bundMesh.isPickable = false;
+    bundMesh.receiveShadows = false;
+    bundMesh.alwaysSelectAsActiveMesh = true;
+    bundMesh.computeWorldMatrix(true);
+    bundMesh.freezeWorldMatrix();
+
     const mergedDitches = ditchParts.length > 1 ? Mesh.MergeMeshes(ditchParts, true, true, undefined, false, false) : ditchParts[0];
     if (mergedDitches) {
       mergedDitches.name = "chishangTerraceDitches";
@@ -5438,7 +5465,6 @@ export class ChunkStreamer {
       mergedDitches.computeWorldMatrix(true);
       mergedDitches.freezeWorldMatrix();
     }
-    // Register global meshes without interfering with chunk streaming stats.
     this.p11ChishangTerraces = {
       cells: layout.cells.length,
       bunds: layout.bunds.length,

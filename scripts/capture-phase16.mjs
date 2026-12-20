@@ -1,8 +1,8 @@
 // Phase 16 WP16.1 visual evidence capture (High preset, DPR 2x, real-GPU headless Chrome).
 // Serves dist/ strictly under /subpath/tts/, captures real-MOI-DTM + OSM-coastline stills:
-//   docs/screenshots/p16.1-ta11-coast.jpg
-//   docs/screenshots/p16.1-chishang-valley.jpg
-//   docs/screenshots/p16.1-yuli-corridor.jpg
+//   docs/screenshots/p16.1b-ta11-coast.jpg
+//   docs/screenshots/p16.1b-chishang-valley.jpg
+//   docs/screenshots/p16.1b-yuli-corridor.jpg
 // plus refreshed canonical docs/screenshots/p14-wet-highway-spray.jpg budget canary.
 // Tears Chrome/server down in finally.
 // Usage: npx vite build --base ./ && timeout -k 10 420 node scripts/capture-phase16.mjs
@@ -149,16 +149,26 @@ try {
     const ids = ['routeAdvisor','cabHud','hud','minimap','gpsTurnText','speedo'];
     for (const id of ids) { const el = document.getElementById(id); if (el) el.style.display = ${hide ? "'none'" : "''"}; }
   })()`);
+  const captureReport = [];
   const logState = async (label) => {
+    const fsStats = await ev(`window.__tts.sampleFrameStats(2)`);
     const st = await ev(`(() => {
       const t = window.__tts; const s = t.state(); const p16 = t.world.getPhase16Stats();
+      const p16b = t.world.terrainField.getPhase16bTerrainTelemetry ? t.world.terrainField.getPhase16bTerrainTelemetry() : null;
+      const avgRow = document.getElementById('raStatusAvgRow');
       return { draws: s.drawCalls, mats: s.materials, fov: t.camera.fov,
-        terrain: p16.terrain, tiers: { activeNearKey: p16.tiers.activeNearKey, tierMeshCount: p16.tiers.tierMeshCount },
-        ocean: { seaPlaneY: p16.ocean.seaPlaneY }, coast: p16.coastXAtZSample };
+        avgSpeedZone: s.phase7.avgSpeedZone,
+        avgRowVisible: !!avgRow && avgRow.style.display !== 'none',
+        avgRowText: avgRow ? avgRow.textContent : '',
+        terrain: p16.terrain, tiers: { activeNearKey: p16.tiers.activeNearKey, tierMeshCount: p16.tiers.tierMeshCount, far: p16.tiers.far },
+        ocean: { seaPlaneY: p16.ocean.seaPlaneY },
+        phase16b: p16b ? { corridor: p16b.corridor, far: p16b.far, paddy: p16b.paddy, yuliPad: p16b.yuliPad, lateralJacobian: p16b.lateralJacobian } : null };
     })()`);
-    budgets.push({ label, ...st });
-    console.log(label, JSON.stringify({ draws: st.draws, mats: st.mats, fov: st.fov, terrain: st.terrain, tiers: st.tiers, ocean: st.ocean, coast: st.coast }));
-    return st;
+    const rec = { label, ...st, draws: fsStats.draws, mats: fsStats.mats, frame: fsStats.frame, hook: fsStats.hook };
+    budgets.push(rec);
+    captureReport.push(rec);
+    console.log(label, JSON.stringify({ draws: rec.draws, mats: rec.mats, frame: rec.frame, hook: rec.hook, avgSpeedZone: rec.avgSpeedZone, avgRowVisible: rec.avgRowVisible, tiers: rec.tiers, terrain: rec.terrain }));
+    return rec;
   };
 
   await S("Page.navigate", { url: BASE + "?quality=high" });
@@ -210,8 +220,8 @@ try {
     t.setCamOverride(camX, camY, camZ, tgt.x - rx * 18, tgt.y + 4.0, tgt.z - rz * 18, 0.82);
   })()`);
   await sleep(1300);
-  await shot("p16.1-ta11-coast.jpg");
-  await logState("p16.1-ta11-coast");
+  await shot("p16.1b-ta11-coast.jpg");
+  await logState("p16.1b-ta11-coast");
   await ev(`window.__tts.clearCamOverride(); window.__tts.snapCamera();`);
 
   // 2) Chishang valley floor + real DTM Central Range relief
@@ -234,8 +244,8 @@ try {
   })()`);
   await sleep(1300);
   await hideHud(true);
-  await shot("p16.1-chishang-valley.jpg");
-  await logState("p16.1-chishang-valley");
+  await shot("p16.1b-chishang-valley.jpg");
+  await logState("p16.1b-chishang-valley");
   await hideHud(false);
   await ev(`window.__tts.clearCamOverride(); window.__tts.snapCamera();`);
 
@@ -260,8 +270,8 @@ try {
       smp.x + fx * 24 + rx * 2, smp.y + 1.4, smp.z + fz * 24 + rz * 2, 0.86);
   })()`);
   await sleep(1300);
-  await shot("p16.1-yuli-corridor.jpg");
-  await logState("p16.1-yuli-corridor");
+  await shot("p16.1b-yuli-corridor.jpg");
+  await logState("p16.1b-yuli-corridor");
   await ev(`window.__tts.clearCamOverride(); window.__tts.snapCamera();`);
 
   // 4) Refreshed canonical High Wet Highway + Spray budget canary
@@ -292,6 +302,7 @@ try {
   if (pageErrors.length) console.log("pageErrors:", pageErrors.slice(0, 8));
   if (http404s.length) console.log("http404s:", http404s.slice(0, 8));
   console.log("capture-budget-summary", JSON.stringify(budgets.map((b) => ({ label: b.label, draws: b.draws, mats: b.mats }))));
+  writeFileSync("/tmp/tts-p16b-capture.json", JSON.stringify({ capturedAt: new Date().toISOString(), budgets: captureReport, pageErrors, http404s }, null, 2));
   console.log(`capture phase16 complete failures=${failures} pageErrors=${pageErrors.length} http404s=${http404s.length}`);
 } catch (e) {
   console.error("[capture-phase16] fatal:", e?.stack || e);

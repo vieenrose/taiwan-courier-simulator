@@ -283,6 +283,8 @@ async function init(): Promise<void> {
   // Main render loop (clamped dt + live FPS & draw-call telemetry)
   let fpsFrames = 0;
   let fpsTimer = 0;
+  let frameSeq = 0;
+  let lastFrameStats = { draws: 0, mats: 0, frame: 0, activeMeshes: 0, hook: "post-warmup-render-frame" };
   engine.runRenderLoop(() => {
     const rawDt = Math.min(engine.getDeltaTime() / 1000, 0.05);
     session.stepFrame(rawDt);
@@ -302,9 +304,18 @@ async function init(): Promise<void> {
 
     (engine as unknown as { _drawCalls?: { fetchNewFrame?: () => void; current?: number } })._drawCalls?.fetchNewFrame?.();
     scene.render();
-    session.lastDrawCalls = Math.round(
+    const draws = Math.round(
       (engine as unknown as { _drawCalls?: { current?: number } })._drawCalls?.current ?? 0,
     );
+    session.lastDrawCalls = draws;
+    frameSeq++;
+    lastFrameStats = {
+      draws,
+      mats: scene.materials.length,
+      frame: frameSeq,
+      activeMeshes: scene.getActiveMeshes().length,
+      hook: "post-warmup-render-frame",
+    };
   });
 
   // Verification & telemetry debug hook (documented in README)
@@ -461,6 +472,15 @@ async function init(): Promise<void> {
     deleteProfileSlot: (id: string) => profile.deleteSlot(id),
     activeProfileSlot: () => profile.activeSlotId,
     state: () => session.getDebugState(),
+    /** Unified post-warmup frame counter for capture & verification budgets. */
+    frameStats: () => ({ ...lastFrameStats }),
+    sampleFrameStats: async (frames = 2) => {
+      const n = Math.max(1, Math.min(6, Math.floor(frames)));
+      for (let i = 0; i < n; i++) {
+        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      }
+      return { ...lastFrameStats };
+    },
     truck, jobs: session.jobs, world, scene, engine,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,
   };

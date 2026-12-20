@@ -21,6 +21,8 @@
  * the Gate 1a bathymetric ramp driven by the real OSM `surf_polyline`.
  */
 import { sampleDtm, type DtmRaster } from "./dtmSampler";
+import { buildDtmMipPyramid, sampleDtmFootprintMeters, type DtmMipPyramid } from "./dtmMipPyramid";
+import { projectAnamorphicElevation } from "./anamorphicRelief";
 import { getDtmRaster, getOsmCoastline, type OsmCoastlineData } from "./dtmAsset";
 import {
   OSM_TAIWAN9_VALLEY_GRID_START_Z,
@@ -171,9 +173,57 @@ function smoothCoast(values: readonly number[]): number[] {
   return out;
 }
 
+function smoothstep01(e0: number, e1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Builds a smooth game-Z -> road elevation (m) anchor table from route samples. */
+function buildRouteYTable(graph: RoadGraph, routeCode: string): { z0: number; step: number; ys: number[] } {
+  const pts: [number, number][] = [];
+  for (const e of graph.edges) {
+    if (e.routeCode !== routeCode) continue;
+    for (const s of e.samples) pts.push([s.z, s.y]);
+  }
+  pts.sort((a, b) => a[0] - b[0]);
+  const z0 = -7000;
+  const zMax = 7000;
+  const step = 100;
+  const count = Math.round((zMax - z0) / step) + 1;
+  const raw = new Array<number>(count).fill(Number.NaN);
+  for (const [zz, yy] of pts) {
+    const k = Math.round((zz - z0) / step);
+    if (k < 0 || k >= count) continue;
+    if (Number.isNaN(raw[k])) raw[k] = yy;
+    else raw[k] = (raw[k] + yy) * 0.5;
+  }
+  const known: number[] = [];
+  for (let i = 0; i < count; i++) if (!Number.isNaN(raw[i])) known.push(i);
+  const ys = new Array<number>(count);
+  if (known.length === 0) {
+    ys.fill(0);
+    return { z0, step, ys };
+  }
+  for (let i = 0; i < count; i++) {
+    if (!Number.isNaN(raw[i])) { ys[i] = raw[i]; continue; }
+    if (i < known[0]) { ys[i] = raw[known[0]]; continue; }
+    if (i > known[known.length - 1]) { ys[i] = raw[known[known.length - 1]]; continue; }
+    let j = 0;
+    while (known[j + 1] < i) j++;
+    const a = known[j], b = known[j + 1];
+    const t = (i - a) / (b - a);
+    ys[i] = raw[a] + (raw[b] - raw[a]) * t;
+  }
+  return { z0, step, ys };
+}
+
 export interface GameGisRegistration {
   readonly coastline: OsmCoastlineData;
   readonly raster: DtmRaster;
+  /** WP16.1b deterministic L0..L6 land-safe DTM mip pyramid (built once at boot). */
+  readonly pyramid: DtmMipPyramid;
+  readonly pyramidBuildMs: number;
+  readonly lateralJacobianCap: number;
   readonly coastTrendTable: readonly number[];
   readonly valleyXTable: readonly number[];
   readonly coastGameTable: readonly number[];
@@ -183,6 +233,14 @@ export interface GameGisRegistration {
   readonly valleyAnchors: readonly (readonly [number, number])[];
   readonly coastAnchors: readonly (readonly [number, number])[];
   mapGameToGis(x: number, z: number): { x: number; z: number; k: number; t: number; zValley: number; zCoast: number };
+  /** Local finite-difference horizontal Jacobian magnitudes |d(E,N)/dx| and |d(E,N)/dz|. */
+  localJacobian(x: number, z: number, stepM?: number): { jx: number; jz: number };
+  /** Baseline corridor / valley-floor elevation envelope in 0..410 m for anamorphic relief projection. */
+  corridorBaseHeight(x: number, z: number): number;
+  /** WP16.1b projected game-space terrain sample (pyramid footprint prefilter -> anamorphic relief). */
+  sampleProjectedTerrain(x: number, z: number, footprintMeters: number, precomputedJacobian?: { jx: number; jz: number }): {
+    height: number; isSea: boolean; landFraction: number; gisX: number; gisZ: number; dtmClamped: boolean;
+  };
   gisZFromGame(z: number, x?: number): number;
   coastXAtZ(z: number): number;
   coastSlopeAtZ(z: number): number;
@@ -240,6 +298,8 @@ function createGameGisRegistration(graph: RoadGraph): GameGisRegistration {
   // playable (no horizontal-compression slope blow-up). East of the valley edge
   // game x_b=-1250 the mapping transitions to the real OSM coastline anchor.
   const VALLEY_LATERAL_SCALE = 2.2;
+  /** WP16.1b bounded mountain-toe lateral warp (was up to 12x -> 39-58 deg walls). */
+  const LATERAL_JACOBIAN_CAP = 4.5;
   const VALLEY_EAST_EDGE_GAME_X = -1250;
   const gameX9 = (_z: number): number => GAME_VALLEY_ANCHOR_X;
   const gameX11 = (z: number): number => lerpTable(z, t11.z0, t11.step, t11.xs);
@@ -273,7 +333,89 @@ function createGameGisRegistration(graph: RoadGraph): GameGisRegistration {
     [6500, 59800],
   ];
   const fValley = buildPchip(valleyAnchors.map((a) => a[0]), valleyAnchors.map((a) => a[1]));
-  const fCoast = buildPchip(coastAnchors.map((a) => a[0]), coastAnchors.map((a) => a[1]));
+  // WP16.1b lateral-Jacobian bound: use one consistent longitudinal (northing)
+  // registration for valley + coast. The previous dual PCHIPs assigned different
+  // real northings to the same game Z on coast vs valley (up to 19 km apart at
+  // Hualien/Fengbin), creating 8-13x lateral shear / 50 deg walls. Coast planform
+  // still follows the real OSM surf_polyline sampled at this northing.
+  const fCoast = fValley;
+
+  // --- WP16.1b baseline corridor/valley floor elevation envelope (0..410 m) ---
+  const valleyYTable = buildRouteYTable(graph, "台9線");
+  const coastYTable = buildRouteYTable(graph, "台11線");
+  const baseAnchors: { x: number; z: number; y: number; r: number }[] = [];
+  {
+    const pushAnchor = (x: number, z: number, y: number, r: number) => {
+      if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(y)) return;
+      baseAnchors.push({ x, z, y: Math.max(0, Math.min(410, y)), r });
+    };
+    // Cross-mountain route envelopes (台11甲 光豐 + 台30 玉長 portals from MOI DTM baselines)
+    for (const e of graph.edges) {
+      if (e.routeCode !== "台11甲") continue;
+      const stride = Math.max(1, Math.floor(e.samples.length / 14));
+      for (let i = 0; i < e.samples.length; i += stride) {
+        const s = e.samples[i];
+        pushAnchor(s.x, s.z, s.y, 520);
+      }
+    }
+    const tunnelEdge = graph.edges.find((e) => e.id === "e_ta30_yuchang_tunnel");
+    if (tunnelEdge && tunnelEdge.samples.length > 1) {
+      const w = tunnelEdge.samples[0];
+      const eS = tunnelEdge.samples[tunnelEdge.samples.length - 1];
+      // Real DTM portal baselines: west portal 405 m (OSM 3899211 endpoint), east portal ~366 m.
+      pushAnchor(w.x, w.z, 405, 520);
+      pushAnchor(eS.x, eS.z, 366, 440);
+    }
+  }
+  const baseHeightImpl = (x: number, z: number): number => {
+    const zClamped = Math.max(-7000, Math.min(7000, z));
+    const vy = lerpTable(zClamped, valleyYTable.z0, valleyYTable.step, valleyYTable.ys);
+    const cy = lerpTable(zClamped, coastYTable.z0, coastYTable.step, coastYTable.ys);
+    // East of the Rift Valley floor use the lower coastal baseline so the
+    // Coastal Range stays <= 540 m game Y; valley floor keeps max(vy, cy).
+    const eastT = smoothstep01(-1450, -900, x);
+    let b = (1 - eastT) * Math.max(vy, cy) + eastT * Math.max(60, cy);
+    // Valley-floor envelope: preserve the real alluvial floor 1:1 (coarse L6
+    // pyramid footprint ~1280 m) across the Rift Valley basin instead of only the
+    // road centreline table; smoothly fades out toward mountain toes.
+    const valleyDx = Math.abs(x - GAME_VALLEY_ANCHOR_X);
+    const zMask = smoothstep01(-5200, -4700, z) * (1 - smoothstep01(4300, 4800, z));
+    const valleyMask = (1 - smoothstep01(700, 1900, valleyDx)) * zMask;
+    if (valleyMask > 0.001) {
+      const g0 = mapGameToGis(x, z);
+      const coarse = sampleDtmFootprintMeters(pyramid, g0.x, g0.z, 1024);
+      if (coarse.landFraction > 0.1) {
+        const floorCoarse = Math.max(0, Math.min(300, coarse.heightM));
+        b = b * (1 - valleyMask) + Math.max(b, floorCoarse) * valleyMask;
+      }
+    }
+    for (let i = 0; i < baseAnchors.length; i++) {
+      const a = baseAnchors[i];
+      const dx = x - a.x, dz = z - a.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= a.r * a.r) continue;
+      const d = Math.sqrt(d2);
+      const w = 1 - smoothstep01(a.r * 0.35, a.r, d);
+      b = b * (1 - w) + a.y * w;
+    }
+    return Math.max(0, Math.min(410, b));
+  };
+
+  // --- WP16.1b deterministic DTM mip pyramid (built once from the decoded Uint16Array) ---
+  const tPyramid0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const pyramid = buildDtmMipPyramid(raster.data, raster.width, raster.height);
+  const pyramidBuildMs = +(((typeof performance !== "undefined" ? performance.now() : Date.now()) - tPyramid0)).toFixed(1);
+
+  const localJacobianImpl = (x: number, z: number, stepM = 4): { jx: number; jz: number } => {
+    const h = stepM > 0 && Number.isFinite(stepM) ? stepM : 4;
+    const gxp = mapGameToGis(x + h, z);
+    const gxm = mapGameToGis(x - h, z);
+    const gzp = mapGameToGis(x, z + h);
+    const gzm = mapGameToGis(x, z - h);
+    const jx = Math.hypot(gxp.x - gxm.x, gxp.z - gxm.z) / (2 * h);
+    const jz = Math.hypot(gzp.x - gzm.x, gzp.z - gzm.z) / (2 * h);
+    return { jx, jz };
+  };
 
   const gisZFromGame = (z: number, x?: number): number => {
     if (x === undefined) return fCoast(z);
@@ -300,9 +442,16 @@ function createGameGisRegistration(graph: RoadGraph): GameGisRegistration {
     }
     const XcTrend = lerpTable(Z, GIS_GRID_MIN_Z, GIS_GRID_STEP_Z, coastTrendTable);
     const Xb = Xvc + VALLEY_LATERAL_SCALE * (xb - x_v);
-    const kc = Math.max(0.25, Math.min(12, (XcTrend - Xb) / spanEast));
-    const X = Xb + kc * (x - xb);
-    return { x: X, z: Z, k: kc, t, zValley: zV, zCoast: zC };
+    const kc = Math.max(0.25, Math.min(LATERAL_JACOBIAN_CAP, (XcTrend - Xb) / spanEast));
+    if (x <= xc) {
+      const X = Xb + kc * (x - xb);
+      return { x: X, z: Z, k: kc, t, zValley: zV, zCoast: zC };
+    }
+    // Pacific extension beyond the coastal road: constant 1:1 east scale so
+    // z-varying coastal warp never shears the far ocean/horizon shell.
+    const XcMapped = Xb + kc * spanEast;
+    const X = XcMapped + 1.0 * (x - xc);
+    return { x: X, z: Z, k: 1.0, t, zValley: zV, zCoast: zC };
   };
 
   const seaRampHeight = (dSea: number): number => {
@@ -322,7 +471,7 @@ function createGameGisRegistration(graph: RoadGraph): GameGisRegistration {
     const XcTrend = lerpTable(Z, GIS_GRID_MIN_Z, GIS_GRID_STEP_Z, coastTrendTable);
     const Xvc = lerpTable(Z, GIS_GRID_MIN_Z, GIS_GRID_STEP_Z, effValleyCenter);
     const Xb = Xvc + VALLEY_LATERAL_SCALE * (xb - x_v);
-    const kc = Math.max(0.25, Math.min(12, (XcTrend - Xb) / spanEast));
+    const kc = Math.max(0.25, Math.min(LATERAL_JACOBIAN_CAP, (XcTrend - Xb) / spanEast));
     const XcoastReal = interpolateSorted(surfZ, surfX, Z);
     const osmCoastX = xc + (XcoastReal - XcTrend) / kc;
     // Playability guard: never let an OSM bay/inlet push the transformed coast
@@ -376,7 +525,7 @@ function createGameGisRegistration(graph: RoadGraph): GameGisRegistration {
     const XcTrend = lerpTable(Z, GIS_GRID_MIN_Z, GIS_GRID_STEP_Z, coastTrendTable);
     const Xvc = lerpTable(Z, GIS_GRID_MIN_Z, GIS_GRID_STEP_Z, effValleyCenter);
     const Xb = Xvc + VALLEY_LATERAL_SCALE * (xb - x_v);
-    const kc = Math.max(0.25, Math.min(12, (XcTrend - Xb) / spanEast));
+    const kc = Math.max(0.25, Math.min(LATERAL_JACOBIAN_CAP, (XcTrend - Xb) / spanEast));
     return [xc + (X - XcTrend) / kc, z];
   };
   const islandGamePolygons: (readonly [number, number][])[] = [];
@@ -418,31 +567,69 @@ function createGameGisRegistration(graph: RoadGraph): GameGisRegistration {
     return false;
   };
 
-  const sampleBaseTerrain = (x: number, z: number): { height: number; isSea: boolean; gisX: number; gisZ: number; dtmClamped: boolean } => {
+  const footprintForPoint = (x: number, z: number, cellM = 20): number => {
+    const j = localJacobianImpl(x, z, 4);
+    return cellM * Math.max(j.jx, j.jz, 1);
+  };
+
+  const sampleProjectedTerrain = (x: number, z: number, footprintMeters: number, precomputedJacobian?: { jx: number; jz: number }): {
+    height: number; isSea: boolean; landFraction: number; gisX: number; gisZ: number; dtmClamped: boolean;
+  } => {
     const g = mapGameToGis(x, z);
     const coastX = coastXAtZ(z);
     const inIsland = isInIsland(x, z);
-    // OSM coastline is authoritative for land/sea classification; west/inland of the
-    // transformed continent shoreline (or inside 三仙台) use land-safe DTM sampling.
+    const fp = Math.max(20, Number.isFinite(footprintMeters) ? footprintMeters : 20);
+    const j = precomputedJacobian ?? localJacobianImpl(x, z, 4);
+    const dtmClampedAt = (gx: number, gz: number): boolean => gx < -29990 || gx > 29990 || gz < -59990 || gz > 59990;
+
     if (!inIsland && x > coastX) {
-      const dSea = signedSeaDistance(x, z);
-      return { height: seaRampHeight(dSea), isSea: true, gisX: g.x, gisZ: g.z, dtmClamped: false };
+      const dSea = signedSeaDistance(x, z); // positive seaward (legacy convention)
+      const h = projectAnamorphicElevation({
+        rawFilteredHeightM: -20,
+        corridorBaseHeightM: 0,
+        jacobianX: j.jx,
+        jacobianZ: j.jz,
+        seaSignedDistM: -Math.max(1e-4, dSea),
+      });
+      return { height: h, isSea: true, landFraction: 0, gisX: g.x, gisZ: g.z, dtmClamped: dtmClampedAt(g.x, g.z) };
     }
-    const s = sampleDtm(raster, g.x, g.z, { mode: "land" });
-    if (!s.isSea) {
-      return { height: s.height, isSea: false, gisX: g.x, gisZ: g.z, dtmClamped: s.clamped };
+
+    let s = sampleDtmFootprintMeters(pyramid, g.x, g.z, fp);
+    if (inIsland) {
+      if (s.landFraction <= 0) return { height: 0.4, isSea: false, landFraction: 0, gisX: g.x, gisZ: g.z, dtmClamped: dtmClampedAt(g.x, g.z) };
+      return { height: Math.max(0.4, s.heightM), isSea: false, landFraction: s.landFraction, gisX: g.x, gisZ: g.z, dtmClamped: dtmClampedAt(g.x, g.z) };
     }
-    // DTM sea/no-data inside OSM land (coastal pixel-centre mismatch / Gate 1a
-    // 2-px dilation case): probe a few inland steps through the same real DTM.
-    for (let step = 1; step <= 8; step++) {
-      const xin = x - step * 30;
-      const gi = mapGameToGis(xin, z);
-      const si = sampleDtm(raster, gi.x, gi.z, { mode: "land" });
-      if (!si.isSea) {
-        return { height: Math.max(0.4, si.height), isSea: false, gisX: gi.x, gisZ: gi.z, dtmClamped: si.clamped };
+    let gx = g.x, gz = g.z, lf = s.landFraction;
+    if (lf <= 0) {
+      // DTM sea/no-data inside OSM land: probe inland steps through the same pyramid footprint sampler.
+      for (let step = 1; step <= 8; step++) {
+        const gi = mapGameToGis(x - step * 30, z);
+        const si = sampleDtmFootprintMeters(pyramid, gi.x, gi.z, fp);
+        if (si.landFraction > 0) {
+          s = si; gx = gi.x; gz = gi.z; lf = si.landFraction;
+          break;
+        }
       }
     }
-    return { height: 0.4, isSea: false, gisX: g.x, gisZ: g.z, dtmClamped: s.clamped };
+    if (lf <= 0) {
+      return { height: 0.4, isSea: false, landFraction: 0, gisX: gx, gisZ: gz, dtmClamped: dtmClampedAt(gx, gz) };
+    }
+    const raw = Math.max(0.4, s.heightM);
+    const base = baseHeightImpl(x, z);
+    const dSea = signedSeaDistance(x, z); // negative inland of the OSM coastline
+    const h = projectAnamorphicElevation({
+      rawFilteredHeightM: raw,
+      corridorBaseHeightM: base,
+      jacobianX: j.jx,
+      jacobianZ: j.jz,
+      seaSignedDistM: Math.max(1e-4, -dSea),
+    });
+    return { height: h, isSea: false, landFraction: lf, gisX: gx, gisZ: gz, dtmClamped: dtmClampedAt(gx, gz) };
+  };
+
+  const sampleBaseTerrain = (x: number, z: number): { height: number; isSea: boolean; gisX: number; gisZ: number; dtmClamped: boolean } => {
+    const p = sampleProjectedTerrain(x, z, footprintForPoint(x, z, 20));
+    return { height: p.height, isSea: p.isSea, gisX: p.gisX, gisZ: p.gisZ, dtmClamped: p.dtmClamped };
   };
 
   const sampleBaseTerrainHeight = (x: number, z: number): number => sampleBaseTerrain(x, z).height;
@@ -450,6 +637,9 @@ function createGameGisRegistration(graph: RoadGraph): GameGisRegistration {
   return {
     coastline,
     raster,
+    pyramid,
+    pyramidBuildMs,
+    lateralJacobianCap: LATERAL_JACOBIAN_CAP,
     coastTrendTable,
     valleyXTable,
     coastGameTable,
@@ -459,6 +649,9 @@ function createGameGisRegistration(graph: RoadGraph): GameGisRegistration {
     valleyAnchors,
     coastAnchors,
     mapGameToGis,
+    localJacobian: localJacobianImpl,
+    corridorBaseHeight: baseHeightImpl,
+    sampleProjectedTerrain,
     gisZFromGame,
     coastXAtZ,
     coastSlopeAtZ,

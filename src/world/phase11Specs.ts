@@ -302,7 +302,7 @@ export function computeTerracedPaddyLayout(opts: {
         lenM: Math.max(0.5, c.depthM - 0.9), widthM: 0.85, yaw: 0, levelY: c.levelY,
       });
     }
-    if (c.row % 3 === 0) {
+    if (c.row % 2 === 0) {
       ditches.push({
         x: c.x, z: c.z - c.depthM * 0.5 + 0.55,
         lenM: Math.max(0.5, c.widthM - 0.9), widthM: 0.72, yaw: Math.PI / 2, levelY: c.levelY,

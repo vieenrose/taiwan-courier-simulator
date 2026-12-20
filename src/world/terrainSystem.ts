@@ -406,7 +406,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
       `,
       CUSTOM_FRAGMENT_UPDATE_DIFFUSE: `
         #ifdef TAIWAN_TERRAIN_SPLAT
-          // Vertex splat channels: R=coastal grass, G=cliff rock, B=rice paddy, A=road-bed skirt
+          // Vertex splat channels: R=coastal grass, G=cliff rock/shore, B=rice paddy, A=road-bed skirt
           vec4 splatW = vec4(0.72, 0.05, 0.08, 0.15);
           #ifdef VERTEXCOLOR
             splatW = vColor;
@@ -416,152 +416,128 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
 
           vec3 wN = normalize(normalW);
           vec2 wXZ = vPositionW.xz;
+          float yH = vPositionW.y;
           float slopeDeg = degrees(acos(clamp(wN.y, 0.0, 1.0)));
 
-          // 4-octave world-space macro variation kills visible tiling across mountain ranges
+          // 4-octave world-space 2D macro variation (no elevation-periodic stripes)
           float macroVLo = ttsNoise2(wXZ * 0.00055 + vec2(-7.3, 5.1));
           float macroLo = ttsNoise2(wXZ * 0.0024 + vec2(2.1, -3.7));
           float macroMd = ttsNoise2(wXZ * 0.0085 + vec2(11.3, 4.9));
           float macroHi = ttsNoise2(wXZ * 0.0320 - vec2(6.4, 8.2));
           float macroMix = macroLo * 0.52 + macroMd * 0.32 + macroHi * 0.16;
-          vec3 hueDrift = mix(vec3(1.08, 1.0, 0.82), vec3(0.82, 1.03, 0.98), macroVLo);
+          vec3 hueDrift = mix(vec3(0.94, 1.0, 0.84), vec3(0.82, 0.97, 0.93), macroVLo);
           float valleyMaskShader = smoothstep(-2660.0, -2300.0, wXZ.x) * (1.0 - smoothstep(-1680.0, -1340.0, wXZ.x));
 
-          // 1) Coastal grass/scrub & humid subtropical hillsides (PBR grass tile)
+          // 1) Subtropical broadleaf forest canopy & lowland scrub (PBR grass detail)
           vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.062, 0.021, macroMix);
-          vec3 bioTint = mix(vec3(0.86, 0.98, 0.78), vec3(0.62, 0.86, 0.60), macroLo);
-          colGrass *= bioTint * hueDrift * (0.82 + 0.34 * macroMd);
-          float hillCanopy = smoothstep(28.0, 140.0, vPositionW.y) * (1.0 - valleyMaskShader * 0.94);
+          vec3 bioTint = mix(vec3(0.80, 0.95, 0.74), vec3(0.54, 0.80, 0.50), macroLo);
+          colGrass *= bioTint * hueDrift * (0.76 + 0.30 * macroMd) * 1.15;
+          float hillCanopy = smoothstep(24.0, 120.0, yH) * (1.0 - valleyMaskShader * 0.94);
           float canopyPatch = ttsNoise2(wXZ * 0.022 + vec2(4.7, -9.1));
-          vec3 deepJungle = mix(vec3(0.12, 0.25, 0.12), vec3(0.23, 0.39, 0.17), canopyPatch);
-          colGrass = mix(colGrass, deepJungle * (0.86 + 0.30 * macroHi), hillCanopy * 0.52);
-          float altTint = smoothstep(380.0, 900.0, vPositionW.y) * (1.0 - valleyMaskShader * 0.88);
-          colGrass = mix(colGrass, colGrass * vec3(0.72, 0.88, 0.92), altTint * 0.50);
-          // Phase 13 WP13.3: steep green ramps get erosion gullies & scrub tussock breakup.
+          // Deep subtropical broadleaf green: linear RGB luminance <= 0.12 (no snowline ramp)
+          vec3 deepJungle = mix(vec3(0.022, 0.050, 0.020), vec3(0.044, 0.086, 0.030), canopyPatch);
+          colGrass = mix(colGrass, deepJungle * (0.88 + 0.22 * macroHi), hillCanopy * 0.86);
+          float canopyLum = dot(colGrass, vec3(0.2126, 0.7152, 0.0722));
+          float maxCanopyLum = mix(0.115, 0.12, hillCanopy);
+          if (canopyLum > maxCanopyLum && hillCanopy > 0.03) {
+            colGrass *= maxCanopyLum / canopyLum;
+          }
+          // Steep green ramps: erosion gullies & tussock breakup (2D noise only)
           float rampSlopeW = smoothstep(10.0, 30.0, slopeDeg) * (1.0 - smoothstep(38.0, 50.0, slopeDeg));
           float gully = ttsNoise2(vec2(wXZ.x * 0.085 + wXZ.y * 0.052, wXZ.y * 0.24));
           float tussock = ttsNoise2(wXZ * 0.42 + vec2(3.1, -7.7));
-          colGrass *= mix(1.0, 0.76 + 0.44 * gully, rampSlopeW * 0.78);
-          colGrass *= mix(1.0, 0.88 + 0.24 * tussock, rampSlopeW * 0.60);
-          colGrass = mix(colGrass, colGrass * vec3(0.88, 0.94, 0.82), rampSlopeW * 0.22);
+          colGrass *= mix(1.0, 0.78 + 0.40 * gully, rampSlopeW * 0.74);
+          colGrass *= mix(1.0, 0.88 + 0.22 * tussock, rampSlopeW * 0.56);
+          colGrass = mix(colGrass, colGrass * vec3(0.86, 0.94, 0.80), rampSlopeW * 0.22);
 
           // 2) Chishang & Huadong Rift Valley rice-paddy patchwork (PBR aerial tile)
           vec3 paddyA = texture2D(uPaddySampler, ttsRotate2(wXZ, 0.19) * 0.0034).rgb;
           vec3 paddyB = texture2D(uPaddySampler, ttsRotate2(wXZ, -0.27) * 0.0067 + vec2(0.31, 0.63)).rgb;
           vec3 colPaddy = mix(paddyA, paddyB, 0.36 + 0.22 * macroMd);
           float paddyLum = dot(colPaddy, vec3(0.299, 0.587, 0.114));
-          colPaddy = mix(vec3(paddyLum), colPaddy, 1.30) * 1.12;
-          colPaddy *= mix(vec3(0.98, 1.02, 0.94), vec3(1.12, 1.07, 0.92), macroVLo) * (0.94 + 0.22 * macroMd);
-          // Sunlit field patchwork variation: parcel-scale luminance/golden drift
+          colPaddy = mix(vec3(paddyLum), colPaddy, 1.26) * 1.06;
+          colPaddy *= mix(vec3(0.98, 1.02, 0.94), vec3(1.10, 1.06, 0.92), macroVLo) * (0.94 + 0.20 * macroMd);
           float fieldPatch = ttsNoise2(wXZ * 0.0062 + vec2(-3.1, 7.7));
-          colPaddy *= mix(vec3(0.95, 1.03, 0.94), vec3(1.14, 1.09, 0.86), fieldPatch);
-          // Flooded water parcels: low-luma blue-green cells pick up fresnel sky sheen
+          colPaddy *= mix(vec3(0.95, 1.03, 0.94), vec3(1.12, 1.08, 0.86), fieldPatch);
           paddyLum = dot(colPaddy, vec3(0.25, 0.55, 0.20));
           float isFlooded = smoothstep(0.34, 0.16, paddyLum) * smoothstep(0.35, 0.65, macroLo);
           vec3 paddyView = normalize(vEyePosition.xyz - vPositionW);
           float paddyFres = pow(1.0 - max(dot(wN, paddyView), 0.0), 3.0);
           float ripple = sin(wXZ.x * 0.42 + uTime * 1.1 + macroMd * 8.0) * sin(wXZ.y * 0.36 - uTime * 0.8);
-          colPaddy = mix(colPaddy, mix(colPaddy, uHazeColor * 1.16, 0.42 + 0.46 * paddyFres) + ripple * 0.02, isFlooded * 0.55);
-          // Crisp earthen bunds between parcels (dark narrow seams from aerial tile luminance)
+          colPaddy = mix(colPaddy, mix(colPaddy, uHazeColor * 1.12, 0.40 + 0.44 * paddyFres) + ripple * 0.018, isFlooded * 0.52);
           float bundSeam = smoothstep(0.30, 0.14, paddyLum + 0.04 * macroHi);
-          colPaddy *= mix(1.0, 0.72, bundSeam * 0.35);
+          colPaddy *= mix(1.0, 0.74, bundSeam * 0.32);
 
-          // 3) Tri-planar fractured slate/basalt cliff rock above 38 deg (PBR albedo + normal + ORM)
+          // 3) Weathered dark-slate / landslide rock ONLY where local slope > 38 deg,
+          // modulated by 2D noise; desaturated luminance <= 0.22, NO sin(y) contour stripes.
+          float rockNoise2D = ttsNoise2(wXZ * 0.028 + vec2(7.1, -3.4));
+          float rockGate = smoothstep(38.0, 44.0, slopeDeg);
+          float autoRockW = rockGate * max(clamp(splatW.g, 0.0, 1.0), smoothstep(0.34, 0.78, rockNoise2D));
+          autoRockW = clamp(autoRockW, 0.0, 1.0);
           vec3 rockClose = ttsTriplanar(uRockSampler, vPositionW, wN, 0.105);
           vec3 rockMacro = ttsTriplanar(uRockSampler, vPositionW + vec3(19.0, 7.0, -13.0), wN, 0.019);
           vec3 rockMid = ttsTriplanar(uRockSampler, vPositionW + vec3(-7.0, 11.0, 5.0), wN, 0.043);
-          vec3 colRock = mix(mix(rockClose, rockMid, 0.34), rockMacro, 0.26);
+          vec3 colRockTex = mix(mix(rockClose, rockMid, 0.34), rockMacro, 0.26);
           vec3 rockOrm = ttsTriplanar(uRockOrmSampler, vPositionW, wN, 0.105);
-          colRock *= mix(1.0, rockOrm.r, 0.55);
-          float rockLuma = dot(colRock, vec3(0.299, 0.587, 0.114));
-          colRock = mix(vec3(rockLuma), colRock, 0.32) * vec3(0.88, 0.92, 0.98);
-          // Phase 13 WP13.3: world-space horizontal rock-strata banding (albedo layers +
-          // dark bedding seams) so monolithic charcoal cliffs read as layered geology.
-          // Irregular, noise-warped bedding (not a regular zebra stripe): broad strata
-          // broken by thin laminae and vertical water-erosion streaks.
-          float strataWarp = ttsNoise2(wXZ * 0.032 + vec2(2.7, -4.1)) * 2.6 + macroLo * 3.2;
-          float strataPhase = vPositionW.y * 0.27 + rockOrm.g * 2.4 + strataWarp;
-          float strataBand = 0.5 + 0.5 * sin(strataPhase);
-          float strataThin = 0.5 + 0.5 * sin(vPositionW.y * 1.42 + rockOrm.g * 3.0 + macroMd * 5.0 + strataWarp * 1.7);
-          float strataFine = 0.5 + 0.5 * sin(vPositionW.y * 2.9 + wXZ.x * 0.11 + wXZ.y * 0.07);
-          vec3 strataTint = mix(vec3(0.78, 0.76, 0.74), vec3(1.10, 1.04, 0.94), strataBand);
-          colRock *= mix(vec3(1.0), strataTint, 0.52);
-          colRock *= 0.86 + 0.20 * strataThin;
-          float beddingSeam = smoothstep(0.88, 0.99, 0.5 + 0.5 * sin(vPositionW.y * 0.71 + rockOrm.g * 4.0 + strataWarp * 2.3));
-          colRock *= 1.0 - beddingSeam * 0.22;
-          // Phase 13 WP13.3 owner emphasis: East Coast 台11 headland rock palette —
-          // cool volcanic basalt patched with weathered andesite, ochre interbeds,
-          // salt-lichen crusts and dark wet surf-zone basalt (never a uniform grey ramp).
-          float strataPaletteN = ttsNoise2(vec2(vPositionW.y * 0.075 + macroLo * 2.7, wXZ.x * 0.013 + wXZ.y * 0.011));
-          vec3 basalt = vec3(0.63, 0.69, 0.81);
-          vec3 andesite = vec3(1.24, 1.10, 0.94);
-          vec3 ochreBed = vec3(1.62, 1.26, 0.84);
-          vec3 rustVein = vec3(1.36, 0.94, 0.64);
-          vec3 saltLichen = vec3(0.78, 1.00, 0.68);
-          vec3 rockTint = mix(basalt, andesite, smoothstep(0.20, 0.80, strataPaletteN));
-          float ochreMask = smoothstep(0.52, 0.88, strataBand) * (0.36 + 0.40 * strataThin) * smoothstep(0.26, 0.70, macroLo);
-          rockTint = mix(rockTint, ochreBed, ochreMask * 0.80);
-          float rustMask = smoothstep(0.74, 0.93, ttsNoise2(vec2(vPositionW.y * 0.13, macroMd * 4.2)));
-          rockTint = mix(rockTint, rustVein, rustMask * 0.42);
-          float basaltPocket = smoothstep(0.60, 0.88, ttsNoise2(wXZ * 0.085 + vec2(9.1, 2.4) + vec2(vPositionW.y * 0.017)));
-          rockTint = mix(rockTint, vec3(0.52, 0.58, 0.70), basaltPocket * 0.55);
-          float lichenMask = smoothstep(0.54, 0.82, ttsNoise2(wXZ * 0.052 + vec2(5.1, -2.3) + vec2(vPositionW.y * 0.021)));
-          rockTint = mix(rockTint, saltLichen, lichenMask * 0.62);
-          colRock *= rockTint * 1.06;
-          // Vertical rain/erosion streaks & pale salt run-off down cliff faces.
-          float rainStreak = ttsNoise2(vec2(wXZ.x * 0.34 + wXZ.y * 0.29, vPositionW.y * 0.016));
-          colRock *= 0.80 + 0.34 * rainStreak;
-          float saltStreak = smoothstep(0.78, 0.95, ttsNoise2(vec2(wXZ.x * 0.64 - wXZ.y * 0.52, vPositionW.y * 0.022 + 7.3)));
-          colRock += vec3(0.045, 0.047, 0.044) * saltStreak;
-          // Wet intertidal basalt darkening right at the surf line (y < 2.2 m).
-          float surfWet = (1.0 - smoothstep(0.25, 2.2, vPositionW.y)) * smoothstep(-0.6, 0.4, vPositionW.y);
-          colRock = mix(colRock, colRock * vec3(0.48, 0.54, 0.58), surfWet * 0.78);
-          colRock *= 0.88 + 0.28 * macroHi + 0.05 * sin(vPositionW.y * 0.55 + macroLo * 7.0);
-          colRock *= mix(vec3(0.92, 0.98, 1.08), vec3(1.06, 0.98, 0.88), macroVLo);
-          float mossW = smoothstep(0.40, 0.78, macroMd) * (1.0 - smoothstep(48.0, 66.0, slopeDeg));
-          colRock = mix(colRock, vec3(0.17, 0.31, 0.15), mossW * 0.46);
-          float ledgeFern = smoothstep(32.0, 42.0, slopeDeg) * (1.0 - smoothstep(52.0, 66.0, slopeDeg))
-                          * smoothstep(0.45, 0.78, ttsNoise2(wXZ * 0.14 + vec2(-3.3, 9.4)));
-          float fernSpeckle = ttsNoise2(vPositionW.xz * 0.9 + vPositionW.yy * 0.7);
-          colRock = mix(colRock, vec3(0.20, 0.38, 0.16) * (0.75 + 0.5 * fernSpeckle), ledgeFern * 0.38);
+          colRockTex *= mix(1.0, rockOrm.r, 0.45);
+          float rockLuma = dot(colRockTex, vec3(0.2126, 0.7152, 0.0722));
+          // 2D-noise geological strata / weathering (zero elevation sine bands)
+          float strataN = ttsNoise2(vec2(wXZ.x * 0.019 + wXZ.y * 0.011, wXZ.y * 0.017 - wXZ.x * 0.008) + vec2(1.7, 4.3));
+          float strataN2 = ttsNoise2(wXZ * 0.055 + vec2(-2.3, 7.9));
+          vec3 slateDark = vec3(0.048, 0.054, 0.060);
+          vec3 slateWarm = vec3(0.088, 0.080, 0.068);
+          vec3 rockBase = mix(slateDark, slateWarm, smoothstep(0.24, 0.78, strataN));
+          rockBase *= 0.78 + 0.34 * strataN2 + 0.16 * (rockLuma - 0.35);
+          float mossW = smoothstep(0.44, 0.80, ttsNoise2(wXZ * 0.041 + vec2(5.1, -2.3)))
+                      * (1.0 - smoothstep(46.0, 58.0, slopeDeg));
+          vec3 colRock = mix(rockBase, vec3(0.034, 0.060, 0.026), mossW * 0.36);
+          float surfWet = (1.0 - smoothstep(0.5, 3.0, yH)) * smoothstep(-0.6, 0.4, yH);
+          colRock *= mix(1.0, 0.55, surfWet);
+          float colRockLum = dot(colRock, vec3(0.2126, 0.7152, 0.0722));
+          if (colRockLum > 0.21) colRock *= 0.21 / colRockLum;
 
           // 4) Smooth asphalt/gravel road-bed & shoulder transition skirt (PBR, world-space anti-tiling)
           vec3 roadNear = texture2D(uRoadSampler, wXZ * 0.085).rgb;
           vec3 roadFar = texture2D(uRoadSampler, ttsRotate2(wXZ, 0.37) * 0.031 + vec2(0.17, 0.41)).rgb;
           vec3 colRoad = mix(roadNear, roadFar, 0.28 + 0.26 * macroMd);
-          // Dusty warm-grey graded shoulder blend at outer edge of the skirt
           vec3 shoulderDust = vec3(0.40, 0.38, 0.33) * (0.82 + 0.34 * macroHi);
           colRoad = mix(colRoad, shoulderDust, smoothstep(0.55, 0.95, 1.0 - splatW.a) * 0.42);
           colRoad *= mix(0.88, 1.06, macroLo) * (0.90 + 0.20 * macroHi);
 
-          // Combine channels: paddy replaces grass where B, rock > 38° auto-override, road skirt last
+          // Combine channels
           float inRiftFloor = smoothstep(-2620.0, -2320.0, wXZ.x) * (1.0 - smoothstep(-1680.0, -1380.0, wXZ.x))
                             * (1.0 - smoothstep(9.0, 17.5, slopeDeg));
           float paddyW = clamp(max(splatW.b, inRiftFloor * 0.96), 0.0, 1.0);
-          float autoRockW = max(splatW.g, smoothstep(38.0, 47.0, slopeDeg + (macroMd - 0.5) * 6.0));
-          autoRockW = clamp(autoRockW, 0.0, 1.0);
+          paddyW *= 1.0 - rockGate * 0.85;
           vec3 landCol = mix(colGrass, colPaddy, paddyW);
           landCol = mix(landCol, colRock, autoRockW);
           float roadW = clamp(splatW.a, 0.0, 1.0);
           baseColor.rgb = mix(landCol, colRoad, roadW);
 
-          // Phase 13 WP13.3: East Coast intertidal cobble / slate-pebble shore band
-          // dissolves the hard grass-to-water seam into dark wet Qixingtan-style cobble.
-          float seaBand = (1.0 - smoothstep(0.95, 5.0, vPositionW.y + (macroMd - 0.5) * 1.2))
-                        * (1.0 - paddyW) * (1.0 - roadW);
-          if (seaBand > 0.004) {
-            float pebbleA = ttsNoise2(wXZ * 0.46 + vec2(1.7, 9.2));
-            float pebbleB = ttsNoise2(wXZ * 1.35 - vec2(4.1, 2.6));
-            vec3 cobble = mix(vec3(0.30, 0.32, 0.34), vec3(0.50, 0.51, 0.50), pebbleA);
-            cobble = mix(cobble, vec3(0.64, 0.64, 0.61), smoothstep(0.65, 0.90, pebbleB) * 0.55);
-            cobble *= mix(0.70, 1.06, smoothstep(0.0, 2.8, vPositionW.y));
-            baseColor.rgb = mix(baseColor.rgb, cobble, clamp(seaBand * 0.94, 0.0, 0.95));
+          // Shoreline splat zone: 0 <= Y <= 4.5 m dark wet basalt/pebble (礫石灘).
+          // TerrainField encodes the shore band in the G channel; green turf never touches Y=0.
+          // Always protect the coastline Y=0..~14 m band (in addition to the
+          // VertexField shoreDist<=40 m / Y<=4.5 m splat zone) so coarse 20 m mesh
+          // interpolation can never let green turf touch OCEAN_PLANE_Y=0.
+          float lowShore = smoothstep(-0.40, 0.30, yH) * (1.0 - smoothstep(10.0, 18.0, yH));
+          float shoreMask = max(clamp(splatW.g * 2.6, 0.0, 1.0), lowShore);
+          float shoreBand = smoothstep(-0.40, 0.30, yH) * (1.0 - smoothstep(26.0, 34.0, yH))
+                          * shoreMask * (1.0 - roadW);
+          if (shoreBand > 0.004) {
+            float pebbleA = ttsNoise2(wXZ * 0.55 + vec2(1.7, 9.2));
+            float pebbleB = ttsNoise2(wXZ * 1.60 - vec2(4.1, 2.6));
+            vec3 basalt = mix(vec3(0.028, 0.031, 0.035), vec3(0.070, 0.073, 0.075), pebbleA);
+            basalt = mix(basalt, vec3(0.105, 0.105, 0.100), smoothstep(0.68, 0.90, pebbleB) * 0.45);
+            basalt *= mix(0.56, 1.02, smoothstep(0.0, 3.2, yH));
+            float basaltLum = dot(basalt, vec3(0.2126, 0.7152, 0.0722));
+            if (basaltLum > 0.15) basalt *= 0.15 / basaltLum;
+            baseColor.rgb = mix(baseColor.rgb, basalt, clamp(shoreBand * 1.8, 0.0, 1.0));
           }
 
-          // Coastal wet-zone darkening near sea level on rock/cobble & road skirts
-          float wetRockW = (1.0 - smoothstep(0.15, 2.6, vPositionW.y)) * clamp(autoRockW + roadW, 0.0, 1.0);
-          baseColor.rgb *= mix(1.0, 0.68, wetRockW);
-          baseColor.rgb = mix(baseColor.rgb, baseColor.rgb * vec3(0.85, 0.96, 0.99), wetRockW * 0.5);
+          // Coastal wet-zone darkening near sea level on rock/road skirts
+          float wetRockW = (1.0 - smoothstep(0.15, 2.6, yH)) * clamp(autoRockW + roadW, 0.0, 1.0);
+          baseColor.rgb *= mix(1.0, 0.72, wetRockW);
+          baseColor.rgb = mix(baseColor.rgb, baseColor.rgb * vec3(0.88, 0.96, 0.99), wetRockW * 0.45);
         #endif
       `,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
@@ -575,12 +551,13 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
               vec3 rockN = ttsTriplanarNormal(uRockNormalSampler, vPositionW, normalW, 0.105);
               if (dot(rockN, normalW) < 0.0) rockN = -rockN;
               normalW = normalize(mix(normalW, rockN, 0.50 * nFade));
-              // Phase 13 WP13.3: horizontal strata ledges tilt the normal vertically
-              // (catches raking sunlight as layered rock beds instead of flat charcoal).
-              float strataTilt = (cos(vPositionW.y * 0.88 + macroMd * 4.2) * 0.13
-                               +  cos(vPositionW.y * 1.18 + macroHi * 3.4) * 0.055)
-                               * nFade * smoothstep(0.20, 0.55, abs(normalW.y) < 0.35 ? 1.0 : 0.25);
-              normalW = normalize(normalW + vec3(0.0, strataTilt, 0.0));
+              // WP16.1b: 2D-noise rock facet perturbation (no elevation-periodic sin/cos bands).
+              float strataTilt = (ttsNoise2(wXZ * 0.060 + vec2(2.4, 7.1)) - 0.5) * 0.24 * nFade;
+              normalW = normalize(normalW + vec3(
+                (ttsNoise2(wXZ * 0.045 + vec2(-4.1, 2.9)) - 0.5) * 0.10,
+                strataTilt,
+                (ttsNoise2(wXZ * 0.052 + vec2(5.2, 1.3)) - 0.5) * 0.10
+              ));
             }
             // Subtle road-bed / shoulder micro-normal via planar XZ texture gradient
             float roadNW = clamp(splatW.a, 0.0, 1.0);
@@ -600,10 +577,12 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           // geological faces (strata detail) instead of a midnight-black skybox.
           float dayFill = clamp(uDayFill, 0.0, 1.0);
           float skyFacing = clamp(normalW.y * 0.5 + 0.5, 0.0, 1.0);
-          float cliffLift = autoRockW * dayFill * (0.50 + 0.50 * smoothstep(40.0, 420.0, vPositionW.y));
+          float steepFill = max(autoRockW, smoothstep(24.0, 38.0, slopeDeg) * 0.9);
+          float nearCliff = 1.0 - 0.85 * smoothstep(220.0, 900.0, distCam);
+          float cliffLift = steepFill * nearCliff * dayFill * (0.50 + 0.50 * smoothstep(40.0, 420.0, vPositionW.y));
           float rampLift = splatW.r * dayFill * 0.16 * smoothstep(24.0, 110.0, slopeDeg);
-          vec3 skyFillTint = mix(vec3(0.13, 0.145, 0.175), vec3(0.20, 0.185, 0.155), smoothstep(0.65, 0.95, vPositionW.y * 0.5 + 0.45));
-          color.rgb += (skyFillTint + baseColor.rgb * 1.05) * cliffLift * (0.58 + 0.42 * skyFacing);
+          vec3 skyFillTint = mix(vec3(0.16, 0.18, 0.22), vec3(0.24, 0.225, 0.19), smoothstep(0.65, 0.95, vPositionW.y * 0.5 + 0.45));
+          color.rgb += (skyFillTint + baseColor.rgb * 1.15) * cliffLift * (0.58 + 0.42 * skyFacing) * 1.45;
           color.rgb += baseColor.rgb * rampLift * skyFacing;
           float hDen = 0.62 + 0.55 * exp(-max(0.0, vPositionW.y - 15.0) * 0.0035);
           float fogTerms = distCam * 0.00050 * hDen;
