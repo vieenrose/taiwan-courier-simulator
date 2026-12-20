@@ -740,7 +740,9 @@ function hashStringSeed(str: string, salt = 0): number {
 }
 
 function drawShopSignSpec(ctx: CanvasRenderingContext2D, w: number, h: number, spec: { text: string; bg: string; fg: string; vertical?: boolean; stripes?: boolean }): void {
-  ctx.fillStyle = spec.bg;
+  // Clamp near-white lightbox backgrounds to ~0.82 luminance so dusk emissive never clips to #FFFFFF.
+  const fillBg = spec.bg === "#f3eee2" ? "#d6cfc0" : spec.bg === "#f2f5f4" ? "#d4dcdc" : spec.bg;
+  ctx.fillStyle = fillBg;
   ctx.fillRect(0, 0, w, h);
   if (spec.stripes) {
     // Convenience-store tricolor stripes (fictional 東岸便利, inspired by Taiwan corner-store look)
@@ -1142,27 +1144,25 @@ export class ChunkStreamer {
         bay.setEnabled(false);
         bays.push(bay);
       });
-      // Phase 14 WP14.1: proximity roll-up doors closing the rear bays of the enclosed
-      // workshop (one merged shutter mesh per regional garage; rolls up when truck approaches).
+      // Phase 14 WP14.1: proximity roll-up doors on the front bay portals of the enclosed
+      // workshop (one merged shutter mesh per regional garage; rolls up when truck approaches,
+      // while the rear bays remain permanently enclosed by static rear shutter walls).
       {
         const H = spec.doorHeightM - 0.25;
         const parts: Mesh[] = [];
-        // Local frame at the rear door plane: local X = outward, local Z = along tangent (bay pitch).
-        const frontLocalX = (bounds.doorFrontO - 0.12) - (bounds.doorRearO + 0.12);
-        for (const faceLocalX of [0, frontLocalX]) {
-          for (const df of bayOffs) {
-            const panel = MeshBuilder.CreateBox("ogRollDoorPanel", { width: 0.18, height: H, depth: spec.doorWidthM - 0.32 }, scene);
-            panel.position.set(faceLocalX, 0, df);
-            remapBoxUVToFacade(panel, "shutter");
-            parts.push(panel);
-          }
+        // Local frame at the front door plane: local X = outward, local Z = along tangent (bay pitch).
+        for (const df of bayOffs) {
+          const panel = MeshBuilder.CreateBox("ogRollDoorPanel", { width: 0.18, height: H, depth: spec.doorWidthM - 0.32 }, scene);
+          panel.position.set(0, 0, df);
+          remapBoxUVToFacade(panel, "shutter");
+          parts.push(panel);
         }
         const mergedDoor = parts.length > 1 ? Mesh.MergeMeshes(parts, true, true, undefined, false, false) : parts[0];
         if (mergedDoor) {
           mergedDoor.name = `ownedGarageRollUpDoor_${dep.id}`;
           mergedDoor.material = getPhase9FacadeMaterial(scene).material;
           const closedY = dep.elevation + baseLy + spec.doorHeightM * 0.5;
-          mergedDoor.position.copyFrom(place(gl.f, bounds.doorRearO + 0.12, baseLy + spec.doorHeightM * 0.5));
+          mergedDoor.position.copyFrom(place(gl.f, bounds.doorFrontO + 0.12, baseLy + spec.doorHeightM * 0.5));
           mergedDoor.rotation.y = yaw;
           mergedDoor.isPickable = false;
           mergedDoor.receiveShadows = true;
@@ -3590,6 +3590,15 @@ export class ChunkStreamer {
         // Steel portal header beam highlighting drive-through opening height
         addG(`${faceTag}HeaderBeam`, gl.f, faceO - 0.05, baseLy + doorH + 0.10, shellW + 0.5, 0.22, 0.26, "#475a63", { casts: false });
       }
+      // Solid enclosed rear workshop bays: closed steel roll-up shutters + continuous rear
+      // backing wall & plinth sealing all 3 rear openings (zero slivers of exterior terrain).
+      for (let bi = 0; bi < bayOffs.length; bi++) {
+        const bayF = gl.f + bayOffs[bi];
+        const rearShutter = addG(`rearBayShutter_${bi}`, bayF, rearO - 0.28, baseLy + doorH * 0.5, doorW + 0.30, 0.24, doorH + 0.14, "#5b666c", { mat: true });
+        applyDoorMat(rearShutter);
+      }
+      addG("rearBackWall", gl.f, rearO - 0.12, baseLy + doorH * 0.5, shellW - 0.36, 0.16, doorH + 0.16, "#465258", { casts: false });
+      addG("rearBasePlinth", gl.f, rearO - 0.26, baseLy + 0.24, shellW - 0.2, 0.42, 0.48, "#8e9496", { casts: false });
       // Structural interior columns between bays + steel roof trusses (open drive-through center bays!)
       for (const bayF of [-spec.bayPitchM * 0.90, spec.bayPitchM * 0.90, -spec.bayPitchM * 0.30, spec.bayPitchM * 0.30]) {
         // Columns sit on the dividing piers, never in a door aperture
@@ -5590,12 +5599,22 @@ export class ChunkStreamer {
         addQuad(gx, d.elevation + 0.026, gz, P11_HEAVY_GARAGE.shellWidthM + 4.6, P11_HEAVY_GARAGE.shellDepthM + 4.2, d.yaw);
       }
     }
-    // Fuel-station kiosk/column bases
+    // Fuel-station kiosk, pump-island & canopy-column contact AO bases (strictly aligned
+    // to actual concrete-pad fixtures in buildFuelStation; zero stray quads on apron seams).
     for (const fs of this.map.fuelStations) {
       const fx = Math.sin(fs.yaw), fz = Math.cos(fs.yaw);
-      const ox = fs.outward?.x ?? 0, oz = fs.outward?.z ?? 0;
-      for (const [df, doff, w, d] of [[0, 0, 14.0, 17.5], [-7.2, 3.0, 3.6, 3.6], [7.2, 3.0, 3.6, 3.6], [0, 7.1, 3.4, 3.8]] as [number, number, number, number][]) {
-        addQuad(fs.x + fx * df + ox * doff, fs.y + 0.064, fs.z + fz * df + oz * doff, w, d, fs.yaw);
+      const rx = Math.cos(fs.yaw), rz = -Math.sin(fs.yaw);
+      // Attendant kiosk footprint (df=8.6, dr=6.2; body 2.9 x 3.5 m)
+      addQuad(fs.x + fx * 8.6 + rx * 6.2, fs.y + 0.048, fs.z + fz * 8.6 + rz * 6.2, 3.4, 4.0, fs.yaw);
+      // Two pump islands (df=0, dr=±2.8; island 1.5 x 4.4 m)
+      for (const dr of [-2.8, 2.8]) {
+        addQuad(fs.x + rx * dr, fs.y + 0.048, fs.z + rz * dr, 2.0, 4.9, fs.yaw);
+      }
+      // Four canopy columns (df=±4.9, dr=±4.0; guard collar 0.74 x 0.74 m)
+      for (const df of [-4.9, 4.9]) {
+        for (const dr of [-4.0, 4.0]) {
+          addQuad(fs.x + fx * df + rx * dr, fs.y + 0.048, fs.z + fz * df + rz * dr, 1.35, 1.35, fs.yaw);
+        }
       }
     }
     // Tunnel portal headwall / wing-wall earth contact aprons

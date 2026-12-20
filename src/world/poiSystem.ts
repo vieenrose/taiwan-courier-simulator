@@ -489,26 +489,20 @@ function drawFoodIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: 
   ctx.restore();
 }
 
-/** Phase 14 WP14.1: existing Traditional-Chinese shop-sign palette (reuses SignAtlas keys). */
-const TOWN_SIGN_SPECS: readonly { text: string; bg: string; fg: string; vertical?: boolean; stripes?: boolean }[] = Object.freeze([
-  { text: "便利商店", bg: "#f2f5f4", fg: "#144d7a", stripes: true },
-  { text: "便當", bg: "#1f6b3a", fg: "#fff8e6" },
-  { text: "輪胎行", bg: "#174a86", fg: "#ffe485" },
+/** Phase 14 WP14.1: food-market arcade shop-sign subset (reuses existing SignAtlas keys; no hardware/pharmacy signs in food rows). */
+const FOOD_MARKET_ARCADE_SIGNS: readonly { text: string; bg: string; fg: string; stripes?: boolean }[] = Object.freeze([
   { text: "海產", bg: "#145a80", fg: "#eaf8ff" },
   { text: "茶飲", bg: "#2e7d5b", fg: "#fff7d6" },
-  { text: "五金", bg: "#6b4a2f", fg: "#ffefc4" },
-  { text: "機車行", bg: "#2b3036", fg: "#ffd85a" },
-  { text: "藥局", bg: "#1f8a55", fg: "#ffffff" },
   { text: "麵館", bg: "#f3eee2", fg: "#8a2b1f" },
-  { text: "農會", bg: "#2c6e3f", fg: "#fff8dc" },
+  { text: "便當", bg: "#1f6b3a", fg: "#fff8e6" },
   { text: "水果行", bg: "#c84a25", fg: "#fff4d8" },
   { text: "早餐店", bg: "#e8a124", fg: "#3a2010" },
-  { text: "中藥房", bg: "#7e2c22", fg: "#ffe8c4", vertical: true },
   { text: "池上米行", bg: "#7d3b1f", fg: "#fff0cf" },
 ]);
 
 function drawShopSignSpecLocal(ctx: CanvasRenderingContext2D, w: number, h: number, spec: { text: string; bg: string; fg: string; stripes?: boolean }): void {
-  ctx.fillStyle = spec.bg;
+  const fillBg = spec.bg === "#f3eee2" ? "#d6cfc0" : spec.bg === "#f2f5f4" ? "#d4dcdc" : spec.bg;
+  ctx.fillStyle = fillBg;
   ctx.fillRect(0, 0, w, h);
   if (spec.stripes) {
     ctx.fillStyle = "#1f9b5a"; ctx.fillRect(0, 0, w, 14);
@@ -1084,8 +1078,8 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
         lanternCount++;
         nightMarketArcadeLanterns++;
         nightMarketArcadeModules++;
-        // Traditional-Chinese fascia signboard (reuses existing shop keys -> no extra SignAtlas slot)
-        const mainSpec = TOWN_SIGN_SPECS[(k * 2 + 3) % TOWN_SIGN_SPECS.length];
+        // Traditional-Chinese fascia signboard (food-market subset; reuses existing shop keys -> no extra SignAtlas slot)
+        const mainSpec = FOOD_MARKET_ARCADE_SIGNS[k % FOOD_MARKET_ARCADE_SIGNS.length];
         const sp = ptAt(along, arcadeOut - 2.14, 3.55);
         signPlane(
           `${ms.id}_arcadeSign${k}`, 4.6, 0.92, sp.x, sp.y, sp.z,
@@ -1101,7 +1095,7 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
             yawForNormal(-nx, -nz),
             "shop:#f2f5f4:便利商店",
             (ctx, w, h) => {
-              ctx.fillStyle = "#f2f5f4"; ctx.fillRect(0, 0, w, h);
+              ctx.fillStyle = "#d4dcdc"; ctx.fillRect(0, 0, w, h);
               ctx.fillStyle = "#1f9b5a"; ctx.fillRect(0, 0, w, 16);
               ctx.fillStyle = "#f08a24"; ctx.fillRect(0, 16, w, 10);
               ctx.fillStyle = "#d43a2f"; ctx.fillRect(0, h - 16, w, 16);

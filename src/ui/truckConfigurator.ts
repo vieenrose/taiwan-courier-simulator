@@ -201,7 +201,12 @@ export class TruckConfiguratorPreview {
       const scene = new Scene(this.engine);
       this.scene = scene;
       scene.clearColor = new Color4(0.035, 0.045, 0.052, 1);
-      try { buildEnvironment(scene); scene.environmentIntensity = 0.95; } catch { /* ignore */ }
+      // Filmic ACES tone mapping prevents bright white cab panels & roof fairings from clipping to #FFFFFF.
+      scene.imageProcessingConfiguration.toneMappingEnabled = true;
+      scene.imageProcessingConfiguration.toneMappingType = 1;
+      scene.imageProcessingConfiguration.exposure = 0.96;
+      scene.imageProcessingConfiguration.contrast = 1.14;
+      try { buildEnvironment(scene); scene.environmentIntensity = 0.50; } catch { /* ignore */ }
       const cam = new FreeCamera("previewCam", new Vector3(7, 4, 10), scene);
       cam.fov = 0.72;
       cam.minZ = 0.1;
@@ -211,14 +216,14 @@ export class TruckConfiguratorPreview {
       scene.activeCamera = cam;
 
       const hemi = new HemisphericLight("previewHemi", new Vector3(0.2, 1, 0.15), scene);
-      hemi.intensity = 0.85;
-      hemi.diffuse = new Color3(0.78, 0.86, 0.98);
-      hemi.groundColor = new Color3(0.22, 0.25, 0.28);
-      const key = new DirectionalLight("previewKey", new Vector3(-0.55, -0.82, -0.45).normalize(), scene);
-      key.intensity = 2.3;
-      key.diffuse = new Color3(1.0, 0.95, 0.86);
+      hemi.intensity = 0.40;
+      hemi.diffuse = new Color3(0.76, 0.84, 0.96);
+      hemi.groundColor = new Color3(0.08, 0.10, 0.12);
+      const key = new DirectionalLight("previewKey", new Vector3(-0.62, -0.66, -0.42).normalize(), scene);
+      key.intensity = 1.08;
+      key.diffuse = new Color3(1.0, 0.95, 0.88);
       const rim = new DirectionalLight("previewRim", new Vector3(0.65, -0.35, 0.55).normalize(), scene);
-      rim.intensity = 1.15;
+      rim.intensity = 0.48;
       rim.diffuse = new Color3(0.62, 0.80, 1.0);
 
       // Phase 14 WP14.1: enclosed 3-bay owned-garage studio backdrop (replaces black void turntable)
@@ -376,9 +381,9 @@ export class TruckConfiguratorPreview {
       pushBox("studioPegboard", 0.10, 1.55, 4.9, wx + side * 0.18, 2.25, 4.2, pegMat);
       for (const oz of [6.2, 7.0]) pushBox("studioOilDrum", 1.05, 1.35, 1.05, wx - side * 1.0, 0.68, oz, blueMat);
     }
-    // Two warm point lights inside the enclosed studio (preview scene only)
+    // Subtle warm workshop fill light (restrained so white cabs retain sculpted mid-tone shading)
     const l1 = new HemisphericLight("studioFill", new Vector3(0, 1, 0), scene);
-    l1.intensity = 0.22; l1.diffuse = new Color3(1.0, 0.85, 0.62);
+    l1.intensity = 0.10; l1.diffuse = new Color3(1.0, 0.85, 0.62); l1.groundColor = new Color3(0.04, 0.05, 0.06);
     root.metadata = {
       studioBackdrop: this.studioBackdrop,
       rollUpDoors: this.studioRollUpDoors,
@@ -447,16 +452,16 @@ export class TruckConfiguratorPreview {
           mat.maxSimultaneousLights = 4;
           const nm = mat.name;
           if (nm.includes("TruckClearcoatPaint")) {
-            mat.metallic = 0.12; mat.roughness = 0.42;
-            mat.clearCoat.isEnabled = true; mat.clearCoat.intensity = 0.9; mat.clearCoat.roughness = 0.15;
-            mat.environmentIntensity = 1.1;
+            mat.metallic = 0.10; mat.roughness = 0.48;
+            mat.clearCoat.isEnabled = true; mat.clearCoat.intensity = 0.62; mat.clearCoat.roughness = 0.20;
+            mat.environmentIntensity = 0.62;
           } else if (nm.includes("TruckMetallic")) {
-            mat.metallic = 0.72; mat.roughness = 0.26; mat.environmentIntensity = 1.6;
+            mat.metallic = 0.72; mat.roughness = 0.28; mat.environmentIntensity = 1.25;
           } else if (nm.includes("TruckGlassClear")) {
             mat.alpha = 0.42; mat.backFaceCulling = false; mat.metallic = 0.55; mat.roughness = 0.06;
-            mat.clearCoat.isEnabled = true; mat.clearCoat.intensity = 0.9;
+            mat.clearCoat.isEnabled = true; mat.clearCoat.intensity = 0.85;
           } else {
-            mat.environmentIntensity = 0.75;
+            mat.environmentIntensity = 0.52;
           }
         }
       }

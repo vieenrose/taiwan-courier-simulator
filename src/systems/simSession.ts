@@ -2019,7 +2019,7 @@ export class SimSession {
       this.deps.profile.save();
     }
     world.setAtmosphereAndWeather(atmo, rainAmt, renderPipeline.getWetness());
-    truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow);
+    truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow, rainAmt);
     truck.physics.setWetGripFactor(this.weatherRain.getWetGripFactor());
     this.weatherRain.update(
       dt,
@@ -2066,7 +2066,7 @@ export class SimSession {
     const atmo = this.deps.renderPipeline.getAtmosphere();
     const rainAmt = this.deps.renderPipeline.getRainIntensity();
     this.deps.world.setAtmosphereAndWeather(atmo, rainAmt, this.deps.renderPipeline.getWetness());
-    this.deps.truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow);
+    this.deps.truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow, rainAmt);
     return this.deps.renderPipeline.getTimeOfDay();
   }
 
@@ -2093,11 +2093,14 @@ export class SimSession {
     const vis = this.deps.renderPipeline.getWeatherState();
     this.lastWeatherStateId = vis.stateId;
     this.deps.profile.data.settings.weatherState = vis.stateId;
+    const atmo = this.deps.renderPipeline.getAtmosphere();
     this.deps.world.setAtmosphereAndWeather(
-      this.deps.renderPipeline.getAtmosphere(),
+      atmo,
       vis.rainIntensity,
       this.deps.renderPipeline.getWetness(),
     );
+    this.deps.truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow, vis.rainIntensity);
+    this.deps.truck.updateLightsAndSignals(0);
     this.deps.truck.physics.setWetGripFactor(this.weatherRain.getWetGripFactor());
     return v;
   }
@@ -2115,7 +2118,8 @@ export class SimSession {
     this.deps.profile.save();
     const atmo = this.deps.renderPipeline.getAtmosphere();
     this.deps.world.setAtmosphereAndWeather(atmo, vis.rainIntensity, vis.wetness);
-    this.deps.truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow);
+    this.deps.truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow, vis.rainIntensity);
+    this.deps.truck.updateLightsAndSignals(0);
     if (!instant) this.weatherRain.update(0, this.deps.cameraRig.camera.position, false, false, "off", 0, 0, 0);
     if (announce) {
       const def = getWeatherStateDef(vis.stateId);
@@ -2149,7 +2153,8 @@ export class SimSession {
     this.deps.profile.data.settings.weatherState = vis.stateId;
     const atmo = this.deps.renderPipeline.getAtmosphere();
     this.deps.world.setAtmosphereAndWeather(atmo, vis.rainIntensity, vis.wetness);
-    this.deps.truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow);
+    this.deps.truck.setHeadlightEnvironment(Math.max(0, 1 - atmo.dayFactor * 1.25), this.inTunnelNow, vis.rainIntensity);
+    this.deps.truck.updateLightsAndSignals(0);
     return vis;
   }
 

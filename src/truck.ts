@@ -1093,6 +1093,7 @@ export class Truck {
   private cockpitBacklitMat: StandardMaterial | null = null;
   private cockpitBacklitMesh: Mesh | null = null;
   private headlightNightBoost = 0;
+  private rainLightBoost = 0;
   private headlightExcluded: AbstractMesh[] = [];
   private headlightExclusionTick = 0;
 
@@ -1246,27 +1247,30 @@ export class Truck {
     const c0 = src.getContext("2d")!;
     c0.fillStyle = "#000000";
     c0.fillRect(0, 0, S, S);
-    // Asymmetric low-beam hot spot: broad soft oval + feathered upper cutoff
-    const g = c0.createRadialGradient(S * 0.5, S * 0.55, 3, S * 0.5, S * 0.55, S * 0.43);
-    g.addColorStop(0.0, "rgba(255, 246, 224, 0.92)");
-    g.addColorStop(0.20, "rgba(255, 238, 198, 0.78)");
-    g.addColorStop(0.46, "rgba(255, 224, 172, 0.42)");
-    g.addColorStop(0.72, "rgba(255, 210, 152, 0.14)");
+    // Asymmetric low-beam hot spot: broad road pool + strong feathered upper cutoff so
+    // low beams illuminate the asphalt cleanly without floodlighting tree crowns 6-10 m high.
+    const g = c0.createRadialGradient(S * 0.5, S * 0.62, 3, S * 0.5, S * 0.62, S * 0.40);
+    g.addColorStop(0.0, "rgba(255, 246, 224, 0.94)");
+    g.addColorStop(0.22, "rgba(255, 238, 198, 0.80)");
+    g.addColorStop(0.48, "rgba(255, 224, 172, 0.44)");
+    g.addColorStop(0.74, "rgba(255, 210, 152, 0.14)");
     g.addColorStop(1.0, "rgba(255, 200, 136, 0)");
     c0.save();
-    c0.translate(S * 0.5, S * 0.5);
-    c0.scale(1.0, 0.78);
-    c0.translate(-S * 0.5, -S * 0.66);
+    c0.translate(S * 0.5, S * 0.56);
+    c0.scale(1.0, 0.72);
+    c0.translate(-S * 0.5, -S * 0.62);
     c0.fillStyle = g;
     c0.fillRect(-S, -S, S * 3, S * 3);
     c0.restore();
-    // Wide feathered low-beam horizon cutoff (instead of knife-edge black band)
-    const cut = c0.createLinearGradient(0, S * 0.04, 0, S * 0.34);
+    // Crisp yet feathered ECE-style low-beam upper cutoff masking the top half of the cone.
+    const cut = c0.createLinearGradient(0, S * 0.30, 0, S * 0.52);
     cut.addColorStop(0, "rgba(0,0,0,1)");
-    cut.addColorStop(0.55, "rgba(0,0,0,0.55)");
+    cut.addColorStop(0.60, "rgba(0,0,0,0.72)");
     cut.addColorStop(1, "rgba(0,0,0,0)");
+    c0.fillStyle = "#000000";
+    c0.fillRect(0, 0, S, S * 0.30);
     c0.fillStyle = cut;
-    c0.fillRect(0, 0, S, S * 0.34);
+    c0.fillRect(0, S * 0.30, S, S * 0.22);
     // Feather the whole projection cone with a 10 px blur + soft radial vignette.
     ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, S, S);
@@ -1290,9 +1294,9 @@ export class Truck {
       const spot = new SpotLight(
         `truckHeadlightSpot_${sx < 0 ? "L" : "R"}`,
         new Vector3(sx, 1.12, 5.10),
-        new Vector3(sx * 0.05, -0.10, 1.0).normalize(),
-        1.18,
-        4.0,
+        new Vector3(sx * 0.04, -0.18, 1.0).normalize(),
+        0.74,
+        5.0,
         scene,
       );
       spot.diffuse = new Color3(1.0, 0.96, 0.86);
@@ -1391,9 +1395,12 @@ export class Truck {
     for (const s of this.headlightSpots) s.excludedMeshes = found;
   }
 
-  /** Update real headlight beam intensity dynamically for night & dark tunnel driving. */
-  setHeadlightEnvironment(nightFactor: number, inTunnel: boolean): void {
+  /** Update real headlight beam intensity dynamically for night, dark tunnels & rain running lights. */
+  setHeadlightEnvironment(nightFactor: number, inTunnel: boolean, rainIntensity?: number): void {
     this.headlightNightBoost = Math.max(nightFactor, inTunnel ? 0.92 : 0);
+    if (rainIntensity !== undefined) {
+      this.rainLightBoost = Math.max(0, Math.min(1, rainIntensity));
+    }
     // Phase 13 WP13.1: faint warm gauge bounce / backlit switchgear varies with night factor.
     if (this.cockpitBacklitMat) {
       const b = 0.34 + 0.66 * Math.min(1, Math.max(0, this.headlightNightBoost));
@@ -1401,9 +1408,10 @@ export class Truck {
     }
     const active = this.physics.lightsOn && this.headlightNightBoost > 0.04;
     const high = this.headlightMode === "high";
-    // Phase 13 WP13.1: with projected cookie + standard exponential falloff, lower
-    // luminous intensity keeps a warm readable pool without blowing the road to white.
-    const baseInt = high ? (IS_LOW ? 92 : 180) : (IS_LOW ? 34 : 46);
+    // Phase 13/14: low-beam pitched an additional ~4.5° down (-0.18, ~-10.2 deg from level)
+    // with a tight geometric cone (0.74 rad) and exponent 5.0 to suppress tree-crown spill while
+    // keeping road illumination bright; high-beam stays clearly differentiated (brighter, longer, flatter, narrower).
+    const baseInt = high ? (IS_LOW ? 105 : 195) : (IS_LOW ? 44 : 64);
     const targetInt = active ? baseInt * Math.min(1, this.headlightNightBoost * 1.15) : 0;
     this.bindHeadlightExclusions();
     for (const s of this.headlightSpots) {
@@ -1413,8 +1421,9 @@ export class Truck {
       const side = s.name.endsWith("_L") ? -1 : 1;
       s.intensity = targetInt;
       s.range = high ? 280 : 140;
-      s.angle = high ? 0.82 : 1.18;
-      s.direction.set(side * (high ? 0.025 : 0.05), high ? -0.045 : -0.11, 1.0).normalize();
+      s.angle = high ? 0.62 : 0.74;
+      s.exponent = high ? 3.5 : 5.0;
+      s.direction.set(side * (high ? 0.025 : 0.04), high ? -0.055 : -0.18, 1.0).normalize();
       s.diffuse.set(1.0, high ? 0.985 : 0.96, high ? 0.92 : 0.86);
     }
   }
@@ -3246,10 +3255,59 @@ export class Truck {
     rearPlate.parent = this.trailerRoot;
     rearPlate.isPickable = false;
 
-    // Subtle fleet sign on trailer rear header (uses shared SignAtlas — 0 extra materials!)
-    const rearSign = MeshBuilder.CreatePlane("trailerRearSign", { width: 1.08, height: 0.28 }, scene);
-    SignAtlas.forScene(scene).applyShopSign(rearSign, "榮聯貨運", "#f0ede6", "#0b6b3a");
-    rearSign.position.set(0, 3.62, -12.02);
+    // Fleet badge + emissive red taillights & amber/red clearance markers on trailer rear.
+    // All 5 quads are merged into ONE SignAtlas mesh and share ONE atlas slot cell
+    // (header badge top half; tail cluster bottom-left; red marker bottom-right) so this
+    // adds 0 draws, 0 materials, and 0 net SignAtlas slots vs the original badge!
+    const atlas = SignAtlas.forScene(scene);
+    const rearParts: Mesh[] = [];
+    const drawTrailerRearKit = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+      const hh = h * 0.5;
+      // Top half: traditional 榮聯貨運 fleet badge (original badge appearance).
+      ctx.fillStyle = "#f0ede6"; ctx.fillRect(0, 0, w, hh);
+      ctx.strokeStyle = "rgba(255,255,255,0.82)"; ctx.lineWidth = 4;
+      ctx.strokeRect(4, 4, w - 8, hh - 8);
+      ctx.fillStyle = "#0b6b3a";
+      let fs = 40;
+      ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+      while (ctx.measureText("榮聯貨運").width > w - 26 && fs > 16) {
+        fs -= 2; ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+      }
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("榮聯貨運", w / 2, hh / 2 + 2);
+      // Bottom-left (62.5% width): red LED tail cluster + amber turn/marker lens.
+      const tw = w * 0.625, th = hh;
+      ctx.fillStyle = "#220605"; ctx.fillRect(0, hh, tw, th);
+      const gR = ctx.createRadialGradient(tw * 0.34, hh + th * 0.5, 3, tw * 0.34, hh + th * 0.5, th * 0.62);
+      gR.addColorStop(0, "#ff8a70"); gR.addColorStop(0.35, "#ff2214"); gR.addColorStop(1, "#8c0806");
+      ctx.fillStyle = gR; ctx.fillRect(6, hh + 7, tw * 0.56 - 2, th - 14);
+      const gA = ctx.createRadialGradient(tw * 0.80, hh + th * 0.5, 2, tw * 0.80, hh + th * 0.5, th * 0.45);
+      gA.addColorStop(0, "#ffe48c"); gA.addColorStop(0.45, "#ff9918"); gA.addColorStop(1, "#9a4604");
+      ctx.fillStyle = gA; ctx.fillRect(tw * 0.66, hh + 8, tw * 0.31, th - 16);
+      ctx.strokeStyle = "#3a1010"; ctx.lineWidth = 4; ctx.strokeRect(3, hh + 4, tw - 6, th - 8);
+      // Bottom-right (37.5% width): red clearance marker lens.
+      const mw = w * 0.375;
+      const g = ctx.createRadialGradient(tw + mw * 0.5, hh + th * 0.5, 3, tw + mw * 0.5, hh + th * 0.5, mw * 0.52);
+      g.addColorStop(0, "#ff9b7a"); g.addColorStop(0.4, "#ff2414"); g.addColorStop(1, "#7a0806");
+      ctx.fillStyle = g; ctx.fillRect(tw + 3, hh + 3, mw - 6, th - 6);
+    };
+    const rearHeader = MeshBuilder.CreatePlane("trailerRearSignHeader", { width: 1.08, height: 0.28 }, scene);
+    atlas.applySlotRegion(rearHeader, "trailerRearKit", drawTrailerRearKit, 0, 0, 1, 0.5);
+    rearHeader.position.set(0, 3.62, -12.02);
+    rearParts.push(rearHeader);
+    for (const sx of [-1, 1]) {
+      const tail = MeshBuilder.CreatePlane(`trailerTailLamp_${sx}`, { width: 0.48, height: 0.16 }, scene);
+      atlas.applySlotRegion(tail, "trailerRearKit", drawTrailerRearKit, 0, 0.5, 0.625, 1);
+      tail.position.set(sx * 0.88, 1.09, -12.095);
+      rearParts.push(tail);
+      const topMark = MeshBuilder.CreatePlane(`trailerTopMarker_${sx}`, { width: 0.18, height: 0.10 }, scene);
+      atlas.applySlotRegion(topMark, "trailerRearKit", drawTrailerRearKit, 0.625, 0.5, 1, 1);
+      topMark.position.set(sx * 1.08, 3.84, -12.025);
+      rearParts.push(topMark);
+    }
+    for (const p of rearParts) p.computeWorldMatrix(true);
+    const rearSign = Mesh.MergeMeshes(rearParts, true, true, undefined, false, false)!;
+    rearSign.name = "trailerRearSign";
     rearSign.parent = this.trailerRoot;
     rearSign.isPickable = false;
 
@@ -3844,10 +3902,11 @@ export class Truck {
     const p = this.physics;
     const retarderBrake = p.drivetrain.retarderStage >= 2 && Math.abs(p.speed) > 2 ? 0.55 : 0;
     const amt = Math.max(0, Math.min(1, Math.max(k, retarderBrake)));
-    const lightsBoost = p.lightsOn ? 0.45 : 0;
+    const runningLights = p.lightsOn || this.headlightNightBoost > 0.22 || this.rainLightBoost > 0.22;
 
     if (this.redLightMat) {
-      const em = new Color3(0.38, 0.04, 0.02).scale(1 + lightsBoost).add(new Color3(1.85, 0.14, 0.06).scale(amt));
+      const baseEm = runningLights ? new Color3(1.55, 0.11, 0.04) : new Color3(0.38, 0.04, 0.02);
+      const em = baseEm.add(new Color3(1.65, 0.14, 0.06).scale(amt));
       if (this.redLightMat instanceof PBRMaterial) this.redLightMat.emissiveColor = em;
       else if (this.redLightMat instanceof StandardMaterial) this.redLightMat.emissiveColor = em;
     }
@@ -3866,6 +3925,7 @@ export class Truck {
     const p = this.physics;
     const leftLit = p.blinkerFlashOn && (p.blinker === "left" || p.blinker === "hazard");
     const rightLit = p.blinkerFlashOn && (p.blinker === "right" || p.blinker === "hazard");
+    const runningLights = p.lightsOn || this.headlightNightBoost > 0.22 || this.rainLightBoost > 0.22;
 
     for (const g of this.blinkerLeftGlows) g.setEnabled(leftLit);
     for (const g of this.blinkerRightGlows) g.setEnabled(rightLit);
@@ -3874,8 +3934,8 @@ export class Truck {
 
     if (this.amberBaseMat) {
       const em = leftLit || rightLit
-        ? new Color3(1.25, 0.64, 0.06)
-        : (p.lightsOn ? new Color3(0.54, 0.28, 0.04) : new Color3(0.30, 0.14, 0.02));
+        ? new Color3(1.35, 0.68, 0.06)
+        : (runningLights ? new Color3(1.05, 0.50, 0.05) : new Color3(0.30, 0.14, 0.02));
       if (this.amberBaseMat instanceof PBRMaterial) this.amberBaseMat.emissiveColor = em;
       else if (this.amberBaseMat instanceof StandardMaterial) this.amberBaseMat.emissiveColor = em;
     }

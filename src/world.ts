@@ -1171,7 +1171,7 @@ export class World implements IWorldMap {
     const night01 = Math.max(0, Math.min(1, 1 - atmo.dayFactor * 1.25));
     this.chunkStreamer.setNightFactor(night01);
     this.trafficSystem.setNightFactor(night01);
-    SignAtlas.forScene(this.scene).setNightGlow(night01);
+    SignAtlas.forScene(this.scene).setNightGlow(Math.max(night01, rainIntensity * 0.55));
     setSurfaceWetness(this.scene, wetness ?? rainIntensity);
   }
 

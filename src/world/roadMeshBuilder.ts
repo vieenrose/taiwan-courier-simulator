@@ -1757,16 +1757,18 @@ export function buildJunctionBundle(
     back.freezeWorldMatrix();
     meshes.push(back);
     shadowCasters.push(back);
-    // Grounded support posts + footings anchoring the green direction sign boards
+    // Grounded shoulder support posts + footings anchoring the cantilever direction sign
+    // cleanly OUTSIDE the white carriageway edge line (zero lane/edge-stripe intrusion).
     for (const postSide of [-1, 1]) {
-      const postH = Math.max(1.2, boardY - 1.45 - (poleY - 0.15));
+      const postH = 6.2;
       const post = MeshBuilder.CreateCylinder(`jctSignPost_${node.id}_${ci}_${postSide > 0 ? "a" : "b"}`, {
         diameter: 0.14, height: postH, tessellation: 8,
       }, scene);
+      const latOff = e.asphaltHalfWidth + 1.85 + postSide * 0.36;
       post.position.set(
-        boardX + inRight.x * postSide * 1.65,
-        (boardY - 1.45 + (poleY - 0.15)) * 0.5,
-        boardZ + inRight.z * postSide * 1.65,
+        sSamp.x + sRight.x * latOff,
+        poleY + postH * 0.5 - 0.10,
+        sSamp.z + sRight.z * latOff,
       );
       post.material = poleMat;
       post.isPickable = false;
@@ -1796,6 +1798,31 @@ export function buildJunctionBundle(
     face.isPickable = false;
     face.freezeWorldMatrix();
     meshes.push(face);
+
+    // Populate the reverse highway sign face on the Yuli–Chishang board visible from the
+    // Yuli town arcade approach so it never presents a blank dark-grey slab. Scoped to this
+    // single gateway sign so SignAtlas stays within its 128-slot / zero-overflow budget.
+    if (node.id === "n_yuli" && e.id === "e_ta9_yuli_chishang") {
+      const outNodeId = isStart ? e.toNode : e.fromNode;
+      const outNode = graph.getNode(outNodeId);
+      const outRoute = e.routeCode === "connector" ? "聯絡道" : e.routeCode;
+      const outDest = (outNode?.nameZh ?? e.nameZh).replace(/路口$/, "");
+      const revLines = [`↑ ${outRoute} ${outDest}`];
+      const revSub = e.routeCode === "connector"
+        ? "EAST TAIWAN CONNECTOR"
+        : `${outRoute} · ${(outNode?.nameEn ?? e.routeCode).replace(/\s+Junction$/i, "").toUpperCase()}`;
+      const faceRev = MeshBuilder.CreatePlane(`jctSignFaceRev_${node.id}_${ci}`, { width: 4.5, height: 1.68 }, scene);
+      faceRev.position.set(
+        boardX + Math.sin(inYaw) * 0.055,
+        boardY,
+        boardZ + Math.cos(inYaw) * 0.055,
+      );
+      faceRev.rotation.y = inYaw + Math.PI;
+      signAtlas.applyHighwaySign(faceRev, revLines, revSub);
+      faceRev.isPickable = false;
+      faceRev.freezeWorldMatrix();
+      meshes.push(faceRev);
+    }
   }
 
   return {

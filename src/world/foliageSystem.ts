@@ -355,7 +355,8 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
       (mat as unknown as { alphaToCoverage?: boolean }).alphaToCoverage = true;
       mat.backFaceCulling = false;
       mat.metallic = 0.0;
-      mat.roughness = 0.76;
+      mat.roughness = 0.90;
+      mat.specularIntensity = 0.14;
       mat.environmentIntensity = 0.46;
       mat.maxSimultaneousLights = 6;
       return mat;

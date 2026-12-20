@@ -36,7 +36,7 @@ export class SignAtlas {
     const mat = new StandardMaterial("signAtlasMat", scene);
     mat.diffuseTexture = this.texture;
     mat.emissiveTexture = this.texture;
-    mat.emissiveColor = new Color3(0.24, 0.24, 0.24);
+    mat.emissiveColor = new Color3(0.16, 0.16, 0.16);
     mat.specularColor = new Color3(0.04, 0.04, 0.04);
     // Single-sided front face: galvanized metal backing plate shows cleanly from behind
     mat.backFaceCulling = true;
@@ -96,7 +96,22 @@ export class SignAtlas {
     key: string,
     draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
   ): void {
-    this.applySlotInternal(mesh, key, draw, false);
+    this.applySlotInternal(mesh, key, draw, false, 0, 0, 1, 1);
+  }
+
+  /**
+   * Assign the shared atlas material + a sub-region of one slot cell (ru/rv are
+   * normalized 0..1 left/right, top/bottom inside the cell). Lets several meshes
+   * share one atlas slot (e.g. the trailer rear fleet badge + tail/marker lamps)
+   * with zero extra slots or texture uploads.
+   */
+  applySlotRegion(
+    mesh: Mesh,
+    key: string,
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+    ru0: number, rv0: number, ru1: number, rv1: number,
+  ): void {
+    this.applySlotInternal(mesh, key, draw, false, ru0, rv0, ru1, rv1);
   }
 
   /**
@@ -117,17 +132,18 @@ export class SignAtlas {
     key: string,
     draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
     redraw: boolean,
+    ru0 = 0, rv0 = 0, ru1 = 1, rv1 = 1,
   ): void {
     const slot = this.getOrDrawSlot(key, draw, redraw);
     const col = slot % this.cols;
     const row = Math.floor(slot / this.cols);
     // Inset 2 px to prevent linear/mipmap bleeding across neighbouring tiles
     const pad = 2;
-    const u0 = (col * this.cellW + pad) / this.texW;
-    const u1 = ((col + 1) * this.cellW - pad) / this.texW;
+    const u0 = (col * this.cellW + ru0 * this.cellW + pad) / this.texW;
+    const u1 = (col * this.cellW + ru1 * this.cellW - pad) / this.texW;
     // DynamicTexture has invertY=true: canvas y=0 maps to v=1, y=texH maps to v=0
-    const v1 = 1 - (row * this.cellH + pad) / this.texH;
-    const v0 = 1 - ((row + 1) * this.cellH - pad) / this.texH;
+    const v1 = 1 - (row * this.cellH + rv0 * this.cellH + pad) / this.texH;
+    const v0 = 1 - (row * this.cellH + rv1 * this.cellH - pad) / this.texH;
 
     const uv = mesh.getVerticesData(VertexBuffer.UVKind);
     if (uv) {
@@ -149,12 +165,13 @@ export class SignAtlas {
     };
   }
 
-  /** Phase 7: emissive night mask for every sign/decal in the atlas (0 day -> 0.95 night). */
+  /** Phase 7/14: emissive night mask for every sign/decal in the atlas, clamped at dusk/night
+   *  so bright lightboxes (e.g. 麵館 / 便利商店) stay crisp (~0.75-0.85 luminance) without clipping to 1.0 white. */
   setNightGlow(night01: number): void {
     const n = Math.max(0, Math.min(1, night01));
     this.nightGlow01 = n;
-    const base = 0.24;
-    const v = base + (1 - base) * n * 0.9;
+    const base = 0.16;
+    const v = Math.min(0.64, base + 0.48 * n);
     this.material.emissiveColor.set(v, v, v);
   }
 

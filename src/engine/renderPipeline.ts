@@ -493,17 +493,24 @@ export async function createRenderPipeline(
     const clearSunInt = IS_LOW
       ? 0.25 + day * 2.15
       : 0.18 + day * 4.55;
-    const rainSunMul = Math.max(0.12, 1 - rain * 0.68 - mist * 0.20);
+    const rainSunMul = Math.max(0.12, 1 - rain * 0.78 - mist * 0.20);
     const tunnelSunMul = 1 - tunnelBlend * 0.93; // stark dark-bore contrast inside 玉長隧道!
     const targetSunInt = clearSunInt * rainSunMul * tunnelSunMul;
 
     // Phase 14 gate: slightly lower sky fill in clear daylight so shadows stay legible
     // with CSM darkness raised into the 0.12-0.18 band (Phase-5 A/B contrast >2.5).
+    // In overcast rain, lift diffuse sky fill and soften CSM shadow darkness so canopies
+    // never cast razor-sharp pitch-black rectangles onto wet concrete/grass seams.
     const clearHemiInt = IS_LOW
       ? 0.14 + day * 0.58
       : 0.025 + day * 0.235;
     const tunnelHemiMul = 1 - tunnelBlend * 0.60;
-    const targetHemiInt = clearHemiInt * Math.max(0.35, 1 - rain * 0.16 - mist * 0.10) * tunnelHemiMul;
+    const targetHemiInt = clearHemiInt * Math.max(0.35, 1 + rain * 0.45 - mist * 0.08) * tunnelHemiMul;
+
+    if (csm) {
+      const rainShadowLift = Math.min(0.55, rain * 0.50 + mist * 0.16);
+      csm.darkness = Math.min(0.75, P14_SHADOW_SPEC.darkness + rainShadowLift);
+    }
 
     const targetEnvInt = (0.018 + day * 0.27) * Math.max(0.3, 1 - rain * 0.28 - mist * 0.14) * (1 - tunnelBlend * 0.66);
 
@@ -537,7 +544,7 @@ export async function createRenderPipeline(
 
     // Time-of-day sky-bounce ambient for opt-in StandardMaterials (terrain, shotcrete, concrete):
     // keeps shaded/back-lit cliff faces & retaining walls readable by day, fades out at night & in tunnels.
-    const amb = (0.014 + day * 0.18) * Math.max(0.45, 1 - rain * 0.25 - mist * 0.12) * (1 - tunnelBlend * 0.82);
+    const amb = (0.014 + day * 0.18) * Math.max(0.45, 1 + rain * 0.18 - mist * 0.08) * (1 - tunnelBlend * 0.82);
     scene.ambientColor.set(amb * 0.92, amb * 0.98, amb * 1.06);
 
     const gMul = (0.14 + day * 0.86) * (1 - tunnelBlend * 0.6);
