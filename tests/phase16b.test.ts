@@ -12,6 +12,8 @@ import {
   ANAMORPHIC_H_KNEE_M,
 } from "../src/geo/anamorphicRelief";
 import { solvePaddyTerraces } from "../src/world/paddyTerraceSolver";
+import { TerrainField } from "../src/world/terrainField";
+import { OCEAN_NORMAL_STRENGTH_AT_1KM } from "../src/world/oceanSystem";
 import { YULI_TUNNEL_WEST_PORTAL } from "../src/geo/phase16Specs";
 import { getGameGisRegistration } from "../src/geo/gisRegistration";
 import { getEastTaiwanMap } from "../src/world/eastTaiwanMap";
@@ -20,7 +22,8 @@ const ROOT = resolve(new URL("..", import.meta.url).pathname);
 const sha256File = (rel: string) => createHash("sha256").update(readFileSync(resolve(ROOT, rel))).digest("hex");
 
 describe("Phase 16 WP16.1b: Gemini package byte-identical contracts", () => {
-  it("ships the 3 delivered modules byte-identical (sha256)", () => {
+  it("ships the 4 delivered package modules byte-identical (sha256)", () => {
+    assert.equal(sha256File("src/geo/dtmSampler.ts"), "ee60f2eb052172c4eb59836c5abc7bc4cd6a1f92c0c72c5c84c79be81562922e");
     assert.equal(sha256File("src/geo/dtmMipPyramid.ts"), "b400439e0f943685abd15316ac51f0b2e0d33d065e502fa8d273c93a7c8002f6");
     assert.equal(sha256File("src/geo/anamorphicRelief.ts"), "8f770a37417622c571430145f1a775ceb5dda003b77a5b74356ce886affb2eb0");
     assert.equal(sha256File("src/world/paddyTerraceSolver.ts"), "69dc5cf839212581c41036da9ff447604dfb55c418d202f2859583a6df9cb75e");
@@ -103,5 +106,79 @@ describe("Phase 16 WP16.1b: Gemini package byte-identical contracts", () => {
     const p = gis.sampleProjectedTerrain(-1978, -2360, 80);
     assert.ok(Number.isFinite(p.height) && Number.isFinite(p.landFraction));
     assert.equal(gis.sampleDtmRaw ? typeof gis.sampleDtmRaw : "absent", "absent");
+  });
+
+  it("WP16.1c rendered 20 m raster: 0 flooded-paddy poke-through, max<=-0.02 m, p99 perimeter<=0.52 m, 226 parents, 400-6000 flooded leaves", () => {
+    const map = getEastTaiwanMap();
+    const field = new TerrainField(map);
+    const tel = field.getPhase16bTerrainTelemetry() as Record<string, any>;
+    const pad = tel.paddy;
+    assert.equal(pad.parentParcels, 226);
+    assert.ok(pad.floodedSubParcels >= 400 && pad.floodedSubParcels <= 6000, `flooded=${pad.floodedSubParcels}`);
+    assert.ok(pad.subParcels >= 226 && pad.subParcels <= 6000, `sub=${pad.subParcels}`);
+    assert.equal(pad.rasterPokeThroughViolations, 0);
+    assert.ok(pad.rasterMaxTerrainMinusWaterM <= -0.02, `max=${pad.rasterMaxTerrainMinusWaterM}`);
+    assert.ok(pad.rasterWaterMinusPerimeterP99M <= 0.52, `p99=${pad.rasterWaterMinusPerimeterP99M}`);
+    assert.ok(pad.minFloodedSpanM >= 4.0, `minSpan=${pad.minFloodedSpanM}`);
+    // Independent re-sample of the final corridor raster on a 4 m interior grid (inset >=2 m).
+    const pdata = field.getPaddyTerraceData();
+    let worst = -Infinity;
+    let interiorSamples = 0;
+    const perimeter: number[] = [];
+    for (let si = 0; si < pdata.solution.subParcels.length; si++) {
+      if (!pdata.subParcelFlooded[si]) continue;
+      const sp = pdata.solution.subParcels[si];
+      const hx = sp.sizeX * 0.5, hz = sp.sizeZ * 0.5;
+      const ex = hx - 2.0, ez = hz - 2.0;
+      assert.ok(ex >= 0 && ez >= 0, `flooded leaf ${sp.id} too small for 2 m inset`);
+      const stepsX = Math.max(1, Math.ceil((2 * ex) / 4));
+      const stepsZ = Math.max(1, Math.ceil((2 * ez) / 4));
+      for (let j = 0; j <= stepsZ; j++) {
+        for (let i = 0; i <= stepsX; i++) {
+          const lx = -ex + (i / stepsX) * 2 * ex;
+          const lz = -ez + (j / stepsZ) * 2 * ez;
+          const h = field.sampleVisualMeshHeight(sp.centerX + lx, sp.centerZ + lz);
+          worst = Math.max(worst, h - sp.waterY);
+          interiorSamples++;
+        }
+      }
+      const corners: [number, number][] = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]];
+      for (let e = 0; e < 4; e++) {
+        const a = corners[e], b = corners[(e + 1) % 4];
+        const seg = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4));
+        for (let k = 0; k <= seg; k++) {
+          const t = k / seg;
+          const lx = a[0] + (b[0] - a[0]) * t;
+          const lz = a[1] + (b[1] - a[1]) * t;
+          const h = field.sampleVisualMeshHeight(sp.centerX + lx, sp.centerZ + lz);
+          perimeter.push(sp.waterY - h);
+        }
+      }
+    }
+    perimeter.sort((a, b) => a - b);
+    const p99 = perimeter[Math.min(perimeter.length - 1, Math.floor(perimeter.length * 0.99))];
+    assert.ok(interiorSamples > 0);
+    assert.ok(worst <= -0.02, `worst terrain-water=${worst}`);
+    assert.ok(p99 <= 0.52, `p99 water-perimeter=${p99}`);
+  });
+
+  it("WP16.1c ocean normal strength at 1 km >=35% and splat canopy/shore shader contract present", () => {
+    assert.ok(OCEAN_NORMAL_STRENGTH_AT_1KM >= 0.35, `strength=${OCEAN_NORMAL_STRENGTH_AT_1KM}`);
+    const ts = readFileSync(resolve(ROOT, "src/world/terrainSystem.ts"), "utf8");
+    for (const token of [
+      "ttsCanopyOctaves", "1.0 / 16.0", "1.0 / 48.0", "1.0 / 140.0",
+      "foliageCool", "foliageWarm", "0.78, 1.22", "ambientFloor",
+      "lowCoastalScrub", "1.38 + 0.20 * shoreNoise, 1.8, yH", "paddyDistFade",
+    ]) {
+      assert.ok(ts.includes(token), `terrainSystem missing ${token}`);
+    }
+    const tf = readFileSync(resolve(ROOT, "src/world/terrainField.ts"), "utf8");
+    for (const token of ["maxSubParcelSpanM: 72", "maxCrossLeafSlopeTan: 0.045", "waterClearanceM: 0.10", "finalizePaddyRaster"]) {
+      assert.ok(tf.includes(token), `terrainField missing ${token}`);
+    }
+    const oc = readFileSync(resolve(ROOT, "src/world/oceanSystem.ts"), "utf8");
+    for (const token of ["d29", "dM23", "tintNoise", "foamNoise", "OCEAN_NORMAL_STRENGTH_AT_1KM"]) {
+      assert.ok(oc.includes(token), `oceanSystem missing ${token}`);
+    }
   });
 });

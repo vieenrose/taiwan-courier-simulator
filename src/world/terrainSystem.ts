@@ -402,6 +402,15 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
             vec3 b = texture2D(samp, (rot * xz) * sFar + vec2(0.37, 0.19)).rgb;
             return mix(a, b, 0.30 + 0.32 * macroMix);
           }
+
+          // WP16.1c: 3-octave world-space subtropical canopy micro-relief
+          // (16 m / 48 m / 140 m wavelengths, zero extra textures/samplers).
+          float ttsCanopyOctaves(vec2 p) {
+            float c16 = ttsNoise2(p * (1.0 / 16.0) + vec2(3.7, -1.9));
+            float c48 = ttsNoise2(p * (1.0 / 48.0) + vec2(-6.3, 4.1));
+            float c140 = ttsNoise2(p * (1.0 / 140.0) + vec2(9.1, 2.7));
+            return c16 * 0.50 + c48 * 0.32 + c140 * 0.18;
+          }
         #endif
       `,
       CUSTOM_FRAGMENT_UPDATE_DIFFUSE: `
@@ -432,11 +441,24 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.062, 0.021, macroMix);
           vec3 bioTint = mix(vec3(0.80, 0.95, 0.74), vec3(0.54, 0.80, 0.50), macroLo);
           colGrass *= bioTint * hueDrift * (0.76 + 0.30 * macroMd) * 1.15;
-          float hillCanopy = smoothstep(24.0, 120.0, yH) * (1.0 - valleyMaskShader * 0.94);
+          float hillCanopy = max(smoothstep(24.0, 120.0, yH) * (1.0 - valleyMaskShader * 0.94),
+                                 smoothstep(1.2, 4.5, slopeDeg) * smoothstep(18.0, 60.0, yH) * 0.95);
           float canopyPatch = ttsNoise2(wXZ * 0.022 + vec2(4.7, -9.1));
-          // Deep subtropical broadleaf green: linear RGB luminance <= 0.12 (no snowline ramp)
+          // WP16.1c: dual-tone foliage albedo breakup at 16/48/140 m wavelengths,
+          // +/-22% around mean linear luminance <= 0.12 (deep subtropical forest).
+          float canopyN16 = ttsNoise2(wXZ * (1.0 / 16.0) + vec2(4.1, -2.7));
+          float canopyN48 = ttsNoise2(wXZ * (1.0 / 48.0) + vec2(-5.3, 6.1));
+          float canopyN140 = ttsNoise2(wXZ * (1.0 / 140.0) + vec2(8.7, 1.9));
+          float canopyBlend = canopyN16 * 0.54 + canopyN48 * 0.30 + canopyN140 * 0.16;
+          float canopyMod = clamp(1.0 + (canopyBlend - 0.5) * 0.88, 0.78, 1.22); // +/-22% local contrast
+          vec3 foliageCool = vec3(0.032, 0.078, 0.044);
+          vec3 foliageWarm = vec3(0.095, 0.112, 0.030);
+          vec3 dualCanopy = mix(foliageCool, foliageWarm, smoothstep(0.28, 0.72, canopyN48 * 0.55 + canopyN140 * 0.45));
+          dualCanopy *= canopyMod;
+          float dualCanopyLum = dot(dualCanopy, vec3(0.2126, 0.7152, 0.0722));
+          if (dualCanopyLum > 0.12) dualCanopy *= 0.12 / dualCanopyLum;
           vec3 deepJungle = mix(vec3(0.022, 0.050, 0.020), vec3(0.044, 0.086, 0.030), canopyPatch);
-          colGrass = mix(colGrass, deepJungle * (0.88 + 0.22 * macroHi), hillCanopy * 0.86);
+          colGrass = mix(colGrass, mix(deepJungle * (0.88 + 0.22 * macroHi), dualCanopy * 1.08, 0.82), hillCanopy * 0.92);
           float canopyLum = dot(colGrass, vec3(0.2126, 0.7152, 0.0722));
           float maxCanopyLum = mix(0.115, 0.12, hillCanopy);
           if (canopyLum > maxCanopyLum && hillCanopy > 0.03) {
@@ -460,13 +482,21 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float fieldPatch = ttsNoise2(wXZ * 0.0062 + vec2(-3.1, 7.7));
           colPaddy *= mix(vec3(0.95, 1.03, 0.94), vec3(1.12, 1.08, 0.86), fieldPatch);
           paddyLum = dot(colPaddy, vec3(0.25, 0.55, 0.20));
+          float camDistPaddy = length(vPositionW - vEyePosition.xyz);
+          float paddyDistFade = smoothstep(70.0, 140.0, camDistPaddy);
           float isFlooded = smoothstep(0.34, 0.16, paddyLum) * smoothstep(0.35, 0.65, macroLo);
+          isFlooded *= (1.0 - 0.82 * paddyDistFade);
           vec3 paddyView = normalize(vEyePosition.xyz - vPositionW);
           float paddyFres = pow(1.0 - max(dot(wN, paddyView), 0.0), 3.0);
-          float ripple = sin(wXZ.x * 0.42 + uTime * 1.1 + macroMd * 8.0) * sin(wXZ.y * 0.36 - uTime * 0.8);
+          float ripple = sin(wXZ.x * 0.42 + uTime * 1.1 + macroMd * 8.0) * sin(wXZ.y * 0.36 - uTime * 0.8) * (1.0 - 0.85 * paddyDistFade);
           colPaddy = mix(colPaddy, mix(colPaddy, uHazeColor * 1.12, 0.40 + 0.44 * paddyFres) + ripple * 0.018, isFlooded * 0.52);
-          float bundSeam = smoothstep(0.30, 0.14, paddyLum + 0.04 * macroHi);
-          colPaddy *= mix(1.0, 0.74, bundSeam * 0.32);
+          float bundSeam = smoothstep(0.30, 0.14, paddyLum + 0.04 * macroHi) * (1.0 - 0.90 * paddyDistFade);
+          colPaddy *= mix(1.0, 0.82, bundSeam * 0.24);
+          // WP16.1c: kill mid-ground rice-row/dotted white moire across 70..140 m;
+          // foreground reads as natural cropped green rather than dark tiled stripes.
+          vec3 paddySmooth = vec3(0.060, 0.104, 0.066) * (0.86 + 0.28 * macroLo);
+          vec3 paddyCropNear = mix(colPaddy, colGrass * vec3(0.90, 1.06, 0.86), 0.16 + 0.22 * paddyDistFade);
+          colPaddy = mix(paddyCropNear, paddySmooth, paddyDistFade * 0.78);
 
           // 3) Weathered dark-slate / landslide rock ONLY where local slope > 38 deg,
           // modulated by 2D noise; desaturated luminance <= 0.22, NO sin(y) contour stripes.
@@ -514,24 +544,52 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float roadW = clamp(splatW.a, 0.0, 1.0);
           baseColor.rgb = mix(landCol, colRoad, roadW);
 
-          // Shoreline splat zone: 0 <= Y <= 4.5 m dark wet basalt/pebble (礫石灘).
-          // TerrainField encodes the shore band in the G channel; green turf never touches Y=0.
-          // Always protect the coastline Y=0..~14 m band (in addition to the
-          // VertexField shoreDist<=40 m / Y<=4.5 m splat zone) so coarse 20 m mesh
-          // interpolation can never let green turf touch OCEAN_PLANE_Y=0.
-          float lowShore = smoothstep(-0.40, 0.30, yH) * (1.0 - smoothstep(10.0, 18.0, yH));
-          float shoreMask = max(clamp(splatW.g * 2.6, 0.0, 1.0), lowShore);
-          float shoreBand = smoothstep(-0.40, 0.30, yH) * (1.0 - smoothstep(26.0, 34.0, yH))
-                          * shoreMask * (1.0 - roadW);
+          // Shoreline splat zone: WP16.1c confines dark wet basalt/pebble strictly to
+          // 0 <= Y <= 1.8 m AND shoreDist <= 22 m (encoded in splatW.g) with a 2D-noise
+          // feathered transition; above 1.8 m the shoreline fringe reads as muted
+          // coastal scrub (not neon green turf), never a wide dark polygon band.
+          float shoreNoise = ttsNoise2(wXZ * 0.11 + vec2(2.3, -5.7));
+          float shoreVertexMask = clamp(splatW.g * 2.8, 0.0, 1.0) * (1.0 - roadW);
+          float shoreBand = smoothstep(0.0, 0.42 + 0.20 * shoreNoise, yH)
+                          * (1.0 - smoothstep(1.38 + 0.20 * shoreNoise, 1.8, yH))
+                          * shoreVertexMask;
           if (shoreBand > 0.004) {
             float pebbleA = ttsNoise2(wXZ * 0.55 + vec2(1.7, 9.2));
             float pebbleB = ttsNoise2(wXZ * 1.60 - vec2(4.1, 2.6));
-            vec3 basalt = mix(vec3(0.028, 0.031, 0.035), vec3(0.070, 0.073, 0.075), pebbleA);
-            basalt = mix(basalt, vec3(0.105, 0.105, 0.100), smoothstep(0.68, 0.90, pebbleB) * 0.45);
-            basalt *= mix(0.56, 1.02, smoothstep(0.0, 3.2, yH));
+            vec3 basalt = mix(vec3(0.055, 0.059, 0.064), vec3(0.082, 0.085, 0.088), pebbleA);
+            basalt = mix(basalt, vec3(0.092, 0.094, 0.093), smoothstep(0.68, 0.90, pebbleB) * 0.40);
+            basalt *= mix(0.82, 1.0, smoothstep(0.0, 1.8, yH));
             float basaltLum = dot(basalt, vec3(0.2126, 0.7152, 0.0722));
-            if (basaltLum > 0.15) basalt *= 0.15 / basaltLum;
-            baseColor.rgb = mix(baseColor.rgb, basalt, clamp(shoreBand * 1.8, 0.0, 1.0));
+            if (basaltLum > 0.09) basalt *= 0.09 / basaltLum;
+            else if (basaltLum < 0.060) basalt *= 0.060 / max(basaltLum, 0.0001);
+            baseColor.rgb = mix(baseColor.rgb, basalt, clamp(shoreBand * 1.55, 0.0, 1.0));
+          }
+          float scrubBand = shoreVertexMask * smoothstep(1.25, 2.1, yH) * (1.0 - smoothstep(18.0, 22.0, yH));
+          if (scrubBand > 0.004) {
+            float scrubN = ttsNoise2(wXZ * 0.065 + vec2(-3.7, 5.2));
+            float scrubHi = ttsNoise2(wXZ * 0.21 + vec2(1.9, -4.3));
+            vec3 scrub = mix(vec3(0.070, 0.078, 0.048), vec3(0.118, 0.112, 0.064), smoothstep(0.25, 0.75, scrubN));
+            scrub *= 0.85 + 0.22 * scrubHi;
+            baseColor.rgb = mix(baseColor.rgb, scrub, clamp(scrubBand * 1.15, 0.0, 1.0));
+          }
+          // WP16.1c: submerged seafloor / beach shelf terrain reads as dark wet
+          // seabed rock (never green turf), so feathered nearshore ocean alpha
+          // cannot reveal a neon green strip along the waterline.
+          float seabedBand = 1.0 - smoothstep(-0.35, 0.10, yH);
+          baseColor.rgb = mix(baseColor.rgb, vec3(0.022, 0.025, 0.028), seabedBand * 0.92);
+          // WP16.1c: low coastal-bluff grass transitions into muted 2D-noise coastal
+          // scrub (brown-olive, not neon green turf) so no green turf band touches the
+          // shoreline; valleys (Chishang ~250 m / Yuli ~155 m) are unaffected.
+          float bluffN = ttsNoise2(wXZ * 0.047 + vec2(5.3, -1.1));
+          float lowCoastalScrub = smoothstep(-4.0, 0.4, yH)
+                                * (1.0 - smoothstep(30.0 + 10.0 * bluffN, 52.0, yH))
+                                * (1.0 - paddyW);
+          if (lowCoastalScrub > 0.004) {
+            float bluffHi = ttsNoise2(wXZ * 0.21 + vec2(1.9, -4.3));
+            vec3 scrubLow = mix(vec3(0.105, 0.108, 0.068), vec3(0.175, 0.145, 0.086),
+                                smoothstep(0.24, 0.76, ttsNoise2(wXZ * 0.065 + vec2(-3.7, 5.2))));
+            scrubLow *= 0.85 + 0.22 * bluffHi;
+            baseColor.rgb = mix(baseColor.rgb, scrubLow, lowCoastalScrub * 0.88);
           }
 
           // Coastal wet-zone darkening near sea level on rock/road skirts
@@ -566,6 +624,17 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
               vec3 roadN = normalize(vec3(normalW.x + rN.x * 0.22, normalW.y, normalW.z + rN.y * 0.22));
               normalW = normalize(mix(normalW, roadN, 0.34 * roadNW * clamp(exp(-camDistN * 0.004), 0.0, 1.0)));
             }
+            // WP16.1c: 3-octave (16/48/140 m) procedural canopy normal micro-relief.
+            float canopyNW = clamp(splatW.r, 0.0, 1.0) * (1.0 - rockNW) * (1.0 - clamp(splatW.a, 0.0, 1.0));
+            if (canopyNW > 0.01) {
+              float cEps = 2.0;
+              float cH0 = ttsCanopyOctaves(wXZ);
+              float cHx = ttsCanopyOctaves(wXZ + vec2(cEps, 0.0));
+              float cHz = ttsCanopyOctaves(wXZ + vec2(0.0, cEps));
+              vec2 cGrad = vec2(cH0 - cHx, cH0 - cHz) * (10.0 / cEps);
+              float canopyNFade = clamp(0.40 + 0.60 * exp(-camDistN * 0.0024), 0.0, 1.0);
+              normalW = normalize(normalW + vec3(cGrad.x, 0.0, cGrad.y) * canopyNW * canopyNFade);
+            }
           }
         #endif
       `,
@@ -584,6 +653,15 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           vec3 skyFillTint = mix(vec3(0.16, 0.18, 0.22), vec3(0.24, 0.225, 0.19), smoothstep(0.65, 0.95, vPositionW.y * 0.5 + 0.45));
           color.rgb += (skyFillTint + baseColor.rgb * 1.15) * cliffLift * (0.58 + 0.42 * skyFacing) * 1.45;
           color.rgb += baseColor.rgb * rampLift * skyFacing;
+          // WP16.1c: hemisphere sky/bounce ambient floor so away-facing seaward
+          // slopes/quads can never crush to near-black (<14/255 RGB).
+          float hemiSky = clamp(normalW.y * 0.5 + 0.5, 0.0, 1.0);
+          float ambientDay = 0.35 + 0.65 * dayFill;
+          float lowCoastal = (1.0 - smoothstep(0.0, 26.0, vPositionW.y)) * smoothstep(-4.0, 2.0, vPositionW.y);
+          vec3 ambientFloor = mix(vec3(0.010, 0.012, 0.014), vec3(0.018, 0.021, 0.024), hemiSky) * ambientDay;
+          color.rgb += ambientFloor * (0.55 + 1.55 * lowCoastal);
+          color.rgb += baseColor.rgb * (0.18 + 0.16 * hemiSky) * ambientDay;
+          color.rgb = max(color.rgb, mix(vec3(0.008, 0.009, 0.011), vec3(0.022, 0.023, 0.024), lowCoastal) * ambientDay);
           float hDen = 0.62 + 0.55 * exp(-max(0.0, vPositionW.y - 15.0) * 0.0035);
           float fogTerms = distCam * 0.00050 * hDen;
           float exp2Fog = 1.0 - exp(-fogTerms * fogTerms);
@@ -643,6 +721,14 @@ export function getTerrainSplatMaterial(scene: Scene): StandardMaterial {
       rockStrataNormalPerturb: true,
       greenRampDetail: true,
       daylightSkyFill: true,
+      canopy3OctaveMicroRelief: true,
+      canopyOctaveWavelengthsM: [16, 48, 140],
+      canopyAlbedoLuminanceCap: 0.12,
+      canopyLocalContrast: 0.22,
+      shorelineBasaltBandM: 1.8,
+      shorelineBasaltShoreDistM: 22,
+      ambientHemisphereFloor: true,
+      paddyRowMipFadeM: [70, 140],
     };
     return mat;
   });

@@ -161,7 +161,7 @@ try {
         avgRowVisible: !!avgRow && avgRow.style.display !== 'none',
         avgRowText: avgRow ? avgRow.textContent : '',
         terrain: p16.terrain, tiers: { activeNearKey: p16.tiers.activeNearKey, tierMeshCount: p16.tiers.tierMeshCount, far: p16.tiers.far },
-        ocean: { seaPlaneY: p16.ocean.seaPlaneY },
+        ocean: { seaPlaneY: p16.ocean.seaPlaneY, normalStrengthAt1km: p16.ocean.normalStrengthAt1km, crossedSwell: p16.ocean.crossedSwell, foamBreakerTrains: p16.ocean.foamBreakerTrains, shallowTintNoiseFeather: p16.ocean.shallowTintNoiseFeather },
         phase16b: p16b ? { corridor: p16b.corridor, far: p16b.far, paddy: p16b.paddy, yuliPad: p16b.yuliPad, lateralJacobian: p16b.lateralJacobian } : null };
     })()`);
     const rec = { label, ...st, draws: fsStats.draws, mats: fsStats.mats, frame: fsStats.frame, hook: fsStats.hook };

@@ -12,6 +12,9 @@ import { IS_LOW } from "../quality";
 import type { TerrainField } from "./terrainField";
 
 export const OCEAN_PLANE_Y = 0.0;
+/** WP16.1c distance attenuation constant: normal strength at 1.0 km = 1/(1+1000*k) >= 0.35. */
+export const OCEAN_NORMAL_ATTEN_K = 0.0016;
+export const OCEAN_NORMAL_STRENGTH_AT_1KM = +(1 / (1 + 1000 * OCEAN_NORMAL_ATTEN_K)).toFixed(4);
 
 const OCEAN_VERT = `
 precision highp float;
@@ -127,23 +130,28 @@ void main() {
   vec3 nFine = waveNormal(p, uTime, eps, 0.85);
   vec3 nSwell = waveNormal(p, uTime, eps * 2.71828, 0.65);
   vec3 N = normalize(mix(nSwell, nFine, 0.55));
-  // Distance normal attenuation: far water settles toward a calm horizon mirror.
-  float nDistAtten = 1.0 / (1.0 + dist * 0.0038);
+  // Distance normal attenuation: retain >=35% (0.385 at 1.0 km) squared wave
+  // relief so the 2 cross-angled octaves never flatten into a pale stripe sheet.
+  float nDistAtten = max(1.0 / (1.0 + dist * ${OCEAN_NORMAL_ATTEN_K}), 0.24);
   N = normalize(mix(vec3(0.0, 1.0, 0.0), N, clamp(nDistAtten, 0.0, 1.0)));
 
   vec3 L = normalize(uSunDir);
 
-  // Depth-based Pacific color: crystal turquoise shallows -> Kuroshio cobalt -> deep abyssal navy
+  // Depth-based Pacific color: muted slate-teal shallows -> Kuroshio cobalt -> deep abyssal navy
   float shallowT = smoothstep(0.0, 5.8, vDepth);
   float deepT = smoothstep(3.2, 20.0, vDepth);
-  vec3 colShallow = vec3(0.08, 0.48, 0.52);
-  vec3 colMid     = vec3(0.03, 0.26, 0.42);
-  vec3 colDeep    = vec3(0.016, 0.095, 0.235);
+  vec3 colShallow = vec3(0.045, 0.175, 0.195);
+  vec3 colMid     = vec3(0.025, 0.115, 0.185);
+  vec3 colDeep    = vec3(0.012, 0.052, 0.115);
   vec3 waterBody  = mix(colShallow, colMid, shallowT);
   waterBody       = mix(waterBody, colDeep, deepT);
-  // WP16.1b nearshore shallow turquoise tint for 0 < -terrainY < 3.5 m
-  float nearShoreT = (1.0 - smoothstep(0.0, 3.5, max(0.0, vDepth))) * smoothstep(-0.2, 0.25, vDepth);
-  waterBody = mix(waterBody, vec3(0.11, 0.46, 0.41), nearShoreT * 0.58);
+  // WP16.1c: feathered muted slate-teal nearshore tint (0..4.5 m depth) with
+  // +/-0.6 m 2D world-noise perturbation on both edges so no hard cyan wedge
+  // follows the coarse 20 m terrain quads.
+  float tintNoise = (fbm(p * 0.13 + vec2(2.7, -4.1)) - 0.5) * 1.2;
+  float tintDepth = vDepth + tintNoise;
+  float nearShoreT = smoothstep(-0.15, 1.25, tintDepth) * (1.0 - smoothstep(1.35, 4.5, tintDepth));
+  waterBody = mix(waterBody, vec3(0.082, 0.155, 0.155), nearShoreT * 0.34);
 
   // River-mouth turbid grey-green slate sediment plume mixing organically into Pacific blue!
   if (vSediment > 0.005) {
@@ -185,8 +193,9 @@ void main() {
   // breaking trains at incommensurate frequencies roll shoreward over it.
   float surge = sin(uTime * 0.85 + fbm(p * 0.018) * 5.0) * 0.38
               + sin(uTime * 0.53 + 1.7) * 0.18;
-  float effDepth = vDepth + surge * (1.0 - smoothstep(0.0, 3.0, max(0.0, vDepth)));
-  float shoreZone = 1.0 - smoothstep(0.0, 3.6, max(0.0, effDepth));
+  float foamNoise = (fbm(p * 0.075 + vec2(uTime * 0.07, -uTime * 0.05)) - 0.5) * 1.1;
+  float effDepth = vDepth + surge * (1.0 - smoothstep(0.0, 3.0, max(0.0, vDepth))) + foamNoise * 0.65;
+  float shoreZone = 1.0 - smoothstep(0.15, 4.25, max(0.0, effDepth));
   if (shoreZone > 0.01) {
     float foamLarge = fbm(p * 0.085 + vec2(uTime * 0.32, -uTime * 0.16));
     float foamLace  = fbm(p * 0.34 - vec2(uTime * 0.48, uTime * 0.24));
@@ -227,7 +236,8 @@ void main() {
   float fogF = exp(-pow(dist * uFogDensity, 2.0));
   col = mix(uFogColor, col, clamp(fogF, 0.0, 1.0));
 
-  float alpha = smoothstep(-0.28, 0.34, vDepth);
+  float alphaNoise = (fbm(p * 0.11 + vec2(uTime * 0.03, -uTime * 0.02)) - 0.5) * 0.55;
+  float alpha = smoothstep(-0.25, 0.85, vDepth + alphaNoise);
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -442,6 +452,8 @@ export function buildOceanSystem(scene: Scene, field: TerrainField): OceanSystem
         swellComponentCount: 4,
         swellAnglesDeg: [29.0, -23.0, 29.0, -23.0],
         breaks1DCorduroy: true,
+        normalStrengthAt1km: OCEAN_NORMAL_STRENGTH_AT_1KM,
+        shallowTintNoiseFeather: true,
       };
     },
     update(timeSec: number, cameraPos: Vector3, atmo?: SkyAtmosphereState) {

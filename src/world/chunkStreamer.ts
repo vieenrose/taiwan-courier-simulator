@@ -467,6 +467,21 @@ function createRiprapMaster(scene: Scene): Mesh {
     rock.updateVerticesData(VertexBuffer.PositionKind, pos);
     rock.refreshBoundingInfo();
   }
+  // WP16.1c: dry weathered coastal riprap (brown-grey basalt armour), not mossy
+  // neon green rock; bake a non-green-dominant vertex tint (reuses rock material).
+  if (pos) {
+    const vc = new Float32Array((pos.length / 3) * 4);
+    const cr = mulberry32(818181);
+    for (let i = 0; i < pos.length / 3; i++) {
+      const v = 0.82 + cr() * 0.24;
+      vc[i * 4] = 0.98 * v;
+      vc[i * 4 + 1] = 0.74 * v;
+      vc[i * 4 + 2] = 0.66 * v;
+      vc[i * 4 + 3] = 1.0;
+    }
+    rock.setVerticesData(VertexBuffer.ColorKind, vc, false, 4);
+    rock.useVertexColors = true;
+  }
   rock.material = rockMaterial(scene, "coastalRiprap");
   rock.name = "globalCoastalRiprap";
   rock.isPickable = false;
@@ -4807,6 +4822,15 @@ export class ChunkStreamer {
   ): void {
     const r = mulberry32(hashSeed(meta.cx, meta.cz, 5519));
     const gridCell = CHUNK_SIZE_M / (meta.hasTunnelPortal ? 36 : IS_LOW ? 16 : 24);
+    // WP16.1c: coastal salt-spray foliage fades from deep green to dry khaki/olive
+    // scrub near the shoreline (<=60 m coast, <=60 m elevation), never neon turf.
+    const coastalSaltFactor = (x: number, z: number, y: number): number => {
+      const sd = this.map.coastXAtZ(z) - x;
+      if (sd < -4 || sd > 120 || y > 60) return 0;
+      const sdF = 1 - Math.max(0, Math.min(1, (sd - 60) / 60));
+      const yF = 1 - Math.max(0, Math.min(1, (y - 35) / 25));
+      return sdF * yF;
+    };
 
     const pushTree = (
       species: FoliageSpeciesId,
@@ -4829,6 +4853,7 @@ export class ChunkStreamer {
       const shade = 0.85 + r() * 0.30;
       const warm = (r() - 0.5) * 0.20;
       const snappedY = this.sampleVisualTerrainHeight(tx, tz, gridCell);
+      const saltT = coastalSaltFactor(tx, tz, snappedY);
       outFoliage.push({
         species,
         x: tx,
@@ -4838,9 +4863,9 @@ export class ChunkStreamer {
         sx: scBase * (0.90 + r() * 0.22),
         sy: scBase * stretchY * (0.86 + r() * 0.30),
         sz: scBase * (0.90 + r() * 0.22),
-        tintR: Math.max(0.55, Math.min(1.18, shade + warm)),
-        tintG: Math.max(0.60, Math.min(1.18, shade + 0.02)),
-        tintB: Math.max(0.50, Math.min(1.12, shade - warm * 0.6)),
+        tintR: Math.max(0.55, Math.min(1.36, shade + warm + 0.24 * saltT)),
+        tintG: Math.max(0.65, Math.min(1.18, shade + 0.02 - 0.10 * saltT)),
+        tintB: Math.max(0.55, Math.min(1.12, shade - warm * 0.6 + 0.04 * saltT)),
       });
     };
 
@@ -4856,11 +4881,12 @@ export class ChunkStreamer {
       const shade = 0.78 + r() * 0.26;
       const warm = (r() - 0.5) * 0.18;
       const tuftY = this.sampleVisualTerrainHeight(tx, tz, gridCell);
+      const saltF = coastalSaltFactor(tx, tz, tuftY);
       outTufts.push({
         x: tx, y: tuftY - 0.04, z: tz, ry: r() * Math.PI * 2, s: sc,
-        tintR: Math.max(0.6, Math.min(1.18, shade - 0.03 + warm)),
-        tintG: Math.max(0.65, Math.min(1.08, shade + 0.04)),
-        tintB: Math.max(0.55, Math.min(1.15, shade - 0.09 - warm * 0.6)),
+        tintR: Math.max(0.60, Math.min(1.34, shade - 0.03 + warm + 0.24 * saltF)),
+        tintG: Math.max(0.70, Math.min(1.08, shade + 0.04 - 0.10 * saltF)),
+        tintB: Math.max(0.60, Math.min(1.15, shade - 0.09 - warm * 0.6 + 0.04 * saltF)),
         kind,
       });
     };
@@ -5238,8 +5264,13 @@ export class ChunkStreamer {
     const pdata = this.field.getPaddyTerraceData();
     const layout = pdata.layout;
     if (layout.cells.length === 0) return;
+    const parentFloodedIds = new Set<string>();
+    for (let i = 0; i < pdata.solution.subParcels.length; i++) {
+      if (pdata.subParcelFlooded[i]) parentFloodedIds.add(pdata.solution.subParcels[i].parentId);
+    }
     this.p13PaddyPolygons = layout.cells.map((c) => ({
-      x: c.x, z: c.z, halfW: c.widthM * 0.5, halfD: c.depthM * 0.5, water: c.water,
+      x: c.x, z: c.z, halfW: c.widthM * 0.5, halfD: c.depthM * 0.5,
+      water: parentFloodedIds.has(`p_${c.col}_${c.row}`),
     }));
 
     const cellByParent = new Map<string, (typeof layout.cells)[number]>();
@@ -5250,27 +5281,35 @@ export class ChunkStreamer {
       if (arr) arr.push(sp); else subByParent.set(sp.parentId, [sp]);
     }
 
-    // Water planes: flat horizontal subparcel quads (solver waterY = benched target + 0.14)
-    // with flooded flag in vertex alpha and ~25% young-rice emerald variation via vertex colour.
+    // Water/crop planes: flat horizontal subparcel quads (solver waterY lifted
+    // above post-slope-clamp raster max + 0.10 m) with per-leaf flooded flag in
+    // vertex alpha and natural subtropical green/jade crop palette.
     const pos: number[] = [];
     const norm: number[] = [];
     const uv: number[] = [];
     const col: number[] = [];
     const idx: number[] = [];
-    const palette: [number, number, number][] = [
-      [0.17, 0.30, 0.22], [0.22, 0.35, 0.25], [0.38, 0.34, 0.19],
-      [0.26, 0.38, 0.25], [0.18, 0.31, 0.27], [0.42, 0.36, 0.21],
+    const paletteFlooded: [number, number, number][] = [
+      [0.20, 0.34, 0.21], [0.25, 0.39, 0.24], [0.29, 0.41, 0.23],
+      [0.22, 0.37, 0.23], [0.18, 0.33, 0.21], [0.31, 0.40, 0.22],
     ];
-    const youngRice: [number, number, number] = [0.20, 0.42, 0.23];
+    const paletteDry: [number, number, number][] = [
+      [0.25, 0.37, 0.18], [0.30, 0.41, 0.19], [0.22, 0.35, 0.17], [0.33, 0.42, 0.20],
+    ];
+    const youngRice: [number, number, number] = [0.23, 0.44, 0.24];
     const hashParent = (colIdx: number, rowIdx: number): number => {
       let h = Math.imul(colIdx * 374761393 + rowIdx * 668265263, 1274126177);
       h = Math.imul(h ^ (h >>> 13), 1274126177);
       return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
     };
-    let floodedCells = 0;
-    for (const c of layout.cells) if (c.water) floodedCells++;
+    const floodedCells = parentFloodedIds.size;
     const parentTargetAvg = new Map<string, number>();
     for (const [pid, subs] of subByParent) {
+      if (!parentFloodedIds.has(pid)) {
+        const parentCell = cellByParent.get(pid);
+        parentTargetAvg.set(pid, parentCell ? this.field.getTerrainHeight(parentCell.x, parentCell.z) : 250);
+        continue;
+      }
       let sum = 0;
       for (const s of subs) sum += s.groundY;
       parentTargetAvg.set(pid, sum / Math.max(1, subs.length));
@@ -5296,16 +5335,20 @@ export class ChunkStreamer {
     };
 
     let subIdx = 0;
-    for (const sp of pdata.solution.subParcels) {
+    for (let spIndex = 0; spIndex < pdata.solution.subParcels.length; spIndex++) {
+      const sp = pdata.solution.subParcels[spIndex];
       const parent = cellByParent.get(sp.parentId);
       if (!parent) continue;
-      const flood = parent.water ? 1 : 0;
+      const isFloodedLeaf = pdata.subParcelFlooded[spIndex] === 1;
+      if (!isFloodedLeaf) { subIdx++; continue; }
+      const flood = 1;
+      const palette = isFloodedLeaf ? paletteFlooded : paletteDry;
       const rgbParent = palette[Math.floor(parent.hue * palette.length) % palette.length];
-      const isYoung = parent.water && hashParent(parent.col * 7 + 1, parent.row * 11 + 3) < 0.25;
+      const isYoung = isFloodedLeaf && hashParent(parent.col * 7 + 1, parent.row * 11 + 3) < 0.25;
       const rgb: [number, number, number] = isYoung
         ? [youngRice[0], youngRice[1], youngRice[2]]
         : [rgbParent[0], rgbParent[1], rgbParent[2]];
-      const wet = parent.water ? 1.0 : 0.86;
+      const wet = 1.0;
       const waterRgb: [number, number, number] = [rgb[0] * wet, rgb[1] * wet, rgb[2] * wet];
       const c = sp.corners;
       const inset = 0.06;
