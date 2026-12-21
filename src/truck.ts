@@ -2532,6 +2532,7 @@ export class Truck {
 
   /** Phase 7/10 dynamic DynamicTexture player-company decal on cab doors + roof header. */
   buildCompanyDecal(text: string): void {
+    if (this.courierMode) return;
     const clean = (text || "榮聯貨運 RONG-LIAN").trim().slice(0, 28);
     if (!clean || (this.companyDecalMesh && clean === this.companyDecalText)) return;
     if (this.companyDecalMesh) {

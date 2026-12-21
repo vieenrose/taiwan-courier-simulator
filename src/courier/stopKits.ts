@@ -43,39 +43,89 @@ export class ModularCourierStopKits {
   readonly sharedGlowMat: StandardMaterial;
   /** Shared curb decal material for yellow/red/loading-bay strips (1 material!). */
   readonly sharedCurbMat: StandardMaterial;
-  private readonly signTextures: DynamicTexture[] = [];
-  private readonly signMaterials: StandardMaterial[] = [];
+  /** Single shared 1024×1024 sign atlas texture & material covering all 8 stop signs (-6 mats!). */
+  private readonly signAtlasTex: DynamicTexture;
+  private readonly signAtlasMat: StandardMaterial;
+  private nextSignSlot = 0;
+  private readonly SIGN_ATLAS_SLOTS = 8;
+
+  /** Single shared 256×256 solid color swatch atlas texture (1 material, vivid sunlit & indoor colors!). */
+  private readonly kitAtlasTex: DynamicTexture;
+  private readonly kitSwatchIndex = new Map<string, number>();
+  private readonly KIT_GRID = 4; // 4×4 = 16 crisp color swatches
 
   constructor(scene: Scene) {
     this.scene = scene;
 
+    this.kitAtlasTex = new DynamicTexture("courierKit_atlasTex", { width: 256, height: 256 }, scene, false);
+    this.kitAtlasTex.hasAlpha = false;
+    const presetHexes = [
+      "#FFF8EC", "#F06423", "#FF9F1C", "#1E6B4B",
+      "#F4E3B2", "#E8E4DC", "#E9EFEA", "#DED7CA",
+      "#7FAEC2", "#8F6543", "#4E5B66", "#C99F6D",
+      "#D9B96A", "#C4B5A0", "#1E6AA8", "#E2DDD2",
+    ];
+    const kctx = this.kitAtlasTex.getContext() as CanvasRenderingContext2D;
+    presetHexes.forEach((hex, idx) => {
+      this.kitSwatchIndex.set(hex.toUpperCase(), idx);
+      const col = idx % this.KIT_GRID;
+      const row = Math.floor(idx / this.KIT_GRID);
+      kctx.fillStyle = hex;
+      kctx.fillRect(col * 64, row * 64, 64, 64);
+    });
+    this.kitAtlasTex.update(false);
+
     this.sharedKitMat = new StandardMaterial("courierKit_sharedMat", scene);
-    this.sharedKitMat.diffuseColor = Color3.White();
-    this.sharedKitMat.specularColor = new Color3(0.10, 0.10, 0.10);
-    this.sharedKitMat.ambientColor = new Color3(0.38, 0.38, 0.38);
+    this.sharedKitMat.diffuseTexture = this.kitAtlasTex;
+    this.sharedKitMat.emissiveTexture = this.kitAtlasTex;
+    this.sharedKitMat.emissiveColor = new Color3(0.58, 0.58, 0.58);
+    this.sharedKitMat.specularColor = new Color3(0.08, 0.08, 0.08);
+    this.sharedKitMat.backFaceCulling = false;
 
     this.sharedGlowMat = new StandardMaterial("courierKit_glowMat", scene);
     this.sharedGlowMat.diffuseColor = Color3.White();
-    this.sharedGlowMat.emissiveColor = new Color3(0.75, 0.72, 0.65);
+    this.sharedGlowMat.emissiveColor = new Color3(0.92, 0.90, 0.80);
     this.sharedGlowMat.specularColor = new Color3(0, 0, 0);
+    this.sharedGlowMat.disableLighting = true;
 
     this.sharedCurbMat = new StandardMaterial("courierKit_curbMat", scene);
-    this.sharedCurbMat.diffuseColor = Color3.White();
-    this.sharedCurbMat.emissiveColor = new Color3(0.12, 0.12, 0.12);
+    this.sharedCurbMat.diffuseColor = new Color3(0.96, 0.77, 0.19);
+    this.sharedCurbMat.emissiveColor = new Color3(0.75, 0.58, 0.12);
     this.sharedCurbMat.specularColor = new Color3(0, 0, 0);
+    this.sharedCurbMat.disableLighting = true;
+
+    this.signAtlasTex = new DynamicTexture("courierSignAtlasTex", { width: 1024, height: 1024 }, scene, false);
+    this.signAtlasTex.hasAlpha = false;
+    this.signAtlasMat = new StandardMaterial("courierKit_signAtlasMat", scene);
+    this.signAtlasMat.diffuseTexture = this.signAtlasTex;
+    this.signAtlasMat.emissiveTexture = this.signAtlasTex;
+    this.signAtlasMat.emissiveColor = new Color3(0.92, 0.92, 0.92);
+    this.signAtlasMat.specularColor = new Color3(0, 0, 0);
+    this.signAtlasMat.backFaceCulling = false;
+    this.signAtlasMat.disableLighting = true;
   }
 
   private paintColor(mesh: Mesh, hex: string): Mesh {
-    const c = Color3.FromHexString(hex);
-    const count = mesh.getTotalVertices();
-    const cols = new Float32Array(count * 4);
-    for (let i = 0; i < count; i++) {
-      cols[i * 4 + 0] = c.r;
-      cols[i * 4 + 1] = c.g;
-      cols[i * 4 + 2] = c.b;
-      cols[i * 4 + 3] = 1;
+    const key = hex.toUpperCase();
+    let idx = this.kitSwatchIndex.get(key);
+    if (idx === undefined) {
+      // Nearest fallback to keep atlas strictly 16 slots
+      idx = key.includes("F0") || key.includes("E8") || key.includes("F4") ? 1 : key.includes("1E6B") ? 3 : key.includes("8F") ? 9 : key.includes("7F") ? 8 : 0;
     }
-    mesh.setVerticesData("color", cols);
+    const col = idx % this.KIT_GRID;
+    const row = Math.floor(idx / this.KIT_GRID);
+    // Sample squarely inside the 64×64 tile center (avoids bleed!)
+    const u = (col + 0.5) / this.KIT_GRID;
+    const v = 1 - (row + 0.5) / this.KIT_GRID;
+    const uvs = mesh.getVerticesData("uv");
+    if (uvs) {
+      const next = new Float32Array(uvs.length);
+      for (let i = 0; i < uvs.length; i += 2) {
+        next[i] = u;
+        next[i + 1] = v;
+      }
+      mesh.setVerticesData("uv", next);
+    }
     return mesh;
   }
 
@@ -100,32 +150,45 @@ export class ModularCourierStopKits {
     posZ: number,
   ): Mesh {
     const brand = getParodyBrandById(brandId);
-    const tex = new DynamicTexture(`signTex_${titleZh}`, { width: 512, height: 128 }, this.scene, false);
-    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    const slot = this.nextSignSlot % this.SIGN_ATLAS_SLOTS;
+    this.nextSignSlot++;
+    const slotH = 1024 / this.SIGN_ATLAS_SLOTS; // 128 px
+    const y0 = slot * slotH;
+    const ctx = this.signAtlasTex.getContext() as CanvasRenderingContext2D;
+
+    // Draw text right-side-up cleanly inside slot band
+    ctx.save();
+    ctx.translate(0, y0);
     ctx.fillStyle = brand.paletteHex.primaryAccent;
-    ctx.fillRect(0, 0, 512, 128);
+    ctx.fillRect(0, 0, 1024, slotH);
     ctx.fillStyle = brand.paletteHex.secondaryAccent;
-    ctx.fillRect(0, 108, 512, 20);
+    ctx.fillRect(0, 106, 1024, 22);
     ctx.fillStyle = brand.id === "formosa_post" ? "#1E6B4B" : "#FFFFFF";
-    ctx.font = "bold 46px sans-serif";
+    ctx.font = "bold 48px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(titleZh, 256, 58);
-    ctx.font = "bold 24px sans-serif";
-    ctx.fillText(subZh, 256, 94);
-    tex.update(false);
-    this.signTextures.push(tex);
+    ctx.fillText(titleZh, 512, 56);
+    ctx.font = "bold 26px sans-serif";
+    ctx.fillText(subZh, 512, 94);
+    ctx.restore();
+    this.signAtlasTex.update(false);
 
-    const mat = new StandardMaterial(`courierSignMat_${this.signMaterials.length}`, this.scene);
-    mat.diffuseTexture = tex;
-    mat.emissiveTexture = tex;
-    mat.emissiveColor = new Color3(0.45, 0.45, 0.45);
-    mat.specularColor = new Color3(0, 0, 0);
-    this.signMaterials.push(mat);
-
+    // Babylon CreatePlane faces -Z natively! Flip U horizontally ONLY if rotated by PI.
+    // Here we keep rotation.y = 0 so CreatePlane faces outward (-Z) with upright, un-mirrored UVs!
+    const vTop = 1 - slot / this.SIGN_ATLAS_SLOTS;
+    const vBot = 1 - (slot + 1) / this.SIGN_ATLAS_SLOTS;
     const sign = MeshBuilder.CreatePlane("stopFasciaSign", { width, height }, this.scene);
+    const uvs = sign.getVerticesData("uv");
+    if (uvs) {
+      const nextUvs = new Float32Array(uvs.length);
+      for (let i = 0; i < uvs.length; i += 2) {
+        nextUvs[i] = uvs[i]!;
+        nextUvs[i + 1] = uvs[i + 1]! > 0.5 ? vTop : vBot;
+      }
+      sign.setVerticesData("uv", nextUvs);
+    }
     sign.position.set(0, posY, posZ);
-    sign.rotation.y = Math.PI; // face outward toward street (-Z in local stop frame)
-    sign.material = mat;
+    sign.rotation.y = 0;
+    sign.material = this.signAtlasMat;
     sign.parent = parent;
     return sign;
   }
@@ -298,14 +361,22 @@ export class ModularCourierStopKits {
       for (let r = 0; r < 5; r++) {
         const line = MeshBuilder.CreateBox(`sl_gridH_${r}`, { width: 4.5, height: 0.025, depth: 0.03 }, this.scene);
         line.position.set(-0.2, 0.35 + r * 0.40, 1.33);
-        this.paintColor(line, isIbox ? "#F4E3B2" : "#D4CFC3");
+        this.paintColor(line, isIbox ? "#F4E3B2" : "#C4B5A0");
         parts.push(line);
       }
       for (let c = 0; c < 7; c++) {
         const vline = MeshBuilder.CreateBox(`sl_gridV_${c}`, { width: 0.025, height: 2.0, depth: 0.03 }, this.scene);
         vline.position.set(-2.1 + c * 0.65, 1.15, 1.33);
-        this.paintColor(vline, isIbox ? "#F4E3B2" : "#D4CFC3");
+        this.paintColor(vline, isIbox ? "#F4E3B2" : "#C4B5A0");
         parts.push(vline);
+      }
+
+      // Single-column highlight orange doors for visual clarity inside 橘皮智取店
+      for (const doorIdx of [0, 1] as const) {
+        const od = MeshBuilder.CreateBox(`sl_orangeCol_${doorIdx}`, { width: 0.58, height: 1.85, depth: 0.035 }, this.scene);
+        od.position.set(-1.75 + doorIdx * 0.65, 1.15, 1.325);
+        this.paintColor(od, isIbox ? "#D9B96A" : "#F06423");
+        parts.push(od);
       }
 
       // Self-service kiosk touchscreen column
@@ -473,7 +544,8 @@ export class ModularCourierStopKits {
     this.sharedKitMat.dispose();
     this.sharedGlowMat.dispose();
     this.sharedCurbMat.dispose();
-    for (const t of this.signTextures) t.dispose();
-    for (const m of this.signMaterials) m.dispose();
+    this.kitAtlasTex.dispose();
+    this.signAtlasTex.dispose();
+    this.signAtlasMat.dispose();
   }
 }

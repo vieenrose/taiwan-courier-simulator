@@ -101,10 +101,25 @@ export class OnFootController {
     this.avatarRoot = new TransformNode("courierAvatarRoot", scene);
     this.avatarRoot.setEnabled(false);
 
+    // Single shared vertex-colored material across capsule, cap, trolley & held carton (-2 mats!)
     this.vestMat = new StandardMaterial("courier_avatarMat", scene);
-    this.vestMat.diffuseColor = Color3.FromHexString("#1F6E58"); // 山貓宅急送 emerald uniform vest
+    this.vestMat.diffuseColor = Color3.FromHexString("#2A8C6E");
+    this.vestMat.emissiveColor = new Color3(0.14, 0.34, 0.26);
     this.vestMat.specularColor = new Color3(0.08, 0.08, 0.08);
-    this.vestMat.ambientColor = new Color3(0.35, 0.35, 0.35);
+    this.vestMat.disableLighting = false;
+
+    const paintVtx = (mesh: Mesh, hex: string) => {
+      const c = Color3.FromHexString(hex);
+      const n = mesh.getTotalVertices();
+      const buf = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) {
+        buf[i * 4 + 0] = c.r;
+        buf[i * 4 + 1] = c.g;
+        buf[i * 4 + 2] = c.b;
+        buf[i * 4 + 3] = 1;
+      }
+      mesh.setVerticesData("color", buf);
+    };
 
     this.capsuleMesh = MeshBuilder.CreateCapsule(
       "courierCapsule",
@@ -116,21 +131,20 @@ export class OnFootController {
       },
       scene,
     );
+    paintVtx(this.capsuleMesh, "#1F6E58"); // 山貓宅急送 emerald uniform vest
     this.capsuleMesh.position.y = COURIER_CAPSULE_SPEC.heightM * 0.5;
     this.capsuleMesh.material = this.vestMat;
     this.capsuleMesh.parent = this.avatarRoot;
     this.capsuleMesh.isPickable = false;
 
-    const headMat = new StandardMaterial("courier_capMat", scene);
-    headMat.diffuseColor = Color3.FromHexString("#E8A328"); // marigold courier cap
-    headMat.ambientColor = new Color3(0.35, 0.35, 0.35);
     this.headMesh = MeshBuilder.CreateBox(
       "courierCap",
       { width: 0.24, height: 0.14, depth: 0.30 },
       scene,
     );
+    paintVtx(this.headMesh, "#E8A328"); // marigold courier cap
     this.headMesh.position.set(0, COURIER_CAPSULE_SPEC.heightM - 0.05, 0.04);
-    this.headMesh.material = headMat;
+    this.headMesh.material = this.vestMat;
     this.headMesh.parent = this.avatarRoot;
     this.headMesh.isPickable = false;
 
@@ -139,15 +153,13 @@ export class OnFootController {
     this.carryAnchor.parent = this.avatarRoot;
     this.carryAnchor.position.set(0.18, 1.05, 0.44);
 
-    const boxMat = new StandardMaterial("courier_heldBoxMat", scene);
-    boxMat.diffuseColor = Color3.FromHexString("#C99F6D");
-    boxMat.ambientColor = new Color3(0.35, 0.35, 0.35);
     this.heldBoxMesh = MeshBuilder.CreateBox(
       "courierHeldParcel",
       { width: 0.32, height: 0.24, depth: 0.34 },
       scene,
     );
-    this.heldBoxMesh.material = boxMat;
+    paintVtx(this.heldBoxMesh, "#C99F6D");
+    this.heldBoxMesh.material = this.vestMat;
     this.heldBoxMesh.parent = this.carryAnchor;
     this.heldBoxMesh.setEnabled(false);
 
@@ -160,6 +172,7 @@ export class OnFootController {
       { width: 0.44, height: 0.05, depth: 0.72 },
       scene,
     );
+    paintVtx(deck, "#2E71B0");
     deck.material = this.vestMat;
     deck.parent = this.trolleyVisual;
     const handle = MeshBuilder.CreateBox(
@@ -167,8 +180,9 @@ export class OnFootController {
       { width: 0.42, height: 0.80, depth: 0.04 },
       scene,
     );
+    paintVtx(handle, "#E8A328");
     handle.position.set(0, 0.42, -0.34);
-    handle.material = headMat;
+    handle.material = this.vestMat;
     handle.parent = this.trolleyVisual;
     this.trolleyVisual.setEnabled(false);
   }

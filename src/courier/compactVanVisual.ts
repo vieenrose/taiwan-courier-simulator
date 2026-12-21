@@ -139,9 +139,15 @@ function paintParodyLiveryAtlas(tex: DynamicTexture, brandId: ParodyBrandId): vo
   }
   ctx.restore();
 
+  // Clean sand-ivory van base with crisp lower sill stripe + un-mirrored parody badge
+  // (CreateBox side faces invert U on +X, so flip text horizontally once for crisp left-to-right readability!)
+  ctx.save();
+  ctx.translate(W, 0);
+  ctx.scale(-1, 1);
+
   // Parody brand emblem circle (safe geometric badge)
   ctx.save();
-  ctx.translate(640, 360);
+  ctx.translate(384, 360);
   ctx.fillStyle = brand.paletteHex.primaryAccent;
   ctx.beginPath();
   ctx.arc(0, 0, 74, 0, Math.PI * 2);
@@ -163,12 +169,10 @@ function paintParodyLiveryAtlas(tex: DynamicTexture, brandId: ParodyBrandId): vo
   ctx.font = "bold 76px sans-serif";
   ctx.textAlign = "center";
   ctx.fillText(brand.zhName.split(" / ")[0]!, 512, 505);
-  ctx.fillStyle =
-    brand.id === "formosa_post" || brand.id === "tung_jung"
-      ? brand.paletteHex.primaryAccent
-      : brand.paletteHex.primaryAccent;
+  ctx.fillStyle = brand.paletteHex.primaryAccent;
   ctx.font = "bold 34px sans-serif";
   ctx.fillText(brand.enName.toUpperCase(), 512, 560);
+  ctx.restore();
 
   // Subtle horizontal panel seam lines
   ctx.strokeStyle = "rgba(0,0,0,0.16)";
@@ -263,15 +267,18 @@ export function buildCompactVanVisual(
 
   const liveryMat = new StandardMaterial("compactVan_liveryMat", scene);
   liveryMat.diffuseTexture = liveryTex;
-  liveryMat.specularColor = new Color3(0.28, 0.28, 0.30);
+  liveryMat.emissiveTexture = liveryTex;
+  liveryMat.emissiveColor = new Color3(0.38, 0.38, 0.38);
+  liveryMat.specularColor = new Color3(0.24, 0.24, 0.26);
   liveryMat.specularPower = 38;
-  liveryMat.ambientColor = new Color3(0.35, 0.35, 0.35);
+  liveryMat.ambientColor = new Color3(0.55, 0.55, 0.55);
 
   const trimMat = new StandardMaterial("compactVan_trimMat", scene);
   trimMat.diffuseColor = Color3.White();
+  trimMat.emissiveColor = new Color3(0.26, 0.26, 0.26);
   trimMat.specularColor = new Color3(0.16, 0.16, 0.18);
   trimMat.specularPower = 24;
-  trimMat.ambientColor = new Color3(0.28, 0.28, 0.28);
+  trimMat.ambientColor = new Color3(0.45, 0.45, 0.45);
 
   const glassMat = new StandardMaterial("compactVan_glassMat", scene);
   glassMat.diffuseColor = new Color3(0.14, 0.22, 0.26);
@@ -663,8 +670,9 @@ export function buildCompactVanVisual(
   cartonMaster.parent = root;
   const cartonMat = new StandardMaterial("compactVan_cartonMat", scene);
   cartonMat.diffuseColor = Color3.White();
+  cartonMat.emissiveColor = new Color3(0.34, 0.30, 0.25);
   cartonMat.specularColor = new Color3(0.06, 0.06, 0.06);
-  cartonMat.ambientColor = new Color3(0.32, 0.32, 0.32);
+  cartonMat.ambientColor = new Color3(0.45, 0.45, 0.45);
   cartonMaster.material = cartonMat;
   const cartonMatBuf = new Float32Array(MAX_CARGO_SLOTS * 16);
   const cartonColorBuf = new Float32Array(MAX_CARGO_SLOTS * 4);

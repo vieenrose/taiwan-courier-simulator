@@ -321,7 +321,7 @@ async function init(): Promise<void> {
     }
     if (session.started) {
       courier.setHudVisible(true);
-      courier.stepFrame(rawDt, keys, cameraRig.camera as never);
+      courier.stepFrame(rawDt, keys, cameraRig.camera as never, cameraRig.hasOverride());
     }
 
     fpsFrames++;

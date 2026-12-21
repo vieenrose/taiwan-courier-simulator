@@ -69,13 +69,13 @@ const STOP_DEPOT_BINDINGS: readonly {
   readonly realDepotId: string;
   readonly curbZoneType: CurbZoneType;
 }[] = [
-  { edgeId: "e_conn_north_hualien", edgeFrac: 0.88, lateralOffsetM: -13, realDepotId: "DEPOT-HL-LYNX-MEILUN", curbZoneType: "loading_bay" },
-  { edgeId: "e_ta9_guangfu_ruisui", edgeFrac: 0.14, lateralOffsetM: 11, realDepotId: "DEPOT-GF-POST-SUGARMILL", curbZoneType: "yellow_line" },
-  { edgeId: "e_ta9_guangfu_ruisui", edgeFrac: 0.24, lateralOffsetM: -10, realDepotId: "DEPOT-GF-LYNX-SAT", curbZoneType: "yellow_line" },
-  { edgeId: "e_ta9_guangfu_ruisui", edgeFrac: 0.32, lateralOffsetM: 10, realDepotId: "DEPOT-GF-LYNX-SAT", curbZoneType: "yellow_line" },
-  { edgeId: "e_guangfu_cross_w", edgeFrac: 0.55, lateralOffsetM: 9.5, realDepotId: "LOCKER-GF-ZHONGSHAN", curbZoneType: "cvs_lot" },
-  { edgeId: "e_yuli_cross_w", edgeFrac: 0.72, lateralOffsetM: 9.5, realDepotId: "LOCKER-YL-ZHONGSHAN", curbZoneType: "cvs_lot" },
-  { edgeId: "e_yuli_cross_w", edgeFrac: 0.48, lateralOffsetM: -10.5, realDepotId: "DEPOT-YL-LYNX-ZHONGHUA", curbZoneType: "loading_bay" },
+  { edgeId: "e_conn_north_hualien", edgeFrac: 0.62, lateralOffsetM: -13, realDepotId: "DEPOT-HL-LYNX-MEILUN", curbZoneType: "loading_bay" },
+  { edgeId: "e_ta9_guangfu_ruisui", edgeFrac: 0.22, lateralOffsetM: 12, realDepotId: "DEPOT-GF-POST-SUGARMILL", curbZoneType: "yellow_line" },
+  { edgeId: "e_ta9_guangfu_ruisui", edgeFrac: 0.34, lateralOffsetM: -12, realDepotId: "DEPOT-GF-LYNX-SAT", curbZoneType: "yellow_line" },
+  { edgeId: "e_ta9_guangfu_ruisui", edgeFrac: 0.44, lateralOffsetM: 12, realDepotId: "DEPOT-GF-LYNX-SAT", curbZoneType: "yellow_line" },
+  { edgeId: "e_guangfu_cross_w", edgeFrac: 0.55, lateralOffsetM: 10.5, realDepotId: "LOCKER-GF-ZHONGSHAN", curbZoneType: "cvs_lot" },
+  { edgeId: "e_yuli_cross_w", edgeFrac: 0.72, lateralOffsetM: 10.5, realDepotId: "LOCKER-YL-ZHONGSHAN", curbZoneType: "cvs_lot" },
+  { edgeId: "e_yuli_cross_w", edgeFrac: 0.45, lateralOffsetM: -11.5, realDepotId: "DEPOT-YL-LYNX-ZHONGHUA", curbZoneType: "loading_bay" },
 ];
 
 export class CourierManager {
@@ -408,7 +408,7 @@ export class CourierManager {
   }
 
   /** Step distance culling (>120 m), curb parking judge, on-foot motion & PDA scanner each frame. */
-  stepFrame(dt: number, keys: Set<string>, camera: { position: { x: number; y: number; z: number }; setTarget: (v: never) => void; fov: number }): void {
+  stepFrame(dt: number, keys: Set<string>, camera: { position: { x: number; y: number; z: number }; setTarget: (v: never) => void; fov: number }, skipCameraApply = false): void {
     const safeDt = Math.max(0, Math.min(0.05, dt));
     const px = this.onFoot.isOnFoot() ? this.onFoot.state.playerPosition.x : this.truck.x;
     const pz = this.onFoot.isOnFoot() ? this.onFoot.state.playerPosition.z : this.truck.z;
@@ -464,11 +464,13 @@ export class CourierManager {
         interactables: this.buildInteractables(),
         getGroundHeight: (x, z) => this.world.getGroundHeight(x, z),
       });
-      this.onFoot.applyToCamera(
-        camera as never,
-        { x: this.truck.x, y: this.truck.y, z: this.truck.z },
-        this.truck.yaw,
-      );
+      if (!skipCameraApply) {
+        this.onFoot.applyToCamera(
+          camera as never,
+          { x: this.truck.x, y: this.truck.y, z: this.truck.z },
+          this.truck.yaw,
+        );
+      }
     }
 
     // 4. Optional active barcode scanner hold
@@ -583,7 +585,15 @@ export class CourierManager {
     return {
       heavyCoeRigCount: () => this.truck.heavyCoeRigCount,
       depotIds: () => this.snappedDepots.map((d) => d.id),
-      stops: () => this.stops.map((s) => ({ stopId: s.stopId, realDepotId: s.realDepotId, archetype: s.archetype, townZh: s.townZh, position: s.position })),
+      stops: () => this.stops.map((s) => ({
+        stopId: s.stopId,
+        realDepotId: s.realDepotId,
+        archetype: s.archetype,
+        townZh: s.townZh,
+        position: s.position,
+        roadYawRad: s.roadYawRad,
+        visualYawRad: s.roadYawRad + (s.position.x > 0 ? Math.PI * 0.5 : -Math.PI * 0.5),
+      })),
       teleportToStop: (idx: number) => this.teleportToStop(idx),
       setParodyBrand: (b: ParodyBrandId) => this.setParodyBrand(b),
       setDoor: (id: CargoDoorId, ratio: number) => this.setVanDoorImmediate(id, ratio),
