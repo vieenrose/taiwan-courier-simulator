@@ -1,0 +1,932 @@
+/**
+ * East-Taiwan B2C Courier M2.1 Multi-Tier Fleet Visual Builders:
+ * - Tier 0 125cc Commercial Scooter (`國民商用機車` — 東華郵務 / 網速配)
+ * - Tier 2A 3.5t–5t Dry Box Truck (Hino 300 / Canter cab-over, <= 6.0 m)
+ * - Tier 2B 5t Dual-Zone Reefer (nose-mount refrigeration pod, dual-temp LED badge)
+ * - 3-Piece 4-State Hydraulic Tail-Lift (`STOWED -> UNFOLDED_LEVEL -> LOWERED_GROUND -> RAISED_BED`)
+ * - Thin-Instanced Steel-Wire Roll Cages (`物流籠車`, <= 2 active exterior cages per apron)
+ *
+ * Strictly shares existing `CompactVanVisual` PBR materials (`trimMat`, `glassMat`, `lampMat`,
+ * `blinkMat`, `brakeMat`, `cartonMat`) + `getContactBlobMaterial(scene)` + 1 shared
+ * `fleetLiveryMat` (**<= +1 mat total** over M2.0's 71 mats, zero heavy COE rigs!).
+ */
+
+import {
+  Color3,
+  DynamicTexture,
+  Mesh,
+  MeshBuilder,
+  Scene,
+  StandardMaterial,
+  TransformNode,
+  type AbstractMesh,
+} from "@babylonjs/core";
+import { getContactBlobMaterial } from "../textures";
+import {
+  M2_PARODY_BRANDS,
+  type FleetVehicleTier,
+  type HydraulicTailLiftStatus,
+  type SafeParodyBrandId,
+} from "./m2/index.ts";
+
+export interface SharedFleetMaterials {
+  readonly trimMat: StandardMaterial;
+  readonly glassMat: StandardMaterial;
+  readonly lampMat: StandardMaterial;
+  readonly blinkMat: StandardMaterial;
+  readonly brakeMat: StandardMaterial;
+  readonly cartonMat: StandardMaterial;
+}
+
+export interface Tier0ScooterVisual {
+  readonly root: TransformNode;
+  readonly bodyBankNode: TransformNode;
+  readonly steerPivot: TransformNode;
+  readonly trunkLidPivot: TransformNode;
+  readonly footboardParcel: Mesh;
+  readonly wheelMeshes: readonly AbstractMesh[];
+  readonly shadowCasters: readonly AbstractMesh[];
+  readonly setBankAngle: (rad: number) => void;
+  readonly setTrunkOpen: (openRatio01: number) => void;
+  readonly setFootboardParcelVisible: (visible: boolean) => void;
+  readonly setSteeringAndSpin: (steerRad: number, spinRad: number) => void;
+  readonly dispose: () => void;
+}
+
+export interface Tier2TruckVisual {
+  readonly tier: "TIER_2A_BOX_3T5" | "TIER_2B_REEFER_DUAL";
+  readonly root: TransformNode;
+  readonly rearLeftDoorPivot: TransformNode;
+  readonly rearRightDoorPivot: TransformNode;
+  readonly curbDoorPivot: TransformNode;
+  readonly tailLiftArmPivot: TransformNode;
+  readonly tailLiftPlatformPivot: TransformNode;
+  readonly tailLiftVerticalNode: TransformNode;
+  readonly wheelMeshes: readonly AbstractMesh[];
+  readonly shadowCasters: readonly AbstractMesh[];
+  readonly syncTailLift: (status: HydraulicTailLiftStatus) => void;
+  readonly setRearDoorsOpen: (openRatio01: number) => void;
+  readonly setCurbDoorOpen: (openRatio01: number) => void;
+  readonly setDualTempText: (frozenC: number, chilledC: number) => void;
+  readonly setSteeringAndSpin: (steerRad: number, spinRad: number) => void;
+  readonly dispose: () => void;
+}
+
+export interface RollCageVisualSet {
+  readonly root: TransformNode;
+  readonly syncCages: (
+    poses: readonly {
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      brakeLatched: boolean;
+      hasColdTotes: boolean;
+    }[],
+  ) => void;
+  readonly dispose: () => void;
+}
+
+export const TIER_WHEEL_RADIUS_M: Readonly<Record<FleetVehicleTier, number>> = {
+  TIER_0_SCOOTER_125: 0.22,
+  TIER_1_COMPACT_VAN: 0.308,
+  TIER_2A_BOX_3T5: 0.365,
+  TIER_2B_REEFER_DUAL: 0.365,
+};
+
+function vtxColor(mesh: Mesh, hex: string): Mesh {
+  const c = Color3.FromHexString(hex);
+  const n = mesh.getTotalVertices();
+  const buf = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    buf[i * 4 + 0] = c.r;
+    buf[i * 4 + 1] = c.g;
+    buf[i * 4 + 2] = c.b;
+    buf[i * 4 + 3] = 1;
+  }
+  mesh.setVerticesData("color", buf);
+  return mesh;
+}
+
+function merge(parts: Mesh[], name: string): Mesh {
+  const m = Mesh.MergeMeshes(
+    parts.filter((p) => p.getTotalVertices() > 0),
+    true,
+    true,
+    undefined,
+    false,
+    false,
+  );
+  if (!m) throw new Error(`fleetVehicles: failed to merge ${name}`);
+  m.name = name;
+  m.receiveShadows = true;
+  return m;
+}
+
+function paintBoxTruckLiveryAtlas(
+  tex: DynamicTexture,
+  brandId: SafeParodyBrandId,
+  isReefer: boolean,
+  frozenC = -18.0,
+  chilledC = 3.5,
+): void {
+  const brand = M2_PARODY_BRANDS[brandId];
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  const W = 1024, H = 512;
+  ctx.fillStyle = isReefer ? "#F8FAFC" : brand.primaryHex;
+  ctx.fillRect(0, 0, W, H);
+
+  // Left half (u: 0..0.5): Side cargo box livery
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, 512, H);
+  ctx.clip();
+  ctx.fillStyle = isReefer ? "#F4F8FB" : brand.primaryHex;
+  ctx.fillRect(0, 0, 512, H);
+  ctx.fillStyle = isReefer ? "#0369A1" : brand.accentHex;
+  ctx.fillRect(0, 392, 512, 120);
+  ctx.fillStyle = isReefer ? "#38BDF8" : "#F4C430";
+  ctx.fillRect(0, 370, 512, 24);
+  if (isReefer) {
+    // Dual-zone frozen/chilled graphic wave + badge
+    ctx.fillStyle = "#0EA5E9";
+    ctx.fillRect(0, 0, 512, 34);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 20px sans-serif";
+    ctx.fillText(`❄ 雙溫冷鏈  冷凍 ${frozenC.toFixed(1)}°C ｜ 冷藏 +${chilledC.toFixed(1)}°C`, 20, 24);
+  }
+  ctx.fillStyle = isReefer ? "#0C4A6E" : brand.accentHex;
+  ctx.beginPath();
+  ctx.arc(82, 212, 42, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = "bold 40px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(brand.nameZhTw.slice(0, 1), 82, 214);
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#1E293B";
+  ctx.font = "bold 48px sans-serif";
+  ctx.fillText(brand.nameZhTw, 140, 204);
+  ctx.fillStyle = isReefer ? "#0284C7" : brand.accentHex;
+  ctx.font = "bold 22px sans-serif";
+  ctx.fillText(brand.nameEn.toUpperCase(), 142, 246);
+  ctx.restore();
+
+  // Right half (u: 0.5..1.0): Rear barn doors + solid cab paint band + dual-temp LED badge
+  ctx.save();
+  ctx.translate(512, 0);
+  ctx.fillStyle = isReefer ? "#F8FAFC" : brand.primaryHex;
+  ctx.fillRect(0, 0, 512, H);
+  // Upper-right solid base paint swatch for cab/roof (u: 0.52..0.98, v: 0.02..0.32)
+  ctx.fillStyle = isReefer ? "#EBF3F8" : "#F5F7FA";
+  ctx.fillRect(0, 0, 512, 170);
+  // Rear door graphic (bottom-right)
+  ctx.fillStyle = isReefer ? "#0369A1" : brand.accentHex;
+  ctx.fillRect(0, 398, 512, 114);
+  ctx.fillStyle = "#0F172A";
+  ctx.fillRect(108, 198, 296, 68);
+  ctx.fillStyle = "#38BDF8";
+  ctx.font = "bold 28px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(
+    isReefer ? `${frozenC.toFixed(1)}°C | +${chilledC.toFixed(1)}°C` : "5T 營業用小貨車",
+    256,
+    240,
+  );
+  ctx.fillStyle = "#1E293B";
+  ctx.font = "bold 42px sans-serif";
+  ctx.fillText(brand.nameZhTw, 256, 326);
+  // Taiwan plate
+  ctx.fillStyle = "#F8FAFC";
+  ctx.fillRect(162, 424, 188, 62);
+  ctx.strokeStyle = "#1E293B";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(162, 424, 188, 62);
+  ctx.fillStyle = "#0F172A";
+  ctx.font = "bold 30px monospace";
+  ctx.fillText(isReefer ? "KLC-2088" : "KLC-2035", 256, 466);
+  ctx.restore();
+
+  tex.update(false);
+}
+
+function mapBoxUvRegion(mesh: Mesh, u0: number, u1: number, v0: number, v1: number): Mesh {
+  const uvs = mesh.getVerticesData("uv");
+  if (!uvs) return mesh;
+  const out = new Float32Array(uvs.length);
+  for (let i = 0; i < uvs.length; i += 2) {
+    out[i] = u0 + uvs[i]! * (u1 - u0);
+    out[i + 1] = v0 + uvs[i + 1]! * (v1 - v0);
+  }
+  mesh.setVerticesData("uv", out);
+  return mesh;
+}
+
+function mapSideLiveryHalf(mesh: Mesh, zMin: number, zMax: number, yMin: number, yMax: number, cy = 0, cz = 0): Mesh {
+  const pos = mesh.getVerticesData("position");
+  const norm = mesh.getVerticesData("normal");
+  const uvs = mesh.getVerticesData("uv");
+  if (!pos || !norm || !uvs) return mesh;
+  const out = new Float32Array(uvs.length);
+  const zSpan = Math.max(0.01, zMax - zMin);
+  const ySpan = Math.max(0.01, yMax - yMin);
+  for (let i = 0; i < pos.length / 3; i++) {
+    const nx = norm[i * 3]!;
+    const py = pos[i * 3 + 1]! + cy;
+    const pz = pos[i * 3 + 2]! + cz;
+    if (Math.abs(nx) > 0.7) {
+      const un = nx > 0 ? (pz - zMin) / zSpan : (zMax - pz) / zSpan;
+      const vn = 1 - (py - yMin) / ySpan;
+      out[i * 2] = 0.008 + Math.max(0, Math.min(1, un)) * 0.484;
+      out[i * 2 + 1] = 0.01 + Math.max(0, Math.min(1, vn)) * 0.98;
+    } else {
+      // Solid clean cab/box paint swatch on top/front/edges
+      out[i * 2] = 0.75;
+      out[i * 2 + 1] = 0.16;
+    }
+  }
+  mesh.setVerticesData("uv", out);
+  return mesh;
+}
+
+function buildWheelTemplate(
+  scene: Scene,
+  name: string,
+  radius: number,
+  width: number,
+  rimDiam: number,
+  trimMat: StandardMaterial,
+): Mesh {
+  const tire = vtxColor(
+    MeshBuilder.CreateCylinder(`${name}_tire`, { diameter: radius * 2, height: width, tessellation: 18 }, scene),
+    "#1B1F23",
+  );
+  tire.rotation.z = Math.PI / 2;
+  tire.bakeCurrentTransformIntoVertices();
+
+  const shoulderL = vtxColor(
+    MeshBuilder.CreateTorus(`${name}_sL`, { diameter: radius * 1.62, thickness: width * 0.46, tessellation: 18 }, scene),
+    "#23282D",
+  );
+  shoulderL.rotation.z = Math.PI / 2;
+  shoulderL.position.x = -width * 0.34;
+  shoulderL.bakeCurrentTransformIntoVertices();
+
+  const shoulderR = vtxColor(
+    MeshBuilder.CreateTorus(`${name}_sR`, { diameter: radius * 1.62, thickness: width * 0.46, tessellation: 18 }, scene),
+    "#23282D",
+  );
+  shoulderR.rotation.z = Math.PI / 2;
+  shoulderR.position.x = width * 0.34;
+  shoulderR.bakeCurrentTransformIntoVertices();
+
+  const rim = vtxColor(
+    MeshBuilder.CreateCylinder(`${name}_rim`, { diameter: rimDiam, height: width + 0.03, tessellation: 14 }, scene),
+    "#DCE3E8",
+  );
+  rim.rotation.z = Math.PI / 2;
+  rim.bakeCurrentTransformIntoVertices();
+
+  const hub = vtxColor(
+    MeshBuilder.CreateCylinder(`${name}_hub`, { diameter: rimDiam * 0.42, height: width + 0.05, tessellation: 10 }, scene),
+    "#2E353B",
+  );
+  hub.rotation.z = Math.PI / 2;
+  hub.bakeCurrentTransformIntoVertices();
+
+  const m = merge([tire, shoulderL, shoulderR, rim, hub], name);
+  m.material = trimMat;
+  m.setEnabled(false);
+  return m;
+}
+
+export class FleetVisualManager {
+  readonly scene: Scene;
+  readonly sharedMats: SharedFleetMaterials;
+  readonly fleetLiveryTex: DynamicTexture;
+  readonly fleetLiveryMat: StandardMaterial;
+  readonly scooter: Tier0ScooterVisual;
+  readonly boxTruck2A: Tier2TruckVisual;
+  readonly reeferTruck2B: Tier2TruckVisual;
+  readonly rollCages: RollCageVisualSet;
+
+  constructor(scene: Scene, parent: TransformNode, sharedMats: SharedFleetMaterials) {
+    this.scene = scene;
+    this.sharedMats = sharedMats;
+
+    // Single shared fleet livery material (+1 mat total for ALL Tier 2A/2B trucks!)
+    this.fleetLiveryTex = new DynamicTexture("fleetLiveryTex", { width: 1024, height: 512 }, scene, false);
+    this.fleetLiveryTex.hasAlpha = false;
+    paintBoxTruckLiveryAtlas(this.fleetLiveryTex, "lynx_home", true);
+
+    this.fleetLiveryMat = new StandardMaterial("fleet_liveryMat", scene);
+    this.fleetLiveryMat.diffuseTexture = this.fleetLiveryTex;
+    this.fleetLiveryMat.emissiveTexture = this.fleetLiveryTex;
+    this.fleetLiveryMat.emissiveColor = new Color3(0.42, 0.42, 0.42);
+    this.fleetLiveryMat.specularColor = new Color3(0.28, 0.28, 0.30);
+    this.fleetLiveryMat.specularPower = 44;
+
+    this.scooter = this.buildTier0Scooter(parent);
+    this.boxTruck2A = this.buildTier2Truck(parent, "TIER_2A_BOX_3T5", "wind_grid");
+    this.reeferTruck2B = this.buildTier2Truck(parent, "TIER_2B_REEFER_DUAL", "lynx_home");
+    this.rollCages = this.buildRollCagePool();
+
+    this.scooter.root.setEnabled(false);
+    this.boxTruck2A.root.setEnabled(false);
+    this.reeferTruck2B.root.setEnabled(false);
+  }
+
+  private buildTier0Scooter(parent: TransformNode): Tier0ScooterVisual {
+    const root = new TransformNode("tier0ScooterRoot", this.scene);
+    root.parent = parent;
+    const bodyBankNode = new TransformNode("sc_bankNode", this.scene);
+    bodyBankNode.parent = root;
+
+    const r = TIER_WHEEL_RADIUS_M.TIER_0_SCOOTER_125; // 0.22 m
+    const trim = this.sharedMats.trimMat;
+
+    // Scooter chassis / fairing / footboard / seat / rear rack (1 merged draw call!)
+    const parts: Mesh[] = [];
+    // Flat step-through footboard (`腳踏板載貨`)
+    const board = vtxColor(MeshBuilder.CreateBox("sc0_board", { width: 0.42, height: 0.08, depth: 0.62 }, this.scene), "#242A30");
+    board.position.set(0, 0.26, 0.14);
+    parts.push(board);
+    // Front leg-shield fairing (東華郵務 jade green parody livery!)
+    const shield = vtxColor(MeshBuilder.CreateBox("sc0_shield", { width: 0.50, height: 0.66, depth: 0.26 }, this.scene), "#1E6B4B");
+    shield.position.set(0, 0.56, 0.50);
+    shield.rotation.x = -0.18;
+    parts.push(shield);
+    const mudguard = vtxColor(MeshBuilder.CreateBox("sc0_fender", { width: 0.20, height: 0.12, depth: 0.42 }, this.scene), "#1E6B4B");
+    mudguard.position.set(0, 0.36, 0.64);
+    parts.push(mudguard);
+    // Under-seat body + side panels
+    const rearBody = vtxColor(MeshBuilder.CreateBox("sc0_body", { width: 0.44, height: 0.36, depth: 0.72 }, this.scene), "#1E6B4B");
+    rearBody.position.set(0, 0.48, -0.28);
+    parts.push(rearBody);
+    const seat = vtxColor(MeshBuilder.CreateBox("sc0_seat", { width: 0.36, height: 0.13, depth: 0.66 }, this.scene), "#1C2126");
+    seat.position.set(0, 0.71, -0.24);
+    parts.push(seat);
+    // Gold/white reflective accent stripe
+    const stripe = vtxColor(MeshBuilder.CreateBox("sc0_stripe", { width: 0.46, height: 0.06, depth: 0.68 }, this.scene), "#F4E3B2");
+    stripe.position.set(0, 0.48, -0.28);
+    parts.push(stripe);
+    // Sealed 6-slot rear FRP insulated trunk base (`<= 30 kg`)
+    const trunkBase = vtxColor(MeshBuilder.CreateBox("sc0_trunkBase", { width: 0.48, height: 0.38, depth: 0.46 }, this.scene), "#165C40");
+    trunkBase.position.set(0, 0.94, -0.78);
+    parts.push(trunkBase);
+    const trunkRack = vtxColor(MeshBuilder.CreateBox("sc0_rack", { width: 0.40, height: 0.04, depth: 0.38 }, this.scene), "#94A3B8");
+    trunkRack.position.set(0, 0.73, -0.78);
+    parts.push(trunkRack);
+    // Kickstand (`側柱`) resting near ground
+    const stand = vtxColor(MeshBuilder.CreateCylinder("sc0_stand", { diameter: 0.032, height: 0.32, tessellation: 8 }, this.scene), "#64748B");
+    stand.position.set(-0.22, 0.14, -0.05);
+    stand.rotation.z = 0.34;
+    parts.push(stand);
+
+    const bodyMesh = merge(parts, "tier0Scooter_body");
+    bodyMesh.material = trim;
+    bodyMesh.parent = bodyBankNode;
+
+    // Hinged rear FRP trunk lid (animates upward for loading/unloading!)
+    const trunkLidPivot = new TransformNode("sc0_trunkLidPivot", this.scene);
+    trunkLidPivot.parent = bodyBankNode;
+    trunkLidPivot.position.set(0, 1.13, -0.55);
+    const lid = vtxColor(MeshBuilder.CreateBox("sc0_trunkLid", { width: 0.50, height: 0.06, depth: 0.48 }, this.scene), "#F4E3B2");
+    lid.position.set(0, 0.03, -0.23);
+    lid.material = trim;
+    lid.parent = trunkLidPivot;
+
+    // Handlebar steering fork pivot + mirrors + headlamp
+    const steerPivot = new TransformNode("sc0_steerPivot", this.scene);
+    steerPivot.parent = bodyBankNode;
+    steerPivot.position.set(0, 0.92, 0.48);
+    const hParts: Mesh[] = [];
+    const bar = vtxColor(MeshBuilder.CreateCylinder("sc0_bar", { diameter: 0.045, height: 0.68, tessellation: 8 }, this.scene), "#242A30");
+    bar.rotation.z = Math.PI / 2;
+    hParts.push(bar);
+    const cowl = vtxColor(MeshBuilder.CreateBox("sc0_cowl", { width: 0.34, height: 0.22, depth: 0.22 }, this.scene), "#1E6B4B");
+    cowl.position.set(0, 0.02, 0.04);
+    hParts.push(cowl);
+    for (const sx of [-0.26, 0.26] as const) {
+      const stalk = vtxColor(MeshBuilder.CreateCylinder(`sc0_ms_${sx}`, { diameter: 0.02, height: 0.22, tessellation: 6 }, this.scene), "#64748B");
+      stalk.position.set(sx, 0.14, -0.02);
+      stalk.rotation.z = sx > 0 ? -0.32 : 0.32;
+      hParts.push(stalk);
+      const mir = vtxColor(MeshBuilder.CreateBox(`sc0_m_${sx}`, { width: 0.12, height: 0.075, depth: 0.03 }, this.scene), "#1F2429");
+      mir.position.set(sx * 1.24, 0.24, -0.02);
+      hParts.push(mir);
+    }
+    const hMerged = merge(hParts, "tier0Scooter_handlebar");
+    hMerged.material = trim;
+    hMerged.parent = steerPivot;
+
+    const headLamp = MeshBuilder.CreateBox("sc0_hl", { width: 0.18, height: 0.11, depth: 0.05 }, this.scene);
+    headLamp.position.set(0, 0.0, 0.15);
+    headLamp.material = this.sharedMats.lampMat;
+    headLamp.parent = steerPivot;
+
+    const tailLamp = MeshBuilder.CreateBox("sc0_tl", { width: 0.22, height: 0.09, depth: 0.04 }, this.scene);
+    tailLamp.position.set(0, 0.62, -0.66);
+    tailLamp.material = this.sharedMats.brakeMat;
+    tailLamp.parent = bodyBankNode;
+
+    // Front footboard S90 parcel slot (`腳踏板載貨`)
+    const footboardParcel = vtxColor(MeshBuilder.CreateBox("sc0_footParcel", { width: 0.34, height: 0.28, depth: 0.34 }, this.scene), "#C89B64");
+    footboardParcel.position.set(0, 0.44, 0.16);
+    footboardParcel.material = this.sharedMats.cartonMat;
+    footboardParcel.parent = bodyBankNode;
+
+    // 2 Rotating Wheels seated strictly flush at y = 0.000 m!
+    const wTemplate = buildWheelTemplate(this.scene, "sc0_wheelTpl", r, 0.115, 0.24, trim);
+    const frontWheel = wTemplate.createInstance("sc0_wheel_0");
+    frontWheel.position.set(0, r, 0.62);
+    frontWheel.parent = bodyBankNode;
+    const rearWheel = wTemplate.createInstance("sc0_wheel_1");
+    rearWheel.position.set(0, r, -0.58);
+    rearWheel.parent = bodyBankNode;
+
+    // Shared soft-alpha contact AO decal (+0 new mats!)
+    const ao = MeshBuilder.CreateGround("contactShadow_scooter", { width: 0.85, height: 1.95 }, this.scene);
+    ao.material = getContactBlobMaterial(this.scene);
+    ao.position.set(0, 0.014, 0.02);
+    ao.parent = root;
+    ao.isPickable = false;
+
+    return {
+      root,
+      bodyBankNode,
+      steerPivot,
+      trunkLidPivot,
+      footboardParcel,
+      wheelMeshes: [frontWheel, rearWheel],
+      shadowCasters: [bodyMesh, lid, hMerged, footboardParcel],
+      setBankAngle(rad: number) {
+        bodyBankNode.rotation.z = rad;
+      },
+      setTrunkOpen(openRatio01: number) {
+        trunkLidPivot.rotation.x = Math.max(0, Math.min(1, openRatio01)) * 1.45;
+      },
+      setFootboardParcelVisible(visible: boolean) {
+        footboardParcel.setEnabled(visible);
+      },
+      setSteeringAndSpin(steerRad: number, spinRad: number) {
+        steerPivot.rotation.y = steerRad * 0.8;
+        frontWheel.rotation.y = steerRad * 0.8;
+        frontWheel.rotation.x = spinRad;
+        rearWheel.rotation.x = spinRad;
+      },
+      dispose() {
+        root.dispose(false, true);
+        wTemplate.dispose();
+      },
+    };
+  }
+
+  private buildTier2Truck(
+    parent: TransformNode,
+    tier: "TIER_2A_BOX_3T5" | "TIER_2B_REEFER_DUAL",
+    brandId: SafeParodyBrandId,
+  ): Tier2TruckVisual {
+    const isReefer = tier === "TIER_2B_REEFER_DUAL";
+    const root = new TransformNode(`tier2Root_${tier}`, this.scene);
+    root.parent = parent;
+
+    const r = TIER_WHEEL_RADIUS_M[tier]; // 0.365 m
+    const halfWb = 1.62;                 // 3.24 m wheelbase
+    const halfTrack = 0.84;
+    const W = 1.96;
+    const boxL = 3.82;
+    const boxH = 1.98;
+    const deckY = 0.84;
+    const halfW = W * 0.5;
+    const trim = this.sharedMats.trimMat;
+
+    // 1. Insulated Cargo Box & Cab-Over Shell (mapped to single `fleetLiveryMat`!)
+    const liveryParts: Mesh[] = [];
+    // Box shell — left, right, roof, front wall
+    const boxLeft = MeshBuilder.CreateBox(`t2_bL_${tier}`, { width: 0.08, height: boxH, depth: boxL }, this.scene);
+    boxLeft.position.set(-halfW + 0.04, deckY + boxH * 0.5, -0.98);
+    mapSideLiveryHalf(boxLeft, -2.89, 0.93, deckY, deckY + boxH, deckY + boxH * 0.5, -0.98);
+    liveryParts.push(boxLeft);
+
+    const boxRight = MeshBuilder.CreateBox(`t2_bR_${tier}`, { width: 0.08, height: boxH, depth: boxL }, this.scene);
+    boxRight.position.set(halfW - 0.04, deckY + boxH * 0.5, -0.98);
+    mapSideLiveryHalf(boxRight, -2.89, 0.93, deckY, deckY + boxH, deckY + boxH * 0.5, -0.98);
+    liveryParts.push(boxRight);
+
+    const boxRoof = mapBoxUvRegion(
+      MeshBuilder.CreateBox(`t2_bRoof_${tier}`, { width: W, height: 0.10, depth: boxL }, this.scene),
+      0.56, 0.94, 0.04, 0.28,
+    );
+    boxRoof.position.set(0, deckY + boxH - 0.05, -0.98);
+    liveryParts.push(boxRoof);
+
+    const boxFront = mapBoxUvRegion(
+      MeshBuilder.CreateBox(`t2_bFront_${tier}`, { width: W, height: boxH, depth: 0.09 }, this.scene),
+      0.56, 0.94, 0.04, 0.28,
+    );
+    boxFront.position.set(0, deckY + boxH * 0.5, 0.90);
+    liveryParts.push(boxFront);
+
+    // Cab-over Hino 300 / Canter forward-tilt cab (steep 14° windshield!)
+    const cabBase = mapBoxUvRegion(
+      MeshBuilder.CreateBox(`t2_cabLow_${tier}`, { width: 1.88, height: 0.96, depth: 1.56 }, this.scene),
+      0.56, 0.94, 0.04, 0.28,
+    );
+    cabBase.position.set(0, 1.04, 1.98);
+    liveryParts.push(cabBase);
+
+    const cabRoof = mapBoxUvRegion(
+      MeshBuilder.CreateBox(`t2_cabRoof_${tier}`, { width: 1.82, height: 0.14, depth: 1.38 }, this.scene),
+      0.56, 0.94, 0.04, 0.28,
+    );
+    cabRoof.position.set(0, 2.26, 1.90);
+    liveryParts.push(cabRoof);
+
+    for (const s of [-1, 1] as const) {
+      const aP = mapBoxUvRegion(
+        MeshBuilder.CreateBox(`t2_aP_${s}_${tier}`, { width: 0.09, height: 0.78, depth: 0.11 }, this.scene),
+        0.56, 0.94, 0.04, 0.28,
+      );
+      aP.position.set(s * 0.87, 1.88, 2.66);
+      aP.rotation.x = -0.22;
+      liveryParts.push(aP);
+
+      const bP = mapBoxUvRegion(
+        MeshBuilder.CreateBox(`t2_bP_${s}_${tier}`, { width: 0.09, height: 0.82, depth: 0.26 }, this.scene),
+        0.56, 0.94, 0.04, 0.28,
+      );
+      bP.position.set(s * 0.87, 1.88, 1.34);
+      liveryParts.push(bP);
+    }
+
+    const liveryMesh = merge(liveryParts, `tier2Body_${tier}`);
+    liveryMesh.material = this.fleetLiveryMat;
+    liveryMesh.parent = root;
+
+    // 2. Chassis, Bumpers, Grille, Mirrors, Reefer Pod, Wheel Arches, MOTC Tape
+    const tParts: Mesh[] = [];
+    const deck = vtxColor(MeshBuilder.CreateBox(`t2_deck_${tier}`, { width: W - 0.1, height: 0.10, depth: boxL }, this.scene), "#2B3136");
+    deck.position.set(0, deckY - 0.02, -0.98);
+    tParts.push(deck);
+    const frame = vtxColor(MeshBuilder.CreateBox(`t2_frame_${tier}`, { width: 0.92, height: 0.22, depth: 5.42 }, this.scene), "#1C2126");
+    frame.position.set(0, 0.56, 0.0);
+    tParts.push(frame);
+    const frontBumper = vtxColor(MeshBuilder.CreateBox(`t2_fBmp_${tier}`, { width: 1.94, height: 0.28, depth: 0.22 }, this.scene), "#22282E");
+    frontBumper.position.set(0, 0.52, 2.74);
+    tParts.push(frontBumper);
+    const rearBumper = vtxColor(MeshBuilder.CreateBox(`t2_rBmp_${tier}`, { width: W, height: 0.22, depth: 0.18 }, this.scene), "#22282E");
+    rearBumper.position.set(0, 0.52, -2.84);
+    tParts.push(rearBumper);
+    const grille = vtxColor(MeshBuilder.CreateBox(`t2_grille_${tier}`, { width: 1.24, height: 0.28, depth: 0.07 }, this.scene), "#181D22");
+    grille.position.set(0, 0.88, 2.76);
+    tParts.push(grille);
+    // Cab interior silhouette (dash + dual seats)
+    const dash = vtxColor(MeshBuilder.CreateBox(`t2_dash_${tier}`, { width: 1.66, height: 0.36, depth: 0.42 }, this.scene), "#20262C");
+    dash.position.set(0, 1.56, 2.34);
+    tParts.push(dash);
+    for (const sx of [-0.46, 0.46] as const) {
+      const seat = vtxColor(MeshBuilder.CreateBox(`t2_seat_${sx}_${tier}`, { width: 0.48, height: 0.62, depth: 0.44 }, this.scene), "#303840");
+      seat.position.set(sx, 1.52, 1.66);
+      tParts.push(seat);
+      // Side mirror assemblies
+      const mArm = vtxColor(MeshBuilder.CreateBox(`t2_mArm_${sx}_${tier}`, { width: 0.22, height: 0.04, depth: 0.04 }, this.scene), "#181D22");
+      mArm.position.set(sx * 2.15, 1.98, 2.48);
+      tParts.push(mArm);
+      const mHsg = vtxColor(MeshBuilder.CreateBox(`t2_mHsg_${sx}_${tier}`, { width: 0.11, height: 0.34, depth: 0.08 }, this.scene), "#181D22");
+      mHsg.position.set(sx * 2.38, 1.94, 2.46);
+      tParts.push(mHsg);
+    }
+    // MOTC red/white reflective perimeter tape along lower box skirt
+    for (const s of [-1, 1] as const) {
+      for (let i = 0; i < 10; i++) {
+        const seg = vtxColor(
+          MeshBuilder.CreateBox(`t2_motc_${s}_${i}_${tier}`, { width: 0.025, height: 0.055, depth: 0.32 }, this.scene),
+          i % 2 === 0 ? "#D92A2A" : "#F5F7FA",
+        );
+        seg.position.set(s * (halfW + 0.005), deckY + 0.02, -2.65 + i * 0.36);
+        tParts.push(seg);
+      }
+      // Recessed wheel arches tucked inboard
+      for (const wz of [halfWb, -halfWb] as const) {
+        const arch = vtxColor(
+          MeshBuilder.CreateCylinder(`t2_arch_${s}_${wz}_${tier}`, { diameter: r * 2 + 0.14, height: 0.26, tessellation: 16 }, this.scene),
+          "#14181B",
+        );
+        arch.rotation.z = Math.PI / 2;
+        arch.position.set(s * (halfTrack - 0.18), r + 0.05, wz);
+        tParts.push(arch);
+      }
+    }
+    // Tier 2B nose-mounted refrigeration condenser pod!
+    if (isReefer) {
+      const pod = vtxColor(MeshBuilder.CreateBox("t2_reeferPod", { width: 1.48, height: 0.56, depth: 0.62 }, this.scene), "#EEF4F8");
+      pod.position.set(0, 2.58, 1.24);
+      tParts.push(pod);
+      const podGrille = vtxColor(MeshBuilder.CreateBox("t2_reeferGrille", { width: 1.18, height: 0.34, depth: 0.06 }, this.scene), "#1E293B");
+      podGrille.position.set(0, 2.58, 1.56);
+      tParts.push(podGrille);
+      const podLed = vtxColor(MeshBuilder.CreateBox("t2_reeferLed", { width: 0.42, height: 0.12, depth: 0.06 }, this.scene), "#0EA5E9");
+      podLed.position.set(-0.62, 2.58, 1.57);
+      tParts.push(podLed);
+    }
+
+    const trimMesh = merge(tParts, `tier2Trim_${tier}`);
+    trimMesh.material = trim;
+    trimMesh.parent = root;
+
+    // 3. Translucent Fresnel Cab Glass + Transparent PVC Strip Curtain (`透明PVC塑膠門簾`)
+    const gParts: Mesh[] = [];
+    const ws = MeshBuilder.CreateBox(`t2_ws_${tier}`, { width: 1.72, height: 0.72, depth: 0.04 }, this.scene);
+    ws.position.set(0, 1.88, 2.68);
+    ws.rotation.x = -0.22;
+    gParts.push(ws);
+    for (const s of [-1, 1] as const) {
+      const sw = MeshBuilder.CreateBox(`t2_sw_${s}_${tier}`, { width: 0.03, height: 0.58, depth: 1.08 }, this.scene);
+      sw.position.set(s * 0.92, 1.88, 2.02);
+      gParts.push(sw);
+    }
+    if (isReefer) {
+      // Translucent PVC strip curtain inside rear frame to minimize ΔT/dt!
+      for (let i = 0; i < 6; i++) {
+        const strip = MeshBuilder.CreateBox(`t2_pvc_${i}`, { width: 0.28, height: boxH - 0.18, depth: 0.018 }, this.scene);
+        strip.position.set(-0.75 + i * 0.30, deckY + boxH * 0.5 - 0.04, -2.78);
+        gParts.push(strip);
+      }
+    }
+    const glassMesh = merge(gParts, `tier2Glass_${tier}`);
+    glassMesh.material = this.sharedMats.glassMat;
+    glassMesh.parent = root;
+
+    // Headlights / Tail-lights / Amber blinkers
+    const hlL = MeshBuilder.CreateBox(`t2_hlL_${tier}`, { width: 0.32, height: 0.16, depth: 0.06 }, this.scene);
+    hlL.position.set(-0.68, 0.78, 2.76);
+    hlL.material = this.sharedMats.lampMat;
+    hlL.parent = root;
+    const hlR = hlL.clone(`t2_hlR_${tier}`);
+    hlR.position.x = 0.68;
+
+    const tlL = MeshBuilder.CreateBox(`t2_tlL_${tier}`, { width: 0.22, height: 0.16, depth: 0.06 }, this.scene);
+    tlL.position.set(-0.74, 0.54, -2.93);
+    tlL.material = this.sharedMats.brakeMat;
+    tlL.parent = root;
+    const tlR = tlL.clone(`t2_tlR_${tier}`);
+    tlR.position.x = 0.74;
+
+    // 4. Twin Articulated Rear Barn Doors + Curbside Door
+    const rearLeftDoorPivot = new TransformNode(`t2_rlDoorPiv_${tier}`, this.scene);
+    rearLeftDoorPivot.parent = root;
+    rearLeftDoorPivot.position.set(-halfW + 0.06, deckY + boxH * 0.5, -2.89);
+    const rlDoor = mapBoxUvRegion(
+      MeshBuilder.CreateBox(`t2_rlDoor_${tier}`, { width: halfW - 0.08, height: boxH - 0.10, depth: 0.05 }, this.scene),
+      0.50, 0.75, 0.35, 0.99,
+    );
+    rlDoor.position.set((halfW - 0.08) * 0.5, 0, 0);
+    rlDoor.material = this.fleetLiveryMat;
+    rlDoor.parent = rearLeftDoorPivot;
+
+    const rearRightDoorPivot = new TransformNode(`t2_rrDoorPiv_${tier}`, this.scene);
+    rearRightDoorPivot.parent = root;
+    rearRightDoorPivot.position.set(halfW - 0.06, deckY + boxH * 0.5, -2.89);
+    const rrDoor = mapBoxUvRegion(
+      MeshBuilder.CreateBox(`t2_rrDoor_${tier}`, { width: halfW - 0.08, height: boxH - 0.10, depth: 0.05 }, this.scene),
+      0.75, 1.0, 0.35, 0.99,
+    );
+    rrDoor.position.set(-(halfW - 0.08) * 0.5, 0, 0);
+    rrDoor.material = this.fleetLiveryMat;
+    rrDoor.parent = rearRightDoorPivot;
+
+    const curbDoorPivot = new TransformNode(`t2_curbDoorPiv_${tier}`, this.scene);
+    curbDoorPivot.parent = root;
+    curbDoorPivot.position.set(halfW - 0.01, deckY + boxH * 0.45, -0.35);
+    const cDoor = vtxColor(MeshBuilder.CreateBox(`t2_curbDoor_${tier}`, { width: 0.05, height: 1.56, depth: 0.86 }, this.scene), "#CBD5E1");
+    cDoor.position.set(0, 0, -0.43);
+    cDoor.material = trim;
+    cDoor.parent = curbDoorPivot;
+
+    // 5. 3-Piece 4-State Animated Hydraulic Tail-Lift (`tailLiftAndRollCage.ts`)
+    const tailLiftVerticalNode = new TransformNode(`t2_tlVert_${tier}`, this.scene);
+    tailLiftVerticalNode.parent = root;
+    tailLiftVerticalNode.position.set(0, deckY, -2.93);
+
+    const tailLiftArmPivot = new TransformNode(`t2_tlArm_${tier}`, this.scene);
+    tailLiftArmPivot.parent = tailLiftVerticalNode;
+    const armParts: Mesh[] = [];
+    for (const sx of [-0.76, 0.76] as const) {
+      const arm = vtxColor(MeshBuilder.CreateBox(`t2_arm_${sx}_${tier}`, { width: 0.09, height: 0.10, depth: 0.42 }, this.scene), "#334155");
+      arm.position.set(sx, -0.06, -0.20);
+      armParts.push(arm);
+    }
+    const armsMesh = merge(armParts, `t2_tlArms_${tier}`);
+    armsMesh.material = trim;
+    armsMesh.parent = tailLiftArmPivot;
+
+    const tailLiftPlatformPivot = new TransformNode(`t2_tlPlatPiv_${tier}`, this.scene);
+    tailLiftPlatformPivot.parent = tailLiftVerticalNode;
+    tailLiftPlatformPivot.position.set(0, -0.02, -0.08);
+    const platParts: Mesh[] = [];
+    const platDeck = vtxColor(MeshBuilder.CreateBox(`t2_platDeck_${tier}`, { width: 1.88, height: 0.065, depth: 1.38 }, this.scene), "#475569");
+    platDeck.position.set(0, 0, -0.69);
+    platParts.push(platDeck);
+    for (const sx of [-0.91, 0.91] as const) {
+      const flag = vtxColor(MeshBuilder.CreateBox(`t2_flag_${sx}_${tier}`, { width: 0.05, height: 0.08, depth: 1.38 }, this.scene), "#F4C430");
+      flag.position.set(sx, 0.02, -0.69);
+      platParts.push(flag);
+    }
+    const platMerged = merge(platParts, `t2_tlPlat_${tier}`);
+    platMerged.material = trim;
+    platMerged.parent = tailLiftPlatformPivot;
+    // Start stowed vertically!
+    tailLiftPlatformPivot.rotation.x = Math.PI * 0.5;
+
+    // 6. 4 Instanced 16" 3D Steel Rims + Tires seated flush at y = 0.000 m!
+    const wTpl = buildWheelTemplate(this.scene, `t2_wTpl_${tier}`, r, 0.24, 0.44, trim);
+    const wCoords: readonly [number, number][] = [
+      [-halfTrack, halfWb],
+      [halfTrack, halfWb],
+      [-halfTrack, -halfWb],
+      [halfTrack, -halfWb],
+    ];
+    const wheelMeshes = wCoords.map(([wx, wz], i) => {
+      const inst = wTpl.createInstance(`t2_wheel_${tier}_${i}`);
+      inst.position.set(wx, r, wz);
+      inst.parent = root;
+      return inst;
+    });
+
+    // Shared soft-alpha contact AO decal (+0 new mats!)
+    const ao = MeshBuilder.CreateGround(`contactShadow_${tier}`, { width: W + 0.4, height: 5.9 }, this.scene);
+    ao.material = getContactBlobMaterial(this.scene);
+    ao.position.set(0, 0.014, -0.05);
+    ao.parent = root;
+    ao.isPickable = false;
+
+    const texRef = this.fleetLiveryTex;
+    return {
+      tier,
+      root,
+      rearLeftDoorPivot,
+      rearRightDoorPivot,
+      curbDoorPivot,
+      tailLiftArmPivot,
+      tailLiftPlatformPivot,
+      tailLiftVerticalNode,
+      wheelMeshes,
+      shadowCasters: [liveryMesh, trimMesh, platMerged, rlDoor, rrDoor],
+      syncTailLift(status: HydraulicTailLiftStatus) {
+        const from = status.transition?.fromState ?? status.state;
+        const to = status.transition?.toState ?? status.state;
+        const p = status.transition?.progress01 ?? 1;
+
+        const stateToPose = (st: HydraulicTailLiftStatus["state"]): [number, number] => {
+          // [verticalY, foldAngleX]
+          if (st === "STOWED") return [deckY, Math.PI * 0.5];
+          if (st === "UNFOLDED_LEVEL") return [deckY, 0.0];
+          if (st === "LOWERED_GROUND") return [0.05, 0.0];
+          return [deckY, 0.0]; // RAISED_BED
+        };
+        const [y0, a0] = stateToPose(from);
+        const [y1, a1] = stateToPose(to);
+        tailLiftVerticalNode.position.y = y0 + (y1 - y0) * p;
+        tailLiftPlatformPivot.rotation.x = a0 + (a1 - a0) * p;
+      },
+      setRearDoorsOpen(openRatio01: number) {
+        const rOpen = Math.max(0, Math.min(1, openRatio01));
+        rearLeftDoorPivot.rotation.y = -rOpen * 2.1;
+        rearRightDoorPivot.rotation.y = rOpen * 2.1;
+      },
+      setCurbDoorOpen(openRatio01: number) {
+        curbDoorPivot.rotation.y = Math.max(0, Math.min(1, openRatio01)) * 1.65;
+      },
+      setDualTempText(frozenC: number, chilledC: number) {
+        if (isReefer) {
+          paintBoxTruckLiveryAtlas(texRef, brandId, true, frozenC, chilledC);
+        }
+      },
+      setSteeringAndSpin(steerRad: number, spinRad: number) {
+        wheelMeshes[0]!.rotation.y = steerRad;
+        wheelMeshes[1]!.rotation.y = steerRad;
+        for (const wm of wheelMeshes) wm.rotation.x = spinRad;
+      },
+      dispose() {
+        root.dispose(false, true);
+        wTpl.dispose();
+      },
+    };
+  }
+
+  private buildRollCagePool(): RollCageVisualSet {
+    const root = new TransformNode("rollCagePoolRoot", this.scene);
+    const MAX_CAGES = 2; // Strictly <= 2 active exterior cages per apron!
+    const trim = this.sharedMats.trimMat;
+
+    const cages: {
+      node: TransformNode;
+      brakeBar: Mesh;
+      coldLoad: Mesh;
+    }[] = [];
+
+    for (let i = 0; i < MAX_CAGES; i++) {
+      const node = new TransformNode(`rollCage_${i}`, this.scene);
+      node.parent = root;
+      const parts: Mesh[] = [];
+      // Steel base deck + 4 casters
+      const base = vtxColor(MeshBuilder.CreateBox(`rc_base_${i}`, { width: 0.80, height: 0.06, depth: 1.05 }, this.scene), "#2E71B0");
+      base.position.set(0, 0.14, 0);
+      parts.push(base);
+      for (const sx of [-0.36, 0.36] as const) {
+        for (const sz of [-0.46, 0.46] as const) {
+          const cw = vtxColor(MeshBuilder.CreateCylinder(`rc_w_${i}_${sx}_${sz}`, { diameter: 0.12, height: 0.045, tessellation: 10 }, this.scene), "#1F2429");
+          cw.rotation.z = Math.PI / 2;
+          cw.position.set(sx, 0.06, sz);
+          parts.push(cw);
+          const post = vtxColor(MeshBuilder.CreateCylinder(`rc_p_${i}_${sx}_${sz}`, { diameter: 0.032, height: 1.48, tessellation: 6 }, this.scene), "#94A3B8");
+          post.position.set(sx, 0.88, sz);
+          parts.push(post);
+        }
+        // Horizontal wire bars on sides
+        for (const hy of [0.46, 0.82, 1.18, 1.54] as const) {
+          const bar = vtxColor(MeshBuilder.CreateBox(`rc_hb_${i}_${sx}_${hy}`, { width: 0.022, height: 0.022, depth: 0.94 }, this.scene), "#CBD5E1");
+          bar.position.set(sx, hy, 0);
+          parts.push(bar);
+        }
+      }
+      // Back wire bars
+      for (const hy of [0.46, 0.82, 1.18, 1.54] as const) {
+        const bbar = vtxColor(MeshBuilder.CreateBox(`rc_bb_${i}_${hy}`, { width: 0.74, height: 0.022, depth: 0.022 }, this.scene), "#CBD5E1");
+        bbar.position.set(0, hy, 0.46);
+        parts.push(bbar);
+      }
+      const frame = merge(parts, `rollCageFrame_${i}`);
+      frame.material = trim;
+      frame.parent = node;
+
+      // Loaded cargo totes inside cage
+      const cParts: Mesh[] = [];
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 2; c++) {
+          const tote = vtxColor(
+            MeshBuilder.CreateBox(`rc_tote_${i}_${r}_${c}`, { width: 0.34, height: 0.30, depth: 0.42 }, this.scene),
+            i === 0 ? "#78C2E4" : "#C89B64",
+          );
+          tote.position.set(-0.18 + c * 0.36, 0.32 + r * 0.32, 0.0);
+          cParts.push(tote);
+        }
+      }
+      const coldLoad = merge(cParts, `rollCageLoad_${i}`);
+      coldLoad.material = this.sharedMats.cartonMat;
+      coldLoad.parent = node;
+
+      // Brake-latch indicator bar (green = latched, red = unlatched hazard!)
+      const brakeBar = vtxColor(MeshBuilder.CreateBox(`rc_brk_${i}`, { width: 0.38, height: 0.06, depth: 0.06 }, this.scene), "#22C55E");
+      brakeBar.position.set(0, 0.16, -0.53);
+      brakeBar.material = trim;
+      brakeBar.parent = node;
+
+      // Contact AO quad directly under cage casters (+0 new mats!)
+      const ao = MeshBuilder.CreateGround(`contactShadow_rollCage_${i}`, { width: 1.05, height: 1.32 }, this.scene);
+      ao.material = getContactBlobMaterial(this.scene);
+      ao.position.set(0, 0.014, 0);
+      ao.parent = node;
+      ao.isPickable = false;
+
+      node.setEnabled(false);
+      cages.push({ node, brakeBar, coldLoad });
+    }
+
+    return {
+      root,
+      syncCages(poses) {
+        cages.forEach((c, idx) => {
+          const p = poses[idx];
+          if (!p) {
+            c.node.setEnabled(false);
+            return;
+          }
+          c.node.setEnabled(true);
+          c.node.position.set(p.x, p.y, p.z);
+          c.node.rotation.y = p.yaw;
+          vtxColor(c.brakeBar, p.brakeLatched ? "#22C55E" : "#EF4444");
+          c.coldLoad.setEnabled(true);
+        });
+      },
+      dispose() {
+        root.dispose(false, true);
+      },
+    };
+  }
+
+  setFleetLivery(brandId: SafeParodyBrandId, isReefer: boolean, frozenC = -18.0, chilledC = 3.5): void {
+    paintBoxTruckLiveryAtlas(this.fleetLiveryTex, brandId, isReefer, frozenC, chilledC);
+  }
+
+  dispose(): void {
+    this.scooter.dispose();
+    this.boxTruck2A.dispose();
+    this.reeferTruck2B.dispose();
+    this.rollCages.dispose();
+    this.fleetLiveryTex.dispose();
+    this.fleetLiveryMat.dispose();
+  }
+}

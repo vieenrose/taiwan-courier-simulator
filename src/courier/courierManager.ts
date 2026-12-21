@@ -1,12 +1,15 @@
 /**
- * Master East-Taiwan B2C Courier M2.0 Gameplay Manager.
+ * Master East-Taiwan B2C Courier M2.1–M2.2 Gameplay Manager.
  *
- * M2.0 Pre-Flight Hygiene:
- * - Strictly scoped `[E]` tailgate & side-door prompts (< 1.8 m bumper/door cone,
- *   suppressed inside storefronts so zero tailgate prompt leaks into 橘皮智取店).
- * - Synced modal settlement state (clears carried parcels, hides `[E]` prompts,
- *   enables dimmed backdrop scrim, syncs route manifest completion `7/7`).
- * - Accurate wheel-to-ground apron contact clamping + automated sanity telemetry probes.
+ * Integrates:
+ * - M1 Morning Sweep (7 stops, Compact Van, On-Foot controller, PDA/COD/curb parking)
+ * - M2.1 Multi-Tier Fleet (`TIER_0_SCOOTER_125`, `TIER_1_COMPACT_VAN`, `TIER_2A_BOX_3T5`,
+ *   `TIER_2B_REEFER_DUAL`), shared PBR materials, 4-state hydraulic tail-lift w/ throttle lock,
+ *   thin-instanced roll cages (`<= 2` exterior) w/ grade-brake safety, dual-zone reefer ODE,
+ *   and Tier 0 crosswind lean-angle clamp.
+ * - M2.2 hook slots for all 4 East-Taiwan M2 missions (`M2_TA11_COASTAL_WAVE`,
+ *   `M2_TA30_YUCHANG_COLDCHAIN`, `M2_DOUBLE11_LOCKER_OVERFLOW`, `M2_MATAAN_WASHOUT_DETOUR`),
+ *   `馬太鞍` flood-barrier props, and `calculateFleetShiftSettlement`.
  */
 
 import type { Scene } from "@babylonjs/core";
@@ -46,13 +49,34 @@ import {
   type WorldInteractableTarget,
 } from "./index.ts";
 import {
+  FLEET_VEHICLE_SPECS,
+  canDriveWithTailLift,
+  commandTailLiftTransition,
+  createInitialDualZoneReeferState,
+  createInitialScooterCargoState,
+  createInitialTailLiftStatus,
+  evaluateRollCageGradeSafety,
+  evaluateScooterStability,
+  getEffectiveTractionMu,
+  stepReeferThermodynamics,
+  stepTailLift,
+  type DualZoneReeferState,
+  type FleetVehicleTier,
+  type HydraulicTailLiftStatus,
+  type SafeParodyBrandId,
+  type ScooterCargoState,
+  type SurfaceCondition,
+  type TailLiftState,
+} from "./m2/index.ts";
+import { FleetVisualManager, TIER_WHEEL_RADIUS_M } from "./fleetVehicles.ts";
+import {
   getActiveEastTaiwanDepots,
   resolveEastTaiwanDepotsOnGraph,
   type SnappedEastTaiwanDepot,
 } from "./eastTaiwanDepots.ts";
 import { OnFootController } from "./onFootController.ts";
 import { ModularCourierStopKits, type CourierStopVisualSet } from "./stopKits.ts";
-import { CourierHud } from "./courierHud.ts";
+import { CourierHud, type CourierHudSettlementOverride, type CourierHudStopRow } from "./courierHud.ts";
 
 export interface SnappedMorningStop extends DeliveryStop {
   readonly realDepotId: string;
@@ -84,6 +108,7 @@ export class CourierManager {
   readonly onFoot: OnFootController;
   readonly stopKits: ModularCourierStopKits;
   readonly hud: CourierHud;
+  fleetVisuals: FleetVisualManager | null = null;
 
   readonly snappedDepots: readonly SnappedEastTaiwanDepot[];
   readonly manifest: MorningSweepShiftManifest;
@@ -102,10 +127,36 @@ export class CourierManager {
   codVisible = false;
   codDueNtd = 0;
   settlement: ShiftSettlementSummary | null = null;
+  settlementOverride: CourierHudSettlementOverride | null = null;
   activeLockerCabinets: LockerCabinetSlot[] = [];
   manifestCollapsed = false;
-  private activeLockerOpenRatio = 1.0; // Default open (-1.32 rad) for immediate 3D cubby legibility
+
+  // M2.1 Fleet state
+  activeFleetTier: FleetVehicleTier = "TIER_1_COMPACT_VAN";
+  scooterCargo: ScooterCargoState = createInitialScooterCargoState(false);
+  reeferState: DualZoneReeferState = createInitialDualZoneReeferState({
+    initialFrozenTempC: -18.0,
+    initialChilledTempC: 3.5,
+  });
+  tailLiftStatus: HydraulicTailLiftStatus = createInitialTailLiftStatus();
+  rollCageBrakeLatched = true;
+  rollCagesDeployedAtApron = false;
+  rollCageHazardZh: string | null = null;
+  scooterWindAlertZh: string | null = null;
+  crosswindSpeedKmh = 0;
+  surfaceCondition: SurfaceCondition = "dry";
+  activeRoadGradePct = 0;
+
+  // M2.2 Mission HUD slots
+  missionTitleZh = "晨間掃街路線";
+  customHudStops: readonly CourierHudStopRow[] | null = null;
+  overflowPromptZh: string | null = null;
+  detourBannerZh: string | null = null;
+  tunnelBannerZh: string | null = null;
+
+  private activeLockerOpenRatio = 1.0;
   private hudThrottleAccum = 0;
+  private reeferAccum = 0;
   private scanPulseActive = false;
 
   constructor(scene: Scene, world: World, truck: Truck, havokEnabled: boolean) {
@@ -199,6 +250,7 @@ export class CourierManager {
       onCodGiveChange: (denom) => this.handleCodQuickChange(denom),
       onCloseSettlement: () => {
         this.settlement = null;
+        this.settlementOverride = null;
         this.renderHud();
       },
       onSelectStop: (idx) => {
@@ -209,8 +261,163 @@ export class CourierManager {
         this.manifestCollapsed = !this.manifestCollapsed;
         this.renderHud();
       },
+      onSelectFleetTier: (tier) => this.setFleetTier(tier),
     });
     this.hud.setVisible(false);
+  }
+
+  private ensureFleetVisuals(): FleetVisualManager | null {
+    if (this.fleetVisuals) return this.fleetVisuals;
+    const cv = this.truck.compactVan;
+    if (!cv) return null;
+    const [_, trimMat, glassMat, lampMat, blinkMat, brakeMat, cartonMat] = cv.materials;
+    if (!trimMat || !glassMat || !lampMat || !blinkMat || !brakeMat || !cartonMat) return null;
+    this.fleetVisuals = new FleetVisualManager(this.scene, cv.root, {
+      trimMat,
+      glassMat,
+      lampMat,
+      blinkMat,
+      brakeMat,
+      cartonMat,
+    });
+    return this.fleetVisuals;
+  }
+
+  setFleetTier(tier: FleetVehicleTier): void {
+    this.activeFleetTier = tier;
+    const cv = this.truck.compactVan;
+    const fv = this.ensureFleetVisuals();
+    const spec = FLEET_VEHICLE_SPECS[tier];
+
+    if (cv) {
+      // Hide/show Compact Van child meshes cleanly without hiding cv.root (which hosts fleetVisuals!)
+      for (const ch of cv.root.getChildren(undefined, true)) {
+        const nm = ch.name;
+        if (
+          nm === "tier0ScooterRoot" ||
+          nm.startsWith("tier2Root_") ||
+          nm.startsWith("sc0_") ||
+          nm.startsWith("t2_") ||
+          nm.startsWith("contactShadow_scooter") ||
+          nm.startsWith("contactShadow_TIER_2")
+        ) {
+          continue;
+        }
+        ch.setEnabled(tier === "TIER_1_COMPACT_VAN");
+      }
+    }
+
+    if (fv) {
+      fv.scooter.root.setEnabled(tier === "TIER_0_SCOOTER_125");
+      fv.boxTruck2A.root.setEnabled(tier === "TIER_2A_BOX_3T5");
+      fv.reeferTruck2B.root.setEnabled(tier === "TIER_2B_REEFER_DUAL");
+
+      if (tier === "TIER_2A_BOX_3T5") {
+        fv.setFleetLivery("wind_grid", false);
+        fv.boxTruck2A.syncTailLift(this.tailLiftStatus);
+      } else if (tier === "TIER_2B_REEFER_DUAL") {
+        fv.setFleetLivery("lynx_home", true, this.reeferState.frozen.tempC, this.reeferState.chilled.tempC);
+        fv.reeferTruck2B.syncTailLift(this.tailLiftStatus);
+      } else {
+        this.tailLiftStatus = createInitialTailLiftStatus();
+      }
+
+      if (tier !== "TIER_2A_BOX_3T5" && tier !== "TIER_2B_REEFER_DUAL") {
+        this.rollCagesDeployedAtApron = false;
+        fv.rollCages.syncCages([]);
+      }
+    }
+
+    // Bind Havok / vehicle physics override from FLEET_VEHICLE_SPECS[tier]
+    const tractionMu = getEffectiveTractionMu(tier, this.surfaceCondition);
+    this.truck.activeFleetTierOverride = {
+      totalMassKg: spec.curbMassKg + Math.round(spec.maxPayloadKg * 0.45),
+      wheelbaseM: spec.wheelbaseM,
+      maxSteerRad: Math.min(0.68, Math.atan(spec.wheelbaseM / Math.max(2.2, spec.turningRadiusM))),
+      tireRadiusM: TIER_WHEEL_RADIUS_M[tier],
+      halfW: spec.widthM * 0.5,
+      halfL: spec.lengthM * 0.5,
+      tractionMu,
+    };
+    this.truck.throttleLockedByTailLift = !canDriveWithTailLift(this.tailLiftStatus);
+    this.truck.syncCompactVanPhysicsOverride();
+    this.renderHud();
+  }
+
+  getActiveTier2Visual() {
+    const fv = this.ensureFleetVisuals();
+    if (!fv) return null;
+    if (this.activeFleetTier === "TIER_2A_BOX_3T5") return fv.boxTruck2A;
+    if (this.activeFleetTier === "TIER_2B_REEFER_DUAL") return fv.reeferTruck2B;
+    return null;
+  }
+
+  commandTailLift(targetState: TailLiftState, rearClearanceM = 3.2, curbZone: string = "cvs_apron") {
+    const res = commandTailLiftTransition(this.tailLiftStatus, targetState, {
+      rearClearanceM,
+      vehicleSpeedKmh: Math.abs(this.truck.speed) * 3.6,
+      parkingBrakeOn: this.truck.physics.drivetrain.handbrakeEngaged || Math.abs(this.truck.speed) <= 0.1,
+      curbZone: curbZone as never,
+    });
+    this.tailLiftStatus = res.status;
+    this.truck.throttleLockedByTailLift = !canDriveWithTailLift(this.tailLiftStatus);
+    this.getActiveTier2Visual()?.syncTailLift(this.tailLiftStatus);
+    this.renderHud();
+    return res;
+  }
+
+  setTailLiftStateImmediate(state: TailLiftState): void {
+    this.tailLiftStatus = { state, transition: null, cageOnPlatformId: null };
+    this.truck.throttleLockedByTailLift = !canDriveWithTailLift(this.tailLiftStatus);
+    this.getActiveTier2Visual()?.syncTailLift(this.tailLiftStatus);
+    this.renderHud();
+  }
+
+  deployRollCagesBehindTruck(count = 2, brakeLatched = true): void {
+    const fv = this.ensureFleetVisuals();
+    if (!fv) return;
+    this.rollCagesDeployedAtApron = count > 0;
+    this.rollCageBrakeLatched = brakeLatched;
+    const fx = Math.sin(this.truck.yaw);
+    const fz = Math.cos(this.truck.yaw);
+    const rx = Math.cos(this.truck.yaw);
+    const rz = -Math.sin(this.truck.yaw);
+    const y = this.getSurfaceHeightAt(this.truck.x, this.truck.z);
+    const poses = Array.from({ length: Math.min(2, Math.max(0, count)) }, (_, i) => ({
+      x: this.truck.x - fx * (4.9 + i * 1.15) + rx * (i === 0 ? -0.42 : 0.48),
+      y,
+      z: this.truck.z - fz * (4.9 + i * 1.15) + rz * (i === 0 ? -0.42 : 0.48),
+      yaw: this.truck.yaw + (i === 0 ? 0.08 : -0.14),
+      brakeLatched,
+      hasColdTotes: this.activeFleetTier === "TIER_2B_REEFER_DUAL",
+    }));
+    fv.rollCages.syncCages(poses);
+    this.evaluateAndUpdateRollCageHazard();
+    this.renderHud();
+  }
+
+  private evaluateAndUpdateRollCageHazard(): void {
+    if (!this.rollCagesDeployedAtApron) {
+      this.rollCageHazardZh = null;
+      return;
+    }
+    const check = evaluateRollCageGradeSafety(
+      {
+        cageId: "RC-01",
+        manifestBarcode: "BC-RC01",
+        targetStopId: "STOP-DOCK",
+        brandId: "lynx_home",
+        tempTier: "chilled",
+        capacityKg: 250,
+        maxParcels: 16,
+        wheelBrakeLatched: this.rollCageBrakeLatched,
+        location: "ground_apron",
+        parcels: [],
+        currentMassKg: 120,
+      },
+      this.activeRoadGradePct,
+    );
+    this.rollCageHazardZh = check.rollAwayHazard ? check.hudWarningZhTw : null;
   }
 
   private snapStopsToRoadGraph(stops: readonly DeliveryStop[]): SnappedMorningStop[] {
@@ -232,10 +439,9 @@ export class CourierManager {
       const fwdOff = bind.forwardOffsetM ?? 0;
       const wx = pt.x + pt.tx * fwdOff + rightX * bind.lateralOffsetM;
       const wz = pt.z + pt.tz * fwdOff + rightZ * bind.lateralOffsetM;
-      const wy = pt.y;
       return {
         ...st,
-        position: { x: Number(wx.toFixed(3)), y: Number(wy.toFixed(3)), z: Number(wz.toFixed(3)) },
+        position: { x: Number(wx.toFixed(3)), y: Number(pt.y.toFixed(3)), z: Number(wz.toFixed(3)) },
         realDepotId: bind.realDepotId,
         roadYawRad: Math.atan2(pt.tx, pt.tz),
         curbZoneType: bind.curbZoneType,
@@ -243,7 +449,6 @@ export class CourierManager {
     });
   }
 
-  /** Ground/apron surface elevation at (x, z), accounting for flush paved stop aprons. */
   getSurfaceHeightAt(x: number, z: number): number {
     const base = this.world.getGroundHeight(x, z);
     for (const st of this.stops) {
@@ -263,6 +468,11 @@ export class CourierManager {
     const cur = this.truck.cargoBay.doors[doorId];
     const target = cur.openRatio01 > 0.5 ? "closed" : "open";
     this.truck.setCargoBayState(setCargoDoorTarget(this.truck.cargoBay, doorId, target));
+    const t2 = this.getActiveTier2Visual();
+    if (t2) {
+      if (doorId === "rear_tailgate") t2.setRearDoorsOpen(target === "open" ? 1 : 0);
+      if (doorId === "curbside_right_sliding") t2.setCurbDoorOpen(target === "open" ? 1 : 0);
+    }
     this.renderHud();
     return target === "open" ? 1 : 0;
   }
@@ -273,13 +483,14 @@ export class CourierManager {
       ...this.truck.cargoBay,
       doors: {
         ...this.truck.cargoBay.doors,
-        [doorId]: {
-          doorId,
-          openRatio01: r,
-          phase: r >= 1 ? "open" : r <= 0 ? "closed" : "opening",
-        },
+        [doorId]: { doorId, openRatio01: r, phase: r >= 1 ? "open" : r <= 0 ? "closed" : "opening" },
       },
     });
+    const t2 = this.getActiveTier2Visual();
+    if (t2) {
+      if (doorId === "rear_tailgate") t2.setRearDoorsOpen(r);
+      if (doorId === "curbside_right_sliding") t2.setCurbDoorOpen(r);
+    }
     this.renderHud();
   }
 
@@ -299,11 +510,7 @@ export class CourierManager {
   setTrolleyImmediate(deployed: boolean): void {
     this.truck.setCargoBayState({
       ...this.truck.cargoBay,
-      trolley: {
-        stowedInRearBay: !deployed,
-        targetDeployed: deployed,
-        transitionProgress01: deployed ? 1 : 0,
-      },
+      trolley: { stowedInRearBay: !deployed, targetDeployed: deployed, transitionProgress01: deployed ? 1 : 0 },
     });
     this.onFoot.pushingTrolley = deployed && this.onFoot.isOnFoot();
     this.onFoot.syncVisualPose();
@@ -350,9 +557,7 @@ export class CourierManager {
 
   handleCodQuickChange(denom: TwDenomination): void {
     void denom;
-    if (this.codDueNtd <= 0) {
-      this.codDueNtd = 1340;
-    }
+    if (this.codDueNtd <= 0) this.codDueNtd = 1340;
     const res = settleCodCashPayment(this.codPouch, this.codDueNtd, { 1000: 1, 500: 1 });
     if (res.ok && res.updatedPouch) {
       this.codPouch = res.updatedPouch;
@@ -377,13 +582,13 @@ export class CourierManager {
   }
 
   computeAndShowSettlement(): ShiftSettlementSummary {
-    // Sync state cleanly: no leftover held parcels / world prompts behind settlement modal
     this.onFoot.heldParcels = [];
     this.onFoot.pushingTrolley = false;
     this.onFoot.primaryPromptE = null;
     this.onFoot.cabPromptF = null;
     this.onFoot.syncVisualPose();
     this.codVisible = false;
+    this.settlementOverride = null;
     this.completedStopIds = this.stops.map((s) => s.stopId);
 
     const records = this.manifest.outboundParcels.map((p) => ({
@@ -404,31 +609,23 @@ export class CourierManager {
     return summary;
   }
 
-  /**
-   * M2.0 P0 Prompt Scoping:
-   * - Only expose `van_rear_door` when courier stands strictly within the < 1.8 m rear-bumper cone!
-   * - Only expose `van_side_door` when courier stands strictly within < 1.8 m of the curbside door!
-   * - Never leak van prompts while courier stands inside/facing a storefront interior!
-   */
   private buildInteractables(): WorldInteractableTarget[] {
     const out: WorldInteractableTarget[] = [];
     const active = this.stops[this.activeStopIndex];
     const pPos = this.onFoot.state.playerPosition;
-
     const fx = Math.sin(this.truck.yaw);
     const fz = Math.cos(this.truck.yaw);
     const rx = Math.cos(this.truck.yaw);
     const rz = -Math.sin(this.truck.yaw);
 
-    // Check if inside storefront footprint — suppress van prompts inside shops/smart-lockers!
     let insideStorefront = false;
     if (active && (active.archetype === "smart_locker" || active.archetype === "ibox" || active.archetype === "cvs" || active.archetype === "depot")) {
-      const distStop = Math.hypot(pPos.x - active.position.x, pPos.z - active.position.z);
-      if (distStop < 3.6) insideStorefront = true;
+      if (Math.hypot(pPos.x - active.position.x, pPos.z - active.position.z) < 3.6) {
+        insideStorefront = true;
+      }
     }
 
     if (!insideStorefront) {
-      // Rear-bumper cone (< 1.8 m from rear bumper plane at -2.14 m)
       const rearX = this.truck.x - fx * 2.14;
       const rearZ = this.truck.z - fz * 2.14;
       const dxR = pPos.x - rearX;
@@ -436,26 +633,14 @@ export class CourierManager {
       const distRear = Math.hypot(dxR, dzR);
       const behindDot = distRear > 1e-3 ? (dxR * -fx + dzR * -fz) / distRear : 1;
       if (distRear < 1.8 && behindDot > 0.35) {
-        out.push({
-          id: "VAN_REAR_DOOR",
-          kind: "van_rear_door",
-          position: { x: rearX, y: this.truck.y + 1.1, z: rearZ },
-        });
+        out.push({ id: "VAN_REAR_DOOR", kind: "van_rear_door", position: { x: rearX, y: this.truck.y + 1.1, z: rearZ } });
       }
-
-      // Curbside right sliding-door cone (< 1.8 m from +X side door)
       const sideX = this.truck.x + rx * 0.88 - fx * 0.1;
       const sideZ = this.truck.z + rz * 0.88 - fz * 0.1;
-      const distSide = Math.hypot(pPos.x - sideX, pPos.z - sideZ);
-      if (distSide < 1.8) {
-        out.push({
-          id: "VAN_RIGHT_DOOR",
-          kind: "van_side_door",
-          position: { x: sideX, y: this.truck.y + 1.0, z: sideZ },
-        });
+      if (Math.hypot(pPos.x - sideX, pPos.z - sideZ) < 1.8) {
+        out.push({ id: "VAN_RIGHT_DOOR", kind: "van_side_door", position: { x: sideX, y: this.truck.y + 1.0, z: sideZ } });
       }
     }
-
     if (active) {
       out.push({
         id: `STOP_ACT_${active.stopId}`,
@@ -483,18 +668,17 @@ export class CourierManager {
     const px = this.onFoot.isOnFoot() ? this.onFoot.state.playerPosition.x : this.truck.x;
     const pz = this.onFoot.isOnFoot() ? this.onFoot.state.playerPosition.z : this.truck.z;
 
-    // 1. 120 m distance culling of all 7 modular stop kits
+    // 1. 120 m distance culling of modular stop kits
     for (const st of this.stops) {
       const vis = this.stopVisuals.get(st.stopId);
       if (!vis) continue;
-      const dist = Math.hypot(st.position.x - px, st.position.z - pz);
-      vis.root.setEnabled(dist <= 120);
+      vis.root.setEnabled(Math.hypot(st.position.x - px, st.position.z - pz) <= 120);
       if (vis.archetype === "smart_locker" || vis.archetype === "ibox") {
         vis.setLockerDoorOpen(this.activeLockerOpenRatio);
       }
     }
 
-    // 2. Keep parked Compact Van level & wheels flush on stop apron (never sink into apron slab!)
+    // 2. Keep parked vehicle level & wheels flush on stop apron
     if (Math.abs(this.truck.speed) < 0.2) {
       const apronY = this.getSurfaceHeightAt(this.truck.x, this.truck.z);
       let onApron = false;
@@ -521,12 +705,69 @@ export class CourierManager {
       }
     }
 
-    // 3. Curb parking judge check
+    // 3. M2.1: Step Hydraulic Tail-Lift & Steering/Spin for active Tier 0/2A/2B visuals
+    this.tailLiftStatus = stepTailLift(this.tailLiftStatus, safeDt);
+    this.truck.throttleLockedByTailLift = !canDriveWithTailLift(this.tailLiftStatus);
+    const fv = this.fleetVisuals;
+    if (fv) {
+      if (this.activeFleetTier === "TIER_0_SCOOTER_125") {
+        fv.scooter.setSteeringAndSpin(this.truck.physics.steerAngle, this.truck.physics.wheelSpin);
+        const windMps = this.crosswindSpeedKmh / 3.6;
+        const stability = evaluateScooterStability({
+          speedKmh: Math.abs(this.truck.speed) * 3.6,
+          commandedLeanAngleDeg: (-this.truck.physics.steerAngle * 0.65 * 180) / Math.PI,
+          crosswindSustainedMps: windMps * 0.7,
+          crosswindGustMps: windMps * 0.5,
+          surface: this.surfaceCondition,
+          wearingRainPoncho: this.surfaceCondition !== "dry",
+          cargoState: this.scooterCargo,
+        });
+        const maxLeanRad = (stability.maxSafeLeanAngleDeg * Math.PI) / 180;
+        const desiredLean = -this.truck.physics.steerAngle * 0.65;
+        fv.scooter.setBankAngle(Math.max(-maxLeanRad, Math.min(maxLeanRad, desiredLean)));
+        this.scooterWindAlertZh =
+          stability.status !== "STABLE"
+            ? `側風警報 · 限速 ${stability.safeMaxSpeedKmh} km/h`
+            : null;
+      } else {
+        this.scooterWindAlertZh = null;
+        const t2 = this.getActiveTier2Visual();
+        if (t2) {
+          t2.setSteeringAndSpin(this.truck.physics.steerAngle, this.truck.physics.wheelSpin);
+          t2.syncTailLift(this.tailLiftStatus);
+        }
+      }
+    }
+
+    // 4. M2.1: Step Dual-Zone Reefer ODE at ~4 Hz
+    this.reeferAccum += safeDt;
+    if (this.reeferAccum >= 0.25) {
+      const dtStep = this.reeferAccum;
+      this.reeferAccum = 0;
+      if (this.activeFleetTier === "TIER_2B_REEFER_DUAL") {
+        const rearOpen = this.truck.cargoBay.doors.rear_tailgate.openRatio01 > 0.2;
+        const sideOpen = this.truck.cargoBay.doors.curbside_right_sliding.openRatio01 > 0.2;
+        this.reeferState = stepReeferThermodynamics(
+          this.reeferState,
+          {
+            ambientTempC: 29.5,
+            engineRpm: Math.abs(this.truck.speed) > 1 ? 1850 : 720,
+            roadGradePct: this.activeRoadGradePct,
+            vehicleSpeedKmh: Math.abs(this.truck.speed) * 3.6,
+            rearDoorOpen: rearOpen,
+            sideDoorOpen: sideOpen,
+            solarLoad01: this.surfaceCondition === "dry" ? 0.8 : 0.25,
+          },
+          dtStep,
+        );
+      }
+    }
+
+    // 5. Curb parking judge
     let matchedZone: CurbZoneType | null = null;
     let matchedZoneId: string | undefined;
     for (const st of this.stops) {
-      const dist = Math.hypot(st.position.x - this.truck.x, st.position.z - this.truck.z);
-      if (dist <= 16.0) {
+      if (Math.hypot(st.position.x - this.truck.x, st.position.z - this.truck.z) <= 16.0) {
         matchedZone = st.curbZoneType;
         matchedZoneId = st.stopId;
         break;
@@ -544,7 +785,7 @@ export class CourierManager {
     this.parkingState = parkRes.state;
     this.lastParkingAlerts = parkRes.hudAlerts;
 
-    // 4. On-foot controller when exited or transitioning
+    // 6. On-foot controller
     if (this.onFoot.isOnFootOrTransitioning()) {
       const fwd = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0);
       const right = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
@@ -561,7 +802,7 @@ export class CourierManager {
         interactables: this.buildInteractables(),
         getGroundHeight: (x, z) => this.getSurfaceHeightAt(x, z),
       });
-      if (this.settlement !== null) {
+      if (this.settlement !== null || this.settlementOverride !== null) {
         this.onFoot.primaryPromptE = null;
         this.onFoot.cabPromptF = null;
       }
@@ -574,7 +815,6 @@ export class CourierManager {
       }
     }
 
-    // 5. Optional active barcode scanner hold
     if (this.scanPulseActive) {
       const res = stepPdaBarcodeScanner(this.pdaScanner, {
         dtSeconds: safeDt,
@@ -591,7 +831,6 @@ export class CourierManager {
       }
     }
 
-    // 6. Throttled HUD refresh (~8 Hz)
     this.hudThrottleAccum += safeDt;
     if (this.hudThrottleAccum >= 0.12) {
       this.hudThrottleAccum = 0;
@@ -639,20 +878,33 @@ export class CourierManager {
 
   setParodyBrand(brandId: ParodyBrandId): void {
     this.truck.setParodyBrand(brandId);
+    const fv = this.fleetVisuals;
+    if (fv && (this.activeFleetTier === "TIER_2A_BOX_3T5" || this.activeFleetTier === "TIER_2B_REEFER_DUAL")) {
+      const m2Brand: SafeParodyBrandId = brandId === "jupi_mall" ? "jupi_smartbox" : brandId === "eight_twelve" ? "mart_8_12" : "lynx_home";
+      fv.setFleetLivery(m2Brand, this.activeFleetTier === "TIER_2B_REEFER_DUAL", this.reeferState.frozen.tempC, this.reeferState.chilled.tempC);
+    }
     this.renderHud();
   }
 
-  measureWheelGroundPenetrationMeters(): number {
+  measureWheelGroundPenetrationMeters(tierOverride?: FleetVehicleTier): number {
+    const tier = tierOverride ?? this.activeFleetTier;
     this.truck.tractorRoot.computeWorldMatrix(true);
-    let maxPen = 0;
-    const wheelMeshes = this.scene.meshes.filter((m) => m.name.startsWith("cv_wheel_"));
+    const prefix =
+      tier === "TIER_0_SCOOTER_125"
+        ? "sc0_wheel_"
+        : tier === "TIER_2A_BOX_3T5"
+          ? "t2_wheel_TIER_2A_BOX_3T5_"
+          : tier === "TIER_2B_REEFER_DUAL"
+            ? "t2_wheel_TIER_2B_REEFER_DUAL_"
+            : "cv_wheel_";
+    const wheelMeshes = this.scene.meshes.filter((m) => m.name.startsWith(prefix));
     if (wheelMeshes.length === 0) return 0;
-    const tireR = 0.308; // COMPACT_VAN_SPEC.tireRadiusM
+    const tireR = TIER_WHEEL_RADIUS_M[tier];
+    let maxPen = 0;
     for (const wm of wheelMeshes) {
       wm.computeWorldMatrix(true);
       const center = wm.getAbsolutePosition();
       const surfY = this.getSurfaceHeightAt(center.x, center.z);
-      // True circular tire contact bottom (avoids rotated-AABB corner inflation under wheelSpin)
       const pen = Math.max(0, surfY - (center.y - tireR));
       if (pen > maxPen) maxPen = pen;
     }
@@ -694,10 +946,11 @@ export class CourierManager {
             : `D${Math.min(4, Math.max(1, Math.ceil(speedKmh / 22)))}`;
 
     const blk = this.truck.physics.blinker;
+    const modalOpen = this.settlement !== null || this.settlementOverride !== null;
     this.hud.render({
       activeStopIndex: this.activeStopIndex,
       completedStopIds: this.completedStopIds,
-      stops: this.stops,
+      stops: this.customHudStops ?? this.stops,
       parkingAlerts: this.lastParkingAlerts,
       hazardFlashersOn: blk === "hazard",
       leftBlinkOn: blk === "left",
@@ -715,18 +968,30 @@ export class CourierManager {
       codDueNtd: this.codDueNtd,
       codPouch: this.codPouch,
       photoProofVerified: this.photoProofVerified,
-      primaryPromptE: this.settlement ? null : this.onFoot.primaryPromptE,
-      cabPromptF: this.settlement ? null : this.onFoot.cabPromptF,
+      primaryPromptE: modalOpen ? null : this.onFoot.primaryPromptE,
+      cabPromptF: modalOpen ? null : this.onFoot.cabPromptF,
       vanDoorsOpen: {
         right: this.truck.cargoBay.doors.curbside_right_sliding.openRatio01,
         left: this.truck.cargoBay.doors.street_left_sliding.openRatio01,
         rear: this.truck.cargoBay.doors.rear_tailgate.openRatio01,
       },
       coldBoxTempC: this.truck.cargoBay.coldBox.internalTempC,
+      activeFleetTier: this.activeFleetTier,
+      reeferFrozenTempC: this.reeferState.frozen.tempC,
+      reeferChilledTempC: this.reeferState.chilled.tempC,
+      tailLiftStateLabelZh: this.tailLiftStatus.state,
+      throttleLockedByTailLift: this.truck.throttleLockedByTailLift,
+      rollCageHazardZh: this.rollCageHazardZh,
+      scooterWindAlertZh: this.scooterWindAlertZh,
+      overflowPromptZh: this.overflowPromptZh,
+      detourBannerZh: this.detourBannerZh,
+      tunnelBannerZh: this.tunnelBannerZh,
+      missionTitleZh: this.missionTitleZh,
       trolleyDeployed: this.truck.cargoBay.trolley.transitionProgress01 > 0.5,
       brandLabelZh: brand.zhName.split(" / ")[0]!,
       gearLabel,
       settlement: this.settlement,
+      settlementOverride: this.settlementOverride,
       activeDepotIdsCount: getActiveEastTaiwanDepots().length,
       manifestCollapsed: this.manifestCollapsed,
     });
@@ -757,6 +1022,29 @@ export class CourierManager {
         this.manifestCollapsed = v;
         this.renderHud();
       },
+      setFleetTier: (t: FleetVehicleTier) => this.setFleetTier(t),
+      setScooterTrunkOpen: (r: number) => {
+        this.ensureFleetVisuals()?.scooter.setTrunkOpen(r);
+      },
+      setScooterFootboardParcel: (v: boolean) => {
+        this.ensureFleetVisuals()?.scooter.setFootboardParcelVisible(v);
+      },
+      setCrosswind: (kmh: number, surf: SurfaceCondition = "sea_spray") => {
+        this.crosswindSpeedKmh = kmh;
+        this.surfaceCondition = surf;
+      },
+      commandTailLift: (target: TailLiftState, clearanceM = 3.2, zone: string = "cvs_apron") =>
+        this.commandTailLift(target, clearanceM, zone),
+      setTailLiftImmediate: (st: TailLiftState) => this.setTailLiftStateImmediate(st),
+      deployRollCages: (count = 2, latched = true) => this.deployRollCagesBehindTruck(count, latched),
+      setRoadGradePct: (g: number) => {
+        this.activeRoadGradePct = g;
+        this.evaluateAndUpdateRollCageHazard();
+        this.renderHud();
+      },
+      getReeferState: () => this.reeferState,
+      getTailLiftStatus: () => this.tailLiftStatus,
+      throttleLockedByTailLift: () => this.truck.throttleLockedByTailLift,
       setHazard: (on: boolean) => {
         this.truck.physics.blinker = on ? "hazard" : "off";
         this.truck.physics.blinkerFlashOn = on;
@@ -840,10 +1128,10 @@ export class CourierManager {
       showSettlement: () => this.computeAndShowSettlement(),
       hideSettlement: () => {
         this.settlement = null;
+        this.settlementOverride = null;
         this.renderHud();
       },
-      // M2.0 Automated Scene-Sanity Probes
-      wheelGroundPenetrationMeters: () => this.measureWheelGroundPenetrationMeters(),
+      wheelGroundPenetrationMeters: (tier?: FleetVehicleTier) => this.measureWheelGroundPenetrationMeters(tier),
       activeLockerDoorAngleRad: () => this.getActiveLockerDoorAngleRad(),
       cubbyLuma: () => this.stopKits.getCubbyInteriorLuma(),
       heldPreviewHiddenWhenEmpty: () => {
@@ -874,7 +1162,9 @@ export class CourierManager {
         const pdaText = document.getElementById("courierPdaHud")?.textContent ?? "";
         const cabAndCarrying = pdaText.includes("駕駛座") && pdaText.includes("雙手搬運");
         const manifestText = document.getElementById("courierManifest")?.textContent ?? "";
-        const modalMismatch = this.settlement !== null && !manifestText.includes(`(${this.stops.length}/${this.stops.length})`);
+        const modalActive = this.settlement !== null || this.settlementOverride !== null;
+        const expectedLen = (this.customHudStops ?? this.stops).length;
+        const modalMismatch = modalActive && !manifestText.includes(`(${expectedLen}/${expectedLen})`);
         return cabAndCarrying || modalMismatch;
       },
       state: () => ({
@@ -883,18 +1173,20 @@ export class CourierManager {
         activeStopIndex: this.activeStopIndex,
         completedStopIds: this.completedStopIds,
         heavyCoeRigCount: this.truck.heavyCoeRigCount,
+        activeFleetTier: this.activeFleetTier,
         hazardOn: this.truck.physics.blinker === "hazard",
         parkingAlerts: this.lastParkingAlerts,
         completedScans: this.pdaScanner.completedScanIds,
         codDueNtd: this.codDueNtd,
         doors: this.truck.cargoBay.doors,
         trolleyProgress: this.truck.cargoBay.trolley.transitionProgress01,
-        settlementVisible: this.settlement !== null,
+        settlementVisible: this.settlement !== null || this.settlementOverride !== null,
       }),
     };
   }
 
   dispose(): void {
+    this.fleetVisuals?.dispose();
     this.hud.dispose();
     this.onFoot.dispose();
     for (const v of this.stopVisuals.values()) v.dispose();

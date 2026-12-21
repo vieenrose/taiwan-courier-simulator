@@ -984,6 +984,16 @@ export class Truck {
   readonly courierMode = true;
   heavyCoeRigCount = 0;
   compactVan: CompactVanVisual | null = null;
+  throttleLockedByTailLift = false;
+  activeFleetTierOverride: {
+    totalMassKg: number;
+    wheelbaseM: number;
+    maxSteerRad: number;
+    tireRadiusM: number;
+    halfW: number;
+    halfL: number;
+    tractionMu: number;
+  } | null = null;
   cargoBay: VehicleCargoBayState = createVehicleCargoBayState({ installEutecticColdBox: true, trolleyStowed: true });
   activeParodyBrand: ParodyBrandId = "lynx_home";
   vanTransmission: VanTransmissionType = "5MT";
@@ -3460,17 +3470,21 @@ export class Truck {
     }
   }
 
-  /** Sync COMPACT_VAN_SPEC mass/wheelbase/turning-radius/1.5L torque override to physics. */
+  /** Sync active fleet tier spec mass/wheelbase/turning-radius/traction to physics. */
   syncCompactVanPhysicsOverride(): void {
     if (!this.courierMode) return;
+    const ov = this.activeFleetTierOverride;
+    const tireR = ov?.tireRadiusM ?? COMPACT_VAN_SPEC.tireRadiusM;
+    const tractionScale = ov ? Math.max(0.45, Math.min(1.05, ov.tractionMu)) : 1.0;
     this.physics.setCompactVanOverride({
-      totalMassKg: this.cargoBay.totalVehicleMassKg,
-      wheelbaseM: COMPACT_VAN_SPEC.wheelbaseM,
-      maxSteerRad: COMPACT_VAN_SPEC.maxSteerAngleRad,
-      tireRadiusM: COMPACT_VAN_SPEC.tireRadiusM,
-      halfW: COMPACT_VAN_SPEC.widthM * 0.5,
-      halfL: COMPACT_VAN_SPEC.lengthM * 0.5,
+      totalMassKg: ov?.totalMassKg ?? this.cargoBay.totalVehicleMassKg,
+      wheelbaseM: ov?.wheelbaseM ?? COMPACT_VAN_SPEC.wheelbaseM,
+      maxSteerRad: ov?.maxSteerRad ?? COMPACT_VAN_SPEC.maxSteerAngleRad,
+      tireRadiusM: tireR,
+      halfW: ov?.halfW ?? COMPACT_VAN_SPEC.widthM * 0.5,
+      halfL: ov?.halfL ?? COMPACT_VAN_SPEC.lengthM * 0.5,
       computeDriveForceN: (speedMps, throttle, _brake, gearSign) => {
+        if (this.throttleLockedByTailLift) return 0;
         const absKmh = Math.abs(speedMps) * 3.6;
         const tx = COMPACT_VAN_SPEC.transmissions[this.vanTransmission];
         const maxGear = tx.forwardGears.length;
@@ -3487,12 +3501,12 @@ export class Truck {
                     ? Math.min(4, maxGear)
                     : maxGear;
         const ratio = gearIdx === -1 ? Math.abs(tx.reverseGear) : tx.forwardGears[gearIdx - 1] ?? 1;
-        const wheelRpm = (Math.abs(speedMps) / (2 * Math.PI * COMPACT_VAN_SPEC.tireRadiusM)) * 60;
+        const wheelRpm = (Math.abs(speedMps) / (2 * Math.PI * tireR)) * 60;
         const engineRpm = Math.max(
           COMPACT_VAN_SPEC.engine.idleRpm,
           Math.min(COMPACT_VAN_SPEC.engine.redlineRpm, wheelRpm * ratio * tx.finalDrive),
         );
-        return computeCompactVanWheelForceN(engineRpm, this.vanTransmission, gearIdx, throttle);
+        return computeCompactVanWheelForceN(engineRpm, this.vanTransmission, gearIdx, throttle) * tractionScale;
       },
     });
   }
@@ -3806,10 +3820,10 @@ export class Truck {
     const snap = this.physics.step(
       dt,
       {
-        throttle: input.throttle,
+        throttle: this.throttleLockedByTailLift ? 0 : input.throttle,
         brake: input.brake,
         steer: input.steer,
-        handbrake: input.handbrake,
+        handbrake: input.handbrake || this.throttleLockedByTailLift,
         steerIsDigital: input.steerIsDigital,
       },
       {
