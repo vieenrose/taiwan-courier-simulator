@@ -19,6 +19,7 @@ import { AudioEngine } from "./audio/audioEngine";
 import { SimSession } from "./systems/simSession";
 import { pruneUnusedMaterials } from "./engine/meshOptimizer";
 import { prewarmWetSurfaceShaders } from "./engine/wetSurfaces";
+import { CourierManager } from "./courier/courierManager.ts";
 import type { DockingTier, SkillId } from "./career/economy";
 import type { AccessoryId, EngineId, GearboxId, PaintId } from "./career/garage";
 import type { GarageTab } from "./ui/garageModal";
@@ -88,6 +89,15 @@ async function init(): Promise<void> {
     cameraRig, mirrorSystem, audio, assetManager, renderPipeline,
     havokEnabled: havok.enabled, havokError: havok.error ?? "", keys,
   });
+
+  // East-Taiwan B2C Courier M1 Manager (7-stop Morning Sweep, on-foot Havok capsule,
+  // 5 modular stop kits, CurbParkingJudge, PDA/COD HUD & Shift Settlement Sheet).
+  const courier = new CourierManager(scene, world, truck, havok.enabled);
+  const origStartGame = session.startGame.bind(session);
+  session.startGame = () => {
+    origStartGame();
+    courier.setHudVisible(true);
+  };
 
   // Apply URL boot flags (?start=1, ?autopilot=1, ?cam=cab, ?depot=...)
   if (params.get("start") === "1" || params.get("autopilot") === "1") session.startGame();
@@ -207,6 +217,23 @@ async function init(): Promise<void> {
       hud.refreshSettings(profile.data);
       hud.toast(nextMuted ? "引擎聲關閉" : "引擎聲開啟");
     }
+    if (e.code === "KeyF" && session.started && !session.paused && !session.worldMapOpen && !session.garageOpen) {
+      const res = courier.handleCabToggleF();
+      hud.toast(res.messageZh, res.accepted ? "good" : "warn");
+      return;
+    }
+    if (e.code === "KeyV" && courier.onFoot.isOnFootOrTransitioning()) {
+      const persp = courier.onFoot.togglePerspective();
+      hud.toast(persp === "first_person" ? "第一人稱視角" : "第三人稱視角");
+      return;
+    }
+    if (e.code === "KeyE" && courier.onFoot.isOnFoot()) {
+      const prompt = courier.onFoot.primaryPromptE;
+      if (prompt?.kind === "van_side_door") { courier.toggleVanDoor("curbside_right_sliding"); return; }
+      if (prompt?.kind === "van_rear_door") { courier.toggleVanDoor("rear_tailgate"); return; }
+      if (prompt?.kind === "locker_slot") { courier.clearSmartLockerOverdue(); return; }
+      if (courier.triggerBarcodeScanComplete()) { hud.toast("PDA 條碼掃描完成", "good"); return; }
+    }
     if ((e.code === b.interact || e.code === "Enter") && !isPrimaryDriveKey) {
       if (!session.started) session.startGame();
       else if (session.jobs.getState().phase === "summary") hud.onNextJob?.();
@@ -288,7 +315,14 @@ async function init(): Promise<void> {
   let lastFrameStats = { draws: 0, mats: 0, frame: 0, activeMeshes: 0, hook: "post-warmup-render-frame" };
   engine.runRenderLoop(() => {
     const rawDt = Math.min(engine.getDeltaTime() / 1000, 0.05);
-    session.stepFrame(rawDt);
+    const onFootActive = courier.onFoot.isOnFootOrTransitioning();
+    if (!onFootActive) {
+      session.stepFrame(rawDt);
+    }
+    if (session.started) {
+      courier.setHudVisible(true);
+      courier.stepFrame(rawDt, keys, cameraRig.camera as never);
+    }
 
     fpsFrames++;
     fpsTimer += rawDt;
@@ -484,6 +518,8 @@ async function init(): Promise<void> {
       return { ...lastFrameStats };
     },
     truck, jobs: session.jobs, world, scene, engine,
+    courier: courier.getDebugApi(),
+    heavyCoeRigCount: () => truck.heavyCoeRigCount,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,
   };
 
