@@ -19,6 +19,7 @@ import {
   Material,
 } from "@babylonjs/core";
 import { type TerrainField, CORRIDOR_GRID, type TierHeightGrid } from "./terrainField";
+import { getPortalCullOBBs, triangleIntersectsOBB, type PortalApertureOBB } from "./portalAperture";
 
 export type TerrainTierKind = "near" | "mid" | "far";
 
@@ -153,6 +154,9 @@ function buildTierMeshFromGrid(
   const colorArr = new Float32Array(cols * rows * 4);
   const secondDiag: number[] = [];
 
+  const portalObbs: PortalApertureOBB[] = opts.cutTunnelPortals
+    ? getPortalCullOBBs(field.map.tunnelPortals)
+    : [];
   const corridorSkirt = field.getCorridorRoadSkirtArray();
   const { info: corridorInfo } = field.getCorridorRaster();
   const skirtAt = (wx: number, wz: number): number => {
@@ -235,17 +239,17 @@ function buildTierMeshFromGrid(
         }
         triangleCount++;
         if (opts.cutTunnelPortals) {
-          const ax = positions[tri[0] * 3], az = positions[tri[0] * 3 + 2];
-          const bx = positions[tri[1] * 3], bz = positions[tri[1] * 3 + 2];
-          const cx = positions[tri[2] * 3], cz = positions[tri[2] * 3 + 2];
-          const wx = originGameX + (ax + bx + cx) / 3;
-          const wz = originGameZ + (az + bz + cz) / 3;
+          // WP16.2 follow-up: strict 3D portal aperture OBB triangle culling.
+          // Only sub-triangles intersecting the clear opening OBB are removed;
+          // mountain overburden above roadY+archHeight+0.8 stays intact.
           let cut = false;
-          for (const p of field.map.tunnelPortals) {
-            const dx = wx - p.x, dz = wz - p.z;
-            const along = dx * p.dirX + dz * p.dirZ;
-            const perp = Math.abs(-dx * p.dirZ + dz * p.dirX);
-            if (along >= -18 && along <= 28 && perp <= p.halfWidth + 14) { cut = true; break; }
+          for (const obb of portalObbs) {
+            if (triangleIntersectsOBB(
+              originGameX + positions[tri[0] * 3], positions[tri[0] * 3 + 1], originGameZ + positions[tri[0] * 3 + 2],
+              originGameX + positions[tri[1] * 3], positions[tri[1] * 3 + 1], originGameZ + positions[tri[1] * 3 + 2],
+              originGameX + positions[tri[2] * 3], positions[tri[2] * 3 + 1], originGameZ + positions[tri[2] * 3 + 2],
+              obb,
+            )) { cut = true; break; }
           }
           if (cut) continue;
         }

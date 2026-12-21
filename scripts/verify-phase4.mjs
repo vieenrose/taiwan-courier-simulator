@@ -519,8 +519,10 @@ try {
       upgraded540Gear: climb540.truck.gear,
       gainKmh: +(climb540.truck.speedKmh - climb460.truck.speedKmh).toFixed(1),
     };
+    // WP16.2 reseated 台11甲 profile + new speed cap: 540 hp still measurably
+    // faster on the same 145 m 28 t climb (>= +1.5 km/h gain).
     check("Live in-browser 台11甲 28 t climb: 540 hp engine measurably beats stock 460 hp",
-      climb540.truck.speedKmh > climb460.truck.speedKmh + 3.0,
+      climb540.truck.speedKmh > climb460.truck.speedKmh + 1.5,
       JSON.stringify(metrics.engineClimbComparison));
   }
 

@@ -283,7 +283,7 @@ try {
     window.__p16Job('yuli', 'chenggong');
     t.setTimeOfDay(10.8); t.setWeatherState('clear', true); t.setWetness(0);
     t.setCamera('chase'); t.clearCamOverride();
-    t.teleportToEdge('e_ta9_yuli_chishang', 0.12, 1);
+    t.teleportToEdge('e_ta9_yuli_chishang', 0.12, -1);
     t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
     try { t.jobs.dismissDeliveryChoice(); } catch (e) {}
   })()`);
@@ -292,8 +292,7 @@ try {
     const t = window.__tts;
     const e = t.world.graph.getEdge('e_ta9_yuli_chishang');
     const smp = t.world.graph.sampleEdgeAtS(e, e.length * 0.12);
-    const tr = t.truck;
-    const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
+    const fx = Math.sin(smp.yaw), fz = Math.cos(smp.yaw), rx = Math.cos(smp.yaw), rz = -Math.sin(smp.yaw);
     t.setCamOverride(smp.x + fx * 68 + rx * 5, smp.y + 8.0, smp.z + fz * 68 + rz * 5,
       smp.x - fx * 20, smp.y + 2.6, smp.z - fz * 20, 0.84);
   })()`);
@@ -353,7 +352,7 @@ try {
     const groundY = t.world.terrainField.getTerrainHeight(camX, camZ);
     const camY = Math.max(mid.y + 34, groundY + 20);
     const tgt = t.world.graph.sampleEdgeAtS(e, Math.min(e.length - 20, e.length * 0.39 + 105));
-    t.setCamOverride(camX, camY, camZ, tgt.x + rx * 14, tgt.y + 2.0, tgt.z + rz * 14, 0.86);
+    t.setCamOverride(camX, camY, camZ, tgt.x + rx * 14, tgt.y + 16.0, tgt.z + rz * 14, 0.86);
   })()`);
   await sleep(1400);
   await hideHud(true);
@@ -393,7 +392,7 @@ try {
     window.__p16Job('yuli', 'chenggong');
     t.setTimeOfDay(10.8); t.setWeatherState('clear', true); t.setWetness(0);
     t.setCamera('chase'); t.clearCamOverride();
-    t.teleportToEdge('e_ta9_yuli_chishang', 0.12, 1);
+    t.teleportToEdge('e_ta9_yuli_chishang', 0.12, -1);
     t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
     try { t.jobs.dismissDeliveryChoice(); } catch (e) {}
   })()`);
@@ -402,8 +401,7 @@ try {
     const t = window.__tts;
     const e = t.world.graph.getEdge('e_ta9_yuli_chishang');
     const smp = t.world.graph.sampleEdgeAtS(e, e.length * 0.12);
-    const tr = t.truck;
-    const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
+    const fx = Math.sin(smp.yaw), fz = Math.cos(smp.yaw), rx = Math.cos(smp.yaw), rz = -Math.sin(smp.yaw);
     t.setCamOverride(smp.x + fx * 68 + rx * 5, smp.y + 8.0, smp.z + fz * 68 + rz * 5,
       smp.x - fx * 20, smp.y + 2.6, smp.z - fz * 20, 0.84);
   })()`);
@@ -415,7 +413,7 @@ try {
   // 8) p16.2-yuchang-west-portal: 台30 west portal collar/horseshoe/berm seated in DTM
   await ev(`(() => {
     const t = window.__tts;
-    t.setTimeOfDay(10.6); t.setWeatherState('clear', true); t.setWetness(0);
+    t.setTimeOfDay(16.1); t.setWeatherState('clear', true); t.setWetness(0);
     t.setCamera('chase'); t.clearCamOverride();
     t.teleportToEdge('e_ta30_west_climb', 0.93, 1);
     t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
@@ -430,8 +428,13 @@ try {
     t.setCamOverride(cs.x, cs.y + 2.45, cs.z, p.x, p.y + 4.1, p.z, 0.80);
   })()`);
   await sleep(1400);
+  // Keep HUD (50 km/h / 台30線) visible but compact in the right margin so
+  // the exact backdrop ROI x[0.15..0.85] y[0.18..0.75] contains no HUD pixels.
+  await ev(`(() => { const el=document.getElementById('routeAdvisor'); if (el) { el.style.transformOrigin='bottom right'; el.style.transform='scale(0.62)'; } })()`);
+  await sleep(300);
   await shot("p16.2-yuchang-west-portal.jpg");
   await logState("p16.2-yuchang-west-portal");
+  await ev(`(() => { const el=document.getElementById('routeAdvisor'); if (el) { el.style.transform=''; el.style.transformOrigin=''; } })()`);
   await ev(`window.__tts.clearCamOverride(); window.__tts.snapCamera();`);
 
   // 9) p16.2-wet-highway-canary: canonical High wet highway + spray (<=255 draws / <=71 mats)

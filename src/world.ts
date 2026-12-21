@@ -992,6 +992,10 @@ export class World implements IWorldMap {
   }
 
   /** Phase 16 WP16.1/WP16.2 real DTM + OSM coastline + prisms telemetry for verification. */
+  getPortalAudit(): Record<string, unknown> {
+    return this.chunkStreamer.getPortalAudit();
+  }
+
   getPhase16Stats(): Record<string, unknown> {
     const chunk = this.chunkStreamer.getPhase16TerrainTierTelemetry();
     const oceanStats = (this.ocean as unknown as { getStats?: () => Record<string, unknown> }).getStats?.() ?? {};

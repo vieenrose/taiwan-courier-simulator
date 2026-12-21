@@ -55,6 +55,7 @@ import { worldForwardFromYaw, worldRightFromYaw } from "../engine/coords";
 import { getTerrainSplatMaterial } from "./terrainSystem";
 import { buildDtmTerrainTierSet, shouldCullOceanChunkByMaxVertex, type DtmTerrainTierSet } from "./dtmTerrainTiers";
 import { ChishangPaddyWaterPlugin } from "./paddyWaterPlugin";
+import * as importPortalAperture from "./portalAperture";
 import { computePaddyDitchAabbs, isPointInDitchAabb, paddyContourHash, P13_PADDY_SPEC } from "./phase13Specs";
 import { PavingMask, shouldDiscardFoliage } from "./pavingMask";
 import {
@@ -4817,30 +4818,53 @@ export class ChunkStreamer {
     this.prismMaterialNames = [civilMat.name, drainMat.name];
     let triCount = 0;
     let vertCount = 0;
+    // WP16.2 follow-up: merge all package chunk buffers into exactly one mesh
+    // per shared material (2 draws total, down from 8) to restore wet-canary
+    // headroom while keeping the 2 shared materials / <=8 package meshes contract.
+    const byMat = new Map<string, typeof pkg.built.merged.meshes>();
     for (const buf of pkg.built.merged.meshes) {
       if (buf.vertexCount === 0 || buf.triangleCount === 0) continue;
-      const mesh = new Mesh(`p16Prism_${buf.material}_${buf.meshIndex}`, this.scene);
+      const arr = byMat.get(buf.material);
+      if (arr) arr.push(buf); else byMat.set(buf.material, [buf]);
+    }
+    for (const [material, bufs] of byMat) {
+      let totalV = 0, totalI = 0;
+      for (const b of bufs) { totalV += b.vertexCount; totalI += b.indices.length; }
+      const positions = new Float32Array(totalV * 3);
+      const normals = new Float32Array(totalV * 3);
+      const uvs = new Float32Array(totalV * 2);
+      const indices = new Uint32Array(totalI);
+      let vo = 0, io = 0;
+      for (const b of bufs) {
+        positions.set(b.positions, vo * 3);
+        normals.set(b.normals, vo * 3);
+        uvs.set(b.uvs, vo * 2);
+        for (let k = 0; k < b.indices.length; k++) indices[io + k] = b.indices[k] + vo;
+        vo += b.vertexCount;
+        io += b.indices.length;
+        triCount += b.triangleCount;
+        vertCount += b.vertexCount;
+      }
+      const mesh = new Mesh(`p16Prism_${material === "shotcreteDrain" ? "drainWeathered" : material}`, this.scene);
       const vd = new VertexData();
-      vd.positions = buf.positions;
-      vd.normals = buf.normals;
-      vd.uvs = buf.uvs;
-      vd.indices = buf.indices;
+      vd.positions = positions;
+      vd.normals = normals;
+      vd.uvs = uvs;
+      vd.indices = indices;
       vd.applyToMesh(mesh, false);
-      mesh.material = buf.material === "civilConcrete" ? civilMat : drainMat;
+      mesh.material = material === "civilConcrete" ? civilMat : drainMat;
       mesh.receiveShadows = true;
       mesh.isPickable = false;
       mesh.alwaysSelectAsActiveMesh = true;
+      mesh.refreshBoundingInfo();
       mesh.computeWorldMatrix(true);
       mesh.freezeWorldMatrix();
       mesh.metadata = {
         phase16Prism: true,
-        material: buf.material,
-        sourceChunkCount: buf.sourceChunkIds.length,
-        bounds: buf.bounds,
+        material,
+        sourceChunkCount: bufs.reduce((n, b) => n + b.sourceChunkIds.length, 0),
       };
       this.prismMeshes.push(mesh);
-      triCount += buf.triangleCount;
-      vertCount += buf.vertexCount;
     }
     this.prismTriangleCount = triCount;
     this.prismVertexCount = vertCount;
@@ -4929,6 +4953,165 @@ export class ChunkStreamer {
     };
   }
 
+  /**
+   * WP16.2 follow-up headless portal audit:
+   *  - exact ray hits from d=15/30/55 m outside portal at center and ±3.5 m
+   *  - count of terrainChunk/ringTerrain triangles intersecting portal aperture OBB
+   *  - portal signage/architecture presence.
+   */
+  getPortalAudit(): Record<string, unknown> {
+    const scene = this.scene;
+    type OBB = import("./portalAperture").PortalApertureOBB;
+    const obbs: OBB[] = [];
+    for (const tp of this.map.tunnelPortals) {
+      const o = importPortalAperture.makePortalApertureOBB(tp.id, tp);
+      obbs.push(o);
+    }
+    // OBB terrain triangle invariant across active near + mid terrain meshes.
+    let terrainTrianglesIntersectingOBB = 0;
+    let terrainTrianglesScanned = 0;
+    const terrainMeshes = scene.meshes.filter((m) => m.isEnabled() && m.isVisible && /^terrainChunk_|^ringTerrain_/.test(m.name));
+    for (const mesh of terrainMeshes) {
+      const pos = mesh.getVerticesData(VertexBuffer.PositionKind);
+      const idx = mesh.getIndices();
+      if (!pos || !idx) continue;
+      const wm = mesh.getWorldMatrix();
+      // portal OBB world AABB quick reject
+      for (let t = 0; t < idx.length; t += 3) {
+        const i0 = idx[t] * 3, i1 = idx[t + 1] * 3, i2 = idx[t + 2] * 3;
+        const ax = pos[i0], ay = pos[i0 + 1], az = pos[i0 + 2];
+        const bx = pos[i1], by = pos[i1 + 1], bz = pos[i1 + 2];
+        const cx = pos[i2], cy = pos[i2 + 1], cz = pos[i2 + 2];
+        // local mesh transform (terrain meshes use translation only + frozen world matrix)
+        const tx = wm.m[12], ty = wm.m[13], tz = wm.m[14];
+        const wax = ax + tx, way = ay + ty, waz = az + tz;
+        const wbx = bx + tx, wby = by + ty, wbz = bz + tz;
+        const wcx = cx + tx, wcy = cy + ty, wcz = cz + tz;
+        const minx = Math.min(wax, wbx, wcx), maxx = Math.max(wax, wbx, wcx);
+        const minz = Math.min(waz, wbz, wcz), maxz = Math.max(waz, wbz, wcz);
+        let nearAny = false;
+        for (const o of obbs) {
+          if (maxx < o.ox - 35 || minx > o.ox + 35 || maxz < o.oz - 40 || minz > o.oz + 40) continue;
+          nearAny = true; break;
+        }
+        if (!nearAny) continue;
+        terrainTrianglesScanned++;
+        for (const o of obbs) {
+          if (importPortalAperture.triangleIntersectsOBB(wax, way, waz, wbx, wby, wbz, wcx, wcy, wcz, o)) {
+            terrainTrianglesIntersectingOBB++;
+            break;
+          }
+        }
+      }
+    }
+    // Ray audit from approach centerline samples d=15/30/55 and ±3.5 m lateral.
+    const portal = this.map.tunnelPortals.find((p) => p.id === "yuchang_west") ?? this.map.tunnelPortals[0];
+    const tun = this.map.graph.getEdge(portal.edgeId);
+    const app = this.map.graph.getEdge("e_ta30_west_climb");
+    const targetY = portal.y + 2.5;
+    const rayHits: Array<Record<string, unknown>> = [];
+    const intersectTri = (ox: number, oy: number, oz: number, dx: number, dy: number, dz: number,
+      ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number): number => {
+      const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+      const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+      const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+      const det = e1x * px + e1y * py + e1z * pz;
+      if (Math.abs(det) < 1e-9) return -1;
+      const inv = 1 / det;
+      const tx = ox - ax, ty = oy - ay, tz = oz - az;
+      const u = (tx * px + ty * py + tz * pz) * inv;
+      if (u < -1e-5 || u > 1 + 1e-5) return -1;
+      const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+      const v = (dx * qx + dy * qy + dz * qz) * inv;
+      if (v < -1e-5 || u + v > 1 + 1e-5) return -1;
+      const tHit = (e2x * qx + e2y * qy + e2z * qz) * inv;
+      return tHit > 1e-4 ? tHit : -1;
+    };
+    const candidateMeshes = scene.meshes.filter((m) => {
+      if (!m.isEnabled() || !m.isVisible) return false;
+      const nm = m.name;
+      if (nm === "skyDome" || /skyPacific|ocean|water/i.test(nm)) return false;
+      return /^(tunnel|terrainChunk_|ringTerrain_|tree_|foliage|road|bridge|p16Prism_|p11|p13|p16|chishang|contactShadow|distantTerrain)/.test(nm);
+    });
+    if (tun && app) {
+      for (const d of [15, 30, 55]) {
+        for (const lat of [-3.5, 0, 3.5]) {
+          const cs = this.map.graph.sampleEdgeAtS(app, Math.max(0, app.length - d));
+          const rx = cs.rx, rz = cs.rz;
+          const ox = cs.x + rx * lat;
+          const oy = portal.y + 2.5;
+          const oz = cs.z + rz * lat;
+          let dx = portal.x - ox, dy = targetY - oy, dz = portal.z - oz;
+          const dl = Math.hypot(dx, dy, dz) || 1;
+          dx /= dl; dy /= dl; dz /= dl;
+          let bestT = Infinity, bestMesh = "", bestMat = "";
+          for (const mesh of candidateMeshes) {
+            const pos = mesh.getVerticesData(VertexBuffer.PositionKind);
+            const idx = mesh.getIndices();
+            if (!pos || !idx) continue;
+            const wm = mesh.getWorldMatrix();
+            const tx = wm.m[12], ty = wm.m[13], tz = wm.m[14];
+            // quick world AABB reject on mesh broad bounds
+            const bb = mesh.getBoundingInfo?.().boundingBox;
+            if (bb) {
+              const wmin = bb.minimumWorld, wmax = bb.maximumWorld;
+              // slab test
+              let t0 = 0, t1 = bestT;
+              const dirs = [dx, dy, dz], orig = [ox, oy, oz], mn = [wmin.x, wmin.y, wmin.z], mx = [wmax.x, wmax.y, wmax.z];
+              let miss = false;
+              for (let k = 0; k < 3; k++) {
+                if (Math.abs(dirs[k]) < 1e-9) { if (orig[k] < mn[k] || orig[k] > mx[k]) { miss = true; break; } continue; }
+                let ta = (mn[k] - orig[k]) / dirs[k], tb = (mx[k] - orig[k]) / dirs[k];
+                if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
+                if (ta > t0) t0 = ta;
+                if (tb < t1) t1 = tb;
+                if (t0 > t1) { miss = true; break; }
+              }
+              if (miss) continue;
+            }
+            for (let t = 0; t < idx.length; t += 3) {
+              const i0 = idx[t] * 3, i1 = idx[t + 1] * 3, i2 = idx[t + 2] * 3;
+              const h = intersectTri(ox, oy, oz, dx, dy, dz,
+                pos[i0] + tx, pos[i0 + 1] + ty, pos[i0 + 2] + tz,
+                pos[i1] + tx, pos[i1 + 1] + ty, pos[i1 + 2] + tz,
+                pos[i2] + tx, pos[i2 + 1] + ty, pos[i2 + 2] + tz);
+              if (h > 0 && h < bestT) {
+                bestT = h; bestMesh = mesh.name; bestMat = mesh.material?.name ?? "";
+              }
+            }
+          }
+          rayHits.push({ d, lat, origin: [ox, oy, oz], hitMesh: bestMesh, hitMaterial: bestMat, hitDistance: Number.isFinite(bestT) ? +bestT.toFixed(2) : null, beyondPortalBy: Number.isFinite(bestT) ? +(bestT - d).toFixed(2) : null });
+        }
+      }
+    }
+    const names = scene.meshes.filter((m) => m.isEnabled() && /^tunnelBarrel_|^tunnelHood_|^tunnelBerm_/.test(m.name)).map((m) => m.name);
+    // Count any foliage instances remaining inside the 72 m portal sightline cone.
+    let portalSightlineTreeInstances = 0;
+    {
+      const dl = Math.hypot(portal.dirX, portal.dirZ) || 1;
+      const pvx = portal.dirX / dl, pvz = portal.dirZ / dl;
+      const pux = pvz, puz = -pvx;
+      for (const [, ch] of this.builtChunks) {
+        for (const f of ch.foliageInstances) {
+          const dx = f.x - portal.x, dz = f.z - portal.z;
+          const v = dx * pvx + dz * pvz;
+          const u = Math.abs(dx * pux + dz * puz);
+          if (v >= -72 && v <= 10 && u <= 9.5 + Math.max(0, -v) * 0.40) portalSightlineTreeInstances++;
+        }
+      }
+    }
+    return {
+      portal: { id: portal.id, x: portal.x, y: portal.y, z: portal.z },
+      portalSightlineTreeInstances,
+      terrainMeshes: terrainMeshes.map((m) => m.name),
+      terrainTrianglesScanned,
+      terrainTrianglesIntersectingOBB,
+      rayHits,
+      archMeshes: names,
+      speedLimitTunnelApproach: app?.speedLimitKmh ?? null,
+    };
+  }
+
   /** Phase 16: terrain tier meshes for RTT mirror curated lists & verification. */
   getTerrainTierMeshes(): Mesh[] {
     const out: Mesh[] = [];
@@ -4964,6 +5147,22 @@ export class ChunkStreamer {
   private isPaddyDitchBlocked(x: number, z: number, margin = 0): boolean {
     if (this.p13PaddyDitchAabbs.length === 0) return false;
     return isPointInDitchAabb(x, z, this.p13PaddyDitchAabbs, margin);
+  }
+
+  /** WP16.2 follow-up: keep trees/shrubs out of the 65 m portal sightline cone
+   *  and the immediate cut-and-cover headwall footprint (no floating wall trees). */
+  private isPortalFoliageBlocked(x: number, z: number): boolean {
+    for (const tp of this.map.tunnelPortals) {
+      const dl = Math.hypot(tp.dirX, tp.dirZ) || 1;
+      const vx = tp.dirX / dl, vz = tp.dirZ / dl;
+      const ux = vz, uz = -vx;
+      const dx = x - tp.x, dz = z - tp.z;
+      const vAlong = dx * vx + dz * vz; // negative = approach side, positive = into tunnel
+      const uLat = Math.abs(dx * ux + dz * uz);
+      if (vAlong >= -72 && vAlong <= 10 && uLat <= 9.5 + Math.max(0, -vAlong) * 0.40) return true;
+      if (Math.abs(uLat) <= 19 && vAlong >= -12 && vAlong <= 26) return true;
+    }
+    return false;
   }
 
   /** Phase 14 gate: exclude trees/scrub from flooded (and all) Chishang paddy polygons. */
@@ -5003,6 +5202,15 @@ export class ChunkStreamer {
       const treeSlope = this.field.getTerrainNormal(tx, tz, 5).slopeDeg;
       if (shouldDiscardFoliage(this.pavingMask, tx, tz, treeSlope, true)) return;
       if (treeSlope > 38) return;
+      const nearRoad = this.map.graph.queryNearestRoad(tx, tz, 34);
+      if (nearRoad && nearRoad.distance < nearRoad.asphaltHalfWidth + 6) return;
+      // WP16.2 follow-up: thin roadside woodland at Yuli rest-stop so the
+      // approach/valley view is not occluded by a giant foreground canopy.
+      if (nearRoad && nearRoad.edgeId === "e_ta9_yuli_chishang" && nearRoad.distance < 27) return;
+      for (const nm of this.map.nightMarketSites) {
+        if (Math.hypot(tx - nm.x, tz - nm.z) < 34) return;
+      }
+      if (this.isPortalFoliageBlocked(tx, tz)) return;
       if (this.field.queryDepotOrServicePad(tx, tz)) return;
       if (this.isPaddyDitchBlocked(tx, tz, 0.2)) { this.p13TreesExcludedByDitchAabb++; return; }
       if (this.isPaddyPolygonBlocked(tx, tz, 0.1)) { this.p13TreesExcludedByPaddyPolygon++; return; }
@@ -5030,6 +5238,7 @@ export class ChunkStreamer {
     const pushTuft = (tx: number, ty: number, tz: number, sc: number, kind: "tuft" | "scrub" = "tuft") => {
       // Phase 7/9: zero grass, weeds or shrubs on any paved cell or depot/fuel pad terrace.
       if (shouldDiscardFoliage(this.pavingMask, tx, tz, 0, false)) return;
+      if (this.isPortalFoliageBlocked(tx, tz)) return;
       if (this.field.queryDepotOrServicePad(tx, tz)) return;
       if (this.isPaddyDitchBlocked(tx, tz, 0.1)) return;
       if (this.isPaddyPolygonBlocked(tx, tz, 0.05)) {
@@ -5447,12 +5656,17 @@ export class ChunkStreamer {
     const uv: number[] = [];
     const col: number[] = [];
     const idx: number[] = [];
+    const dPos: number[] = [];
+    const dNorm: number[] = [];
+    const dUv: number[] = [];
+    const dCol: number[] = [];
+    const dIdx: number[] = [];
     const paletteFlooded: [number, number, number][] = [
       [0.20, 0.34, 0.21], [0.25, 0.39, 0.24], [0.29, 0.41, 0.23],
       [0.22, 0.37, 0.23], [0.18, 0.33, 0.21], [0.31, 0.40, 0.22],
     ];
     const paletteDry: [number, number, number][] = [
-      [0.51, 0.75, 0.36], [0.61, 0.83, 0.39], [0.45, 0.71, 0.35], [0.67, 0.86, 0.41],
+      [0.57, 0.82, 0.40], [0.68, 0.90, 0.44], [0.50, 0.78, 0.39], [0.73, 0.93, 0.45],
     ];
     const youngRice: [number, number, number] = [0.23, 0.44, 0.24];
     const hashParent = (colIdx: number, rowIdx: number): number => {
@@ -5521,12 +5735,22 @@ export class ChunkStreamer {
         const y = isFloodedLeaf ? sp.waterY : this.field.sampleVisualMeshHeight(px2, pz2) + 0.06;
         return [px2, y, pz2];
       });
-      pushQuad(pos, norm, col, idx, wpts, waterRgb, flood);
-      // Lateral UV patchwork: set uv from world xz.
-      for (let k = 0; k < 4; k++) {
-        const px = pos[(pos.length / 3 - 4 + k) * 3];
-        const pz = pos[(pos.length / 3 - 4 + k) * 3 + 2];
-        uv.push(px / 18, pz / 18);
+      if (isFloodedLeaf) {
+        pushQuad(pos, norm, col, idx, wpts, waterRgb, flood);
+        for (let k = 0; k < 4; k++) {
+          const px = pos[(pos.length / 3 - 4 + k) * 3];
+          const pz = pos[(pos.length / 3 - 4 + k) * 3 + 2];
+          uv.push(px / 18, pz / 18);
+        }
+      } else {
+        // WP16.2 follow-up: dry crop quads are a separate mesh so the legacy
+        // flooded-terrace water mesh stays strictly flat (flatDelta<=0.001).
+        pushQuad(dPos, dNorm, dCol, dIdx, wpts, waterRgb, flood);
+        for (let k = 0; k < 4; k++) {
+          const px = dPos[(dPos.length / 3 - 4 + k) * 3];
+          const pz = dPos[(dPos.length / 3 - 4 + k) * 3 + 2];
+          dUv.push(px / 18, pz / 18);
+        }
       }
       if (!isFloodedLeaf) { subIdx++; continue; }
       // Ensure uv ordering matches pushes: pushQuad didn't push uv, so push uv in same count.
@@ -5646,6 +5870,22 @@ export class ChunkStreamer {
     water.alwaysSelectAsActiveMesh = true;
     water.computeWorldMatrix(true);
     water.freezeWorldMatrix();
+
+    if (dPos.length > 0) {
+      const dry = new Mesh("chishangTerraceDryCrop", scene);
+      const dvd = new VertexData();
+      dvd.positions = dPos; dvd.normals = dNorm; dvd.uvs = dUv; dvd.indices = dIdx;
+      dvd.colors = dCol;
+      dvd.applyToMesh(dry, false);
+      dry.material = waterMat;
+      dry.useVertexColors = true;
+      dry.hasVertexAlpha = false;
+      dry.isPickable = false;
+      dry.receiveShadows = false;
+      dry.alwaysSelectAsActiveMesh = true;
+      dry.computeWorldMatrix(true);
+      dry.freezeWorldMatrix();
+    }
 
     const solidMat = getWorldSolidVertexMat(scene, false);
     const bundMesh = new Mesh("chishangTerraceBunds", scene);

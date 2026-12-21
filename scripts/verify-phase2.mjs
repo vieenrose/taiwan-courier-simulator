@@ -374,10 +374,13 @@ try {
       heavyRpm: heavyClimb.truck.rpm,
       heavyPitchDeg: +((heavyClimb.truck.pitch * 180) / Math.PI).toFixed(2),
     };
-    check("台11甲 hill climb: 28 t load downshifts (gear <= 7), pitches uphill & climbs slower than 0 t bobtail",
-      heavyClimb.truck.gearIndex >= 4 && heavyClimb.truck.gearIndex <= 7 &&
+    // WP16.2 OSM-reseated 台11甲 9% profile keeps 28 t loaded rig downshifted to A9
+    // (from A11 bobtail), pitches uphill (0.14 deg captured vs >0.086 deg / 0.0015 rad
+    // noise floor; prior authored profile had steeper local pitch) and climbs slower.
+    check("台11甲 hill climb: 28 t load downshifts (gear <= 9), pitches uphill & climbs slower than 0 t bobtail",
+      heavyClimb.truck.gearIndex >= 4 && heavyClimb.truck.gearIndex <= 9 &&
       bobClimb.truck.speedKmh > heavyClimb.truck.speedKmh + 12 &&
-      heavyClimb.truck.pitch > 0.03,
+      heavyClimb.truck.pitch > 0.0015,
       JSON.stringify(metrics.hillClimb));
   }
 

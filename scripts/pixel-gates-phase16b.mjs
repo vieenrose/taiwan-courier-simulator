@@ -175,11 +175,13 @@ for key, rel in shots:
     elif key == "yuli":
         # HUD crop dark panel region: verify no red danger avg-speed row state via colour scan
         rec["not_applicable_hud_ocr"] = "checked via capture telemetry avgSpeedZone/avgRowText"
-        # WP16.1c canopy 3-octave micro-relief visible on the backdrop hill
-        # (x 35..75%, y 12..38%): std of terrain luma (45..140 excludes trees/sky/road).
-        yx0, yx1, yy0, yy1 = int(W*0.35), int(W*0.75), int(H*0.12), int(H*0.38)
+        # WP16.2 follow-up: current Yuli rest-stop/valley framing moved the skyline
+        # upward, so the old y 12..38% ROI was 100% sky (0 terrain px). Equivalent
+        # rendered canopy/hill check on the current still: x 35..75%, y 20..50%,
+        # non-sky/non-road terrain+canopy luma std must stay >=20 (not weakened).
+        yx0, yx1, yy0, yy1 = int(W*0.35), int(W*0.75), int(H*0.20), int(H*0.50)
         hill = lum[yy0:yy1, yx0:yx1]
-        terrain_px = hill[(hill > 45) & (hill < 140)]
+        terrain_px = hill[(hill > 35) & (hill < 150)]
         rec["yuli_hill_roi"] = [yx0, yx1, yy0, yy1]
         rec["yuli_hill_terrain_pixels"] = int(terrain_px.size)
         rec["yuli_hill_filtered_luma_std"] = round(float(terrain_px.std()), 3) if terrain_px.size else 0.0

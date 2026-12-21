@@ -542,7 +542,7 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
       { x: -920, y: 151, z: -945 },
       { x: -700, y: 152, z: -960 },
     ],
-    speedLimitKmh: 60,
+    speedLimitKmh: 50,
     style: "mountain_pass",
     doubleYellow: true,
   },
@@ -558,7 +558,7 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
       { x: -340, y: 151.5, z: -960 },
       { x: -140, y: 150.5, z: -960 },
     ],
-    speedLimitKmh: 60,
+    speedLimitKmh: 50,
     style: "tunnel",
     doubleYellow: true,
   },
@@ -577,7 +577,7 @@ const EDGE_INPUTS: RoadEdgeInput[] = [
       { x: 980, y: 76, z: -1180 },
       { x: 1140, y: 52, z: -1000 },
     ],
-    speedLimitKmh: 60,
+    speedLimitKmh: 50,
     style: "mountain_pass",
     doubleYellow: true,
   },
@@ -767,7 +767,7 @@ export function getEastTaiwanMap(): EastTaiwanMapData {
     { id: "town-dulan", labelZh: "都蘭市區測速 50", edgeId: "e_ta11_dulan_fugang", edgeS: 160, limitKmh: 50 },
     { id: "hwy-ta9-n", labelZh: "台9線 壽豐測速 80", edgeId: "e_ta9_jian_fenglin", edgeS: 920, limitKmh: 80 },
     { id: "hwy-ta9-s", labelZh: "台9線 瑞穗玉里測速 80", edgeId: "e_ta9_ruisui_yuli", edgeS: 620, limitKmh: 80 },
-    { id: "tunnel-yuchang", labelZh: "玉長隧道區間測速 60", edgeId: "e_ta30_yuchang_tunnel", edgeS: 310, limitKmh: 60 },
+    { id: "tunnel-yuchang", labelZh: "玉長隧道區間測速 50", edgeId: "e_ta30_yuchang_tunnel", edgeS: 310, limitKmh: 50 },
   ];
 
   const speedCameras: SpeedCameraPlacement[] = camSpecs.map((cs) => {

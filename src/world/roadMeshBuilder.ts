@@ -20,6 +20,7 @@ import { SignAtlas } from "../engine/signAtlas";
 import { resolveAssetUrl } from "../engine/assetManager";
 import { worldRightFromYaw } from "../engine/coords";
 import { rockMaterial } from "../textures";
+import { buildCutAndCoverPortal } from "./cutAndCoverPortal";
 import type { RoadEdge, RoadNode, RoadSample, RoadGraph } from "./roadGraph";
 import { computeMoTcCrosswalk } from "./phase9Specs";
 import type { EastTaiwanMapData } from "./eastTaiwanMap";
@@ -767,7 +768,7 @@ export function getTunnelLaneArrowMaterial(scene: Scene): StandardMaterial {
     ctx.lineWidth = 6;
     ctx.strokeRect(3, 3, S - 6, S - 6);
     // Crisp glowing emerald-green downward lane-open arrow (台灣隧道綠燈箭頭)
-    ctx.fillStyle = "#22f078";
+    ctx.fillStyle = "#0b7a34";
     ctx.beginPath();
     ctx.moveTo(52, 20); ctx.lineTo(76, 20); ctx.lineTo(76, 66);
     ctx.lineTo(100, 66); ctx.lineTo(64, 108); ctx.lineTo(28, 66); ctx.lineTo(52, 66);
@@ -776,7 +777,7 @@ export function getTunnelLaneArrowMaterial(scene: Scene): StandardMaterial {
     const m = new StandardMaterial("tunnelLaneArrowMat", scene);
     m.diffuseTexture = tex;
     m.emissiveTexture = tex;
-    m.emissiveColor = new Color3(0.72, 1.0, 0.78);
+    m.emissiveColor = new Color3(0.55, 0.85, 0.45);
     m.disableLighting = true;
     return m;
   });
@@ -2325,9 +2326,9 @@ export function buildTunnelBundle(
     // 22 m box headwall so the horseshoe collar stays authentic and visible.
     const signBacking = MeshBuilder.CreateBox("pSignBackplane", { width: 8.2, height: 2.15, depth: 0.28 }, scene);
     signBacking.position.set(
-      s.x + outFwdX * 1.46,
-      s.y + 9.05,
-      s.z + outFwdZ * 1.46,
+      s.x + outFwdX * 2.86,
+      s.y + 9.25,
+      s.z + outFwdZ * 2.86,
     );
     signBacking.rotation.y = ep.outYaw;
     signBacking.material = concMat;
@@ -2342,6 +2343,23 @@ export function buildTunnelBundle(
       mergedPortal.freezeWorldMatrix();
       meshes.push(mergedPortal);
       shadowCasters.push(mergedPortal);
+    }
+
+    // WP16.2 follow-up: authentic cut-and-cover 玉長隧道 portal architecture:
+    // projecting weathered concrete horseshoe hood + flared wingwalls, rounded
+    // grass/forest overburden berm backdrop, and opaque dark 60 m interior barrel.
+    {
+      const arch = buildCutAndCoverPortal(scene, {
+        label: ep.label,
+        x: s.x, y: s.y, z: s.z,
+        outYaw: ep.outYaw,
+        outFwdX, outFwdZ,
+        rx: r.x, rz: r.z,
+        innerHW,
+        springY,
+      }, concMat, vaultMat);
+      meshes.push(...arch.meshes);
+      shadowCasters.push(...arch.shadowCasters);
     }
 
     // Yellow-and-black hazard chevron approach panels flanking both portal jambs + approach rumble strips!
@@ -2380,11 +2398,11 @@ export function buildTunnelBundle(
     const laneArrowMat = getTunnelLaneArrowMaterial(scene);
     const arrowParts: Mesh[] = [];
     for (const side of [-1, 1]) {
-      const box = MeshBuilder.CreatePlane("pLaneArrow", { width: 0.95, height: 0.95 }, scene);
+      const box = MeshBuilder.CreatePlane("pLaneArrow", { width: 0.82, height: 0.82 }, scene);
       box.position.set(
-        s.x + r.x * (edge.asphaltHalfWidth * 0.48) * side + outFwdX * 3.92,
-        s.y + 6.92,
-        s.z + r.z * (edge.asphaltHalfWidth * 0.48) * side + outFwdZ * 3.92,
+        s.x + r.x * 3.2 * side + outFwdX * 2.98,
+        s.y + 7.02,
+        s.z + r.z * 3.2 * side + outFwdZ * 2.98,
       );
       box.rotation.y = ep.outYaw + Math.PI;
       box.material = laneArrowMat;
@@ -2402,9 +2420,9 @@ export function buildTunnelBundle(
     // Bilingual Tunnel Portal Header Sign (`玉長隧道 YUCHANG TUNNEL · 620m`) mounted proudly on front of headwall face!
     const signFace = MeshBuilder.CreatePlane(`tunnelSign_${ep.label}`, { width: 7.6, height: 1.85 }, scene);
     signFace.position.set(
-      s.x + outFwdX * 1.62,
-      s.y + 9.05,
-      s.z + outFwdZ * 1.62,
+      s.x + outFwdX * 3.02,
+      s.y + 9.25,
+      s.z + outFwdZ * 3.02,
     );
     signFace.rotation.y = ep.outYaw + Math.PI;
     signAtlas.applyHighwaySign(signFace, ["玉長隧道"], "YUCHANG TUNNEL · 台30線");
@@ -2416,9 +2434,9 @@ export function buildTunnelBundle(
     // game mesh length 620 m must never appear on signage).
     const lengthSign = MeshBuilder.CreatePlane(`tunnelLength_${ep.label}`, { width: 4.2, height: 1.15 }, scene);
     lengthSign.position.set(
-      s.x + outFwdX * 4.6 + r.x * 7.8,
-      s.y + 3.4,
-      s.z + outFwdZ * 4.6 + r.z * 7.8,
+      s.x + outFwdX * 5.2 + r.x * 9.4,
+      s.y + 4.65,
+      s.z + outFwdZ * 5.2 + r.z * 9.4,
     );
     lengthSign.rotation.y = ep.outYaw + Math.PI;
     signAtlas.applyShopSign(lengthSign, "玉長隧道 長度 2660 公尺", "#f4f1e4", "#1c2520");
@@ -2427,17 +2445,61 @@ export function buildTunnelBundle(
     meshes.push(lengthSign);
 
     // Yellow-black Clearance Sign (`限高 4.6m`) centered on the projecting arch collar hood
-    const clearSign = MeshBuilder.CreatePlane(`tunnelClear_${ep.label}`, { width: 3.1, height: 0.96 }, scene);
+    const clearSign = MeshBuilder.CreatePlane(`tunnelClear_${ep.label}`, { width: 3.4, height: 1.02 }, scene);
     clearSign.position.set(
-      s.x + outFwdX * 1.62,
-      s.y + 7.05,
-      s.z + outFwdZ * 1.62,
+      s.x + outFwdX * 2.98,
+      s.y + 7.02,
+      s.z + outFwdZ * 2.98,
     );
     clearSign.rotation.y = ep.outYaw + Math.PI;
     signAtlas.applyShopSign(clearSign, "限高 4.6m", "#f2c12e", "#111111");
     clearSign.isPickable = false;
     clearSign.freezeWorldMatrix();
     meshes.push(clearSign);
+
+    // Authentic 台30線 玉長隧道 approach: 50 km/h limit + mandatory headlamp sign
+    const speedSign = MeshBuilder.CreatePlane(`tunnelSpeed50_${ep.label}`, { width: 1.25, height: 1.25 }, scene);
+    speedSign.position.set(
+      s.x + outFwdX * 5.2 - r.x * 8.8,
+      s.y + 4.65,
+      s.z + outFwdZ * 5.2 - r.z * 8.8,
+    );
+    speedSign.rotation.y = ep.outYaw + Math.PI;
+    signAtlas.applyShopSign(speedSign, "50", "#ffffff", "#c0392b");
+    speedSign.isPickable = false;
+    speedSign.freezeWorldMatrix();
+    meshes.push(speedSign);
+
+    const headlampSign = MeshBuilder.CreatePlane(`tunnelHeadlamp_${ep.label}`, { width: 2.5, height: 1.35 }, scene);
+    headlampSign.position.set(
+      s.x + outFwdX * 5.2 + r.x * 15.2,
+      s.y + 4.70,
+      s.z + outFwdZ * 5.2 + r.z * 15.2,
+    );
+    headlampSign.rotation.y = ep.outYaw + Math.PI;
+    signAtlas.applyShopSign(headlampSign, "請開頭燈", "#003463", "#ffffff");
+    headlampSign.isPickable = false;
+    headlampSign.freezeWorldMatrix();
+    meshes.push(headlampSign);
+
+    // Slim wet-weather concrete/steel sign posts seating the roadside plates.
+    const postParts: Mesh[] = [];
+    for (const [fo, la] of [[5.2, 9.4], [5.2, -8.8], [5.2, 15.2]] as [number, number][]) {
+      const post = MeshBuilder.CreateBox("pSignPost", { width: 0.16, height: 4.4, depth: 0.16 }, scene);
+      post.position.set(s.x + outFwdX * fo + r.x * la, s.y + 2.15, s.z + outFwdZ * fo + r.z * la);
+      post.rotation.y = ep.outYaw;
+      post.material = concMat;
+      postParts.push(post);
+    }
+    const mergedPosts = Mesh.MergeMeshes(postParts, true, true, undefined, false, false);
+    if (mergedPosts) {
+      mergedPosts.name = `tunnelSignPosts_${ep.label}`;
+      mergedPosts.material = concMat;
+      mergedPosts.receiveShadows = true;
+      mergedPosts.isPickable = false;
+      mergedPosts.freezeWorldMatrix();
+      meshes.push(mergedPosts);
+    }
   }
 
   return { meshes, shadowCasters };

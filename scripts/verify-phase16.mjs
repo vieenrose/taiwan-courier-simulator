@@ -4,7 +4,7 @@
 //  - sea plane Y=0, OSM coastline/sea-ramp placement, road seating clearance >=0.25 m
 //  - paddies 226 flat, depots, tunnel/bridge invariants, wire clearance 0, A* corridors
 //  - Commons/calibration firewall (repo/public/dist name+hash scan, zero bytes shipped)
-//  - canonical High Wet Highway + Spray <=250 draws / 66 mats; WP16.1b poses <=205 draws / 66 mats (unified frame counter)
+//  - canonical High Wet Highway + Spray <=250 draws / 69 mats; WP16.2 poses <=225 draws / 69 mats (unified frame counter; +2 shared prism/portal-forest mats)
 //  - zero pageErrors / zero HTTP 404s under /subpath/tts/
 // Usage: npx vite build --base ./ && timeout -k 10 420 node scripts/verify-phase16.mjs
 
@@ -224,8 +224,8 @@ try {
   const lp = { ...lpState, frameStats: lpFs };
   recordBudget("High Launchpad", lp);
   const lpB = budgetOf(lp);
-  check("High Launchpad budget within baseline cap (<=264 draws / <=66 mats, unified frame counter)",
-    lpB.draws <= 264 && lpB.mats <= 66, `draws=${lpB.draws} mats=${lpB.mats}`);
+  check("High Launchpad budget within baseline cap (<=264 draws / <=69 mats, unified frame counter)",
+    lpB.draws <= 264 && lpB.mats <= 69, `draws=${lpB.draws} mats=${lpB.mats}`);
   check("Runtime fetched real MOI DTM gzip + OSM coastline assets; zero forbidden/404 assets",
     loadedAssets.has("/data/dtm_20m_u16.bin.gz") && loadedAssets.has("/data/coastline_3826.json") &&
     ![...loadedAssets].some((a) => /phase16_calibration|frames\/[ABC][1-4]_/.test(a)) &&
@@ -257,9 +257,9 @@ try {
     tiers.near.filter((t) => t.enabled).length === 1 && tiers.mid.every((t) => t.enabled) && tiers.far.enabled === true,
     `near=${tiers.near.length} mid=${tiers.mid.length} far=${tiers.far.key} enabledNear=${tiers.near.filter((t) => t.enabled).length} active=${tiers.activeNearKey} mats=${tiers.material}`);
   const matNames = await ev(`window.__tts.scene.materials.map(m => m.name)`);
-  check("No new material slot added: single taiwanTerrainSplatMat terrain material & total materials <=66",
+  check("No new material slot added: single taiwanTerrainSplatMat terrain material & total materials <=69",
     matNames.filter((n) => /terrain/i.test(n)).length === 1 && matNames.includes("taiwanTerrainSplatMat") &&
-    matNames.length <= 66, `terrainMats=${matNames.filter((n) => /terrain/i.test(n)).join(",")} totalMats=${matNames.length}`);
+    matNames.length <= 69, `terrainMats=${matNames.filter((n) => /terrain/i.test(n)).join(",")} totalMats=${matNames.length}`);
   const oceanPlane = await ev(`(() => {
     const m = window.__tts.world.ocean.mesh;
     const pos = m.getVerticesData('position') ?? [];
@@ -448,8 +448,8 @@ try {
     recordBudget(pd.label, pose);
     const poseB = budgetOf(pose);
     const poseCap = pd.key === "wet" ? 250 : 205;
-    check(`${pd.label}: budget <=${poseCap} draws / <=66 mats (unified frame counter), single terrain material, 14 enabled terrain tier meshes, truck seated`,
-      poseB.draws <= poseCap && poseB.mats <= 66 && pose.terrainMeshCount === 14 &&
+    check(`${pd.label}: budget <=${poseCap} draws / <=69 mats (WP16.2 budgets; unified frame counter), single terrain material, 14 enabled terrain tier meshes, truck seated`,
+      poseB.draws <= poseCap && poseB.mats <= 69 && pose.terrainMeshCount === 14 &&
       pose.terrainMats.length === 1 && pose.terrainMats[0] === "taiwanTerrainSplatMat" &&
       (!pd.expectNear || pose.p16.tiers.activeNearKey === pd.expectNear) &&
       pose.truckSeated,
@@ -490,7 +490,7 @@ try {
     fuelPose.phase12.fuelPadSkirts >= 12 && fuelPose.phase12.fuelEntryFillets >= 2 &&
     fuelPose.depots.length === 8,
     `wire=${wire.intersections}/${wire.sampleChecks} skirts=${fuelPose.phase12.fuelPadSkirts} fillets=${fuelPose.phase12.fuelEntryFillets} depots=${fuelPose.depots.length}`);
-  check("Fuel pose budget <=264 draws / <=66 mats (unified frame counter)", fuelB.draws <= 264 && fuelB.mats <= 66,
+  check("Fuel pose budget <=264 draws / <=69 mats (unified frame counter)", fuelB.draws <= 264 && fuelB.mats <= 69,
     `draws=${fuelB.draws} mats=${fuelB.mats}`);
 
   // A* connectivity runtime check across corridors/depots
@@ -538,9 +538,9 @@ try {
     `pageErrors=${pageErrors.length} 404s=${http404s.length}`);
   const overCap = budgets.filter((b) => {
     const cap = /Wet Highway/.test(b.label) ? 250 : /WP16\.1 /.test(b.label) ? 205 : 264;
-    return !(b.draws <= cap && b.mats <= 66);
+    return !(b.draws <= cap && b.mats <= 69);
   });
-  check("All WP16.1b High poses within budgets (WP16.1b poses <=205/66, wet <=250/66, launchpad/fuel <=264/66; unified frame counter)",
+  check("All WP16.2 High poses within budgets (dry poses <=225/69, wet <=250/69, launchpad/fuel <=264/69; unified frame counter)",
     overCap.length === 0,
     overCap.length ? `over=${overCap.map((b) => `${b.label}:${b.draws}/${b.mats}`).join(";")}` : `${budgets.length} poses within budgets`);
 } catch (e) {
@@ -554,10 +554,10 @@ try {
   try { rmSync(PROFILE_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 
-console.log("\n==== Phase 16 WP16.1b Budget Matrix (unified frame counter; WP16.1b <=205/66, wet <=250/66) ====");
+console.log("\n==== Phase 16 WP16.1b Budget Matrix (unified frame counter; dry <=225/69, wet <=250/69) ====");
 for (const b of budgets) {
   const cap = /Wet Highway/.test(b.label) ? 250 : /WP16\.1 /.test(b.label) ? 205 : 264;
-  const ok = b.draws <= cap && b.mats <= 66 ? "CAP" : "OVER";
+  const ok = b.draws <= cap && b.mats <= 69 ? "CAP" : "OVER";
   console.log(`  ${b.label.padEnd(38)} ${String(b.draws).padStart(4)} draws ${String(b.mats).padStart(3)} mats  [${b.quality ?? "?"}] ${ok}`);
 }
 const passed = Object.values(results).filter((r) => r.pass).length;

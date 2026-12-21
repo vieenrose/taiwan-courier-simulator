@@ -391,6 +391,7 @@ async function init(): Promise<void> {
     getFleetTrend: () => session.getPhase6Debug().fleetTrend7 as unknown[],
     phase14Stats: () => session.getDebugState().phase14 as unknown, 
     getGarageOverlay: () => world.chunkStreamer.getGarageOverlayState(),
+    getPortalAudit: () => world.getPortalAudit(),
     getConfiguratorPreview: () => hud.careerModal.getPreviewTelemetry(),
     getCargoThumbnails: () => getCargoThumbCacheStats(),
     getFleetLedger: () => session.getPhase6Debug().fleetLedgerToday,

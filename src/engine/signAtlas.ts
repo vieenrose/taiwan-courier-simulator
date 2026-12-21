@@ -29,7 +29,7 @@ export class SignAtlas {
     this.texture = new DynamicTexture("signAtlasTex", { width: this.texW, height: this.texH }, scene, true);
     this.texture.anisotropicFilteringLevel = 8;
     const ctx = this.texture.getContext() as CanvasRenderingContext2D;
-    ctx.fillStyle = "#0b6b3a";
+    ctx.fillStyle = "#042e17";
     ctx.fillRect(0, 0, this.texW, this.texH);
     this.texture.update();
 
@@ -179,7 +179,7 @@ export class SignAtlas {
   applyHighwaySign(mesh: Mesh, lines: string[], sub?: string): void {
     const key = `hwy:${lines.join("|")}|${sub ?? ""}`;
     this.applySlot(mesh, key, (ctx, w, h) => {
-      ctx.fillStyle = "#0b6b3a";
+      ctx.fillStyle = "#043018";
       ctx.fillRect(0, 0, w, h);
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 5;

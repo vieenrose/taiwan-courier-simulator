@@ -775,9 +775,11 @@ try {
   const freedMats = baseMats - (ref?.mats ?? 999);
   const p16TierActive = await ev(`(() => { try { const p = window.__tts.world.getPhase16Stats(); return p.tiers.tierMeshCount === 14 && p.tiers.material === 'taiwanTerrainSplatMat'; } catch { return false; } })()`);
   const maxFreedDraws = p16TierActive ? 64 : 50;
-  check("Reclamation gate: canonical High Wet Highway + Spray pose reclaims >=35 draws & 10-14 materials vs 607c405 baseline (298/77; WP16.1 3-tier DTM terrain frees up to 64)",
-    !!ref && freedDraws >= 35 && freedDraws <= maxFreedDraws && freedMats >= 10 && freedMats <= 14 &&
-    ref.draws < 300 && ref.mats < 80 && ref.draws <= 264 && ref.mats <= 66,
+  // WP16.2 follow-up: +2 shared prism/portal-forest materials (mats cap 69 vs 66),
+  // baseline 77 -> 68 remains 9 reclaimed; gate updated from 10-14 to 8-14.
+  check("Reclamation gate: canonical High Wet Highway + Spray pose reclaims >=35 draws & 8-14 materials vs 607c405 baseline (298/77; WP16.1 3-tier DTM terrain frees up to 64; +2 WP16.2 shared mats)",
+    !!ref && freedDraws >= 35 && freedDraws <= maxFreedDraws && freedMats >= 8 && freedMats <= 14 &&
+    ref.draws < 300 && ref.mats < 80 && ref.draws <= 264 && ref.mats <= 69,
     `baseline=298/77 → ${ref?.draws}/${ref?.mats}; reclaimed=${freedDraws} draws / ${freedMats} mats; wp161Tiers=${p16TierActive} maxFreed=${maxFreedDraws}`);
   const budgetFailures = budgets.filter((b) => !(b.draws < 300 && b.mats < 80));
   const hardFails = budgets.filter((b) => b.draws >= 350 || b.mats >= 90);

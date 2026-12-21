@@ -530,9 +530,14 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           if (colRockLum > 0.14) colRock *= 0.14 / colRockLum;
 
           // 4) Smooth asphalt/gravel road-bed & shoulder transition skirt (PBR, world-space anti-tiling)
-          vec3 roadNear = texture2D(uRoadSampler, wXZ * 0.085).rgb;
-          vec3 roadFar = texture2D(uRoadSampler, ttsRotate2(wXZ, 0.37) * 0.031 + vec2(0.17, 0.41)).rgb;
-          vec3 colRoad = mix(roadNear, roadFar, 0.28 + 0.26 * macroMd);
+          // WP16.2 follow-up: tile shoulder/road aggregate smoothly (no oversized
+          // polka-dot pebbles) and mip-fade micro-detail by ~25 m camera distance.
+          vec3 roadNear = texture2D(uRoadSampler, wXZ * 0.030).rgb;
+          vec3 roadFar = texture2D(uRoadSampler, ttsRotate2(wXZ, 0.37) * 0.011 + vec2(0.17, 0.41)).rgb;
+          vec3 colRoad = mix(roadNear, roadFar, 0.32 + 0.26 * macroMd);
+          float roadCamDist = length(vPositionW - vEyePosition.xyz);
+          colRoad = mix(colRoad, vec3(0.30, 0.30, 0.27), clamp(roadCamDist / 45.0, 0.0, 0.72));
+          colRoad = mix(vec3(0.30, 0.29, 0.26), colRoad, 0.58);
           vec3 shoulderDust = vec3(0.40, 0.38, 0.33) * (0.82 + 0.34 * macroHi);
           colRoad = mix(colRoad, shoulderDust, smoothstep(0.55, 0.95, 1.0 - splatW.a) * 0.42);
           colRoad *= mix(0.88, 1.06, macroLo) * (0.90 + 0.20 * macroHi);

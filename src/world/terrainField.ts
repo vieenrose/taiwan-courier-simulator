@@ -1102,6 +1102,7 @@ export class TerrainField {
     const activeStamps = pdata.solution.rasterBenchStamps.filter((_, i) => pdata.subParcelFlooded[i] === 1);
     this.applyBenchStamps(cols, rows, cellM, cellM, xMin, zMax, heights, locked, activeStamps);
     const tStamp = nowFn();
+    let portalExempt: Map<number, number> | undefined;
     {
       const pkg = this.getPhase16PrismPackage();
       const prismGrid = {
@@ -1160,6 +1161,30 @@ export class TerrainField {
           locked[dstOff + c] = stampRes.lockedMask[srcOff + c];
         }
       }
+      // WP16.2 follow-up: exempt the portal headwall footprint (±18 m lateral,
+      // −10..+25 m longitudinal) from post-cutout slopeClamp so the bore cut is
+      // not relaxed forward across the tunnel mouth. Keep the post-stamp heights.
+      portalExempt = new Map<number, number>();
+      for (const tp of this.map.tunnelPortals) {
+        const dirLen = Math.hypot(tp.dirX, tp.dirZ) || 1;
+        const vx = tp.dirX / dirLen, vz = tp.dirZ / dirLen;
+        const ux = vz, uz = -vx;
+        for (let r = 0; r < rows; r++) {
+          const z = zMax - r * cellM;
+          const dz = z - tp.z;
+          if (Math.abs(dz) > 45) continue;
+          for (let c = 0; c < cols; c++) {
+            const x = xMin + c * cellM;
+            const dx = x - tp.x;
+            const u = dx * ux + dz * uz;
+            const v = dx * vx + dz * vz;
+            if (Math.abs(u) <= 18 && v >= -10 && v <= 25) {
+              const idx = r * cols + c;
+              portalExempt.set(idx, heights[idx]);
+            }
+          }
+        }
+      }
       this.prismStampTelemetry = {
         appliedStages: stampRes.appliedStages,
         lockedCells: stampRes.lockedCells,
@@ -1211,6 +1236,12 @@ export class TerrainField {
       }
     }
     this.relaxFreeFreeSlopes(heights, cols, rows, cellM, locked, 0.70);
+    if (typeof portalExempt !== "undefined") {
+      for (const [idx, h] of portalExempt) {
+        heights[idx] = h;
+        locked[idx] = 1;
+      }
+    }
     this.corridorFinal = grid;
     // WP16.1c: lock/measure final rendered paddy raster and lift every leaf's
     // waterY above the post-slope-clamp raster max + 0.10 m.

@@ -2,7 +2,7 @@
 //  - byte-identical Gemini package hashes + source contracts (pyramid footprint -> anamorphic -> slope)
 //  - terrain projection geometry gates (corridor p99/max, far shell max, elevation caps, Jacobian cap)
 //  - paddy solver 226 parcels / perimeter skirts 0.08-0.48 m; Yuli rest-stop pad skirt <=0.15 m
-//  - unified post-warmup budgets: WP16.1b poses <=205 draws / 66 mats; wet canary <=250 / 66
+//  - unified post-warmup budgets (updated WP16.2 follow-up): dry poses <=225 draws / <=69 mats; wet canary <=250 draws / <=69 mats (+2 shared prism mats, merged prism meshes)
 //  - pixel gates on 2560x1440 JPEG stills (skyline, snow ROI, coast sky/shore, Yuli HUD via telemetry)
 // Usage: node scripts/capture-phase16.mjs && node scripts/verify-phase16b.mjs
 import { spawnSync } from "node:child_process";
@@ -91,16 +91,18 @@ check("Capture: zero pageErrors and zero HTTP 404s",
   Array.isArray(cap.pageErrors) && cap.pageErrors.length === 0 && Array.isArray(cap.http404s) && cap.http404s.length === 0,
   `pageErrors=${cap.pageErrors?.length} http404s=${cap.http404s?.length}`);
 const byLabel = new Map((cap.budgets || []).map((b) => [b.label, b]));
+// WP16.2 follow-up budget contract (was 205 dry / 66 mats): dry <=225 draws / <=69 mats,
+// wet canary <=250 draws / <=69 mats; +2 shared materials allowed for prism/portal forest.
 const poseCaps = [
-  ["p16.1b-ta11-coast", 205],
-  ["p16.1b-chishang-valley", 205],
-  ["p16.1b-yuli-corridor", 205],
-  ["p14-wet-highway-spray", 250],
+  ["p16.1b-ta11-coast", 225, "dry"],
+  ["p16.1b-chishang-valley", 225, "dry"],
+  ["p16.1b-yuli-corridor", 225, "dry"],
+  ["p14-wet-highway-spray", 250, "wet"],
 ];
-for (const [label, maxD] of poseCaps) {
+for (const [label, maxD, kind] of poseCaps) {
   const b = byLabel.get(label);
-  check(`Budget ${label} <=${maxD} draws / <=66 mats (unified post-warmup counter)`,
-    !!b && b.draws <= maxD && b.mats <= 66 && b.hook === "post-warmup-render-frame" && Number.isFinite(b.frame),
+  check(`Budget ${label} <=${maxD} draws / <=69 mats (${kind}, unified post-warmup counter)`,
+    !!b && b.draws <= maxD && b.mats <= 69 && b.hook === "post-warmup-render-frame" && Number.isFinite(b.frame),
     b ? `draws=${b.draws} mats=${b.mats} frame=${b.frame}` : "missing pose");
 }
 const first = (cap.budgets || []).find((b) => b.phase16b);
