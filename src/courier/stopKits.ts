@@ -1456,11 +1456,11 @@ export class ModularCourierStopKits {
       booth.position.set(-1.2, 1.54, 0.7);
       applyCraftTile(booth, "pebble_wash");
       parts.push(booth);
-      // Glazed residential lobby sliding glass entrance right beside the guardhouse!
+      // Glazed residential lobby entrance right beside the guardhouse (clean architectural glass, NO CVS posters!)
       const lobbyGlass = MeshBuilder.CreateBox("gl_lobbyDoor", { width: 2.45, height: 2.45, depth: 0.08 }, this.scene);
       lobbyGlass.position.set(2.35, 1.35, 1.92);
-      this.m3Atlas.applyUvFrontZ(lobbyGlass, "cvs_glass_posters", 2.45, 2.45);
-      m3Parts.push(lobbyGlass);
+      applyCraftTileFrontZ(lobbyGlass, "window_grille", 2.45, 2.45);
+      parts.push(lobbyGlass);
       const lobbyFrame = MeshBuilder.CreateBox("gl_lobbyFrame", { width: 2.68, height: 2.60, depth: 0.14 }, this.scene);
       lobbyFrame.position.set(2.35, 1.42, 1.96);
       applyCraftTile(lobbyFrame, "steel_door");

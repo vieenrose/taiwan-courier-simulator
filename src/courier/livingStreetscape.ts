@@ -344,15 +344,29 @@ export class LivingStreetscapeSystem {
     // 4. East-Taiwan `營業所` Yard Kit at depot stops (sorting canopy `理貨月台`,
     //    `代收結繳機` COD kiosk, pre-trip maintenance bay markings, parked fleet vans!)
     // -----------------------------------------------------------------------
+    // Realistic stepped Town Ace / delivery van silhouette for parked depot fleet bays!
     const bayParts: Mesh[] = [];
-    const bBody = vtx(MeshBuilder.CreateBox("ls_fvBody", { width: 1.72, height: 1.76, depth: 4.15 }, scene), "#FFFFFF");
-    bBody.position.set(0, 1.18, 0);
-    bBody.bakeCurrentTransformIntoVertices();
-    bayParts.push(bBody);
-    const bWin = vtx(MeshBuilder.CreateBox("ls_fvWin", { width: 1.62, height: 0.56, depth: 0.08 }, scene), "#243442");
-    bWin.position.set(0, 1.48, 2.07);
+    const bCargo = vtx(MeshBuilder.CreateBox("ls_fvCargo", { width: 1.72, height: 1.38, depth: 2.95 }, scene), "#FFFFFF");
+    bCargo.position.set(0, 1.18, -0.58);
+    bCargo.bakeCurrentTransformIntoVertices();
+    bayParts.push(bCargo);
+    const bCab = vtx(MeshBuilder.CreateBox("ls_fvCab", { width: 1.66, height: 0.72, depth: 1.18 }, scene), "#FFFFFF");
+    bCab.position.set(0, 0.85, 1.46);
+    bCab.bakeCurrentTransformIntoVertices();
+    bayParts.push(bCab);
+    const bRoof = vtx(MeshBuilder.CreateBox("ls_fvRoof", { width: 1.62, height: 0.62, depth: 0.92 }, scene), "#FFFFFF");
+    bRoof.position.set(0, 1.50, 1.24);
+    bRoof.bakeCurrentTransformIntoVertices();
+    bayParts.push(bRoof);
+    const bWin = vtx(MeshBuilder.CreateBox("ls_fvWin", { width: 1.56, height: 0.52, depth: 0.08 }, scene), "#243442");
+    bWin.position.set(0, 1.48, 1.72);
+    bWin.rotation.x = -0.22;
     bWin.bakeCurrentTransformIntoVertices();
     bayParts.push(bWin);
+    const bGrille = vtx(MeshBuilder.CreateBox("ls_fvGrille", { width: 1.10, height: 0.24, depth: 0.08 }, scene), "#1E293B");
+    bGrille.position.set(0, 0.72, 2.06);
+    bGrille.bakeCurrentTransformIntoVertices();
+    bayParts.push(bGrille);
     for (const sx of [-0.74, 0.74] as const) {
       for (const sz of [-1.25, 1.25] as const) {
         const w = vtx(MeshBuilder.CreateCylinder(`ls_fvw_${sx}_${sz}`, { diameter: 0.62, height: 0.22, tessellation: 10 }, scene), "#1E2226");
@@ -444,15 +458,15 @@ export class LivingStreetscapeSystem {
     this.tunnelBeamMat = new StandardMaterial("m3_beamPoolMat", scene);
     this.tunnelBeamMat.diffuseColor = Color3.Black();
     this.tunnelBeamMat.emissiveColor = new Color3(1.0, 0.90, 0.58);
-    this.tunnelBeamMat.alpha = 0.24;
+    this.tunnelBeamMat.alpha = 0.38;
     this.tunnelBeamMat.disableLighting = true;
     this.tunnelBeamMat.backFaceCulling = false;
 
-    const beamL = MeshBuilder.CreateGround("m3_beamL", { width: 3.4, height: 14.0 }, scene);
-    beamL.position.set(-1.1, 0.09, 10.2);
+    const beamL = MeshBuilder.CreateGround("m3_beamL", { width: 3.2, height: 15.0 }, scene);
+    beamL.position.set(-1.15, 0.14, 10.6);
     beamL.bakeCurrentTransformIntoVertices();
-    const beamR = MeshBuilder.CreateGround("m3_beamR", { width: 3.4, height: 14.0 }, scene);
-    beamR.position.set(1.1, 0.09, 10.2);
+    const beamR = MeshBuilder.CreateGround("m3_beamR", { width: 3.2, height: 15.0 }, scene);
+    beamR.position.set(1.15, 0.14, 10.6);
     beamR.bakeCurrentTransformIntoVertices();
     this.tunnelBeamPool = mergeSafely([beamL, beamR], "m3_tunnelBeamPool");
     this.tunnelBeamPool.material = this.tunnelBeamMat;
