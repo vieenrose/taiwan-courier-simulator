@@ -50,17 +50,26 @@ import {
 } from "./index.ts";
 import {
   FLEET_VEHICLE_SPECS,
+  calculateFleetShiftSettlement,
   canDriveWithTailLift,
   commandTailLiftTransition,
   createInitialDualZoneReeferState,
   createInitialScooterCargoState,
   createInitialTailLiftStatus,
+  evaluateDetourRoughSurfaceFragility,
   evaluateRollCageGradeSafety,
   evaluateScooterStability,
+  evaluateYuchangTunnelCompliance,
+  generateEastTaiwanMissionM2,
   getEffectiveTractionMu,
+  injectMataanBridgeWashout,
+  resolveDouble11LockerPlacement,
   stepReeferThermodynamics,
   stepTailLift,
   type DualZoneReeferState,
+  type EastTaiwanMissionIdM2,
+  type EastTaiwanMissionPlanM2,
+  type FleetShiftSettlementReport,
   type FleetVehicleTier,
   type HydraulicTailLiftStatus,
   type SafeParodyBrandId,
@@ -68,6 +77,7 @@ import {
   type SurfaceCondition,
   type TailLiftState,
 } from "./m2/index.ts";
+import { buildMataanBarrierProp, type MataanBarrierProp } from "./m2BarrierProp.ts";
 import { FleetVisualManager, TIER_WHEEL_RADIUS_M } from "./fleetVehicles.ts";
 import {
   getActiveEastTaiwanDepots,
@@ -149,6 +159,10 @@ export class CourierManager {
 
   // M2.2 Mission HUD slots
   missionTitleZh = "晨間掃街路線";
+  activeMissionIdM2: EastTaiwanMissionIdM2 | null = null;
+  activeMissionPlanM2: EastTaiwanMissionPlanM2 | null = null;
+  lastFleetSettlementM2: FleetShiftSettlementReport | null = null;
+  mataanBarrier: MataanBarrierProp | null = null;
   customHudStops: readonly CourierHudStopRow[] | null = null;
   overflowPromptZh: string | null = null;
   detourBannerZh: string | null = null;
@@ -997,6 +1011,189 @@ export class CourierManager {
     });
   }
 
+  private ensureMataanBarrier(): MataanBarrierProp | null {
+    if (this.mataanBarrier) return this.mataanBarrier;
+    const cv = this.truck.compactVan;
+    if (!cv?.materials[1]) return null;
+    this.mataanBarrier = buildMataanBarrierProp(this.scene, cv.materials[1]);
+    return this.mataanBarrier;
+  }
+
+  activateMissionM2(missionId: EastTaiwanMissionIdM2, seed = 20261222): EastTaiwanMissionPlanM2 {
+    const plan = generateEastTaiwanMissionM2(missionId, seed);
+    this.activeMissionIdM2 = missionId;
+    this.activeMissionPlanM2 = plan;
+    this.missionTitleZh = plan.titleZhTw;
+    this.customHudStops = plan.stops.map((st) => ({
+      stopId: st.stopId,
+      townZh: st.townZhTw,
+      nameZh: st.stopNameZhTw,
+    }));
+    this.activeStopIndex = 0;
+    this.completedStopIds = [];
+    this.overflowPromptZh = null;
+    this.detourBannerZh = null;
+    this.tunnelBannerZh = null;
+    this.ensureMataanBarrier()?.setVisible(false);
+
+    if (missionId === "M2_TA30_YUCHANG_COLDCHAIN") {
+      this.setFleetTier("TIER_2B_REEFER_DUAL");
+      this.reeferState = createInitialDualZoneReeferState({
+        initialFrozenTempC: -18.0,
+        initialChilledTempC: 3.5,
+      });
+      this.activeRoadGradePct = 7.2;
+      this.surfaceCondition = "dry";
+      this.crosswindSpeedKmh = 0;
+    } else if (missionId === "M2_TA11_COASTAL_WAVE") {
+      this.surfaceCondition = "sea_spray";
+      this.crosswindSpeedKmh = 42;
+      this.activeRoadGradePct = 3.2;
+    } else if (missionId === "M2_DOUBLE11_LOCKER_OVERFLOW") {
+      this.setFleetTier("TIER_1_COMPACT_VAN");
+      this.surfaceCondition = "dry";
+      this.crosswindSpeedKmh = 0;
+      this.activeRoadGradePct = 0.5;
+    } else if (missionId === "M2_MATAAN_WASHOUT_DETOUR") {
+      this.setFleetTier("TIER_1_COMPACT_VAN");
+      this.surfaceCondition = "wet";
+      this.crosswindSpeedKmh = 18;
+      this.activeRoadGradePct = 1.8;
+    }
+    this.renderHud();
+    return plan;
+  }
+
+  triggerDouble11OverflowDemo() {
+    if (!this.activeMissionPlanM2 || this.activeMissionIdM2 !== "M2_DOUBLE11_LOCKER_OVERFLOW") {
+      this.activateMissionM2("M2_DOUBLE11_LOCKER_OVERFLOW");
+    }
+    const plan = this.activeMissionPlanM2!;
+    const bank = plan.lockerBanks[0];
+    if (!bank) return null;
+    const sampleParcel = plan.parcels[0];
+    const res = resolveDouble11LockerPlacement(
+      bank,
+      sampleParcel?.trackingId ?? "D11-001",
+      "S",
+      true,
+    );
+    this.overflowPromptZh = `雙11爆櫃處理：${res.pdaStatusZhTw}`;
+    this.pdaStatusZh = "格位升等 / 轉超商";
+    this.renderHud();
+    return res;
+  }
+
+  triggerMataanWashout() {
+    if (!this.activeMissionPlanM2 || this.activeMissionIdM2 !== "M2_MATAAN_WASHOUT_DETOUR") {
+      this.activateMissionM2("M2_MATAAN_WASHOUT_DETOUR");
+    }
+    const res = injectMataanBridgeWashout(this.activeMissionPlanM2!);
+    this.activeMissionPlanM2 = res.updatedMission;
+    this.detourBannerZh = "⚠ 馬太鞍溪橋封閉 · 改道 193縣道 / 光豐 · SLA +07:00";
+
+    // Place flood-barrier & warning signage cleanly on 台9 south of 光復 (ZERO DTM/road-prism edits!)
+    const edge = this.world.graph.getEdge("e_ta9_guangfu_ruisui");
+    if (edge) {
+      const pt = this.world.graph.sampleEdgeAtS(edge, Math.min(edge.length, 48));
+      const yaw = Math.atan2(pt.tx, pt.tz);
+      const barrier = this.ensureMataanBarrier();
+      if (barrier) {
+        barrier.placeAt(pt.x, pt.y, pt.z, yaw);
+        barrier.setVisible(true);
+      }
+      this.world.ensureLoadedAround(pt.x, pt.z);
+    }
+    this.renderHud();
+    return res;
+  }
+
+  evaluateTunnelCheck(insideTunnel: boolean, speedKmh: number, headlightsOn: boolean, changedLane = false) {
+    const verdict = evaluateYuchangTunnelCompliance({
+      insideTunnel,
+      speedKmh,
+      headlightsOn,
+      changedLaneInTunnel: changedLane,
+    });
+    this.tunnelBannerZh = insideTunnel
+      ? `台30 玉長隧道 (<=50 km/h · 開燈 · 禁變換車道)｜${verdict.compliant ? "合規 ✓" : verdict.hudWarningZhTw}`
+      : null;
+    this.renderHud();
+    return verdict;
+  }
+
+  testDetourRoughFragility(speedKmh: number, latG: number) {
+    const parcels = this.activeMissionPlanM2?.parcels ?? [];
+    return evaluateDetourRoughSurfaceFragility(parcels, {
+      speedKmh,
+      corneringLateralG: latG,
+      surfaceRoughness01: 0.72,
+      surface: "wet",
+      dtSec: 2.0,
+    });
+  }
+
+  showFleetSettlementM2(): FleetShiftSettlementReport {
+    this.onFoot.heldParcels = [];
+    this.onFoot.pushingTrolley = false;
+    this.onFoot.primaryPromptE = null;
+    this.onFoot.cabPromptF = null;
+    this.onFoot.syncVisualPose();
+    this.codVisible = false;
+    this.settlement = null;
+
+    const plan = this.activeMissionPlanM2 ?? this.activateMissionM2("M2_TA30_YUCHANG_COLDCHAIN");
+    this.completedStopIds = plan.stops.map((s) => s.stopId);
+
+    const outcomes = plan.parcels.map((p, idx) => ({
+      trackingId: p.trackingId,
+      townZhTw: idx % 2 === 0 ? "成功鎮" : "玉里鎮",
+      category: p.tempTier !== "ambient" ? ("cold_chain" as const) : ("standard_home" as const),
+      tempTier: p.tempTier,
+      delivered: true,
+      arrivalSec: 3600,
+      baseSlaDeadlineSec: 4200,
+      moisturePct: 0,
+      integrityPct: 98,
+      affectedByBridgeDetour: this.activeMissionIdM2 === "M2_MATAAN_WASHOUT_DETOUR",
+    }));
+
+    const report = calculateFleetShiftSettlement({
+      missionTitleZhTw: plan.titleZhTw,
+      parcelOutcomes: outcomes,
+      parkingFinesNtd: [],
+      codExpectedTotalNtd: 0,
+      codActualCountedNtd: 0,
+      reeferFinalState: this.reeferState,
+      rollCageDockTransfers: [
+        { cageId: "RC-01", parcelCount: 8, turnaroundSec: 85, completedCleanly: true },
+        { cageId: "RC-02", parcelCount: 6, turnaroundSec: 110, completedCleanly: true },
+      ],
+      rollCageRunawayIncidents: 0,
+      bridgeWashoutDetourActive: this.activeMissionIdM2 === "M2_MATAAN_WASHOUT_DETOUR",
+      bridgeWashoutGraceSec: 420,
+    });
+    this.lastFleetSettlementM2 = report;
+    this.settlementOverride = {
+      titleZh: "班次結算單（M2 機隊）",
+      subtitleZh: `${plan.titleZhTw}（${plan.stops.length}/${plan.stops.length} 站點已完成）`,
+      starsAvg: report.corridorStarRating,
+      lines: [
+        { labelZh: `件數基本報酬（${report.slaOnTimeCount}/${report.slaApplicableCount} 準時 SLA）`, valueZh: `NT$ ${report.basePiecePayNtd.toLocaleString()}` },
+        { labelZh: "準時 SLA 加成 (+20%)", valueZh: `+ NT$ ${report.slaComplianceBonusNtd.toLocaleString()}`, color: "#1b7a57" },
+        { labelZh: "物流籠車快速月台週轉獎金", valueZh: `+ NT$ ${report.rollCageTurnaroundBonusNtd.toLocaleString()}`, color: "#1b7a57" },
+        ...(report.bridgeDetourStipendNtd > 0
+          ? [{ labelZh: "馬太鞍改道 193縣道 防災津貼", valueZh: `+ NT$ ${report.bridgeDetourStipendNtd.toLocaleString()}`, color: "#0369a1" }]
+          : []),
+        { labelZh: `雙溫冷鏈失溫理賠（${report.worstColdChainStage}）`, valueZh: `- NT$ ${report.coldChainExcursionClaimNtd.toLocaleString()}`, color: report.coldChainExcursionClaimNtd > 0 ? "#b83227" : "#1b7a57" },
+        { labelZh: "路邊違停／濕損壓損扣除", valueZh: `- NT$ ${(report.trafficAndParkingDeductionNtd + report.wetAndFragileClaimDeductionNtd).toLocaleString()}`, color: "#1b7a57" },
+      ],
+      netPayoutNtd: report.netPayoutNtd,
+    };
+    this.renderHud();
+    return report;
+  }
+
   getDebugApi() {
     return {
       heavyCoeRigCount: () => this.truck.heavyCoeRigCount,
@@ -1040,6 +1237,30 @@ export class CourierManager {
       setRoadGradePct: (g: number) => {
         this.activeRoadGradePct = g;
         this.evaluateAndUpdateRollCageHazard();
+        this.renderHud();
+      },
+      activateMissionM2: (id: EastTaiwanMissionIdM2, seed = 20261222) => this.activateMissionM2(id, seed),
+      triggerDouble11Overflow: () => this.triggerDouble11OverflowDemo(),
+      triggerMataanWashout: () => this.triggerMataanWashout(),
+      getMataanBarrierPose: () => {
+        const b = this.mataanBarrier;
+        if (!b) return null;
+        return { visible: b.root.isEnabled(), x: b.root.position.x, y: b.root.position.y, z: b.root.position.z, yaw: b.root.rotation.y };
+      },
+      evaluateTunnelCheck: (inside: boolean, kmh: number, lights: boolean, changed = false) =>
+        this.evaluateTunnelCheck(inside, kmh, lights, changed),
+      testDetourRoughFragility: (kmh: number, latG: number) => this.testDetourRoughFragility(kmh, latG),
+      showFleetSettlementM2: () => this.showFleetSettlementM2(),
+      clearMissionOverrides: () => {
+        this.activeMissionIdM2 = null;
+        this.activeMissionPlanM2 = null;
+        this.customHudStops = null;
+        this.missionTitleZh = "晨間掃街路線";
+        this.overflowPromptZh = null;
+        this.detourBannerZh = null;
+        this.tunnelBannerZh = null;
+        this.settlementOverride = null;
+        this.mataanBarrier?.setVisible(false);
         this.renderHud();
       },
       getReeferState: () => this.reeferState,
@@ -1186,6 +1407,7 @@ export class CourierManager {
   }
 
   dispose(): void {
+    this.mataanBarrier?.dispose();
     this.fleetVisuals?.dispose();
     this.hud.dispose();
     this.onFoot.dispose();
