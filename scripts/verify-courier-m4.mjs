@@ -289,7 +289,7 @@ try {
   check("oncomingTrafficHeroDistanceM in [18.0, 32.0]", ta11Audits.oncomingTrafficHeroDistanceM >= 18.0 && ta11Audits.oncomingTrafficHeroDistanceM <= 32.0, `got=${ta11Audits.oncomingTrafficHeroDistanceM}m`);
   check("ambientTrafficMinPlayerClearanceM >= 4.0", ta11Audits.ambientTrafficMinPlayerClearanceM >= 4.0, `got=${ta11Audits.ambientTrafficMinPlayerClearanceM}m`);
 
-  // 2) m4-t0-scooter-handlebar-1p-alley-cod.jpg — 1P 125cc handlebar/LCD view entering 光復 透天厝 w/ waving recipient
+  // 2) m4-t0-scooter-handlebar-1p-alley-cod.jpg — 1P 125cc handlebar/LCD view entering 光復 吳宅透天厝 w/ waving recipient
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     c.clearMissionOverrides();
@@ -305,10 +305,12 @@ try {
     t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
     const vy = c.stops()[2].visualYawRad;
     const wfx = -Math.sin(vy), wfz = -Math.cos(vy);
-    const sx = st.position.x + wfx * 4.4, sz = st.position.z + wfz * 4.4;
-    const facePorchYaw = vy + Math.PI;
+    // Position on the paved curb/white 機車格 5.0m out, yaw=vy faces INTO 吳宅透天厝 porch & waving recipient!
+    const sx = st.position.x + wfx * 5.0, sz = st.position.z + wfz * 5.0;
+    const facePorchYaw = vy;
     t.truck.physics.setPose(sx, sz, facePorchYaw, () => st.position.y, true);
     t.truck.x = sx; t.truck.y = st.position.y; t.truck.z = sz; t.truck.yaw = facePorchYaw;
+    t.truck.speed = 0; t.truck.physics.speed = 0;
     t.truck.tractorRoot.position.set(sx, st.position.y + 0.12, sz);
     t.truck.tractorRoot.rotation.set(0, facePorchYaw, 0);
     c.forceParkingAlert('scooter_bay', false, 6, 'scooter');
@@ -320,7 +322,7 @@ try {
   check("cockpit1pInteriorVisible === true (T0 scooter)", t0Aud.cockpit1pInteriorVisible === true);
   check("exteriorCargoCulledIn1p === false (T0 scooter)", t0Aud.exteriorCargoCulledIn1p === false);
 
-  // 3) m4-chishang-golden-hour-paddies-landmark.jpg — 17:20 golden-hour 池上稻浪 & 奉茶樹 + tractor spline
+  // 3) m4-chishang-golden-hour-paddies-landmark.jpg — 17:20 golden-hour 池上稻浪 & 奉茶樹 + farm lane + tractor
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     c.clearMissionOverrides();
@@ -329,16 +331,16 @@ try {
     c.setFleetTier('TIER_1_COMPACT_VAN');
     t.setTimeOfDay(17.35);
     c.m4.setClockAndWeather(1040, 'clear', false); // 17:20 golden hour!
-    const lm = c.m4.teleportNearLandmark('chishang_paddies', 18, 0.45);
+    const lm = c.m4.teleportNearLandmark('chishang_paddies', 12, 0.0, -0.4);
     t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
     const p = lm.center; const ty = lm.truck.y;
-    t.setCamOverride(p.x - 16, ty + 7.2, p.z - 34, p.x - 2, ty + 2.8, p.z + 2, 0.92);
+    t.setCamOverride(p.x + 8.5, ty + 4.8, p.z - 25.5, p.x - 3.6, ty + 2.4, p.z + 1.0, 0.90);
   })()`);
   await shot("m4-chishang-golden-hour-paddies-landmark.jpg", 950);
   const csStat = await ev(`window.__tts.courier.m4.getLandmarkStatus()`);
   check("chishang_paddies active within 420m", csStat.activeNodes.includes('chishang_paddies'), csStat.activeNodes.join(","));
 
-  // 4) m4-chenggong-harbor-reefer-fish-auction.jpg — 成功漁港 billfish boats & covered cold-chain dock
+  // 4) m4-chenggong-harbor-reefer-fish-auction.jpg — Hero T2B Reefer backed to cold-chain dock + billfish boats
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     c.clearMissionOverrides();
@@ -347,16 +349,16 @@ try {
     c.setFleetTier('TIER_2B_REEFER_DUAL');
     c.setDoor('rear_tailgate', 0.85);
     c.setTailLiftImmediate('LOWERED_GROUND');
-    const lm = c.m4.teleportNearLandmark('chenggong_harbor', 8, Math.PI * 0.25);
+    const lm = c.m4.teleportNearLandmark('chenggong_harbor', 0.5, Math.PI * 0.5, 5.2);
     t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
     const p = lm.center; const ty = lm.truck.y;
-    t.setCamOverride(p.x + 26, ty + 9.2, p.z - 28, p.x - 2, ty + 3.2, p.z + 4, 0.96);
+    t.setCamOverride(p.x + 24.0, ty + 7.2, p.z - 24.5, p.x - 1.5, ty + 2.8, p.z + 8.5, 0.96);
   })()`);
   await shot("m4-chenggong-harbor-reefer-fish-auction.jpg", 950);
   const cgStat = await ev(`window.__tts.courier.m4.getLandmarkStatus()`);
   check("chenggong_harbor active within 420m", cgStat.activeNodes.includes('chenggong_harbor'), cgStat.activeNodes.join(","));
 
-  // 5) m4-hualien-port-dusk-dispatch-gantry.jpg — 花蓮港 container crane & red lighthouse at dusk (18:05)
+  // 5) m4-hualien-port-dusk-dispatch-gantry.jpg — Solid-red A-frame gantry crane, T2A on lane & red lighthouse (18:05)
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     c.clearMissionOverrides();
@@ -365,25 +367,28 @@ try {
     t.setTimeOfDay(18.08);
     c.m4.setClockAndWeather(1085, 'clear', false); // 18:05 dusk!
     c.setFleetTier('TIER_2A_BOX_3T5');
-    const lm = c.m4.teleportNearLandmark('hualien_port', -2, 0.4);
+    const lm = c.m4.teleportNearLandmark('hualien_port', -3.0, Math.PI * 0.5, 6.0);
     t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
+    t.truck.physics.lightsOn = true;
+    t.truck.updateLightsAndSignals(0);
     const p = lm.center; const ty = lm.truck.y;
-    // Clear open seaside pier angle (zero palm frond blocking camera!)
-    t.setCamOverride(p.x + 42, ty + 12.0, p.z - 18, p.x + 2, ty + 8.5, p.z + 2, 0.96);
+    t.setCamOverride(p.x - 16.0, ty + 11.2, p.z - 25.5, p.x + 8.5, ty + 9.2, p.z + 15.0, 0.96);
   })()`);
   await shot("m4-hualien-port-dusk-dispatch-gantry.jpg", 950);
   const hpStat = await ev(`window.__tts.courier.m4.getLandmarkStatus()`);
   check("hualien_port active within 420m", hpStat.activeNodes.includes('hualien_port'), hpStat.activeNodes.join(","));
 
-  // 6) m4-night-ta30-yuchang-headlights-cockpit-or-chase.jpg — Night 台30 玉長隧道 approach w/ smooth canopies & feathered beams
+  // 6) m4-night-ta30-yuchang-headlights-cockpit-or-chase.jpg — Moonlight 台30 玉長隧道 approach w/ clean lane beams & portal lamps
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     t.setTimeOfDay(20.5);
-    c.m4.setClockAndWeather(1230, 'overcast', false); // 20:30 night!
+    c.m4.setClockAndWeather(1230, 'overcast', false); // 20:30 moonlight!
     c.activateMissionM2('M2_TA30_YUCHANG_COLDCHAIN', 20261222);
     c.setFleetTier('TIER_2B_REEFER_DUAL');
     t.teleportToEdge('e_ta30_west_climb', 0.955, 1);
     t.debugSetSim({ speedKmh: 46, handbrake: false, fatigue: 0, dmg: 0 });
+    t.truck.physics.lightsOn = true;
+    t.truck.updateLightsAndSignals(0);
     c.evaluateTunnelCheck(true, 46, true, false);
     c.m3Career.syncTunnelBeamNow(true);
     c.setManifestCollapsed(true);

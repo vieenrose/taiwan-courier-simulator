@@ -5358,6 +5358,10 @@ export class ChunkStreamer {
         if (Math.hypot(tx - nm.x, tz - nm.z) < 34) return;
       }
       if (this.isPortalFoliageBlocked(tx, tz)) return;
+      // M4.4: keep trees cleanly outside industrial port apron, terraced paddies & fish auction pier
+      if (Math.abs(tx - 640) < 48 && Math.abs(tz - 480) < 36) return;
+      if (Math.abs(tx + 320) < 56 && Math.abs(tz + 8450) < 46) return;
+      if (Math.abs(tx - 1480) < 44 && Math.abs(tz + 11200) < 38) return;
       if (this.field.queryDepotOrServicePad(tx, tz)) return;
       if (this.isPaddyDitchBlocked(tx, tz, 0.2)) { this.p13TreesExcludedByDitchAabb++; return; }
       if (this.isPaddyPolygonBlocked(tx, tz, 0.1)) { this.p13TreesExcludedByPaddyPolygon++; return; }
@@ -5386,6 +5390,10 @@ export class ChunkStreamer {
       // Phase 7/9: zero grass, weeds or shrubs on any paved cell or depot/fuel pad terrace.
       if (shouldDiscardFoliage(this.pavingMask, tx, tz, 0, false)) return;
       if (this.isPortalFoliageBlocked(tx, tz)) return;
+      // M4.4: keep trees cleanly outside industrial port apron, terraced paddies & fish auction pier
+      if (Math.abs(tx - 640) < 48 && Math.abs(tz - 480) < 36) return;
+      if (Math.abs(tx + 320) < 56 && Math.abs(tz + 8450) < 46) return;
+      if (Math.abs(tx - 1480) < 44 && Math.abs(tz + 11200) < 38) return;
       if (this.field.queryDepotOrServicePad(tx, tz)) return;
       if (this.isPaddyDitchBlocked(tx, tz, 0.1)) return;
       if (this.isPaddyPolygonBlocked(tx, tz, 0.05)) {

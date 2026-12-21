@@ -1,29 +1,11 @@
 /**
- * M4.1–M4.2 Shared Cockpit & East-Taiwan Landmark Atlas (`m4_cockpit_landmark_atlas`).
+ * M4.1–M4.4 Shared Cockpit & East-Taiwan Landmark Atlas (`m4_cockpit_landmark_atlas`).
  *
- * Packs ALL new M4 cockpit gauges, steering emblem, scooter LCD speedo, GPS screen,
- * dashboard grain, and all 3 East-Taiwan landmark surface tiles into ONE single
- * 1024×1024 DynamicTexture + ONE StandardMaterial (`+1` material total across M4.1+M4.2!):
- *
- *   Row 0 (y: 0..256):
- *     - `cab_cluster_gauges`    [0..512, 0..256]    (LHD speedo/tacho/temp/signals)
- *     - `steering_hub_emblem`   [512..768, 0..256]  (safe-parody 山貓 steering horn pad)
- *     - `scooter_speedo`        [768..1024, 0..256] (T0 125cc LCD speedo pod)
- *   Row 1 (y: 256..512):
- *     - `wiper_trim`            [0..256, 256..384]  (anodized wiper blade/arm)
- *     - `cab_dash_grain`        [256..512, 256..384](molded slate dashboard skin)
- *     - `mirror_housing`        [512..768, 256..384](wing mirror shell trim)
- *     - `gps_mini_map`          [768..1024, 256..512](East-Taiwan corridor nav display)
- *     - `harbor_crane_red`      [0..512, 384..512]  (red/white gantry steel truss)
- *     - `boat_hull_white`       [512..768, 384..512](Taiwanese billfish boat hull trim)
- *   Row 2 (y: 512..768):
- *     - `container_side_blue`   [0..512, 512..768]  (ocean-teal shipping container)
- *     - `container_side_orange` [512..1024, 512..768](terracotta shipping container)
- *   Row 3 (y: 768..1024):
- *     - `lighthouse_stripe`     [0..256, 768..1024] (花蓮港 red/white beacon tower)
- *     - `paddy_golden_waves`    [256..512, 768..1024](池上 golden rice paddy waves)
- *     - `pastoral_sign_chishang`[512..768, 768..1024](池上 奉茶樹 wooden sign)
- *     - `auction_sign_chenggong`[768..1024, 768..1024](成功漁港 鏢旗魚拍賣 sign)
+ * Packs ALL M4 cockpit gauges, steering emblem, dynamic scooter LCD speedo, GPS screen,
+ * dashboard grain, and all 3 East-Taiwan landmark surface tiles (including weathered
+ * harbor concrete, terraced golden-green paddies, paved rural farm lane, industrial steel
+ * crane truss, port yard apron, and detailed billfish boat hulls) into ONE single
+ * 2048×1024 DynamicTexture + ONE StandardMaterial (`0` extra materials!).
  */
 
 import {
@@ -49,7 +31,13 @@ export type M4AtlasRegionId =
   | "lighthouse_stripe"
   | "paddy_golden_waves"
   | "pastoral_sign_chishang"
-  | "auction_sign_chenggong";
+  | "auction_sign_chenggong"
+  | "harbor_concrete_apron"
+  | "paddy_terraced_grid"
+  | "rural_farm_lane"
+  | "crane_steel_red"
+  | "port_yard_apron"
+  | "boat_hull_detailed";
 
 export interface M4UvRect {
   readonly u0: number;
@@ -58,19 +46,20 @@ export interface M4UvRect {
   readonly vBot: number;
 }
 
-const TEX_W = 1024;
+const TEX_W = 2048;
 const TEX_H = 1024;
 
 function pxRect(x0: number, y0: number, x1: number, y1: number): M4UvRect {
   return {
-    u0: x0 / TEX_W + 0.002,
-    u1: x1 / TEX_W - 0.002,
+    u0: x0 / TEX_W + 0.001,
+    u1: x1 / TEX_W - 0.001,
     vTop: 1 - y0 / TEX_H - 0.002,
     vBot: 1 - y1 / TEX_H + 0.002,
   };
 }
 
 export const M4_ATLAS_RECTS: Readonly<Record<M4AtlasRegionId, M4UvRect>> = {
+  // Left half (0..1024): M4.1–M4.2 cockpit & core tiles
   cab_cluster_gauges: pxRect(0, 0, 512, 256),
   steering_hub_emblem: pxRect(512, 0, 768, 256),
   scooter_speedo: pxRect(768, 0, 1024, 256),
@@ -86,6 +75,13 @@ export const M4_ATLAS_RECTS: Readonly<Record<M4AtlasRegionId, M4UvRect>> = {
   paddy_golden_waves: pxRect(256, 768, 512, 1024),
   pastoral_sign_chishang: pxRect(512, 768, 768, 1024),
   auction_sign_chenggong: pxRect(768, 768, 1024, 1024),
+  // Right half (1024..2048): M4.4 high-craft landmark surface tiles (0 extra mats!)
+  harbor_concrete_apron: pxRect(1024, 0, 1536, 512),
+  paddy_terraced_grid: pxRect(1536, 0, 2048, 512),
+  rural_farm_lane: pxRect(1024, 512, 1536, 768),
+  crane_steel_red: pxRect(1536, 512, 2048, 768),
+  port_yard_apron: pxRect(1024, 768, 1536, 1024),
+  boat_hull_detailed: pxRect(1536, 768, 2048, 1024),
 };
 
 const ATLAS_BY_SCENE = new WeakMap<Scene, M4CockpitLandmarkAtlas>();
@@ -109,7 +105,6 @@ function paintDial(
   ctx.strokeStyle = "#475569";
   ctx.stroke();
 
-  // Ticks
   for (let i = 0; i <= 10; i++) {
     const a = (135 + i * 27) * (Math.PI / 180);
     ctx.beginPath();
@@ -120,7 +115,6 @@ function paintDial(
     ctx.stroke();
   }
 
-  // Needle
   const na = needleDeg * (Math.PI / 180);
   ctx.beginPath();
   ctx.moveTo(cx, cy);
@@ -155,15 +149,21 @@ function paintContainer(
   ctx.translate(ox, oy);
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, 512, 256);
-  for (let x = 16; x < 496; x += 24) {
+  for (let x = 16; x < 496; x += 22) {
     ctx.fillStyle = darkHex;
-    ctx.fillRect(x, 12, 8, 232);
-    ctx.fillStyle = "rgba(255,255,255,0.12)";
-    ctx.fillRect(x + 8, 12, 5, 232);
+    ctx.fillRect(x, 12, 7, 232);
+    ctx.fillStyle = "rgba(255,255,255,0.13)";
+    ctx.fillRect(x + 7, 12, 4, 232);
   }
   ctx.strokeStyle = darkHex;
   ctx.lineWidth = 10;
   ctx.strokeRect(5, 5, 502, 246);
+  // Subtle coastal salt grime band at bottom
+  const grime = ctx.createLinearGradient(0, 190, 0, 256);
+  grime.addColorStop(0, "rgba(0,0,0,0)");
+  grime.addColorStop(1, "rgba(15,23,42,0.34)");
+  ctx.fillStyle = grime;
+  ctx.fillRect(0, 190, 512, 66);
   // Corner castings
   ctx.fillStyle = "#334155";
   for (const [cx, cy] of [[0, 0], [488, 0], [0, 232], [488, 232]] as const) {
@@ -173,7 +173,129 @@ function paintContainer(
   ctx.font = "bold 46px sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(logoText, 256, 128);
+  ctx.fillText(logoText, 256, 124);
+  ctx.restore();
+}
+
+function paintScooterSpeedoTile(ctx: CanvasRenderingContext2D, speedKmh: number): void {
+  const spd = Math.max(0, Math.min(120, Math.round(speedKmh)));
+  const txt = spd < 10 ? `0${spd}` : `${spd}`;
+  ctx.save();
+  ctx.translate(768, 0);
+  ctx.fillStyle = "#141A21";
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = "#163050";
+  ctx.fillRect(22, 34, 212, 188);
+  ctx.strokeStyle = "#94A3B8";
+  ctx.lineWidth = 8;
+  ctx.strokeRect(22, 34, 212, 188);
+  ctx.fillStyle = "#38BDF8";
+  ctx.font = "bold 17px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("東華郵務 125", 128, 60);
+  ctx.fillStyle = "#E0F2FE";
+  ctx.font = "bold 92px monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(txt, 128, 124);
+  ctx.fillStyle = "#BAE6FD";
+  ctx.font = "bold 18px sans-serif";
+  ctx.fillText("km/h · E [■■■■■] F", 128, 184);
+  ctx.fillStyle = spd === 0 ? "#4ADE80" : "#FACC15";
+  ctx.font = "bold 15px monospace";
+  ctx.fillText(spd === 0 ? "P / N · 待命" : "DRIVE · 行駛中", 128, 206);
+  ctx.restore();
+}
+
+function paintConcreteSlabTile(
+  ctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  w: number,
+  h: number,
+  baseHex: string,
+  withSafetyEdge: boolean,
+  withLaneLines: boolean,
+): void {
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle concrete aggregate noise & weathering patches
+  let seed = ox * 17 + oy * 31 + 907;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0xffffffff;
+  };
+  for (let i = 0; i < 650; i++) {
+    const px = rand() * w;
+    const py = rand() * h;
+    const sz = 2 + rand() * 8;
+    ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.045)" : "rgba(15,23,42,0.055)";
+    ctx.fillRect(px, py, sz, sz * 0.7);
+  }
+  for (let i = 0; i < 14; i++) {
+    const rx = rand() * w;
+    const ry = rand() * h;
+    const rr = 22 + rand() * 48;
+    const g = ctx.createRadialGradient(rx, ry, 2, rx, ry, rr);
+    g.addColorStop(0, "rgba(30,41,59,0.12)");
+    g.addColorStop(1, "rgba(30,41,59,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(rx, ry, rr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Expansion joint grid lines
+  ctx.strokeStyle = "rgba(30,41,59,0.34)";
+  ctx.lineWidth = 3;
+  for (let x = 0; x <= w; x += 64) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= h; y += 64) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+
+  if (withSafetyEdge) {
+    // Bold yellow harbor pier safety stripe along top & bottom edges
+    ctx.fillStyle = "#EAB308";
+    ctx.fillRect(0, 12, w, 14);
+    ctx.fillRect(0, h - 26, w, 14);
+    // Hazard diagonal tick marks on outer seawall band
+    ctx.fillStyle = "#1E293B";
+    for (let x = 0; x < w; x += 48) {
+      ctx.beginPath();
+      ctx.moveTo(x, h - 26);
+      ctx.lineTo(x + 18, h - 26);
+      ctx.lineTo(x + 6, h - 12);
+      ctx.lineTo(x - 12, h - 12);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  if (withLaneLines) {
+    // Crisp yellow dispatch truck lane lines across the container yard
+    ctx.fillStyle = "#FACC15";
+    ctx.fillRect(0, 48, w, 8);
+    ctx.fillRect(0, h - 56, w, 8);
+    ctx.setLineDash([28, 22]);
+    ctx.strokeStyle = "#E2E8F0";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.5);
+    ctx.lineTo(w, h * 0.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
   ctx.restore();
 }
 
@@ -191,34 +313,33 @@ function paintM4Atlas(tex: DynamicTexture): void {
     ctx.lineWidth = 8;
     ctx.strokeRect(6, 6, 500, 244);
 
-    // Top blinker & headlight indicator row
+    // Top blinker & headlight indicator row cleanly spaced with zero glyph overlap
     ctx.fillStyle = "#22C55E";
-    ctx.font = "bold 28px sans-serif";
+    ctx.font = "bold 24px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("◀", 170, 40);
-    ctx.fillText("▶", 342, 40);
+    ctx.fillText("◀", 112, 46);
+    ctx.fillText("▶", 400, 46);
     ctx.fillStyle = "#38BDF8";
-    ctx.font = "bold 18px sans-serif";
-    ctx.fillText("HEADLIGHT · ODO 14286", 256, 36);
+    ctx.font = "bold 15px sans-serif";
+    ctx.fillText("HEADLIGHT · ODO 14286", 256, 44);
 
-    paintDial(ctx, 130, 148, 86, "120", "km/h", 242, "#38BDF8");
-    paintDial(ctx, 382, 148, 86, "6000", "RPM", 205, "#F97316");
+    paintDial(ctx, 130, 152, 84, "120", "km/h", 242, "#38BDF8");
+    paintDial(ctx, 382, 152, 84, "6000", "RPM", 205, "#F97316");
 
-    // Center digital readout bar
     ctx.fillStyle = "#111C28";
-    ctx.fillRect(218, 92, 76, 114);
+    ctx.fillRect(218, 96, 76, 114);
     ctx.strokeStyle = "#38BDF8";
     ctx.lineWidth = 2;
-    ctx.strokeRect(218, 92, 76, 114);
+    ctx.strokeRect(218, 96, 76, 114);
     ctx.fillStyle = "#6FE6BC";
     ctx.font = "bold 26px monospace";
-    ctx.fillText("D3", 256, 128);
+    ctx.fillText("D3", 256, 132);
     ctx.fillStyle = "#F8FAFC";
     ctx.font = "bold 16px monospace";
-    ctx.fillText("52", 256, 158);
+    ctx.fillText("52", 256, 162);
     ctx.fillStyle = "#94A3B8";
     ctx.font = "bold 12px monospace";
-    ctx.fillText("FUEL 78%", 256, 188);
+    ctx.fillText("FUEL 78%", 256, 192);
     ctx.restore();
   }
 
@@ -229,51 +350,29 @@ function paintM4Atlas(tex: DynamicTexture): void {
     ctx.fillStyle = "#1F262E";
     ctx.fillRect(0, 0, 256, 256);
     ctx.beginPath();
-    ctx.arc(128, 128, 94, 0, Math.PI * 2);
+    ctx.arc(128, 128, 98, 0, Math.PI * 2);
     ctx.fillStyle = "#2A333D";
     ctx.fill();
     ctx.lineWidth = 8;
     ctx.strokeStyle = "#64748B";
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(128, 128, 52, 0, Math.PI * 2);
+    ctx.arc(128, 128, 62, 0, Math.PI * 2);
     ctx.fillStyle = "#0F766E";
     ctx.fill();
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 6;
     ctx.strokeStyle = "#FDE68A";
     ctx.stroke();
     ctx.fillStyle = "#FFFFFF";
-    ctx.font = "bold 38px sans-serif";
+    ctx.font = "bold 46px sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("山貓", 128, 128);
+    ctx.fillText("山貓", 128, 130);
     ctx.restore();
   }
 
-  // 3. T0 125cc Scooter LCD Speedo [768..1024, 0..256]
-  {
-    ctx.save();
-    ctx.translate(768, 0);
-    ctx.fillStyle = "#141A21";
-    ctx.fillRect(0, 0, 256, 256);
-    ctx.fillStyle = "#1E3A5F";
-    ctx.fillRect(22, 34, 212, 188);
-    ctx.strokeStyle = "#94A3B8";
-    ctx.lineWidth = 8;
-    ctx.strokeRect(22, 34, 212, 188);
-    ctx.fillStyle = "#BAE6FD";
-    ctx.font = "bold 88px monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("24", 128, 118);
-    ctx.fillStyle = "#E0F2FE";
-    ctx.font = "bold 20px sans-serif";
-    ctx.fillText("km/h · E [■■■■■] F", 128, 182);
-    ctx.fillStyle = "#22C55E";
-    ctx.font = "bold 18px sans-serif";
-    ctx.fillText("東華郵務 125", 128, 60);
-    ctx.restore();
-  }
+  // 3. T0 125cc Scooter LCD Speedo [768..1024, 0..256] (default 00 parked!)
+  paintScooterSpeedoTile(ctx, 0);
 
   // 4. Wiper trim [0..256, 256..384]
   ctx.fillStyle = "#1E242B";
@@ -315,13 +414,10 @@ function paintM4Atlas(tex: DynamicTexture): void {
     ctx.translate(768, 256);
     ctx.fillStyle = "#0F1E2E";
     ctx.fillRect(0, 0, 256, 256);
-    // Pacific ocean on right (east)
     ctx.fillStyle = "#164E63";
     ctx.fillRect(156, 0, 100, 256);
-    // Valley terrain
     ctx.fillStyle = "#1E3A2F";
     ctx.fillRect(0, 0, 156, 256);
-    // Route lines 台9 & 台11 & 台30
     ctx.strokeStyle = "#38BDF8";
     ctx.lineWidth = 7;
     ctx.beginPath();
@@ -340,7 +436,6 @@ function paintM4Atlas(tex: DynamicTexture): void {
     ctx.moveTo(68, 130);
     ctx.lineTo(144, 152);
     ctx.stroke();
-    // Arrow marker
     ctx.fillStyle = "#22C55E";
     ctx.beginPath();
     ctx.moveTo(142, 118);
@@ -357,13 +452,15 @@ function paintM4Atlas(tex: DynamicTexture): void {
     ctx.restore();
   }
 
-  // 8. Harbor Crane Red Truss [0..512, 384..512]
-  ctx.fillStyle = "#C8372D";
+  // 8. Legacy Harbor Crane Red Truss (now solid steel red w/ subtle gusset panel seams) [0..512, 384..512]
+  ctx.fillStyle = "#B92B27";
   ctx.fillRect(0, 384, 512, 128);
-  ctx.fillStyle = "#F8FAFC";
+  ctx.fillStyle = "#8C1E1B";
   for (let x = 0; x < 512; x += 64) {
-    ctx.fillRect(x, 384, 22, 128);
+    ctx.fillRect(x, 384, 4, 128);
   }
+  ctx.fillStyle = "rgba(255,255,255,0.08)";
+  ctx.fillRect(0, 384, 512, 10);
 
   // 9. Boat Hull White/Teal [512..768, 384..512]
   ctx.fillStyle = "#F1F5F9";
@@ -382,36 +479,32 @@ function paintM4Atlas(tex: DynamicTexture): void {
     ctx.save();
     ctx.translate(0, 768);
     for (let y = 0; y < 256; y += 64) {
-      ctx.fillStyle = (y / 64) % 2 === 0 ? "#DC2626" : "#F8FAFC";
+      ctx.fillStyle = (y / 64) % 2 === 0 ? "#C8232C" : "#F1F5F9";
       ctx.fillRect(0, y, 256, 64);
     }
+    // Subtle weathering & vertical ladder band
+    ctx.fillStyle = "rgba(15,23,42,0.14)";
+    ctx.fillRect(0, 224, 256, 32);
     ctx.fillStyle = "#1E293B";
-    ctx.fillRect(108, 18, 40, 28);
-    ctx.fillRect(108, 146, 40, 28);
+    ctx.fillRect(114, 20, 28, 22);
+    ctx.fillRect(114, 148, 28, 22);
     ctx.restore();
   }
 
-  // 13. 池上黃金稻浪 Golden Paddy Waves [256..512, 768..1024]
-  {
-    ctx.save();
-    ctx.translate(256, 768);
-    ctx.fillStyle = "#B8A938";
-    ctx.fillRect(0, 0, 256, 256);
-    for (let y = 0; y < 256; y += 16) {
-      ctx.fillStyle = (y / 16) % 2 === 0 ? "#D4BE45" : "#8FA634";
-      ctx.fillRect(0, y, 256, 10);
-      ctx.fillStyle = "rgba(255,248,180,0.28)";
-      ctx.fillRect(0, y, 256, 3);
-    }
-    ctx.restore();
-  }
+  // 13. Legacy Paddy tile [256..512, 768..1024]
+  ctx.fillStyle = "#9BA644";
+  ctx.fillRect(256, 768, 256, 256);
 
   // 14. 池上奉茶樹 Pastoral Sign [512..768, 768..1024]
   {
     ctx.save();
     ctx.translate(512, 768);
-    ctx.fillStyle = "#7C5230";
+    ctx.fillStyle = "#6F4728";
     ctx.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 14) {
+      ctx.fillStyle = "rgba(40,24,10,0.14)";
+      ctx.fillRect(0, y, 256, 2);
+    }
     ctx.strokeStyle = "#FDE68A";
     ctx.lineWidth = 10;
     ctx.strokeRect(10, 10, 236, 236);
@@ -421,7 +514,7 @@ function paintM4Atlas(tex: DynamicTexture): void {
     ctx.fillText("池上稻浪", 128, 92);
     ctx.font = "bold 36px sans-serif";
     ctx.fillText("奉茶樹", 128, 148);
-    ctx.fillStyle = "#D4BE45";
+    ctx.fillStyle = "#E5C658";
     ctx.font = "bold 18px sans-serif";
     ctx.fillText("CHISHANG PADDIES", 128, 200);
     ctx.restore();
@@ -449,12 +542,141 @@ function paintM4Atlas(tex: DynamicTexture): void {
     ctx.restore();
   }
 
+  // 16. M4.4 Weathered Concrete Harbor Apron w/ Yellow Safety Edge [1024..1536, 0..512]
+  paintConcreteSlabTile(ctx, 1024, 0, 512, 512, "#959FA8", true, false);
+
+  // 17. M4.4 Realistic Terraced Golden-Green Rice Paddies w/ Dirt Bunds (`田埂`) [1536..2048, 0..512]
+  {
+    ctx.save();
+    ctx.translate(1536, 0);
+    const plots: readonly [number, number, number, number, string, string][] = [
+      [0, 0, 176, 168, "#C9B444", "#B39D36"],
+      [176, 0, 168, 168, "#93AA3B", "#7E942E"],
+      [344, 0, 168, 168, "#D4BE4A", "#BCA63C"],
+      [0, 168, 176, 176, "#88A038", "#738A2B"],
+      [176, 168, 168, 176, "#CEB642", "#B59E34"],
+      [344, 168, 168, 176, "#9DB040", "#869A32"],
+      [0, 344, 176, 168, "#BFA93F", "#A99331"],
+      [176, 344, 168, 168, "#8CA236", "#778D29"],
+      [344, 344, 168, 168, "#D0B946", "#B6A037"],
+    ];
+    let ps = 55109;
+    const pr = () => {
+      ps = (ps * 1664525 + 1013904223) >>> 0;
+      return ps / 0xffffffff;
+    };
+    for (const [px, py, pw, ph, c1, c2] of plots) {
+      ctx.fillStyle = c1;
+      ctx.fillRect(px, py, pw, ph);
+      // Fine dense rice-plant rows (subtle tonal ripple, zero candy stripes!)
+      for (let ry = py + 2; ry < py + ph - 2; ry += 5) {
+        ctx.fillStyle = pr() > 0.45 ? c2 : "rgba(255,244,175,0.22)";
+        ctx.fillRect(px + 2, ry, pw - 4, 2);
+      }
+      // Fine shimmering irrigation water glints
+      for (let g = 0; g < 18; g++) {
+        ctx.fillStyle = "rgba(218,236,240,0.16)";
+        ctx.fillRect(px + 6 + pr() * (pw - 22), py + 6 + pr() * (ph - 12), 14 + pr() * 14, 1.5);
+      }
+      // Dark earthy dirt bund (`田埂`) border framing every paddy plot
+      ctx.strokeStyle = "#5D5236";
+      ctx.lineWidth = 7;
+      ctx.strokeRect(px + 2, py + 2, pw - 4, ph - 4);
+      ctx.strokeStyle = "#7D704B";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(px + 5, py + 5, pw - 10, ph - 10);
+    }
+    ctx.restore();
+  }
+
+  // 18. M4.4 Narrow Paved Rural Asphalt Farm Lane (`伯朗大道`) [1024..1536, 512..768]
+  {
+    ctx.save();
+    ctx.translate(1024, 512);
+    ctx.fillStyle = "#485058";
+    ctx.fillRect(0, 0, 512, 256);
+    let as = 7721;
+    const ar = () => {
+      as = (as * 1664525 + 1013904223) >>> 0;
+      return as / 0xffffffff;
+    };
+    for (let i = 0; i < 900; i++) {
+      ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.045)" : "rgba(0,0,0,0.08)";
+      ctx.fillRect(ar() * 512, ar() * 256, 3, 2);
+    }
+    // Slight darker dual tire wear tracks
+    ctx.fillStyle = "rgba(18,22,28,0.16)";
+    ctx.fillRect(0, 58, 512, 34);
+    ctx.fillRect(0, 164, 512, 34);
+    // Crisp white rural shoulder lines
+    ctx.fillStyle = "#E2E8F0";
+    ctx.fillRect(0, 14, 512, 10);
+    ctx.fillRect(0, 232, 512, 10);
+    ctx.restore();
+  }
+
+  // 19. M4.4 Industrial Solid Safety-Red Crane Steel [1536..2048, 512..768]
+  {
+    ctx.save();
+    ctx.translate(1536, 512);
+    ctx.fillStyle = "#B62824";
+    ctx.fillRect(0, 0, 512, 256);
+    ctx.fillStyle = "#8C1E1B";
+    for (let x = 0; x < 512; x += 64) {
+      ctx.fillRect(x, 0, 4, 256);
+    }
+    for (let y = 0; y < 256; y += 64) {
+      ctx.fillRect(0, y, 512, 4);
+    }
+    // Subtle brushed steel specular ridge + bottom flange shade
+    ctx.fillStyle = "rgba(255,235,230,0.10)";
+    ctx.fillRect(0, 0, 512, 16);
+    ctx.fillStyle = "rgba(20,10,10,0.22)";
+    ctx.fillRect(0, 234, 512, 22);
+    ctx.restore();
+  }
+
+  // 20. M4.4 Port Container-Yard Concrete Apron w/ Dispatch Lanes [1024..1536, 768..1024]
+  paintConcreteSlabTile(ctx, 1024, 768, 512, 256, "#7A848E", false, true);
+
+  // 21. M4.4 Detailed Taiwanese Billfish Boat Hull & Cabin (`鏢旗魚漁船`) [1536..2048, 768..1024]
+  {
+    ctx.save();
+    ctx.translate(1536, 768);
+    // Clean off-white superstructure & upper hull
+    ctx.fillStyle = "#EEF2F6";
+    ctx.fillRect(0, 0, 512, 256);
+    // Dark cabin tinted windows row (upper band)
+    ctx.fillStyle = "#0F172A";
+    for (let x = 36; x <= 410; x += 88) {
+      ctx.fillRect(x, 34, 68, 44);
+      ctx.strokeStyle = "#CBD5E1";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x, 34, 68, 44);
+    }
+    // Bold safety orange gunwale accent stripe
+    ctx.fillStyle = "#EA580C";
+    ctx.fillRect(0, 146, 512, 24);
+    // Ocean-blue hull waterline band
+    ctx.fillStyle = "#0B5C8A";
+    ctx.fillRect(0, 170, 512, 62);
+    // Deep anti-fouling red-brown lower keel stripe
+    ctx.fillStyle = "#7F1D1D";
+    ctx.fillRect(0, 232, 512, 24);
+    // Painted registration bow mark
+    ctx.fillStyle = "#1E293B";
+    ctx.font = "bold 28px monospace";
+    ctx.fillText("CT-4186", 24, 128);
+    ctx.restore();
+  }
+
   tex.update(true);
 }
 
 export class M4CockpitLandmarkAtlas {
   readonly texture: DynamicTexture;
   readonly material: StandardMaterial;
+  private lastScooterSpeedInt = 0;
 
   constructor(scene: Scene) {
     this.texture = new DynamicTexture("m4_cockpit_landmark_atlas_tex", { width: TEX_W, height: TEX_H }, scene, true);
@@ -465,8 +687,8 @@ export class M4CockpitLandmarkAtlas {
     const mat = new StandardMaterial("m4_cockpit_landmark_atlas", scene);
     mat.diffuseTexture = this.texture;
     mat.emissiveTexture = this.texture;
-    mat.emissiveColor = new Color3(0.55, 0.55, 0.55);
-    mat.specularColor = new Color3(0.12, 0.12, 0.14);
+    mat.emissiveColor = new Color3(0.50, 0.50, 0.50);
+    mat.specularColor = new Color3(0.10, 0.10, 0.12);
     mat.specularPower = 24;
     mat.backFaceCulling = false;
     mat.metadata = { atlas: "m4_cockpit_landmark_atlas" };
@@ -480,6 +702,16 @@ export class M4CockpitLandmarkAtlas {
       ATLAS_BY_SCENE.set(scene, atlas);
     }
     return atlas;
+  }
+
+  /** Dynamically repaint only the T0 scooter LCD speedo sub-rect when rounded km/h changes. */
+  updateScooterSpeedo(speedKmh: number): void {
+    const rounded = Math.max(0, Math.min(120, Math.round(speedKmh)));
+    if (rounded === this.lastScooterSpeedInt) return;
+    this.lastScooterSpeedInt = rounded;
+    const ctx = this.texture.getContext() as CanvasRenderingContext2D;
+    paintScooterSpeedoTile(ctx, rounded);
+    this.texture.update(true);
   }
 
   applyUv(mesh: Mesh, regionId: M4AtlasRegionId): Mesh {

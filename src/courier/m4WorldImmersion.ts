@@ -1,14 +1,26 @@
 /**
- * M4.2 Diurnal Dusk/Night/Rain Weather, 3 Distance-Culled East-Taiwan Landmarks &
- * Living NPC Micro-Interaction System.
+ * M4.2 + M4.4 Diurnal Dusk/Night/Rain Weather, 3 High-Craft Distance-Culled East-Taiwan
+ * Landmarks & Living NPC Micro-Interaction System.
  *
  * Budgets:
  *  - +1 shared rain material (`m4_rainMat`, double-cone rain streak ribbon + 2 thin-instanced wheel spray quads)
- *  - +0 extra materials for ALL 3 landmarks (reuses `m4_cockpit_landmark_atlas` + `sharedTrimMat` + `sharedGlowMat`)
+ *  - +0 extra materials for ALL 3 landmarks & portal lamps (reuses `m4_cockpit_landmark_atlas` + `sharedTrimMat` + `sharedGlowMat`)
  *  - Distance culling strictly disables each landmark root beyond 420 m (`evaluateLandmarkProximity`)
- *    - `hualien_port` (`花蓮港紅燈塔與貨櫃碼頭`): <= 4 draws active
- *    - `chishang_paddies` (`池上稻浪與奉茶樹景觀區`): <= 4 draws active
- *    - `chenggong_harbor` (`成功漁港鏢旗魚拍賣低溫理貨場`): <= 5 draws active
+ *  - M4.4 high-craft upgrades:
+ *    - `chishang_paddies`: multi-plot terraced golden-green paddies w/ dirt bunds (`田埂`),
+ *      paved rural asphalt farm lane (`伯朗大道`), concrete irrigation ditch (`水圳`),
+ *      grounded 2-post wooden sign, gnarled branching `奉茶樹` w/ 8 overlapping broadleaf clusters
+ *      & ground shadow, upgraded agricultural tractor (large rear tires, exhaust stack, rollbar canopy)
+ *    - `chenggong_harbor`: dark slate-teal Pacific harbor water wrapping cleanly around pier,
+ *      weathered concrete apron w/ yellow safety edge, mooring bollards (`繫船柱`), covered
+ *      `-18.0°C` cold-chain auction bay w/ corrugated roof, seafood totes, roll cage & clerk,
+ *      and 2 sculpted `鏢旗魚漁船` w/ tapered bow hulls, cabin windows, bow harpoon pulpits (`鏢台`)
+ *    - `hualien_port`: level paved concrete container-yard apron w/ yellow dispatch lanes,
+ *      seawall, dusk harbor water, industrial perimeter fence, authentic solid safety-red steel
+ *      A-frame gantry crane (NO peppermint barber stripes!), 2-high `海鷗航運` & `東華貨櫃` stacks,
+ *      and prominent glowing `花蓮港紅燈塔` breakwater lighthouse
+ *    - Night `台30` moonlight fill (`#162238` sky/fog, `#0f1a2c` ground bounce) + 2 warm
+ *      sodium-amber portal-approach lamps at `玉長隧道` west portal
  */
 
 import {
@@ -23,7 +35,6 @@ import {
   Scene,
   StandardMaterial,
   TransformNode,
-  Vector3,
 } from "@babylonjs/core";
 import { M4CockpitLandmarkAtlas } from "./m4CockpitLandmarkAtlas.ts";
 import {
@@ -41,6 +52,16 @@ import {
   type WeatherKind,
 } from "./m4/index.ts";
 
+export interface PortalLampAnchor {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly tx: number;
+  readonly tz: number;
+  readonly rx: number;
+  readonly rz: number;
+}
+
 function vtx(mesh: Mesh, hex: string): Mesh {
   const c = Color3.FromHexString(hex);
   const n = mesh.getTotalVertices();
@@ -53,6 +74,25 @@ function vtx(mesh: Mesh, hex: string): Mesh {
   }
   mesh.setVerticesData("color", buf);
   return mesh;
+}
+
+function taperBox(m: Mesh, topScaleX: number, topScaleZ = 1, bottomScaleX = 1, bottomScaleZ = 1): Mesh {
+  const p = m.getVerticesData("position");
+  if (!p) return m;
+  let minY = Infinity, maxY = -Infinity;
+  for (let i = 1; i < p.length; i += 3) {
+    if (p[i]! < minY) minY = p[i]!;
+    if (p[i]! > maxY) maxY = p[i]!;
+  }
+  const span = Math.max(0.01, maxY - minY);
+  for (let i = 0; i < p.length; i += 3) {
+    const t = (p[i + 1]! - minY) / span;
+    p[i] = p[i]! * (bottomScaleX + (topScaleX - bottomScaleX) * t);
+    p[i + 2] = p[i + 2]! * (bottomScaleZ + (topScaleZ - bottomScaleZ) * t);
+  }
+  m.setVerticesData("position", p);
+  m.createNormals(false);
+  return m;
 }
 
 function mergeSafely(parts: Mesh[], name: string): Mesh {
@@ -96,6 +136,24 @@ function paintRainStreakTexture(tex: DynamicTexture): void {
   tex.update(false);
 }
 
+/** Build a crisp tapered ship bow prism pointing along +Z. */
+function buildBoatBowHull(name: string, w: number, h: number, depth: number, scene: Scene): Mesh {
+  const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth }, scene);
+  const pos = m.getVerticesData("position")!;
+  for (let i = 0; i < pos.length; i += 3) {
+    const z = pos[i + 2]!;
+    const y = pos[i + 1]!;
+    if (z > depth * 0.1) {
+      // Narrow sharply toward bow tip & flare slightly upward
+      pos[i] = pos[i]! * 0.08;
+      if (y < 0) pos[i + 2] = z - depth * 0.16;
+    }
+  }
+  m.setVerticesData("position", pos);
+  m.createNormals(false);
+  return m;
+}
+
 export class M4WorldImmersionSystem {
   readonly scene: Scene;
   readonly atlas: M4CockpitLandmarkAtlas;
@@ -107,11 +165,13 @@ export class M4WorldImmersionSystem {
   private readonly sprayMatBuf = new Float32Array(2 * 16);
 
   readonly landmarkRoots = new Map<LandmarkZoneId, TransformNode>();
+  private readonly portalLampRoot: TransformNode | null = null;
+  private readonly portalAnchor: PortalLampAnchor | null = null;
   private chishangTractorMesh: Mesh | null = null;
   private chishangTractorBase = { x: 0, y: 0, z: 0 };
   private tractorPhase = 0;
 
-  clockMinutes = 615; // 10:15 morning default
+  clockMinutes = 615;
   weatherKind: WeatherKind = "clear";
   diurnalEnabled = false;
   lastSample: DiurnalLightingSample;
@@ -129,10 +189,12 @@ export class M4WorldImmersionSystem {
     sharedGlowMat: StandardMaterial,
     getGroundY: (x: number, z: number) => number,
     glowMats: readonly StandardMaterial[],
+    portalAnchor?: PortalLampAnchor,
   ) {
     this.scene = scene;
     this.atlas = M4CockpitLandmarkAtlas.forScene(scene);
     this.getGroundY = getGroundY;
+    this.portalAnchor = portalAnchor ?? null;
     this.glowMats = glowMats.map((mat) => ({
       mat,
       baseR: mat.emissiveColor.r,
@@ -173,11 +235,48 @@ export class M4WorldImmersionSystem {
     this.wheelSprayMesh.setEnabled(false);
 
     // -----------------------------------------------------------------------
-    // 2. 3 Distance-Culled East-Taiwan Landmarks (+0 extra mats, culled > 420 m!)
+    // 2. 3 High-Craft Distance-Culled East-Taiwan Landmarks (+0 extra mats!)
     // -----------------------------------------------------------------------
     this.buildHualienPort(sharedTrimMat, sharedGlowMat);
     this.buildChishangPaddies(sharedTrimMat);
     this.buildChenggongHarbor(sharedTrimMat, sharedGlowMat);
+
+    // -----------------------------------------------------------------------
+    // 3. 2 Warm Sodium-Amber Portal-Approach Lamps at `玉長隧道` West Portal (+0 mats!)
+    // -----------------------------------------------------------------------
+    if (portalAnchor) {
+      const pNode = new TransformNode("m4_ta30PortalLamps", scene);
+      pNode.parent = this.root;
+      const poleParts: Mesh[] = [];
+      const bulbParts: Mesh[] = [];
+      for (const side of [-1, 1] as const) {
+        const distBack = 14.0;
+        const lx = portalAnchor.x - portalAnchor.tx * distBack + portalAnchor.rx * side * 6.4;
+        const lz = portalAnchor.z - portalAnchor.tz * distBack + portalAnchor.rz * side * 6.4;
+        const ly = portalAnchor.y;
+        const pole = vtx(MeshBuilder.CreateCylinder(`pl_pole_${side}`, { diameterTop: 0.16, diameterBottom: 0.24, height: 7.2, tessellation: 8 }, scene), "#475569");
+        pole.position.set(lx, ly + 3.6, lz);
+        poleParts.push(pole);
+        const arm = vtx(MeshBuilder.CreateBox(`pl_arm_${side}`, { width: 2.2, height: 0.14, depth: 0.14 }, scene), "#64748B");
+        arm.position.set(lx - portalAnchor.rx * side * 1.0, ly + 7.1, lz - portalAnchor.rz * side * 1.0);
+        arm.rotation.y = Math.atan2(portalAnchor.rx, portalAnchor.rz) + Math.PI * 0.5;
+        poleParts.push(arm);
+        const head = vtx(MeshBuilder.CreateBox(`pl_hd_${side}`, { width: 0.85, height: 0.24, depth: 0.42 }, scene), "#334155");
+        head.position.set(lx - portalAnchor.rx * side * 1.9, ly + 7.02, lz - portalAnchor.rz * side * 1.9);
+        poleParts.push(head);
+        const bulb = MeshBuilder.CreateSphere(`pl_bulb_${side}`, { diameter: 0.62, segments: 8 }, scene);
+        bulb.position.set(lx - portalAnchor.rx * side * 1.9, ly + 6.82, lz - portalAnchor.rz * side * 1.9);
+        bulbParts.push(bulb);
+      }
+      const polesMesh = mergeSafely(poleParts, "m4_portalLampPoles");
+      polesMesh.material = sharedTrimMat;
+      polesMesh.parent = pNode;
+      const bulbsMesh = mergeSafely(bulbParts, "m4_portalLampBulbs");
+      bulbsMesh.material = sharedGlowMat;
+      bulbsMesh.parent = pNode;
+      pNode.setEnabled(false);
+      this.portalLampRoot = pNode;
+    }
 
     this.lastSample = sampleDiurnalAtmosphere(this.clockMinutes, this.weatherKind, false);
     this.lastProximity = evaluateLandmarkProximity({ x: 0, z: 0 });
@@ -190,66 +289,164 @@ export class M4WorldImmersionSystem {
     const baseY = Math.max(2.0, this.getGroundY(spec.centerXZ.x, spec.centerXZ.z));
     node.position.set(spec.centerXZ.x, baseY, spec.centerXZ.z);
 
-    // Draw 1: Concrete quay pier apron
-    const pier = vtx(MeshBuilder.CreateBox("hp_pier", { width: 68, height: 2.2, depth: 36 }, this.scene), "#94A3B8");
-    pier.position.set(0, -0.5, 0);
-    pier.material = trimMat;
-    pier.parent = node;
+    // Draw 1: Level paved concrete container-yard apron w/ painted yellow dispatch lane (`port_yard_apron`) + solid skirt
+    const apron = MeshBuilder.CreateBox("hp_yardApron", { width: 88, height: 14.0, depth: 56 }, this.scene);
+    apron.position.set(0, -6.4, 0);
+    this.atlas.applyUv(apron, "port_yard_apron");
+    apron.material = this.atlas.material;
+    apron.parent = node;
 
-    // Draw 2: Thin-instanced shipping containers (`container_side_blue`)
+    // Draw 2: Dusk harbor water wrapping seaward side + seawall + industrial perimeter fence + white machinery house
+    const yardParts: Mesh[] = [];
+    const water = vtx(MeshBuilder.CreateBox("hp_water", { width: 320, height: 0.4, depth: 220 }, this.scene), "#1E3A52");
+    water.position.set(0, -0.85, 118);
+    yardParts.push(water);
+    // Concrete quay seawall edge coping
+    const coping = vtx(MeshBuilder.CreateBox("hp_coping", { width: 88, height: 0.5, depth: 1.4 }, this.scene), "#CBD5E1");
+    coping.position.set(0, 0.72, 27.6);
+    yardParts.push(coping);
+    // Low concrete + steel perimeter fence keeping inland trees visually outside the industrial yard
+    const wallBack = vtx(MeshBuilder.CreateBox("hp_wallBack", { width: 88, height: 2.4, depth: 0.6 }, this.scene), "#64748B");
+    wallBack.position.set(0, 1.8, -27.5);
+    yardParts.push(wallBack);
+    const wallLeft = vtx(MeshBuilder.CreateBox("hp_wallLeft", { width: 0.6, height: 2.4, depth: 55 }, this.scene), "#64748B");
+    wallLeft.position.set(-43.7, 1.8, 0);
+    yardParts.push(wallLeft);
+    // Mooring bollards along seaward quay wall
+    for (let bx = -32; bx <= 32; bx += 16) {
+      const bol = vtx(MeshBuilder.CreateCylinder(`hp_bol_${bx}`, { diameterTop: 0.55, diameterBottom: 0.72, height: 0.85, tessellation: 8 }, this.scene), "#334155");
+      bol.position.set(bx, 1.15, 26.8);
+      yardParts.push(bol);
+    }
+    // Concrete breakwater jetty extending to the lighthouse!
+    const jetty = vtx(MeshBuilder.CreateBox("hp_jetty", { width: 12, height: 2.8, depth: 28 }, this.scene), "#64748B");
+    jetty.position.set(34, -0.2, 24);
+    yardParts.push(jetty);
+    // Crane white machinery house, operator cab & hanging spreader cables (no peppermint stripes!)
+    const machHouse = vtx(MeshBuilder.CreateBox("hp_machHouse", { width: 5.4, height: 3.4, depth: 9.2 }, this.scene), "#E2E8F0");
+    machHouse.position.set(-8, 22.8, 12.0);
+    yardParts.push(machHouse);
+    const opCab = vtx(MeshBuilder.CreateBox("hp_opCab", { width: 2.2, height: 2.4, depth: 2.8 }, this.scene), "#F8FAFC");
+    opCab.position.set(-5.0, 17.8, 20.5);
+    yardParts.push(opCab);
+    const trolley = vtx(MeshBuilder.CreateBox("hp_trolley", { width: 3.6, height: 1.2, depth: 3.8 }, this.scene), "#334155");
+    trolley.position.set(-8, 20.1, 20.5);
+    yardParts.push(trolley);
+    for (const cx of [-9.0, -7.0] as const) {
+      const cable = vtx(MeshBuilder.CreateCylinder(`hp_cab_${cx}`, { diameter: 0.10, height: 11.5, tessellation: 6 }, this.scene), "#1E293B");
+      cable.position.set(cx, 14.2, 20.5);
+      yardParts.push(cable);
+    }
+    const spreader = vtx(MeshBuilder.CreateBox("hp_spreader", { width: 6.2, height: 0.55, depth: 2.5 }, this.scene), "#EAB308");
+    spreader.position.set(-8, 8.6, 20.5);
+    yardParts.push(spreader);
+    const yardMesh = mergeSafely(yardParts, "hp_seawallAndMachinery");
+    yardMesh.material = trimMat;
+    yardMesh.parent = node;
+
+    // Draw 3: Thin-instanced ocean-teal containers (`海鷗航運 GULL`), neatly 2-high away from central lane
     const contBlue = MeshBuilder.CreateBox("hp_contBlue", { width: 6.1, height: 2.6, depth: 2.45 }, this.scene);
     this.atlas.applyUv(contBlue, "container_side_blue");
     contBlue.material = this.atlas.material;
     contBlue.parent = node;
     const bCoords: readonly [number, number, number][] = [
-      [-18, 1.9, -4], [-11, 1.9, -4], [-18, 4.5, -4], [-11, 4.5, -4],
-      [-18, 1.9, 2], [-11, 1.9, 2], [12, 1.9, -6], [19, 1.9, -6],
+      [-28, 1.9, -12], [-21.5, 1.9, -12], [-28, 4.5, -12], [-21.5, 4.5, -12],
+      [-28, 1.9, -8.5], [-21.5, 1.9, -8.5], [-28, 4.5, -8.5],
+      [14, 1.9, -15], [20.5, 1.9, -15], [14, 4.5, -15],
     ];
     const bBuf = new Float32Array(bCoords.length * 16);
     bCoords.forEach(([x, y, z], i) => {
-      const m = Matrix.Translation(x, y, z);
-      m.copyToArray(bBuf, i * 16);
+      Matrix.Translation(x, y, z).copyToArray(bBuf, i * 16);
     });
     contBlue.thinInstanceSetBuffer("matrix", bBuf, 16, false);
     contBlue.thinInstanceCount = bCoords.length;
 
-    // Draw 3: Red/white container gantry crane + breakwater red lighthouse merged!
+    // Draw 4: Solid safety-red A-frame gantry crane + terracotta containers + 花蓮港紅燈塔 merged!
     const crParts: Mesh[] = [];
-    // Tall red/white ship-to-shore gantry crane silhouette
-    for (const lx of [-6.5, 6.5] as const) {
-      for (const lz of [-8.0, 4.0] as const) {
-        const leg = MeshBuilder.CreateBox(`hp_cl_${lx}_${lz}`, { width: 1.4, height: 22.0, depth: 1.4 }, this.scene);
-        leg.position.set(lx, 11.6, lz);
-        this.atlas.applyUv(leg, "harbor_crane_red");
-        crParts.push(leg);
-      }
+    // Authentic A-frame crane legs with diagonal X-bracing (solid industrial safety red — NO barber stripes!)
+    for (const sx of [-13.5, -2.5] as const) {
+      const legFront = MeshBuilder.CreateBox(`hp_aF_${sx}`, { width: 1.15, height: 22.8, depth: 1.15 }, this.scene);
+      legFront.position.set(sx, 11.4, 15.8);
+      legFront.rotation.x = -0.14;
+      this.atlas.applyUv(legFront, "crane_steel_red");
+      crParts.push(legFront);
+      const legRear = MeshBuilder.CreateBox(`hp_aR_${sx}`, { width: 1.15, height: 22.8, depth: 1.15 }, this.scene);
+      legRear.position.set(sx, 11.4, 8.2);
+      legRear.rotation.x = 0.14;
+      this.atlas.applyUv(legRear, "crane_steel_red");
+      crParts.push(legRear);
+      // Lower & mid sill beams + diagonal X-bracing
+      const sillLow = MeshBuilder.CreateBox(`hp_sL_${sx}`, { width: 1.0, height: 0.9, depth: 10.6 }, this.scene);
+      sillLow.position.set(sx, 1.2, 12.0);
+      this.atlas.applyUv(sillLow, "crane_steel_red");
+      crParts.push(sillLow);
+      const braceA = MeshBuilder.CreateBox(`hp_xA_${sx}`, { width: 0.45, height: 0.45, depth: 13.0 }, this.scene);
+      braceA.position.set(sx, 11.8, 12.0);
+      braceA.rotation.x = 0.72;
+      this.atlas.applyUv(braceA, "crane_steel_red");
+      crParts.push(braceA);
+      const braceB = MeshBuilder.CreateBox(`hp_xB_${sx}`, { width: 0.45, height: 0.45, depth: 13.0 }, this.scene);
+      braceB.position.set(sx, 11.8, 12.0);
+      braceB.rotation.x = -0.72;
+      this.atlas.applyUv(braceB, "crane_steel_red");
+      crParts.push(braceB);
     }
-    const cross = MeshBuilder.CreateBox("hp_crCross", { width: 16.0, height: 1.8, depth: 14.0 }, this.scene);
-    cross.position.set(0, 22.8, -2.0);
-    this.atlas.applyUv(cross, "harbor_crane_red");
-    crParts.push(cross);
-    const boom = MeshBuilder.CreateBox("hp_crBoom", { width: 2.8, height: 1.6, depth: 36.0 }, this.scene);
-    boom.position.set(0, 21.8, 10.0);
-    this.atlas.applyUv(boom, "harbor_crane_red");
+    // Portal crossbeam & upper apex A-frame tower
+    const portalCross = MeshBuilder.CreateBox("hp_pCross", { width: 13.0, height: 1.6, depth: 1.6 }, this.scene);
+    portalCross.position.set(-8, 11.5, 14.5);
+    this.atlas.applyUv(portalCross, "crane_steel_red");
+    crParts.push(portalCross);
+    const apex = MeshBuilder.CreateBox("hp_apex", { width: 11.5, height: 1.6, depth: 1.5 }, this.scene);
+    apex.position.set(-8, 30.8, 12.0);
+    this.atlas.applyUv(apex, "crane_steel_red");
+    crParts.push(apex);
+    for (const sx of [-12.5, -3.5] as const) {
+      const topPost = MeshBuilder.CreateBox(`hp_tp_${sx}`, { width: 0.85, height: 9.8, depth: 0.85 }, this.scene);
+      topPost.position.set(sx, 26.2, 12.0);
+      this.atlas.applyUv(topPost, "crane_steel_red");
+      crParts.push(topPost);
+      // Diagonal forestay cables from apex down to horizontal boom tip
+      const fStay = MeshBuilder.CreateBox(`hp_fs_${sx}`, { width: 0.24, height: 0.24, depth: 23.0 }, this.scene);
+      fStay.position.set(sx * 0.1 + (-8) * 0.9, 26.0, 22.8);
+      fStay.rotation.x = 0.44;
+      this.atlas.applyUv(fStay, "crane_steel_red");
+      crParts.push(fStay);
+    }
+    // Long horizontal ship-to-shore boom spanning seaward over harbor water!
+    const boom = MeshBuilder.CreateBox("hp_crBoom", { width: 3.2, height: 1.55, depth: 38.0 }, this.scene);
+    boom.position.set(-8, 21.4, 21.0);
+    this.atlas.applyUv(boom, "crane_steel_red");
     crParts.push(boom);
 
-    // Iconic red/white 花蓮港紅燈塔 breakwater lighthouse!
-    const lhTower = MeshBuilder.CreateCylinder("hp_lighthouse", { diameterTop: 2.8, diameterBottom: 4.8, height: 16.5, tessellation: 14 }, this.scene);
-    lhTower.position.set(24.0, 8.8, 10.0);
+    // Secondary terracotta container stack (`東華貨櫃 PORT`) adding authentic color contrast
+    for (const [ox, oy, oz] of [[-14.5, 1.9, -15.5], [-14.5, 4.5, -15.5], [14, 1.9, -11.5]] as const) {
+      const oc = MeshBuilder.CreateBox(`hp_cO_${ox}_${oy}_${oz}`, { width: 6.1, height: 2.6, depth: 2.45 }, this.scene);
+      oc.position.set(ox, oy, oz);
+      this.atlas.applyUv(oc, "container_side_orange");
+      crParts.push(oc);
+    }
+
+    // Iconic red/white 花蓮港紅燈塔 breakwater lighthouse on jetty!
+    const lhTower = MeshBuilder.CreateCylinder("hp_lighthouse", { diameterTop: 2.9, diameterBottom: 5.0, height: 18.0, tessellation: 16 }, this.scene);
+    lhTower.position.set(34.0, 10.1, 24.0);
     this.atlas.applyUv(lhTower, "lighthouse_stripe");
     crParts.push(lhTower);
-    const lhCap = MeshBuilder.CreateCylinder("hp_lhCap", { diameterTop: 0.4, diameterBottom: 3.4, height: 2.2, tessellation: 12 }, this.scene);
-    lhCap.position.set(24.0, 18.2, 10.0);
-    this.atlas.applyUv(lhCap, "harbor_crane_red");
+    const lhGallery = MeshBuilder.CreateCylinder("hp_lhGal", { diameter: 4.0, height: 0.45, tessellation: 16 }, this.scene);
+    lhGallery.position.set(34.0, 18.2, 24.0);
+    this.atlas.applyUv(lhGallery, "wiper_trim");
+    crParts.push(lhGallery);
+    const lhCap = MeshBuilder.CreateCylinder("hp_lhCap", { diameterTop: 0.4, diameterBottom: 3.4, height: 2.2, tessellation: 14 }, this.scene);
+    lhCap.position.set(34.0, 20.6, 24.0);
+    this.atlas.applyUv(lhCap, "crane_steel_red");
     crParts.push(lhCap);
 
     const craneLh = mergeSafely(crParts, "hp_craneAndLighthouse");
     craneLh.material = this.atlas.material;
     craneLh.parent = node;
 
-    // Draw 4: Warm glowing lighthouse beacon lamp (prominent lantern room ring!)
-    const beacon = MeshBuilder.CreateSphere("hp_lhBeacon", { diameter: 3.1, segments: 10 }, this.scene);
-    beacon.position.set(24.0, 16.9, 10.0);
+    // Draw 5: Glowing lighthouse lantern room beacon against dusk horizon!
+    const beacon = MeshBuilder.CreateSphere("hp_lhBeacon", { diameter: 2.8, segments: 12 }, this.scene);
+    beacon.position.set(34.0, 19.3, 24.0);
     beacon.material = glowMat;
     beacon.parent = node;
 
@@ -264,63 +461,173 @@ export class M4WorldImmersionSystem {
     const baseY = this.getGroundY(spec.centerXZ.x, spec.centerXZ.z);
     node.position.set(spec.centerXZ.x, baseY, spec.centerXZ.z);
 
-    // Draw 1: Golden-green 池上稻浪 paddy field slab
-    const paddy = MeshBuilder.CreateBox("cs_paddySlab", { width: 96, height: 0.25, depth: 72 }, this.scene);
-    paddy.position.set(0, 0.14, 0);
-    this.atlas.applyUv(paddy, "paddy_golden_waves");
-    paddy.material = this.atlas.material;
-    paddy.parent = node;
+    // Draw 1: Authentic terraced multi-plot `池上伯朗大道` paddies + narrow paved asphalt farm lane!
+    const groundParts: Mesh[] = [];
+    // Wide flat terraced golden-green rice paddies left & right of the farm lane
+    const paddyL = MeshBuilder.CreateBox("cs_paddyL", { width: 58, height: 0.28, depth: 92 }, this.scene);
+    paddyL.position.set(-32, 0.08, 0);
+    this.atlas.applyUv(paddyL, "paddy_terraced_grid");
+    groundParts.push(paddyL);
+    const paddyR = MeshBuilder.CreateBox("cs_paddyR", { width: 58, height: 0.28, depth: 92 }, this.scene);
+    paddyR.position.set(32, 0.02, 0);
+    this.atlas.applyUv(paddyR, "paddy_terraced_grid");
+    groundParts.push(paddyR);
+    // Actual narrow paved rural asphalt farm lane bisecting the paddies (aligned along Z!)
+    const farmLane = MeshBuilder.CreateBox("cs_farmLane", { width: 5.8, height: 0.34, depth: 92 }, this.scene);
+    farmLane.position.set(0, 0.17, 0);
+    farmLane.rotation.y = Math.PI * 0.5;
+    this.atlas.applyUv(farmLane, "rural_farm_lane");
+    // Swap dimensions so rotated box stays 5.8 wide in X and 92 long in Z while white shoulder lines run along Z!
+    groundParts.push(
+      (() => {
+        farmLane.dispose();
+        const lane = MeshBuilder.CreateBox("cs_farmLane2", { width: 92, height: 0.34, depth: 5.8 }, this.scene);
+        this.atlas.applyUv(lane, "rural_farm_lane");
+        lane.rotation.y = Math.PI * 0.5;
+        lane.position.set(0, 0.17, 0);
+        return lane;
+      })(),
+    );
+    // Grounded wooden pastoral sign (`池上稻浪・奉茶樹`) beside the paved lane shoulder
+    const signBoard = MeshBuilder.CreateBox("cs_signBoard", { width: 3.4, height: 1.9, depth: 0.18 }, this.scene);
+    signBoard.position.set(-5.2, 2.05, -10.5);
+    this.atlas.applyUvFrontZ(signBoard, "pastoral_sign_chishang", 3.4, 1.9);
+    groundParts.push(signBoard);
+    const atlasGround = mergeSafely(groundParts, "cs_paddiesAndLane");
+    atlasGround.material = this.atlas.material;
+    atlasGround.parent = node;
 
-    // Draw 2: Iconic solitary 奉茶樹 tree (tapered trunk + 3-lobe broadleaf crown!)
-    const tParts: Mesh[] = [];
-    const trunk = vtx(MeshBuilder.CreateCylinder("cs_trunk", { diameterTop: 0.42, diameterBottom: 0.85, height: 4.8, tessellation: 10 }, this.scene), "#5C4735");
-    trunk.position.set(-10, 2.4, 2);
-    tParts.push(trunk);
-    const lobes: readonly [number, number, number, number, number][] = [
-      [-10, 6.2, 2, 7.6, 4.8],
-      [-12.6, 5.5, 3.2, 5.2, 3.6],
-      [-7.2, 5.6, 0.8, 5.4, 3.8],
+    // Draw 2: Raised earthen dirt bunds (`田埂`), concrete irrigation ditch (`水圳`),
+    // wooden sign posts/roof cap & upgraded gnarled branching `奉茶樹` w/ 8 broadleaf clusters!
+    const detailParts: Mesh[] = [];
+    // Concrete irrigation ditch (`水圳`) running beside the farm lane left shoulder
+    const ditchL = vtx(MeshBuilder.CreateBox("cs_ditchL", { width: 0.24, height: 0.42, depth: 92 }, this.scene), "#94A3B8");
+    ditchL.position.set(-3.15, 0.22, 0);
+    detailParts.push(ditchL);
+    const ditchR = vtx(MeshBuilder.CreateBox("cs_ditchR", { width: 0.24, height: 0.42, depth: 92 }, this.scene), "#94A3B8");
+    ditchR.position.set(-4.15, 0.22, 0);
+    detailParts.push(ditchR);
+    const ditchWater = vtx(MeshBuilder.CreateBox("cs_ditchW", { width: 0.78, height: 0.14, depth: 92 }, this.scene), "#3B6E7C");
+    ditchWater.position.set(-3.65, 0.18, 0);
+    detailParts.push(ditchWater);
+    // Raised dirt bunds (`田埂`) crossing the paddies
+    for (const bz of [-28, -8, 12, 32] as const) {
+      const bL = vtx(MeshBuilder.CreateBox(`cs_bL_${bz}`, { width: 58, height: 0.34, depth: 0.65 }, this.scene), "#6A5D3B");
+      bL.position.set(-33, 0.22, bz);
+      detailParts.push(bL);
+      const bR = vtx(MeshBuilder.CreateBox(`cs_bR_${bz}`, { width: 58, height: 0.34, depth: 0.65 }, this.scene), "#6A5D3B");
+      bR.position.set(32, 0.16, bz);
+      detailParts.push(bR);
+    }
+    // Sign twin timber posts + pitched wood rain cap
+    for (const px of [-6.5, -3.9] as const) {
+      const post = vtx(MeshBuilder.CreateBox(`cs_sp_${px}`, { width: 0.20, height: 3.1, depth: 0.20 }, this.scene), "#4E3422");
+      post.position.set(px, 1.55, -10.5);
+      detailParts.push(post);
+    }
+    const signCap = vtx(MeshBuilder.CreateBox("cs_sCap", { width: 4.0, height: 0.16, depth: 0.56 }, this.scene), "#4A301F");
+    signCap.position.set(-5.2, 3.12, -10.5);
+    detailParts.push(signCap);
+
+    // Gnarled branching `奉茶樹` trunk + 4 limbs + 8 varied-shade overlapping broadleaf clusters + contact shadow!
+    const tx = -9.5, tz = -1.5;
+    const shadow = vtx(MeshBuilder.CreateCylinder("cs_treeAo", { diameter: 9.2, height: 0.04, tessellation: 18 }, this.scene), "#363B22");
+    shadow.position.set(tx + 0.6, 0.25, tz);
+    detailParts.push(shadow);
+    const trunk = vtx(MeshBuilder.CreateCylinder("cs_trunk", { diameterTop: 0.44, diameterBottom: 0.96, height: 4.4, tessellation: 10 }, this.scene), "#4F3B2B");
+    trunk.position.set(tx, 2.2, tz);
+    trunk.rotation.z = 0.06;
+    detailParts.push(trunk);
+    const limbs: readonly [number, number, number, number, number, number][] = [
+      [tx - 1.2, 4.1, tz + 0.4, 0.62, 0.25, 2.8],
+      [tx + 1.3, 4.2, tz - 0.3, -0.58, -0.22, 2.9],
+      [tx + 0.2, 4.3, tz + 1.1, 0.15, 0.62, 2.4],
+      [tx - 0.3, 4.0, tz - 1.1, -0.18, -0.58, 2.3],
     ];
-    lobes.forEach(([lx, ly, lz, d, h], i) => {
-      const sp = vtx(MeshBuilder.CreateSphere(`cs_lobe_${i}`, { diameter: d, segments: 10 }, this.scene), i === 0 ? "#4D7C35" : "#3E6B2B");
-      sp.scaling.y = h / d;
-      sp.position.set(lx, ly, lz);
-      tParts.push(sp);
+    limbs.forEach(([lx, ly, lz, rz, rx, h], i) => {
+      const bm = vtx(MeshBuilder.CreateCylinder(`cs_limb_${i}`, { diameterTop: 0.20, diameterBottom: 0.36, height: h, tessellation: 8 }, this.scene), "#594330");
+      bm.position.set(lx, ly, lz);
+      bm.rotation.set(rx, 0, rz);
+      detailParts.push(bm);
     });
-    const tree = mergeSafely(tParts, "cs_teaTree");
-    tree.material = trimMat;
-    tree.parent = node;
+    const clusters: readonly [number, number, number, number, number, string][] = [
+      [tx, 6.4, tz, 6.2, 3.2, "#467532"],
+      [tx - 2.9, 5.5, tz + 0.8, 4.8, 2.6, "#396328"],
+      [tx + 3.0, 5.6, tz - 0.6, 5.0, 2.7, "#507F38"],
+      [tx - 1.4, 6.9, tz - 1.6, 4.5, 2.4, "#5A8A3E"],
+      [tx + 1.5, 6.7, tz + 1.7, 4.4, 2.4, "#3E6B2B"],
+      [tx + 0.3, 7.6, tz - 0.1, 4.2, 2.1, "#659344"],
+      [tx - 3.6, 4.9, tz - 1.0, 3.8, 2.1, "#436E30"],
+      [tx + 3.5, 4.8, tz + 1.4, 3.6, 2.0, "#355C26"],
+    ];
+    clusters.forEach(([lx, ly, lz, d, h, hex], i) => {
+      const sp = vtx(MeshBuilder.CreateIcoSphere(`cs_cl_${i}`, { radius: d * 0.5, subdivisions: 2 }, this.scene), hex);
+      sp.scaling.set(1.08, h / d, 0.96);
+      sp.position.set(lx, ly, lz);
+      detailParts.push(sp);
+    });
+    const treeAndBunds = mergeSafely(detailParts, "cs_teaTreeAndBunds");
+    treeAndBunds.material = trimMat;
+    treeAndBunds.parent = node;
 
-    // Draw 3: Wooden pastoral landmark sign (`池上稻浪 奉茶樹`)
-    const sign = MeshBuilder.CreateBox("cs_pastoralSign", { width: 4.2, height: 2.2, depth: 0.22 }, this.scene);
-    sign.position.set(-4.0, 2.1, -8.5);
-    this.atlas.applyUvFrontZ(sign, "pastoral_sign_chishang", 4.2, 2.2);
-    sign.material = this.atlas.material;
-    sign.parent = node;
-
-    // Draw 4: Slow agricultural tractor moving cleanly along paddy dike road
+    // Draw 3: Upgraded agricultural tractor (`農用曳引機`) w/ large rear tires, smaller front tires,
+    // tapered red hood, chrome exhaust stack & 4-post rollbar canopy!
     const trParts: Mesh[] = [];
-    const trBody = vtx(MeshBuilder.CreateBox("cs_trB", { width: 1.85, height: 1.15, depth: 3.2 }, this.scene), "#DC2626");
-    trBody.position.set(0, 1.05, 0);
-    trParts.push(trBody);
-    const trCab = vtx(MeshBuilder.CreateBox("cs_trC", { width: 1.62, height: 1.05, depth: 1.45 }, this.scene), "#F8FAFC");
-    trCab.position.set(0, 2.02, -0.55);
-    trParts.push(trCab);
-    for (const sx of [-0.95, 0.95] as const) {
-      const rw = vtx(MeshBuilder.CreateCylinder(`cs_rw_${sx}`, { diameter: 1.28, height: 0.42, tessellation: 12 }, this.scene), "#1E293B");
+    const trChassis = vtx(MeshBuilder.CreateBox("cs_trCh", { width: 1.55, height: 0.46, depth: 3.1 }, this.scene), "#334155");
+    trChassis.position.set(0, 0.72, 0);
+    trParts.push(trChassis);
+    const trHood = taperBox(vtx(MeshBuilder.CreateBox("cs_trHood", { width: 1.05, height: 0.78, depth: 1.85 }, this.scene), "#DC2626"), 0.86, 0.96, 1.0);
+    trHood.position.set(0, 1.24, 0.65);
+    trParts.push(trHood);
+    const trGrille = vtx(MeshBuilder.CreateBox("cs_trGrl", { width: 0.86, height: 0.54, depth: 0.08 }, this.scene), "#1E293B");
+    trGrille.position.set(0, 1.22, 1.58);
+    trParts.push(trGrille);
+    // Vertical chrome exhaust stack
+    const exhaust = vtx(MeshBuilder.CreateCylinder("cs_trExh", { diameter: 0.11, height: 1.38, tessellation: 8 }, this.scene), "#CBD5E1");
+    exhaust.position.set(0.42, 2.02, 1.02);
+    trParts.push(exhaust);
+    // Driver seat & rear implement box
+    const seat = vtx(MeshBuilder.CreateBox("cs_trSeat", { width: 0.68, height: 0.55, depth: 0.55 }, this.scene), "#1E293B");
+    seat.position.set(0, 1.38, -0.58);
+    trParts.push(seat);
+    const hitch = vtx(MeshBuilder.CreateBox("cs_trHitch", { width: 1.8, height: 0.52, depth: 0.75 }, this.scene), "#B45309");
+    hitch.position.set(0, 0.76, -1.85);
+    trParts.push(hitch);
+    // 4-post rollbar canopy frame & roof
+    for (const px of [-0.68, 0.68] as const) {
+      for (const pz of [-1.05, -0.15] as const) {
+        const rp = vtx(MeshBuilder.CreateCylinder(`cs_trP_${px}_${pz}`, { diameter: 0.075, height: 1.48, tessellation: 6 }, this.scene), "#334155");
+        rp.position.set(px, 1.88, pz);
+        trParts.push(rp);
+      }
+    }
+    const canopy = vtx(MeshBuilder.CreateBox("cs_trCan", { width: 1.58, height: 0.12, depth: 1.38 }, this.scene), "#F8FAFC");
+    canopy.position.set(0, 2.66, -0.60);
+    trParts.push(canopy);
+    // Large lugged rear tires + smaller steerable front tires w/ bright silver rims
+    for (const sx of [-0.96, 0.96] as const) {
+      const rw = vtx(MeshBuilder.CreateCylinder(`cs_rw_${sx}`, { diameter: 1.46, height: 0.48, tessellation: 14 }, this.scene), "#1E2226");
       rw.rotation.z = Math.PI / 2;
-      rw.position.set(sx, 0.64, -0.78);
+      rw.position.set(sx, 0.73, -0.82);
       trParts.push(rw);
-      const fw = vtx(MeshBuilder.CreateCylinder(`cs_fw_${sx}`, { diameter: 0.78, height: 0.28, tessellation: 10 }, this.scene), "#1E293B");
+      const rRim = vtx(MeshBuilder.CreateCylinder(`cs_rRim_${sx}`, { diameter: 0.78, height: 0.52, tessellation: 10 }, this.scene), "#CBD5E1");
+      rRim.rotation.z = Math.PI / 2;
+      rRim.position.set(sx, 0.73, -0.82);
+      trParts.push(rRim);
+      const fw = vtx(MeshBuilder.CreateCylinder(`cs_fw_${sx}`, { diameter: 0.86, height: 0.30, tessellation: 12 }, this.scene), "#1E2226");
       fw.rotation.z = Math.PI / 2;
-      fw.position.set(sx * 0.92, 0.39, 1.08);
+      fw.position.set(sx * 0.82, 0.43, 1.05);
       trParts.push(fw);
+      const fRim = vtx(MeshBuilder.CreateCylinder(`cs_fRim_${sx}`, { diameter: 0.44, height: 0.34, tessellation: 10 }, this.scene), "#CBD5E1");
+      fRim.rotation.z = Math.PI / 2;
+      fRim.position.set(sx * 0.82, 0.43, 1.05);
+      trParts.push(fRim);
     }
     const tractor = mergeSafely(trParts, "cs_farmTractor");
     tractor.material = trimMat;
     tractor.parent = node;
-    this.chishangTractorBase = { x: 10, y: 0.28, z: -12 };
-    tractor.position.set(10, 0.28, -12);
+    this.chishangTractorBase = { x: 1.4, y: 0.34, z: 6.5 };
+    tractor.position.set(1.4, 0.34, 6.5);
     this.chishangTractorMesh = tractor;
 
     node.setEnabled(false);
@@ -331,76 +638,154 @@ export class M4WorldImmersionSystem {
     const spec = EAST_TAIWAN_M4_LANDMARKS.find((l) => l.id === "chenggong_harbor")!;
     const node = new TransformNode("m4_landmark_chenggong_harbor", this.scene);
     node.parent = this.root;
-    const baseY = Math.max(1.5, this.getGroundY(spec.centerXZ.x, spec.centerXZ.z));
+    const baseY = Math.max(1.8, this.getGroundY(spec.centerXZ.x, spec.centerXZ.z));
     node.position.set(spec.centerXZ.x, baseY, spec.centerXZ.z);
 
-    // Draw 1: Concrete seawall pier deck + covered cold-chain fish auction roof + seafood totes
+    // Draw 1: Weathered concrete pier deck w/ yellow safety edge striping (`harbor_concrete_apron`) + deep skirt
+    const deck = MeshBuilder.CreateBox("cg_deck", { width: 64, height: 10.0, depth: 36 }, this.scene);
+    deck.position.set(0, -4.4, 0);
+    this.atlas.applyUv(deck, "harbor_concrete_apron");
+    deck.material = this.atlas.material;
+    deck.parent = node;
+
+    // Draw 2: Full wrap-around dark slate-teal Pacific harbor water, seawall, bollards,
+    // covered cold-chain auction roof, seafood totes, roll cage & auction clerk!
     const dockParts: Mesh[] = [];
-    const deck = vtx(MeshBuilder.CreateBox("cg_deck", { width: 58, height: 2.0, depth: 34 }, this.scene), "#CBD5E1");
-    deck.position.set(0, -0.4, 0);
-    dockParts.push(deck);
+    const water = vtx(MeshBuilder.CreateBox("cg_water", { width: 320, height: 0.4, depth: 320 }, this.scene), "#1B3B4B");
+    water.position.set(0, -0.95, 34);
+    dockParts.push(water);
+    // Concrete seawall edge coping & 6 cast-iron mooring bollards (`繫船柱`)
+    const coping = vtx(MeshBuilder.CreateBox("cg_coping", { width: 64, height: 0.45, depth: 1.2 }, this.scene), "#94A3B8");
+    coping.position.set(0, 0.72, 17.5);
+    dockParts.push(coping);
+    for (let bx = -24; bx <= 24; bx += 9.6) {
+      const bol = vtx(MeshBuilder.CreateCylinder(`cg_bol_${bx}`, { diameterTop: 0.48, diameterBottom: 0.64, height: 0.78, tessellation: 8 }, this.scene), "#334155");
+      bol.position.set(bx, 1.12, 17.2);
+      dockParts.push(bol);
+    }
+    // Covered cold-chain fish auction bay (corrugated steel roof + fascia + H-columns)
     const roof = vtx(MeshBuilder.CreateBox("cg_roof", { width: 26, height: 0.55, depth: 14 }, this.scene), "#0369A1");
-    roof.position.set(-8, 5.8, -4);
+    roof.position.set(-10, 5.8, -2);
     dockParts.push(roof);
-    const fascia = vtx(MeshBuilder.CreateBox("cg_fascia", { width: 26.4, height: 0.45, depth: 14.4 }, this.scene), "#E0F2FE");
-    fascia.position.set(-8, 5.45, -4);
+    const fascia = vtx(MeshBuilder.CreateBox("cg_fascia", { width: 26.4, height: 0.48, depth: 14.4 }, this.scene), "#E0F2FE");
+    fascia.position.set(-10, 5.45, -2);
     dockParts.push(fascia);
-    for (let rx = -20; rx <= 4; rx += 2.4) {
+    for (let rx = -22; rx <= 2; rx += 2.4) {
       const rib = vtx(MeshBuilder.CreateBox(`cg_rib_${rx}`, { width: 0.28, height: 0.14, depth: 14.0 }, this.scene), "#0284C7");
-      rib.position.set(rx, 6.12, -4);
+      rib.position.set(rx, 6.12, -2);
       dockParts.push(rib);
     }
-    for (const [tx, tz] of [[-12, -2], [-10.2, -2], [-11, -4.5], [-4, -2], [-2.2, -2]] as const) {
-      const tote = vtx(MeshBuilder.CreateBox(`cg_tote_${tx}_${tz}`, { width: 1.4, height: 0.9, depth: 1.1 }, this.scene), "#7DD3FC");
-      tote.position.set(tx, 1.05, tz);
-      dockParts.push(tote);
-    }
-    for (const px of [-20, -8, 4] as const) {
-      for (const pz of [-10, 2] as const) {
+    for (const px of [-22, -10, 2] as const) {
+      for (const pz of [-8, 4] as const) {
         const col = vtx(MeshBuilder.CreateBox(`cg_col_${px}_${pz}`, { width: 0.55, height: 5.8, depth: 0.55 }, this.scene), "#64748B");
         col.position.set(px, 2.9, pz);
         dockParts.push(col);
       }
     }
+    // Cyan `-18.0°C` insulated seafood totes + steel roll cage staged on the bay apron!
+    for (const [tx, tz] of [[-14, 0], [-12.2, 0], [-13.1, -2.2], [-6.5, 1.5], [-4.8, 1.5]] as const) {
+      const tote = vtx(MeshBuilder.CreateBox(`cg_tote_${tx}_${tz}`, { width: 1.4, height: 0.92, depth: 1.1 }, this.scene), "#38BDF8");
+      tote.position.set(tx, 1.06, tz);
+      dockParts.push(tote);
+      const lid = vtx(MeshBuilder.CreateBox(`cg_tLid_${tx}_${tz}`, { width: 1.46, height: 0.14, depth: 1.16 }, this.scene), "#E0F2FE");
+      lid.position.set(tx, 1.58, tz);
+      dockParts.push(lid);
+    }
+    // Wire roll cage frame next to truck tail-lift
+    const rcBase = vtx(MeshBuilder.CreateBox("cg_rcB", { width: 1.05, height: 0.12, depth: 0.85 }, this.scene), "#475569");
+    rcBase.position.set(-2.2, 0.72, -1.8);
+    dockParts.push(rcBase);
+    for (const sx of [-0.48, 0.48] as const) {
+      for (const sz of [-0.38, 0.38] as const) {
+        const rp = vtx(MeshBuilder.CreateBox(`cg_rcP_${sx}_${sz}`, { width: 0.06, height: 1.62, depth: 0.06 }, this.scene), "#64748B");
+        rp.position.set(-2.2 + sx, 1.56, -1.8 + sz);
+        dockParts.push(rp);
+      }
+    }
+    const rcBox = vtx(MeshBuilder.CreateBox("cg_rcBox", { width: 0.82, height: 0.72, depth: 0.68 }, this.scene), "#0EA5E9");
+    rcBox.position.set(-2.2, 1.14, -1.8);
+    dockParts.push(rcBox);
+    // Sculpted harbor auction clerk wearing hi-vis teal/yellow vest & cap!
+    const clLegs = vtx(MeshBuilder.CreateBox("cg_clL", { width: 0.38, height: 0.82, depth: 0.24 }, this.scene), "#1E293B");
+    clLegs.position.set(-8.2, 1.01, 2.2);
+    dockParts.push(clLegs);
+    const clTorso = vtx(MeshBuilder.CreateBox("cg_clT", { width: 0.46, height: 0.62, depth: 0.28 }, this.scene), "#FACC15");
+    clTorso.position.set(-8.2, 1.72, 2.2);
+    dockParts.push(clTorso);
+    const clHead = vtx(MeshBuilder.CreateSphere("cg_clH", { diameter: 0.28, segments: 8 }, this.scene), "#EBC4A6");
+    clHead.position.set(-8.2, 2.18, 2.2);
+    dockParts.push(clHead);
+    const clCap = vtx(MeshBuilder.CreateBox("cg_clC", { width: 0.30, height: 0.12, depth: 0.34 }, this.scene), "#0284C7");
+    clCap.position.set(-8.2, 2.30, 2.22);
+    dockParts.push(clCap);
+
     const dockMesh = mergeSafely(dockParts, "cg_auctionDock");
     dockMesh.material = trimMat;
     dockMesh.parent = node;
 
-    // Draw 2: 2 Taiwanese billfish boats (`鏢旗魚漁船`) w/ iconic bow harpoon pulpits!
+    // Draw 3: 2 sculpted East-Taiwan `鏢旗魚漁船` (billfish boats) w/ tapered bow hulls,
+    // cabin windows, bow harpoon pulpits (`鏢台`) w/ steel railings, masts & outriggers!
     const boatParts: Mesh[] = [];
-    for (const bx of [-6, 10] as const) {
-      const hull = MeshBuilder.CreateBox(`cg_hull_${bx}`, { width: 4.2, height: 1.9, depth: 12.6 }, this.scene);
-      hull.position.set(bx, 0.25, 19.5);
-      this.atlas.applyUv(hull, "boat_hull_white");
-      boatParts.push(hull);
-      const wheelhouse = MeshBuilder.CreateBox(`cg_wh_${bx}`, { width: 3.1, height: 2.4, depth: 3.8 }, this.scene);
-      wheelhouse.position.set(bx, 2.3, 18.0);
-      this.atlas.applyUv(wheelhouse, "boat_hull_white");
+    for (const bx of [-10, 12] as const) {
+      // Main stern/mid hull + tapered bow hull pointing along +Z
+      const hullMid = MeshBuilder.CreateBox(`cg_hullM_${bx}`, { width: 4.4, height: 1.9, depth: 9.2 }, this.scene);
+      hullMid.position.set(bx, 0.22, 22.8);
+      this.atlas.applyUv(hullMid, "boat_hull_detailed");
+      boatParts.push(hullMid);
+      const hullBow = buildBoatBowHull(`cg_hullB_${bx}`, 4.4, 2.1, 5.2, this.scene);
+      hullBow.position.set(bx, 0.32, 29.8);
+      this.atlas.applyUv(hullBow, "boat_hull_detailed");
+      boatParts.push(hullBow);
+      // White wheelhouse cabin w/ dark tinted cabin windows
+      const wheelhouse = MeshBuilder.CreateBox(`cg_wh_${bx}`, { width: 3.1, height: 2.3, depth: 4.2 }, this.scene);
+      wheelhouse.position.set(bx, 2.25, 22.2);
+      this.atlas.applyUv(wheelhouse, "boat_hull_detailed");
       boatParts.push(wheelhouse);
-      // Iconic bow harpoon pulpit (`鏢台`) jutting forward over bow!
-      const pulpit = MeshBuilder.CreateBox(`cg_pul_${bx}`, { width: 0.55, height: 0.16, depth: 4.8 }, this.scene);
-      pulpit.position.set(bx, 1.55, 27.6);
-      this.atlas.applyUv(pulpit, "harbor_crane_red");
+      const whRoof = MeshBuilder.CreateBox(`cg_whR_${bx}`, { width: 3.5, height: 0.22, depth: 4.8 }, this.scene);
+      whRoof.position.set(bx, 3.45, 22.2);
+      this.atlas.applyUv(whRoof, "boat_hull_white");
+      boatParts.push(whRoof);
+      // Iconic extending bow harpoon pulpit (`鏢台`) + steel guard railings!
+      const pulpit = MeshBuilder.CreateBox(`cg_pul_${bx}`, { width: 0.58, height: 0.16, depth: 5.4 }, this.scene);
+      pulpit.position.set(bx, 1.55, 32.8);
+      this.atlas.applyUv(pulpit, "crane_steel_red");
       boatParts.push(pulpit);
-      const mast = MeshBuilder.CreateCylinder(`cg_mast_${bx}`, { diameter: 0.22, height: 6.2, tessellation: 8 }, this.scene);
-      mast.position.set(bx, 5.2, 18.2);
+      for (const rx of [-0.28, 0.28] as const) {
+        const rail = MeshBuilder.CreateBox(`cg_pRail_${bx}_${rx}`, { width: 0.06, height: 0.06, depth: 5.2 }, this.scene);
+        rail.position.set(bx + rx, 2.35, 32.8);
+        this.atlas.applyUv(rail, "wiper_trim");
+        boatParts.push(rail);
+        for (const rz of [30.8, 32.8, 34.8] as const) {
+          const post = MeshBuilder.CreateBox(`cg_pP_${bx}_${rx}_${rz}`, { width: 0.06, height: 0.85, depth: 0.06 }, this.scene);
+          post.position.set(bx + rx, 1.95, rz);
+          this.atlas.applyUv(post, "wiper_trim");
+          boatParts.push(post);
+        }
+      }
+      // Tall mast + cross yard + angled outrigger poles
+      const mast = MeshBuilder.CreateCylinder(`cg_mast_${bx}`, { diameter: 0.22, height: 6.4, tessellation: 8 }, this.scene);
+      mast.position.set(bx, 5.4, 22.4);
       this.atlas.applyUv(mast, "wiper_trim");
       boatParts.push(mast);
+      const yard = MeshBuilder.CreateBox(`cg_yard_${bx}`, { width: 3.4, height: 0.14, depth: 0.14 }, this.scene);
+      yard.position.set(bx, 7.2, 22.4);
+      this.atlas.applyUv(yard, "wiper_trim");
+      boatParts.push(yard);
     }
     const boats = mergeSafely(boatParts, "cg_billfishBoats");
     boats.material = this.atlas.material;
     boats.parent = node;
 
-    // Draw 3: Cold-chain auction bay sign (`成功漁港 鏢旗魚拍賣 -18.0°C`)
+    // Draw 4: Cold-chain auction bay sign (`成功漁港 鏢旗魚拍賣 -18.0°C`)
     const sign = MeshBuilder.CreateBox("cg_auctionSign", { width: 7.4, height: 2.4, depth: 0.24 }, this.scene);
-    sign.position.set(-8, 6.9, -11.1);
+    sign.position.set(-10, 7.1, -9.1);
     this.atlas.applyUvFrontZ(sign, "auction_sign_chenggong", 7.4, 2.4);
     sign.material = this.atlas.material;
     sign.parent = node;
 
-    // Draw 4: Dock overhead LED strip glow
+    // Draw 5: Dock overhead warm-white LED strip glow
     const glowBar = MeshBuilder.CreateBox("cg_ledStrip", { width: 22, height: 0.22, depth: 0.6 }, this.scene);
-    glowBar.position.set(-8, 5.38, -4);
+    glowBar.position.set(-10, 5.38, -2);
     glowBar.material = glowMat;
     glowBar.parent = node;
 
@@ -420,20 +805,44 @@ export class M4WorldImmersionSystem {
     const s = sampleDiurnalAtmosphere(this.clockMinutes, this.weatherKind, inTunnel);
     this.lastSample = s;
 
-    this.scene.clearColor = new Color4(s.skyHorizonRgb.r, s.skyHorizonRgb.g, s.skyHorizonRgb.b, 1);
-    this.scene.fogMode = Scene.FOGMODE_EXP2;
-    this.scene.fogDensity = s.fogDensityExp2;
-    this.scene.fogColor.set(s.skyHorizonRgb.r, s.skyHorizonRgb.g, s.skyHorizonRgb.b);
+    // M4.4: Soft moonlight twilight-blue night fill (#162238 sky/fog, #0f1a2c ground bounce)
+    // and misty golden-violet horizon tint for golden_hour (`池上` Coastal Range!)
+    if (s.phase === "night") {
+      this.scene.clearColor = new Color4(0.086, 0.133, 0.220, 1); // #162238
+      this.scene.fogMode = Scene.FOGMODE_EXP2;
+      this.scene.fogDensity = Math.min(0.0028, s.fogDensityExp2);
+      this.scene.fogColor.set(0.086, 0.133, 0.220);
+    } else if (s.phase === "golden_hour") {
+      this.scene.clearColor = new Color4(0.56, 0.44, 0.48, 1); // misty golden-violet
+      this.scene.fogMode = Scene.FOGMODE_EXP2;
+      this.scene.fogDensity = Math.max(0.0024, s.fogDensityExp2);
+      this.scene.fogColor.set(0.58, 0.44, 0.46);
+    } else {
+      this.scene.clearColor = new Color4(s.skyHorizonRgb.r, s.skyHorizonRgb.g, s.skyHorizonRgb.b, 1);
+      this.scene.fogMode = Scene.FOGMODE_EXP2;
+      this.scene.fogDensity = s.fogDensityExp2;
+      this.scene.fogColor.set(s.skyHorizonRgb.r, s.skyHorizonRgb.g, s.skyHorizonRgb.b);
+    }
 
     const hemi = this.scene.lights.find((l): l is HemisphericLight => l instanceof HemisphericLight);
     if (hemi) {
-      hemi.intensity = Math.max(0.18, s.hemisphericDiffuseIntensity * 0.78);
-      hemi.diffuse.set(
-        Math.min(1, s.skyZenithRgb.r * 1.3 + 0.16),
-        Math.min(1, s.skyZenithRgb.g * 1.25 + 0.16),
-        Math.min(1, s.skyZenithRgb.b * 1.2 + 0.22),
-      );
-      hemi.groundColor.set(0.24 * s.hemisphericGroundIntensity + 0.08, 0.26 * s.hemisphericGroundIntensity + 0.08, 0.24 * s.hemisphericGroundIntensity + 0.08);
+      if (s.phase === "night") {
+        hemi.intensity = 0.42;
+        hemi.diffuse.set(0.32, 0.44, 0.68);
+        hemi.groundColor.set(0.059, 0.102, 0.173); // #0f1a2c ground bounce
+      } else {
+        hemi.intensity = Math.max(0.24, s.hemisphericDiffuseIntensity * 0.80);
+        hemi.diffuse.set(
+          Math.min(1, s.skyZenithRgb.r * 1.3 + 0.16),
+          Math.min(1, s.skyZenithRgb.g * 1.25 + 0.16),
+          Math.min(1, s.skyZenithRgb.b * 1.2 + 0.22),
+        );
+        hemi.groundColor.set(
+          0.24 * s.hemisphericGroundIntensity + 0.08,
+          0.26 * s.hemisphericGroundIntensity + 0.08,
+          0.24 * s.hemisphericGroundIntensity + 0.08,
+        );
+      }
     }
     const sun = this.scene.lights.find((l): l is DirectionalLight => l instanceof DirectionalLight);
     if (sun) {
@@ -444,17 +853,16 @@ export class M4WorldImmersionSystem {
         -Math.max(0.18, Math.sin(elRad)),
         -Math.cos(elRad) * Math.cos(azRad),
       );
-      sun.intensity = s.phase === "night" ? 0.28 : s.phase === "dusk" || s.phase === "golden_hour" ? 1.45 : 1.95;
+      sun.intensity = s.phase === "night" ? 0.52 : s.phase === "dusk" || s.phase === "golden_hour" ? 1.55 : 1.95;
       if (s.phase === "golden_hour" || s.phase === "dusk") {
-        sun.diffuse.set(1.0, 0.72, 0.44);
+        sun.diffuse.set(1.0, 0.72, 0.48);
       } else if (s.phase === "night") {
-        sun.diffuse.set(0.46, 0.56, 0.78);
+        sun.diffuse.set(0.46, 0.60, 0.86);
       } else {
         sun.diffuse.set(1.0, 0.96, 0.88);
       }
     }
 
-    // Zero-mat emissiveAutoFactor lift for warm dusk/night windows, signs & beacons!
     const emBoost = s.emissiveAutoFactor;
     for (const { mat, baseR, baseG, baseB } of this.glowMats) {
       const mult = 1.0 + emBoost * 0.28;
@@ -468,7 +876,7 @@ export class M4WorldImmersionSystem {
     return s;
   }
 
-  /** Step clock, rain ribbon, rear-wheel spray, 420m landmark culling, tractor spline & NPCs. */
+  /** Step clock, rain ribbon, rear-wheel spray, 420m landmark culling, tractor spline, portal lamps & NPCs. */
   step(params: {
     readonly dtSec: number;
     readonly advanceClock: boolean;
@@ -513,12 +921,11 @@ export class M4WorldImmersionSystem {
       const fx = Math.sin(params.playerYaw), fz = Math.cos(params.playerYaw);
       const rx = Math.cos(params.playerYaw), rz = -Math.sin(params.playerYaw);
       [-0.78, 0.78].forEach((side, i) => {
-        const m = Matrix.Translation(
+        Matrix.Translation(
           params.playerX - fx * 2.15 + rx * side,
           params.playerY + 0.48,
           params.playerZ - fz * 2.15 + rz * side,
-        );
-        m.copyToArray(this.sprayMatBuf, i * 16);
+        ).copyToArray(this.sprayMatBuf, i * 16);
       });
       this.wheelSprayMesh.thinInstanceBufferUpdated("matrix");
     }
@@ -529,6 +936,11 @@ export class M4WorldImmersionSystem {
     for (const [id, node] of this.landmarkRoots.entries()) {
       node.setEnabled(prox.activeZoneIds.includes(id));
     }
+    if (this.portalLampRoot && this.portalAnchor) {
+      const pd = Math.hypot(params.playerX - this.portalAnchor.x, params.playerZ - this.portalAnchor.z);
+      this.portalLampRoot.setEnabled(pd <= 320);
+    }
+
     if (prox.ambientAudioCueId && prox.ambientAudioCueId !== this.lastAmbientCue) {
       this.lastAmbientCue = prox.ambientAudioCueId;
       params.onLandmarkAudioCue?.(prox.ambientAudioCueId);
@@ -536,19 +948,18 @@ export class M4WorldImmersionSystem {
       this.lastAmbientCue = null;
     }
 
-    // Gentle agricultural tractor spline inside `chishang_paddies`
+    // Gentle agricultural tractor motion cleanly along `chishang_paddies` paved farm lane
     if (this.chishangTractorMesh && this.landmarkRoots.get("chishang_paddies")?.isEnabled()) {
-      this.tractorPhase += safeDt * 0.25;
-      const off = Math.sin(this.tractorPhase) * 18.0;
+      this.tractorPhase += safeDt * 0.22;
+      const off = Math.sin(this.tractorPhase) * 14.0;
       this.chishangTractorMesh.position.set(
-        this.chishangTractorBase.x + off,
+        this.chishangTractorBase.x,
         this.chishangTractorBase.y,
-        this.chishangTractorBase.z,
+        this.chishangTractorBase.z + off,
       );
-      this.chishangTractorMesh.rotation.y = Math.cos(this.tractorPhase) >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      this.chishangTractorMesh.rotation.y = Math.cos(this.tractorPhase) >= 0 ? 0 : Math.PI;
     }
 
-    // Living NPC micro-interactions (facing yaw, wave/bow/clipboard & CVS sliding door aperture!)
     const npcStates = stepNpcMicroInteractions(
       params.npcs,
       { x: params.playerX, z: params.playerZ },

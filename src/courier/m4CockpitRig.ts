@@ -112,23 +112,23 @@ export class M4CockpitRig {
     this.atlas.applyUv(dash, "cab_dash_grain");
     cabParts.push(dash);
 
-    // Upper instrument binnacle hood over gauge dials (compact eyebrow so dials stay unobstructed!)
-    const hood = MeshBuilder.CreateBox("m4_hood", { width: 0.56, height: 0.045, depth: 0.16 }, scene);
-    hood.position.set(0.0, -0.055, 0.55);
+    // Upper instrument binnacle hood over gauge dials (raised +3 cm so HEADLIGHT · ODO 14286 reads 100% unclipped!)
+    const hood = MeshBuilder.CreateBox("m4_hood", { width: 0.56, height: 0.042, depth: 0.15 }, scene);
+    hood.position.set(0.0, -0.022, 0.55);
     this.atlas.applyUv(hood, "cab_dash_grain");
     cabParts.push(hood);
 
-    // Backlit LHD instrument cluster (`km/h`, `RPM`, `D3`, signals) — proud of dash!
+    // Backlit LHD instrument cluster (`km/h`, `RPM`, `D3`, signals) — proud of dash & clearly below hood!
     const cluster = MeshBuilder.CreateBox("m4_cluster", { width: 0.46, height: 0.19, depth: 0.03 }, scene);
-    cluster.position.set(0.0, -0.155, 0.49);
-    cluster.rotation.x = 0.06;
+    cluster.position.set(0.0, -0.168, 0.49);
+    cluster.rotation.x = 0.05;
     this.atlas.applyUvFrontZ(cluster, "cab_cluster_gauges", 0.46, 0.19);
     cabParts.push(cluster);
 
     // Mini East-Taiwan GPS navigation screen on center console — proud of dash!
     const gps = MeshBuilder.CreateBox("m4_gps", { width: 0.28, height: 0.19, depth: 0.03 }, scene);
-    gps.position.set(0.45, -0.150, 0.495);
-    gps.rotation.x = 0.06;
+    gps.position.set(0.45, -0.162, 0.495);
+    gps.rotation.x = 0.05;
     gps.rotation.y = -0.18;
     this.atlas.applyUvFrontZ(gps, "gps_mini_map", 0.28, 0.19);
     cabParts.push(gps);
@@ -182,11 +182,15 @@ export class M4CockpitRig {
     rim.rotation.x = Math.PI / 2;
     this.atlas.applyUv(rim, "wiper_trim");
     swParts.push(rim);
-    const hub = MeshBuilder.CreateCylinder("m4_swHub", { diameter: 0.13, height: 0.04, tessellation: 16 }, scene);
+    const hub = MeshBuilder.CreateCylinder("m4_swHub", { diameter: 0.135, height: 0.04, tessellation: 18 }, scene);
     hub.rotation.x = Math.PI / 2;
-    hub.rotation.z = Math.PI; // orient 山貓 emblem upright facing driver!
-    this.atlas.applyUv(hub, "steering_hub_emblem");
+    this.atlas.applyUv(hub, "wiper_trim");
     swParts.push(hub);
+    // Flat front-facing emblem pad guarantees upright un-mirrored `山貓` left-to-right!
+    const hubBadge = MeshBuilder.CreateBox("m4_swBadge", { width: 0.102, height: 0.102, depth: 0.008 }, scene);
+    hubBadge.position.set(0, 0, -0.022);
+    this.atlas.applyUvFrontZ(hubBadge, "steering_hub_emblem", 0.102, 0.102);
+    swParts.push(hubBadge);
     for (const ang of [Math.PI, -0.35, Math.PI + 0.35] as const) {
       const spoke = MeshBuilder.CreateBox(`m4_swSpk_${ang.toFixed(1)}`, { width: 0.13, height: 0.032, depth: 0.025 }, scene);
       spoke.position.set(Math.cos(ang) * 0.085, Math.sin(ang) * 0.085, 0.0);
@@ -217,9 +221,9 @@ export class M4CockpitRig {
     this.wiperRightPivot = makeWiper("m4_wiperRightPivot", 0.32);
 
     // -----------------------------------------------------------------------
-    // 2. Single Interior Windshield Raindrop Quad w/ 256×256 Dynamic Mask (+1d / +1m)
+    // 2. Single Interior Windshield Raindrop Quad w/ 512×256 Aspect-Matched Dynamic Mask (+1d / +1m)
     // -----------------------------------------------------------------------
-    this.raindropTex = new DynamicTexture("m4_raindropMaskTex", { width: 256, height: 256 }, scene, false);
+    this.raindropTex = new DynamicTexture("m4_raindropMaskTex", { width: 512, height: 256 }, scene, false);
     this.raindropTex.hasAlpha = true;
     this.raindropMat = new StandardMaterial("m4_raindropMaskMat", scene);
     this.raindropMat.diffuseTexture = this.raindropTex;
@@ -374,30 +378,52 @@ export class M4CockpitRig {
 
   private paintRaindropMask(wetness01: number, bladeAngleRad: number): void {
     const ctx = this.raindropTex.getContext() as CanvasRenderingContext2D;
-    const W = 256, H = 256;
+    const W = 512, H = 256;
     ctx.clearRect(0, 0, W, H);
     if (wetness01 > 0.02) {
-      // Deterministic raindrop streaks & beads across the glass
       let seed = (this.lastRainSeed = (this.lastRainSeed + 7919) & 0x7fffffff);
       const rand = () => {
         seed = (seed * 1664525 + 1013904223) >>> 0;
         return seed / 0xffffffff;
       };
-      const count = Math.round(90 + wetness01 * 210);
-      for (let i = 0; i < count; i++) {
+      // Fine slanted specular glass rain streaks outside the wiper arc
+      const streakCount = Math.round(55 + wetness01 * 120);
+      for (let i = 0; i < streakCount; i++) {
         const x = rand() * W;
         const y = rand() * H;
-        const r = 1.4 + rand() * 2.8;
-        ctx.fillStyle = `rgba(210, 234, 255, ${(0.28 + wetness01 * 0.42).toFixed(2)})`;
+        const len = 10 + rand() * 24;
+        const dx = 1.5 + rand() * 2.2;
+        const sg = ctx.createLinearGradient(x, y, x + dx, y + len);
+        sg.addColorStop(0, "rgba(218,238,255,0)");
+        sg.addColorStop(0.6, `rgba(222,240,255,${(0.24 + wetness01 * 0.28).toFixed(2)})`);
+        sg.addColorStop(1, "rgba(235,248,255,0.55)");
+        ctx.strokeStyle = sg;
+        ctx.lineWidth = 0.8 + rand() * 0.6;
         ctx.beginPath();
-        ctx.ellipse(x, y, r * 0.72, r * (1.2 + rand() * 2.2), 0.14, 0, Math.PI * 2);
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + dx, y + len);
+        ctx.stroke();
+      }
+      // ~40% smaller, sharper circular glass droplets with tiny bright specular bead dots!
+      const dropCount = Math.round(140 + wetness01 * 260);
+      for (let i = 0; i < dropCount; i++) {
+        const x = rand() * W;
+        const y = rand() * H;
+        const r = 0.85 + rand() * 1.65;
+        ctx.fillStyle = `rgba(182, 214, 240, ${(0.22 + wetness01 * 0.30).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(245, 252, 255, ${(0.45 + wetness01 * 0.36).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(x - r * 0.3, y - r * 0.3, Math.max(0.45, r * 0.38), 0, Math.PI * 2);
         ctx.fill();
       }
-      // Subtle top/edge glass mist band
+      // Subtle top/bottom condensation haze band
       const mist = ctx.createLinearGradient(0, 0, 0, H);
-      mist.addColorStop(0, `rgba(190,218,240,${(wetness01 * 0.24).toFixed(2)})`);
-      mist.addColorStop(0.5, `rgba(190,218,240,${(wetness01 * 0.08).toFixed(2)})`);
-      mist.addColorStop(1, `rgba(190,218,240,${(wetness01 * 0.22).toFixed(2)})`);
+      mist.addColorStop(0, `rgba(190,218,240,${(wetness01 * 0.16).toFixed(2)})`);
+      mist.addColorStop(0.5, `rgba(190,218,240,${(wetness01 * 0.04).toFixed(2)})`);
+      mist.addColorStop(1, `rgba(190,218,240,${(wetness01 * 0.16).toFixed(2)})`);
       ctx.fillStyle = mist;
       ctx.fillRect(0, 0, W, H);
 
@@ -405,12 +431,12 @@ export class M4CockpitRig {
       if (bladeAngleRad > 0.05) {
         ctx.save();
         ctx.globalCompositeOperation = "destination-out";
-        for (const pivX of [68, 178] as const) {
+        for (const pivX of [136, 356] as const) {
           ctx.beginPath();
           ctx.moveTo(pivX, 248);
-          ctx.arc(pivX, 248, 168, Math.PI, Math.PI + Math.min(Math.PI, bladeAngleRad + 0.12), false);
+          ctx.ellipse(pivX, 248, 200, 178, 0, Math.PI, Math.PI + Math.min(Math.PI, bladeAngleRad + 0.12), false);
           ctx.closePath();
-          ctx.fillStyle = "rgba(0,0,0,0.92)";
+          ctx.fillStyle = "rgba(0,0,0,0.95)";
           ctx.fill();
         }
         ctx.restore();
@@ -485,6 +511,7 @@ export class M4CockpitRig {
 
     if (this.active) {
       if (isScooter) {
+        this.atlas.updateScooterSpeedo(input.speedKmh);
         this.scooter1pRoot.position.set(pose.eyeOffsetLocal.x, pose.eyeOffsetLocal.y - 0.12, pose.eyeOffsetLocal.z);
         this.scooterHandlePivot.rotation.y = pose.wheelVisualAngleRad;
       } else {

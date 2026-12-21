@@ -108,22 +108,22 @@ function buildSoftHeadlightConeTexture(scene: Scene): DynamicTexture {
   const ctx = tex.getContext() as CanvasRenderingContext2D;
   ctx.clearRect(0, 0, 256, 256);
 
-  // Two smooth alpha-feathered warm-white forward headlight cones (left & right lamps).
-  // v=0 (bottom of ground quad = near truck bumper) -> v=1 (top = downrange fade to 0 alpha!)
-  for (const cx of [92, 164] as const) {
-    const grad = ctx.createRadialGradient(cx, 242, 4, cx, 130, 118);
-    grad.addColorStop(0.0, "rgba(255, 246, 204, 0.56)");
-    grad.addColorStop(0.32, "rgba(255, 238, 178, 0.30)");
-    grad.addColorStop(0.68, "rgba(255, 232, 162, 0.10)");
-    grad.addColorStop(1.0, "rgba(255, 226, 150, 0.0)");
+  // Two smooth elliptical radial headlight pools strictly inside the canvas bounds
+  // (>= 28 px pure-transparent margin on ALL 4 edges — zero diagonal hard cuts!).
+  for (const cx of [100, 156] as const) {
+    ctx.save();
+    ctx.translate(cx, 150);
+    ctx.scale(0.56, 1.0);
+    const grad = ctx.createRadialGradient(0, 62, 4, 0, -6, 98);
+    grad.addColorStop(0.0, "rgba(255, 244, 198, 0.44)");
+    grad.addColorStop(0.35, "rgba(255, 236, 174, 0.22)");
+    grad.addColorStop(0.70, "rgba(255, 226, 148, 0.07)");
+    grad.addColorStop(1.0, "rgba(255, 220, 140, 0.0)");
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.moveTo(cx - 18, 252);
-    ctx.lineTo(cx - 88, 16);
-    ctx.quadraticCurveTo(cx, -8, cx + 88, 16);
-    ctx.lineTo(cx + 18, 252);
-    ctx.closePath();
+    ctx.arc(0, -6, 98, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
   }
   tex.update(false);
   return tex;
@@ -855,15 +855,14 @@ export class LivingStreetscapeSystem {
     this.tunnelBeamMat = new StandardMaterial("m3_beamPoolMat", scene);
     this.tunnelBeamMat.diffuseTexture = this.tunnelBeamTex;
     this.tunnelBeamMat.emissiveTexture = this.tunnelBeamTex;
-    this.tunnelBeamMat.opacityTexture = this.tunnelBeamTex;
     this.tunnelBeamMat.diffuseColor = Color3.Black();
-    this.tunnelBeamMat.emissiveColor = new Color3(1.0, 0.92, 0.68);
+    this.tunnelBeamMat.emissiveColor = new Color3(1.0, 0.90, 0.64);
     this.tunnelBeamMat.useAlphaFromDiffuseTexture = true;
     this.tunnelBeamMat.disableLighting = true;
     this.tunnelBeamMat.backFaceCulling = false;
 
-    this.tunnelBeamPool = MeshBuilder.CreateGround("m3_tunnelBeamPool", { width: 6.4, height: 18.0 }, scene);
-    this.tunnelBeamPool.position.set(0, 0.08, 11.4);
+    this.tunnelBeamPool = MeshBuilder.CreateGround("m3_tunnelBeamPool", { width: 5.2, height: 14.0 }, scene);
+    this.tunnelBeamPool.position.set(0, 0.04, 9.2);
     this.tunnelBeamPool.bakeCurrentTransformIntoVertices();
     this.tunnelBeamPool.material = this.tunnelBeamMat;
     this.tunnelBeamPool.isPickable = false;

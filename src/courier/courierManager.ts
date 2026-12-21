@@ -159,6 +159,7 @@ export class CourierManager {
   readonly gamepadBridge = new M4GamepadBridge();
   perspectiveMode: CameraPerspectiveMode = "chase_3p";
   wiperMode: WiperSpeedMode = "off";
+  private activeLandmarkDeck: { x: number; z: number; rx: number; rz: number; y: number } | null = null;
   private exteriorCargoCulledIn1p = false;
   private showGamepadGlyphsHud = false;
   private npcAgents: NpcAgentInput[] = [];
@@ -398,6 +399,12 @@ export class CourierManager {
       this.stopKits.sharedGlowMat,
       (x, z) => this.world.getGroundHeight(x, z),
       [this.stopKits.sharedGlowMat, this.stopKits.sharedKitMat, this.stopKits.signAtlasMat],
+      (() => {
+        const edge = this.world.graph.getEdge("e_ta30_west_climb");
+        if (!edge) return undefined;
+        const smp = this.world.graph.sampleEdgeAtS(edge, edge.length);
+        return { x: smp.x, y: smp.y, z: smp.z, tx: smp.tx, tz: smp.tz, rx: smp.rx, rz: smp.rz };
+      })(),
     );
     // Register stop NPC agents for deterministic M4.2 micro-interactions!
     this.npcAgents = this.stops.map((st, idx) => {
@@ -430,6 +437,10 @@ export class CourierManager {
             m.setEnabled(!cull);
           }
         }
+      }
+      if (this.activeFleetTier === "TIER_0_SCOOTER_125") {
+        // Hide exterior 3P scooter in 1P handlebar view so right mirror/body never clips bottom-right corner!
+        this.fleetVisuals?.scooter.root.setEnabled(mode !== "cockpit_1p");
       }
       if (this.activeFleetTier === "TIER_2A_BOX_3T5" || this.activeFleetTier === "TIER_2B_REEFER_DUAL") {
         const fv = this.fleetVisuals;
@@ -474,7 +485,8 @@ export class CourierManager {
     }
 
     if (fv) {
-      fv.scooter.root.setEnabled(tier === "TIER_0_SCOOTER_125");
+      const hideScooter1p = this.perspectiveMode === "cockpit_1p";
+      fv.scooter.root.setEnabled(tier === "TIER_0_SCOOTER_125" && !hideScooter1p);
       fv.boxTruck2A.root.setEnabled(tier === "TIER_2A_BOX_3T5");
       fv.reeferTruck2B.root.setEnabled(tier === "TIER_2B_REEFER_DUAL");
 
@@ -1086,6 +1098,25 @@ export class CourierManager {
       }
     }
 
+    // 6e. M4.2/M4.4: Keep parked vehicle tires strictly flush on landmark elevated decks/lanes
+    // (prevents terrain gravity from pulling trucks under concrete piers or farm lane!).
+    if (this.activeLandmarkDeck) {
+      const dk = this.activeLandmarkDeck;
+      if (Math.abs(this.truck.x - dk.x) <= dk.rx && Math.abs(this.truck.z - dk.z) <= dk.rz) {
+        this.truck.y = dk.y;
+        this.truck.pitch = 0;
+        this.truck.roll = 0;
+        this.truck.physics.pitch = 0;
+        this.truck.physics.roll = 0;
+        this.truck.physics.cabPitch = 0;
+        this.truck.physics.cabRoll = 0;
+        this.truck.tractorRoot.position.set(this.truck.x, dk.y + 0.12, this.truck.z);
+        this.truck.tractorRoot.rotation.set(0, this.truck.yaw, 0);
+      } else {
+        this.activeLandmarkDeck = null;
+      }
+    }
+
     // 6e. M4.2: Diurnal weather, 420m-culled landmarks & NPC micro-interactions (+CVS sliding door!)
     const m4w = this.ensureM4World();
     if (m4w) {
@@ -1601,6 +1632,7 @@ export class CourierManager {
       testDetourRoughFragility: (kmh: number, latG: number) => this.testDetourRoughFragility(kmh, latG),
       showFleetSettlementM2: () => this.showFleetSettlementM2(),
       clearMissionOverrides: () => {
+        this.activeLandmarkDeck = null;
         this.activeMissionIdM2 = null;
         this.activeMissionPlanM2 = null;
         this.customHudStops = null;
@@ -1899,26 +1931,42 @@ export class CourierManager {
           }
           return { proximity: w.lastProximity, activeNodes };
         },
-        teleportNearLandmark: (id: LandmarkZoneId, offsetDistM = 46, yawRad = 0) => {
+        teleportNearLandmark: (id: LandmarkZoneId, offsetDistM = 46, yawRad = 0, lateralOffsetM = 0) => {
           const spec = EAST_TAIWAN_M4_LANDMARKS.find((l) => l.id === id);
           if (!spec) return null;
           const w = this.ensureM4World();
           this.world.ensureLoadedAround(spec.centerXZ.x, spec.centerXZ.z);
-          const groundCenterY = Math.max(
-            id === "chishang_paddies" ? 0 : 1.8,
-            this.world.getGroundHeight(spec.centerXZ.x, spec.centerXZ.z),
-          );
+          // Sample a 9-point grid across the landmark footprint so NO hillside terrain pokes through the apron!
+          const sampleR = id === "hualien_port" ? 44 : id === "chishang_paddies" ? 36 : 28;
+          let maxGroundY = id === "chishang_paddies" ? 0 : 1.8;
+          for (const dx of [-sampleR, 0, sampleR]) {
+            for (const dz of [-sampleR * 0.65, 0, sampleR * 0.65]) {
+              const gy = this.world.getGroundHeight(spec.centerXZ.x + dx, spec.centerXZ.z + dz);
+              if (Number.isFinite(gy) && gy > maxGroundY) maxGroundY = gy;
+            }
+          }
+          const deckBaseY = id === "hualien_port" ? maxGroundY + 1.2 : maxGroundY + 0.2;
           const node = w?.landmarkRoots.get(id);
           if (node) {
-            node.position.set(spec.centerXZ.x, groundCenterY, spec.centerXZ.z);
+            node.position.set(spec.centerXZ.x, deckBaseY, spec.centerXZ.z);
             node.setEnabled(true);
           }
-          const lx = spec.centerXZ.x;
+          const lx = spec.centerXZ.x + lateralOffsetM;
           const lz = spec.centerXZ.z - offsetDistM;
           this.world.ensureLoadedAround(lx, lz);
+          // Match exact top deck height of each landmark apron/lane so ALL tires sit flush!
           const ly = id === "chenggong_harbor" || id === "hualien_port"
-            ? groundCenterY + 0.6
-            : Math.max(groundCenterY, this.world.getGroundHeight(lx, lz));
+            ? deckBaseY + 0.60
+            : id === "chishang_paddies"
+              ? deckBaseY + 0.34
+              : deckBaseY;
+          this.activeLandmarkDeck = {
+            x: spec.centerXZ.x,
+            z: spec.centerXZ.z,
+            rx: id === "hualien_port" ? 46 : id === "chishang_paddies" ? 46 : 34,
+            rz: id === "hualien_port" ? 30 : id === "chishang_paddies" ? 48 : 20,
+            y: ly,
+          };
           this.truck.physics.setPose(lx, lz, yawRad, () => ly, true);
           this.truck.speed = 0;
           this.truck.physics.speed = 0;
