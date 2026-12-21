@@ -1053,7 +1053,7 @@ export class CareerModal {
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = "taiwan-truck-profile.json";
+        a.download = "taiwan-courier-profile.json";
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 4000);
         break;

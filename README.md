@@ -1,36 +1,37 @@
-# Taiwan Truck Simulator — 臺灣貨運模擬器
+# Taiwan Courier Simulator (台灣宅配模擬器)
 
-An original ETS2-inspired 3D truck-driving game set in East Taiwan: haul freight along the **台9線**, **台11線**, **台30線**, and **台11甲線** corridors between eight East Coast and Rift Valley depots for a fictional carrier.
+An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Run last-mile doorstep, smart-locker, convenience-store (CVS), guard-lobby, COD, absent-recipient, and return-pickup routes across the **台9線**, **台11線**, **台30線**, and **台11甲線** corridors on **real MOI 20 m DTM terrain** and **OSM coastline/road geometry**.
 
-![Hero — 台11線 coastal seawall and Pacific shoreline on real MOI terrain](docs/screenshots/p16.2-ta11-seawall-coast.jpg)
+Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://github.com/vieenrose/taiwan-courier-simulator)
 
-## Current Status
+![Hualien Port at dusk — dispatch gantry and corridor lighting](docs/screenshots/m4-hualien-port-dusk-dispatch-gantry.jpg)
 
-**Phase 16 · WP16.2 complete** — the world is rebuilt on **real MOI 20 m DTM terrain** (16-bit elevation raster, 1:1 metre scale) with **OSM coastline and road geometry**. Provincial highways carry OSM-fitted road profiles, cut/fill retaining prisms, coastal seawall spans, culverts, bridges, and the cut-and-cover **玉長隧道 (Yuchang Tunnel)** west portal with a 60 m dark interior barrel. Built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics.
+## Current Status — East-Taiwan B2C Courier Pivot (Milestones 1–4)
 
-- **Verified:** `npm test` **192/192** passing · headless phase suites through Phase 16 WP16.2 · `npm run build` clean.
-- **Performance budgets (High preset):** dry poses **≤ 225 draws / ≤ 69 materials**; wet highway canary **≤ 250 draws / ≤ 69 materials**.
-- **Branch:** `vieenrose/ets2-phase0` · **License:** Prime Open-Source License (POSL) 1.0 (see [License](#license)).
+- **Fleet tiers (zero heavy COE rigs — `heavyCoeRigCount === 0`):**
+  - **Tier 0 — 125cc Scooter** (`TIER_0_SCOOTER_125`) for tight `騎樓` / alley stops and COD runs
+  - **Tier 1 — Compact Van** (`TIER_1_COMPACT_VAN`, Town Ace / J Space class) for residential & urban sweeps
+  - **Tier 2A — 3.5–5t Dry Box Truck** (`TIER_2A_BOX_3T5`) with hydraulic tail-lift & roll-cage
+  - **Tier 2B — 3.5–5t Dual-Zone Reefer** (`TIER_2B_REEFER_DUAL`) with chilled/frozen cold-chain ODE thermodynamics
+- **7 Real East-Taiwan `營業所` Hubs:** 花蓮美崙營業所, 吉安中正營業所, 光復糖廠營業所, 瑞穗站前營業所, 玉里中山營業所, 池上復興營業所, and 成功漁港低溫營業所.
+- **12 Safe-Parody Brands (zero real corporate trademarks):** 山貓宅急送 (LynxHome), 台灣海鷗通 (GullWay), 竹風快運 (WindGrid), 東榮貨運 (TungJung), 橘皮智取店 (JuPi SmartBox), 波波購・波波速配 (BoBo Swift), PC快購 24h・網速配 (PCFast NetDash), 酷風購 (KooWind), 東華郵務 e郵櫃 (Formosa Post e-PostBox), 8-TWELVE 便利通 (8-12 Mart), 全鄰超商 (AllNeighbor Mart), and 來福好客超商 (LuckyMart HaoKe).
+- **Full On-Foot B2C Delivery Loop (M1–M3):** curb parking judgment, hazard flashers, cab exit, cargo door / tail-lift / roll-cage handling, barcode PDA scanning, COD cash change, smart-locker cubby drops & return pickups, guardhouse/lunch rules, 2-call absent-recipient redirects, drop-photo checks, and itemized shift settlement ledgers.
+- **Immersion & Feel (M4):** 1P LHD van/truck cockpit and T0 scooter handlebar view with animated wipers, windshield raindrops, and 30 Hz RTT mirrors (`≤ 24` draws); Xbox / DualShock 4 / DualSense controller ergonomics (0.08 deadzone, curved speed-attenuated steering, tail-lift throttle interlock, live glyph switching); diurnal dusk/night/rain weather with EXP2 fog, rain streaks, and wheel spray; 420 m-culled **花蓮港** (Hualien Port), **池上** (Chishang terraced paddies), and **成功漁港** (Chenggong Harbor) landmarks; and living NPC street micro-interactions.
+- **Verified:** `npm test` **355/355** (`192` repo + `163` courier) · headless M1–M4 harnesses (`44/44`, `39/39`, `35/35`, `29/29`) · `33/33` protected SHA-256 package hashes intact · High-preset GPU budgets `≤ 270 draws / ≤ 77 materials`, `0` console errors, `0` HTTP 404s.
+- **License:** Prime Open-Source License (POSL) v1.0 (see [License](#license)).
 
-## Preview — Phase 16 WP16.2
+## Preview — Milestones 3 & 4
 
 | | |
 |:---:|:---:|
-| ![Yuchang Tunnel west portal — cut-and-cover hood, flared wingwalls and grass overburden](docs/screenshots/p16.2-yuchang-west-portal.jpg) | ![Chishang valley — terraced paddies and mountain backdrops on real DTM terrain](docs/screenshots/p16.2-chishang-valley.jpg) |
-| **玉長隧道 west portal** — cut-and-cover hood, wingwalls, forested berm | **Chishang valley** — terraced paddies and Rift Valley relief |
-| ![Yuli 台30 approach with authentic MOTC signage and road markings](docs/screenshots/p16.2-yuli-ta30-approach.jpg) | ![Wet highway canary — rain, mist, spray and road reflections](docs/screenshots/p16.2-wet-highway-canary.jpg) |
-| **Yuli 台30 approach** — MOTC signage, road markings and junction grade | **Wet highway canary** — rain, mist, spray and reflections |
-| ![Night cockpit with mirrors and headlights cutting through mist](docs/screenshots/p14-night-mirrors-headlights.jpg) | ![Company HQ with 7-day fleet trend chart and itemized ledger](docs/screenshots/p14-career-hq-7day-chart.jpg) |
-| **Night cockpit** — RTT mirrors, headlight cookies and wet sheen | **Company HQ** — 7-day fleet trend, KPIs and daily ledger |
-
-## Highlights
-
-- **Authentic East Taiwan world:** 1:1 corridor with 台9線, 台11線, 台30線 and 台11甲線; real MOI 20 m DTM 3-tier terrain (near / mid / far); OSM coastline, shoreline bathymetry ramp, coastal seawall and tetrapods; cut/fill road prisms, culverts, bridges, and the Yuchang Tunnel portal; Chishang terraced paddies; 透天厝 streetscapes, 騎樓 corridors, night markets and eight depot archetypes with 90° docks and harbor basins.
-- **MOTC realism & traffic:** authentic Taiwan MOTC signage, 3-lens signals, overhead gantries, 區間測速 cameras, roadside props, AI coaches, scooters and slow-lane traffic; two-vector directed GPS with dynamic forward A* rerouting.
-- **Driving & physics (Havok):** cab-over tractor with 380 / 460 / 540 / 620 hp engines, 4×2 / 6×2 / 6×4 chassis, 12-speed Economy / Heavy-Haul gearboxes, multi-stage retarder, cruise control, 4-point cab suspension, tandem-scrub and understeer feel, wheel spray and contact AO.
-- **Career & Company HQ:** freight market, quick jobs, owned trailers and Cargo Market contracts, 3-tier delivery parking choice (skilled reverse / easy pull-through / auto-skip), buyable and upgradable regional garages, 3D Truck Configurator, named drivers with trainable specialties, 7-day fleet trend chart, bank loans, saves and achievements.
-- **Weather, lighting & audio:** four East Taiwan weather states (Clear, Coastal Mist, Light Drizzle, Pacific Downpour) with auto-cycle; wet PBR asphalt and concrete with gradual drying; 3D cockpit wipers, low/high beam, RTT mirrors, refractive rain, tight 2-cascade shadows; layered procedural WebAudio (diesel, turbo, retarder, air brake, horn, blinkers, wipers, rain, ocean, road).
-- **Performance discipline:** unified post-warmup draw/material budgets verified across dry and wet poses on the High preset, zero console errors and zero HTTP 404s under `/subpath/tts/`.
+| ![Tier 0 125cc scooter 1P handlebar cockpit in an alley COD run](docs/screenshots/m4-t0-scooter-handlebar-1p-alley-cod.jpg) | ![Tier 1 compact van 1P LHD cockpit with rain, wipers, and 30 Hz RTT mirrors](docs/screenshots/m4-t1-lhd-cockpit-rain-wipers-mirrors.jpg) |
+| **T0 Scooter 1P Handlebar** — alley navigation & COD handoff | **T1 LHD Cockpit** — wipers, raindrops & 30 Hz RTT mirrors |
+| ![Chishang golden-hour terraced paddies landmark](docs/screenshots/m4-chishang-golden-hour-paddies-landmark.jpg) | ![Chenggong Harbor reefer stop and fish auction landmark](docs/screenshots/m4-chenggong-harbor-reefer-fish-auction.jpg) |
+| **池上 Golden-Hour Paddies** — 420 m-culled Rift Valley landmark | **成功漁港 Fish Auction** — coastal cold-chain reefer landmark |
+| ![Night-lit 8-TWELVE CVS storefront with living street and gamepad HUD](docs/screenshots/m4-cvs-night-lit-living-street-gamepad-hud.jpg) | ![Night approach to Yuchang Tunnel on 台30線 with headlights cutting fog](docs/screenshots/m4-night-ta30-yuchang-headlights-cockpit-or-chase.jpg) |
+| **Night CVS Living Street** — sliding doors, scooters & gamepad glyphs | **台30線 玉長隧道 at Night** — headlights, diurnal fog & wet sheen |
+| ![Smart locker open-cubby sync and level shift settlement](docs/screenshots/m4-locker-m19-exact-sync-and-level-settlement.jpg) | ![Absent-recipient 2-call workflow redirected to guardhouse](docs/screenshots/m3-absent-recipient-guardhouse-redirect.jpg) |
+| **Smart Locker & Settlement** — synced cubby state & level parked rig | **Absent-Recipient Workflow** — 2-call redirect to guardhouse |
 
 ## Quick Start
 
@@ -40,39 +41,31 @@ Requires Node.js and a WebGL2-capable browser.
 npm install
 npm run dev        # http://127.0.0.1:5173/ (pass -- --port 5174 to change port)
 npm run build      # tsc --noEmit && vite build
-npm test           # 192/192 unit tests
+npm test           # 355/355 unit tests (192 repo + 163 courier)
 ```
 
 Optional preview of the production build: `npm run preview`.
 
 ## Controls
 
-Keyboard bindings are rebindable in **Settings**; gamepad support uses the W3C standard mapping (Xbox / DualShock / DualSense).
+Keyboard bindings are rebindable in **Settings**; gamepad input uses the W3C standard mapping with automatic **Xbox** / **DualShock 4** / **DualSense** glyph switching (`0.08` left-stick deadzone, curved speed-attenuated steering, and tail-lift throttle interlock).
 
-| Action | Keyboard | Gamepad |
+| Action | Keyboard | Xbox / DualSense |
 |---|---|---|
-| Throttle / brake–reverse | `W` / `S` or `↑` / `↓` | `RT` / `LT` (analog) |
-| Steer | `A` / `D` or `←` / `→` | Left stick or D-Pad Left / Right |
-| Handbrake | `Space` | `B` / Circle |
-| Interact / start / service | `E` or `Enter` | `A` / Cross |
-| Couple / decouple trailer | `T` | — |
-| Camera cycle / direct modes | `C` · `1`–`6` (cab, chase, parking, roof, hood, leanout) | `Y` / Triangle (cycle) |
-| Look around / center look | Mouse drag · `R` | Right stick · `R3` |
-| HUD mirrors / seat & FOV | `F2` / `F4` | — |
-| Route Advisor / tabs | `F3` / `Tab` | — |
-| World map / freight market / garage | `M` / `J` / `F5` | — |
-| Company HQ (Career) | `7` | — |
-| Retarder up / down | `B` / `V` | `X` / Square (cycle) |
-| Cruise toggle / ±5 | `K` / `=` `-` (`PageUp` `PageDown`) | D-Pad Up / Down (shift / CC) |
-| Transmission auto/seq · shift | `G` · Left Shift / Left Ctrl | D-Pad Up / Down |
+| Throttle / brake–reverse | `W` / `S` or `↑` / `↓` | `RT` / `LT` (`R2` / `L2`, analog) |
+| Steer / on-foot move | `A` / `D` or `←` / `→` (`WASD` on foot) | Left stick |
+| Sprint (on foot) | `Shift` | — |
+| Confirm / interact / PDA scan | `E` or `Enter` | `A` / `✕` |
+| Cancel / handbrake | `Space` (handbrake) · `Esc` | `B` / `○` |
+| Doors / hydraulic tail-lift | — | `X` / `□` |
+| Enter / exit cab (on foot) | `F` | `Y` / `△` |
 | Turn signals / hazards | `[` / `]` · `X` | `LB` / `RB` (`L1` / `R1`) |
-| Lights / high beam | `L` / `Y` | `L3` + `R3` |
-| Wipers 4-mode (`OFF/INT/LOW/HIGH`) / legacy cycle | `O` / `U` | `LB` + `RB` (`L1` + `R1`) |
-| Weather cycle | `F7` | D-Pad Left + Right |
-| Cab suspension cycle | Settings slider | D-Pad Up + Down |
-| Horn / cab HUD toggle | `H` | `L3` |
-| Mute / time-of-day preset | `N` | — |
-| Photo mode | `F` | — |
+| Toggle camera (1P / chase / orbit) | `C` · `1`–`6` | `R3` |
+| Headlights / high beam | `L` / `Y` | `D↑` |
+| Wipers cycle | `O` / `U` | `D→` |
+| Look around / center look | Mouse drag · `R` | Right stick |
+| Mirrors / seat & FOV / advisor | `F2` / `F4` / `F3` (`Tab`) | — |
+| World map / career / weather | `M` / `7` / `F7` | — |
 | Pause / reset to road | `P` or `Esc` / `Backspace` | `Start` (`Options`) / `Back` (`Share`) |
 
 ## Project Structure & Verification
@@ -82,19 +75,20 @@ Keyboard bindings are rebindable in **Settings**; gamepad support uses the W3C s
 
 ```text
 src/
+  courier/    M1-M4 courier fleet, on-foot handoffs, depots, brands, HUD, audio,
+              1P cockpits, gamepad bridge, landmarks & diurnal weather immersion
   geo/        MOI DTM loader/sampler, OSM highway compiler & corridor profile solver
   world/      terrain tiers, road prisms, cut-and-cover portal, ocean, paddies,
-              traffic, POIs, road graph, route guidance
-  physics/    Havok vehicle physics, drivetrain, cab suspension, steering curve
-  career/     freight market, economy, garages, drivers, trailers, HQ ledger
-  truck/      tractor, mirrors, wipers, cockpit displays, trailer variants
-  engine/     render pipeline, materials, weather, wet surfaces, shadows
-  ui/         HUD modals, Route Advisor, configurator, cargo thumbnails
-  audio/      procedural WebAudio engine, ambience and effects
-  systems/    simulation session orchestration
+              traffic, POIs, road graph & route guidance
+  physics/    Havok vehicle physics, drivetrain, suspension & steering curve
+  career/     career progression, economy, garages, drivers & ledger
+  engine/     render pipeline, materials, weather, wet surfaces & shadows
+  ui/         HUD modals, Route Advisor, configurator & overlays
+  audio/      procedural WebAudio engine, ambience & effects
 public/       models, textures, audio, env, and Phase 16 GIS data assets
-tests/        Node test suites (tsx --test)
-scripts/      verification harnesses and screenshot capture tools
+tests/        repo unit test suites (tsx --test)
+test/         courier M1-M4 unit test suites (node --experimental-strip-types --test)
+scripts/      headless CDP verification harnesses & screenshot capture tools
 docs/         screenshots and research notes
 data/         GIS attribution and source notes (data/ATTRIBUTION.md)
 ```
@@ -105,18 +99,18 @@ data/         GIS attribution and source notes (data/ATTRIBUTION.md)
 <summary><strong>Verification suites</strong></summary>
 
 ```bash
-# Production build + unit tests
-npm run build
+# Type-check, production build, and unit tests (355/355)
+npx tsc --noEmit
+npx vite build --base ./
 npm test
 
-# Headless browser verification (Chrome DevTools Protocol; serve dist/ under /subpath/tts/)
-node scripts/verify-headless.mjs
-node scripts/verify-phase16.mjs
-node scripts/verify-phase16b.mjs
-node scripts/verify-phase16c.mjs
+# Headless Chromium verification (serves dist/ under /subpath/tts/)
+node scripts/verify-courier-m4.mjs
+node scripts/verify-courier-m3.mjs
+node scripts/verify-courier-m2.mjs
+node scripts/verify-courier-m1.mjs
+node scripts/verify-phase16-portal.mjs
 ```
-
-Additional phase harnesses and still capture tools live in `scripts/` (`verify-phase*.mjs`, `capture-phase*.mjs`). Phase 16 WP16.2 gates cover DTM/OSM asset hashes, 3-tier terrain, OSM lane/bridge/tunnel invariants, paddies, road prisms, portal geometry, budgets and still pixel gates.
 
 </details>
 

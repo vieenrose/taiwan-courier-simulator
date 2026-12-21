@@ -9,7 +9,7 @@
  * Provenance source validated PASS with 0 code repairs by the bridge.
  */
 /**
- * Taiwan Truck Simulator — Phase 16 WP16.1 terrain tile buffer builder.
+ * Taiwan Courier Simulator — Phase 16 WP16.1 terrain tile buffer builder.
  *
  * Generates deterministic, typed-array vertex and index buffers (`Float32Array`,
  * `Uint32Array`, `Uint8Array`) from a validated 16-bit MOI 20 m DTM raster (`DtmRaster`)

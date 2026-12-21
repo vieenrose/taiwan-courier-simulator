@@ -1,5 +1,5 @@
 /**
- * Canonical Babylon.js Left-Handed (LH) Coordinate Convention for Taiwan Truck Simulator.
+ * Canonical Babylon.js Left-Handed (LH) Coordinate Convention for Taiwan Courier Simulator.
  *
  * World Space (Babylon LH):
  *   - North = +Z (0, 0, +1)

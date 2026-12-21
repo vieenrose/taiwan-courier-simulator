@@ -5,7 +5,7 @@ import type { HudSnapshot } from "../hud";
 import type { ProfileData } from "../profile";
 
 /**
- * Graph-ready subsystem boundaries for Taiwan Truck Simulator (Phases 0-5).
+ * Graph-ready subsystem boundaries for Taiwan Courier Simulator (Phases 0-5).
  *
  * Notice that NONE of these interfaces leak 1D spline/loop sample indices:
  * Phase 1's multi-corridor RoadGraph (台11線 + 台9線 + 玉長公路/光豐公路)

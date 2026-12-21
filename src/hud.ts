@@ -728,8 +728,8 @@ export class Hud {
       <div id="startScreen"><div id="startCard">
         <div id="lpLeft">
           <div>
-            <h1>🚛 臺灣貨運模擬器</h1>
-            <h2>Taiwan Truck Simulator · 花東雙走廊貨運生涯</h2>
+            <h1>📦 台灣宅配模擬器</h1>
+            <h2>Taiwan Courier Simulator · 花東 B2C 宅配生涯</h2>
           </div>
           <div class="lpSectionLabel">公司摘要 Company Summary</div>
           <div id="lpCompanyName">榮聯貨運 · 花東車隊 Rong-Lian Freight</div>
