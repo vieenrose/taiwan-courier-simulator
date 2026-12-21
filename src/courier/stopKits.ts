@@ -43,6 +43,7 @@ export interface CourierStopVisualSet {
   readonly activeLockerDoorMesh: Mesh | null;
   readonly pdaLaserCone: Mesh | null;
   readonly setLockerDoorOpen: (openRatio01: number) => void;
+  readonly setCvsDoorAperture?: (aperture01: number) => void;
   readonly dispose: () => void;
 }
 
@@ -769,7 +770,7 @@ export class ModularCourierStopKits {
   readonly sharedGlowMat: StandardMaterial;
   readonly sharedCurbMat: StandardMaterial;
   private readonly signAtlasTex: DynamicTexture;
-  private readonly signAtlasMat: StandardMaterial;
+  readonly signAtlasMat: StandardMaterial;
   readonly m3Atlas: M3WorldAtlas;
   private readonly SIGN_ATLAS_SLOTS = 8;
 
@@ -1100,6 +1101,7 @@ export class ModularCourierStopKits {
     const aoPatches: [number, number, number, number, number][] = [];
     let lockerDoorPivot: TransformNode | null = null;
     let activeLockerDoorMesh: Mesh | null = null;
+    let cvsSlidingDoorPivot: TransformNode | null = null;
 
     // De-islanded flush concrete sidewalk apron (widen toutian apron & guard_lobby so flanking shells never overhang!)
     const apronW = params.archetype === "toutian" ? 16.0 : params.archetype === "guard_lobby" ? 14.4 : params.archetype === "cvs" ? 11.4 : 10.6;
@@ -1564,6 +1566,15 @@ export class ModularCourierStopKits {
       this.m3Atlas.applyUvFrontZ(glassRight, "cvs_glass_posters", 2.35, 2.85);
       m3Parts.push(glassRight);
 
+      // M4.2: Animated sliding glass center door driven by `npcInteractionDirector.cvsDoorAperture01` (+0 extra mats!)
+      cvsSlidingDoorPivot = new TransformNode("cvs_slidingDoorPivot", this.scene);
+      cvsSlidingDoorPivot.parent = root;
+      cvsSlidingDoorPivot.position.set(0.0, 1.48, -1.58);
+      const sDoor = MeshBuilder.CreateBox("cvs_slidingDoor", { width: 1.95, height: 2.70, depth: 0.05 }, this.scene);
+      this.m3Atlas.applyUvFrontZ(sDoor, "cvs_glass_posters", 1.95, 2.70);
+      sDoor.material = this.m3Atlas.material;
+      sDoor.parent = cvsSlidingDoorPivot;
+
       // Clean white convenience-store checkout counter (NO wooden residential shoe cabinet!)
       const counter = MeshBuilder.CreateBox("cvs_counter", { width: 2.6, height: 0.94, depth: 0.64 }, this.scene);
       counter.position.set(-1.1, 0.59, 0.92);
@@ -1680,6 +1691,11 @@ export class ModularCourierStopKits {
         if (lockerDoorPivot) {
           // M2.0/M4.0: NEGATIVE Y rotation swings door OUTWARD revealing lit cubby & M19 badge!
           lockerDoorPivot.rotation.y = -Math.max(0, Math.min(1, openRatio01)) * 1.18;
+        }
+      },
+      setCvsDoorAperture(aperture01: number) {
+        if (cvsSlidingDoorPivot) {
+          cvsSlidingDoorPivot.position.x = Math.max(0, Math.min(1, aperture01)) * 1.48;
         }
       },
       dispose() {

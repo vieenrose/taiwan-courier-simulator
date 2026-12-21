@@ -83,10 +83,16 @@ import { LivingStreetscapeSystem } from "./livingStreetscape.ts";
 import { CourierAudioEngine } from "./courierAudio.ts";
 import { M4CockpitRig } from "./m4CockpitRig.ts";
 import { M4GamepadBridge, type SyntheticGamepadInjection } from "./m4GamepadBridge.ts";
+import { M4WorldImmersionSystem } from "./m4WorldImmersion.ts";
 import {
+  EAST_TAIWAN_M4_LANDMARKS,
   cycleWiperSpeedMode,
   type CameraPerspectiveMode,
   type GamepadProfileId,
+  type HandoffStage,
+  type LandmarkZoneId,
+  type NpcAgentInput,
+  type WeatherKind,
   type WiperSpeedMode,
 } from "./m4/index.ts";
 import {
@@ -149,11 +155,14 @@ export class CourierManager {
   fleetVisuals: FleetVisualManager | null = null;
   livingStreetscape: LivingStreetscapeSystem | null = null;
   m4Cockpit: M4CockpitRig | null = null;
+  m4World: M4WorldImmersionSystem | null = null;
   readonly gamepadBridge = new M4GamepadBridge();
   perspectiveMode: CameraPerspectiveMode = "chase_3p";
   wiperMode: WiperSpeedMode = "off";
   private exteriorCargoCulledIn1p = false;
   private showGamepadGlyphsHud = false;
+  private npcAgents: NpcAgentInput[] = [];
+  private handoffStage: HandoffStage = "greeting";
 
   readonly snappedDepots: readonly SnappedEastTaiwanDepot[];
   readonly manifest: MorningSweepShiftManifest;
@@ -377,6 +386,34 @@ export class CourierManager {
     if (!cv?.materials[1]) return null;
     this.m4Cockpit = new M4CockpitRig(this.scene, this.truck.tractorRoot, cv.materials[1]);
     return this.m4Cockpit;
+  }
+
+  private ensureM4World(): M4WorldImmersionSystem | null {
+    if (this.m4World) return this.m4World;
+    const cv = this.truck.compactVan;
+    if (!cv?.materials[1]) return null;
+    this.m4World = new M4WorldImmersionSystem(
+      this.scene,
+      cv.materials[1],
+      this.stopKits.sharedGlowMat,
+      (x, z) => this.world.getGroundHeight(x, z),
+      [this.stopKits.sharedGlowMat, this.stopKits.sharedKitMat, this.stopKits.signAtlasMat],
+    );
+    // Register stop NPC agents for deterministic M4.2 micro-interactions!
+    this.npcAgents = this.stops.map((st, idx) => {
+      const bind = STOP_DEPOT_BINDINGS[idx] ?? STOP_DEPOT_BINDINGS[0]!;
+      const vy = st.roadYawRad + (bind.lateralOffsetM > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
+      const role = st.archetype === "guard_lobby" ? "guard" : st.archetype === "cvs" ? "cvs_walker" : "recipient";
+      return {
+        npcId: `npc_${st.stopId}`,
+        stopId: st.stopId,
+        role,
+        positionXZ: { x: st.position.x, z: st.position.z },
+        defaultYawRad: vy + Math.PI,
+        cvsDoorPosXZ: st.archetype === "cvs" ? { x: st.position.x, z: st.position.z } : undefined,
+      };
+    });
+    return this.m4World;
   }
 
   setPerspectiveMode(mode: CameraPerspectiveMode): void {
@@ -1049,7 +1086,31 @@ export class CourierManager {
       }
     }
 
-    // 6e. M3.2 Living streetscape: spline-following AI traffic + warm tunnel headlight pool!
+    // 6e. M4.2: Diurnal weather, 420m-culled landmarks & NPC micro-interactions (+CVS sliding door!)
+    const m4w = this.ensureM4World();
+    if (m4w) {
+      const wRes = m4w.step({
+        dtSec: safeDt,
+        advanceClock: false,
+        inTunnel: this.tunnelBannerZh !== null,
+        playerX: px,
+        playerY: this.truck.y,
+        playerZ: pz,
+        playerYaw: this.truck.yaw,
+        speedKmh: speedKmhAudio,
+        activeStopId: this.stops[this.activeStopIndex]?.stopId ?? null,
+        handoffStage: this.handoffStage,
+        npcs: this.npcAgents,
+        onLandmarkAudioCue: (cue) => this.audio.playLandmarkAmbientCue(cue),
+      });
+      const cvsNpc = wRes.npcStates.find((n) => n.stopId.includes("CVS"));
+      if (cvsNpc) {
+        const cvsVis = this.stopVisuals.get(cvsNpc.stopId);
+        cvsVis?.setCvsDoorAperture?.(cvsNpc.cvsDoorAperture01);
+      }
+    }
+
+    // 6f. M3.2 Living streetscape: spline-following AI traffic + warm tunnel headlight pool!
     const ls = this.ensureLivingStreetscape();
     if (ls) {
       ls.stepTraffic(safeDt);
@@ -1817,6 +1878,64 @@ export class CourierManager {
             exteriorCargoCulledIn1p: this.exteriorCargoCulledIn1p,
           };
         },
+        setClockAndWeather: (clockMinutes: number, weatherKind: WeatherKind, inTunnel = false) =>
+          this.ensureM4World()?.setClockAndWeather(clockMinutes, weatherKind, inTunnel) ?? null,
+        getDiurnalSample: () => this.ensureM4World()?.lastSample ?? null,
+        diurnalNightEmissiveActive: () => (this.ensureM4World()?.lastSample.emissiveAutoFactor ?? 0) >= 0.9,
+        setHandoffStage: (stage: HandoffStage) => {
+          this.handoffStage = stage;
+        },
+        getLandmarkPositions: () => EAST_TAIWAN_M4_LANDMARKS.map((l) => ({ ...l })),
+        getLandmarkStatus: () => {
+          const w = this.ensureM4World();
+          if (!w) return null;
+          const activeNodes: string[] = [];
+          for (const [id, node] of w.landmarkRoots.entries()) {
+            if (node.isEnabled()) activeNodes.push(id);
+          }
+          return { proximity: w.lastProximity, activeNodes };
+        },
+        teleportNearLandmark: (id: LandmarkZoneId, offsetDistM = 46, yawRad = 0) => {
+          const spec = EAST_TAIWAN_M4_LANDMARKS.find((l) => l.id === id);
+          if (!spec) return null;
+          const w = this.ensureM4World();
+          this.world.ensureLoadedAround(spec.centerXZ.x, spec.centerXZ.z);
+          const groundCenterY = Math.max(
+            id === "chishang_paddies" ? 0 : 1.8,
+            this.world.getGroundHeight(spec.centerXZ.x, spec.centerXZ.z),
+          );
+          const node = w?.landmarkRoots.get(id);
+          if (node) {
+            node.position.set(spec.centerXZ.x, groundCenterY, spec.centerXZ.z);
+            node.setEnabled(true);
+          }
+          const lx = spec.centerXZ.x;
+          const lz = spec.centerXZ.z - offsetDistM;
+          this.world.ensureLoadedAround(lx, lz);
+          const ly = id === "chenggong_harbor" || id === "hualien_port"
+            ? groundCenterY + 0.6
+            : Math.max(groundCenterY, this.world.getGroundHeight(lx, lz));
+          this.truck.physics.setPose(lx, lz, yawRad, () => ly, true);
+          this.truck.speed = 0;
+          this.truck.physics.speed = 0;
+          this.truck.physics.pitch = 0;
+          this.truck.physics.roll = 0;
+          this.truck.pitch = 0;
+          this.truck.roll = 0;
+          this.truck.x = lx;
+          this.truck.y = ly;
+          this.truck.z = lz;
+          this.truck.yaw = yawRad;
+          this.truck.tractorRoot.position.set(lx, ly + 0.12, lz);
+          this.truck.tractorRoot.rotation.set(0, yawRad, 0);
+          return { center: spec.centerXZ, truck: { x: lx, y: ly, z: lz }, spec };
+        },
+        getNpcInteractions: () => this.ensureM4World()?.lastNpcStates ?? [],
+        getCvsDoorAperture: () => {
+          const w = this.ensureM4World();
+          const cvsNpc = w?.lastNpcStates.find((n) => n.stopId.includes("CVS"));
+          return cvsNpc?.cvsDoorAperture01 ?? 0;
+        },
       },
       getReeferState: () => this.reeferState,
       getTailLiftStatus: () => this.tailLiftStatus,
@@ -2092,6 +2211,7 @@ export class CourierManager {
   }
 
   dispose(): void {
+    this.m4World?.dispose();
     this.m4Cockpit?.dispose();
     this.livingStreetscape?.dispose();
     this.audio.dispose();

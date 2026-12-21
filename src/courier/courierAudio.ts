@@ -274,6 +274,40 @@ export class CourierAudioEngine {
     osc.stop(t + 0.026);
   }
 
+  /** M4.2: Regional landmark ambient audio cues (`harbor_gulls`, `paddy_wind`, `fish_auction`). */
+  playLandmarkAmbientCue(cueId: "harbor_gulls" | "paddy_wind" | "fish_auction"): void {
+    this.recordEvent(cueId);
+    const ctx = this.canPlay();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    if (cueId === "harbor_gulls") {
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(1680, t);
+      osc.frequency.linearRampToValueAtTime(1120, t + 0.24);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.06, t + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    } else if (cueId === "paddy_wind") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(210, t);
+      osc.frequency.linearRampToValueAtTime(240, t + 0.45);
+      g.gain.setValueAtTime(0.03, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.50);
+    } else {
+      // fish_auction gentle morning harbor bell
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(880, t);
+      g.gain.setValueAtTime(0.07, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+    }
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.55);
+  }
+
   getStatus(): CourierAudioStatus {
     return {
       initialized: this.initialized,
