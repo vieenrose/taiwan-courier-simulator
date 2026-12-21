@@ -367,6 +367,7 @@ export class MirrorSystem {
       plane.parent = this.truck.cabAirRideNode;
       plane.material = this.config.enabled3D ? mat : (this.fallbackMat ?? mat);
       plane.isPickable = false;
+      if (this.truck.courierMode) plane.setEnabled(false);
 
       this.channels.set(s.id, {
         id: s.id,

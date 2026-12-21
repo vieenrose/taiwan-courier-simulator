@@ -359,7 +359,36 @@ export class VehiclePhysics {
     return this.coupled ? this.cargoMassTonnes : 0;
   }
 
+  // Compact Van (Tier 1 B2C Courier) runtime override — null for legacy heavy-rig unit tests.
+  private compactVanOverride: {
+    totalMassKg: number;
+    wheelbaseM: number;
+    maxSteerRad: number;
+    tireRadiusM: number;
+    halfW: number;
+    halfL: number;
+    computeDriveForceN?: (speedMps: number, throttle: number, brake: number, gearSign: number) => number;
+  } | null = null;
+
+  setCompactVanOverride(cfg: {
+    totalMassKg: number;
+    wheelbaseM: number;
+    maxSteerRad: number;
+    tireRadiusM: number;
+    halfW: number;
+    halfL: number;
+    computeDriveForceN?: (speedMps: number, throttle: number, brake: number, gearSign: number) => number;
+  } | null): void {
+    this.compactVanOverride = cfg;
+    if (cfg) {
+      this.coupled = false;
+      this.landingGearDeploy = 0;
+      this.jackknifeWarning = false;
+    }
+  }
+
   getTotalMassKg(): number {
+    if (this.compactVanOverride) return this.compactVanOverride.totalMassKg;
     const tractorMassKg = this.powertrain.tractorMassKg ?? TRACTOR_MASS_KG;
     if (!this.coupled) return tractorMassKg;
     return tractorMassKg + EMPTY_TRAILER_MASS_KG + this.cargoMassTonnes * 1000;
@@ -588,8 +617,17 @@ export class VehiclePhysics {
     };
   }
 
-  /** World OBB of tractor chassis. */
+  /** World OBB of tractor chassis (or Tier 1 Compact Van when override active). */
   getTractorObb(): Obb2D {
+    if (this.compactVanOverride) {
+      return {
+        cx: this.x,
+        cz: this.z,
+        halfW: this.compactVanOverride.halfW,
+        halfL: this.compactVanOverride.halfL,
+        yaw: this.yaw,
+      };
+    }
     const fwd = worldForwardFromYaw(this.yaw);
     return {
       cx: this.x + fwd.x * TRACTOR_OBB_LOCAL_Z,
@@ -733,7 +771,10 @@ export class VehiclePhysics {
     const absSpeed = Math.abs(this.speed);
 
     // 1) Speed-Adaptive Non-Linear Steering & Caster Self-Centering
-    const maxSteer = maxSteerAngleRad(absSpeed, this.coupled);
+    const cv = this.compactVanOverride;
+    const maxSteer = cv
+      ? cv.maxSteerRad * Math.max(0.28, 1 - (absSpeed / 36) * 0.65)
+      : maxSteerAngleRad(absSpeed, this.coupled);
     let steerCmd = clamp(input.steer, -1, 1);
     if (input.steerIsDigital) {
       this.kbSteerAxis = stepKeyboardSteerAxis(this.kbSteerAxis, steerCmd, absSpeed, dt);
@@ -787,7 +828,22 @@ export class VehiclePhysics {
     } else {
       const driveDir = Math.sign(this.speed || this.prevSpeed) || 0;
       const scrubForce = scrub.resistanceN > 0 && Math.abs(this.prevSpeed) > 0.2 ? driveDir * scrub.resistanceN : 0;
-      const accel = (dtRes.netLongitudinalForceN * this.wetGripFactor - scrubForce) / totalMassKg;
+      let netForceN = dtRes.netLongitudinalForceN;
+      if (this.compactVanOverride?.computeDriveForceN && input.throttle > 0.01 && input.brake < 0.05 && !input.handbrake) {
+        const gearSign = this.speed < -0.15 ? -1 : 1;
+        const vanF = this.compactVanOverride.computeDriveForceN(this.speed, input.throttle, input.brake, gearSign);
+        const aeroDrag = 0.5 * 1.225 * 0.42 * 2.75 * this.speed * Math.abs(this.speed);
+        const gradeF = totalMassKg * 9.81 * Math.sin(this.groundPitch);
+        const rollF = driveDir * totalMassKg * 9.81 * (opts.offroad ? 0.045 : 0.014);
+        netForceN = vanF - aeroDrag - gradeF - rollF;
+      } else if (this.compactVanOverride && input.brake > 0.05) {
+        const brakeDir = Math.sign(this.speed || 1);
+        const maxBrakeN = totalMassKg * 8.6 * input.brake;
+        netForceN = Math.abs(this.speed) < 0.25 && input.throttle < 0.02
+          ? -totalMassKg * 9.81 * Math.sin(this.groundPitch)
+          : -brakeDir * maxBrakeN;
+      }
+      const accel = (netForceN * this.wetGripFactor - scrubForce) / totalMassKg;
       this.speed += accel * dt;
       if (scrubForce !== 0 && Math.sign(this.speed) !== Math.sign(this.prevSpeed) && this.prevSpeed !== 0) {
         this.speed = 0;
@@ -812,17 +868,18 @@ export class VehiclePhysics {
 
     // 5) Tractor Planar Ackermann Kinematics + speed-dependent understeer & tight-reversal tandem scrub damping
     const scrubYawDamp = 1 - P14_PHYSICS_TUNING.tandemScrubYawDamp * this.tandemScrub;
-    this.yawRate = (this.speed / TRACTOR_WHEELBASE_M) * Math.tan(this.steerAngle) * this.understeerFactor * scrubYawDamp;
+    const wbM = this.compactVanOverride ? this.compactVanOverride.wheelbaseM : TRACTOR_WHEELBASE_M;
+    this.yawRate = (this.speed / wbM) * Math.tan(this.steerAngle) * this.understeerFactor * scrubYawDamp;
     this.yaw = wrapAngle(this.yaw + this.yawRate * dt);
     const fwd = worldForwardFromYaw(this.yaw);
     this.x += fwd.x * this.speed * dt;
     this.z += fwd.z * this.speed * dt;
 
     // 6) Trailer Articulation OR Independent Parked State + Landing Gear Animation
-    if (this.coupled) {
+    if (!this.compactVanOverride && this.coupled) {
       this.landingGearDeploy = Math.max(0, this.landingGearDeploy - dt / 1.15);
       this.stepCoupledTrailer(dt, fwd);
-    } else {
+    } else if (!this.compactVanOverride) {
       this.landingGearDeploy = Math.min(1, this.landingGearDeploy + dt / 1.15);
       this.trailerSpeed = 0;
       this.jackknifeWarning = false;
@@ -835,8 +892,9 @@ export class VehiclePhysics {
     this.stepSuspension(dt, opts.getGroundHeight);
 
     // 9) Tire Rolling Spin
-    this.wheelSpin += (this.speed / WHEEL_RADIUS_M) * dt;
-    if (this.coupled) {
+    const tRad = this.compactVanOverride ? this.compactVanOverride.tireRadiusM : WHEEL_RADIUS_M;
+    this.wheelSpin += (this.speed / tRad) * dt;
+    if (!this.compactVanOverride && this.coupled) {
       this.trailerWheelSpin += (this.trailerSpeed / WHEEL_RADIUS_M) * dt;
     }
   }

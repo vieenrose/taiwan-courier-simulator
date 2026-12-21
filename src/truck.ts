@@ -54,6 +54,21 @@ import {
   type CockpitGaugeData,
   type CockpitGpsData,
 } from "./truck/cockpitDisplays";
+import {
+  COMPACT_VAN_SPEC,
+  computeCompactVanWheelForceN,
+  createVehicleCargoBayState,
+  stepVehicleCargoBay,
+  tickFragileDecelerationDamage,
+  type CargoDoorId,
+  type ParodyBrandId,
+  type VanTransmissionType,
+  type VehicleCargoBayState,
+} from "./courier/index.ts";
+import {
+  buildCompactVanVisual,
+  type CompactVanVisual,
+} from "./courier/compactVanVisual.ts";
 
 export { clamp, wrapAngle };
 export type { TrailerVariant };
@@ -965,6 +980,16 @@ export class Truck {
   private groundHeightFn: (x: number, z: number) => number = () => 0;
   private lastSnap!: PhysicsSnapshot;
   private heroAssetsLoaded = false;
+  // ---- Courier Pivot: Tier 1 Compact Van (zero heavy COE rigs / zero semi-trailers) ----
+  readonly courierMode = true;
+  heavyCoeRigCount = 0;
+  compactVan: CompactVanVisual | null = null;
+  cargoBay: VehicleCargoBayState = createVehicleCargoBayState({ installEutecticColdBox: true, trolleyStowed: true });
+  activeParodyBrand: ParodyBrandId = "lynx_home";
+  vanTransmission: VanTransmissionType = "5MT";
+  private prevForwardSpeedMps = 0;
+  private prevYawForShock = 0;
+  private lastFragileShockDamagePct = 0;
   // Phase 7: model progression exterior cues, company decal & contract-matched trailer cargo kits
   private modelDeflectorMesh: Mesh | null = null;
   private modelSunVisorMesh: Mesh | null = null;
@@ -1510,6 +1535,28 @@ export class Truck {
    */
   async loadHeroAssets(assetManager: AssetManager): Promise<void> {
     if (this.heroAssetsLoaded) return;
+
+    if (this.courierMode) {
+      // Zero heavy COE tractor or semi-trailer GLBs loaded at runtime!
+      this.trailerRoot.setEnabled(false);
+      this.cockpitDisplays?.clusterMesh?.setEnabled(false);
+      this.cockpitDisplays?.gpsMesh?.setEnabled(false);
+      this.compactVan = buildCompactVanVisual(this.scene, this.bodyRollNode, this.activeParodyBrand);
+      // Offset Y by -0.12 so wheel bottoms sit flush on the road surface (tractorRoot sits at p.y + 0.12)
+      this.compactVan.root.position.set(0, -0.12, 0);
+      this.heavyCoeRigCount = 0;
+      this.lastTractorTireCount = 4;
+      this.lastTotalTireCount = 4;
+      this.lastTotalRimCount = 4;
+      this.syncCompactVanPhysicsOverride();
+      this.compactVan.syncFromCargoBay(this.cargoBay);
+      this.heroShadowCasters = [...this.compactVan.shadowCasters];
+      this.onShadowCastersChanged?.(this.heroShadowCasters);
+      this.heroAssetsLoaded = true;
+      this.syncMeshes();
+      this.updateLightsAndSignals(0);
+      return;
+    }
 
     const [
       tractorContainer,
@@ -3406,8 +3453,68 @@ export class Truck {
     }
   }
 
+  /** Sync COMPACT_VAN_SPEC mass/wheelbase/turning-radius/1.5L torque override to physics. */
+  syncCompactVanPhysicsOverride(): void {
+    if (!this.courierMode) return;
+    this.physics.setCompactVanOverride({
+      totalMassKg: this.cargoBay.totalVehicleMassKg,
+      wheelbaseM: COMPACT_VAN_SPEC.wheelbaseM,
+      maxSteerRad: COMPACT_VAN_SPEC.maxSteerAngleRad,
+      tireRadiusM: COMPACT_VAN_SPEC.tireRadiusM,
+      halfW: COMPACT_VAN_SPEC.widthM * 0.5,
+      halfL: COMPACT_VAN_SPEC.lengthM * 0.5,
+      computeDriveForceN: (speedMps, throttle, _brake, gearSign) => {
+        const absKmh = Math.abs(speedMps) * 3.6;
+        const tx = COMPACT_VAN_SPEC.transmissions[this.vanTransmission];
+        const maxGear = tx.forwardGears.length;
+        const gearIdx =
+          gearSign < 0
+            ? -1
+            : absKmh < 18
+              ? 1
+              : absKmh < 36
+                ? 2
+                : absKmh < 58
+                  ? Math.min(3, maxGear)
+                  : absKmh < 82
+                    ? Math.min(4, maxGear)
+                    : maxGear;
+        const ratio = gearIdx === -1 ? Math.abs(tx.reverseGear) : tx.forwardGears[gearIdx - 1] ?? 1;
+        const wheelRpm = (Math.abs(speedMps) / (2 * Math.PI * COMPACT_VAN_SPEC.tireRadiusM)) * 60;
+        const engineRpm = Math.max(
+          COMPACT_VAN_SPEC.engine.idleRpm,
+          Math.min(COMPACT_VAN_SPEC.engine.redlineRpm, wheelRpm * ratio * tx.finalDrive),
+        );
+        return computeCompactVanWheelForceN(engineRpm, this.vanTransmission, gearIdx, throttle);
+      },
+    });
+  }
+
+  /** Swap playable Compact Van parody carrier livery live (Section 5 safe brands). */
+  setParodyBrand(brandId: ParodyBrandId): void {
+    this.activeParodyBrand = brandId;
+    this.compactVan?.setLivery(brandId);
+  }
+
+  /** Set cargo bay state (LIFO stacks, cold box, trolley, doors) and update visuals + mass. */
+  setCargoBayState(next: VehicleCargoBayState): void {
+    this.cargoBay = next;
+    this.compactVan?.syncFromCargoBay(this.cargoBay);
+    this.syncCompactVanPhysicsOverride();
+  }
+
+  /** Toggle a cargo door open/closed animation target driven by openRatio01. */
+  getCargoDoorRatio(doorId: CargoDoorId): number {
+    return this.cargoBay.doors[doorId].openRatio01;
+  }
+
+  getLastFragileShockDamagePct(): number {
+    return this.lastFragileShockDamagePct;
+  }
+
   /** Switch the active 40 ft GLB trailer variant cleanly (`reefer | container | flatbed | tipper`). */
   setTrailerVariant(variant: TrailerVariant): TrailerVariant {
+    if (this.courierMode) return this.activeTrailerVariant;
     const valid = TRAILER_VARIANT_LIST.includes(variant) ? variant : "reefer";
     this.activeTrailerVariant = valid;
 
@@ -3495,6 +3602,9 @@ export class Truck {
    * (your own active trailer body, rear tractor fenders/chassis, and wheels — excluding interior!).
    */
   getMirrorReflectableMeshes(): AbstractMesh[] {
+    if (this.courierMode && this.compactVan) {
+      return this.compactVan.shadowCasters.filter((m) => m.isEnabled());
+    }
     const list: AbstractMesh[] = [];
     // Include outer cab paint/metal shell (skipping transparent glass) so RTT side mirrors show the cab flank!
     for (const m of this.tractorCabMeshes) {
@@ -3630,6 +3740,14 @@ export class Truck {
     return on;
   }
   toggleCoupling(): CouplingActionResult {
+    if (this.courierMode) {
+      return {
+        ok: false,
+        action: "none",
+        messageZh: "輕型廂式貨車無需掛接半拖車",
+        messageEn: "Compact van has no fifth-wheel trailer coupling",
+      } as unknown as CouplingActionResult;
+    }
     const res = this.physics.toggleCoupling();
     this.lastSnap = this.physics.getSnapshot();
     this.syncStateFromPhysics(this.lastSnap);
@@ -3709,6 +3827,42 @@ export class Truck {
     this.odometerKm += Math.abs(snap.speed * dt) / 1000;
     this.stepWipersAndCharm(dt, snap);
 
+    if (this.courierMode) {
+      const safeDt = Math.max(0.001, Math.min(dt, 0.05));
+      const lonDecelMps2 = (this.prevForwardSpeedMps - snap.speed) / safeDt;
+      const yawRate = wrapAngle(snap.yaw - this.prevYawForShock) / safeDt;
+      const latAccelMps2 = Math.abs(snap.speed * yawRate);
+      this.prevForwardSpeedMps = snap.speed;
+      this.prevYawForShock = snap.yaw;
+
+      // Advance cargo door openRatio01, trolley deploy animation, & eutectic cold box thermal drift
+      this.cargoBay = stepVehicleCargoBay(this.cargoBay, safeDt, 28.0);
+      // Apply frame-to-frame deceleration / lateral shock to fragile cartons in the bay
+      let shockSum = 0;
+      const applyFragile = (list: typeof this.cargoBay.curbsideLifoStack) =>
+        list.map((p) => {
+          const next = tickFragileDecelerationDamage(p, safeDt, {
+            longitudinalDecelMps2: Math.max(0, lonDecelMps2),
+            lateralAccelMps2: latAccelMps2,
+            verticalJoltMps2: Math.abs(snap.cabHeaveY) * 8,
+          });
+          if (next.integrityPct < p.integrityPct) shockSum += p.integrityPct - next.integrityPct;
+          return next;
+        });
+      const nextCurb = applyFragile(this.cargoBay.curbsideLifoStack);
+      const nextRear = applyFragile(this.cargoBay.rearTailgateLifoStack);
+      this.lastFragileShockDamagePct = shockSum;
+      if (shockSum > 0) {
+        this.cargoBay = {
+          ...this.cargoBay,
+          curbsideLifoStack: nextCurb,
+          rearTailgateLifoStack: nextRear,
+        };
+      }
+      this.compactVan?.syncFromCargoBay(this.cargoBay);
+      this.syncCompactVanPhysicsOverride();
+    }
+
     this.lastSnap = snap;
     this.syncStateFromPhysics(snap);
     this.syncMeshes();
@@ -3784,6 +3938,14 @@ export class Truck {
     this.bodyRollNode.rotation.set(0, 0, 0);
     this.cabAirRideNode.position.set(0, p.cabHeaveY, 0);
     this.cabAirRideNode.rotation.set(-p.cabPitch, 0, p.cabRoll);
+
+    if (this.courierMode && this.compactVan) {
+      this.compactVan.setSteeringAndWheels(p.steerAngle, p.wheelSpin);
+      this.compactVan.setWiperAngle(this.wiperAngle);
+      this.compactVan.syncFromCargoBay(this.cargoBay);
+      this.trailerRoot.setEnabled(false);
+      return;
+    }
 
     // 900-degree steering wheel rotation (±450° lock-to-lock, negative sign preserves screen-relative verify!)
     const maxSteerRef = 0.58;
@@ -3893,6 +4055,10 @@ export class Truck {
    * Full 3D LHD cab exterior + transparent curved glass + full 3D interior stay visible together.
    */
   setCabVisible(_v: boolean): void {
+    if (this.courierMode && this.compactVan) {
+      this.compactVan.setCabInteriorVisible(true);
+      return;
+    }
     this.cabGroup.setEnabled(true);
     this.cabInterior.setEnabled(true);
   }
@@ -3926,6 +4092,16 @@ export class Truck {
     const leftLit = p.blinkerFlashOn && (p.blinker === "left" || p.blinker === "hazard");
     const rightLit = p.blinkerFlashOn && (p.blinker === "right" || p.blinker === "hazard");
     const runningLights = p.lightsOn || this.headlightNightBoost > 0.22 || this.rainLightBoost > 0.22;
+
+    if (this.courierMode && this.compactVan) {
+      this.compactVan.setLamps({
+        lightsOn: runningLights,
+        braking: brakeAmt > 0.05 || p.drivetrain.handbrakeEngaged,
+        reversing: p.speed < -0.1,
+        leftBlink: leftLit,
+        rightBlink: rightLit,
+      });
+    }
 
     for (const g of this.blinkerLeftGlows) g.setEnabled(leftLit);
     for (const g of this.blinkerRightGlows) g.setEnabled(rightLit);

@@ -599,6 +599,10 @@ export class SimSession {
 
   toggleCoupling(): ReturnType<Truck["toggleCoupling"]> {
     const { truck, hud, audio } = this.deps;
+    if (truck.courierMode) {
+      hud.toast("輕型廂式貨車無需掛接半拖車", "good");
+      return { ok: false, action: "none", reason: "none", distM: 0, yawDiffDeg: 0 } as unknown as ReturnType<Truck["toggleCoupling"]>;
+    }
     const job = this.jobs.getState();
 
     // During ETS2 3-Tier Delivery Docking, pressing T when aligned green uncouples & settles delivery!
@@ -640,6 +644,11 @@ export class SimSession {
   // ---- Phase-4 Freight Market, Garage, Docking & Route Advisor Controls ----
 
   toggleFreightMarket(force?: boolean, originDepotId?: string): boolean {
+    if (this.deps.truck.courierMode) {
+      if (force !== false) this.deps.hud.toast("宅配模式：請依晨間掃街路線單配送（無重型大宗貨運市場）", "good");
+      this.freightMarketOpen = false;
+      return false;
+    }
     const next = force ?? !this.freightMarketOpen;
     if (next) {
       if (this.paused) this.setPaused(false);

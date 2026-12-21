@@ -116,6 +116,7 @@ export class CameraRig {
   private filteredCabRoll = 0;
   private override: { pos: Vector3; tgt: Vector3 } | null = null;
   private mirrorHooks: MirrorRenderHook[] = [];
+  compactVanMode = true;
 
   constructor(scene: Scene, name = "camera") {
     this.camera = new FreeCamera(name, new Vector3(0, 30, 40), scene);
@@ -263,6 +264,18 @@ export class CameraRig {
 
   /** World-space driver eye inside the 3D LHD cabin (with Seat XYZ + filtered cab air-ride inertia). */
   getLhdCabEyePosition(anchor: VehicleCameraAnchor): Vector3 {
+    if (this.compactVanMode) {
+      const localX = -0.38 + this.cabSeat.seatX - this.filteredCabRoll * 0.14;
+      const localZ = 0.64 + this.cabSeat.seatZ;
+      const xz = vehicleLocalToWorldXZ(anchor.x, anchor.z, anchor.yaw, localX, localZ);
+      const pitch = anchor.pitch ?? 0;
+      const cabHeave = this.filteredCabHeave * 0.45;
+      return new Vector3(
+        xz.x,
+        anchor.y + 1.48 + this.cabSeat.seatY + cabHeave + Math.sin(pitch) * localZ,
+        xz.z,
+      );
+    }
     // Filtered cab inertia: heave 68%, brake-dive/throttle-squat pitch and curve roll
     // are deliberately softened so the 3D cockpit moves without motion sickness or
     // mirror/windshield-frame clipping.
@@ -453,27 +466,34 @@ export class CameraRig {
     this.camYaw += wrapAngle(anchor.yaw - this.camYaw) * Math.min(1, dt * 3.2 + (dt === 0 ? 1 : 0));
     const chaseYaw = this.camYaw + this.smoothLookYaw;
     const fwd = worldForwardFromYaw(chaseYaw);
-    const speedStretch = clamp(Math.abs(anchor.speedMps) / 25, 0, 1) * 1.4;
-    const followDist = anchor.inTunnel ? 13.5 : 16.5 + speedStretch;
-    const pitchElevOffset = Math.sin(this.smoothLookPitch) * 7.5;
-    const followHeight = anchor.inTunnel ? 4.4 : clamp(8.2 - pitchElevOffset, 3.2, 13.5);
+    const speedStretch = clamp(Math.abs(anchor.speedMps) / 25, 0, 1) * (this.compactVanMode ? 0.9 : 1.4);
+    const followDist = this.compactVanMode
+      ? (anchor.inTunnel ? 6.0 : 6.9 + speedStretch)
+      : (anchor.inTunnel ? 13.5 : 16.5 + speedStretch);
+    const pitchElevOffset = Math.sin(this.smoothLookPitch) * (this.compactVanMode ? 3.2 : 7.5);
+    const followHeight = this.compactVanMode
+      ? (anchor.inTunnel ? 2.6 : clamp(2.85 - pitchElevOffset, 1.8, 5.4))
+      : (anchor.inTunnel ? 4.4 : clamp(8.2 - pitchElevOffset, 3.2, 13.5));
     const desired = new Vector3(
       anchor.x - fwd.x * followDist,
-      anchor.y + followHeight - Math.sin(pitch) * (anchor.inTunnel ? 6 : 9),
+      anchor.y + followHeight - Math.sin(pitch) * (anchor.inTunnel ? 3 : 6),
       anchor.z - fwd.z * followDist,
     );
     const k = dt === 0 ? 1 : 1 - Math.exp(-dt * (anchor.inTunnel ? 9 : 5.5));
     this.camPos.addInPlace(desired.subtract(this.camPos).scaleInPlace(k));
     this.camera.position.copyFrom(this.camPos);
     if (anchor.offroad && Math.abs(anchor.speedMps) > 2) {
-      this.camera.position.y += Math.sin(performance.now() / 55) * 0.05;
+      this.camera.position.y += Math.sin(performance.now() / 55) * 0.04;
     }
-    const lookFocusDist = Math.abs(this.smoothLookYaw) > 0.35 ? 1.8 : 6.0;
+    const lookFocusDist = this.compactVanMode
+      ? (Math.abs(this.smoothLookYaw) > 0.35 ? 0.8 : 2.8)
+      : (Math.abs(this.smoothLookYaw) > 0.35 ? 1.8 : 6.0);
+    const lookFocusH = this.compactVanMode ? 1.25 : 2.4;
     const truckFwd = worldForwardFromYaw(anchor.yaw);
     this.camera.setTarget(
       new Vector3(
         anchor.x + truckFwd.x * lookFocusDist,
-        anchor.y + 2.4 + Math.sin(pitch) * lookFocusDist,
+        anchor.y + lookFocusH + Math.sin(pitch) * lookFocusDist,
         anchor.z + truckFwd.z * lookFocusDist,
       ),
     );
