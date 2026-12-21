@@ -966,6 +966,27 @@ export class ChunkStreamer {
   private lastViewerZ = 3950;
   private seq = 0;
   private activeSetDirty = true;
+  private courierApronKeepouts: { x: number; z: number; r: number }[] = [];
+
+  setCourierApronKeepouts(zones: readonly { x: number; z: number; r: number }[]): void {
+    this.courierApronKeepouts = zones.map((z) => ({ x: z.x, z: z.z, r: z.r }));
+    this.activeSetDirty = true;
+  }
+
+  private isInsideCourierKeepout(x: number, z: number): boolean {
+    for (let i = 0; i < this.courierApronKeepouts.length; i++) {
+      const k = this.courierApronKeepouts[i]!;
+      const dx = x - k.x;
+      const dz = z - k.z;
+      if (dx * dx + dz * dz <= k.r * k.r) return true;
+    }
+    return false;
+  }
+
+  private filterKeepoutTufts<T extends { x: number; z: number }>(groups: (readonly T[])[]): (readonly T[])[] {
+    if (this.courierApronKeepouts.length === 0) return groups;
+    return groups.map((g) => g.filter((item) => !this.isInsideCourierKeepout(item.x, item.z)));
+  }
   private cachedShadowCasters: AbstractMesh[] = [];
   private onShadowCastersChanged?: (casters: AbstractMesh[]) => void;
 
@@ -1926,7 +1947,12 @@ export class ChunkStreamer {
       const activeFoliage: (readonly FoliageInstance[])[] = [];
       const activeTufts: (readonly GrassTuftInstance[])[] = [];
       for (const [, ch] of this.builtChunks) if (ch.active) { activeFoliage.push(ch.foliageInstances); activeTufts.push(ch.grassTufts); }
-      this.foliageSystem.rebuildForPosition(x, z, activeFoliage, false, activeTufts);
+      this.foliageSystem.rebuildForPosition(
+        x, z,
+        this.filterKeepoutTufts(activeFoliage),
+        false,
+        this.filterKeepoutTufts(activeTufts),
+      );
       return;
     }
 
@@ -5519,7 +5545,12 @@ export class ChunkStreamer {
       for (let i = 0; i < ch.townLampMats.length; i++) townLampAll.push(ch.townLampMats[i]);
     }
 
-    this.foliageSystem.rebuildForPosition(viewerX, viewerZ, activeFoliage, true, activeTufts);
+    this.foliageSystem.rebuildForPosition(
+      viewerX, viewerZ,
+      this.filterKeepoutTufts(activeFoliage),
+      true,
+      this.filterKeepoutTufts(activeTufts),
+    );
 
     const applyBuf = (mesh: Mesh, data: number[], enableNow = true) => {
       if (data.length === 0) {

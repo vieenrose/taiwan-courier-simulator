@@ -4,13 +4,15 @@
  * Strictly bound to `COMPACT_VAN_SPEC` (4.27 × 1.68 × 1.92 m, wheelbase 2.65 m,
  * track 1.46 m, tireRadius 0.308 m, LHD eye height 1.48 m) with:
  * - Zero heavy COE / semi-trailer assets (`heavyCoeRigCount === 0`)
- * - Single swappable Section 5 parody carrier livery atlas (1 material!)
- * - Animated dual curbside sliding doors + top-hinged rear tailgate driven by `openRatio01`
- * - Clean LHD cab interior (steering wheel, backlit dash gauges, wipers, right-side `照地鏡`)
- * - 24-slot LIFO cargo bay with thin-instanced `S60..S150` cartons + 6-slot eutectic cold box
- *   + collapsible 4-wheel hand trolley
- *
- * Budget: ~12 draws / 5 materials total across the entire playable vehicle.
+ * - Clean 4-quadrant parody carrier livery atlas (1 material!):
+ *     TL = solid base paint (roof, pillars, hood, sills, cab doors — ZERO bleed/dots!)
+ *     TR = horizontal side-panel & sliding-door livery (upright left-to-right!)
+ *     BL = rear tailgate livery (upright emblem + `REC-0852` plate!)
+ *     BR = clean lower accent color band
+ * - Taillights strictly on rear vertical corner lamp meshes (`brakeMat`).
+ * - Animated dual curbside sliding doors + top-hinged rear tailgate driven by `openRatio01`.
+ * - 24-slot LIFO cargo bay with thin-instanced kraft `S60..S150` cartons + 6-slot eutectic cold box
+ *   + collapsible 4-wheel hand trolley.
  */
 
 import {
@@ -78,138 +80,269 @@ function paintParodyLiveryAtlas(tex: DynamicTexture, brandId: ParodyBrandId): vo
   const ctx = tex.getContext() as CanvasRenderingContext2D;
   const W = 1024;
   const H = 1024;
+  const half = 512;
 
-  // Base body paint
+  // Base paint fills entire 1024x1024 cleanly
   ctx.fillStyle = brand.paletteHex.base;
   ctx.fillRect(0, 0, W, H);
 
-  // Upper trim subtle shading
-  ctx.fillStyle = "rgba(0,0,0,0.035)";
-  ctx.fillRect(0, 0, W, 110);
+  const isDarkBase = brand.id === "formosa_post" || brand.id === "tung_jung";
+  const textColor = isDarkBase ? "#FFFFFF" : "#1D262B";
+  const shortZh = brand.zhName.split(" / ")[0]!;
 
-  // Lower body sill band
+  // -------------------------------------------------------------------------
+  // TL Quadrant (Canvas x:0..512, y:0..512 => UV u:0..0.5, v:0.5..1.0):
+  // Pure clean solid body paint (ZERO text, ZERO stripes, ZERO dots!)
+  // -------------------------------------------------------------------------
+  ctx.fillStyle = brand.paletteHex.base;
+  ctx.fillRect(0, 0, half, half);
+
+  // -------------------------------------------------------------------------
+  // TR Quadrant (Canvas x:512..1024, y:0..512 => UV u:0.5..1.0, v:0.5..1.0):
+  // Clean horizontal Side Panel & Sliding Door Livery (left-to-right upright!)
+  // -------------------------------------------------------------------------
+  ctx.save();
+  ctx.translate(half, 0);
+  ctx.beginPath();
+  ctx.rect(0, 0, half, half);
+  ctx.clip();
+
+  ctx.fillStyle = brand.paletteHex.base;
+  ctx.fillRect(0, 0, half, half);
+
+  // Clean horizontal lower belt & accent stripes
   ctx.fillStyle = brand.paletteHex.primaryAccent;
-  ctx.fillRect(0, 680, W, 220);
+  ctx.fillRect(0, 392, half, 120);
   ctx.fillStyle = brand.paletteHex.secondaryAccent;
-  ctx.fillRect(0, 650, W, 38);
+  ctx.fillRect(0, 370, half, 24);
   if (brand.paletteHex.extraAccent) {
     ctx.fillStyle = brand.paletteHex.extraAccent;
-    ctx.fillRect(0, 628, W, 22);
+    ctx.fillRect(0, 354, half, 16);
   }
 
-  // Brand-specific diagonal chevron / wave / blocks motif
-  ctx.save();
+  // Subtle diagonal speed chevron on forward-right edge
   if (brand.id === "lynx_home") {
     ctx.fillStyle = brand.paletteHex.primaryAccent;
     ctx.beginPath();
-    ctx.moveTo(140, 650);
-    ctx.lineTo(360, 220);
-    ctx.lineTo(490, 220);
-    ctx.lineTo(270, 650);
+    ctx.moveTo(410, 370);
+    ctx.lineTo(476, 130);
+    ctx.lineTo(504, 130);
+    ctx.lineTo(438, 370);
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = brand.paletteHex.secondaryAccent;
     ctx.beginPath();
-    ctx.moveTo(270, 650);
-    ctx.lineTo(490, 220);
-    ctx.lineTo(545, 220);
-    ctx.lineTo(325, 650);
+    ctx.moveTo(438, 370);
+    ctx.lineTo(504, 130);
+    ctx.lineTo(516, 130);
+    ctx.lineTo(450, 370);
     ctx.closePath();
     ctx.fill();
-  } else if (brand.id === "gull_way") {
-    ctx.fillStyle = brand.paletteHex.primaryAccent;
-    ctx.beginPath();
-    ctx.moveTo(0, 560);
-    ctx.bezierCurveTo(280, 420, 620, 660, W, 480);
-    ctx.lineTo(W, 690);
-    ctx.lineTo(0, 690);
-    ctx.closePath();
-    ctx.fill();
-  } else if (brand.id === "wind_grid") {
-    ctx.fillStyle = brand.paletteHex.primaryAccent;
-    ctx.fillRect(90, 260, 140, 110);
-    ctx.fillStyle = brand.paletteHex.secondaryAccent;
-    ctx.fillRect(250, 260, 90, 110);
-  } else if (brand.id === "jupi_mall") {
-    ctx.fillStyle = brand.paletteHex.primaryAccent;
-    ctx.fillRect(0, 180, 220, 520);
-  } else {
-    ctx.fillStyle = brand.paletteHex.primaryAccent;
-    ctx.fillRect(60, 520, W - 120, 48);
   }
-  ctx.restore();
 
-  // Clean sand-ivory van base with crisp lower sill stripe + un-mirrored parody badge
-  // (CreateBox side faces invert U on +X, so flip text horizontally once for crisp left-to-right readability!)
+  // Horizontal parody emblem + wordmark centered clearly on upper cream band
   ctx.save();
-  ctx.translate(W, 0);
-  ctx.scale(-1, 1);
-
-  // Parody brand emblem circle (safe geometric badge)
-  ctx.save();
-  ctx.translate(384, 360);
+  ctx.translate(92, 224);
   ctx.fillStyle = brand.paletteHex.primaryAccent;
   ctx.beginPath();
-  ctx.arc(0, 0, 74, 0, Math.PI * 2);
+  ctx.arc(0, 0, 44, 0, Math.PI * 2);
   ctx.fill();
-  ctx.lineWidth = 10;
+  ctx.lineWidth = 6;
   ctx.strokeStyle = brand.paletteHex.secondaryAccent;
   ctx.stroke();
   ctx.fillStyle = "#FFFFFF";
-  ctx.font = "bold 62px sans-serif";
+  ctx.font = "bold 44px sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(brand.zhName.slice(0, 1), 0, 4);
+  ctx.fillText(shortZh.slice(0, 1), 0, 2);
   ctx.restore();
 
-  // Brand Chinese + English wordmark (clean high-contrast readability)
-  const darkText =
-    brand.id === "formosa_post" || brand.id === "tung_jung" ? "#FFFFFF" : "#1D262B";
-  ctx.fillStyle = darkText;
-  ctx.font = "bold 76px sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText(brand.zhName.split(" / ")[0]!, 512, 505);
+  ctx.fillStyle = textColor;
+  ctx.font = "bold 54px sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(shortZh, 152, 222);
   ctx.fillStyle = brand.paletteHex.primaryAccent;
-  ctx.font = "bold 34px sans-serif";
-  ctx.fillText(brand.enName.toUpperCase(), 512, 560);
+  ctx.font = "bold 22px sans-serif";
+  ctx.fillText(brand.enName.toUpperCase(), 154, 258);
+
+  // Subtle horizontal trim crease
+  ctx.strokeStyle = "rgba(0,0,0,0.14)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, 392);
+  ctx.lineTo(half, 392);
+  ctx.stroke();
   ctx.restore();
 
-  // Subtle horizontal panel seam lines
-  ctx.strokeStyle = "rgba(0,0,0,0.16)";
-  ctx.lineWidth = 4;
+  // -------------------------------------------------------------------------
+  // BL Quadrant (Canvas x:0..512, y:512..1024 => UV u:0..0.5, v:0..0.5):
+  // Clean upright Rear Tailgate Panel (emblem + wordmark + REC-0852 plate!)
+  // -------------------------------------------------------------------------
+  ctx.save();
+  ctx.translate(0, half);
   ctx.beginPath();
-  ctx.moveTo(0, 680);
-  ctx.lineTo(W, 680);
+  ctx.rect(0, 0, half, half);
+  ctx.clip();
+
+  ctx.fillStyle = brand.paletteHex.base;
+  ctx.fillRect(0, 0, half, half);
+
+  // Rear header stripe + lower bumper band
+  ctx.fillStyle = brand.paletteHex.primaryAccent;
+  ctx.fillRect(0, 0, half, 42);
+  ctx.fillRect(0, 354, half, 158);
+  ctx.fillStyle = brand.paletteHex.secondaryAccent;
+  ctx.fillRect(0, 336, half, 20);
+
+  // Centered emblem + upright brand wordmark
+  ctx.save();
+  ctx.translate(256, 138);
+  ctx.fillStyle = brand.paletteHex.primaryAccent;
+  ctx.beginPath();
+  ctx.arc(0, 0, 48, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = brand.paletteHex.secondaryAccent;
   ctx.stroke();
-
-  // Bottom strip: Taiwan small-truck plate & reflector decals
-  ctx.fillStyle = "#1E2528";
-  ctx.fillRect(0, 900, W, 124);
-  ctx.fillStyle = "#F5F7FA";
-  ctx.fillRect(36, 922, 220, 78);
-  ctx.strokeStyle = "#222";
-  ctx.lineWidth = 4;
-  ctx.strokeRect(36, 922, 220, 78);
-  ctx.fillStyle = "#111";
-  ctx.font = "bold 38px monospace";
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = "bold 48px sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("REC-0852", 146, 974);
+  ctx.textBaseline = "middle";
+  ctx.fillText(shortZh.slice(0, 1), 0, 2);
+  ctx.restore();
 
-  // Yellow/red safety chevron strip
-  for (let i = 0; i < 8; i++) {
-    ctx.fillStyle = i % 2 === 0 ? "#E63946" : "#F4D35E";
-    ctx.fillRect(300 + i * 86, 944, 68, 34);
-  }
+  ctx.fillStyle = textColor;
+  ctx.font = "bold 56px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(shortZh, 256, 252);
+  ctx.fillStyle = brand.paletteHex.primaryAccent;
+  ctx.font = "bold 22px sans-serif";
+  ctx.fillText(brand.enName.toUpperCase(), 256, 290);
 
-  // Front grille slats on right corner
-  ctx.fillStyle = "#171C20";
-  ctx.fillRect(720, 12, 280, 90);
-  ctx.fillStyle = "#343D45";
-  for (let r = 0; r < 3; r++) {
-    ctx.fillRect(740, 26 + r * 24, 240, 10);
-  }
+  // Clean centered Taiwan small-truck plate at tailgate lower band
+  ctx.fillStyle = "#F5F7FA";
+  ctx.fillRect(156, 404, 200, 70);
+  ctx.strokeStyle = "#1E2528";
+  ctx.lineWidth = 5;
+  ctx.strokeRect(156, 404, 200, 70);
+  ctx.fillStyle = "#111827";
+  ctx.font = "bold 34px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText("REC-0852", 256, 452);
+  ctx.restore();
+
+  // -------------------------------------------------------------------------
+  // BR Quadrant (Canvas x:512..1024, y:512..1024 => UV u:0.5..1.0, v:0..0.5):
+  // Clean solid primary brand accent (sills, cab lower trim, roof rails)
+  // -------------------------------------------------------------------------
+  ctx.fillStyle = brand.paletteHex.primaryAccent;
+  ctx.fillRect(half, half, half, half);
 
   tex.update(false);
+}
+
+/** Map all vertices of a box strictly into the TL solid base paint quadrant (zero bleed!). */
+function mapSolidQuadrantUv(mesh: Mesh, quad: "TL" | "BR"): Mesh {
+  // DynamicTexture canvas row 0 (top) maps to UV v = 0, row H (bottom) maps to UV v = 1!
+  // TL (canvas y:0..512) => u:0..0.5, v:0..0.5
+  // BR (canvas y:512..1024) => u:0.5..1.0, v:0.5..1.0
+  const u0 = quad === "TL" ? 0.08 : 0.58;
+  const u1 = quad === "TL" ? 0.42 : 0.92;
+  const v0 = quad === "TL" ? 0.08 : 0.58;
+  const v1 = quad === "TL" ? 0.42 : 0.92;
+  const uvs = mesh.getVerticesData("uv");
+  if (uvs) {
+    const out = new Float32Array(uvs.length);
+    for (let i = 0; i < uvs.length; i += 2) {
+      out[i] = u0 + uvs[i]! * (u1 - u0);
+      out[i + 1] = v0 + uvs[i + 1]! * (v1 - v0);
+    }
+    mesh.setVerticesData("uv", out);
+  }
+  return mesh;
+}
+
+/**
+ * Mathematically project horizontal left-to-right side livery UVs onto +X / -X faces
+ * of a side panel or sliding door. Top/bottom/edge faces sample clean TL base paint!
+ */
+function mapSidePanelLiveryUv(
+  mesh: Mesh,
+  zMin: number,
+  zMax: number,
+  yMin: number,
+  yMax: number,
+  worldPosX = 0,
+  worldPosY = 0,
+  worldPosZ = 0,
+): Mesh {
+  const pos = mesh.getVerticesData("position");
+  const norm = mesh.getVerticesData("normal");
+  const uvs = mesh.getVerticesData("uv");
+  if (!pos || !norm || !uvs) return mesh;
+  const out = new Float32Array(uvs.length);
+  const zSpan = Math.max(0.01, zMax - zMin);
+  const ySpan = Math.max(0.01, yMax - yMin);
+
+  for (let i = 0; i < pos.length / 3; i++) {
+    const nx = norm[i * 3]!;
+    const py = pos[i * 3 + 1]! + worldPosY;
+    const pz = pos[i * 3 + 2]! + worldPosZ;
+    if (Math.abs(nx) > 0.7) {
+      const uNorm = nx > 0 ? (pz - zMin) / zSpan : (zMax - pz) / zSpan;
+      // DynamicTexture: canvas y=0 (top) => v=0, y=H (bottom) => v=1
+      const vTopDown = 1 - (py - yMin) / ySpan;
+      // Map into TR quadrant [u:0.505..0.995, v:0.005..0.495]
+      out[i * 2] = 0.505 + Math.max(0, Math.min(1, uNorm)) * 0.49;
+      out[i * 2 + 1] = 0.005 + Math.max(0, Math.min(1, vTopDown)) * 0.49;
+    } else {
+      // Edges / top / bottom: pure clean solid TL base paint
+      out[i * 2] = 0.25;
+      out[i * 2 + 1] = 0.25;
+    }
+  }
+  void worldPosX;
+  mesh.setVerticesData("uv", out);
+  return mesh;
+}
+
+/**
+ * Mathematically project upright left-to-right Rear Tailgate livery UVs onto the -Z outer face!
+ * From chase camera behind van (at -Z looking +Z): screen-left = -X, screen-right = +X, up = +Y.
+ */
+function mapRearTailgateLiveryUv(
+  mesh: Mesh,
+  width: number,
+  height: number,
+  yCenterOffset: number,
+): Mesh {
+  const pos = mesh.getVerticesData("position");
+  const norm = mesh.getVerticesData("normal");
+  const uvs = mesh.getVerticesData("uv");
+  if (!pos || !norm || !uvs) return mesh;
+  const out = new Float32Array(uvs.length);
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+
+  for (let i = 0; i < pos.length / 3; i++) {
+    const nz = norm[i * 3 + 2]!;
+    if (nz < -0.7) {
+      const px = pos[i * 3]!;
+      const py = pos[i * 3 + 1]! - yCenterOffset;
+      const uNorm = (px + hw) / width;
+      // DynamicTexture: canvas y=0 (top) => v=0, y=H (bottom) => v=1
+      const vTopDown = 1 - (py + hh) / height;
+      // Map into BL quadrant [u:0.005..0.495, v:0.505..0.995]
+      out[i * 2] = 0.005 + Math.max(0, Math.min(1, uNorm)) * 0.49;
+      out[i * 2 + 1] = 0.505 + Math.max(0, Math.min(1, vTopDown)) * 0.49;
+    } else {
+      // Inside face / edges: pure clean TL base paint
+      out[i * 2] = 0.25;
+      out[i * 2 + 1] = 0.25;
+    }
+  }
+  mesh.setVerticesData("uv", out);
+  return mesh;
 }
 
 function makeSolidVtxColor(mesh: Mesh, hex: string): void {
@@ -233,7 +366,6 @@ function mergeSafely(meshes: Mesh[], name: string, scene: Scene): Mesh {
   }
   merged.name = name;
   merged.receiveShadows = true;
-  // Ensure scene reference used cleanly
   void scene;
   return merged;
 }
@@ -246,7 +378,6 @@ export function buildCompactVanVisual(
   const root = new TransformNode("compactVanRoot", scene);
   root.parent = parent;
 
-  // Dimensions from COMPACT_VAN_SPEC (4.27 × 1.68 × 1.92 m)
   const L = COMPACT_VAN_SPEC.lengthM;      // 4.27
   const W = COMPACT_VAN_SPEC.widthM;       // 1.68
   const H = COMPACT_VAN_SPEC.heightM;      // 1.92
@@ -258,9 +389,6 @@ export function buildCompactVanVisual(
   const floorY = 0.54;
   const roofY = H;
 
-  // =========================================================================
-  // Shared Materials (5 total for the entire playable vehicle!)
-  // =========================================================================
   const liveryTex = new DynamicTexture("compactVan_liveryTex", { width: 1024, height: 1024 }, scene, false);
   liveryTex.hasAlpha = false;
   paintParodyLiveryAtlas(liveryTex, initialBrand);
@@ -268,14 +396,14 @@ export function buildCompactVanVisual(
   const liveryMat = new StandardMaterial("compactVan_liveryMat", scene);
   liveryMat.diffuseTexture = liveryTex;
   liveryMat.emissiveTexture = liveryTex;
-  liveryMat.emissiveColor = new Color3(0.38, 0.38, 0.38);
+  liveryMat.emissiveColor = new Color3(0.42, 0.42, 0.42);
   liveryMat.specularColor = new Color3(0.24, 0.24, 0.26);
   liveryMat.specularPower = 38;
   liveryMat.ambientColor = new Color3(0.55, 0.55, 0.55);
 
   const trimMat = new StandardMaterial("compactVan_trimMat", scene);
   trimMat.diffuseColor = Color3.White();
-  trimMat.emissiveColor = new Color3(0.26, 0.26, 0.26);
+  trimMat.emissiveColor = new Color3(0.24, 0.24, 0.24);
   trimMat.specularColor = new Color3(0.16, 0.16, 0.18);
   trimMat.specularPower = 24;
   trimMat.ambientColor = new Color3(0.45, 0.45, 0.45);
@@ -293,72 +421,99 @@ export function buildCompactVanVisual(
 
   const blinkMat = new StandardMaterial("compactVan_blinkMat", scene);
   blinkMat.diffuseColor = new Color3(0.98, 0.56, 0.10);
-  blinkMat.emissiveColor = new Color3(0.08, 0.04, 0.0);
+  blinkMat.emissiveColor = new Color3(0.14, 0.08, 0.0);
 
   const brakeMat = new StandardMaterial("compactVan_brakeMat", scene);
-  brakeMat.diffuseColor = new Color3(0.75, 0.12, 0.12);
-  brakeMat.emissiveColor = new Color3(0.16, 0.02, 0.02);
+  brakeMat.diffuseColor = new Color3(0.78, 0.12, 0.12);
+  brakeMat.emissiveColor = new Color3(0.24, 0.03, 0.03);
 
-  // Use a single box UV window across livery atlas body panels
   const bodyParts: Mesh[] = [];
 
-  // Roof shell
-  const roof = MeshBuilder.CreateBox("cv_roof", { width: W - 0.04, height: 0.09, depth: L - 0.14 }, scene);
+  // Structural shell parts strictly mapped to clean TL solid base paint (zero bleed!)
+  const roof = mapSolidQuadrantUv(
+    MeshBuilder.CreateBox("cv_roof", { width: W - 0.04, height: 0.09, depth: L - 0.14 }, scene),
+    "TL",
+  );
   roof.position.set(0, roofY - 0.045, -0.05);
   bodyParts.push(roof);
 
-  // Front nose hood & lower fascia
-  const nose = MeshBuilder.CreateBox("cv_nose", { width: W, height: 0.62, depth: 0.72 }, scene);
+  const nose = mapSolidQuadrantUv(
+    MeshBuilder.CreateBox("cv_nose", { width: W, height: 0.62, depth: 0.72 }, scene),
+    "TL",
+  );
   nose.position.set(0, floorY + 0.31, halfL - 0.36);
   bodyParts.push(nose);
 
-  // Sloped front cab A-pillar header
-  const header = MeshBuilder.CreateBox("cv_header", { width: W - 0.02, height: 0.14, depth: 0.32 }, scene);
+  const header = mapSolidQuadrantUv(
+    MeshBuilder.CreateBox("cv_header", { width: W - 0.02, height: 0.14, depth: 0.32 }, scene),
+    "TL",
+  );
   header.position.set(0, roofY - 0.12, halfL - 0.62);
   header.rotation.x = 0.25;
   bodyParts.push(header);
 
-  // Left & Right front cab pillars + lower door skins
   for (const s of [-1, 1] as const) {
-    const aPillar = MeshBuilder.CreateBox(`cv_aPillar_${s}`, { width: 0.08, height: 0.72, depth: 0.09 }, scene);
+    const aPillar = mapSolidQuadrantUv(
+      MeshBuilder.CreateBox(`cv_aPillar_${s}`, { width: 0.08, height: 0.72, depth: 0.09 }, scene),
+      "TL",
+    );
     aPillar.position.set(s * (halfW - 0.045), 1.48, halfL - 0.56);
     aPillar.rotation.x = -0.26;
     bodyParts.push(aPillar);
 
-    const bPillar = MeshBuilder.CreateBox(`cv_bPillar_${s}`, { width: 0.08, height: 1.32, depth: 0.16 }, scene);
+    const bPillar = mapSolidQuadrantUv(
+      MeshBuilder.CreateBox(`cv_bPillar_${s}`, { width: 0.08, height: 1.32, depth: 0.16 }, scene),
+      "TL",
+    );
     bPillar.position.set(s * (halfW - 0.045), 1.22, 0.30);
     bodyParts.push(bPillar);
 
-    const cabDoorLow = MeshBuilder.CreateBox(`cv_cabDoor_${s}`, { width: 0.07, height: 0.66, depth: 1.02 }, scene);
+    const cabDoorLow = mapSolidQuadrantUv(
+      MeshBuilder.CreateBox(`cv_cabDoor_${s}`, { width: 0.07, height: 0.66, depth: 1.02 }, scene),
+      "TL",
+    );
     cabDoorLow.position.set(s * (halfW - 0.035), floorY + 0.33, 0.85);
     bodyParts.push(cabDoorLow);
 
-    // Rear fixed cargo quarter panel behind sliding door (-2.135 .. -0.54)
-    const rearQuarter = MeshBuilder.CreateBox(`cv_rearQ_${s}`, { width: 0.07, height: 1.36, depth: 1.56 }, scene);
-    rearQuarter.position.set(s * (halfW - 0.035), floorY + 0.68, -1.35);
-    bodyParts.push(rearQuarter);
+    // Rear fixed cargo quarter panel — mapped horizontally left-to-right into TR livery!
+    const rq = MeshBuilder.CreateBox(`cv_rearQ_${s}`, { width: 0.07, height: 1.36, depth: 1.56 }, scene);
+    rq.position.set(s * (halfW - 0.035), floorY + 0.68, -1.35);
+    mapSidePanelLiveryUv(rq, -2.13, -0.57, floorY, floorY + 1.36, rq.position.x, rq.position.y, rq.position.z);
+    bodyParts.push(rq);
 
-    // Rear D-pillar frame
-    const dPillar = MeshBuilder.CreateBox(`cv_dPillar_${s}`, { width: 0.12, height: 1.38, depth: 0.12 }, scene);
+    const dPillar = mapSolidQuadrantUv(
+      MeshBuilder.CreateBox(`cv_dPillar_${s}`, { width: 0.12, height: 1.38, depth: 0.12 }, scene),
+      "TL",
+    );
     dPillar.position.set(s * (halfW - 0.06), floorY + 0.69, -halfL + 0.06);
     bodyParts.push(dPillar);
   }
 
-  // Lower rocker sills below cargo openings
-  const sillL = MeshBuilder.CreateBox("cv_sillL", { width: 0.10, height: 0.14, depth: L - 0.12 }, scene);
+  // Lower rocker sills — clean solid BR brand accent stripe!
+  const sillL = mapSolidQuadrantUv(
+    MeshBuilder.CreateBox("cv_sillL", { width: 0.10, height: 0.14, depth: L - 0.12 }, scene),
+    "BR",
+  );
   sillL.position.set(-halfW + 0.05, floorY - 0.07, 0);
   bodyParts.push(sillL);
-  const sillR = MeshBuilder.CreateBox("cv_sillR", { width: 0.10, height: 0.14, depth: L - 0.12 }, scene);
+  const sillR = mapSolidQuadrantUv(
+    MeshBuilder.CreateBox("cv_sillR", { width: 0.10, height: 0.14, depth: L - 0.12 }, scene),
+    "BR",
+  );
   sillR.position.set(halfW - 0.05, floorY - 0.07, 0);
   bodyParts.push(sillR);
 
-  // Rear top header above tailgate
-  const rearHeader = MeshBuilder.CreateBox("cv_rearHeader", { width: W, height: 0.10, depth: 0.14 }, scene);
+  const rearHeader = mapSolidQuadrantUv(
+    MeshBuilder.CreateBox("cv_rearHeader", { width: W, height: 0.10, depth: 0.14 }, scene),
+    "BR",
+  );
   rearHeader.position.set(0, roofY - 0.09, -halfL + 0.07);
   bodyParts.push(rearHeader);
 
-  // Cargo bulkhead partition behind cab seats (clean open peek-gap upper)
-  const bulkhead = MeshBuilder.CreateBox("cv_bulkhead", { width: W - 0.14, height: 0.72, depth: 0.06 }, scene);
+  const bulkhead = mapSolidQuadrantUv(
+    MeshBuilder.CreateBox("cv_bulkhead", { width: W - 0.14, height: 0.72, depth: 0.06 }, scene),
+    "TL",
+  );
   bulkhead.position.set(0, floorY + 0.36, 0.28);
   bodyParts.push(bulkhead);
 
@@ -367,9 +522,8 @@ export function buildCompactVanVisual(
   bodyMesh.parent = root;
 
   // =========================================================================
-  // Animated Cargo Doors (driven by openRatio01)
+  // Animated Cargo Doors (clean horizontal side doors + upright rear tailgate!)
   // =========================================================================
-  // Right curbside sliding door (+X)
   const rightSlidingDoorPivot = new TransformNode("cv_rightSlidingPivot", scene);
   rightSlidingDoorPivot.parent = root;
   const rDoorSpec = COMPACT_VAN_SPEC.doors.curbside_right_sliding;
@@ -378,15 +532,25 @@ export function buildCompactVanVisual(
     floorY + 0.68,
     rDoorSpec.hingeOrTrackLocalOffset.z,
   );
+  const rDoorW = rDoorSpec.clearWidthM + 0.08;
   const rDoorMesh = MeshBuilder.CreateBox(
     "cv_rightSlidingDoor",
-    { width: 0.06, height: 1.28, depth: rDoorSpec.clearWidthM + 0.08 },
+    { width: 0.06, height: 1.28, depth: rDoorW },
     scene,
   );
+  // Show clean solid cream + horizontal brand stripe band (keeps sliding door uncluttered!)
+  mapSolidQuadrantUv(rDoorMesh, "TL");
   rDoorMesh.material = liveryMat;
   rDoorMesh.parent = rightSlidingDoorPivot;
+  // Crisp matching lower accent trim strip along sliding door bottom
+  const rDoorStripe = mapSolidQuadrantUv(
+    MeshBuilder.CreateBox("cv_rightDoorStripe", { width: 0.065, height: 0.24, depth: rDoorW }, scene),
+    "BR",
+  );
+  rDoorStripe.position.set(0, -0.52, 0);
+  rDoorStripe.material = liveryMat;
+  rDoorStripe.parent = rightSlidingDoorPivot;
 
-  // Left street-side sliding door (-X)
   const leftSlidingDoorPivot = new TransformNode("cv_leftSlidingPivot", scene);
   leftSlidingDoorPivot.parent = root;
   const lDoorSpec = COMPACT_VAN_SPEC.doors.street_left_sliding;
@@ -395,15 +559,24 @@ export function buildCompactVanVisual(
     floorY + 0.68,
     lDoorSpec.hingeOrTrackLocalOffset.z,
   );
+  const lDoorW = lDoorSpec.clearWidthM + 0.08;
   const lDoorMesh = MeshBuilder.CreateBox(
     "cv_leftSlidingDoor",
-    { width: 0.06, height: 1.28, depth: lDoorSpec.clearWidthM + 0.08 },
+    { width: 0.06, height: 1.28, depth: lDoorW },
     scene,
   );
+  mapSolidQuadrantUv(lDoorMesh, "TL");
   lDoorMesh.material = liveryMat;
   lDoorMesh.parent = leftSlidingDoorPivot;
+  const lDoorStripe = mapSolidQuadrantUv(
+    MeshBuilder.CreateBox("cv_leftDoorStripe", { width: 0.065, height: 0.24, depth: lDoorW }, scene),
+    "BR",
+  );
+  lDoorStripe.position.set(0, -0.52, 0);
+  lDoorStripe.material = liveryMat;
+  lDoorStripe.parent = leftSlidingDoorPivot;
 
-  // Top-hinged rear tailgate (rain canopy when open!)
+  // Top-hinged rear tailgate (upright right-side-up BL quadrant!)
   const rearTailgatePivot = new TransformNode("cv_rearTailgatePivot", scene);
   rearTailgatePivot.parent = root;
   const tgSpec = COMPACT_VAN_SPEC.doors.rear_tailgate;
@@ -412,20 +585,22 @@ export function buildCompactVanVisual(
     tgSpec.hingeOrTrackLocalOffset.y,
     tgSpec.hingeOrTrackLocalOffset.z,
   );
+  const tgW = tgSpec.clearWidthM + 0.08;
+  const tgH = tgSpec.clearHeightM;
   const tgDoorMesh = MeshBuilder.CreateBox(
     "cv_rearTailgate",
-    { width: tgSpec.clearWidthM + 0.08, height: tgSpec.clearHeightM, depth: 0.06 },
+    { width: tgW, height: tgH, depth: 0.06 },
     scene,
   );
-  tgDoorMesh.position.set(0, -tgSpec.clearHeightM * 0.5, 0.01);
+  tgDoorMesh.position.set(0, -tgH * 0.5, 0.01);
+  mapRearTailgateLiveryUv(tgDoorMesh, tgW, tgH, 0);
   tgDoorMesh.material = liveryMat;
   tgDoorMesh.parent = rearTailgatePivot;
 
   // =========================================================================
-  // Trim / Underbody / Bumpers / Mirrors / Right Curb Mirror (照地鏡) / Cargo Floor
+  // Trim / Underbody / Bumpers / Mirrors / Right Curb Mirror / Cold Box / Trolley
   // =========================================================================
   const trimParts: Mesh[] = [];
-
   const floor = MeshBuilder.CreateBox("cv_floor", { width: W - 0.14, height: 0.09, depth: L - 0.12 }, scene);
   floor.position.set(0, floorY - 0.02, 0);
   makeSolidVtxColor(floor, "#2B3136");
@@ -446,7 +621,6 @@ export function buildCompactVanVisual(
   makeSolidVtxColor(grille, "#181D21");
   trimParts.push(grille);
 
-  // Side mirrors + iconic Taiwanese right-side curb mirror (右側車頭照地鏡)
   for (const s of [-1, 1] as const) {
     const arm = MeshBuilder.CreateBox(`cv_mArm_${s}`, { width: 0.14, height: 0.04, depth: 0.04 }, scene);
     arm.position.set(s * (halfW + 0.06), 1.32, 1.32);
@@ -469,7 +643,6 @@ export function buildCompactVanVisual(
   makeSolidVtxColor(curbMirrorDisc, "#30363C");
   trimParts.push(curbMirrorDisc);
 
-  // Eutectic Cold Box base inside forward-left cargo bay (6-slot insulated cooler)
   const coldBoxBody = MeshBuilder.CreateBox("cv_coldBoxBody", { width: 0.56, height: 0.58, depth: 0.88 }, scene);
   coldBoxBody.position.set(-0.46, floorY + 0.32, -0.18);
   makeSolidVtxColor(coldBoxBody, "#D7EEF2");
@@ -479,7 +652,6 @@ export function buildCompactVanVisual(
   trimMesh.material = trimMat;
   trimMesh.parent = root;
 
-  // Cold box hinged lid
   const coldBoxLidPivot = new TransformNode("cv_coldBoxLidPivot", scene);
   coldBoxLidPivot.parent = root;
   coldBoxLidPivot.position.set(-0.74, floorY + 0.61, -0.18);
@@ -489,7 +661,6 @@ export function buildCompactVanVisual(
   coldBoxLid.material = trimMat;
   coldBoxLid.parent = coldBoxLidPivot;
 
-  // Collapsible 4-wheel hand trolley (rear bay <-> deployed behind tailgate)
   const trolleyRoot = new TransformNode("cv_trolleyRoot", scene);
   trolleyRoot.parent = root;
   trolleyRoot.position.set(0.32, floorY + 0.05, -1.65);
@@ -503,7 +674,7 @@ export function buildCompactVanVisual(
   trMerged.parent = trolleyRoot;
 
   // =========================================================================
-  // Glass (Windshield + Cab Door Windows)
+  // Glass
   // =========================================================================
   const glassParts: Mesh[] = [];
   const windshield = MeshBuilder.CreateBox("cv_windshield", { width: W - 0.14, height: 0.66, depth: 0.04 }, scene);
@@ -520,7 +691,7 @@ export function buildCompactVanVisual(
   glassMesh.parent = root;
 
   // =========================================================================
-  // Lamps (Headlights, Taillights/Brake, Left/Right Blinkers)
+  // Lamps (Strictly confined to front headlights & rear vertical corner lamps!)
   // =========================================================================
   const hlParts: Mesh[] = [];
   for (const s of [-1, 1] as const) {
@@ -534,8 +705,8 @@ export function buildCompactVanVisual(
 
   const tlParts: Mesh[] = [];
   for (const s of [-1, 1] as const) {
-    const tl = MeshBuilder.CreateBox(`cv_tl_${s}`, { width: 0.18, height: 0.34, depth: 0.05 }, scene);
-    tl.position.set(s * 0.72, 0.88, -halfL - 0.01);
+    const tl = MeshBuilder.CreateBox(`cv_tl_${s}`, { width: 0.16, height: 0.36, depth: 0.05 }, scene);
+    tl.position.set(s * 0.74, 0.90, -halfL - 0.012);
     tlParts.push(tl);
   }
   const tlMesh = mergeSafely(tlParts, "compactVan_taillights", scene);
@@ -544,11 +715,11 @@ export function buildCompactVanVisual(
 
   const blinkParts: Mesh[] = [];
   for (const s of [-1, 1] as const) {
-    const blF = MeshBuilder.CreateBox(`cv_blF_${s}`, { width: 0.10, height: 0.12, depth: 0.06 }, scene);
-    blF.position.set(s * 0.78, 0.72, halfL + 0.005);
+    const blF = MeshBuilder.CreateBox(`cv_blF_${s}`, { width: 0.12, height: 0.13, depth: 0.06 }, scene);
+    blF.position.set(s * 0.76, 0.72, halfL + 0.01);
     blinkParts.push(blF);
-    const blR = MeshBuilder.CreateBox(`cv_blR_${s}`, { width: 0.14, height: 0.12, depth: 0.06 }, scene);
-    blR.position.set(s * 0.72, 1.12, -halfL - 0.01);
+    const blR = MeshBuilder.CreateBox(`cv_blR_${s}`, { width: 0.16, height: 0.14, depth: 0.06 }, scene);
+    blR.position.set(s * 0.74, 1.17, -halfL - 0.012);
     blinkParts.push(blR);
   }
   const blinkMesh = mergeSafely(blinkParts, "compactVan_blinkers", scene);
@@ -556,7 +727,7 @@ export function buildCompactVanVisual(
   blinkMesh.parent = root;
 
   // =========================================================================
-  // Clean LHD Cab Interior (1.48 m eye height, steering wheel, dash gauges, wipers)
+  // Clean LHD Cab Interior
   // =========================================================================
   const cabInteriorRoot = new TransformNode("cv_cabInterior", scene);
   cabInteriorRoot.parent = root;
@@ -576,7 +747,6 @@ export function buildCompactVanVisual(
     makeSolidVtxColor(seatBack, "#36404A");
     intParts.push(seatBack);
   }
-  // Instrument gauge cluster strip
   const cluster = MeshBuilder.CreateBox("cv_cluster", { width: 0.34, height: 0.12, depth: 0.04 }, scene);
   cluster.position.set(-0.38, 1.22, 1.16);
   makeSolidVtxColor(cluster, "#1C3F4D");
@@ -585,7 +755,6 @@ export function buildCompactVanVisual(
   intMesh.material = trimMat;
   intMesh.parent = cabInteriorRoot;
 
-  // Steering wheel pivot
   const steeringWheelPivot = new TransformNode("cv_steeringWheelPivot", scene);
   steeringWheelPivot.parent = cabInteriorRoot;
   steeringWheelPivot.position.set(-0.38, 1.17, 0.98);
@@ -596,7 +765,6 @@ export function buildCompactVanVisual(
   wheelRim.material = trimMat;
   wheelRim.parent = steeringWheelPivot;
 
-  // Animated windshield wipers
   const wiperLeftPivot = new TransformNode("cv_wiperL", scene);
   wiperLeftPivot.parent = root;
   wiperLeftPivot.position.set(-0.42, 1.16, halfL - 0.65);
@@ -616,7 +784,7 @@ export function buildCompactVanVisual(
   wrBlade.parent = wiperRightPivot;
 
   // =========================================================================
-  // 4 Rotating Wheels (thin-instanced via single master mesh or 4 lightweight nodes)
+  // 4 Rotating Wheels
   // =========================================================================
   const frontLeftSteerPivot = new TransformNode("cv_flSteer", scene);
   frontLeftSteerPivot.parent = root;
@@ -663,9 +831,9 @@ export function buildCompactVanVisual(
   });
 
   // =========================================================================
-  // 24-Slot LIFO Cargo Bay Thin-Instanced Parcel Cartons (S60..S150) — 1 draw!
+  // 24-Slot LIFO Cargo Bay Thin-Instanced Cartons
   // =========================================================================
-  const MAX_CARGO_SLOTS = 30; // 24 dry + 6 cold box
+  const MAX_CARGO_SLOTS = 30;
   const cartonMaster = MeshBuilder.CreateBox("compactVan_cargoCartons", { size: 1 }, scene);
   cartonMaster.parent = root;
   const cartonMat = new StandardMaterial("compactVan_cartonMat", scene);
@@ -689,14 +857,10 @@ export function buildCompactVanVisual(
 
     const cHex =
       p.tempTier === "frozen"
-        ? "#6EC1E4"
+        ? "#78C2E4"
         : p.tempTier === "chilled"
-          ? "#A7D9B8"
-          : p.brandId === "jupi_mall"
-            ? "#F2A679"
-            : p.brandId === "bobo_mall"
-              ? "#E6A0B8"
-              : "#C99F6D";
+          ? "#B8DEC4"
+          : "#C89B64";
     const c = Color3.FromHexString(cHex);
     cartonColorBuf[idx * 4 + 0] = c.r;
     cartonColorBuf[idx * 4 + 1] = c.g;
@@ -726,7 +890,6 @@ export function buildCompactVanVisual(
       paintParodyLiveryAtlas(liveryTex, brandId);
     },
     syncFromCargoBay(bay: VehicleCargoBayState) {
-      // Animate dual curbside sliding doors (slide rearward -Z and pop outward ±X)
       const rOpen = bay.doors.curbside_right_sliding.openRatio01;
       rightSlidingDoorPivot.position.set(
         rDoorSpec.hingeOrTrackLocalOffset.x - 0.025 + Math.min(1, rOpen * 4) * 0.075,
@@ -739,22 +902,13 @@ export function buildCompactVanVisual(
         floorY + 0.68,
         lDoorSpec.hingeOrTrackLocalOffset.z - lOpen * 0.72,
       );
-      // Animate top-hinged rear tailgate (pivots up ~102° forming rain canopy)
       const tgOpen = bay.doors.rear_tailgate.openRatio01;
       rearTailgatePivot.rotation.x = tgOpen * 1.78;
-
-      // Animate eutectic cold-box lid
       coldBoxLidPivot.rotation.z = bay.coldBox.lidOpen ? 1.45 : 0;
 
-      // Animate collapsible hand trolley sliding out behind rear bumper
       const trProg = bay.trolley.transitionProgress01;
-      trolleyRoot.position.set(
-        0.32,
-        floorY * (1 - trProg) + 0.06,
-        -1.65 - trProg * 1.15,
-      );
+      trolleyRoot.position.set(0.32, floorY * (1 - trProg) + 0.06, -1.65 - trProg * 1.15);
 
-      // Update thin-instanced cartons inside 24-slot LIFO stacks + 6-slot cold box
       let count = 0;
       bay.curbsideLifoStack.forEach((p, i) => {
         const col = i % 3;
@@ -793,14 +947,14 @@ export function buildCompactVanVisual(
         opts.lightsOn ? 0.80 : 0.22,
       );
       brakeMat.emissiveColor.set(
-        opts.braking ? 1.0 : opts.lightsOn ? 0.55 : 0.16,
+        opts.braking ? 1.0 : opts.lightsOn ? 0.55 : 0.20,
         0.04,
         0.04,
       );
       const blinkOn = opts.leftBlink || opts.rightBlink;
       blinkMat.emissiveColor.set(
-        blinkOn ? 1.0 : 0.08,
-        blinkOn ? 0.56 : 0.04,
+        blinkOn ? 1.0 : 0.14,
+        blinkOn ? 0.62 : 0.08,
         0.0,
       );
       void opts.reversing;

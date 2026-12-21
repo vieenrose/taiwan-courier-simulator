@@ -204,24 +204,34 @@ try {
   })()`);
   await shot("m1-corridor-van-driving.jpg", 450);
 
-  // 3) m1-curb-parking-exit.jpg — Parked on 黃線 with 雙黃燈 alert HUD, driver exited on foot beside van
+  // 3) m1-curb-parking-exit.jpg — Compact Van parked neatly on paved 黃線 apron w/ 雙黃燈 flashers +
+  //    exited emerald-vest courier + right-side-up jade-green 光復糖廠 東華郵務 e郵櫃 clearly in frame!
   await ev(`(() => {
     const t = window.__tts;
     const c = t.courier;
-    c.teleportToStop(1);
+    const st = c.teleportToStop(1);
+    const meta = c.stops()[1];
+    const vy = meta.visualYawRad;
+    const wfx = -Math.sin(vy), wfz = -Math.cos(vy); // out toward paved apron / street
+    const wrx = Math.cos(vy), wrz = -Math.sin(vy);   // along curb line
     c.setDoor('curbside_right_sliding', 1);
     c.setDoor('rear_tailgate', 0);
     c.setHazard(true);
     c.forceParkingAlert('yellow_line', true, 42);
     const tr = t.truck;
-    const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw);
-    const rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
-    c.forceOnFootAt({ x: tr.x + rx * 1.4, y: tr.y, z: tr.z + rz * 1.4 }, tr.yaw + 0.35, 'third_person');
-    t.setCamOverride(
-      tr.x - fx * 6.8 + rx * 1.4, tr.y + 2.35, tr.z - fz * 6.8 + rz * 1.4,
-      tr.x + fx * 0.4 + rx * 0.6, tr.y + 1.1, tr.z + fz * 0.4 + rz * 0.6,
-      0.88,
+    // Place exited courier clearly standing between the open sliding door and the e郵櫃 kiosk
+    c.forceOnFootAt(
+      { x: st.position.x + wfx * 2.5 - wrx * 1.4, y: st.position.y + 0.02, z: st.position.z + wfz * 2.5 - wrz * 1.4 },
+      vy + Math.PI * 0.85,
+      'third_person',
     );
+    // Wide 3/4 street-side establishing shot framing van, glowing amber hazards, courier, yellow curb & e郵櫃!
+    t.setCamOverride(
+      st.position.x + wfx * 9.8 + wrx * 4.4, st.position.y + 2.65, st.position.z + wfz * 9.8 + wrz * 4.4,
+      st.position.x + wfx * 2.2 - wrx * 0.4, st.position.y + 1.35, st.position.z + wfz * 2.2 - wrz * 0.4,
+      0.92,
+    );
+    void tr;
   })()`);
   await shot("m1-curb-parking-exit.jpg", 1100);
 
@@ -251,7 +261,7 @@ try {
   })()`);
   await shot("m1-toutian-pda-cod.jpg", 1100);
 
-  // 5) m1-smart-locker-pop.jpg — Inside 橘皮智取店 with active locker door popped open
+  // 5) m1-smart-locker-pop.jpg — Inside bright cream/orange 橘皮智取店 with popped locker door & kraft parcel
   await ev(`(() => {
     const t = window.__tts;
     const c = t.courier;
@@ -263,11 +273,11 @@ try {
     const wfx = -Math.sin(vy), wfz = -Math.cos(vy); // open front direction facing street
     c.clearLocker();
     c.setParodyBrand('jupi_mall');
-    c.forceOnFootAt({ x: st.position.x + wfx * 1.2, y: st.position.y, z: st.position.z + wfz * 1.2 }, vy + Math.PI, 'first_person');
+    c.forceOnFootAt({ x: st.position.x + wfx * 1.2, y: st.position.y + 0.02, z: st.position.z + wfz * 1.2 }, vy + Math.PI, 'first_person');
     t.setCamOverride(
-      st.position.x + wfx * 4.5, st.position.y + 1.72, st.position.z + wfz * 4.5,
-      st.position.x - wfx * 1.4, st.position.y + 1.38, st.position.z - wfz * 1.4,
-      0.92,
+      st.position.x + wfx * 2.55, st.position.y + 1.56, st.position.z + wfz * 2.55,
+      st.position.x - wfx * 1.6, st.position.y + 1.32, st.position.z - wfz * 1.6,
+      0.98,
     );
   })()`);
   await shot("m1-smart-locker-pop.jpg", 1100);

@@ -66,16 +66,18 @@ const STOP_DEPOT_BINDINGS: readonly {
   readonly edgeId: string;
   readonly edgeFrac: number;
   readonly lateralOffsetM: number;
+  readonly forwardOffsetM?: number;
   readonly realDepotId: string;
   readonly curbZoneType: CurbZoneType;
 }[] = [
-  { edgeId: "e_conn_north_hualien", edgeFrac: 0.62, lateralOffsetM: -13, realDepotId: "DEPOT-HL-LYNX-MEILUN", curbZoneType: "loading_bay" },
-  { edgeId: "e_ta9_guangfu_ruisui", edgeFrac: 0.22, lateralOffsetM: 12, realDepotId: "DEPOT-GF-POST-SUGARMILL", curbZoneType: "yellow_line" },
-  { edgeId: "e_ta9_guangfu_ruisui", edgeFrac: 0.34, lateralOffsetM: -12, realDepotId: "DEPOT-GF-LYNX-SAT", curbZoneType: "yellow_line" },
-  { edgeId: "e_ta9_guangfu_ruisui", edgeFrac: 0.44, lateralOffsetM: 12, realDepotId: "DEPOT-GF-LYNX-SAT", curbZoneType: "yellow_line" },
-  { edgeId: "e_guangfu_cross_w", edgeFrac: 0.55, lateralOffsetM: 10.5, realDepotId: "LOCKER-GF-ZHONGSHAN", curbZoneType: "cvs_lot" },
-  { edgeId: "e_yuli_cross_w", edgeFrac: 0.72, lateralOffsetM: 10.5, realDepotId: "LOCKER-YL-ZHONGSHAN", curbZoneType: "cvs_lot" },
-  { edgeId: "e_yuli_cross_w", edgeFrac: 0.45, lateralOffsetM: -11.5, realDepotId: "DEPOT-YL-LYNX-ZHONGHUA", curbZoneType: "loading_bay" },
+  { edgeId: "e_conn_north_hualien", edgeFrac: 0.62, lateralOffsetM: -11.0, realDepotId: "DEPOT-HL-LYNX-MEILUN", curbZoneType: "loading_bay" },
+  // Place Stops 1-6 cleanly at the flat open west end-plaza of 光復 / 玉里 cross streets (zero arcade pillar collisions!)
+  { edgeId: "e_guangfu_cross_w", edgeFrac: 1.0, forwardOffsetM: 18, lateralOffsetM: 9.0, realDepotId: "DEPOT-GF-POST-SUGARMILL", curbZoneType: "yellow_line" },
+  { edgeId: "e_guangfu_cross_w", edgeFrac: 1.0, forwardOffsetM: 18, lateralOffsetM: -9.0, realDepotId: "DEPOT-GF-LYNX-SAT", curbZoneType: "yellow_line" },
+  { edgeId: "e_guangfu_cross_w", edgeFrac: 1.0, forwardOffsetM: 42, lateralOffsetM: -9.0, realDepotId: "DEPOT-GF-LYNX-SAT", curbZoneType: "yellow_line" },
+  { edgeId: "e_guangfu_cross_w", edgeFrac: 1.0, forwardOffsetM: 42, lateralOffsetM: 9.0, realDepotId: "LOCKER-GF-ZHONGSHAN", curbZoneType: "cvs_lot" },
+  { edgeId: "e_yuli_cross_w", edgeFrac: 1.0, forwardOffsetM: 20, lateralOffsetM: 9.0, realDepotId: "LOCKER-YL-ZHONGSHAN", curbZoneType: "cvs_lot" },
+  { edgeId: "e_yuli_cross_w", edgeFrac: 1.0, forwardOffsetM: 20, lateralOffsetM: -9.0, realDepotId: "DEPOT-YL-LYNX-ZHONGHUA", curbZoneType: "loading_bay" },
 ];
 
 export class CourierManager {
@@ -168,8 +170,18 @@ export class CourierManager {
     };
     this.truck.setCargoBayState(bay);
 
+    // Register paved apron foliage keepouts so zero bushes/grass poke through depot bays or stop aprons!
+    if (typeof world.chunkStreamer.setCourierApronKeepouts === "function") {
+      world.chunkStreamer.setCourierApronKeepouts(
+        this.stops.map((st) => ({ x: st.position.x, z: st.position.z, r: 14.5 })),
+      );
+    }
+
     // Build all 7 modular stop visuals (distance-culled >120 m per frame!)
     for (const st of this.stops) {
+      const bind = STOP_DEPOT_BINDINGS[st.sequenceIndex] ?? STOP_DEPOT_BINDINGS[0]!;
+      // Open shop front (-Z in local stop frame) faces directly toward the adjacent street lane!
+      const visYaw = st.roadYawRad + (bind.lateralOffsetM > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
       const vis = this.stopKits.buildStopVisual({
         stopId: st.stopId,
         archetype: st.archetype,
@@ -177,7 +189,7 @@ export class CourierManager {
         titleZh: st.nameZh,
         subZh: `${st.townZh} · ${st.addressZh}`,
         position: st.position,
-        yawRad: st.roadYawRad + (st.position.x > 0 ? Math.PI * 0.5 : -Math.PI * 0.5),
+        yawRad: visYaw,
         curbZoneType: st.curbZoneType,
       });
       this.stopVisuals.set(st.stopId, vis);
@@ -221,9 +233,11 @@ export class CourierManager {
       const pt = this.world.graph.sampleEdgeAtS(edge, s);
       const rightX = pt.tz;
       const rightZ = -pt.tx;
-      const wx = pt.x + rightX * bind.lateralOffsetM;
-      const wz = pt.z + rightZ * bind.lateralOffsetM;
-      const wy = this.world.getGroundHeight(wx, wz);
+      const fwdOff = bind.forwardOffsetM ?? 0;
+      const wx = pt.x + pt.tx * fwdOff + rightX * bind.lateralOffsetM;
+      const wz = pt.z + pt.tz * fwdOff + rightZ * bind.lateralOffsetM;
+      // Snap strictly to the adjacent flat road prism elevation (zero floating/sinking on cut slopes!)
+      const wy = pt.y;
       return {
         ...st,
         position: { x: Number(wx.toFixed(3)), y: Number(wy.toFixed(3)), z: Number(wz.toFixed(3)) },
@@ -498,22 +512,29 @@ export class CourierManager {
     }
   }
 
-  /** Teleport Compact Van cleanly adjacent to a Morning Sweep stop (0..6). */
+  /** Teleport Compact Van cleanly onto the flat paved pull-off apron of a Morning Sweep stop (0..6). */
   teleportToStop(index: number): SnappedMorningStop {
     const idx = Math.max(0, Math.min(this.stops.length - 1, index));
     this.activeStopIndex = idx;
     const st = this.stops[idx]!;
-    // Offset slightly onto the curb lane in front of the storefront (-Z in stop local facing)
+    const bind = STOP_DEPOT_BINDINGS[idx] ?? STOP_DEPOT_BINDINGS[0]!;
+    const visYaw = st.roadYawRad + (bind.lateralOffsetM > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
+    // Open front of stop (-Z in local stop frame) points along wfx/wfz onto the flat paved pull-off apron!
+    const wfx = -Math.sin(visYaw);
+    const wfz = -Math.cos(visYaw);
+    const curX = st.position.x + wfx * 4.2;
+    const curZ = st.position.z + wfz * 4.2;
+    const apronY = st.position.y + 0.02;
+    // Align van parallel to curb line facing along road direction
     const faceYaw = st.roadYawRad;
-    const curX = st.position.x + Math.cos(faceYaw) * (st.position.x > 0 ? -5.0 : 5.0);
-    const curZ = st.position.z - Math.sin(faceYaw) * (st.position.x > 0 ? -5.0 : 5.0);
-    const gy = this.world.getGroundHeight(curX, curZ);
-    this.truck.physics.setPose(curX, curZ, faceYaw, (x, z) => this.world.getGroundHeight(x, z), true);
+    this.truck.physics.setPose(curX, curZ, faceYaw, () => apronY, true);
     this.truck.x = curX;
-    this.truck.y = gy;
+    this.truck.y = apronY;
     this.truck.z = curZ;
     this.truck.physics.drivetrain.handbrakeEngaged = true;
-    this.onFoot.forceInCab({ x: curX, y: gy, z: curZ }, faceYaw);
+    this.onFoot.forceInCab({ x: curX, y: apronY, z: curZ }, faceYaw);
+    // Refresh chunk foliage around stop so zero shrubs poke through apron
+    this.world.ensureLoadedAround(curX, curZ);
     // Force visual immediately enabled for the destination stop
     for (const [id, vis] of this.stopVisuals.entries()) {
       vis.root.setEnabled(id === st.stopId);
@@ -585,15 +606,18 @@ export class CourierManager {
     return {
       heavyCoeRigCount: () => this.truck.heavyCoeRigCount,
       depotIds: () => this.snappedDepots.map((d) => d.id),
-      stops: () => this.stops.map((s) => ({
-        stopId: s.stopId,
-        realDepotId: s.realDepotId,
-        archetype: s.archetype,
-        townZh: s.townZh,
-        position: s.position,
-        roadYawRad: s.roadYawRad,
-        visualYawRad: s.roadYawRad + (s.position.x > 0 ? Math.PI * 0.5 : -Math.PI * 0.5),
-      })),
+      stops: () => this.stops.map((s, idx) => {
+        const bind = STOP_DEPOT_BINDINGS[idx] ?? STOP_DEPOT_BINDINGS[0]!;
+        return {
+          stopId: s.stopId,
+          realDepotId: s.realDepotId,
+          archetype: s.archetype,
+          townZh: s.townZh,
+          position: s.position,
+          roadYawRad: s.roadYawRad,
+          visualYawRad: s.roadYawRad + (bind.lateralOffsetM > 0 ? Math.PI * 0.5 : -Math.PI * 0.5),
+        };
+      }),
       teleportToStop: (idx: number) => this.teleportToStop(idx),
       setParodyBrand: (b: ParodyBrandId) => this.setParodyBrand(b),
       setDoor: (id: CargoDoorId, ratio: number) => this.setVanDoorImmediate(id, ratio),
