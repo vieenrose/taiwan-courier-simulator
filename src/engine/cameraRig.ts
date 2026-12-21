@@ -244,9 +244,11 @@ export class CameraRig {
     if (![px, py, pz, tx, ty, tz].every((n) => Number.isFinite(n))) return;
     this.override = { pos: new Vector3(px, py, pz), tgt: new Vector3(tx, ty, tz) };
     this.camera.fov = typeof fovRad === "number" && Number.isFinite(fovRad) ? Math.max(0.18, Math.min(1.4, fovRad)) : EXTERIOR_FOV_RAD;
+    this.camera.upVector.set(0, 1, 0);
     this.camera.position.copyFrom(this.override.pos);
     this.camera.rotation.z = 0;
     this.camera.setTarget(this.override.tgt);
+    this.camera.rotation.z = 0;
   }
 
   clearOverride(): void {
@@ -339,8 +341,10 @@ export class CameraRig {
     this.filteredCabRoll += (rawRoll - this.filteredCabRoll) * inertiaK;
 
     if (this.override) {
+      this.camera.upVector.set(0, 1, 0);
       this.camera.position.copyFrom(this.override.pos);
       this.camera.setTarget(this.override.tgt);
+      this.camera.rotation.z = 0;
       return;
     }
 

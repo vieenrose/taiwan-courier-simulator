@@ -3304,6 +3304,9 @@ export class Truck {
 
   /** Lightweight additive blinker/brake glow quads + Taiwan AW-2688 plates + 榮聯貨運 rear badge. */
   private buildLightGlowsAndPlates(): void {
+    // M4.0: Courier mode replaces the heavy COE tractor/trailer with sculpted Town Ace / Fleet rigs;
+    // never spawn legacy COE plates or floating tractor blinker quads in courier mode!
+    if (this.courierMode) return;
     const scene = this.scene;
     const plateMat = plateMaterial(scene, "AW-2688");
 
@@ -4133,10 +4136,12 @@ export class Truck {
       });
     }
 
-    for (const g of this.blinkerLeftGlows) g.setEnabled(leftLit);
-    for (const g of this.blinkerRightGlows) g.setEnabled(rightLit);
-    for (const g of this.trailerBlinkerLeftGlows) g.setEnabled(p.coupled && leftLit);
-    for (const g of this.trailerBlinkerRightGlows) g.setEnabled(p.coupled && rightLit);
+    if (!this.courierMode) {
+      for (const g of this.blinkerLeftGlows) g.setEnabled(leftLit);
+      for (const g of this.blinkerRightGlows) g.setEnabled(rightLit);
+      for (const g of this.trailerBlinkerLeftGlows) g.setEnabled(p.coupled && leftLit);
+      for (const g of this.trailerBlinkerRightGlows) g.setEnabled(p.coupled && rightLit);
+    }
 
     if (this.amberBaseMat) {
       const em = leftLit || rightLit

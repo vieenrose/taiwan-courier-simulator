@@ -377,6 +377,8 @@ try {
     );
   })()`);
   await shot("m3-smart-locker-unique-banks-return-pickup.jpg", 950);
+  const lockerAudit = await ev(`window.__tts.courier.m3Audits()`);
+  check("openLockerDoorLabelMatchesToast === true", lockerAudit.openLockerDoorLabelMatchesToast === true, `got=${lockerAudit.openLockerDoorLabelMatchesToast}`);
 
   // 5) m3-cvs-apron-skirted-rollcage-living-street.jpg — 8-TWELVE glazed, skirted ramp, tail-lift arms, unclipped 山貓 decal, living street
   await ev(`(() => {
@@ -398,6 +400,8 @@ try {
     );
   })()`);
   await shot("m3-cvs-apron-skirted-rollcage-living-street.jpg", 950);
+  const cvsAudit = await ev(`window.__tts.courier.m3Audits()`);
+  check("cvsVisibleScooterAndPedestrianInFrustum >= 2", cvsAudit.cvsVisibleScooterAndPedestrianInFrustum >= 2, `got=${cvsAudit.cvsVisibleScooterAndPedestrianInFrustum}`);
 
   // 6) m3-ta11-monsoon-wet-ocean-traffic.jpg — Wet 台11 coastal curve, zero floating plinth, slate-teal ocean + oncoming traffic + 東北季風
   await ev(`(() => {
@@ -414,6 +418,7 @@ try {
     t.setWetness(1);
     t.teleportToEdge('e_ta11_yanliao_fengbin', 0.45, 1);
     t.debugSetSim({ speedKmh: 52, handbrake: false, fatigue: 0, dmg: 0 });
+    c.m3Career.stageOncomingHero('e_ta11_yanliao_fengbin', 44.5);
     const tr = t.truck;
     const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
     t.setCamOverride(
@@ -435,6 +440,7 @@ try {
   check("instancedParkedScooterCount >= 12", audits.instancedParkedScooterCount >= 12, `got=${audits.instancedParkedScooterCount}`);
   check("pedestrianFigureCount >= 6", audits.pedestrianFigureCount >= 6, `got=${audits.pedestrianFigureCount}`);
   check("ambientTrafficMinPlayerClearanceM >= 4.0", audits.ambientTrafficMinPlayerClearanceM >= 4.0, `got=${audits.ambientTrafficMinPlayerClearanceM}m`);
+  check("oncomingTrafficHeroDistanceM in [18.0, 32.0]", audits.oncomingTrafficHeroDistanceM >= 18.0 && audits.oncomingTrafficHeroDistanceM <= 32.0, `got=${audits.oncomingTrafficHeroDistanceM}m`);
 
   // 7) m3-ta30-yuchang-headlights-foliage-fix.jpg — 玉長隧道 approach, rich green foliage, parapets, lit tail lamps + headlight cone
   await ev(`(() => {
@@ -476,6 +482,7 @@ try {
     c.m3Career.tickWear(48, 0);
     c.m3Career.showCareerSettlement();
     const st = c.teleportToStop(6);
+    t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
     const vy = c.stops()[6].visualYawRad;
     const wfx = -Math.sin(vy), wfz = -Math.cos(vy), wrx = Math.cos(vy), wrz = -Math.sin(vy);
     t.setCamOverride(

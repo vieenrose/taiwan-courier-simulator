@@ -597,35 +597,36 @@ export class FleetVisualManager {
     // Pair of clearly silhouetted rear-view mirror stalks + oval heads (`後照鏡`)
     // rising +0.28 m above the handlebar cowl: gunmetal/silver rim + bright sky-silver glass
     // so both mirrors stand out crisply against dark doorways & recipients behind them!
+    // M4.0: Slimmer realistic rear-view mirror stalks (~37.5% slimmer: 0.032 -> 0.020)
     const mirParts: Mesh[] = [];
     for (const sx of [-0.28, 0.28] as const) {
       const stalk = vtxColor(
-        MeshBuilder.CreateCylinder(`sc0_mirrorStalk_${sx}`, { diameter: 0.032, height: 0.36, tessellation: 8 }, this.scene),
+        MeshBuilder.CreateCylinder(`sc0_mirrorStalk_${sx}`, { diameter: 0.020, height: 0.34, tessellation: 8 }, this.scene),
         "#475569",
       );
-      stalk.position.set(sx, 0.22, -0.02);
+      stalk.position.set(sx, 0.21, -0.02);
       stalk.rotation.z = sx > 0 ? -0.24 : 0.24;
       stalk.bakeCurrentTransformIntoVertices();
       mirParts.push(stalk);
       const mirRim = vtxColor(
-        MeshBuilder.CreateBox(`sc0_mirrorHead_${sx}`, { width: 0.19, height: 0.118, depth: 0.044, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
+        MeshBuilder.CreateBox(`sc0_mirrorHead_${sx}`, { width: 0.175, height: 0.105, depth: 0.038, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
         "#CBD5E1",
       );
-      mirRim.position.set(sx * 1.26, 0.40, -0.02);
+      mirRim.position.set(sx * 1.24, 0.38, -0.02);
       mirRim.bakeCurrentTransformIntoVertices();
       mirParts.push(mirRim);
       const mirInner = vtxColor(
-        MeshBuilder.CreateBox(`sc0_mirrorInner_${sx}`, { width: 0.16, height: 0.092, depth: 0.016, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
+        MeshBuilder.CreateBox(`sc0_mirrorInner_${sx}`, { width: 0.15, height: 0.082, depth: 0.014, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
         "#1E293B",
       );
-      mirInner.position.set(sx * 1.26, 0.40, -0.036);
+      mirInner.position.set(sx * 1.24, 0.38, -0.034);
       mirInner.bakeCurrentTransformIntoVertices();
       mirParts.push(mirInner);
       const mirGlass = vtxColor(
-        MeshBuilder.CreateBox(`sc0_mirrorGlass_${sx}`, { width: 0.145, height: 0.078, depth: 0.016, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
+        MeshBuilder.CreateBox(`sc0_mirrorGlass_${sx}`, { width: 0.135, height: 0.068, depth: 0.014, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
         "#E0F2FE",
       );
-      mirGlass.position.set(sx * 1.26, 0.40, -0.043);
+      mirGlass.position.set(sx * 1.24, 0.38, -0.041);
       mirGlass.bakeCurrentTransformIntoVertices();
       mirParts.push(mirGlass);
     }

@@ -531,13 +531,20 @@ export function buildCompactVanVisual(
     applyTumblehomeTaper(bPillar, -0.66, 0.66, topInset * 0.8 * s);
     bodyParts.push(bPillar);
 
-    // Sculpted cab lower door skin
+    // Sculpted cab lower door skin + front fender cheek (closes dark wheel-arch gap!)
     const cabDoorLow = mapSolidQuadrantUv(
       MeshBuilder.CreateBox(`cv_cabDoor_${s}`, { width: 0.07, height: 0.64, depth: 1.06 }, scene),
       "TL",
     );
     cabDoorLow.position.set(s * (halfW - 0.035), floorY + 0.32, 0.90);
     bodyParts.push(cabDoorLow);
+
+    const frontFender = mapSolidQuadrantUv(
+      MeshBuilder.CreateBox(`cv_frontFender_${s}`, { width: 0.07, height: 0.52, depth: 0.32 }, scene),
+      "TL",
+    );
+    frontFender.position.set(s * (halfW - 0.035), floorY + 0.26, 1.56);
+    bodyParts.push(frontFender);
 
     // Rear fixed cargo quarter panel — tumblehome tapered & mapped to TR horizontal livery!
     const rq = MeshBuilder.CreateBox(`cv_rearQ_${s}`, { width: 0.07, height: 1.34, depth: 1.56 }, scene);

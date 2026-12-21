@@ -766,8 +766,9 @@ export class CourierManager {
       }
     }
 
-    // 2. Keep parked vehicle level & wheels flush on stop apron
-    if (Math.abs(this.truck.speed) < 0.2) {
+    // 2. Keep parked vehicle level & wheels flush on stop apron (and ALWAYS level behind settlement modal!)
+    const modalOpenLevel = this.settlement !== null || this.settlementOverride !== null;
+    if (modalOpenLevel || Math.abs(this.truck.speed) < 0.2) {
       const apronY = this.getSurfaceHeightAt(this.truck.x, this.truck.z);
       let onApron = false;
       for (const st of this.stops) {
@@ -776,12 +777,14 @@ export class CourierManager {
           break;
         }
       }
-      if (onApron) {
+      if (onApron || modalOpenLevel) {
         this.truck.physics.pitch = 0;
         this.truck.physics.roll = 0;
         this.truck.physics.cabPitch = 0;
         this.truck.physics.cabRoll = 0;
         this.truck.physics.cabHeaveY = 0;
+        this.truck.pitch = 0;
+        this.truck.roll = 0;
         this.truck.physics.y = apronY;
         this.truck.y = apronY;
         this.truck.tractorRoot.position.y = apronY + 0.12;
@@ -992,6 +995,16 @@ export class CourierManager {
     const faceYaw = st.roadYawRad;
 
     this.truck.physics.setPose(curX, curZ, faceYaw, () => apronY, true);
+    // M4.0: Zero residual pitch/roll/cab inertia so parked vehicle sits dead-level on stop apron
+    this.truck.speed = 0;
+    this.truck.physics.speed = 0;
+    this.truck.physics.pitch = 0;
+    this.truck.physics.roll = 0;
+    this.truck.physics.cabPitch = 0;
+    this.truck.physics.cabRoll = 0;
+    this.truck.physics.cabHeaveY = 0;
+    this.truck.pitch = 0;
+    this.truck.roll = 0;
     this.truck.x = curX;
     this.truck.y = apronY;
     this.truck.z = curZ;
@@ -1627,6 +1640,8 @@ export class CourierManager {
             this.truck.yaw,
           );
         },
+        stageOncomingHero: (edgeId: string, aheadM = 26.0) =>
+          this.ensureLivingStreetscape()?.stageOncomingHero(edgeId, this.truck.x, this.truck.z, aheadM) ?? -1,
       },
       getReeferState: () => this.reeferState,
       getTailLiftStatus: () => this.tailLiftStatus,
@@ -1822,7 +1837,50 @@ export class CourierManager {
           if (lum < foliageMinLitLuma) foliageMinLitLuma = lum;
         }
         if (foliageMinLitLuma === 1) foliageMinLitLuma = 0;
+        // 8. M4.0: Literal open cubby door label matches live PDA toast & zero duplicate closed M19
+        let openLockerDoorLabelMatchesToast = false;
+        const pdaToast = `${this.overflowPromptZh ?? ""} ${document.getElementById("courierPdaHud")?.textContent ?? ""}`;
+        const toastMatch = pdaToast.match(/M\d{2}/);
+        const toastLabel = toastMatch ? toastMatch[0] : "M19";
+        for (const v of this.stopVisuals.values()) {
+          if (v.archetype !== "smart_locker") continue;
+          const openLbl = v.root.metadata?.openLockerDoorLabel as string | undefined;
+          const closedLbls = (v.root.metadata?.closedLockerLabels as string[] | undefined) ?? [];
+          if (openLbl === toastLabel && !closedLbls.includes(toastLabel)) {
+            openLockerDoorLabelMatchesToast = true;
+          }
+        }
+        // 9. M4.0: CVS visible parked scooters & entrance pedestrian in active camera frustum
         const ls = this.ensureLivingStreetscape();
+        let cvsVisibleScooterAndPedestrianInFrustum = 0;
+        const cam = this.scene.activeCamera;
+        const cvsStop = this.stops.find((s) => s.archetype === "cvs");
+        if (ls && cam && cvsStop) {
+          cam.getViewMatrix(true);
+          cam.getProjectionMatrix(true);
+          const inFrustum = (wx: number, wy: number, wz: number) => {
+            const p = cam.getForwardRay().direction;
+            const dx = wx - cam.position.x, dy = wy - cam.position.y, dz = wz - cam.position.z;
+            const d = Math.hypot(dx, dy, dz);
+            if (d < 0.5 || d > 28) return false;
+            const dot = (dx * p.x + dy * p.y + dz * p.z) / d;
+            return dot > Math.cos(Math.max(0.5, cam.fov * 0.85));
+          };
+          for (const sc of ls.parkedScooters) {
+            if (Math.hypot(sc.x - cvsStop.position.x, sc.z - cvsStop.position.z) <= 8.5 && inFrustum(sc.x, sc.y + 0.5, sc.z)) {
+              cvsVisibleScooterAndPedestrianInFrustum++;
+            }
+          }
+          for (const ped of ls.pedestrians) {
+            if (Math.hypot(ped.x - cvsStop.position.x, ped.z - cvsStop.position.z) <= 8.5 && inFrustum(ped.x, ped.y + 1.0, ped.z)) {
+              cvsVisibleScooterAndPedestrianInFrustum++;
+            }
+          }
+        }
+        // 10. M4.0: Mid-ground oncoming hero traffic longitudinal distance ahead
+        const oncomingTrafficHeroDistanceM = ls
+          ? ls.oncomingHeroDistanceM(this.truck.x, this.truck.z, Math.sin(this.truck.yaw), Math.cos(this.truck.yaw))
+          : 999;
         return {
           inactiveRoadsidePlinthsVisibleOnHighway,
           unmappedBlankSignboardMeshes,
@@ -1835,6 +1893,9 @@ export class CourierManager {
           instancedParkedScooterCount: ls?.parkedScooters.length ?? 0,
           pedestrianFigureCount: ls?.pedestrians.length ?? 0,
           ambientTrafficMinPlayerClearanceM: ls?.minTrafficClearanceM(this.truck.x, this.truck.z) ?? 999,
+          openLockerDoorLabelMatchesToast,
+          cvsVisibleScooterAndPedestrianInFrustum,
+          oncomingTrafficHeroDistanceM,
         };
       },
       state: () => ({

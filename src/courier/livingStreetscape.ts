@@ -24,6 +24,7 @@ import {
   Vector3,
 } from "@babylonjs/core";
 import type { World } from "../world";
+import { getContactBlobMaterial } from "../textures";
 import { M3WorldAtlas } from "./m3WorldAtlas.ts";
 
 export interface ParkedScooterSpec {
@@ -147,6 +148,19 @@ export class LivingStreetscapeSystem {
   readonly trafficAgents: SplineTrafficAgent[] = [];
   readonly agentWorldXZ: { x: number; z: number }[] = [];
   readonly pedestrians: PedestrianSpec[] = [];
+  private readonly pedMatBuf: Float32Array;
+  private cvsWalker: {
+    index: number;
+    baseX: number;
+    baseY: number;
+    baseZ: number;
+    axisX: number;
+    axisZ: number;
+    yawFwd: number;
+    yawBack: number;
+    phase: number;
+  } | null = null;
+  readonly contactAoMesh: Mesh;
 
   private readonly world: World;
   private readonly trafficMatBuf: Float32Array;
@@ -295,12 +309,12 @@ export class LivingStreetscapeSystem {
       const vy = st.visualYawRad;
       const wfx = -Math.sin(vy), wfz = -Math.cos(vy);
       const wrx = Math.cos(vy), wrz = -Math.sin(vy);
-      // At `cvs`, park scooters cleanly along the street curb (never tucked behind the white store pillar!).
+      // M4.0: At `cvs`, park 2 scooters visibly inside the right-side painted `機車格` (`lat=+4.28/+5.02, fwd=1.05`)!
       const offsets: readonly [number, number][] =
         st.archetype === "toutian" || st.archetype === "guard_lobby"
           ? [[-5.6, 2.8], [-4.5, 2.8], [5.0, 2.8], [6.1, 2.8]]
           : st.archetype === "cvs"
-            ? [[-5.6, -1.6], [-4.5, -1.6], [6.4, -1.6]]
+            ? [[4.28, 0.85], [5.02, 1.25], [-5.6, -1.6]]
             : [[-5.4, 2.4], [-4.3, 2.4], [5.2, 2.4]];
       for (const [lat, fwd] of offsets) {
         this.parkedScooters.push({
@@ -351,6 +365,17 @@ export class LivingStreetscapeSystem {
     cGlass.position.set(0, 1.24, -0.16);
     cGlass.bakeCurrentTransformIntoVertices();
     carParts.push(cGlass);
+    // M4.0: Warm lit oncoming headlamps + red tail lamps on ambient spline traffic (+0 extra draws/mats)
+    for (const hx of [-0.62, 0.62] as const) {
+      const hl = vtx(MeshBuilder.CreateBox(`ls_chl_${hx}`, { width: 0.28, height: 0.14, depth: 0.08 }, scene), "#FFF6D1");
+      hl.position.set(hx, 0.72, 2.04);
+      hl.bakeCurrentTransformIntoVertices();
+      carParts.push(hl);
+      const tl = vtx(MeshBuilder.CreateBox(`ls_ctl_${hx}`, { width: 0.26, height: 0.12, depth: 0.08 }, scene), "#EF4444");
+      tl.position.set(hx, 0.74, -2.04);
+      tl.bakeCurrentTransformIntoVertices();
+      carParts.push(tl);
+    }
     for (const sx of [-0.78, 0.78] as const) {
       for (const sz of [-1.25, 1.25] as const) {
         const w = vtx(MeshBuilder.CreateCylinder(`ls_cw_${sx}_${sz}`, { diameter: 0.62, height: 0.22, tessellation: 10 }, scene), "#1B1F23");
@@ -367,8 +392,8 @@ export class LivingStreetscapeSystem {
     this.ambientTrafficMesh.alwaysSelectAsActiveMesh = true;
 
     this.trafficAgents.push(
-      // Both TA11 agents strictly in the OPPOSITE (left) oncoming lane ahead of player (`u=0.45`)!
-      { edgeId: "e_ta11_yanliao_fengbin", s: 645, dir: -1, speedMps: 14.0, laneOffsetM: -2.05, colorHex: "#E2E8F0", scale: [1.0, 1.0, 1.0] },
+      // M4.0: Both TA11 agents strictly in the OPPOSITE (left) oncoming lane ahead of player (`u=0.45`)!
+      { edgeId: "e_ta11_yanliao_fengbin", s: 392, dir: -1, speedMps: 9.0, laneOffsetM: -2.05, colorHex: "#E2E8F0", scale: [1.0, 1.0, 1.0] },
       { edgeId: "e_ta11_yanliao_fengbin", s: 545, dir: -1, speedMps: 12.5, laneOffsetM: -2.05, colorHex: "#2563EB", scale: [0.95, 0.92, 0.98] },
       // Corridor traffic near 光復 & CVS street
       { edgeId: "e_ta9_guangfu_ruisui", s: 120, dir: 1, speedMps: 11.5, laneOffsetM: 2.05, colorHex: "#F59E0B", scale: [0.98, 1.05, 1.0] },
@@ -487,20 +512,19 @@ export class LivingStreetscapeSystem {
       const vy = st.visualYawRad;
       const wfx = -Math.sin(vy), wfz = -Math.cos(vy);
       const wrx = Math.cos(vy), wrz = -Math.sin(vy);
-      // Place depot figure clearly in front of the `花蓮山貓營業所` bay (`lat=-1.6, fwd=-1.3`) — NEVER behind any van roof!
-      // Place guard cleanly beside the `警衛管理室` window & glazed lobby door (`lat=1.65, fwd=-0.35`)!
-      // Place CVS clerk visibly near the glazed `8-TWELVE` doorway!
+      // M4.0: Step `toutian` recipient ~0.6 m forward onto clear bright porch tile!
+      // Place CVS clerk visibly across the glazed `8-TWELVE` front entrance walkway!
       const lat =
         st.archetype === "depot" ? -1.6 :
-        st.archetype === "toutian" ? -0.35 :
+        st.archetype === "toutian" ? 0.35 :
         st.archetype === "guard_lobby" ? 1.65 :
-        st.archetype === "cvs" ? 0.55 :
+        st.archetype === "cvs" ? 2.85 :
         1.8;
       const fwd =
         st.archetype === "depot" ? -1.3 :
-        st.archetype === "toutian" ? 1.85 :
+        st.archetype === "toutian" ? 1.15 :
         st.archetype === "guard_lobby" ? -0.35 :
-        st.archetype === "cvs" ? -0.6 :
+        st.archetype === "cvs" ? 2.25 :
         1.6;
       const px = st.position.x + wrx * lat + wfx * fwd;
       const pz = st.position.z + wrz * lat + wfz * fwd;
@@ -523,20 +547,34 @@ export class LivingStreetscapeSystem {
         handoffProps.push(box);
       }
     });
-    // Extra strolling customer near `8-TWELVE` curb apron
+    // M4.0: Extra strolling customer routed visibly across the glazed `8-TWELVE` front entrance walkway
     const cvsStop = stops.find((s) => s.archetype === "cvs");
     if (cvsStop) {
       const vy = cvsStop.visualYawRad;
       const wfx = -Math.sin(vy), wfz = -Math.cos(vy), wrx = Math.cos(vy), wrz = -Math.sin(vy);
+      const wx = cvsStop.position.x + wrx * 1.45 + wfx * 2.55;
+      const wz = cvsStop.position.z + wrz * 1.45 + wfz * 2.55;
+      this.cvsWalker = {
+        index: this.pedestrians.length,
+        baseX: wx,
+        baseY: cvsStop.position.y,
+        baseZ: wz,
+        axisX: wrx,
+        axisZ: wrz,
+        yawFwd: vy + Math.PI * 0.5,
+        yawBack: vy - Math.PI * 0.5,
+        phase: 0.4,
+      };
       this.pedestrians.push({
-        x: cvsStop.position.x - wrx * 3.4 + wfx * -1.4,
+        x: wx,
         y: cvsStop.position.y,
-        z: cvsStop.position.z - wrz * 3.4 + wfz * -1.4,
-        yaw: vy + Math.PI * 0.65,
-        shirtHex: "#E0F2FE",
+        z: wz,
+        yaw: vy + Math.PI * 0.5,
+        shirtHex: "#0284C7",
       });
     }
-    const pMatBuf = new Float32Array(this.pedestrians.length * 16);
+    this.pedMatBuf = new Float32Array(this.pedestrians.length * 16);
+    const pMatBuf = this.pedMatBuf;
     const pColBuf = new Float32Array(this.pedestrians.length * 4);
     this.pedestrians.forEach((ped, i) => {
       this.tmpPos.set(ped.x, ped.y, ped.z);
@@ -553,7 +591,7 @@ export class LivingStreetscapeSystem {
     this.pedShirtsMesh.thinInstanceSetBuffer("matrix", pMatBuf, 16, false);
     this.pedShirtsMesh.thinInstanceSetBuffer("color", pColBuf, 4, false);
     this.pedShirtsMesh.thinInstanceCount = this.pedestrians.length;
-    this.pedDetailsMesh.thinInstanceSetBuffer("matrix", pMatBuf.slice(), 16, false);
+    this.pedDetailsMesh.thinInstanceSetBuffer("matrix", pMatBuf, 16, false);
     this.pedDetailsMesh.thinInstanceCount = this.pedestrians.length;
 
     this.handoffPropMesh = mergeSafely(
@@ -563,6 +601,32 @@ export class LivingStreetscapeSystem {
     this.handoffPropMesh.material = sharedTrimMat;
     this.handoffPropMesh.parent = this.root;
     this.handoffPropMesh.isPickable = false;
+
+    // M4.0: Soft circular contact-AO blobs under parked scooter tires & pedestrian shoes (1 thin-instanced draw, +0 mats!)
+    this.contactAoMesh = MeshBuilder.CreateGround("m3_pedScooterContactAo", { width: 1, height: 1 }, scene);
+    this.contactAoMesh.material = getContactBlobMaterial(scene);
+    this.contactAoMesh.parent = this.root;
+    this.contactAoMesh.isPickable = false;
+    this.contactAoMesh.receiveShadows = false;
+    const aoCount = this.parkedScooters.length + this.pedestrians.length;
+    const aoBuf = new Float32Array(aoCount * 16);
+    let aoIdx = 0;
+    for (const sc of this.parkedScooters) {
+      this.tmpPos.set(sc.x, sc.y + 0.015, sc.z);
+      this.tmpScale.set(0.68, 1, 1.55);
+      Quaternion.RotationYawPitchRollToRef(sc.yaw, 0, 0, this.tmpQuat);
+      Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
+      this.tmpMat.copyToArray(aoBuf, aoIdx++ * 16);
+    }
+    for (const ped of this.pedestrians) {
+      this.tmpPos.set(ped.x, ped.y + 0.012, ped.z);
+      this.tmpScale.set(0.56, 1, 0.56);
+      this.tmpQuat.set(0, 0, 0, 1);
+      Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
+      this.tmpMat.copyToArray(aoBuf, aoIdx++ * 16);
+    }
+    this.contactAoMesh.thinInstanceSetBuffer("matrix", aoBuf, 16, false);
+    this.contactAoMesh.thinInstanceCount = aoCount;
 
     // -----------------------------------------------------------------------
     // 4. East-Taiwan `營業所` Yard Kit + Upgraded Town Ace Commercial Fleet Bays
@@ -584,12 +648,32 @@ export class LivingStreetscapeSystem {
     bRoof.bakeCurrentTransformIntoVertices();
     fvBodyParts.push(bRoof);
 
-    // Untinted trim: blue-tinted windshield + side glass, dark bumper & grille, headlights, livery stripe, wheel arches & silver stamped-steel rims!
-    const bWin = vtx(MeshBuilder.CreateBox("ls_fvWin", { width: 1.50, height: 0.48, depth: 0.06 }, scene), "#3B556E");
-    bWin.position.set(0, 1.46, 1.68);
+    // M4.0: Glazed windshield w/ sky-reflection diagonal bands, rubber frame & wipers (+0 extra draws/mats!)
+    const bWinFrame = vtx(MeshBuilder.CreateBox("ls_fvWinFrm", { width: 1.54, height: 0.52, depth: 0.05 }, scene), "#1E293B");
+    bWinFrame.position.set(0, 1.46, 1.66);
+    bWinFrame.rotation.x = -0.28;
+    bWinFrame.bakeCurrentTransformIntoVertices();
+    fvTrimParts.push(bWinFrame);
+    const bWin = vtx(MeshBuilder.CreateBox("ls_fvWin", { width: 1.44, height: 0.44, depth: 0.058 }, scene), "#6086A8");
+    bWin.position.set(0, 1.46, 1.675);
     bWin.rotation.x = -0.28;
     bWin.bakeCurrentTransformIntoVertices();
     fvTrimParts.push(bWin);
+    for (const rx of [-0.36, 0.24] as const) {
+      const sheen = vtx(MeshBuilder.CreateBox(`ls_fvSheen_${rx}`, { width: 0.14, height: 0.40, depth: 0.064 }, scene), "#CBE4F6");
+      sheen.position.set(rx, 1.46, 1.682);
+      sheen.rotation.x = -0.28;
+      sheen.rotation.z = -0.45;
+      sheen.bakeCurrentTransformIntoVertices();
+      fvTrimParts.push(sheen);
+    }
+    for (const wx of [-0.32, 0.28] as const) {
+      const wip = vtx(MeshBuilder.CreateBox(`ls_fvWip_${wx}`, { width: 0.36, height: 0.025, depth: 0.03 }, scene), "#0F172A");
+      wip.position.set(wx, 1.29, 1.75);
+      wip.rotation.z = 0.08;
+      wip.bakeCurrentTransformIntoVertices();
+      fvTrimParts.push(wip);
+    }
     for (const sx of [-0.82, 0.82] as const) {
       const sw = vtx(MeshBuilder.CreateBox(`ls_fvSw_${sx}`, { width: 0.03, height: 0.44, depth: 0.72 }, scene), "#3B556E");
       sw.position.set(sx, 1.45, 1.24);
@@ -690,6 +774,20 @@ export class LivingStreetscapeSystem {
         ln.position.set(mx, 0.018, -4.6);
         yParts.push(ln);
       }
+      // M4.0: Low industrial perimeter curb + steel fence rails along dark earthen back wall behind depot
+      const backCurb = vtx(MeshBuilder.CreateBox("yd_backCurb", { width: 15.6, height: 0.42, depth: 0.28 }, scene), "#94A3B8");
+      backCurb.position.set(-4.6, 0.21, 2.25);
+      yParts.push(backCurb);
+      for (const ry of [0.85, 1.38] as const) {
+        const rail = vtx(MeshBuilder.CreateBox(`yd_backRail_${ry}`, { width: 15.6, height: 0.06, depth: 0.06 }, scene), "#64748B");
+        rail.position.set(-4.6, ry, 2.25);
+        yParts.push(rail);
+      }
+      for (let fx = -12.2; fx <= 3.0; fx += 1.9) {
+        const fp = vtx(MeshBuilder.CreateBox(`yd_backPost_${fx}`, { width: 0.08, height: 1.45, depth: 0.08 }, scene), "#475569");
+        fp.position.set(fx, 0.725, 2.25);
+        yParts.push(fp);
+      }
       const yardMerged = mergeSafely(yParts, `m3_yard_${st.stopId}`);
       yardMerged.material = sharedTrimMat;
       yardMerged.parent = node;
@@ -778,6 +876,59 @@ export class LivingStreetscapeSystem {
       this.tmpMat.copyToArray(this.trafficMatBuf, i * 16);
     }
     this.ambientTrafficMesh.thinInstanceBufferUpdated("matrix");
+
+    // Gently stroll CVS entrance customer across the glazed walkway (0 extra draws/mats)
+    if (this.cvsWalker && safeDt > 0) {
+      const w = this.cvsWalker;
+      w.phase += safeDt * 0.45;
+      const offset = Math.sin(w.phase) * 1.15;
+      const wx = w.baseX + w.axisX * offset;
+      const wz = w.baseZ + w.axisZ * offset;
+      const yaw = Math.cos(w.phase) >= 0 ? w.yawFwd : w.yawBack;
+      this.tmpPos.set(wx, w.baseY + 0.12, wz);
+      this.tmpScale.set(1, 1, 1);
+      Quaternion.RotationYawPitchRollToRef(yaw, 0, 0, this.tmpQuat);
+      Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
+      this.tmpMat.copyToArray(this.pedMatBuf, w.index * 16);
+      this.pedShirtsMesh.thinInstanceBufferUpdated("matrix");
+      this.pedDetailsMesh.thinInstanceBufferUpdated("matrix");
+      this.pedestrians[w.index] = { ...this.pedestrians[w.index]!, x: wx, z: wz, yaw };
+    }
+  }
+
+  /** M4.0: Stage the opposite-lane oncoming hero vehicle strictly ahead of player on `edgeId`. */
+  stageOncomingHero(edgeId: string, playerX: number, playerZ: number, aheadM = 26.0): number {
+    const edge = this.world.graph.getEdge(edgeId);
+    const agIdx = this.trafficAgents.findIndex((a) => a.edgeId === edgeId && a.dir === -1);
+    if (!edge || agIdx < 0) return -1;
+    // Find nearest edge s to player
+    let bestS = 0, bestD = Infinity;
+    for (let s = 0; s <= edge.length; s += 2) {
+      const smp = this.world.graph.sampleEdgeAtS(edge, s);
+      const d = Math.hypot(smp.x - playerX, smp.z - playerZ);
+      if (d < bestD) { bestD = d; bestS = s; }
+    }
+    const targetS = Math.max(14, Math.min(edge.length - 14, bestS + aheadM));
+    this.trafficAgents[agIdx]!.s = targetS;
+    this.stepTraffic(0);
+    return Number(Math.hypot(this.agentWorldXZ[agIdx]!.x - playerX, this.agentWorldXZ[agIdx]!.z - playerZ).toFixed(2));
+  }
+
+  /** Closest oncoming opposite-lane distance to player (meters). */
+  oncomingHeroDistanceM(playerX: number, playerZ: number, playerFwdX: number, playerFwdZ: number): number {
+    let best = 999;
+    for (let i = 0; i < this.trafficAgents.length; i++) {
+      const ag = this.trafficAgents[i]!;
+      const pt = this.agentWorldXZ[i]!;
+      const dx = pt.x - playerX;
+      const dz = pt.z - playerZ;
+      const fwdDot = dx * playerFwdX + dz * playerFwdZ;
+      if (fwdDot > 2.0 && ag.dir === -1) {
+        const d = Math.hypot(dx, dz);
+        if (d < best) best = d;
+      }
+    }
+    return Number(best.toFixed(2));
   }
 
   minTrafficClearanceM(playerX: number, playerZ: number): number {

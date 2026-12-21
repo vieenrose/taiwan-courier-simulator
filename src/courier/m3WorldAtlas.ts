@@ -96,6 +96,7 @@ function drawLockerBank(
   startNum: number,
   rows = 4,
   cols = 2,
+  openSlotLabel?: string,
 ): void {
   ctx.save();
   ctx.translate(ox, oy);
@@ -110,6 +111,21 @@ function drawLockerBank(
       const label = `${prefix}${String(slotNum).padStart(2, "0")}`;
       const x = c * cw;
       const y = r * ch;
+
+      if (openSlotLabel && label === openSlotLabel) {
+        // M4.0: Do NOT paint a duplicate closed door for the currently open cubby!
+        ctx.fillStyle = "#E2E8F0";
+        ctx.fillRect(x + 3, y + 3, cw - 6, ch - 6);
+        ctx.strokeStyle = "#94A3B8";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(x + 3, y + 3, cw - 6, ch - 6);
+        ctx.fillStyle = "#64748B";
+        ctx.font = "bold 18px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("已開門", x + cw * 0.5, y + ch * 0.5);
+        continue;
+      }
 
       // Subtle door recess border
       ctx.strokeStyle = borderHex;
@@ -191,28 +207,29 @@ function paintM3WorldAtlas(tex: DynamicTexture): void {
     ctx.restore();
   }
 
-  // 2. Active Locker Door Label `M19` [0..256, 192..256]
+  // 2. Active Locker Door Label `M19` [0..256, 192..256] (aspect-compensated for 0.62x0.42 door!)
   {
     ctx.save();
     ctx.translate(0, 192);
     ctx.fillStyle = "#FAF7F0";
     ctx.fillRect(0, 0, 256, 64);
     ctx.strokeStyle = "#F06423";
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 6;
     ctx.strokeRect(3, 3, 250, 58);
     ctx.fillStyle = "#F06423";
-    ctx.fillRect(14, 12, 108, 40);
+    ctx.fillRect(14, 10, 178, 44);
+    ctx.save();
+    ctx.translate(103, 33);
+    // Canvas strip is 4:1 while door mesh is 1.48:1 -> scale X by 2.4x so glyphs read 1:1 natural!
+    ctx.scale(2.4, 1.0);
     ctx.fillStyle = "#FFFFFF";
-    ctx.font = "bold 28px monospace";
+    ctx.font = "bold 30px monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("M19", 68, 33);
+    ctx.fillText("M19", 0, 0);
+    ctx.restore();
     ctx.fillStyle = "#475569";
     ctx.fillRect(216, 14, 18, 36);
-    ctx.fillStyle = "#94A3B8";
-    ctx.font = "bold 16px sans-serif";
-    ctx.textAlign = "left";
-    ctx.fillText("M 格", 134, 34);
     ctx.restore();
   }
 
@@ -417,11 +434,11 @@ function paintM3WorldAtlas(tex: DynamicTexture): void {
     ctx.restore();
   }
 
-  // 9. 4 Unique Smart-Locker Columns (ZERO duplicate A1–A8!)
+  // 9. 4 Unique Smart-Locker Columns (ZERO duplicate A1–A8 or closed M19!)
   drawLockerBank(ctx, 0, 512, 256, 512, "#F06423", "#C44A12", "#FFFFFF", "#C44A12", "L", 1, 4, 2);
   drawLockerBank(ctx, 256, 512, 256, 512, "#F7F4EE", "#D4CEC2", "#F06423", "#FFFFFF", "A", 1, 4, 2);
   drawLockerBank(ctx, 512, 512, 256, 512, "#F7F4EE", "#D4CEC2", "#F06423", "#FFFFFF", "B", 1, 4, 2);
-  drawLockerBank(ctx, 768, 512, 256, 512, "#F7F4EE", "#D4CEC2", "#0284C7", "#FFFFFF", "M", 13, 4, 2);
+  drawLockerBank(ctx, 768, 512, 256, 512, "#F7F4EE", "#D4CEC2", "#0284C7", "#FFFFFF", "M", 13, 4, 2, "M19");
 
   tex.update(true);
 }
@@ -485,6 +502,33 @@ export class M3WorldAtlas {
         const px = pos[i * 3]!;
         const py = pos[i * 3 + 1]!;
         const un = Math.max(0, Math.min(1, (px + w * 0.5) / w));
+        const vn = Math.max(0, Math.min(1, (py + h * 0.5) / h));
+        out[i * 2] = r.u0 + un * (r.u1 - r.u0);
+        out[i * 2 + 1] = r.vBot + vn * (r.vTop - r.vBot);
+      } else {
+        out[i * 2] = (r.u0 + r.u1) * 0.5;
+        out[i * 2 + 1] = (r.vBot + r.vTop) * 0.5;
+      }
+    }
+    mesh.setVerticesData("uv", out);
+    return mesh;
+  }
+
+  /** Map BOTH front (-Z) and back (+Z) faces upright to `regionId` (for swung-open locker doors). */
+  applyUvBothZ(mesh: Mesh, regionId: M3AtlasRegionId, w: number, h: number): Mesh {
+    const r = M3_ATLAS_RECTS[regionId];
+    const pos = mesh.getVerticesData("position");
+    const norm = mesh.getVerticesData("normal");
+    const uvs = mesh.getVerticesData("uv");
+    if (!pos || !norm || !uvs) return this.applyUv(mesh, regionId);
+    const out = new Float32Array(uvs.length);
+    for (let i = 0; i < pos.length / 3; i++) {
+      const nz = norm[i * 3 + 2]!;
+      if (Math.abs(nz) > 0.7) {
+        const px = pos[i * 3]!;
+        const py = pos[i * 3 + 1]!;
+        const unRaw = Math.max(0, Math.min(1, (px + w * 0.5) / w));
+        const un = nz > 0 ? 1 - unRaw : unRaw;
         const vn = Math.max(0, Math.min(1, (py + h * 0.5) / h));
         out[i * 2] = r.u0 + un * (r.u1 - r.u0);
         out[i * 2 + 1] = r.vBot + vn * (r.vTop - r.vBot);

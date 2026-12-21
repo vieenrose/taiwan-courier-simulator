@@ -325,25 +325,38 @@ export function buildCutAndCoverPortal(
       }
     }
     const acc: Acc = { pos, norm: Array.from(norm), uv: [], col, idx };
-    // low-poly broadleaf canopy clusters scattered across the rounded berm
-    const ico = (cx: number, cy: number, cz: number, rad: number, sy: number, rgb: [number, number, number]) => {
-      const rings = 3, sides = 7;
+    // M4.0: 3-lobe merged broadleaf crown with outward-bent hemispherical vertex normals,
+    // per-instance yaw & non-uniform scale jitter (0.75x–1.45x), and subtle luma variance (0.065–0.11).
+    const addLobe = (cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, rgb: [number, number, number]) => {
+      const rings = 4, sides = 8;
       const base = acc.pos.length / 3;
       for (let r = 0; r <= rings; r++) {
         const phi = (r / rings) * Math.PI;
-        const yv = Math.cos(phi) * rad * sy;
-        const rr = Math.sin(phi) * rad;
+        const yv = Math.cos(phi) * ry;
+        const sp = Math.sin(phi);
         for (let s = 0; s < sides; s++) {
           const th = (s / sides) * Math.PI * 2;
-          const px = cx + Math.cos(th) * rr, pz = cz + Math.sin(th) * rr;
-          acc.pos.push(px, cy + yv, pz);
-          // Upward-biased smooth spherical canopy normals so hillside trees catch warm sky bounce
-          const nx = Math.cos(th) * Math.sin(phi) * 0.72;
-          const ny = Math.max(0.28, Math.cos(phi) * 0.85 + 0.42);
-          const nz = Math.sin(th) * Math.sin(phi) * 0.72;
+          const ct = Math.cos(th), st = Math.sin(th);
+          // Slight organic edge ripple without breaking smooth normal continuity
+          const rip = 1.0 + 0.08 * Math.sin(th * 3 + phi * 2.1);
+          const px = cx + ct * sp * rx * rip;
+          const py = cy + yv * rip;
+          const pz = cz + st * sp * rz * rip;
+          acc.pos.push(px, py, pz);
+          // Outward-bent hemispherical normals biased upward for soft broadleaf shading
+          const nx = ct * sp * 0.84;
+          const ny = Math.max(0.32, Math.cos(phi) * 0.78 + 0.46);
+          const nz = st * sp * 0.84;
           const nl = Math.hypot(nx, ny, nz) || 1;
           acc.norm.push(nx / nl, ny / nl, nz / nl);
-          acc.col.push(rgb[0], rgb[1], rgb[2], 1);
+          // Subtle canopy AO: slightly cooler/darker underside, brighter sunlit top dome
+          const ao = 0.78 + 0.28 * Math.max(0, Math.cos(phi) * 0.5 + 0.5);
+          acc.col.push(
+            Math.min(1, rgb[0] * ao),
+            Math.min(1, rgb[1] * ao),
+            Math.min(1, rgb[2] * ao),
+            1,
+          );
         }
       }
       for (let r = 0; r < rings; r++) {
@@ -355,7 +368,38 @@ export function buildCutAndCoverPortal(
         }
       }
     };
-    const treeCount = 300;
+    const addBroadleafCrown = (
+      cx: number,
+      cy: number,
+      cz: number,
+      baseRad: number,
+      yaw: number,
+      scaleXZ: number,
+      scaleY: number,
+      rgb: [number, number, number],
+    ) => {
+      const rMain = baseRad * scaleXZ;
+      const hMain = baseRad * scaleY * 0.82;
+      addLobe(cx, cy + hMain * 0.28, cz, rMain, hMain, rMain * 0.94, rgb);
+      // 2 asymmetric flanking broadleaf lobes for natural multi-lobe silhouette
+      for (let li = 0; li < 2; li++) {
+        const ang = yaw + li * 2.45 + (rand() - 0.5) * 0.65;
+        const off = rMain * (0.48 + rand() * 0.22);
+        const lr = rMain * (0.62 + rand() * 0.24);
+        const lh = hMain * (0.58 + rand() * 0.24);
+        const shade = li === 0 ? 0.94 : 1.07;
+        addLobe(
+          cx + Math.cos(ang) * off,
+          cy + hMain * (li === 0 ? 0.08 : 0.16),
+          cz + Math.sin(ang) * off,
+          lr,
+          lh,
+          lr * (0.86 + rand() * 0.24),
+          [rgb[0] * shade, rgb[1] * shade, rgb[2] * shade],
+        );
+      }
+    };
+    const treeCount = 220;
     for (let ti = 0; ti < treeCount; ti++) {
       const rr = 0.28 + 0.68 * Math.pow(rand(), 0.72);
       const biF = rand() * (NB - 1);
@@ -376,21 +420,24 @@ export function buildCutAndCoverPortal(
       const uLocal = (center[0] - x) * UX + (center[2] - z) * UZ;
       const vLocal = (center[0] - x) * VX + (center[2] - z) * VZ;
       if (Math.abs(uLocal) < 10.5 && vLocal < 7 && center[1] - y < 9.5) continue;
-      const rad = 1.35 + rand() * 1.9;
-      const sy = 0.95 + rand() * 0.45;
-      // Rich deep subtropical forest-green chroma (avoid #050a04 black crush in hillside shadow!)
-      const gcol = 0.30 + rand() * 0.16;
-      const rgb: [number, number, number] = [0.13 + rand() * 0.06, gcol, 0.095 + rand() * 0.05];
-      ico(center[0], center[1] + rad * 0.45, center[2], rad, sy, rgb);
+      const baseRad = 1.55 + rand() * 0.95;
+      const scaleXZ = 0.75 + rand() * 0.70; // 0.75x–1.45x non-uniform jitter
+      const scaleY = 0.75 + rand() * 0.65;
+      const yaw = rand() * Math.PI * 2;
+      // Subtle vertex-color luma variance (0.065–0.11 effective bounce floor) in lush broadleaf green
+      const gcol = 0.34 + rand() * 0.16;
+      const rgb: [number, number, number] = [0.16 + rand() * 0.06, gcol, 0.11 + rand() * 0.05];
+      addBroadleafCrown(center[0], center[1] + baseRad * 0.32, center[2], baseRad, yaw, scaleXZ, scaleY, rgb);
     }
     const forestMat = MaterialRegistry.forScene(scene).getOrCreate("p16PortalForestMat", () => {
       const m = new StandardMaterial("p16PortalForestMat", scene);
-      m.diffuseColor = new Color3(0.72, 0.78, 0.64);
+      m.diffuseColor = new Color3(0.76, 0.82, 0.66);
       m.specularColor = Color3.Black();
       m.specularPower = 1;
       // Warm hemispheric sky-ground foliage bounce so shadowed ridge crowns stay >= 0.06 luma
-      m.emissiveColor = new Color3(0.055, 0.105, 0.048);
-      m.ambientColor = new Color3(0.32, 0.40, 0.28);
+      m.emissiveColor = new Color3(0.068, 0.115, 0.056);
+      m.ambientColor = new Color3(0.36, 0.44, 0.30);
+      m.fogEnabled = true; // blend naturally with Scene.FOGMODE_EXP2 valley haze
       m.backFaceCulling = false;
       m.maxSimultaneousLights = 4;
       return m;

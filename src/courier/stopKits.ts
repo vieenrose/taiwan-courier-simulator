@@ -1192,6 +1192,13 @@ export class ModularCourierStopKits {
           ...(root.metadata ?? {}),
           lockerBankLabels: ["L01-L08", "A01-A08", "M13-M20", "B01-B08"],
           activeCubbyLabel: "M19",
+          openLockerDoorLabel: "M19",
+          closedLockerLabels: [
+            "L01", "L02", "L03", "L04", "L05", "L06", "L07", "L08",
+            "A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08",
+            "M13", "M14", "M15", "M16", "M17", "M18", "M20",
+            "B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08",
+          ],
           duplicateLockerSlotLabels: 0,
         };
       }
@@ -1260,11 +1267,12 @@ export class ModularCourierStopKits {
         applyCraftTileFrontZ(activeLockerDoorMesh, "locker_jade", cubW, cubH);
         activeLockerDoorMesh.material = this.sharedKitMat;
       } else {
-        this.m3Atlas.applyUvFrontZ(activeLockerDoorMesh, "locker_door_M19", cubW, cubH);
+        // M4.0: Label BOTH outer & inner door faces clearly with `M19` matching live PDA toast!
+        this.m3Atlas.applyUvBothZ(activeLockerDoorMesh, "locker_door_M19", cubW, cubH);
         activeLockerDoorMesh.material = this.m3Atlas.material;
       }
       activeLockerDoorMesh.parent = lockerDoorPivot;
-      lockerDoorPivot.rotation.y = -1.32; // OUTWARD swing revealing lit 3D cubby & parcel!
+      lockerDoorPivot.rotation.y = -1.18; // OUTWARD swing (< -1.10 rad) revealing lit cubby & legible M19 label!
 
       // Soft ~8–10 cm floor-wall contact AO strip directly beneath locker kickplates & kiosk!
       aoPatches.push([2.42, 0.125, 1.50, 0.98, 0.82]);
@@ -1469,9 +1477,11 @@ export class ModularCourierStopKits {
       counter.position.set(-1.2, 1.18, -0.78);
       applyCraftTile(counter, "shoe_louver");
       parts.push(counter);
-      const windowGlow = MeshBuilder.CreateBox("gl_win", { width: 1.85, height: 0.96, depth: 0.06 }, this.scene);
-      windowGlow.position.set(-1.2, 1.75, -0.52);
-      glowParts.push(windowGlow);
+      // M4.0: Glazed architectural guardhouse counter window (replaces flat solid white box!)
+      const windowGlazed = MeshBuilder.CreateBox("gl_win", { width: 1.85, height: 0.96, depth: 0.06 }, this.scene);
+      windowGlazed.position.set(-1.2, 1.75, -0.52);
+      applyCraftTileFrontZ(windowGlazed, "window_grille", 1.85, 0.96);
+      parts.push(windowGlazed);
       const intercom = MeshBuilder.CreateBox("gl_intercom", { width: 0.38, height: 0.58, depth: 0.12 }, this.scene);
       intercom.position.set(1.72, 1.42, 1.18);
       applyCraftTileFrontZ(intercom, "kiosk_front", 0.38, 0.58);
@@ -1564,6 +1574,19 @@ export class ModularCourierStopKits {
       applyCraftTile(counterBand, "locker_orange");
       parts.push(counterBand);
 
+      // M4.0: Painted white `機車格` scooter parking bay on right side of `8-TWELVE 便利通` (+0 mats, +0 extra draws!)
+      const cvsMbX = 4.65, cvsMbZ = -1.05, cvsMbW = 1.65, cvsMbD = 2.10, cvsMbY = 0.018;
+      const cmb1 = MeshBuilder.CreateBox("cvs_mb_f", { width: cvsMbW, height: 0.02, depth: 0.09 }, this.scene);
+      cmb1.position.set(cvsMbX, cvsMbY, cvsMbZ - cvsMbD * 0.5); glowParts.push(cmb1);
+      const cmb2 = MeshBuilder.CreateBox("cvs_mb_b", { width: cvsMbW, height: 0.02, depth: 0.09 }, this.scene);
+      cmb2.position.set(cvsMbX, cvsMbY, cvsMbZ + cvsMbD * 0.5); glowParts.push(cmb2);
+      const cmb3 = MeshBuilder.CreateBox("cvs_mb_l", { width: 0.09, height: 0.02, depth: cvsMbD }, this.scene);
+      cmb3.position.set(cvsMbX - cvsMbW * 0.5, cvsMbY, cvsMbZ); glowParts.push(cmb3);
+      const cmb4 = MeshBuilder.CreateBox("cvs_mb_r", { width: 0.09, height: 0.02, depth: cvsMbD }, this.scene);
+      cmb4.position.set(cvsMbX + cvsMbW * 0.5, cvsMbY, cvsMbZ); glowParts.push(cmb4);
+      const cmbDiv = MeshBuilder.CreateBox("cvs_mb_div", { width: 0.07, height: 0.02, depth: cvsMbD }, this.scene);
+      cmbDiv.position.set(cvsMbX, cvsMbY, cvsMbZ); glowParts.push(cmbDiv);
+
       this.buildParcelCartonCluster(root, 1.4, 0.12, 0.55, 3, true);
       aoPatches.push([-1.1, 0.125, 0.92, 2.9, 0.88]);
       aoPatches.push([1.86, 0.125, 0.55, 1.5, 0.62]);
@@ -1655,8 +1678,8 @@ export class ModularCourierStopKits {
       pdaLaserCone: null,
       setLockerDoorOpen(openRatio01: number) {
         if (lockerDoorPivot) {
-          // M2.0 P0 Fix: NEGATIVE Y rotation swings door OUTWARD into the room!
-          lockerDoorPivot.rotation.y = -Math.max(0, Math.min(1, openRatio01)) * 1.32;
+          // M2.0/M4.0: NEGATIVE Y rotation swings door OUTWARD revealing lit cubby & M19 badge!
+          lockerDoorPivot.rotation.y = -Math.max(0, Math.min(1, openRatio01)) * 1.18;
         }
       },
       dispose() {
