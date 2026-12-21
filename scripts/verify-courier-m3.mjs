@@ -339,10 +339,17 @@ try {
     t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
     const vy = c.stops()[6].visualYawRad;
     const wfx = -Math.sin(vy), wfz = -Math.cos(vy), wrx = Math.cos(vy), wrz = -Math.sin(vy);
+    // Shift parked van left ~2.5 m so BOTH van AND full uniformed 警衛 guard stand side-by-side unobstructed!
+    const vx = st.position.x + wfx * 4.2 - wrx * 2.55;
+    const vz = st.position.z + wfz * 4.2 - wrz * 2.55;
+    t.truck.physics.setPose(vx, vz, st.roadYawRad, () => st.position.y, true);
+    t.truck.x = vx; t.truck.y = st.position.y; t.truck.z = vz;
+    t.truck.tractorRoot.position.set(vx, st.position.y + 0.12, vz);
+    t.truck.tractorRoot.rotation.set(0, st.roadYawRad, 0);
     c.forceParkingAlert('loading_bay', true, 12, 'compact_van');
     t.setCamOverride(
-      st.position.x + wfx * 12.6 + wrx * 4.5, st.position.y + 3.1, st.position.z + wfz * 12.6 + wrz * 4.5,
-      st.position.x + wrx * 0.6, st.position.y + 2.2, st.position.z + wrz * 0.6,
+      st.position.x + wfx * 12.2 + wrx * 3.8, st.position.y + 2.85, st.position.z + wfz * 12.2 + wrz * 3.8,
+      st.position.x + wrx * 0.25, st.position.y + 1.9, st.position.z + wrz * 0.25,
       0.98,
     );
   })()`);
@@ -378,7 +385,7 @@ try {
     c.activateMissionM2('M2_TA30_YUCHANG_COLDCHAIN', 20261222);
     c.setFleetTier('TIER_2B_REEFER_DUAL');
     c.teleportToStop(4);
-    c.setDoor('rear_tailgate', 0.35); // slightly ajar so left-side 山貓宅急送 logo stays unobstructed!
+    c.setDoor('rear_tailgate', 0.90); // outward-swinging barn doors reveal clean white FRP cargo interior + unobstructed 山貓 decal!
     c.setTailLiftImmediate('LOWERED_GROUND');
     c.deployRollCages(2, true);
     c.forceParkingAlert('cvs_lot', true, 12, 'compact_van');
@@ -427,6 +434,7 @@ try {
   check("activeAmbientTrafficCount >= 4", audits.activeAmbientTrafficCount >= 4, `got=${audits.activeAmbientTrafficCount}`);
   check("instancedParkedScooterCount >= 12", audits.instancedParkedScooterCount >= 12, `got=${audits.instancedParkedScooterCount}`);
   check("pedestrianFigureCount >= 6", audits.pedestrianFigureCount >= 6, `got=${audits.pedestrianFigureCount}`);
+  check("ambientTrafficMinPlayerClearanceM >= 4.0", audits.ambientTrafficMinPlayerClearanceM >= 4.0, `got=${audits.ambientTrafficMinPlayerClearanceM}m`);
 
   // 7) m3-ta30-yuchang-headlights-foliage-fix.jpg — 玉長隧道 approach, rich green foliage, parapets, lit tail lamps + headlight cone
   await ev(`(() => {
@@ -462,9 +470,10 @@ try {
     t.setWetness(0);
     c.setFleetTier('TIER_2B_REEFER_DUAL');
     c.setManifestCollapsed(false);
+    // Clean high-rating shift (>= 4.5 / 5.0 stars) -> unlocks next carrier fixed-wave contract!
     c.m3Career.completeCodHandoff('STOP-M3-BONUS', 1350, 100, 4, 1);
     c.m3Career.remitCod(1440);
-    c.m3Career.tickWear(62, 1);
+    c.m3Career.tickWear(48, 0);
     c.m3Career.showCareerSettlement();
     const st = c.teleportToStop(6);
     const vy = c.stops()[6].visualYawRad;

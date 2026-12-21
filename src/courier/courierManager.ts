@@ -1576,17 +1576,29 @@ export class CourierManager {
           return res;
         },
         showCareerSettlement: () => {
+          const preShift = this.careerState.activeShift;
+          const onTimeRatio = preShift && preShift.completedStops > 0
+            ? preShift.onTimeStops / preShift.completedStops
+            : 1;
+          const penaltyStars = preShift
+            ? preShift.unauthorizedSkipCount * 0.6 + preShift.parcelDamageCount * 0.5 + (preShift.coldChainBreach ? 0.8 : 0)
+            : 0;
           const res = stepCareerEvent(this.careerState, { type: "SHIFT_SETTLED", actualShiftHours: 3.2 });
           if (!res.ok) return res;
           this.careerState = res.state;
           const entry = res.state.ledgerHistory[res.state.ledgerHistory.length - 1]!;
           const rep = res.state.carrierReputations[entry.carrierId];
           const veh = getActiveVehicle(res.state);
+          const codPenalty = entry.withheldByCodNtd > 0 ? 0.6 : 0;
+          const shiftStars = Math.max(1.0, Math.min(5.0, Number((onTimeRatio * 5.0 - penaltyStars - codPenalty).toFixed(2))));
+          const unlockLine = entry.withheldByCodNtd === 0 && (rep.reputation >= 45 || shiftStars >= 4.5)
+            ? { labelZh: "下一階解鎖 / 新合約", valueZh: `已解鎖新合約：${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw} ${rep.slaTier} 固定波次 ✓`, color: "#1b7a57" }
+            : { labelZh: "下一階解鎖", valueZh: "T1 廂車合約（需見習升等 Rank 2 · NT$ 18,000）", color: "#0f766e" };
           this.settlement = null;
           this.settlementOverride = {
             titleZh: "生涯班次結算與聲望單（M3）",
             subtitleZh: `${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw} · ${DRIVER_RANK_TITLES_ZHTW[res.state.driverRank]} · 第 ${entry.dayIndex} 日`,
-            starsAvg: Math.min(5, Math.max(1, rep.reputation / 20)),
+            starsAvg: shiftStars,
             lines: [
               { labelZh: "配送件數與激增總報酬", valueZh: formatNtdZhTw(entry.grossAdjustedPayoutNtd) },
               { labelZh: "租賃／分期固定費用", valueZh: `- ${formatNtdZhTw(entry.leaseOrFinanceDeductionNtd)}`, color: "#475569" },
@@ -1594,6 +1606,7 @@ export class CourierManager {
               { labelZh: "COD 代收帳務狀態", valueZh: entry.withheldByCodNtd > 0 ? `凍結 ${formatNtdZhTw(entry.withheldByCodNtd)}` : "全數結清 ✓", color: entry.withheldByCodNtd > 0 ? "#b83227" : "#1b7a57" },
               { labelZh: `承運商聲望（${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw}）`, valueZh: `${Math.round(rep.reputation)} / 100 (${rep.slaTier})`, color: "#0369a1" },
               { labelZh: `車況耗損（${veh.plateNumber}）`, valueZh: `胎紋 ${Math.round(veh.tireHealth01 * 100)}% · 煞車 ${Math.round(veh.brakeHealth01 * 100)}%`, color: "#475569" },
+              unlockLine,
             ],
             netPayoutNtd: entry.netCalculatedNtd,
           };
@@ -1821,6 +1834,7 @@ export class CourierManager {
           activeAmbientTrafficCount: ls?.trafficAgents.length ?? 0,
           instancedParkedScooterCount: ls?.parkedScooters.length ?? 0,
           pedestrianFigureCount: ls?.pedestrians.length ?? 0,
+          ambientTrafficMinPlayerClearanceM: ls?.minTrafficClearanceM(this.truck.x, this.truck.z) ?? 999,
         };
       },
       state: () => ({

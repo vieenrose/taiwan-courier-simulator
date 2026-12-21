@@ -893,11 +893,11 @@ export class ModularCourierStopKits {
       ctx.fillStyle = params.accentHex;
       ctx.fillRect(0, 104, 1024, 24);
       ctx.fillStyle = params.textHex;
-      ctx.font = "bold 52px sans-serif";
+      ctx.font = "bold 46px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(params.titleZh, 512, 58);
-      ctx.font = "bold 26px sans-serif";
-      ctx.fillText(params.subZh, 512, 92);
+      ctx.fillText(params.titleZh, 512, 56, 920);
+      ctx.font = "bold 24px sans-serif";
+      ctx.fillText(params.subZh, 512, 90, 920);
     }
     ctx.restore();
     this.signAtlasTex.update(false);
@@ -1620,14 +1620,15 @@ export class ModularCourierStopKits {
       this.buildParcelCartonCluster(root, -2.0, 0.12, 0.35, 6, false);
       aoPatches.push([-0.6, 0.12, 1.2, 3.9, 0.95]);
       aoPatches.push([-1.54, 0.12, 0.35, 1.6, 0.65]);
+      const isHualienMain = params.stopId === "STOP-01-HUALIEN-DEPOT";
       this.makeStopSign({
         parent: root,
         stopId: params.stopId,
         bgHex: brand.paletteHex.primaryAccent,
         accentHex: brand.paletteHex.secondaryAccent,
         textHex: "#FFFFFF",
-        titleZh: params.titleZh,
-        subZh: params.subZh,
+        titleZh: isHualienMain ? "花蓮山貓營業所" : params.titleZh,
+        subZh: isHualienMain ? "花蓮市美崙工業區美工九街5號" : params.subZh,
         width: 6.8,
         height: 0.92,
         posX: 0,

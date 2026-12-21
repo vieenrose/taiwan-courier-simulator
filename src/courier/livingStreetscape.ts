@@ -1,18 +1,19 @@
 /**
- * Living East-Taiwan Streetscape & `營業所` Yard Kit (M3.2).
+ * Living East-Taiwan Streetscape & `營業所` Yard Kit (M3.2 + M3.4 Visual Polish).
  *
- * Zero new materials (strictly reuses `trimMat`, `sharedKitMat`, `m3_world_atlas`,
- * `sharedGlowMat`, and `getContactBlobMaterial`!), minimal thin-instanced draw calls:
- *  - `m3_parkedScooters` (1 thin-instanced draw, 22 colorful `騎樓` scooters along 光復/玉里/花蓮)
- *  - `m3_ambientTraffic` (1 thin-instanced draw, 6 spline-following Town Ace / sedans / scooters)
- *  - `m3_pedestrians` (1 thin-instanced draw, 8 figures: clerks, recipients, `警衛`, pedestrians)
- *  - `m3_depotYardKit` (merged sorting canopy `理貨月台`, `代收結繳機` COD kiosk, pre-trip bay markings,
- *    and 3 thin-instanced parked fleet vans at `花蓮美崙` / `玉里中山` depots)
- *  - `m3_tunnelBeamPool` (subtle warm headlight ground cone ahead of Tier 2B on `玉長隧道` approach!)
+ * Reuses existing `trimMat`, `m3_world_atlas`, and 1 soft alpha-feathered
+ * `m3_beamPoolMat` DynamicTexture (zero extra PBR materials!):
+ *  - `m3_parkedScootersBody` + `m3_parkedScootersTrim` (2 thin-instanced draws, 24 sculpted 125cc scooters)
+ *  - `m3_ambientTraffic` (1 thin-instanced draw, 6 spline-following vehicles strictly in proper lane)
+ *  - `m3_pedShirts` + `m3_pedDetails` (2 thin-instanced draws, 8 proper low-poly humans w/ neck, limbs, untinted skin/pants/cap)
+ *  - `m3_depotYardKit` (sorting canopy `理貨月台` w/ bay-aligned pillars, `代收結繳機`, pre-trip lines)
+ *  - `m3_depotFleetBody` + `m3_depotFleetTrim` (2 thin-instanced draws, 3 Town Ace commercial silhouettes w/ rims & stripes)
+ *  - `m3_tunnelBeamPool` (soft alpha-feathered dual warm-white headlight cones for `玉長隧道` approach!)
  */
 
 import {
   Color3,
+  DynamicTexture,
   Matrix,
   Mesh,
   MeshBuilder,
@@ -66,6 +67,25 @@ function vtx(mesh: Mesh, hex: string): Mesh {
   return mesh;
 }
 
+function taperBox(m: Mesh, topScaleX: number, topScaleZ = 1, bottomScaleX = 1): Mesh {
+  const p = m.getVerticesData("position");
+  if (!p) return m;
+  let minY = Infinity, maxY = -Infinity;
+  for (let i = 1; i < p.length; i += 3) {
+    if (p[i]! < minY) minY = p[i]!;
+    if (p[i]! > maxY) maxY = p[i]!;
+  }
+  const span = Math.max(0.01, maxY - minY);
+  for (let i = 0; i < p.length; i += 3) {
+    const t = (p[i + 1]! - minY) / span;
+    p[i] = p[i]! * (bottomScaleX + (topScaleX - bottomScaleX) * t);
+    p[i + 2] = p[i + 2]! * (1 + (topScaleZ - 1) * t);
+  }
+  m.setVerticesData("position", p);
+  m.createNormals(false);
+  return m;
+}
+
 function mergeSafely(parts: Mesh[], name: string): Mesh {
   const m = Mesh.MergeMeshes(
     parts.filter((p) => p.getTotalVertices() > 0),
@@ -81,19 +101,51 @@ function mergeSafely(parts: Mesh[], name: string): Mesh {
   return m;
 }
 
+function buildSoftHeadlightConeTexture(scene: Scene): DynamicTexture {
+  const tex = new DynamicTexture("m3_softBeamTex", { width: 256, height: 256 }, scene, false);
+  tex.hasAlpha = true;
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Two smooth alpha-feathered warm-white forward headlight cones (left & right lamps).
+  // v=0 (bottom of ground quad = near truck bumper) -> v=1 (top = downrange fade to 0 alpha!)
+  for (const cx of [92, 164] as const) {
+    const grad = ctx.createRadialGradient(cx, 242, 4, cx, 130, 118);
+    grad.addColorStop(0.0, "rgba(255, 246, 204, 0.56)");
+    grad.addColorStop(0.32, "rgba(255, 238, 178, 0.30)");
+    grad.addColorStop(0.68, "rgba(255, 232, 162, 0.10)");
+    grad.addColorStop(1.0, "rgba(255, 226, 150, 0.0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(cx - 18, 252);
+    ctx.lineTo(cx - 88, 16);
+    ctx.quadraticCurveTo(cx, -8, cx + 88, 16);
+    ctx.lineTo(cx + 18, 252);
+    ctx.closePath();
+    ctx.fill();
+  }
+  tex.update(false);
+  return tex;
+}
+
 export class LivingStreetscapeSystem {
   readonly root: TransformNode;
-  readonly parkedScootersMesh: Mesh;
+  readonly parkedScootersBodyMesh: Mesh;
+  readonly parkedScootersTrimMesh: Mesh;
   readonly ambientTrafficMesh: Mesh;
-  readonly pedestriansMesh: Mesh;
+  readonly pedShirtsMesh: Mesh;
+  readonly pedDetailsMesh: Mesh;
   readonly tunnelBeamPool: Mesh;
   readonly tunnelBeamMat: StandardMaterial;
+  readonly tunnelBeamTex: DynamicTexture;
   readonly depotYardNodes: TransformNode[] = [];
-  readonly fleetBayMesh: Mesh;
+  readonly fleetBayBodyMesh: Mesh;
+  readonly fleetBayTrimMesh: Mesh;
   readonly handoffPropMesh: Mesh;
 
   readonly parkedScooters: ParkedScooterSpec[] = [];
   readonly trafficAgents: SplineTrafficAgent[] = [];
+  readonly agentWorldXZ: { x: number; z: number }[] = [];
   readonly pedestrians: PedestrianSpec[] = [];
 
   private readonly world: World;
@@ -122,45 +174,134 @@ export class LivingStreetscapeSystem {
     const m3Atlas = M3WorldAtlas.forScene(scene);
 
     // -----------------------------------------------------------------------
-    // 1. Instanced `騎樓` Parked Scooters (22 instances, 1 draw, +0 mats!)
+    // 1. Sculpted Tapered `騎樓` Parked Scooters (24 instances, 2 draws, +0 mats!)
+    //    Split body (tinted per scooter color) vs trim (untinted tires/rims/seat/mirrors/plate).
     // -----------------------------------------------------------------------
-    const scParts: Mesh[] = [];
-    const scBody = vtx(MeshBuilder.CreateBox("ls_scBody", { width: 0.44, height: 0.38, depth: 1.48 }, scene), "#FFFFFF");
-    scBody.position.set(0, 0.46, 0);
-    scBody.bakeCurrentTransformIntoVertices();
-    scParts.push(scBody);
-    const scApron = vtx(MeshBuilder.CreateBox("ls_scApron", { width: 0.46, height: 0.62, depth: 0.24 }, scene), "#FFFFFF");
-    scApron.position.set(0, 0.66, 0.54);
-    scApron.bakeCurrentTransformIntoVertices();
-    scParts.push(scApron);
-    const scSeat = vtx(MeshBuilder.CreateBox("ls_scSeat", { width: 0.34, height: 0.14, depth: 0.64 }, scene), "#2A3036");
-    scSeat.position.set(0, 0.72, -0.18);
-    scSeat.bakeCurrentTransformIntoVertices();
-    scParts.push(scSeat);
-    for (const sz of [-0.52, 0.56] as const) {
-      const w = vtx(MeshBuilder.CreateCylinder(`ls_scW_${sz}`, { diameter: 0.40, height: 0.12, tessellation: 10 }, scene), "#1E2226");
-      w.rotation.z = Math.PI / 2;
-      w.position.set(0, 0.20, sz);
-      w.bakeCurrentTransformIntoVertices();
-      scParts.push(w);
-    }
-    this.parkedScootersMesh = mergeSafely(scParts, "m3_parkedScooters");
-    this.parkedScootersMesh.material = sharedTrimMat;
-    this.parkedScootersMesh.parent = this.root;
-    this.parkedScootersMesh.isPickable = false;
-    this.parkedScootersMesh.alwaysSelectAsActiveMesh = true;
+    const scBodyParts: Mesh[] = [];
+    const scTrimParts: Mesh[] = [];
 
-    const scooterColors = ["#2B7A9E", "#E63946", "#F8FAFC", "#3B9C73", "#475569", "#F59E0B", "#1E3A8A"];
+    // Flat step-through lower deck + belly skirt
+    const scDeck = taperBox(vtx(MeshBuilder.CreateBox("ls_scDeck", { width: 0.38, height: 0.09, depth: 0.56 }, scene), "#FFFFFF"), 1.0, 0.96, 0.86);
+    scDeck.position.set(0, 0.27, 0.08);
+    scDeck.bakeCurrentTransformIntoVertices();
+    scBodyParts.push(scDeck);
+
+    // Tapered rear body fairing sweeping back
+    const scRear = taperBox(vtx(MeshBuilder.CreateBox("ls_scRear", { width: 0.44, height: 0.30, depth: 0.68 }, scene), "#FFFFFF"), 0.86, 0.92, 0.94);
+    scRear.position.set(0, 0.46, -0.32);
+    scRear.bakeCurrentTransformIntoVertices();
+    scBodyParts.push(scRear);
+
+    // Sloped front legshield apron + upper cowl
+    const scShieldLow = taperBox(vtx(MeshBuilder.CreateBox("ls_scShL", { width: 0.44, height: 0.34, depth: 0.22 }, scene), "#FFFFFF"), 1.04, 0.78, 0.82);
+    scShieldLow.position.set(0, 0.45, 0.44);
+    scShieldLow.rotation.x = -0.28;
+    scShieldLow.bakeCurrentTransformIntoVertices();
+    scBodyParts.push(scShieldLow);
+
+    const scShieldUp = taperBox(vtx(MeshBuilder.CreateBox("ls_scShU", { width: 0.45, height: 0.34, depth: 0.20 }, scene), "#FFFFFF"), 0.66, 0.74, 1.0);
+    scShieldUp.position.set(0, 0.71, 0.39);
+    scShieldUp.rotation.x = -0.32;
+    scShieldUp.bakeCurrentTransformIntoVertices();
+    scBodyParts.push(scShieldUp);
+
+    // Arched front mudguard over front wheel
+    const scFender = vtx(MeshBuilder.CreateCylinder("ls_scFend", { diameter: 0.46, height: 0.16, tessellation: 12, arc: 0.45 }, scene), "#FFFFFF");
+    scFender.rotation.z = Math.PI / 2;
+    scFender.rotation.x = -0.35;
+    scFender.position.set(0, 0.24, 0.56);
+    scFender.bakeCurrentTransformIntoVertices();
+    scBodyParts.push(scFender);
+
+    // Handlebar head pod
+    const scPod = taperBox(vtx(MeshBuilder.CreateBox("ls_scPod", { width: 0.30, height: 0.16, depth: 0.18 }, scene), "#FFFFFF"), 0.78, 0.82, 1.0);
+    scPod.position.set(0, 0.90, 0.36);
+    scPod.bakeCurrentTransformIntoVertices();
+    scBodyParts.push(scPod);
+
+    // Untinted trim: contoured seat, dark rubber footboard, handlebar, mirrors, headlamp, white plate, wheels w/ silver rims!
+    const scSeat = taperBox(vtx(MeshBuilder.CreateBox("ls_scSeat", { width: 0.35, height: 0.12, depth: 0.64 }, scene), "#2A3036"), 0.86, 0.92, 1.02);
+    scSeat.position.set(0, 0.66, -0.24);
+    scSeat.bakeCurrentTransformIntoVertices();
+    scTrimParts.push(scSeat);
+
+    const scMat = vtx(MeshBuilder.CreateBox("ls_scMat", { width: 0.34, height: 0.02, depth: 0.42 }, scene), "#1E242A");
+    scMat.position.set(0, 0.32, 0.10);
+    scMat.bakeCurrentTransformIntoVertices();
+    scTrimParts.push(scMat);
+
+    const scBar = vtx(MeshBuilder.CreateCylinder("ls_scBar", { diameter: 0.036, height: 0.62, tessellation: 8 }, scene), "#334155");
+    scBar.rotation.z = Math.PI / 2;
+    scBar.position.set(0, 0.89, 0.34);
+    scBar.bakeCurrentTransformIntoVertices();
+    scTrimParts.push(scBar);
+
+    for (const sx of [-0.24, 0.24] as const) {
+      const st = vtx(MeshBuilder.CreateCylinder(`ls_scSt_${sx}`, { diameter: 0.018, height: 0.20, tessellation: 6 }, scene), "#475569");
+      st.position.set(sx, 1.00, 0.33);
+      st.rotation.z = sx > 0 ? -0.22 : 0.22;
+      st.bakeCurrentTransformIntoVertices();
+      scTrimParts.push(st);
+      const mir = vtx(MeshBuilder.CreateBox(`ls_scMir_${sx}`, { width: 0.10, height: 0.065, depth: 0.024 }, scene), "#CBD5E1");
+      mir.position.set(sx * 1.18, 1.09, 0.32);
+      mir.bakeCurrentTransformIntoVertices();
+      scTrimParts.push(mir);
+    }
+
+    const scHl = vtx(MeshBuilder.CreateBox("ls_scHl", { width: 0.15, height: 0.08, depth: 0.04 }, scene), "#FEF3C7");
+    scHl.position.set(0, 0.90, 0.46);
+    scHl.bakeCurrentTransformIntoVertices();
+    scTrimParts.push(scHl);
+
+    const scPlate = vtx(MeshBuilder.CreateBox("ls_scPl", { width: 0.19, height: 0.10, depth: 0.018 }, scene), "#F8FAFC");
+    scPlate.position.set(0, 0.38, -0.71);
+    scPlate.rotation.x = -0.2;
+    scPlate.bakeCurrentTransformIntoVertices();
+    scTrimParts.push(scPlate);
+
+    const scTail = vtx(MeshBuilder.CreateBox("ls_scTl", { width: 0.18, height: 0.065, depth: 0.03 }, scene), "#DC2626");
+    scTail.position.set(0, 0.54, -0.68);
+    scTail.bakeCurrentTransformIntoVertices();
+    scTrimParts.push(scTail);
+
+    for (const sz of [-0.48, 0.54] as const) {
+      const tire = vtx(MeshBuilder.CreateCylinder(`ls_scW_${sz}`, { diameter: 0.40, height: 0.11, tessellation: 12 }, scene), "#1E2226");
+      tire.rotation.z = Math.PI / 2;
+      tire.position.set(0, 0.20, sz);
+      tire.bakeCurrentTransformIntoVertices();
+      scTrimParts.push(tire);
+      const rim = vtx(MeshBuilder.CreateCylinder(`ls_scRim_${sz}`, { diameter: 0.22, height: 0.125, tessellation: 10 }, scene), "#CBD5E1");
+      rim.rotation.z = Math.PI / 2;
+      rim.position.set(0, 0.20, sz);
+      rim.bakeCurrentTransformIntoVertices();
+      scTrimParts.push(rim);
+    }
+
+    this.parkedScootersBodyMesh = mergeSafely(scBodyParts, "m3_parkedScootersBody");
+    this.parkedScootersBodyMesh.material = sharedTrimMat;
+    this.parkedScootersBodyMesh.parent = this.root;
+    this.parkedScootersBodyMesh.isPickable = false;
+    this.parkedScootersBodyMesh.alwaysSelectAsActiveMesh = true;
+
+    this.parkedScootersTrimMesh = mergeSafely(scTrimParts, "m3_parkedScootersTrim");
+    this.parkedScootersTrimMesh.material = sharedTrimMat;
+    this.parkedScootersTrimMesh.parent = this.root;
+    this.parkedScootersTrimMesh.isPickable = false;
+    this.parkedScootersTrimMesh.alwaysSelectAsActiveMesh = true;
+
+    const scooterColors = ["#2B7A9E", "#E63946", "#F1F5F9", "#3B9C73", "#475569", "#F59E0B", "#1D4ED8"];
     let scIdx = 0;
     for (const st of stops) {
       const vy = st.visualYawRad;
       const wfx = -Math.sin(vy), wfz = -Math.cos(vy);
       const wrx = Math.cos(vy), wrz = -Math.sin(vy);
-      // Place 3–4 parked commuter scooters cleanly flanking each stop curb!
+      // At `cvs`, park scooters cleanly along the street curb (never tucked behind the white store pillar!).
       const offsets: readonly [number, number][] =
         st.archetype === "toutian" || st.archetype === "guard_lobby"
           ? [[-5.6, 2.8], [-4.5, 2.8], [5.0, 2.8], [6.1, 2.8]]
-          : [[-5.4, 2.4], [-4.3, 2.4], [5.2, 2.4]];
+          : st.archetype === "cvs"
+            ? [[-5.6, -1.6], [-4.5, -1.6], [6.4, -1.6]]
+            : [[-5.4, 2.4], [-4.3, 2.4], [5.2, 2.4]];
       for (const [lat, fwd] of offsets) {
         this.parkedScooters.push({
           x: st.position.x + wrx * lat + wfx * fwd,
@@ -186,12 +327,16 @@ export class LivingStreetscapeSystem {
       scColBuf[i * 4 + 2] = c.b;
       scColBuf[i * 4 + 3] = 1;
     });
-    this.parkedScootersMesh.thinInstanceSetBuffer("matrix", scMatBuf, 16, false);
-    this.parkedScootersMesh.thinInstanceSetBuffer("color", scColBuf, 4, false);
-    this.parkedScootersMesh.thinInstanceCount = this.parkedScooters.length;
+    this.parkedScootersBodyMesh.thinInstanceSetBuffer("matrix", scMatBuf, 16, false);
+    this.parkedScootersBodyMesh.thinInstanceSetBuffer("color", scColBuf, 4, false);
+    this.parkedScootersBodyMesh.thinInstanceCount = this.parkedScooters.length;
+    this.parkedScootersTrimMesh.thinInstanceSetBuffer("matrix", scMatBuf.slice(), 16, false);
+    this.parkedScootersTrimMesh.thinInstanceCount = this.parkedScooters.length;
 
     // -----------------------------------------------------------------------
     // 2. Spline-Following AI Ambient Traffic (6 vehicles, 1 draw, +0 mats!)
+    //    Strictly opposite-lane separation (`laneOffsetM: -2.05`) on `e_ta11` so
+    //    oncoming vehicles NEVER clip the player's right-hand lane (`+1.96 m`)!
     // -----------------------------------------------------------------------
     const carParts: Mesh[] = [];
     const cLow = vtx(MeshBuilder.CreateBox("ls_carLow", { width: 1.72, height: 0.68, depth: 4.10 }, scene), "#FFFFFF");
@@ -222,21 +367,22 @@ export class LivingStreetscapeSystem {
     this.ambientTrafficMesh.alwaysSelectAsActiveMesh = true;
 
     this.trafficAgents.push(
-      // Oncoming Town Ace / sedan right downrange on wet 台11!
-      { edgeId: "e_ta11_yanliao_fengbin", s: 625, dir: -1, speedMps: 14.5, laneOffsetM: -1.85, colorHex: "#E2E8F0", scale: [1.0, 1.0, 1.0] },
-      { edgeId: "e_ta11_yanliao_fengbin", s: 470, dir: 1, speedMps: 13.0, laneOffsetM: 1.85, colorHex: "#2563EB", scale: [0.95, 0.92, 0.98] },
+      // Both TA11 agents strictly in the OPPOSITE (left) oncoming lane ahead of player (`u=0.45`)!
+      { edgeId: "e_ta11_yanliao_fengbin", s: 645, dir: -1, speedMps: 14.0, laneOffsetM: -2.05, colorHex: "#E2E8F0", scale: [1.0, 1.0, 1.0] },
+      { edgeId: "e_ta11_yanliao_fengbin", s: 545, dir: -1, speedMps: 12.5, laneOffsetM: -2.05, colorHex: "#2563EB", scale: [0.95, 0.92, 0.98] },
       // Corridor traffic near 光復 & CVS street
-      { edgeId: "e_ta9_guangfu_ruisui", s: 120, dir: 1, speedMps: 11.5, laneOffsetM: 1.85, colorHex: "#F59E0B", scale: [0.98, 1.05, 1.0] },
-      { edgeId: "e_guangfu_cross_w", s: 55, dir: -1, speedMps: 6.2, laneOffsetM: -1.75, colorHex: "#38BDF8", scale: [0.92, 0.92, 0.92] },
+      { edgeId: "e_ta9_guangfu_ruisui", s: 120, dir: 1, speedMps: 11.5, laneOffsetM: 2.05, colorHex: "#F59E0B", scale: [0.98, 1.05, 1.0] },
+      { edgeId: "e_guangfu_cross_w", s: 55, dir: -1, speedMps: 6.2, laneOffsetM: -1.95, colorHex: "#38BDF8", scale: [0.92, 0.92, 0.92] },
       // Corridor traffic near 玉里
-      { edgeId: "e_ta9_yuli_chishang", s: 180, dir: -1, speedMps: 12.0, laneOffsetM: -1.85, colorHex: "#CBD5E1", scale: [1.0, 1.12, 1.04] },
+      { edgeId: "e_ta9_yuli_chishang", s: 180, dir: -1, speedMps: 12.0, laneOffsetM: -2.05, colorHex: "#CBD5E1", scale: [1.0, 1.12, 1.04] },
       // TA30 oncoming vehicle far ahead near tunnel
-      { edgeId: "e_ta30_west_climb", s: 280, dir: -1, speedMps: 10.5, laneOffsetM: -1.85, colorHex: "#DC2626", scale: [0.94, 0.92, 0.94] },
+      { edgeId: "e_ta30_west_climb", s: 280, dir: -1, speedMps: 10.5, laneOffsetM: -2.05, colorHex: "#DC2626", scale: [0.94, 0.92, 0.94] },
     );
 
     this.trafficMatBuf = new Float32Array(this.trafficAgents.length * 16);
     this.trafficColBuf = new Float32Array(this.trafficAgents.length * 4);
     this.trafficAgents.forEach((ag, i) => {
+      this.agentWorldXZ.push({ x: 0, z: 0 });
       const c = Color3.FromHexString(ag.colorHex);
       this.trafficColBuf[i * 4 + 0] = c.r;
       this.trafficColBuf[i * 4 + 1] = c.g;
@@ -249,69 +395,145 @@ export class LivingStreetscapeSystem {
     this.stepTraffic(0);
 
     // -----------------------------------------------------------------------
-    // 3. Low-Poly Pedestrians, Store Clerks, Recipients & `警衛` (8 figures, 1 draw!)
+    // 3. Low-Poly Taiwan Humans (8 figures, 2 draws, +0 mats!)
+    //    `m3_pedShirts` receives per-instance shirt/uniform color.
+    //    `m3_pedDetails` is UNTINTED so skin (#F1C7A2), navy trousers (#1E293B),
+    //    shoes (#111827), neck cylinder, hands, peaked cap & gold badge stay natural!
     // -----------------------------------------------------------------------
-    const pedParts: Mesh[] = [];
-    const legs = vtx(MeshBuilder.CreateBox("ls_pedLegs", { width: 0.30, height: 0.78, depth: 0.22 }, scene), "#334155");
-    legs.position.set(0, 0.39, 0);
-    legs.bakeCurrentTransformIntoVertices();
-    pedParts.push(legs);
-    const torso = vtx(MeshBuilder.CreateBox("ls_pedTorso", { width: 0.38, height: 0.56, depth: 0.24 }, scene), "#FFFFFF");
-    torso.position.set(0, 1.06, 0);
+    const pShirtParts: Mesh[] = [];
+    const pDetParts: Mesh[] = [];
+
+    // Torso + sloped shoulders + dual upper sleeves
+    const torso = taperBox(vtx(MeshBuilder.CreateBox("ls_pTorso", { width: 0.39, height: 0.50, depth: 0.22 }, scene), "#FFFFFF"), 1.06, 1.0, 0.90);
+    torso.position.set(0, 1.05, 0);
     torso.bakeCurrentTransformIntoVertices();
-    pedParts.push(torso);
-    const head = vtx(MeshBuilder.CreateSphere("ls_pedHead", { diameter: 0.26, segments: 8 }, scene), "#F1C7A2");
-    head.position.set(0, 1.50, 0);
+    pShirtParts.push(torso);
+    for (const sx of [-0.24, 0.24] as const) {
+      const slv = vtx(MeshBuilder.CreateCylinder(`ls_pSlv_${sx}`, { diameter: 0.11, height: 0.26, tessellation: 8 }, scene), "#FFFFFF");
+      slv.position.set(sx, 1.15, 0.04);
+      slv.rotation.x = 0.55;
+      slv.bakeCurrentTransformIntoVertices();
+      pShirtParts.push(slv);
+    }
+
+    // Dual distinct navy trouser legs + dark shoes
+    for (const sx of [-0.095, 0.095] as const) {
+      const leg = vtx(MeshBuilder.CreateCylinder(`ls_pLeg_${sx}`, { diameterTop: 0.135, diameterBottom: 0.105, height: 0.74, tessellation: 8 }, scene), "#1E293B");
+      leg.position.set(sx, 0.43, 0);
+      leg.bakeCurrentTransformIntoVertices();
+      pDetParts.push(leg);
+      const shoe = vtx(MeshBuilder.CreateBox(`ls_pShoe_${sx}`, { width: 0.11, height: 0.08, depth: 0.22 }, scene), "#111827");
+      shoe.position.set(sx, 0.04, 0.045);
+      shoe.bakeCurrentTransformIntoVertices();
+      pDetParts.push(shoe);
+    }
+    // Forearms & hands extended cleanly forward (+Z) to carry parcel
+    for (const sx of [-0.22, 0.22] as const) {
+      const arm = vtx(MeshBuilder.CreateCylinder(`ls_pArm_${sx}`, { diameter: 0.082, height: 0.26, tessellation: 8 }, scene), "#F1C7A2");
+      arm.position.set(sx * 0.88, 1.05, 0.18);
+      arm.rotation.x = 1.25;
+      arm.bakeCurrentTransformIntoVertices();
+      pDetParts.push(arm);
+    }
+    // Solid neck cylinder connecting torso cleanly to sculpted head (ZERO floating-head gap!)
+    const neck = vtx(MeshBuilder.CreateCylinder("ls_pNeck", { diameter: 0.115, height: 0.14, tessellation: 8 }, scene), "#E8B992");
+    neck.position.set(0, 1.33, 0);
+    neck.bakeCurrentTransformIntoVertices();
+    pDetParts.push(neck);
+
+    const head = vtx(MeshBuilder.CreateSphere("ls_pHead", { diameter: 0.24, segments: 10 }, scene), "#F1C7A2");
+    head.position.set(0, 1.48, 0.01);
     head.bakeCurrentTransformIntoVertices();
-    pedParts.push(head);
-    const cap = vtx(MeshBuilder.CreateBox("ls_pedCap", { width: 0.24, height: 0.08, depth: 0.28 }, scene), "#1E293B");
-    cap.position.set(0, 1.62, 0.03);
-    cap.bakeCurrentTransformIntoVertices();
-    pedParts.push(cap);
-    this.pedestriansMesh = mergeSafely(pedParts, "m3_pedestrians");
-    this.pedestriansMesh.material = sharedTrimMat;
-    this.pedestriansMesh.parent = this.root;
-    this.pedestriansMesh.isPickable = false;
-    this.pedestriansMesh.alwaysSelectAsActiveMesh = true;
+    pDetParts.push(head);
+
+    // Clean navy hair/peaked cap + forward brim + tiny gold emblem badge
+    const hair = vtx(MeshBuilder.CreateSphere("ls_pCap", { diameter: 0.255, segments: 10, slice: 0.52 }, scene), "#1E293B");
+    hair.position.set(0, 1.50, 0.0);
+    hair.bakeCurrentTransformIntoVertices();
+    pDetParts.push(hair);
+    const brim = vtx(MeshBuilder.CreateBox("ls_pBrim", { width: 0.18, height: 0.025, depth: 0.12 }, scene), "#0F172A");
+    brim.position.set(0, 1.525, 0.13);
+    brim.rotation.x = 0.12;
+    brim.bakeCurrentTransformIntoVertices();
+    pDetParts.push(brim);
+    const badge = vtx(MeshBuilder.CreateBox("ls_pBadge", { width: 0.05, height: 0.04, depth: 0.02 }, scene), "#FACC15");
+    badge.position.set(-0.09, 1.15, 0.12);
+    badge.bakeCurrentTransformIntoVertices();
+    pDetParts.push(badge);
+
+    this.pedShirtsMesh = mergeSafely(pShirtParts, "m3_pedShirts");
+    this.pedShirtsMesh.material = sharedTrimMat;
+    this.pedShirtsMesh.parent = this.root;
+    this.pedShirtsMesh.isPickable = false;
+    this.pedShirtsMesh.alwaysSelectAsActiveMesh = true;
+
+    this.pedDetailsMesh = mergeSafely(pDetParts, "m3_pedDetails");
+    this.pedDetailsMesh.material = sharedTrimMat;
+    this.pedDetailsMesh.parent = this.root;
+    this.pedDetailsMesh.isPickable = false;
+    this.pedDetailsMesh.alwaysSelectAsActiveMesh = true;
 
     const handoffProps: Mesh[] = [];
-    const pedShirts = ["#0EA5E9", "#1E40AF", "#F97316", "#15803D", "#64748B", "#DC2626", "#1D4ED8", "#0F766E"];
+    // Realistic Taiwan daytime clothing: sky-blue/cream polos, light-blue guard uniform, coral/teal clerks!
+    const pedShirtsByArchetype: Record<string, string> = {
+      depot: "#0284C7",
+      ibox: "#0F766E",
+      toutian: "#F1F5F9",
+      cvs: "#16A34A",
+      smart_locker: "#EA580C",
+      guard_lobby: "#7DD3FC", // crisp light-blue Taiwan security guard shirt!
+    };
     stops.forEach((st, idx) => {
       const vy = st.visualYawRad;
       const wfx = -Math.sin(vy), wfz = -Math.cos(vy);
       const wrx = Math.cos(vy), wrz = -Math.sin(vy);
-      const lat = st.archetype === "toutian" ? -0.25 : st.archetype === "guard_lobby" ? -1.1 : st.archetype === "cvs" ? 0.6 : 1.8;
-      const fwd = st.archetype === "toutian" ? 1.85 : st.archetype === "guard_lobby" ? 0.9 : 1.6;
+      // Place depot figure clearly in front of the `花蓮山貓營業所` bay (`lat=-1.6, fwd=-1.3`) — NEVER behind any van roof!
+      // Place guard cleanly beside the `警衛管理室` window & glazed lobby door (`lat=1.65, fwd=-0.35`)!
+      // Place CVS clerk visibly near the glazed `8-TWELVE` doorway!
+      const lat =
+        st.archetype === "depot" ? -1.6 :
+        st.archetype === "toutian" ? -0.35 :
+        st.archetype === "guard_lobby" ? 1.65 :
+        st.archetype === "cvs" ? 0.55 :
+        1.8;
+      const fwd =
+        st.archetype === "depot" ? -1.3 :
+        st.archetype === "toutian" ? 1.85 :
+        st.archetype === "guard_lobby" ? -0.35 :
+        st.archetype === "cvs" ? -0.6 :
+        1.6;
       const px = st.position.x + wrx * lat + wfx * fwd;
       const pz = st.position.z + wrz * lat + wfz * fwd;
+      const faceStreetYaw = vy + Math.PI; // +Z local faces OUT toward the street (`-sin(vy), -cos(vy)`)!
+      const shirtHex = pedShirtsByArchetype[st.archetype] ?? (idx % 2 === 0 ? "#93C5FD" : "#F8FAFC");
       this.pedestrians.push({
         x: px,
         y: st.position.y + 0.12,
         z: pz,
-        yaw: vy,
-        shirtHex: pedShirts[idx % pedShirts.length]!,
+        yaw: faceStreetYaw,
+        shirtHex,
         hasParcel: st.archetype === "toutian" || st.archetype === "cvs",
       });
       if (st.archetype === "toutian" || st.archetype === "cvs") {
-        // Tactile parcel/COD handoff box held in front of recipient!
-        const box = vtx(MeshBuilder.CreateBox(`ls_handoff_${idx}`, { width: 0.28, height: 0.20, depth: 0.28 }, scene), "#C89B64");
-        box.position.set(px + wfx * 0.26, st.position.y + 1.12, pz + wfz * 0.26);
-        box.rotation.y = vy;
+        // Tactile kraft parcel box held cleanly between forearms out front!
+        const box = vtx(MeshBuilder.CreateBox(`ls_handoff_${idx}`, { width: 0.30, height: 0.22, depth: 0.26 }, scene), "#C89B64");
+        box.position.set(px + wfx * 0.32, st.position.y + 1.16, pz + wfz * 0.32);
+        box.rotation.y = faceStreetYaw;
         box.bakeCurrentTransformIntoVertices();
         handoffProps.push(box);
       }
     });
-    // Extra strolling pedestrian near 光復 CVS curb
+    // Extra strolling customer near `8-TWELVE` curb apron
     const cvsStop = stops.find((s) => s.archetype === "cvs");
     if (cvsStop) {
       const vy = cvsStop.visualYawRad;
       const wfx = -Math.sin(vy), wfz = -Math.cos(vy), wrx = Math.cos(vy), wrz = -Math.sin(vy);
       this.pedestrians.push({
-        x: cvsStop.position.x - wrx * 3.8 + wfx * 2.2,
+        x: cvsStop.position.x - wrx * 3.4 + wfx * -1.4,
         y: cvsStop.position.y,
-        z: cvsStop.position.z - wrz * 3.8 + wfz * 2.2,
-        yaw: vy + Math.PI * 0.5,
-        shirtHex: "#E11D48",
+        z: cvsStop.position.z - wrz * 3.4 + wfz * -1.4,
+        yaw: vy + Math.PI * 0.65,
+        shirtHex: "#E0F2FE",
       });
     }
     const pMatBuf = new Float32Array(this.pedestrians.length * 16);
@@ -328,9 +550,11 @@ export class LivingStreetscapeSystem {
       pColBuf[i * 4 + 2] = c.b;
       pColBuf[i * 4 + 3] = 1;
     });
-    this.pedestriansMesh.thinInstanceSetBuffer("matrix", pMatBuf, 16, false);
-    this.pedestriansMesh.thinInstanceSetBuffer("color", pColBuf, 4, false);
-    this.pedestriansMesh.thinInstanceCount = this.pedestrians.length;
+    this.pedShirtsMesh.thinInstanceSetBuffer("matrix", pMatBuf, 16, false);
+    this.pedShirtsMesh.thinInstanceSetBuffer("color", pColBuf, 4, false);
+    this.pedShirtsMesh.thinInstanceCount = this.pedestrians.length;
+    this.pedDetailsMesh.thinInstanceSetBuffer("matrix", pMatBuf.slice(), 16, false);
+    this.pedDetailsMesh.thinInstanceCount = this.pedestrians.length;
 
     this.handoffPropMesh = mergeSafely(
       handoffProps.length > 0 ? handoffProps : [MeshBuilder.CreateBox("ls_hoEmpty", { size: 0.01 }, scene)],
@@ -341,50 +565,100 @@ export class LivingStreetscapeSystem {
     this.handoffPropMesh.isPickable = false;
 
     // -----------------------------------------------------------------------
-    // 4. East-Taiwan `營業所` Yard Kit at depot stops (sorting canopy `理貨月台`,
-    //    `代收結繳機` COD kiosk, pre-trip maintenance bay markings, parked fleet vans!)
+    // 4. East-Taiwan `營業所` Yard Kit + Upgraded Town Ace Commercial Fleet Bays
+    //    (2 thin-instanced draws, +0 mats: untinted silver rims, glass, headlights, livery stripe!)
     // -----------------------------------------------------------------------
-    // Realistic stepped Town Ace / delivery van silhouette for parked depot fleet bays!
-    const bayParts: Mesh[] = [];
-    const bCargo = vtx(MeshBuilder.CreateBox("ls_fvCargo", { width: 1.72, height: 1.38, depth: 2.95 }, scene), "#FFFFFF");
-    bCargo.position.set(0, 1.18, -0.58);
+    const fvBodyParts: Mesh[] = [];
+    const fvTrimParts: Mesh[] = [];
+
+    const bCargo = vtx(MeshBuilder.CreateBox("ls_fvCargo", { width: 1.72, height: 1.36, depth: 2.86 }, scene), "#FFFFFF");
+    bCargo.position.set(0, 1.19, -0.60);
     bCargo.bakeCurrentTransformIntoVertices();
-    bayParts.push(bCargo);
-    const bCab = vtx(MeshBuilder.CreateBox("ls_fvCab", { width: 1.66, height: 0.72, depth: 1.18 }, scene), "#FFFFFF");
-    bCab.position.set(0, 0.85, 1.46);
+    fvBodyParts.push(bCargo);
+    const bCab = taperBox(vtx(MeshBuilder.CreateBox("ls_fvCab", { width: 1.66, height: 0.68, depth: 1.24 }, scene), "#FFFFFF"), 0.94, 0.92, 1.0);
+    bCab.position.set(0, 0.84, 1.44);
     bCab.bakeCurrentTransformIntoVertices();
-    bayParts.push(bCab);
-    const bRoof = vtx(MeshBuilder.CreateBox("ls_fvRoof", { width: 1.62, height: 0.62, depth: 0.92 }, scene), "#FFFFFF");
-    bRoof.position.set(0, 1.50, 1.24);
+    fvBodyParts.push(bCab);
+    const bRoof = taperBox(vtx(MeshBuilder.CreateBox("ls_fvRoof", { width: 1.60, height: 0.60, depth: 0.92 }, scene), "#FFFFFF"), 0.90, 0.82, 1.0);
+    bRoof.position.set(0, 1.48, 1.20);
     bRoof.bakeCurrentTransformIntoVertices();
-    bayParts.push(bRoof);
-    const bWin = vtx(MeshBuilder.CreateBox("ls_fvWin", { width: 1.56, height: 0.52, depth: 0.08 }, scene), "#243442");
-    bWin.position.set(0, 1.48, 1.72);
-    bWin.rotation.x = -0.22;
+    fvBodyParts.push(bRoof);
+
+    // Untinted trim: blue-tinted windshield + side glass, dark bumper & grille, headlights, livery stripe, wheel arches & silver stamped-steel rims!
+    const bWin = vtx(MeshBuilder.CreateBox("ls_fvWin", { width: 1.50, height: 0.48, depth: 0.06 }, scene), "#3B556E");
+    bWin.position.set(0, 1.46, 1.68);
+    bWin.rotation.x = -0.28;
     bWin.bakeCurrentTransformIntoVertices();
-    bayParts.push(bWin);
-    const bGrille = vtx(MeshBuilder.CreateBox("ls_fvGrille", { width: 1.10, height: 0.24, depth: 0.08 }, scene), "#1E293B");
-    bGrille.position.set(0, 0.72, 2.06);
+    fvTrimParts.push(bWin);
+    for (const sx of [-0.82, 0.82] as const) {
+      const sw = vtx(MeshBuilder.CreateBox(`ls_fvSw_${sx}`, { width: 0.03, height: 0.44, depth: 0.72 }, scene), "#3B556E");
+      sw.position.set(sx, 1.45, 1.24);
+      sw.bakeCurrentTransformIntoVertices();
+      fvTrimParts.push(sw);
+      // Carrier teal-green livery stripe along both cargo flanks
+      const stripe = vtx(MeshBuilder.CreateBox(`ls_fvStr_${sx}`, { width: 0.03, height: 0.22, depth: 2.74 }, scene), "#0F766E");
+      stripe.position.set(sx * 1.06, 0.94, -0.60);
+      stripe.bakeCurrentTransformIntoVertices();
+      fvTrimParts.push(stripe);
+      const stripeGold = vtx(MeshBuilder.CreateBox(`ls_fvStrG_${sx}`, { width: 0.035, height: 0.06, depth: 2.74 }, scene), "#F59E0B");
+      stripeGold.position.set(sx * 1.062, 1.08, -0.60);
+      stripeGold.bakeCurrentTransformIntoVertices();
+      fvTrimParts.push(stripeGold);
+      // Side mirrors
+      const mir = vtx(MeshBuilder.CreateBox(`ls_fvMir_${sx}`, { width: 0.14, height: 0.22, depth: 0.06 }, scene), "#1E293B");
+      mir.position.set(sx * 1.14, 1.38, 1.60);
+      mir.bakeCurrentTransformIntoVertices();
+      fvTrimParts.push(mir);
+    }
+    const bBmp = vtx(MeshBuilder.CreateBox("ls_fvBmp", { width: 1.72, height: 0.22, depth: 0.16 }, scene), "#334155");
+    bBmp.position.set(0, 0.48, 2.04);
+    bBmp.bakeCurrentTransformIntoVertices();
+    fvTrimParts.push(bBmp);
+    const bGrille = vtx(MeshBuilder.CreateBox("ls_fvGr", { width: 0.92, height: 0.20, depth: 0.08 }, scene), "#1E293B");
+    bGrille.position.set(0, 0.72, 2.04);
     bGrille.bakeCurrentTransformIntoVertices();
-    bayParts.push(bGrille);
+    fvTrimParts.push(bGrille);
+    for (const sx of [-0.62, 0.62] as const) {
+      const hl = vtx(MeshBuilder.CreateBox(`ls_fvHl_${sx}`, { width: 0.28, height: 0.15, depth: 0.06 }, scene), "#FEF08A");
+      hl.position.set(sx, 0.74, 2.05);
+      hl.bakeCurrentTransformIntoVertices();
+      fvTrimParts.push(hl);
+    }
     for (const sx of [-0.74, 0.74] as const) {
       for (const sz of [-1.25, 1.25] as const) {
-        const w = vtx(MeshBuilder.CreateCylinder(`ls_fvw_${sx}_${sz}`, { diameter: 0.62, height: 0.22, tessellation: 10 }, scene), "#1E2226");
-        w.rotation.z = Math.PI / 2;
-        w.position.set(sx, 0.31, sz);
-        w.bakeCurrentTransformIntoVertices();
-        bayParts.push(w);
+        const arch = vtx(MeshBuilder.CreateCylinder(`ls_fvArch_${sx}_${sz}`, { diameter: 0.72, height: 0.24, tessellation: 12 }, scene), "#111827");
+        arch.rotation.z = Math.PI / 2;
+        arch.position.set(sx * 0.92, 0.34, sz);
+        arch.bakeCurrentTransformIntoVertices();
+        fvTrimParts.push(arch);
+        const tire = vtx(MeshBuilder.CreateCylinder(`ls_fvw_${sx}_${sz}`, { diameter: 0.62, height: 0.22, tessellation: 12 }, scene), "#1E2226");
+        tire.rotation.z = Math.PI / 2;
+        tire.position.set(sx, 0.31, sz);
+        tire.bakeCurrentTransformIntoVertices();
+        fvTrimParts.push(tire);
+        const rim = vtx(MeshBuilder.CreateCylinder(`ls_fvr_${sx}_${sz}`, { diameter: 0.36, height: 0.24, tessellation: 10 }, scene), "#E2E8F0");
+        rim.rotation.z = Math.PI / 2;
+        rim.position.set(sx, 0.31, sz);
+        rim.bakeCurrentTransformIntoVertices();
+        fvTrimParts.push(rim);
       }
     }
-    this.fleetBayMesh = mergeSafely(bayParts, "m3_depotFleetBays");
-    this.fleetBayMesh.material = sharedTrimMat;
-    this.fleetBayMesh.parent = this.root;
-    this.fleetBayMesh.isPickable = false;
-    this.fleetBayMesh.alwaysSelectAsActiveMesh = true;
+
+    this.fleetBayBodyMesh = mergeSafely(fvBodyParts, "m3_depotFleetBody");
+    this.fleetBayBodyMesh.material = sharedTrimMat;
+    this.fleetBayBodyMesh.parent = this.root;
+    this.fleetBayBodyMesh.isPickable = false;
+    this.fleetBayBodyMesh.alwaysSelectAsActiveMesh = true;
+
+    this.fleetBayTrimMesh = mergeSafely(fvTrimParts, "m3_depotFleetTrim");
+    this.fleetBayTrimMesh.material = sharedTrimMat;
+    this.fleetBayTrimMesh.parent = this.root;
+    this.fleetBayTrimMesh.isPickable = false;
+    this.fleetBayTrimMesh.alwaysSelectAsActiveMesh = true;
 
     const fbMatrices: number[] = [];
     const fbColors: number[] = [];
-    const fleetColors = ["#F8FAFC", "#FDE68A", "#BFDBFE"];
+    const fleetColors = ["#F8FAFC", "#FEF08A", "#BAE6FD"];
     for (const st of stops) {
       if (st.archetype !== "depot") continue;
       const node = new TransformNode(`m3_depotYard_${st.stopId}`, scene);
@@ -397,9 +671,10 @@ export class LivingStreetscapeSystem {
       const canopy = vtx(MeshBuilder.CreateBox("yd_canopy", { width: 9.2, height: 0.22, depth: 4.8 }, scene), "#1E6B4B");
       canopy.position.set(-7.6, 3.65, -0.2);
       yParts.push(canopy);
-      for (const px of [-11.8, -7.6, -3.6] as const) {
-        const col = vtx(MeshBuilder.CreateBox(`yd_col_${px}`, { width: 0.22, height: 3.65, depth: 0.22 }, scene), "#64748B");
-        col.position.set(px, 1.825, -2.3);
+      // Canopy pillars aligned strictly BETWEEN the 3 parked van bays (ZERO pillar clipping through yellow van roof!)
+      for (const px of [-11.95, -9.18, -6.52, -3.80] as const) {
+        const col = vtx(MeshBuilder.CreateBox(`yd_col_${px}`, { width: 0.18, height: 3.65, depth: 0.18 }, scene), "#64748B");
+        col.position.set(px, 1.825, -2.35);
         yParts.push(col);
       }
       // Raised sorting platform & yellow edge curb
@@ -426,12 +701,13 @@ export class LivingStreetscapeSystem {
       codKiosk.material = m3Atlas.material;
       codKiosk.parent = node;
 
-      // 3 parked depot fleet vans inside sorting bays
+      // 3 parked depot fleet vans inside clearly separated bays
       const vy = st.visualYawRad;
       const wrx = Math.cos(vy), wrz = -Math.sin(vy);
       const wfx = -Math.sin(vy), wfz = -Math.cos(vy);
+      const vanLats = [-10.55, -7.85, -5.18];
       for (let k = 0; k < 3; k++) {
-        const lat = -10.5 + k * 2.65;
+        const lat = vanLats[k]!;
         const fwd = 3.2;
         this.tmpPos.set(st.position.x + wrx * lat + wfx * fwd, st.position.y, st.position.z + wrz * lat + wfz * fwd);
         this.tmpScale.set(0.95, 0.95, 0.95);
@@ -444,31 +720,35 @@ export class LivingStreetscapeSystem {
       this.depotYardNodes.push(node);
     }
     if (fbMatrices.length > 0) {
-      this.fleetBayMesh.thinInstanceSetBuffer("matrix", new Float32Array(fbMatrices), 16, false);
-      this.fleetBayMesh.thinInstanceSetBuffer("color", new Float32Array(fbColors), 4, false);
-      this.fleetBayMesh.thinInstanceCount = fbMatrices.length / 16;
+      const mBuf = new Float32Array(fbMatrices);
+      this.fleetBayBodyMesh.thinInstanceSetBuffer("matrix", mBuf, 16, false);
+      this.fleetBayBodyMesh.thinInstanceSetBuffer("color", new Float32Array(fbColors), 4, false);
+      this.fleetBayBodyMesh.thinInstanceCount = fbMatrices.length / 16;
+      this.fleetBayTrimMesh.thinInstanceSetBuffer("matrix", mBuf.slice(), 16, false);
+      this.fleetBayTrimMesh.thinInstanceCount = fbMatrices.length / 16;
     } else {
-      this.fleetBayMesh.setEnabled(false);
+      this.fleetBayBodyMesh.setEnabled(false);
+      this.fleetBayTrimMesh.setEnabled(false);
     }
 
     // -----------------------------------------------------------------------
-    // 5. Subtle Warm Headlight Cone Pool (`m3_tunnelBeamPool`) for 玉長隧道!
-    //    (1 tiny translucent material; NOT named headlightBeamFloor/Triangle)
+    // 5. Soft Alpha-Feathered Dual Headlight Cones (`m3_tunnelBeamPool`)
+    //    Replaces sharp-edged beige quad w/ feathered warm-white cones!
     // -----------------------------------------------------------------------
+    this.tunnelBeamTex = buildSoftHeadlightConeTexture(scene);
     this.tunnelBeamMat = new StandardMaterial("m3_beamPoolMat", scene);
+    this.tunnelBeamMat.diffuseTexture = this.tunnelBeamTex;
+    this.tunnelBeamMat.emissiveTexture = this.tunnelBeamTex;
+    this.tunnelBeamMat.opacityTexture = this.tunnelBeamTex;
     this.tunnelBeamMat.diffuseColor = Color3.Black();
-    this.tunnelBeamMat.emissiveColor = new Color3(1.0, 0.90, 0.58);
-    this.tunnelBeamMat.alpha = 0.38;
+    this.tunnelBeamMat.emissiveColor = new Color3(1.0, 0.92, 0.68);
+    this.tunnelBeamMat.useAlphaFromDiffuseTexture = true;
     this.tunnelBeamMat.disableLighting = true;
     this.tunnelBeamMat.backFaceCulling = false;
 
-    const beamL = MeshBuilder.CreateGround("m3_beamL", { width: 3.2, height: 15.0 }, scene);
-    beamL.position.set(-1.15, 0.14, 10.6);
-    beamL.bakeCurrentTransformIntoVertices();
-    const beamR = MeshBuilder.CreateGround("m3_beamR", { width: 3.2, height: 15.0 }, scene);
-    beamR.position.set(1.15, 0.14, 10.6);
-    beamR.bakeCurrentTransformIntoVertices();
-    this.tunnelBeamPool = mergeSafely([beamL, beamR], "m3_tunnelBeamPool");
+    this.tunnelBeamPool = MeshBuilder.CreateGround("m3_tunnelBeamPool", { width: 6.4, height: 18.0 }, scene);
+    this.tunnelBeamPool.position.set(0, 0.08, 11.4);
+    this.tunnelBeamPool.bakeCurrentTransformIntoVertices();
     this.tunnelBeamPool.material = this.tunnelBeamMat;
     this.tunnelBeamPool.isPickable = false;
     this.tunnelBeamPool.setEnabled(false);
@@ -488,6 +768,8 @@ export class LivingStreetscapeSystem {
       const smp = this.world.graph.sampleEdgeAtS(edge, ag.s);
       const px = smp.x + smp.rx * ag.laneOffsetM;
       const pz = smp.z + smp.rz * ag.laneOffsetM;
+      this.agentWorldXZ[i]!.x = px;
+      this.agentWorldXZ[i]!.z = pz;
       const yaw = Math.atan2(smp.tx * ag.dir, smp.tz * ag.dir);
       this.tmpPos.set(px, smp.y, pz);
       this.tmpScale.set(ag.scale[0], ag.scale[1], ag.scale[2]);
@@ -496,6 +778,15 @@ export class LivingStreetscapeSystem {
       this.tmpMat.copyToArray(this.trafficMatBuf, i * 16);
     }
     this.ambientTrafficMesh.thinInstanceBufferUpdated("matrix");
+  }
+
+  minTrafficClearanceM(playerX: number, playerZ: number): number {
+    let minD = Infinity;
+    for (const pt of this.agentWorldXZ) {
+      const d = Math.hypot(pt.x - playerX, pt.z - playerZ);
+      if (d < minD) minD = d;
+    }
+    return Number.isFinite(minD) ? Number(minD.toFixed(2)) : 999;
   }
 
   syncTunnelBeam(visible: boolean, x: number, y: number, z: number, yaw: number): void {
@@ -509,5 +800,6 @@ export class LivingStreetscapeSystem {
     this.root.dispose(false, true);
     this.tunnelBeamPool.dispose();
     this.tunnelBeamMat.dispose();
+    this.tunnelBeamTex.dispose();
   }
 }

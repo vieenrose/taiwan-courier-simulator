@@ -290,8 +290,8 @@ function mapSideLiveryHalf(
       out[i * 2] = 0.008 + Math.max(0, Math.min(1, un)) * 0.484;
       out[i * 2 + 1] = 0.01 + Math.max(0, Math.min(1, vn)) * 0.98;
     } else {
-      // Clean solid white insulated FRP swatch on interior wall & edges!
-      out[i * 2] = 0.56;
+      // Clean solid white insulated FRP swatch on interior wall & edges (v=0.24 sits in pure #F8FAFC corner with tex.update(false))!
+      out[i * 2] = 0.54;
       out[i * 2 + 1] = 0.24;
     }
   }
@@ -595,29 +595,37 @@ export class FleetVisualManager {
     hMerged.parent = steerPivot;
 
     // Pair of clearly silhouetted rear-view mirror stalks + oval heads (`後照鏡`)
-    // rising +0.28 m above the handlebar cowl (double-sided so guaranteed visible at every angle!).
+    // rising +0.28 m above the handlebar cowl: gunmetal/silver rim + bright sky-silver glass
+    // so both mirrors stand out crisply against dark doorways & recipients behind them!
     const mirParts: Mesh[] = [];
     for (const sx of [-0.28, 0.28] as const) {
       const stalk = vtxColor(
         MeshBuilder.CreateCylinder(`sc0_mirrorStalk_${sx}`, { diameter: 0.032, height: 0.36, tessellation: 8 }, this.scene),
-        "#334155",
+        "#475569",
       );
       stalk.position.set(sx, 0.22, -0.02);
       stalk.rotation.z = sx > 0 ? -0.24 : 0.24;
       stalk.bakeCurrentTransformIntoVertices();
       mirParts.push(stalk);
-      const mir = vtxColor(
-        MeshBuilder.CreateBox(`sc0_mirrorHead_${sx}`, { width: 0.17, height: 0.105, depth: 0.042, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
+      const mirRim = vtxColor(
+        MeshBuilder.CreateBox(`sc0_mirrorHead_${sx}`, { width: 0.19, height: 0.118, depth: 0.044, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
+        "#CBD5E1",
+      );
+      mirRim.position.set(sx * 1.26, 0.40, -0.02);
+      mirRim.bakeCurrentTransformIntoVertices();
+      mirParts.push(mirRim);
+      const mirInner = vtxColor(
+        MeshBuilder.CreateBox(`sc0_mirrorInner_${sx}`, { width: 0.16, height: 0.092, depth: 0.016, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
         "#1E293B",
       );
-      mir.position.set(sx * 1.26, 0.40, -0.02);
-      mir.bakeCurrentTransformIntoVertices();
-      mirParts.push(mir);
+      mirInner.position.set(sx * 1.26, 0.40, -0.036);
+      mirInner.bakeCurrentTransformIntoVertices();
+      mirParts.push(mirInner);
       const mirGlass = vtxColor(
-        MeshBuilder.CreateBox(`sc0_mirrorGlass_${sx}`, { width: 0.145, height: 0.082, depth: 0.014, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
-        "#F8FAFC",
+        MeshBuilder.CreateBox(`sc0_mirrorGlass_${sx}`, { width: 0.145, height: 0.078, depth: 0.016, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
+        "#E0F2FE",
       );
-      mirGlass.position.set(sx * 1.26, 0.40, -0.040);
+      mirGlass.position.set(sx * 1.26, 0.40, -0.043);
       mirGlass.bakeCurrentTransformIntoVertices();
       mirParts.push(mirGlass);
     }
@@ -731,14 +739,14 @@ export class FleetVisualManager {
 
     const boxRoof = mapBoxUvRegion(
       MeshBuilder.CreateBox(`t2_bRoof_${tier}`, { width: W, height: 0.10, depth: boxL }, this.scene),
-      0.53, 0.62, 0.20, 0.28,
+      0.52, 0.58, 0.20, 0.28,
     );
     boxRoof.position.set(0, deckY + boxH - 0.05, -0.98);
     liveryParts.push(boxRoof);
 
     const boxFront = mapBoxUvRegion(
       MeshBuilder.CreateBox(`t2_bFront_${tier}`, { width: W, height: boxH, depth: 0.09 }, this.scene),
-      0.53, 0.62, 0.20, 0.28,
+      0.52, 0.58, 0.20, 0.28,
     );
     boxFront.position.set(0, deckY + boxH * 0.5, 0.90);
     liveryParts.push(boxFront);
@@ -746,14 +754,14 @@ export class FleetVisualManager {
     // Cab-over Hino 300 / Canter forward-tilt cab (clean solid white paint!)
     const cabBase = mapBoxUvRegion(
       MeshBuilder.CreateBox(`t2_cabLow_${tier}`, { width: 1.88, height: 0.96, depth: 1.56 }, this.scene),
-      0.53, 0.62, 0.20, 0.28,
+      0.52, 0.58, 0.20, 0.28,
     );
     cabBase.position.set(0, 1.04, 1.98);
     liveryParts.push(cabBase);
 
     const cabRoof = mapBoxUvRegion(
       MeshBuilder.CreateBox(`t2_cabRoof_${tier}`, { width: 1.82, height: 0.14, depth: 1.38 }, this.scene),
-      0.53, 0.62, 0.20, 0.28,
+      0.52, 0.58, 0.20, 0.28,
     );
     cabRoof.position.set(0, 2.26, 1.90);
     liveryParts.push(cabRoof);
@@ -761,7 +769,7 @@ export class FleetVisualManager {
     for (const s of [-1, 1] as const) {
       const aP = mapBoxUvRegion(
         MeshBuilder.CreateBox(`t2_aP_${s}_${tier}`, { width: 0.09, height: 0.78, depth: 0.11 }, this.scene),
-        0.53, 0.62, 0.20, 0.28,
+        0.52, 0.58, 0.20, 0.28,
       );
       aP.position.set(s * 0.87, 1.88, 2.66);
       aP.rotation.x = -0.22;
@@ -769,7 +777,7 @@ export class FleetVisualManager {
 
       const bP = mapBoxUvRegion(
         MeshBuilder.CreateBox(`t2_bP_${s}_${tier}`, { width: 0.09, height: 0.82, depth: 0.26 }, this.scene),
-        0.53, 0.62, 0.20, 0.28,
+        0.52, 0.58, 0.20, 0.28,
       );
       bP.position.set(s * 0.87, 1.88, 1.34);
       liveryParts.push(bP);
@@ -922,7 +930,7 @@ export class FleetVisualManager {
           out[i * 2 + 1] = 0.99 - Math.max(0, Math.min(1, (p[i * 3 + 1]! + dh * 0.5) / dh)) * 0.98;
         } else {
           // Clean solid white insulated FRP interior door face (ZERO decal bleed!)
-          out[i * 2] = 0.56;
+          out[i * 2] = 0.54;
           out[i * 2 + 1] = 0.24;
         }
       }
@@ -1070,9 +1078,11 @@ export class FleetVisualManager {
         }
       },
       setRearDoorsOpen(openRatio01: number) {
+        // Positive Y rotation on left hinge swings +X door OUTWARD backward (-Z);
+        // negative Y rotation on right hinge swings -X door OUTWARD backward (-Z)!
         const rOpen = Math.max(0, Math.min(1, openRatio01));
-        rearLeftDoorPivot.rotation.y = -rOpen * 2.1;
-        rearRightDoorPivot.rotation.y = rOpen * 2.1;
+        rearLeftDoorPivot.rotation.y = rOpen * 1.95;
+        rearRightDoorPivot.rotation.y = -rOpen * 1.95;
       },
       setCurbDoorOpen(openRatio01: number) {
         curbDoorPivot.rotation.y = Math.max(0, Math.min(1, openRatio01)) * 1.65;
