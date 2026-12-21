@@ -81,6 +81,14 @@ import { buildMataanBarrierProp, type MataanBarrierProp } from "./m2BarrierProp.
 import { FleetVisualManager, TIER_WHEEL_RADIUS_M } from "./fleetVehicles.ts";
 import { LivingStreetscapeSystem } from "./livingStreetscape.ts";
 import { CourierAudioEngine } from "./courierAudio.ts";
+import { M4CockpitRig } from "./m4CockpitRig.ts";
+import { M4GamepadBridge, type SyntheticGamepadInjection } from "./m4GamepadBridge.ts";
+import {
+  cycleWiperSpeedMode,
+  type CameraPerspectiveMode,
+  type GamepadProfileId,
+  type WiperSpeedMode,
+} from "./m4/index.ts";
 import {
   ALL_EAST_TAIWAN_DEPOT_IDS,
   DRIVER_RANK_TITLES_ZHTW,
@@ -140,6 +148,12 @@ export class CourierManager {
   readonly hud: CourierHud;
   fleetVisuals: FleetVisualManager | null = null;
   livingStreetscape: LivingStreetscapeSystem | null = null;
+  m4Cockpit: M4CockpitRig | null = null;
+  readonly gamepadBridge = new M4GamepadBridge();
+  perspectiveMode: CameraPerspectiveMode = "chase_3p";
+  wiperMode: WiperSpeedMode = "off";
+  private exteriorCargoCulledIn1p = false;
+  private showGamepadGlyphsHud = false;
 
   readonly snappedDepots: readonly SnappedEastTaiwanDepot[];
   readonly manifest: MorningSweepShiftManifest;
@@ -355,6 +369,41 @@ export class CourierManager {
       this.stopKits.sharedGlowMat,
     );
     return this.livingStreetscape;
+  }
+
+  private ensureM4Cockpit(): M4CockpitRig | null {
+    if (this.m4Cockpit) return this.m4Cockpit;
+    const cv = this.truck.compactVan;
+    if (!cv?.materials[1]) return null;
+    this.m4Cockpit = new M4CockpitRig(this.scene, this.truck.tractorRoot, cv.materials[1]);
+    return this.m4Cockpit;
+  }
+
+  setPerspectiveMode(mode: CameraPerspectiveMode): void {
+    this.perspectiveMode = mode;
+    const rig = this.ensureM4Cockpit();
+    if (rig) {
+      const cull = mode === "cockpit_1p" && this.activeFleetTier !== "TIER_0_SCOOTER_125";
+      this.exteriorCargoCulledIn1p = cull;
+      const cv = this.truck.compactVan;
+      if (cv && this.activeFleetTier === "TIER_1_COMPACT_VAN") {
+        // Cull rear exterior cargo cartons & trolley while inside 1P cab!
+        for (const m of this.scene.meshes) {
+          if (m.name === "compactVan_cargoCartons" || m.name === "compactVan_trolley") {
+            m.setEnabled(!cull);
+          }
+        }
+      }
+      if (this.activeFleetTier === "TIER_2A_BOX_3T5" || this.activeFleetTier === "TIER_2B_REEFER_DUAL") {
+        const fv = this.fleetVisuals;
+        if (fv) {
+          fv.boxTruck2A.root.setEnabled(!cull && this.activeFleetTier === "TIER_2A_BOX_3T5");
+          fv.reeferTruck2B.root.setEnabled(!cull && this.activeFleetTier === "TIER_2B_REEFER_DUAL");
+          if (cull) fv.rollCages.syncCages([]);
+        }
+      }
+    }
+    this.renderHud();
   }
 
   setFleetTier(tier: FleetVehicleTier): void {
@@ -948,7 +997,59 @@ export class CourierManager {
       }
     }
 
-    // 6c. M3.2 Living streetscape: spline-following AI traffic + warm tunnel headlight pool!
+    // 6c. M4.1: Poll Xbox / PS4 DualShock 4 / PS5 DualSense gamepad bridge
+    const gpFrame = this.gamepadBridge.poll(speedKmhAudio, this.truck.throttleLockedByTailLift);
+    if (gpFrame) {
+      this.showGamepadGlyphsHud = true;
+      if (gpFrame.blinkerLeftToggleRequested) this.truck.toggleBlinker("left");
+      if (gpFrame.blinkerRightToggleRequested) this.truck.toggleBlinker("right");
+      if (gpFrame.headlightsToggleRequested) {
+        this.truck.physics.lightsOn = !this.truck.physics.lightsOn;
+        this.truck.updateLightsAndSignals(0);
+      }
+      if (gpFrame.wiperCycleRequested) this.wiperMode = cycleWiperSpeedMode(this.wiperMode);
+      if (gpFrame.activePerspectiveToggleRequested) {
+        this.setPerspectiveMode(this.perspectiveMode === "cockpit_1p" ? "chase_3p" : "cockpit_1p");
+      }
+      if (gpFrame.enterExitCabRequested) this.handleCabToggleF();
+      if (gpFrame.scanConfirmPressed) this.triggerBarcodeScanComplete();
+      if (gpFrame.doorsTailLiftToggleRequested) this.toggleVanDoor("rear_tailgate");
+    }
+
+    // 6d. M4.1: Step 1P cockpit rig, wipers/raindrops & 30 Hz left wing-mirror RTT
+    const rig = this.ensureM4Cockpit();
+    if (rig) {
+      const blk = this.truck.physics.blinker;
+      const rain01 = this.surfaceCondition === "dry" ? 0 : this.surfaceCondition === "sea_spray" ? 0.92 : 0.65;
+      const cOut = rig.update({
+        tierId: this.activeFleetTier,
+        perspective: this.perspectiveMode,
+        steerRad: this.truck.physics.steerAngle,
+        speedKmh: speedKmhAudio,
+        rainIntensity01: rain01,
+        wiperMode: this.wiperMode,
+        headlightsOn: this.truck.physics.lightsOn,
+        blinkerLeftOn: blk === "left" || blk === "hazard",
+        blinkerRightOn: blk === "right" || blk === "hazard",
+        tailLiftLocked: this.truck.throttleLockedByTailLift,
+        reeferSetpointCelsius: this.activeFleetTier === "TIER_2B_REEFER_DUAL" ? this.reeferState.frozen.tempC : null,
+        dtSec: safeDt,
+        vehicleX: this.truck.x,
+        vehicleY: this.truck.y,
+        vehicleZ: this.truck.z,
+        vehicleYaw: this.truck.yaw,
+      });
+      this.exteriorCargoCulledIn1p = cOut.cullExteriorCargo;
+      if (this.perspectiveMode === "cockpit_1p" && !skipCameraApply && !this.onFoot.isOnFootOrTransitioning()) {
+        camera.position.x = cOut.eyeWorld.x;
+        camera.position.y = cOut.eyeWorld.y;
+        camera.position.z = cOut.eyeWorld.z;
+        camera.fov = (cOut.pose.fovDeg * Math.PI) / 180;
+        camera.setTarget(cOut.targetWorld as never);
+      }
+    }
+
+    // 6e. M3.2 Living streetscape: spline-following AI traffic + warm tunnel headlight pool!
     const ls = this.ensureLivingStreetscape();
     if (ls) {
       ls.stepTraffic(safeDt);
@@ -1143,6 +1244,9 @@ export class CourierManager {
       manifestCollapsed: this.manifestCollapsed,
       careerCrosswindBannerZh: this.careerCrosswindBannerZh,
       careerWorkflowCardZh: this.careerWorkflowCardZh,
+      gamepadGlyphs: this.showGamepadGlyphsHud || this.gamepadBridge.isConnected() ? this.gamepadBridge.getGlyphs() : null,
+      cameraPerspectiveLabel: this.perspectiveMode === "cockpit_1p" ? "1P" : "3P",
+      wiperModeLabel: this.wiperMode,
       careerContractBoard: this.careerContractBoardVisible
         ? (() => {
             const dep = EAST_TAIWAN_DEPOTS[this.careerDepotPreviewId];
@@ -1643,6 +1747,77 @@ export class CourierManager {
         stageOncomingHero: (edgeId: string, aheadM = 26.0) =>
           this.ensureLivingStreetscape()?.stageOncomingHero(edgeId, this.truck.x, this.truck.z, aheadM) ?? -1,
       },
+      m4: {
+        setPerspective: (mode: CameraPerspectiveMode) => this.setPerspectiveMode(mode),
+        getPerspective: () => this.perspectiveMode,
+        setWiperMode: (mode: WiperSpeedMode) => {
+          this.wiperMode = mode;
+          this.renderHud();
+        },
+        forceWiperMidSweep: (mode: WiperSpeedMode = "high", wetness01 = 0.88) =>
+          this.ensureM4Cockpit()?.forceWiperMidSweep(mode, wetness01) ?? null,
+        getCockpitCameraPose: () => {
+          const rig = this.ensureM4Cockpit();
+          if (!rig) return null;
+          const out = rig.update({
+            tierId: this.activeFleetTier,
+            perspective: this.perspectiveMode,
+            steerRad: this.truck.physics.steerAngle,
+            speedKmh: Math.abs(this.truck.speed) * 3.6,
+            rainIntensity01: this.surfaceCondition === "dry" ? 0 : 0.9,
+            wiperMode: this.wiperMode,
+            headlightsOn: this.truck.physics.lightsOn,
+            blinkerLeftOn: this.truck.physics.blinker === "left",
+            blinkerRightOn: this.truck.physics.blinker === "right",
+            tailLiftLocked: this.truck.throttleLockedByTailLift,
+            dtSec: 0,
+            vehicleX: this.truck.x,
+            vehicleY: this.truck.y,
+            vehicleZ: this.truck.z,
+            vehicleYaw: this.truck.yaw,
+          });
+          return {
+            eye: [out.eyeWorld.x, out.eyeWorld.y, out.eyeWorld.z],
+            target: [out.targetWorld.x, out.targetWorld.y, out.targetWorld.z],
+            fovRad: (out.pose.fovDeg * Math.PI) / 180,
+            cullExteriorCargo: out.cullExteriorCargo,
+            pose: out.pose,
+            wiper: rig.getWiperState(),
+          };
+        },
+        injectSyntheticGamepad: (inj: SyntheticGamepadInjection | null) => {
+          this.gamepadBridge.setSyntheticState(inj);
+          if (inj) this.showGamepadGlyphsHud = true;
+          this.renderHud();
+        },
+        forceGamepadProfile: (profileId: GamepadProfileId) => {
+          const g = this.gamepadBridge.forceProfile(profileId);
+          this.showGamepadGlyphsHud = true;
+          this.renderHud();
+          return g;
+        },
+        pollGamepadNow: (speedKmh: number, tailLiftLocked = false) =>
+          this.gamepadBridge.poll(speedKmh, tailLiftLocked),
+        getGamepadGlyphs: () => this.gamepadBridge.getGlyphs(),
+        setShowGamepadGlyphs: (v: boolean) => {
+          this.showGamepadGlyphsHud = v;
+          this.renderHud();
+        },
+        cockpitAudits: () => {
+          const rig = this.ensureM4Cockpit();
+          return {
+            cockpit1pInteriorVisible: !!(
+              rig &&
+              (this.activeFleetTier === "TIER_0_SCOOTER_125"
+                ? rig.scooter1pRoot.isEnabled()
+                : rig.cab1pRoot.isEnabled())
+            ),
+            cockpitWiperSweepDeltaRad: Number((rig?.getWiperState().bladeAngleRad ?? 0).toFixed(4)),
+            cockpitMirrorRttActiveDraws: rig?.getMirrorRttActiveDraws() ?? 0,
+            exteriorCargoCulledIn1p: this.exteriorCargoCulledIn1p,
+          };
+        },
+      },
       getReeferState: () => this.reeferState,
       getTailLiftStatus: () => this.tailLiftStatus,
       throttleLockedByTailLift: () => this.truck.throttleLockedByTailLift,
@@ -1917,6 +2092,7 @@ export class CourierManager {
   }
 
   dispose(): void {
+    this.m4Cockpit?.dispose();
     this.livingStreetscape?.dispose();
     this.audio.dispose();
     this.mataanBarrier?.dispose();

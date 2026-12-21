@@ -96,6 +96,20 @@ export interface CourierHudSnapshot {
       readonly badgeZh: string;
     }[];
   } | null;
+  readonly gamepadGlyphs?: {
+    readonly profileId: string;
+    readonly confirm: string;
+    readonly cancel: string;
+    readonly doorsLift: string;
+    readonly enterExit: string;
+    readonly brake: string;
+    readonly throttle: string;
+    readonly toggleCamera: string;
+    readonly headlights: string;
+    readonly wipers: string;
+  } | null;
+  readonly cameraPerspectiveLabel?: "1P" | "3P";
+  readonly wiperModeLabel?: string;
 }
 
 export interface CourierHudCallbacks {
@@ -412,6 +426,18 @@ export class CourierHud {
         ? `<div style="margin-top:5px;padding:5px 7px;border-radius:6px;background:rgba(14,116,144,0.26);border:1px solid rgba(56,189,248,0.58);font-size:10.5px;color:#e0f2fe;font-weight:600;">${s.careerWorkflowCardZh}</div>`
         : "";
 
+    const glyphHtml =
+      s.gamepadGlyphs && !modalOpen
+        ? `<div data-gamepad-profile="${s.gamepadGlyphs.profileId}" style="margin-top:5px;padding:4px 6px;border-radius:6px;background:rgba(30,41,59,0.78);border:1px solid rgba(148,163,184,0.35);font-size:9.5px;color:#e2e8f0;display:flex;flex-wrap:wrap;gap:5px;justify-content:center;">
+            <span><b>${s.gamepadGlyphs.confirm}</b>掃描</span>
+            <span><b>${s.gamepadGlyphs.cancel}</b>返回</span>
+            <span><b>${s.gamepadGlyphs.doorsLift}</b>尾門</span>
+            <span><b>${s.gamepadGlyphs.enterExit}</b>上下車</span>
+            <span><b>${s.gamepadGlyphs.brake}/${s.gamepadGlyphs.throttle}</b>煞/油</span>
+            <span><b>${s.gamepadGlyphs.toggleCamera}</b>1P/3P</span>
+          </div>`
+        : "";
+
     const codHtml =
       s.codVisible && !modalOpen
         ? `<div style="margin-top:6px;padding:6px;border-radius:6px;background:rgba(244,196,48,0.14);border:1px solid rgba(244,196,48,0.45);">
@@ -459,6 +485,7 @@ export class CourierHud {
       ${overflowHtml}
       ${workflowHtml}
       ${codHtml}
+      ${glyphHtml}
     `;
 
     // 5b. M3.1 Depot Contract Board & Pre-Trip Check Card

@@ -134,6 +134,7 @@ export class LivingStreetscapeSystem {
   readonly parkedScootersBodyMesh: Mesh;
   readonly parkedScootersTrimMesh: Mesh;
   readonly ambientTrafficMesh: Mesh;
+  readonly ambientTrafficLampsMesh: Mesh;
   readonly pedShirtsMesh: Mesh;
   readonly pedDetailsMesh: Mesh;
   readonly tunnelBeamPool: Mesh;
@@ -165,6 +166,7 @@ export class LivingStreetscapeSystem {
   private readonly world: World;
   private readonly trafficMatBuf: Float32Array;
   private readonly trafficColBuf: Float32Array;
+  private readonly trafficLampMatBuf: Float32Array;
   private readonly tmpPos = new Vector3();
   private readonly tmpScale = new Vector3();
   private readonly tmpQuat = new Quaternion();
@@ -365,14 +367,14 @@ export class LivingStreetscapeSystem {
     cGlass.position.set(0, 1.24, -0.16);
     cGlass.bakeCurrentTransformIntoVertices();
     carParts.push(cGlass);
-    // M4.0: Warm lit oncoming headlamps + red tail lamps on ambient spline traffic (+0 extra draws/mats)
+    // Front dark grille recess so oncoming car front reads distinctly from rear trunk!
+    const cGrille = vtx(MeshBuilder.CreateBox("ls_cGrille", { width: 1.06, height: 0.24, depth: 0.06 }, scene), "#0F172A");
+    cGrille.position.set(0, 0.62, 2.04);
+    cGrille.bakeCurrentTransformIntoVertices();
+    carParts.push(cGrille);
     for (const hx of [-0.62, 0.62] as const) {
-      const hl = vtx(MeshBuilder.CreateBox(`ls_chl_${hx}`, { width: 0.28, height: 0.14, depth: 0.08 }, scene), "#FFF6D1");
-      hl.position.set(hx, 0.72, 2.04);
-      hl.bakeCurrentTransformIntoVertices();
-      carParts.push(hl);
-      const tl = vtx(MeshBuilder.CreateBox(`ls_ctl_${hx}`, { width: 0.26, height: 0.12, depth: 0.08 }, scene), "#EF4444");
-      tl.position.set(hx, 0.74, -2.04);
+      const tl = vtx(MeshBuilder.CreateBox(`ls_ctl_${hx}`, { width: 0.28, height: 0.14, depth: 0.08 }, scene), "#EF4444");
+      tl.position.set(hx, 0.76, -2.06);
       tl.bakeCurrentTransformIntoVertices();
       carParts.push(tl);
     }
@@ -391,6 +393,20 @@ export class LivingStreetscapeSystem {
     this.ambientTrafficMesh.isPickable = false;
     this.ambientTrafficMesh.alwaysSelectAsActiveMesh = true;
 
+    // M4.1: Unlit glowing oncoming headlamp lenses protruding past +2.05 (sharedGlowMat -> +0 extra mats!)
+    const lampParts: Mesh[] = [];
+    for (const hx of [-0.62, 0.62] as const) {
+      const hl = MeshBuilder.CreateBox(`ls_hlGlow_${hx}`, { width: 0.34, height: 0.16, depth: 0.08 }, scene);
+      hl.position.set(hx, 0.74, 2.08);
+      hl.bakeCurrentTransformIntoVertices();
+      lampParts.push(hl);
+    }
+    this.ambientTrafficLampsMesh = mergeSafely(lampParts, "m4_ambientTrafficHeadlamps");
+    this.ambientTrafficLampsMesh.material = sharedGlowMat;
+    this.ambientTrafficLampsMesh.parent = this.root;
+    this.ambientTrafficLampsMesh.isPickable = false;
+    this.ambientTrafficLampsMesh.alwaysSelectAsActiveMesh = true;
+
     this.trafficAgents.push(
       // M4.0: Both TA11 agents strictly in the OPPOSITE (left) oncoming lane ahead of player (`u=0.45`)!
       { edgeId: "e_ta11_yanliao_fengbin", s: 392, dir: -1, speedMps: 9.0, laneOffsetM: -2.05, colorHex: "#E2E8F0", scale: [1.0, 1.0, 1.0] },
@@ -406,6 +422,7 @@ export class LivingStreetscapeSystem {
 
     this.trafficMatBuf = new Float32Array(this.trafficAgents.length * 16);
     this.trafficColBuf = new Float32Array(this.trafficAgents.length * 4);
+    this.trafficLampMatBuf = new Float32Array(this.trafficAgents.length * 16);
     this.trafficAgents.forEach((ag, i) => {
       this.agentWorldXZ.push({ x: 0, z: 0 });
       const c = Color3.FromHexString(ag.colorHex);
@@ -417,6 +434,8 @@ export class LivingStreetscapeSystem {
     this.ambientTrafficMesh.thinInstanceSetBuffer("matrix", this.trafficMatBuf, 16, false);
     this.ambientTrafficMesh.thinInstanceSetBuffer("color", this.trafficColBuf, 4, false);
     this.ambientTrafficMesh.thinInstanceCount = this.trafficAgents.length;
+    this.ambientTrafficLampsMesh.thinInstanceSetBuffer("matrix", this.trafficLampMatBuf, 16, false);
+    this.ambientTrafficLampsMesh.thinInstanceCount = this.trafficAgents.length;
     this.stepTraffic(0);
 
     // -----------------------------------------------------------------------
@@ -512,19 +531,18 @@ export class LivingStreetscapeSystem {
       const vy = st.visualYawRad;
       const wfx = -Math.sin(vy), wfz = -Math.cos(vy);
       const wrx = Math.cos(vy), wrz = -Math.sin(vy);
-      // M4.0: Step `toutian` recipient ~0.6 m forward onto clear bright porch tile!
-      // Place CVS clerk visibly across the glazed `8-TWELVE` front entrance walkway!
+      // M4.1: Shift CVS clerk/walker onto the open glazed doorway walkway clearly past the right roll cage!
       const lat =
         st.archetype === "depot" ? -1.6 :
         st.archetype === "toutian" ? 0.35 :
         st.archetype === "guard_lobby" ? 1.65 :
-        st.archetype === "cvs" ? 2.85 :
+        st.archetype === "cvs" ? 4.05 :
         1.8;
       const fwd =
         st.archetype === "depot" ? -1.3 :
         st.archetype === "toutian" ? 1.15 :
         st.archetype === "guard_lobby" ? -0.35 :
-        st.archetype === "cvs" ? 2.25 :
+        st.archetype === "cvs" ? 2.55 :
         1.6;
       const px = st.position.x + wrx * lat + wfx * fwd;
       const pz = st.position.z + wrz * lat + wfz * fwd;
@@ -547,13 +565,13 @@ export class LivingStreetscapeSystem {
         handoffProps.push(box);
       }
     });
-    // M4.0: Extra strolling customer routed visibly across the glazed `8-TWELVE` front entrance walkway
+    // M4.1: Extra strolling customer routed visibly across the open glazed `8-TWELVE` front walkway (+1.2m clear of roll cage)
     const cvsStop = stops.find((s) => s.archetype === "cvs");
     if (cvsStop) {
       const vy = cvsStop.visualYawRad;
       const wfx = -Math.sin(vy), wfz = -Math.cos(vy), wrx = Math.cos(vy), wrz = -Math.sin(vy);
-      const wx = cvsStop.position.x + wrx * 1.45 + wfx * 2.55;
-      const wz = cvsStop.position.z + wrz * 1.45 + wfz * 2.55;
+      const wx = cvsStop.position.x + wrx * 2.65 + wfx * 2.55;
+      const wz = cvsStop.position.z + wrz * 2.65 + wfz * 2.55;
       this.cvsWalker = {
         index: this.pedestrians.length,
         baseX: wx,
@@ -874,8 +892,10 @@ export class LivingStreetscapeSystem {
       Quaternion.RotationYawPitchRollToRef(yaw, 0, 0, this.tmpQuat);
       Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
       this.tmpMat.copyToArray(this.trafficMatBuf, i * 16);
+      this.tmpMat.copyToArray(this.trafficLampMatBuf, i * 16);
     }
     this.ambientTrafficMesh.thinInstanceBufferUpdated("matrix");
+    this.ambientTrafficLampsMesh.thinInstanceBufferUpdated("matrix");
 
     // Gently stroll CVS entrance customer across the glazed walkway (0 extra draws/mats)
     if (this.cvsWalker && safeDt > 0) {
