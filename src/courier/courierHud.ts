@@ -1,11 +1,12 @@
 /**
- * Taiwan B2C Courier Milestone 1 Diegetic HUD Overlay:
- * - Multi-stop GPS route manifest (7 stops: 花蓮營業所 → 光復 → 玉里)
+ * Taiwan B2C Courier M2.0 Diegetic HUD Overlay:
+ * - Collapsible top-left multi-stop GPS route manifest (auto-friendly for highway driving)
  * - Live `CurbParkingJudge` alert bar (`黃線臨停剩餘 MM:SS`, `請開啟雙黃燈`, `紅線違停警告`)
- * - Contextual `[E]` / `[F]` interactable prompt card
+ * - Compact bottom-center driving mini-HUD pill (`km/h`, gear, hazard/turn blinkers, cold-box `°C`)
+ * - Contextual `[E]` / `[F]` interactable prompt card (strictly hidden when modal is open)
  * - Corner `PDAHud` (0.3 s barcode laser scan ring, dry-zone photo proof,
  *   COD quick-change waist-pouch `NT$500/100/50/10`, `雙黃燈` toggle, cargo doors/trolley)
- * - Readable Shift Settlement Sheet (`班次結算單`)
+ * - Readable Shift Settlement Sheet (`班次結算單`) over dimmed backdrop scrim (`#courierModalScrim`)
  */
 
 import type { CurbParkingHudAlert } from "./curbParkingJudge.ts";
@@ -23,6 +24,10 @@ export interface CourierHudSnapshot {
   readonly stops: readonly DeliveryStop[];
   readonly parkingAlerts: readonly CurbParkingHudAlert[];
   readonly hazardFlashersOn: boolean;
+  readonly leftBlinkOn: boolean;
+  readonly rightBlinkOn: boolean;
+  readonly blinkerFlashOn: boolean;
+  readonly speedKmh: number;
   readonly phase: "in_cab" | "exiting_cab" | "on_foot" | "entering_cab";
   readonly staminaPct: number;
   readonly carryLabelZh: string;
@@ -47,6 +52,7 @@ export interface CourierHudSnapshot {
   readonly gearLabel: string;
   readonly settlement: ShiftSettlementSummary | null;
   readonly activeDepotIdsCount: number;
+  readonly manifestCollapsed: boolean;
 }
 
 export interface CourierHudCallbacks {
@@ -58,14 +64,17 @@ export interface CourierHudCallbacks {
   readonly onCodGiveChange: (denom: TwDenomination) => void;
   readonly onCloseSettlement: () => void;
   readonly onSelectStop: (idx: number) => void;
+  readonly onToggleManifestCollapsed: () => void;
 }
 
 export class CourierHud {
   private readonly root: HTMLDivElement;
   private readonly manifestEl: HTMLDivElement;
   private readonly parkingBannerEl: HTMLDivElement;
+  private readonly drivingPillEl: HTMLDivElement;
   private readonly promptEl: HTMLDivElement;
   private readonly pdaEl: HTMLDivElement;
+  private readonly modalScrimEl: HTMLDivElement;
   private readonly settlementEl: HTMLDivElement;
   private readonly callbacks: CourierHudCallbacks;
   private visible = true;
@@ -79,13 +88,13 @@ export class CourierHud {
     this.root.style.cssText =
       "position:fixed;inset:0;pointer-events:none;z-index:42;font-family:'Noto Sans TC','PingFang TC','Microsoft JhengHei',sans-serif;color:#f5f7fa;";
 
-    // 1. Top-left Multi-Stop GPS Route Manifest
+    // 1. Top-left Collapsible Multi-Stop GPS Route Manifest
     this.manifestEl = document.createElement("div");
     this.manifestEl.id = "courierManifest";
     this.manifestEl.style.cssText =
-      "position:fixed;top:14px;left:14px;width:276px;max-height:360px;overflow:hidden;" +
+      "position:fixed;top:14px;left:14px;width:268px;max-height:360px;overflow:hidden;" +
       "background:rgba(16,24,28,0.86);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,0.16);" +
-      "border-radius:10px;padding:10px 12px;pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,0.35);font-size:12px;";
+      "border-radius:10px;padding:9px 11px;pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,0.35);font-size:12px;";
     this.root.appendChild(this.manifestEl);
 
     // 2. Top-Center Curb Parking Alert Banner
@@ -97,31 +106,49 @@ export class CourierHud {
       "box-shadow:0 6px 20px rgba(0,0,0,0.45);border:2px solid rgba(255,255,255,0.35);white-space:nowrap;";
     this.root.appendChild(this.parkingBannerEl);
 
-    // 3. Lower-Center Contextual [E] / [F] Prompt
+    // 3. Compact Bottom-Center Driving Mini-HUD Pill (km/h, gear, blinkers, cold-box °C)
+    this.drivingPillEl = document.createElement("div");
+    this.drivingPillEl.id = "courierDrivingPill";
+    this.drivingPillEl.style.cssText =
+      "position:fixed;bottom:14px;left:50%;transform:translateX(-50%);display:none;" +
+      "align-items:center;gap:12px;padding:7px 18px;border-radius:999px;" +
+      "background:rgba(14,21,26,0.88);backdrop-filter:blur(8px);border:1.5px solid rgba(255,255,255,0.18);" +
+      "box-shadow:0 8px 22px rgba(0,0,0,0.42);white-space:nowrap;z-index:44;";
+    this.root.appendChild(this.drivingPillEl);
+
+    // 4. Lower-Center Contextual [E] / [F] Prompt (hidden when modal open)
     this.promptEl = document.createElement("div");
     this.promptEl.id = "courierInteractPrompt";
     this.promptEl.style.cssText =
-      "position:fixed;bottom:84px;left:50%;transform:translateX(-50%);display:none;" +
-      "padding:7px 14px;border-radius:8px;background:rgba(15,22,26,0.90);border:1px solid rgba(244,196,48,0.75);" +
+      "position:fixed;bottom:76px;left:50%;transform:translateX(-50%);display:none;" +
+      "padding:7px 14px;border-radius:8px;background:rgba(15,22,26,0.92);border:1px solid rgba(244,196,48,0.8);" +
       "font-size:13px;font-weight:600;color:#ffe69b;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,0.45);";
     this.root.appendChild(this.promptEl);
 
-    // 4. Bottom-Left Diegetic Corner PDA + COD Pouch + Van Quick Strip
+    // 5. Bottom-Left Diegetic Corner PDA + COD Pouch + Van Quick Strip
     this.pdaEl = document.createElement("div");
     this.pdaEl.id = "courierPdaHud";
     this.pdaEl.style.cssText =
-      "position:fixed;bottom:14px;left:14px;width:276px;pointer-events:auto;" +
+      "position:fixed;bottom:14px;left:14px;width:268px;pointer-events:auto;" +
       "background:rgba(18,26,31,0.92);backdrop-filter:blur(8px);border:2px solid rgba(31,110,88,0.85);" +
-      "border-radius:12px;padding:10px 12px;box-shadow:0 10px 28px rgba(0,0,0,0.48);font-size:12px;";
+      "border-radius:12px;padding:9px 11px;box-shadow:0 10px 28px rgba(0,0,0,0.48);font-size:12px;";
     this.root.appendChild(this.pdaEl);
 
-    // 5. Center Shift Settlement Sheet (班次結算單)
+    // 6. Dimmed Backdrop Scrim for Settlement Modal (keeps 6F tower legible behind modal!)
+    this.modalScrimEl = document.createElement("div");
+    this.modalScrimEl.id = "courierModalScrim";
+    this.modalScrimEl.style.cssText =
+      "position:fixed;inset:0;display:none;pointer-events:auto;z-index:55;" +
+      "background:rgba(8,14,18,0.52);backdrop-filter:blur(1.5px);";
+    this.root.appendChild(this.modalScrimEl);
+
+    // 7. Center Shift Settlement Sheet (班次結算單)
     this.settlementEl = document.createElement("div");
     this.settlementEl.id = "courierSettlementSheet";
     this.settlementEl.style.cssText =
-      "position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:430px;display:none;pointer-events:auto;" +
-      "background:rgba(250,247,240,0.97);color:#1f2a2e;border:3px solid #1F6E58;border-radius:14px;" +
-      "padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,0.55);font-size:13px;z-index:60;";
+      "position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:438px;display:none;pointer-events:auto;" +
+      "background:rgba(250,247,240,0.99);color:#1f2a2e;border:3px solid #1F6E58;border-radius:14px;" +
+      "padding:18px 22px;box-shadow:0 24px 72px rgba(0,0,0,0.62);font-size:13px;z-index:60;";
     this.root.appendChild(this.settlementEl);
 
     document.body.appendChild(this.root);
@@ -143,6 +170,7 @@ export class CourierHud {
       else if (act === "pda") this.callbacks.onTogglePda();
       else if (act === "scan") this.callbacks.onScanPda();
       else if (act === "closeSettle") this.callbacks.onCloseSettlement();
+      else if (act === "toggleManifest") this.callbacks.onToggleManifestCollapsed();
       else if (act === "stop") {
         const idx = Number(btn.dataset.stopIdx ?? 0);
         this.callbacks.onSelectStop(idx);
@@ -160,34 +188,44 @@ export class CourierHud {
 
   render(s: CourierHudSnapshot): void {
     if (!this.visible) return;
+    const modalOpen = s.settlement !== null;
 
-    // 1. Multi-stop manifest
-    const stopRows = s.stops
-      .map((st, idx) => {
-        const done = s.completedStopIds.includes(st.stopId);
-        const active = idx === s.activeStopIndex;
-        const badge = done ? "✅" : active ? "📍" : "○";
-        const bg = active ? "rgba(31,110,88,0.48)" : "rgba(255,255,255,0.04)";
-        const border = active ? "1px solid #4ad3a4" : "1px solid transparent";
-        return `<div data-chud-act="stop" data-stop-idx="${idx}" style="cursor:pointer;display:flex;align-items:center;gap:6px;padding:4px 6px;margin-top:3px;border-radius:6px;background:${bg};border:${border};opacity:${done ? "0.62" : "1"};">
-          <span>${badge}</span>
-          <div style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-            <b>${idx + 1}. ${st.townZh}</b> ${st.nameZh}
-          </div>
-        </div>`;
-      })
-      .join("");
+    // 1. Multi-stop manifest (collapsible, synced cleanly with settlement)
+    const activeStop = s.stops[s.activeStopIndex];
+    const toggleIcon = s.manifestCollapsed ? "▸" : "▾";
+    const stopRows = s.manifestCollapsed
+      ? activeStop
+        ? `<div style="font-size:11px;color:#dce6ea;padding:2px 2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📍 <b>${s.activeStopIndex + 1}. ${activeStop.townZh}</b> ${activeStop.nameZh}</div>`
+        : ""
+      : s.stops
+          .map((st, idx) => {
+            const done = s.completedStopIds.includes(st.stopId);
+            const active = idx === s.activeStopIndex && !modalOpen;
+            const badge = done ? "✅" : active ? "📍" : "○";
+            const bg = active ? "rgba(31,110,88,0.48)" : "rgba(255,255,255,0.04)";
+            const border = active ? "1px solid #4ad3a4" : "1px solid transparent";
+            return `<div data-chud-act="stop" data-stop-idx="${idx}" style="cursor:pointer;display:flex;align-items:center;gap:6px;padding:3.5px 6px;margin-top:3px;border-radius:6px;background:${bg};border:${border};opacity:${done ? "0.72" : "1"};">
+              <span>${badge}</span>
+              <div style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                <b>${idx + 1}. ${st.townZh}</b> ${st.nameZh}
+              </div>
+            </div>`;
+          })
+          .join("");
+
+    this.manifestEl.style.opacity = modalOpen ? "0.95" : "1";
+    this.manifestEl.style.zIndex = modalOpen ? "58" : "42";
     this.manifestEl.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-        <b style="color:#6fe6bc;font-size:12.5px;">晨間掃街路線 (${s.completedStopIds.length}/${s.stops.length})</b>
-        <span style="background:#1F6E58;padding:1px 6px;border-radius:4px;font-size:10.5px;">${s.brandLabelZh} · ${s.gearLabel}</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:${s.manifestCollapsed ? "2px" : "4px"};gap:6px;">
+        <b data-chud-act="toggleManifest" style="cursor:pointer;color:#6fe6bc;font-size:12px;">${toggleIcon} 晨間掃街路線 (${s.completedStopIds.length}/${s.stops.length})</b>
+        <span style="background:#1F6E58;padding:1px 6px;border-radius:4px;font-size:10px;white-space:nowrap;">${s.brandLabelZh} · ${s.gearLabel}</span>
       </div>
-      <div style="font-size:10.5px;color:#b8c6cc;margin-bottom:4px;">台9線縱谷 · ${s.activeDepotIdsCount} 站點 · 冷箱 ${s.coldBoxTempC.toFixed(1)}°C</div>
+      ${s.manifestCollapsed ? "" : `<div style="font-size:10.5px;color:#b8c6cc;margin-bottom:3px;">台9線縱谷 · ${s.activeDepotIdsCount} 站點 · 冷箱 ${s.coldBoxTempC.toFixed(1)}°C</div>`}
       ${stopRows}
     `;
 
-    // 2. Curb parking banner
-    if (s.parkingAlerts.length > 0) {
+    // 2. Curb parking banner (hidden behind modal scrim)
+    if (!modalOpen && s.parkingAlerts.length > 0) {
       const top = s.parkingAlerts[0]!;
       const bg =
         top.severity === "critical"
@@ -202,47 +240,77 @@ export class CourierHud {
       this.parkingBannerEl.style.display = "none";
     }
 
-    // 3. Contextual E / F prompt
-    const lines: string[] = [];
-    if (s.cabPromptF) lines.push(s.cabPromptF.promptZh);
-    if (s.primaryPromptE) lines.push(s.primaryPromptE.promptZh);
-    if (lines.length > 0) {
-      this.promptEl.style.display = "block";
-      this.promptEl.textContent = lines.join("   ");
+    // 3. Compact bottom-center driving mini-HUD pill (only while in cab & no modal)
+    if (s.phase === "in_cab" && !modalOpen) {
+      const leftLit = (s.leftBlinkOn || s.hazardFlashersOn) && s.blinkerFlashOn;
+      const rightLit = (s.rightBlinkOn || s.hazardFlashersOn) && s.blinkerFlashOn;
+      const hazLit = s.hazardFlashersOn;
+      this.drivingPillEl.style.display = "flex";
+      this.drivingPillEl.innerHTML = `
+        <span style="font-size:14px;font-weight:800;color:${leftLit ? "#ffb020" : "#425058"};">◀</span>
+        <div style="display:flex;align-items:baseline;gap:4px;">
+          <span style="font-size:21px;font-weight:800;font-variant-numeric:tabular-nums;color:#f8fafc;">${Math.round(s.speedKmh)}</span>
+          <span style="font-size:10px;color:#94a3b8;font-weight:700;">km/h</span>
+        </div>
+        <span style="padding:2px 8px;border-radius:6px;background:#1F6E58;color:#ecfdf5;font-size:11.5px;font-weight:800;">${s.gearLabel}</span>
+        <span style="font-size:13px;font-weight:800;color:${hazLit ? (s.blinkerFlashOn ? "#ffb020" : "#92400e") : "#425058"};">⚠</span>
+        <span style="padding:2px 7px;border-radius:6px;background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.45);color:#bae6fd;font-size:11px;font-weight:700;">❄ ${s.coldBoxTempC.toFixed(1)}°C</span>
+        <span style="font-size:14px;font-weight:800;color:${rightLit ? "#ffb020" : "#425058"};">▶</span>
+      `;
     } else {
-      this.promptEl.style.display = "none";
+      this.drivingPillEl.style.display = "none";
     }
 
-    // 4. Diegetic corner PDA + Van Controls + COD quick-change pouch
+    // 4. Contextual E / F prompt — strictly hidden whenever a modal is open!
+    if (modalOpen) {
+      this.promptEl.style.display = "none";
+    } else {
+      const lines: string[] = [];
+      if (s.cabPromptF) lines.push(s.cabPromptF.promptZh);
+      if (s.primaryPromptE) lines.push(s.primaryPromptE.promptZh);
+      if (lines.length > 0) {
+        this.promptEl.style.display = "block";
+        this.promptEl.textContent = lines.join("   ");
+      } else {
+        this.promptEl.style.display = "none";
+      }
+    }
+
+    // 5. Diegetic corner PDA + Van Controls + COD quick-change pouch
+    const effectiveCarryLabel =
+      s.phase === "in_cab" ? "雙手空著 (包裹已入艙)" : s.carryLabelZh;
     const hazBg = s.hazardFlashersOn ? "#d97706" : "#2f3d44";
     const pctScan = Math.round(s.pdaScanProgress01 * 100);
-    const codHtml = s.codVisible
-      ? `<div style="margin-top:6px;padding:6px;border-radius:6px;background:rgba(244,196,48,0.14);border:1px solid rgba(244,196,48,0.45);">
-          <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:4px;">
-            <b style="color:#ffd86b;">COD 找零腰包</b>
-            <span>應收 NT$${s.codDueNtd}</span>
-          </div>
-          <div style="display:flex;gap:4px;flex-wrap:wrap;">
-            ${([500, 100, 50, 10] as const)
-              .map(
-                (d) =>
-                  `<button data-chud-act="cod" data-denom="${d}" style="flex:1;cursor:pointer;padding:3px 2px;border:none;border-radius:4px;background:#e8a328;color:#1b2226;font-weight:700;font-size:11px;">$${d}<br><span style="font-weight:400;font-size:9px;">×${s.codPouch.bills[d] ?? 0}</span></button>`,
-              )
-              .join("")}
-          </div>
-        </div>`
-      : "";
+    const codHtml =
+      s.codVisible && !modalOpen
+        ? `<div style="margin-top:6px;padding:6px;border-radius:6px;background:rgba(244,196,48,0.14);border:1px solid rgba(244,196,48,0.45);">
+            <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:4px;">
+              <b style="color:#ffd86b;">COD 找零腰包</b>
+              <span>應收 NT$${s.codDueNtd}</span>
+            </div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">
+              ${([500, 100, 50, 10] as const)
+                .map(
+                  (d) =>
+                    `<button data-chud-act="cod" data-denom="${d}" style="flex:1;cursor:pointer;padding:3px 2px;border:none;border-radius:4px;background:#e8a328;color:#1b2226;font-weight:700;font-size:11px;">$${d}<br><span style="font-weight:400;font-size:9px;">×${s.codPouch.bills[d] ?? 0}</span></button>`,
+                )
+                .join("")}
+            </div>
+          </div>`
+        : "";
 
+    this.pdaEl.style.opacity = modalOpen ? "0.45" : "1";
+    this.pdaEl.style.pointerEvents = modalOpen ? "none" : "auto";
     this.pdaEl.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
         <b style="color:#78e8c3;">📱 宅配 PDA 終端</b>
         <span style="font-size:10.5px;color:#c9d6dc;">${s.phase === "in_cab" ? "駕駛座" : "徒步中"} · 體力 ${Math.round(s.staminaPct)}%</span>
       </div>
-      <div style="font-size:11px;color:#e5ecef;margin-bottom:5px;display:flex;justify-content:space-between;">
-        <span>${s.carryLabelZh}</span>
+      <div style="font-size:11px;color:#e5ecef;margin-bottom:4px;display:flex;justify-content:space-between;">
+        <span>${effectiveCarryLabel}</span>
         <span style="color:${s.photoProofVerified ? "#5ce5a8" : "#ffd86b"};">${s.photoProofVerified ? "拍照✓" : s.pdaStatusZh}</span>
       </div>
-      <div style="height:6px;background:rgba(255,255,255,0.12);border-radius:99px;overflow:hidden;margin-bottom:7px;">
+      <div style="height:5px;background:rgba(255,255,255,0.12);border-radius:99px;overflow:hidden;margin-bottom:6px;">
         <div style="height:100%;width:${pctScan}%;background:#46e0a8;transition:width 0.08s linear;"></div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">
@@ -258,8 +326,9 @@ export class CourierHud {
       ${codHtml}
     `;
 
-    // 5. Shift Settlement Sheet (班次結算單)
+    // 6. Dimmed Backdrop Scrim + Shift Settlement Sheet (班次結算單)
     if (s.settlement) {
+      this.modalScrimEl.style.display = "block";
       this.settlementEl.style.display = "block";
       const st = s.settlement;
       const townEntries = Object.values(st.townReputation);
@@ -272,12 +341,12 @@ export class CourierHud {
         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #1F6E58;padding-bottom:8px;margin-bottom:10px;">
           <div>
             <div style="font-size:18px;font-weight:800;color:#1F6E58;">班次結算單</div>
-            <div style="font-size:11px;color:#556368;">花蓮營業所 → 光復 → 玉里（晨間掃街班）</div>
+            <div style="font-size:11px;color:#556368;">花蓮營業所 → 光復 → 玉里（${s.completedStopIds.length}/${s.stops.length} 站點已完成）</div>
           </div>
           <div style="text-align:right;font-size:18px;color:#d98b16;">${stars}<div style="font-size:11px;color:#445257;">${avgStars.toFixed(2)} / 5.0</div></div>
         </div>
         <div style="display:grid;grid-template-columns:1fr auto;row-gap:5px;font-size:13px;margin-bottom:12px;">
-          <span>件數基本報酬（${st.slaOnTimeCount}/${st.slaEligibleCount} 準時 SLA）</span><b>NT$ ${st.pieceEarningsNtd.toLocaleString()}</b>
+          <span>件數基本報酬（${st.slaOnTimeCount}/${st.slaEligibleCount} 件準時 SLA）</span><b>NT$ ${st.pieceEarningsNtd.toLocaleString()}</b>
           <span>準時 SLA 加成 (+20%)</span><b style="color:#1b7a57;">+ NT$ ${st.slaBonusNtd.toLocaleString()}</b>
           <span>路邊違停罰單扣除</span><b style="color:#b83227;">- NT$ ${st.ticketDeductionNtd.toLocaleString()}</b>
           <span>濕損／壓損／失溫理賠</span><b style="color:#b83227;">- NT$ ${(st.wetClaimDeductionNtd + st.crushClaimDeductionNtd + st.thawClaimDeductionNtd).toLocaleString()}</b>
@@ -290,6 +359,7 @@ export class CourierHud {
       `;
       this.lastSettlementShown = true;
     } else if (this.lastSettlementShown) {
+      this.modalScrimEl.style.display = "none";
       this.settlementEl.style.display = "none";
       this.lastSettlementShown = false;
     }

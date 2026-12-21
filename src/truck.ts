@@ -1541,6 +1541,12 @@ export class Truck {
       this.trailerRoot.setEnabled(false);
       this.cockpitDisplays?.clusterMesh?.setEnabled(false);
       this.cockpitDisplays?.gpsMesh?.setEnabled(false);
+      // Hide legacy heavy-truck contact shadow decal (Compact Van renders its own tight AO quad!)
+      for (const m of this.scene.meshes) {
+        if (m.name === "contactShadow_tractor" || m.name === "contactShadow_trailer") {
+          m.setEnabled(false);
+        }
+      }
       this.compactVan = buildCompactVanVisual(this.scene, this.bodyRollNode, this.activeParodyBrand);
       // Offset Y by -0.12 so wheel bottoms sit flush on the road surface (tractorRoot sits at p.y + 0.12)
       this.compactVan.root.position.set(0, -0.12, 0);

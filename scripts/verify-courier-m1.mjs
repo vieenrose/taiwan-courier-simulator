@@ -161,19 +161,44 @@ try {
   const stops = await ev(`window.__tts.courier.stops()`);
   check("7-stop Morning Sweep loaded", stops.length === 7, `count=${stops.length}`);
 
-  // 4. Dry pose draw/material budget (< 294 draws / < 79 mats)
+  // 4. Dry pose draw/material budget (M2.0 tightened: dry < 250 / <= 76 mats)
   await ev(`window.__tts.setWeatherState('clear', true); window.__tts.setWetness(0); window.__tts.courier.teleportToStop(0); window.__tts.courier.setDoor('rear_tailgate', 1); window.__tts.courier.setTrolley(true);`);
   await sleep(900);
   const dryStats = await ev(`window.__tts.sampleFrameStats(3)`);
-  check("Dry pose draws < 294", dryStats.draws > 0 && dryStats.draws < 294, `draws=${dryStats.draws}`);
-  check("Dry pose mats < 79", dryStats.mats > 0 && dryStats.mats < 79, `mats=${dryStats.mats}`);
+  check("Dry pose draws < 250", dryStats.draws > 0 && dryStats.draws < 250, `draws=${dryStats.draws}`);
+  check("Dry pose mats <= 76", dryStats.mats > 0 && dryStats.mats <= 76, `mats=${dryStats.mats}`);
 
-  // 5. Wet pose draw/material budget (< 294 draws / < 79 mats)
+  // 4b. M2.0 Automated Scene-Sanity Assertions
+  const sanity = await ev(`(() => {
+    const c = window.__tts.courier;
+    c.teleportToStop(0);
+    window.__tts.scene.render();
+    const wheelPen = c.wheelGroundPenetrationMeters();
+    c.teleportToStop(5);
+    const lockerAngle = c.activeLockerDoorAngleRad();
+    const cubbyLuma = c.cubbyLuma();
+    const heldHidden = c.heldPreviewHiddenWhenEmpty();
+    c.showSettlement();
+    const scrimVis = c.hudBackdropScrimVisible();
+    const promptsHidden = c.interactPromptsHiddenUnderModal();
+    const contradiction = c.hasHudStateContradiction();
+    c.hideSettlement();
+    return { wheelPen, lockerAngle, cubbyLuma, heldHidden, scrimVis, promptsHidden, contradiction };
+  })()`);
+  check("wheelGroundPenetrationMeters <= 0.015", sanity.wheelPen <= 0.015, `pen=${sanity.wheelPen}`);
+  check("activeLockerDoorAngleRad < -1.10", sanity.lockerAngle < -1.10, `angle=${sanity.lockerAngle.toFixed(3)}`);
+  check("cubbyLuma > 0.22", sanity.cubbyLuma > 0.22, `luma=${sanity.cubbyLuma}`);
+  check("heldPreviewHiddenWhenEmpty === true", sanity.heldHidden === true);
+  check("hudBackdropScrimVisible === true on modal", sanity.scrimVis === true);
+  check("[E] prompts hidden under settlement modal", sanity.promptsHidden === true);
+  check("Zero HUD state contradictions under modal", sanity.contradiction === false);
+
+  // 5. Wet pose draw/material budget (M2.0 tightened: wet < 270 / <= 76 mats)
   await ev(`window.__tts.setWeatherState('rain', true); window.__tts.setWetness(1); window.__tts.courier.teleportToStop(5);`);
   await sleep(900);
   const wetStats = await ev(`window.__tts.sampleFrameStats(3)`);
-  check("Wet pose draws < 294", wetStats.draws > 0 && wetStats.draws < 294, `draws=${wetStats.draws}`);
-  check("Wet pose mats < 79", wetStats.mats > 0 && wetStats.mats < 79, `mats=${wetStats.mats}`);
+  check("Wet pose draws < 270", wetStats.draws > 0 && wetStats.draws < 270, `draws=${wetStats.draws}`);
+  check("Wet pose mats <= 76", wetStats.mats > 0 && wetStats.mats <= 76, `mats=${wetStats.mats}`);
 
   // 6. Gameplay flow: park -> yellow_line w/o flasher warning -> hazard on -> exit cab (F) -> door -> carry -> scan -> COD -> locker -> guard lunch -> settlement
   const flow = await ev(`(() => {

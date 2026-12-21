@@ -461,19 +461,19 @@ export async function createRenderPipeline(
       const ssao = new SSAO2RenderingPipeline(
         "ssao2",
         scene,
-        { ssaoRatio: 0.35, blurRatio: 0.5 },
+        { ssaoRatio: 0.5, blurRatio: 0.5 },
         [camera],
         false,
       );
       ssaoPipeline = ssao;
-      // Phase-5b contact-AO tuning: wider, slightly stronger occlusion so wheel,
-      // chassis, dash and building footprints ground properly out to ~170 m.
-      ssao.radius = 2.10;
-      ssao.totalStrength = 1.55;
-      ssao.samples = 8;
-      ssao.maxZ = 170;
-      ssao.minZAspect = 0.14;
-      ssao.expensiveBlur = false;
+      // M2.0 detox: tighter radius, lower strength, higher samples & bilateral blur
+      // so flat white walls, porches & smart-locker interiors stay crisp (no cloudy blotches).
+      ssao.radius = 0.85;
+      ssao.totalStrength = 0.58;
+      ssao.samples = 12;
+      ssao.maxZ = 140;
+      ssao.minZAspect = 0.45;
+      ssao.expensiveBlur = true;
     }
   }
 

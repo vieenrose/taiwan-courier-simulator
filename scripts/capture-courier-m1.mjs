@@ -157,10 +157,11 @@ try {
   // Helper: van basis vectors from yaw (Babylon LH Y-up: fwd=(sin y,0,cos y), right=(cos y,0,-sin y))
   // Helper: stop open-front vector (local -Z rotated by visualYawRad => (-sin y,0,-cos y))
 
-  // 1) m1-depot-van-load.jpg — 花蓮營業所 bay, rear tailgate & right door open, cartons + trolley
+  // 1) m1-depot-van-load.jpg — 花蓮營業所 bay, sculpted Town Ace rear 3/4, open tailgate inner ribs/struts + wheeled trolley + wheel stops
   await ev(`(() => {
     const t = window.__tts;
     const c = t.courier;
+    c.setManifestCollapsed(false);
     c.setParodyBrand('lynx_home');
     c.teleportToStop(0);
     c.setDoor('curbside_right_sliding', 1);
@@ -171,19 +172,19 @@ try {
     const tr = t.truck;
     const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw);
     const rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
-    // Clean unobstructed rear-left/curbside 3/4 view showing open tailgate, cartons & blue hand trolley!
     t.setCamOverride(
-      tr.x - fx * 4.9 + rx * 2.2, tr.y + 1.95, tr.z - fz * 4.9 + rz * 2.2,
-      tr.x - fx * 0.5, tr.y + 0.95, tr.z - fz * 0.5,
+      tr.x - fx * 5.2 + rx * 2.8, tr.y + 1.80, tr.z - fz * 5.2 + rz * 2.8,
+      tr.x - fx * 0.2, tr.y + 0.85, tr.z - fz * 0.2,
       0.86,
     );
   })()`);
   await shot("m1-depot-van-load.jpg", 1200);
 
-  // 2) m1-corridor-van-driving.jpg — Compact Van driving on 台9線 Chishang corridor (clear daylight)
+  // 2) m1-corridor-van-driving.jpg — Compact Van driving on 台9線 w/ collapsed manifest + bottom-center driving mini-HUD pill
   await ev(`(() => {
     const t = window.__tts;
     const c = t.courier;
+    c.setManifestCollapsed(true);
     c.setDoor('curbside_right_sliding', 0);
     c.setDoor('rear_tailgate', 0);
     c.setTrolley(false);
@@ -191,51 +192,51 @@ try {
     c.setHazard(false);
     c.setParodyBrand('lynx_home');
     t.teleportToEdge('e_ta9_chishang_guanshan', 0.42, 1);
-    t.debugSetSim({ speedKmh: 24, handbrake: false, fatigue: 0, dmg: 0 });
+    t.debugSetSim({ speedKmh: 48, handbrake: false, fatigue: 0, dmg: 0 });
     const tr = t.truck;
     const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw);
     const rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
-    // Keep camera elevated above the road crown (avoid cut-bank hillside!)
     t.setCamOverride(
-      tr.x - fx * 6.5 - rx * 2.2, tr.y + 2.6, tr.z - fz * 6.5 - rz * 2.2,
-      tr.x + fx * 2.5, tr.y + 1.15, tr.z + fz * 2.5,
-      0.86,
+      tr.x - fx * 6.5 - rx * 2.1, tr.y + 2.55, tr.z - fz * 6.5 - rz * 2.1,
+      tr.x + fx * 2.2, tr.y + 1.15, tr.z + fz * 2.2,
+      0.84,
     );
   })()`);
   await shot("m1-corridor-van-driving.jpg", 450);
 
-  // 3) m1-curb-parking-exit.jpg — Compact Van parked neatly on paved 黃線 apron w/ 雙黃燈 flashers +
-  //    exited emerald-vest courier + right-side-up jade-green 光復糖廠 東華郵務 e郵櫃 clearly in frame!
+  // 3) m1-curb-parking-exit.jpg — Wide establishing shot framing BOTH the Compact Van w/ glowing amber 雙黃燈
+  //    parked flush against yellow curb line AND exited emerald-vest courier + 光復糖廠 東華郵務 e郵櫃 + red-brick heritage backdrop!
   await ev(`(() => {
     const t = window.__tts;
     const c = t.courier;
+    c.setManifestCollapsed(false);
     const st = c.teleportToStop(1);
     const meta = c.stops()[1];
     const vy = meta.visualYawRad;
-    const wfx = -Math.sin(vy), wfz = -Math.cos(vy); // out toward paved apron / street
-    const wrx = Math.cos(vy), wrz = -Math.sin(vy);   // along curb line
+    const wfx = -Math.sin(vy), wfz = -Math.cos(vy);
+    const wrx = Math.cos(vy), wrz = -Math.sin(vy);
+    const tr = t.truck;
+    // Place van cleanly at curb edge right next to e郵櫃 shelter so BOTH appear side-by-side in frame!
     c.setDoor('curbside_right_sliding', 1);
     c.setDoor('rear_tailgate', 0);
     c.setHazard(true);
     c.forceParkingAlert('yellow_line', true, 42);
-    const tr = t.truck;
-    // Place exited courier clearly standing between the open sliding door and the e郵櫃 kiosk
+    c.clearHeldParcels();
     c.forceOnFootAt(
-      { x: st.position.x + wfx * 2.5 - wrx * 1.4, y: st.position.y + 0.02, z: st.position.z + wfz * 2.5 - wrz * 1.4 },
+      { x: st.position.x + wfx * 2.0 - wrx * 2.0, y: st.position.y, z: st.position.z + wfz * 2.0 - wrz * 2.0 },
       vy + Math.PI * 0.85,
       'third_person',
     );
-    // Wide 3/4 street-side establishing shot framing van, glowing amber hazards, courier, yellow curb & e郵櫃!
     t.setCamOverride(
-      st.position.x + wfx * 9.8 + wrx * 4.4, st.position.y + 2.65, st.position.z + wfz * 9.8 + wrz * 4.4,
-      st.position.x + wfx * 2.2 - wrx * 0.4, st.position.y + 1.35, st.position.z + wfz * 2.2 - wrz * 0.4,
-      0.92,
+      st.position.x + wfx * 10.6 - wrx * 5.6, st.position.y + 2.55, st.position.z + wfz * 10.6 - wrz * 5.6,
+      st.position.x + wfx * 1.9 + wrx * 0.4, st.position.y + 1.35, st.position.z + wfz * 1.9 + wrz * 0.4,
+      0.96,
     );
     void tr;
   })()`);
   await shot("m1-curb-parking-exit.jpg", 1100);
 
-  // 4) m1-toutian-pda-cod.jpg — On-foot at 透天厝 採光罩/鞋櫃 threshold with PDA + COD pouch UI
+  // 4) m1-toutian-pda-cod.jpg — 2.5-3.5F 吳宅透天厝 rowhouse w/ neighbors, 2F balcony 鐵窗, AC unit, scooter, proper 門牌 & COD pouch (ZERO floating boxes!)
   await ev(`(() => {
     const t = window.__tts;
     const c = t.courier;
@@ -243,49 +244,51 @@ try {
     const st = c.teleportToStop(2);
     const stopMeta = c.stops()[2];
     const vy = stopMeta.visualYawRad;
-    const wfx = -Math.sin(vy), wfz = -Math.cos(vy); // open front direction
+    const wfx = -Math.sin(vy), wfz = -Math.cos(vy);
     const wrx = Math.cos(vy), wrz = -Math.sin(vy);
     c.setCodVisible(true, 1340);
     c.giveHeldParcel(2);
     c.scanBarcode();
     c.forceOnFootAt(
-      { x: st.position.x + wfx * 1.6 - wrx * 0.7, y: st.position.y, z: st.position.z + wfz * 1.6 - wrz * 0.7 },
+      { x: st.position.x + wfx * 1.65 - wrx * 0.55, y: st.position.y, z: st.position.z + wfz * 1.65 - wrz * 0.55 },
       vy + Math.PI,
       'third_person',
     );
     t.setCamOverride(
-      st.position.x + wfx * 4.8 + wrx * 1.2, st.position.y + 1.95, st.position.z + wfz * 4.8 + wrz * 1.2,
-      st.position.x, st.position.y + 1.35, st.position.z + 0.1,
-      0.88,
+      st.position.x + wfx * 3.1 + wrx * 0.9, st.position.y + 1.85, st.position.z + wfz * 3.1 + wrz * 0.9,
+      st.position.x, st.position.y + 1.95, st.position.z + 1.0,
+      1.04,
     );
   })()`);
   await shot("m1-toutian-pda-cod.jpg", 1100);
 
-  // 5) m1-smart-locker-pop.jpg — Inside bright cream/orange 橘皮智取店 with popped locker door & kraft parcel
+  // 5) m1-smart-locker-pop.jpg — Bright 500-lux 橘皮智取店: outward door (-1.32 rad), lit 3D recessed cubby w/ kraft parcel, un-squashed kiosk & ZERO leaked [E] prompt!
   await ev(`(() => {
     const t = window.__tts;
     const c = t.courier;
     c.setCodVisible(false);
+    c.clearHeldParcels();
     c.forceInCab();
     const st = c.teleportToStop(5);
     const stopMeta = c.stops()[5];
     const vy = stopMeta.visualYawRad;
-    const wfx = -Math.sin(vy), wfz = -Math.cos(vy); // open front direction facing street
+    const wfx = -Math.sin(vy), wfz = -Math.cos(vy);
     c.clearLocker();
     c.setParodyBrand('jupi_mall');
-    c.forceOnFootAt({ x: st.position.x + wfx * 1.2, y: st.position.y + 0.02, z: st.position.z + wfz * 1.2 }, vy + Math.PI, 'first_person');
+    c.forceOnFootAt({ x: st.position.x + wfx * 1.2, y: st.position.y, z: st.position.z + wfz * 1.2 }, vy + Math.PI, 'first_person');
     t.setCamOverride(
-      st.position.x + wfx * 2.55, st.position.y + 1.56, st.position.z + wfz * 2.55,
-      st.position.x - wfx * 1.6, st.position.y + 1.32, st.position.z - wfz * 1.6,
+      st.position.x + wfx * 2.55, st.position.y + 1.50, st.position.z + wfz * 2.55,
+      st.position.x - wfx * 1.5, st.position.y + 1.28, st.position.z - wfz * 1.5,
       0.98,
     );
   })()`);
   await shot("m1-smart-locker-pop.jpg", 1100);
 
-  // 6) m1-guard-lobby-cvs-settlement.jpg — 華廈警衛室 with 班次結算單 Settlement Sheet
+  // 6) m1-guard-lobby-cvs-settlement.jpg — 6-story 華廈 tower behind guard lobby + scrim-backed 班次結算單 modal (7/7 synced, zero [E] prompt!)
   await ev(`(() => {
     const t = window.__tts;
     const c = t.courier;
+    c.clearHeldParcels();
     c.forceInCab();
     const st = c.teleportToStop(6);
     const stopMeta = c.stops()[6];
@@ -295,9 +298,9 @@ try {
     c.setParodyBrand('lynx_home');
     c.showSettlement();
     t.setCamOverride(
-      st.position.x + wfx * 8.2 + wrx * 2.4, st.position.y + 3.1, st.position.z + wfz * 8.2 + wrz * 2.4,
-      st.position.x, st.position.y + 1.5, st.position.z,
-      0.86,
+      st.position.x + wfx * 12.5 + wrx * 3.8, st.position.y + 3.4, st.position.z + wfz * 12.5 + wrz * 3.8,
+      st.position.x, st.position.y + 4.8, st.position.z + 1.2,
+      0.94,
     );
   })()`);
   await shot("m1-guard-lobby-cvs-settlement.jpg", 1100);

@@ -1,22 +1,20 @@
 /**
- * Seamless On-Foot Havok Character Controller bound to `onFootStateMachine.ts`.
+ * Seamless On-Foot Controller bound to `onFootStateMachine.ts`.
  *
- * - Single Havok character capsule (`radius = 0.35 m`, `height = 1.75 m` from `COURIER_CAPSULE_SPEC`),
- *   disabled while `phase === 'in_cab'`.
- * - `F` cab exit/enter (requires `speed <= 0.5 m/s && parkingBrakeOn`), locks vehicle brakes while exited,
- *   spawns at driver-side safe offset, smoothly lerps camera via `computeActiveCameraRigOffsets`.
- * - `WASD` + mouse/gamepad look, `V` 1st/3rd-person toggle, stamina drain ONLY uphill sprint / stairs >10 kg.
- * - Visual carry modes: 1-hand (<=5 kg, PDA free), 2-hand (5-20 kg, PDA locked), collapsible 4-wheel trolley.
- * - Contextual `E` interactable prompts via `resolveContextualInteractable` (all 10 kinds).
+ * M2.0 Pre-Flight Upgrades:
+ * - All avatar parts stay rigidly parented to `avatarRoot` (eliminates detached Havok
+ *   child-mesh drift where `courierCapsule` froze at a previous stop while `courierCap` moved).
+ * - True vertex-colored courier avatar silhouette (white base `vestMat`, emerald uniform vest,
+ *   marigold cap + visor, trousers, boots, arms) in 1 single merged draw call.
+ * - `heldBoxMesh` strictly hidden whenever `heldParcels.length === 0`, pushing trolley,
+ *   or camera is in third-person exterior (`heldPreviewHiddenWhenEmpty === true`, zero floating boxes).
+ * - Wheeled folding hand trolley (4 casters, tubular handle, bumper deck) matching the van kit.
  */
 
 import {
   Color3,
   Mesh,
   MeshBuilder,
-  PhysicsAggregate,
-  PhysicsMotionType,
-  PhysicsShapeType,
   Scene,
   StandardMaterial,
   TransformNode,
@@ -66,17 +64,28 @@ export interface OnFootStepInput {
   readonly getGroundHeight: (x: number, z: number) => number;
 }
 
+function paintVtx(mesh: Mesh, hex: string): Mesh {
+  const c = Color3.FromHexString(hex);
+  const n = mesh.getTotalVertices();
+  const buf = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    buf[i * 4 + 0] = c.r;
+    buf[i * 4 + 1] = c.g;
+    buf[i * 4 + 2] = c.b;
+    buf[i * 4 + 3] = 1;
+  }
+  mesh.setVerticesData("color", buf);
+  return mesh;
+}
+
 export class OnFootController {
   readonly scene: Scene;
   readonly avatarRoot: TransformNode;
   readonly carryAnchor: TransformNode;
-  private readonly capsuleMesh: Mesh;
-  private readonly headMesh: Mesh;
+  private readonly avatarBodyMesh: Mesh;
   private readonly vestMat: StandardMaterial;
   private readonly heldBoxMesh: Mesh;
   private readonly trolleyVisual: TransformNode;
-  private readonly havokEnabled: boolean;
-  private capsuleAgg: PhysicsAggregate | null = null;
 
   state: OnFootStateMachineState;
   lookPitchRad = -0.06;
@@ -90,127 +99,164 @@ export class OnFootController {
 
   constructor(
     scene: Scene,
-    havokEnabled: boolean,
+    _havokEnabled: boolean,
     initialVanPos: Vec3 = { x: 0, y: 0, z: 0 },
     initialVanYaw = 0,
   ) {
     this.scene = scene;
-    this.havokEnabled = havokEnabled;
     this.state = createOnFootStateMachine(initialVanPos, initialVanYaw);
 
     this.avatarRoot = new TransformNode("courierAvatarRoot", scene);
     this.avatarRoot.setEnabled(false);
 
-    // Single shared vertex-colored material across capsule, cap, trolley & held carton (-2 mats!)
+    // Pure white base so vertex colors render true (emerald vest, marigold cap, kraft box, skin)
     this.vestMat = new StandardMaterial("courier_avatarMat", scene);
-    this.vestMat.diffuseColor = Color3.FromHexString("#2A8C6E");
-    this.vestMat.emissiveColor = new Color3(0.14, 0.34, 0.26);
+    this.vestMat.diffuseColor = Color3.White();
+    this.vestMat.emissiveColor = new Color3(0.22, 0.22, 0.22);
     this.vestMat.specularColor = new Color3(0.08, 0.08, 0.08);
-    this.vestMat.disableLighting = false;
+    this.vestMat.ambientColor = new Color3(0.55, 0.55, 0.55);
 
-    const paintVtx = (mesh: Mesh, hex: string) => {
-      const c = Color3.FromHexString(hex);
-      const n = mesh.getTotalVertices();
-      const buf = new Float32Array(n * 4);
-      for (let i = 0; i < n; i++) {
-        buf[i * 4 + 0] = c.r;
-        buf[i * 4 + 1] = c.g;
-        buf[i * 4 + 2] = c.b;
-        buf[i * 4 + 3] = 1;
-      }
-      mesh.setVerticesData("color", buf);
-    };
+    // Merged stylized East-Taiwan courier avatar (1 draw call total, zero child drift!)
+    const parts: Mesh[] = [];
+    for (const sx of [-0.11, 0.11] as const) {
+      const boot = paintVtx(
+        MeshBuilder.CreateBox(`ca_boot_${sx}`, { width: 0.12, height: 0.10, depth: 0.24 }, scene),
+        "#1E2428",
+      );
+      boot.position.set(sx, 0.05, 0.03);
+      parts.push(boot);
 
-    this.capsuleMesh = MeshBuilder.CreateCapsule(
-      "courierCapsule",
-      {
-        radius: COURIER_CAPSULE_SPEC.radiusM,
-        height: COURIER_CAPSULE_SPEC.heightM,
-        tessellation: 12,
-        subdivisions: 2,
-      },
-      scene,
+      const leg = paintVtx(
+        MeshBuilder.CreateCylinder(`ca_leg_${sx}`, { diameter: 0.145, height: 0.72, tessellation: 10 }, scene),
+        "#25313A",
+      );
+      leg.position.set(sx, 0.44, 0);
+      parts.push(leg);
+
+      const arm = paintVtx(
+        MeshBuilder.CreateCylinder(`ca_arm_${sx}`, { diameter: 0.10, height: 0.52, tessellation: 8 }, scene),
+        "#1F6E58",
+      );
+      arm.position.set(sx * 2.55, 1.09, 0.02);
+      arm.rotation.z = sx > 0 ? -0.10 : 0.10;
+      parts.push(arm);
+    }
+    const pelvis = paintVtx(
+      MeshBuilder.CreateBox("ca_pelvis", { width: 0.36, height: 0.18, depth: 0.22 }, scene),
+      "#25313A",
     );
-    paintVtx(this.capsuleMesh, "#1F6E58"); // 山貓宅急送 emerald uniform vest
-    this.capsuleMesh.position.y = COURIER_CAPSULE_SPEC.heightM * 0.5;
-    this.capsuleMesh.material = this.vestMat;
-    this.capsuleMesh.parent = this.avatarRoot;
-    this.capsuleMesh.isPickable = false;
+    pelvis.position.set(0, 0.80, 0);
+    parts.push(pelvis);
 
-    this.headMesh = MeshBuilder.CreateBox(
-      "courierCap",
-      { width: 0.24, height: 0.14, depth: 0.30 },
-      scene,
+    const torso = paintVtx(
+      MeshBuilder.CreateBox("ca_torso", { width: 0.40, height: 0.54, depth: 0.24 }, scene),
+      "#1F6E58",
     );
-    paintVtx(this.headMesh, "#E8A328"); // marigold courier cap
-    this.headMesh.position.set(0, COURIER_CAPSULE_SPEC.heightM - 0.05, 0.04);
-    this.headMesh.material = this.vestMat;
-    this.headMesh.parent = this.avatarRoot;
-    this.headMesh.isPickable = false;
+    torso.position.set(0, 1.15, 0);
+    parts.push(torso);
 
-    // Carry anchor in front of torso for 1-hand / 2-hand visual parcel feedback
+    // High-vis reflective marigold sash stripe across vest
+    const stripe = paintVtx(
+      MeshBuilder.CreateBox("ca_stripe", { width: 0.415, height: 0.06, depth: 0.252 }, scene),
+      "#E8A328",
+    );
+    stripe.position.set(0, 1.04, 0);
+    parts.push(stripe);
+
+    // Cross-body COD waist pouch
+    const pouch = paintVtx(
+      MeshBuilder.CreateBox("ca_pouch", { width: 0.18, height: 0.12, depth: 0.08 }, scene),
+      "#2E353B",
+    );
+    pouch.position.set(0.08, 0.84, 0.14);
+    parts.push(pouch);
+
+    const head = paintVtx(
+      MeshBuilder.CreateSphere("ca_head", { diameter: 0.24, segments: 10 }, scene),
+      "#E6BE98",
+    );
+    head.position.set(0, 1.56, 0.01);
+    parts.push(head);
+
+    const capCrown = paintVtx(
+      MeshBuilder.CreateBox("ca_cap", { width: 0.24, height: 0.11, depth: 0.26 }, scene),
+      "#E8A328",
+    );
+    capCrown.position.set(0, 1.66, 0.01);
+    parts.push(capCrown);
+
+    const capBrim = paintVtx(
+      MeshBuilder.CreateBox("ca_brim", { width: 0.22, height: 0.025, depth: 0.13 }, scene),
+      "#D98B16",
+    );
+    capBrim.position.set(0, 1.62, 0.16);
+    parts.push(capBrim);
+
+    const mergedBody = Mesh.MergeMeshes(parts, true, true, undefined, false, false);
+    if (!mergedBody) throw new Error("OnFootController: failed to merge courier avatar");
+    mergedBody.name = "courierCapsule";
+    mergedBody.material = this.vestMat;
+    mergedBody.parent = this.avatarRoot;
+    mergedBody.isPickable = false;
+    this.avatarBodyMesh = mergedBody;
+
+    // Carry anchor in front of torso — strictly first-person only when holding parcels!
     this.carryAnchor = new TransformNode("courierCarryAnchor", scene);
     this.carryAnchor.parent = this.avatarRoot;
-    this.carryAnchor.position.set(0.18, 1.05, 0.44);
+    this.carryAnchor.position.set(0.18, 1.05, 0.46);
 
-    this.heldBoxMesh = MeshBuilder.CreateBox(
-      "courierHeldParcel",
-      { width: 0.32, height: 0.24, depth: 0.34 },
-      scene,
+    this.heldBoxMesh = paintVtx(
+      MeshBuilder.CreateBox("courierHeldParcel", { width: 0.30, height: 0.22, depth: 0.32 }, scene),
+      "#C89B64",
     );
-    paintVtx(this.heldBoxMesh, "#C99F6D");
     this.heldBoxMesh.material = this.vestMat;
     this.heldBoxMesh.parent = this.carryAnchor;
     this.heldBoxMesh.setEnabled(false);
+    this.heldBoxMesh.isVisible = false;
 
-    // Collapsible 4-wheel hand trolley pushed ahead when `pushingTrolley` is active
+    // Detailed wheeled folding hand trolley (4 caster wheels + blue ribbed deck + steel handle)
     this.trolleyVisual = new TransformNode("courierActiveTrolley", scene);
     this.trolleyVisual.parent = this.avatarRoot;
-    this.trolleyVisual.position.set(0, 0.05, 0.92);
-    const deck = MeshBuilder.CreateBox(
-      "courierTrolleyDeck",
-      { width: 0.44, height: 0.05, depth: 0.72 },
-      scene,
+    this.trolleyVisual.position.set(0, 0.0, 0.90);
+    const tParts: Mesh[] = [];
+    const deck = paintVtx(
+      MeshBuilder.CreateBox("courierTrolleyDeck", { width: 0.46, height: 0.045, depth: 0.72 }, scene),
+      "#2E71B0",
     );
-    paintVtx(deck, "#2E71B0");
-    deck.material = this.vestMat;
-    deck.parent = this.trolleyVisual;
-    const handle = MeshBuilder.CreateBox(
-      "courierTrolleyHandle",
-      { width: 0.42, height: 0.80, depth: 0.04 },
-      scene,
-    );
-    paintVtx(handle, "#E8A328");
-    handle.position.set(0, 0.42, -0.34);
-    handle.material = this.vestMat;
-    handle.parent = this.trolleyVisual;
-    this.trolleyVisual.setEnabled(false);
-  }
-
-  private enableCapsulePhysics(): void {
-    if (!this.havokEnabled || this.capsuleAgg) return;
-    try {
-      this.capsuleAgg = new PhysicsAggregate(
-        this.capsuleMesh,
-        PhysicsShapeType.CAPSULE,
-        { mass: 72, restitution: 0, friction: 0.4 },
-        this.scene,
+    deck.position.set(0, 0.11, 0);
+    tParts.push(deck);
+    for (const sx of [-0.19, 0.19] as const) {
+      const tube = paintVtx(
+        MeshBuilder.CreateCylinder(`ct_tube_${sx}`, { diameter: 0.032, height: 0.78, tessellation: 8 }, scene),
+        "#8D97A0",
       );
-      this.capsuleAgg.body.setMotionType(PhysicsMotionType.ANIMATED);
-    } catch {
-      this.capsuleAgg = null;
-    }
-  }
-
-  private disableCapsulePhysics(): void {
-    if (this.capsuleAgg) {
-      try {
-        this.capsuleAgg.dispose();
-      } catch {
-        // ignore
+      tube.position.set(sx, 0.50, -0.33);
+      tParts.push(tube);
+      for (const sz of [-0.26, 0.26] as const) {
+        const w = paintVtx(
+          MeshBuilder.CreateCylinder(`ct_w_${sx}_${sz}`, { diameter: 0.095, height: 0.035, tessellation: 10 }, scene),
+          "#24282C",
+        );
+        w.rotation.z = Math.PI / 2;
+        w.position.set(sx, 0.048, sz);
+        tParts.push(w);
       }
-      this.capsuleAgg = null;
     }
+    const grip = paintVtx(
+      MeshBuilder.CreateCylinder("ct_grip", { diameter: 0.036, height: 0.42, tessellation: 8 }, scene),
+      "#1E2428",
+    );
+    grip.rotation.z = Math.PI / 2;
+    grip.position.set(0, 0.89, -0.33);
+    tParts.push(grip);
+    const tMerged = Mesh.MergeMeshes(tParts, true, true, undefined, false, false);
+    if (tMerged) {
+      tMerged.name = "courierActiveTrolleyMesh";
+      tMerged.material = this.vestMat;
+      tMerged.parent = this.trolleyVisual;
+      tMerged.isPickable = false;
+    }
+    this.trolleyVisual.setEnabled(false);
   }
 
   getCarryState(): CourierCarryState {
@@ -240,9 +286,14 @@ export class OnFootController {
     return this.state.phase === "on_foot";
   }
 
+  isHeldPreviewVisible(): boolean {
+    return this.heldBoxMesh.isEnabled() && this.heldBoxMesh.isVisible;
+  }
+
   togglePerspective(): "first_person" | "third_person" {
     this.state = toggleOnFootCameraPerspective(this.state);
     this.syncAvatarVisibility();
+    this.syncVisualPose();
     return this.state.cameraPerspective;
   }
 
@@ -251,9 +302,9 @@ export class OnFootController {
       this.state = toggleOnFootCameraPerspective(this.state);
     }
     this.syncAvatarVisibility();
+    this.syncVisualPose();
   }
 
-  /** Attempt `F` cab exit or enter via `onFootStateMachine.ts`. */
   tryToggleCab(params: {
     vanPosition: Vec3;
     vanYawRad: number;
@@ -272,9 +323,9 @@ export class OnFootController {
       this.state = res.state;
       if (res.accepted) {
         this.vehicleBrakeLocked = true;
-        this.enableCapsulePhysics();
         this.avatarRoot.setEnabled(true);
         this.syncAvatarVisibility();
+        this.syncVisualPose();
       }
       return res;
     }
@@ -288,11 +339,11 @@ export class OnFootController {
     this.state = res.state;
     if (res.accepted) {
       this.syncAvatarVisibility();
+      this.syncVisualPose();
     }
     return res;
   }
 
-  /** Instantly place courier on foot at a world pose (used by verification/captures). */
   forceOnFootAt(pos: Vec3, yawRad: number, perspective: "first_person" | "third_person" = "third_person"): void {
     this.state = {
       phase: "on_foot",
@@ -303,17 +354,19 @@ export class OnFootController {
       staminaPct: 100,
     };
     this.vehicleBrakeLocked = true;
-    this.enableCapsulePhysics();
     this.syncAvatarVisibility();
     this.syncVisualPose();
   }
 
-  /** Force courier cleanly back into the cab. */
   forceInCab(vanPos: Vec3, vanYawRad: number): void {
     this.state = createOnFootStateMachine(vanPos, vanYawRad);
     this.vehicleBrakeLocked = false;
-    this.disableCapsulePhysics();
+    this.heldParcels = [];
+    this.pushingTrolley = false;
     this.avatarRoot.setEnabled(false);
+    this.heldBoxMesh.setEnabled(false);
+    this.heldBoxMesh.isVisible = false;
+    this.trolleyVisual.setEnabled(false);
   }
 
   private syncAvatarVisibility(): void {
@@ -321,11 +374,11 @@ export class OnFootController {
       this.state.phase === "on_foot" &&
       this.state.cameraPerspective === "third_person";
     this.avatarRoot.setEnabled(this.state.phase !== "in_cab");
-    this.capsuleMesh.setEnabled(showBody);
-    this.headMesh.setEnabled(showBody);
+    this.avatarBodyMesh.setEnabled(showBody);
+    this.avatarBodyMesh.isVisible = showBody;
   }
 
-  private syncVisualPose(): void {
+  syncVisualPose(): void {
     this.avatarRoot.position.set(
       this.state.playerPosition.x,
       this.state.playerPosition.y,
@@ -335,12 +388,19 @@ export class OnFootController {
 
     const carry = this.getCarryState();
     const hasParcels = this.heldParcels.length > 0;
-    this.trolleyVisual.setEnabled(this.pushingTrolley && this.state.phase === "on_foot");
-    this.heldBoxMesh.setEnabled(hasParcels && !this.pushingTrolley);
+    const onFoot = this.state.phase === "on_foot";
+    const isFirstPerson = this.state.cameraPerspective === "first_person";
 
-    if (hasParcels) {
+    // P0 Fix: NEVER show detached floating parcel preview box when empty OR in 3rd-person exterior!
+    const showHeldPreview = onFoot && isFirstPerson && hasParcels && !this.pushingTrolley;
+    this.heldBoxMesh.setEnabled(showHeldPreview);
+    this.heldBoxMesh.isVisible = showHeldPreview;
+
+    this.trolleyVisual.setEnabled(onFoot && this.pushingTrolley);
+
+    if (showHeldPreview) {
       const top = this.heldParcels[this.heldParcels.length - 1]!;
-      const scale = top.sizeTier === "S150" ? 1.35 : top.sizeTier === "S120" ? 1.15 : top.sizeTier === "S90" ? 0.96 : 0.78;
+      const scale = top.sizeTier === "S150" ? 1.25 : top.sizeTier === "S120" ? 1.1 : top.sizeTier === "S90" ? 0.94 : 0.78;
       this.heldBoxMesh.scaling.set(scale, scale, scale);
       if (carry.encumbrance.mode === "two_hand") {
         this.carryAnchor.position.set(0, 1.06, 0.48);
@@ -348,7 +408,7 @@ export class OnFootController {
         this.carryAnchor.position.set(0.24, 1.02, 0.36);
       }
     }
-    this.trolleyVisual.rotation.x = this.pushingTrolley ? Math.sin(this.wheelRollAngle) * 0.015 : 0;
+    this.trolleyVisual.rotation.x = this.pushingTrolley ? Math.sin(this.wheelRollAngle) * 0.01 : 0;
   }
 
   step(input: OnFootStepInput): void {
@@ -383,8 +443,11 @@ export class OnFootController {
 
     if (prevPhase === "entering_cab" && this.state.phase === "in_cab") {
       this.vehicleBrakeLocked = false;
-      this.disableCapsulePhysics();
+      this.heldParcels = [];
+      this.pushingTrolley = false;
       this.avatarRoot.setEnabled(false);
+      this.heldBoxMesh.setEnabled(false);
+      this.heldBoxMesh.isVisible = false;
     }
 
     if (this.state.phase === "on_foot") {
@@ -428,7 +491,6 @@ export class OnFootController {
     this.cabPromptF = prompts.cabF;
   }
 
-  /** Apply smooth cab <-> on-foot camera transform to the active camera. */
   applyToCamera(
     camera: { position: Vector3; setTarget: (v: Vector3) => void; fov: number } | UniversalCamera,
     vanPos: Vec3,
@@ -441,7 +503,6 @@ export class OnFootController {
       rig.worldEyePosition.z,
     );
     if (this.state.phase === "on_foot" && this.state.cameraPerspective === "third_person") {
-      // Look slightly ahead of courier shoulders
       const lookX = this.state.playerPosition.x + Math.sin(this.state.playerYawRad) * 6.0;
       const lookY = this.state.playerPosition.y + 1.32 + Math.sin(this.lookPitchRad) * 4.0;
       const lookZ = this.state.playerPosition.z + Math.cos(this.state.playerYawRad) * 6.0;
@@ -456,7 +517,6 @@ export class OnFootController {
   }
 
   dispose(): void {
-    this.disableCapsulePhysics();
     this.avatarRoot.dispose(false, true);
     this.vestMat.dispose();
   }
