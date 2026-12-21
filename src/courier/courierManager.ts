@@ -79,6 +79,25 @@ import {
 } from "./m2/index.ts";
 import { buildMataanBarrierProp, type MataanBarrierProp } from "./m2BarrierProp.ts";
 import { FleetVisualManager, TIER_WHEEL_RADIUS_M } from "./fleetVehicles.ts";
+import { CourierAudioEngine } from "./courierAudio.ts";
+import {
+  ALL_EAST_TAIWAN_DEPOT_IDS,
+  DRIVER_RANK_TITLES_ZHTW,
+  EAST_TAIWAN_DEPOTS,
+  M3_PARODY_BRAND_META,
+  createInitialCareerState,
+  evaluatePreTripCheck,
+  formatNtdZhTw,
+  generateContractOffers,
+  getActiveVehicle,
+  isPayoutBlockedByCod,
+  stepCareerEvent,
+  type AbsentResolutionAction,
+  type CareerState,
+  type EastTaiwanDepotId,
+  type ReversePickupTicket,
+  type SafeParodyBrandId as M3SafeBrandId,
+} from "./m3/index.ts";
 import {
   getActiveEastTaiwanDepots,
   resolveEastTaiwanDepotsOnGraph,
@@ -167,6 +186,20 @@ export class CourierManager {
   overflowPromptZh: string | null = null;
   detourBannerZh: string | null = null;
   tunnelBannerZh: string | null = null;
+
+  // M3.1 Career & WebAudio state (sandboxFreeSwitch defaults false!)
+  readonly audio = new CourierAudioEngine();
+  careerState: CareerState = createInitialCareerState({
+    worldSeed: 20261222,
+    startingDepotId: "HUALIEN_MEILUN",
+  });
+  devHarnessFreeSwitch = false;
+  careerCrosswindBannerZh: string | null = null;
+  careerWorkflowCardZh: string | null = null;
+  careerContractBoardVisible = false;
+  careerDepotPreviewId: EastTaiwanDepotId = "HUALIEN_MEILUN";
+  private lastHazardFlash = false;
+  private lastCvsChimeStopId: string | null = null;
 
   private activeLockerOpenRatio = 1.0;
   private hudThrottleAccum = 0;
@@ -383,6 +416,7 @@ export class CourierManager {
     this.tailLiftStatus = res.status;
     this.truck.throttleLockedByTailLift = !canDriveWithTailLift(this.tailLiftStatus);
     this.getActiveTier2Visual()?.syncTailLift(this.tailLiftStatus);
+    if (res.ok) this.audio.playTailLiftPump();
     this.renderHud();
     return res;
   }
@@ -565,6 +599,7 @@ export class CourierManager {
     });
     this.pdaScanner = step.state;
     if (step.scanJustCompleted || step.progress01 >= 1) {
+      this.audio.playBarcodeChirp();
       this.pdaStatusZh = "掃描成功 ✓";
       this.photoProofVerified = true;
       if (activeStop && !this.completedStopIds.includes(activeStop.stopId)) {
@@ -863,6 +898,27 @@ export class CourierManager {
       }
     }
 
+    // 6b. M3.1 WebAudio continuous beds + CVS proximity chime + hazard relay tick
+    const speedKmhAudio = Math.abs(this.truck.speed) * 3.6;
+    this.audio.updateContinuous({
+      tier: this.activeFleetTier,
+      speedKmh: speedKmhAudio,
+      reeferRunning: this.activeFleetTier === "TIER_2B_REEFER_DUAL",
+      rainIntensity01: this.surfaceCondition === "dry" ? 0 : 0.72,
+    });
+    if (this.truck.physics.blinker === "hazard" && this.truck.physics.blinkerFlashOn !== this.lastHazardFlash) {
+      this.lastHazardFlash = this.truck.physics.blinkerFlashOn;
+      this.audio.playHazardRelayTick(this.lastHazardFlash);
+    }
+    for (const st of this.stops) {
+      if (st.archetype === "cvs" && Math.hypot(st.position.x - px, st.position.z - pz) < 6.5) {
+        if (this.lastCvsChimeStopId !== st.stopId) {
+          this.lastCvsChimeStopId = st.stopId;
+          this.audio.playCvsChime();
+        }
+      }
+    }
+
     this.hudThrottleAccum += safeDt;
     if (this.hudThrottleAccum >= 0.12) {
       this.hudThrottleAccum = 0;
@@ -1027,6 +1083,41 @@ export class CourierManager {
       settlementOverride: this.settlementOverride,
       activeDepotIdsCount: getActiveEastTaiwanDepots().length,
       manifestCollapsed: this.manifestCollapsed,
+      careerCrosswindBannerZh: this.careerCrosswindBannerZh,
+      careerWorkflowCardZh: this.careerWorkflowCardZh,
+      careerContractBoard: this.careerContractBoardVisible
+        ? (() => {
+            const dep = EAST_TAIWAN_DEPOTS[this.careerDepotPreviewId];
+            const veh = getActiveVehicle(this.careerState);
+            const preTrip = evaluatePreTripCheck(veh);
+            const offers = generateContractOffers(
+              this.careerState.worldSeed,
+              {
+                dayIndex: this.careerState.calendar.dayIndex,
+                driverRank: this.careerState.driverRank,
+                coldChainCertified: this.careerState.coldChainCertified,
+                activeVehicleTier: veh.tier,
+                reputations: this.careerState.carrierReputations,
+              },
+              dep.depotId,
+              3,
+            );
+            return {
+              titleZh: `📋 ${dep.nameZhTw} · 派單佈告欄`,
+              subtitleZh: `${DRIVER_RANK_TITLES_ZHTW[this.careerState.driverRank]} · 7 座花東營業所連線`,
+              bankrollZh: formatNtdZhTw(this.careerState.bankrollNtd),
+              preTripZh: preTrip.roadworthy
+                ? `出車前檢點 ✓ 胎況 ${Math.round(veh.tireHealth01 * 100)}% · 煞車 ${Math.round(veh.brakeHealth01 * 100)}% · ${veh.plateNumber}`
+                : `出車前檢點 ⚠ 需駐場保養`,
+              contracts: offers.slice(0, 3).map((o) => ({
+                titleZh: `${M3_PARODY_BRAND_META[o.carrierId].labelZhTw} · ${EAST_TAIWAN_DEPOTS[o.destinationDepotId].nameZhTw}`,
+                metaZh: `${o.stopCount} 站 · ${o.estimatedTotalWeightKg} kg · ${o.requiredSlaTier}`,
+                payZh: formatNtdZhTw(o.basePayoutNtd + o.slaBonusNtd),
+                badgeZh: o.kind.replace(/_/g, " "),
+              })),
+            };
+          })()
+        : null,
     });
   }
 
@@ -1287,10 +1378,185 @@ export class CourierManager {
         this.overflowPromptZh = null;
         this.detourBannerZh = null;
         this.tunnelBannerZh = null;
+        this.careerCrosswindBannerZh = null;
+        this.careerWorkflowCardZh = null;
+        this.careerContractBoardVisible = false;
         this.pdaStatusZh = "待命";
         this.settlementOverride = null;
         this.mataanBarrier?.setVisible(false);
         this.renderHud();
+      },
+      // M3.1 Career & WebAudio API hooks
+      m3Career: {
+        depotIds: () => [...ALL_EAST_TAIWAN_DEPOT_IDS],
+        state: () => this.careerState,
+        setDevHarnessFreeSwitch: (on: boolean) => {
+          this.devHarnessFreeSwitch = on;
+          this.careerState = { ...this.careerState, sandboxFreeSwitch: on };
+        },
+        resetCareer: (startingDepotId: "HUALIEN_MEILUN" | "YULI_ZHONGSHAN" = "HUALIEN_MEILUN", startingXp = 0, bankroll = 6500) => {
+          this.careerState = createInitialCareerState({
+            worldSeed: 20261222,
+            startingDepotId,
+            startingXp,
+            startingBankrollNtd: bankroll,
+          });
+          this.careerWorkflowCardZh = null;
+          this.careerCrosswindBannerZh = null;
+          this.careerContractBoardVisible = false;
+          this.renderHud();
+          return this.careerState;
+        },
+        setContractBoardVisible: (visible: boolean, depotId: EastTaiwanDepotId = "HUALIEN_MEILUN") => {
+          this.careerContractBoardVisible = visible;
+          this.careerDepotPreviewId = depotId;
+          this.renderHud();
+        },
+        setCrosswindSurge: (active: boolean) => {
+          this.crosswindSpeedKmh = active ? 48 : 0;
+          this.surfaceCondition = active ? "sea_spray" : "dry";
+          this.careerCrosswindBannerZh = active
+            ? "🌬 東北季風台11線強側風驟雨 · 限速 55 km/h · 運價加成 ×1.25"
+            : null;
+          this.renderHud();
+        },
+        startShift: (opts: {
+          shiftId?: string;
+          depotId?: EastTaiwanDepotId;
+          destinationDepotId?: EastTaiwanDepotId;
+          carrierId?: M3SafeBrandId;
+          plannedStops?: number;
+          initialCargoKg?: number;
+          initialCargoSlots?: number;
+        } = {}) => {
+          const res = stepCareerEvent(this.careerState, {
+            type: "SHIFT_STARTED",
+            shiftId: opts.shiftId ?? "SHIFT-M3-01",
+            depotId: opts.depotId ?? "HUALIEN_MEILUN",
+            destinationDepotId: opts.destinationDepotId ?? "YULI_ZHONGSHAN",
+            carrierId: opts.carrierId ?? "lynx_home",
+            plannedStops: opts.plannedStops ?? 3,
+            initialCargoKg: opts.initialCargoKg ?? 12,
+            initialCargoSlots: opts.initialCargoSlots ?? 3,
+            slaBonusNtd: 380,
+          });
+          if (res.ok) this.careerState = res.state;
+          this.renderHud();
+          return res;
+        },
+        completeCodHandoff: (stopId: string, feeNtd: number, codAmountNtd: number, kg = 4, slots = 1) => {
+          const res = stepCareerEvent(this.careerState, {
+            type: "STOP_HANDOFF_COMPLETED",
+            stopId,
+            serviceType: "COD_CASH",
+            parcelWeightKg: kg,
+            parcelSlots: slots,
+            feeNtd,
+            onTime: true,
+            codAmountNtd,
+          });
+          if (res.ok) {
+            this.careerState = res.state;
+            this.audio.playBarcodeChirp();
+            this.careerWorkflowCardZh = `COD 貨到付款已收 ${formatNtdZhTw(codAmountNtd)} · 待繳回 ${formatNtdZhTw(res.state.codPouch.expectedRemittanceNtd)}`;
+          }
+          this.renderHud();
+          return res;
+        },
+        logAbsentRecipient: (opts: {
+          stopId?: string;
+          action: AbsentResolutionAction;
+          callAttempts: number;
+          isGuardedStop: boolean;
+          hasSmsConsentToken: boolean;
+          baseFeeNtd?: number;
+        }) => {
+          const res = stepCareerEvent(this.careerState, {
+            type: "RECIPIENT_ABSENT_LOGGED",
+            stopId: opts.stopId ?? "STOP-ABS-01",
+            action: opts.action,
+            callAttempts: opts.callAttempts,
+            isGuardedStop: opts.isGuardedStop,
+            hasSmsConsentToken: opts.hasSmsConsentToken,
+            parcelWeightKg: 3,
+            parcelSlots: 1,
+            baseFeeNtd: opts.baseFeeNtd ?? 85,
+          });
+          if (res.ok) {
+            this.careerState = res.state;
+            this.careerWorkflowCardZh = `不在府（${opts.callAttempts} 通未接）→ ${opts.action === "BUILDING_GUARD_DROP" ? "警衛管理室代收 ✓" : opts.action}`;
+          }
+          this.renderHud();
+          return res;
+        },
+        attemptReturnPickup: (ticket: ReversePickupTicket) => {
+          const res = stepCareerEvent(this.careerState, {
+            type: "RETURN_PARCEL_PICKED_UP",
+            ticket,
+          });
+          if (res.ok) {
+            this.careerState = res.state;
+            this.audio.playBarcodeChirp();
+            this.careerWorkflowCardZh = `退貨取件已收妥：${ticket.itemLabelZhTw}（+${formatNtdZhTw(ticket.pickupFeeNtd)}）`;
+          } else {
+            this.careerWorkflowCardZh = `退貨取件受阻：${res.errorCode ?? "CARGO_FULL"}`;
+          }
+          this.renderHud();
+          return res;
+        },
+        tickWear: (distanceKm: number, curbStrikes = 0) => {
+          const res = stepCareerEvent(this.careerState, {
+            type: "VEHICLE_WEAR_TICK",
+            distanceKm,
+            curbStrikes,
+          });
+          if (res.ok) this.careerState = res.state;
+          return res;
+        },
+        remitCod: (amountNtd: number) => {
+          const res = stepCareerEvent(this.careerState, {
+            type: "COD_REMITTED_AT_DEPOT",
+            remittedAmountNtd: amountNtd,
+          });
+          if (res.ok) {
+            this.careerState = res.state;
+            this.careerWorkflowCardZh = isPayoutBlockedByCod(res.state.codPouch)
+              ? `代收部分繳回 · 尚餘 ${formatNtdZhTw(res.state.codPouch.expectedRemittanceNtd)}`
+              : `代收貨款全數結清 ✓（${formatNtdZhTw(amountNtd)}）`;
+          }
+          this.renderHud();
+          return res;
+        },
+        showCareerSettlement: () => {
+          const res = stepCareerEvent(this.careerState, { type: "SHIFT_SETTLED", actualShiftHours: 3.2 });
+          if (!res.ok) return res;
+          this.careerState = res.state;
+          const entry = res.state.ledgerHistory[res.state.ledgerHistory.length - 1]!;
+          const rep = res.state.carrierReputations[entry.carrierId];
+          const veh = getActiveVehicle(res.state);
+          this.settlement = null;
+          this.settlementOverride = {
+            titleZh: "生涯班次結算與聲望單（M3）",
+            subtitleZh: `${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw} · ${DRIVER_RANK_TITLES_ZHTW[res.state.driverRank]} · 第 ${entry.dayIndex} 日`,
+            starsAvg: Math.min(5, Math.max(1, rep.reputation / 20)),
+            lines: [
+              { labelZh: "配送件數與激增總報酬", valueZh: formatNtdZhTw(entry.grossAdjustedPayoutNtd) },
+              { labelZh: "租賃／分期固定費用", valueZh: `- ${formatNtdZhTw(entry.leaseOrFinanceDeductionNtd)}`, color: "#475569" },
+              { labelZh: "油資與車輛折舊保養提列", valueZh: `- ${formatNtdZhTw(entry.fuelDeductionNtd + entry.maintenanceReserveNtd)}`, color: "#b83227" },
+              { labelZh: "COD 代收帳務狀態", valueZh: entry.withheldByCodNtd > 0 ? `凍結 ${formatNtdZhTw(entry.withheldByCodNtd)}` : "全數結清 ✓", color: entry.withheldByCodNtd > 0 ? "#b83227" : "#1b7a57" },
+              { labelZh: `承運商聲望（${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw}）`, valueZh: `${Math.round(rep.reputation)} / 100 (${rep.slaTier})`, color: "#0369a1" },
+              { labelZh: `車況耗損（${veh.plateNumber}）`, valueZh: `胎紋 ${Math.round(veh.tireHealth01 * 100)}% · 煞車 ${Math.round(veh.brakeHealth01 * 100)}%`, color: "#475569" },
+            ],
+            netPayoutNtd: entry.netCalculatedNtd,
+          };
+          this.completedStopIds = (this.customHudStops ?? this.stops).map((s) => s.stopId);
+          this.renderHud();
+          return res;
+        },
+        audioStatus: () => {
+          this.audio.init();
+          return this.audio.getStatus();
+        },
       },
       getReeferState: () => this.reeferState,
       getTailLiftStatus: () => this.tailLiftStatus,
@@ -1464,12 +1730,15 @@ export class CourierManager {
         const isDryTier = this.activeFleetTier !== "TIER_2B_REEFER_DUAL";
         const dryTierColdChainPillVisible =
           isDryTier && (pillText.includes("-12.0°C") || manifestText.includes("冷箱 -12.0°C"));
-        // 5. Settlement modal scrim strictly above manifest & PDA
+        // 5. Settlement modal scrim strictly above BOTH manifest & PDA
         const scrimEl = document.getElementById("courierModalScrim");
         const manEl = document.getElementById("courierManifest");
+        const pdaEl = document.getElementById("courierPdaHud");
         const scrimZ = Number(scrimEl?.style.zIndex || 0);
         const manZ = Number(manEl?.style.zIndex || 0);
-        const modalScrimCoversManifestAndPda = scrimZ > manZ && scrimEl?.style.display !== "none";
+        const pdaZ = Number(pdaEl?.style.zIndex || 0);
+        const modalScrimCoversManifestAndPda =
+          scrimZ > manZ && scrimZ > pdaZ && scrimEl?.style.display !== "none";
         // 6. Scooter mirror & center kickstand submesh flag
         const scRoot = this.scene.getTransformNodeByName("tier0ScooterRoot");
         const scooterMirrorAndStandSubmeshPresent = Boolean(scRoot?.metadata?.scooterMirrorAndStandSubmeshPresent);
@@ -1512,6 +1781,7 @@ export class CourierManager {
   }
 
   dispose(): void {
+    this.audio.dispose();
     this.mataanBarrier?.dispose();
     this.fleetVisuals?.dispose();
     this.hud.dispose();

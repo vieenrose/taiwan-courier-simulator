@@ -82,6 +82,20 @@ export interface CourierHudSnapshot {
   readonly settlementOverride: CourierHudSettlementOverride | null;
   readonly activeDepotIdsCount: number;
   readonly manifestCollapsed: boolean;
+  readonly careerCrosswindBannerZh?: string | null;
+  readonly careerWorkflowCardZh?: string | null;
+  readonly careerContractBoard?: {
+    readonly titleZh: string;
+    readonly subtitleZh: string;
+    readonly preTripZh: string;
+    readonly bankrollZh: string;
+    readonly contracts: readonly {
+      readonly titleZh: string;
+      readonly metaZh: string;
+      readonly payZh: string;
+      readonly badgeZh: string;
+    }[];
+  } | null;
 }
 
 export interface CourierHudCallbacks {
@@ -114,6 +128,7 @@ export class CourierHud {
   private readonly drivingPillEl: HTMLDivElement;
   private readonly promptEl: HTMLDivElement;
   private readonly pdaEl: HTMLDivElement;
+  private readonly contractBoardEl: HTMLDivElement;
   private readonly modalScrimEl: HTMLDivElement;
   private readonly settlementEl: HTMLDivElement;
   private readonly callbacks: CourierHudCallbacks;
@@ -164,10 +179,18 @@ export class CourierHud {
     this.pdaEl = document.createElement("div");
     this.pdaEl.id = "courierPdaHud";
     this.pdaEl.style.cssText =
-      "position:fixed;bottom:14px;left:14px;width:274px;pointer-events:auto;" +
+      "position:fixed;bottom:14px;left:14px;width:274px;pointer-events:auto;z-index:42;" +
       "background:rgba(18,26,31,0.92);backdrop-filter:blur(8px);border:2px solid rgba(31,110,88,0.85);" +
       "border-radius:12px;padding:9px 11px;box-shadow:0 10px 28px rgba(0,0,0,0.48);font-size:12px;";
     this.root.appendChild(this.pdaEl);
+
+    this.contractBoardEl = document.createElement("div");
+    this.contractBoardEl.id = "courierContractBoard";
+    this.contractBoardEl.style.cssText =
+      "position:fixed;top:66px;right:16px;width:320px;display:none;pointer-events:auto;z-index:43;" +
+      "background:rgba(15,23,30,0.92);backdrop-filter:blur(8px);border:1.5px solid rgba(74,211,164,0.55);" +
+      "border-radius:12px;padding:11px 13px;box-shadow:0 10px 30px rgba(0,0,0,0.46);font-size:12px;color:#f1f5f9;";
+    this.root.appendChild(this.contractBoardEl);
 
     this.modalScrimEl = document.createElement("div");
     this.modalScrimEl.id = "courierModalScrim";
@@ -286,6 +309,10 @@ export class CourierHud {
         this.parkingBannerEl.style.display = "block";
         this.parkingBannerEl.style.background = "rgba(185,28,28,0.96)";
         this.parkingBannerEl.textContent = s.rollCageHazardZh;
+      } else if (s.careerCrosswindBannerZh) {
+        this.parkingBannerEl.style.display = "block";
+        this.parkingBannerEl.style.background = "rgba(180,83,9,0.95)";
+        this.parkingBannerEl.textContent = s.careerCrosswindBannerZh;
       } else if (s.scooterWindAlertZh) {
         this.parkingBannerEl.style.display = "block";
         this.parkingBannerEl.style.background = "rgba(217,119,6,0.95)";
@@ -380,6 +407,11 @@ export class CourierHud {
         ? `<div style="margin-top:5px;padding:5px 7px;border-radius:6px;background:rgba(234,88,12,0.22);border:1px solid rgba(251,146,60,0.65);font-size:10.5px;color:#fed7aa;font-weight:700;">${s.overflowPromptZh}</div>`
         : "";
 
+    const workflowHtml =
+      s.careerWorkflowCardZh && !modalOpen
+        ? `<div style="margin-top:5px;padding:5px 7px;border-radius:6px;background:rgba(14,116,144,0.26);border:1px solid rgba(56,189,248,0.58);font-size:10.5px;color:#e0f2fe;font-weight:600;">${s.careerWorkflowCardZh}</div>`
+        : "";
+
     const codHtml =
       s.codVisible && !modalOpen
         ? `<div style="margin-top:6px;padding:6px;border-radius:6px;background:rgba(244,196,48,0.14);border:1px solid rgba(244,196,48,0.45);">
@@ -399,6 +431,7 @@ export class CourierHud {
         : "";
 
     this.pdaEl.style.opacity = modalOpen ? "0.45" : "1";
+    this.pdaEl.style.zIndex = "42";
     this.pdaEl.style.pointerEvents = modalOpen ? "none" : "auto";
     this.pdaEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
@@ -424,8 +457,42 @@ export class CourierHud {
         <button data-chud-act="pda" style="cursor:pointer;padding:4px 8px;border:none;border-radius:5px;background:#334155;color:#fff;font-size:11px;">PDA</button>
       </div>
       ${overflowHtml}
+      ${workflowHtml}
       ${codHtml}
     `;
+
+    // 5b. M3.1 Depot Contract Board & Pre-Trip Check Card
+    if (!modalOpen && s.careerContractBoard) {
+      const cb = s.careerContractBoard;
+      this.contractBoardEl.style.display = "block";
+      const rows = cb.contracts
+        .map(
+          (c) => `<div style="padding:6px 8px;margin-top:5px;border-radius:8px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <b style="color:#f8fafc;font-size:11.5px;">${c.titleZh}</b>
+              <span style="background:#0284c7;color:#fff;font-size:9.5px;padding:1px 5px;border-radius:4px;white-space:nowrap;">${c.badgeZh}</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;margin-top:2px;font-size:10.5px;color:#cbd5e1;">
+              <span>${c.metaZh}</span>
+              <b style="color:#6fe6bc;">${c.payZh}</b>
+            </div>
+          </div>`,
+        )
+        .join("");
+      this.contractBoardEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,0.14);padding-bottom:5px;margin-bottom:5px;">
+          <div>
+            <b style="color:#6fe6bc;font-size:12.5px;">${cb.titleZh}</b>
+            <div style="font-size:10px;color:#94a3b8;">${cb.subtitleZh}</div>
+          </div>
+          <b style="color:#fde68a;font-size:11.5px;">${cb.bankrollZh}</b>
+        </div>
+        <div style="padding:4px 8px;border-radius:999px;background:rgba(16,185,129,0.22);border:1px solid rgba(52,211,153,0.55);color:#a7f3d0;font-size:10.5px;font-weight:700;text-align:center;">${cb.preTripZh}</div>
+        ${rows}
+      `;
+    } else {
+      this.contractBoardEl.style.display = "none";
+    }
 
     // 6. Dimmed Backdrop Scrim + Shift Settlement Sheet (班次結算單)
     if (s.settlementOverride) {
