@@ -1101,10 +1101,10 @@ export class ModularCourierStopKits {
     let lockerDoorPivot: TransformNode | null = null;
     let activeLockerDoorMesh: Mesh | null = null;
 
-    // De-islanded flush concrete sidewalk apron (widen toutian apron so flanking neighbors never overhang!)
-    const apronW = params.archetype === "toutian" ? 16.0 : params.archetype === "cvs" ? 11.4 : 10.6;
-    const apronD = params.archetype === "toutian" ? 10.2 : 8.8;
-    const apronZ = params.archetype === "toutian" ? -0.4 : -1.6;
+    // De-islanded flush concrete sidewalk apron (widen toutian apron & guard_lobby so flanking shells never overhang!)
+    const apronW = params.archetype === "toutian" ? 16.0 : params.archetype === "guard_lobby" ? 14.4 : params.archetype === "cvs" ? 11.4 : 10.6;
+    const apronD = params.archetype === "toutian" ? 10.2 : params.archetype === "guard_lobby" ? 11.2 : 8.8;
+    const apronZ = params.archetype === "toutian" ? -0.4 : params.archetype === "guard_lobby" ? 0.6 : -1.6;
     this.addConcreteSidewalkApron(parts, m3Parts, apronW, apronD, apronZ);
     if (params.curbZoneType) {
       this.addCurbDecal(root, params.curbZoneType, 7.6, -2.35);
@@ -1448,14 +1448,23 @@ export class ModularCourierStopKits {
       aoPatches.push([-1.48, 0.12, 0.10, 0.75, 1.75]);
     } else if (params.archetype === "guard_lobby") {
       // 6-Story `華廈` Residential Tower Shell rising behind/above `玉里山水6樓華廈 警衛管理室`!
-      const floor = MeshBuilder.CreateBox("gl_floor", { width: 7.0, height: 0.12, depth: 4.2 }, this.scene);
-      floor.position.set(0, 0.06, 0);
+      const floor = MeshBuilder.CreateBox("gl_floor", { width: 13.4, height: 0.14, depth: 8.6 }, this.scene);
+      floor.position.set(0, 0.07, 1.8);
       applyCraftTile(floor, "porch_tile");
       parts.push(floor);
       const booth = MeshBuilder.CreateBox("gl_booth", { width: 3.6, height: 2.85, depth: 2.4 }, this.scene);
       booth.position.set(-1.2, 1.54, 0.7);
       applyCraftTile(booth, "pebble_wash");
       parts.push(booth);
+      // Glazed residential lobby sliding glass entrance right beside the guardhouse!
+      const lobbyGlass = MeshBuilder.CreateBox("gl_lobbyDoor", { width: 2.45, height: 2.45, depth: 0.08 }, this.scene);
+      lobbyGlass.position.set(2.35, 1.35, 1.92);
+      this.m3Atlas.applyUvFrontZ(lobbyGlass, "cvs_glass_posters", 2.45, 2.45);
+      m3Parts.push(lobbyGlass);
+      const lobbyFrame = MeshBuilder.CreateBox("gl_lobbyFrame", { width: 2.68, height: 2.60, depth: 0.14 }, this.scene);
+      lobbyFrame.position.set(2.35, 1.42, 1.96);
+      applyCraftTile(lobbyFrame, "steel_door");
+      parts.push(lobbyFrame);
       const counter = MeshBuilder.CreateBox("gl_counter", { width: 2.2, height: 0.12, depth: 0.65 }, this.scene);
       counter.position.set(-1.2, 1.18, -0.78);
       applyCraftTile(counter, "shoe_louver");

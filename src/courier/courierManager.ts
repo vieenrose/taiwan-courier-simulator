@@ -79,6 +79,7 @@ import {
 } from "./m2/index.ts";
 import { buildMataanBarrierProp, type MataanBarrierProp } from "./m2BarrierProp.ts";
 import { FleetVisualManager, TIER_WHEEL_RADIUS_M } from "./fleetVehicles.ts";
+import { LivingStreetscapeSystem } from "./livingStreetscape.ts";
 import { CourierAudioEngine } from "./courierAudio.ts";
 import {
   ALL_EAST_TAIWAN_DEPOT_IDS,
@@ -138,6 +139,7 @@ export class CourierManager {
   readonly stopKits: ModularCourierStopKits;
   readonly hud: CourierHud;
   fleetVisuals: FleetVisualManager | null = null;
+  livingStreetscape: LivingStreetscapeSystem | null = null;
 
   readonly snappedDepots: readonly SnappedEastTaiwanDepot[];
   readonly manifest: MorningSweepShiftManifest;
@@ -329,6 +331,30 @@ export class CourierManager {
       cartonMat,
     });
     return this.fleetVisuals;
+  }
+
+  private ensureLivingStreetscape(): LivingStreetscapeSystem | null {
+    if (this.livingStreetscape) return this.livingStreetscape;
+    const cv = this.truck.compactVan;
+    if (!cv?.materials[1]) return null;
+    const stopInfos = this.stops.map((s, idx) => {
+      const bind = STOP_DEPOT_BINDINGS[idx] ?? STOP_DEPOT_BINDINGS[0]!;
+      return {
+        stopId: s.stopId,
+        archetype: s.archetype,
+        position: s.position,
+        roadYawRad: s.roadYawRad,
+        visualYawRad: s.roadYawRad + (bind.lateralOffsetM > 0 ? Math.PI * 0.5 : -Math.PI * 0.5),
+      };
+    });
+    this.livingStreetscape = new LivingStreetscapeSystem(
+      this.scene,
+      this.world,
+      stopInfos,
+      cv.materials[1],
+      this.stopKits.sharedGlowMat,
+    );
+    return this.livingStreetscape;
   }
 
   setFleetTier(tier: FleetVehicleTier): void {
@@ -919,6 +945,25 @@ export class CourierManager {
       }
     }
 
+    // 6c. M3.2 Living streetscape: spline-following AI traffic + warm tunnel headlight pool!
+    const ls = this.ensureLivingStreetscape();
+    if (ls) {
+      ls.stepTraffic(safeDt);
+      ls.syncTunnelBeam(
+        this.tunnelBannerZh !== null && this.truck.physics.lightsOn,
+        this.truck.x,
+        this.truck.y,
+        this.truck.z,
+        this.truck.yaw,
+      );
+      // Show depot yard kit only within 120 m of its depot stop
+      for (const node of ls.depotYardNodes) {
+        const dx = node.position.x - px;
+        const dz = node.position.z - pz;
+        node.setEnabled(Math.hypot(dx, dz) <= 120);
+      }
+    }
+
     this.hudThrottleAccum += safeDt;
     if (this.hudThrottleAccum >= 0.12) {
       this.hudThrottleAccum = 0;
@@ -1231,10 +1276,13 @@ export class CourierManager {
       ? `台30 玉長隧道 (<=50 km/h · 開燈 · 禁變換車道)｜${verdict.compliant ? "合規 ✓" : verdict.hudWarningZhTw}`
       : null;
     if (insideTunnel && headlightsOn) {
-      // M3.0: Light active red rear tail/marker lamps + subtle tunnel headlight ground cone!
+      // M3.0/M3.2: Light active red rear tail/marker lamps + subtle tunnel headlight ground cone!
       this.truck.physics.lightsOn = true;
       this.truck.setHeadlightEnvironment(0.85, true);
       this.truck.updateLightsAndSignals(0);
+      this.ensureLivingStreetscape()?.syncTunnelBeam(true, this.truck.x, this.truck.y, this.truck.z, this.truck.yaw);
+    } else {
+      this.ensureLivingStreetscape()?.syncTunnelBeam(false, 0, 0, 0, 0);
     }
     this.renderHud();
     return verdict;
@@ -1557,6 +1605,15 @@ export class CourierManager {
           this.audio.init();
           return this.audio.getStatus();
         },
+        syncTunnelBeamNow: (visible: boolean) => {
+          this.ensureLivingStreetscape()?.syncTunnelBeam(
+            visible,
+            this.truck.x,
+            this.truck.y,
+            this.truck.z,
+            this.truck.yaw,
+          );
+        },
       },
       getReeferState: () => this.reeferState,
       getTailLiftStatus: () => this.tailLiftStatus,
@@ -1752,6 +1809,7 @@ export class CourierManager {
           if (lum < foliageMinLitLuma) foliageMinLitLuma = lum;
         }
         if (foliageMinLitLuma === 1) foliageMinLitLuma = 0;
+        const ls = this.ensureLivingStreetscape();
         return {
           inactiveRoadsidePlinthsVisibleOnHighway,
           unmappedBlankSignboardMeshes,
@@ -1760,6 +1818,9 @@ export class CourierManager {
           modalScrimCoversManifestAndPda,
           scooterMirrorAndStandSubmeshPresent,
           foliageMinLitLuma: Number(foliageMinLitLuma.toFixed(4)),
+          activeAmbientTrafficCount: ls?.trafficAgents.length ?? 0,
+          instancedParkedScooterCount: ls?.parkedScooters.length ?? 0,
+          pedestrianFigureCount: ls?.pedestrians.length ?? 0,
         };
       },
       state: () => ({
@@ -1781,6 +1842,7 @@ export class CourierManager {
   }
 
   dispose(): void {
+    this.livingStreetscape?.dispose();
     this.audio.dispose();
     this.mataanBarrier?.dispose();
     this.fleetVisuals?.dispose();

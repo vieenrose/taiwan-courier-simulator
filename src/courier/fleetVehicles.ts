@@ -159,20 +159,20 @@ function paintBoxTruckLiveryAtlas(
   // Inset emblem & wordmark cleanly toward center (safe margin from front/rear corner posts!)
   ctx.fillStyle = isReefer ? "#0C4A6E" : brand.accentHex;
   ctx.beginPath();
-  ctx.arc(146, 212, 38, 0, Math.PI * 2);
+  ctx.arc(198, 212, 34, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = "#FFFFFF";
-  ctx.font = "bold 36px sans-serif";
+  ctx.font = "bold 32px sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(brand.nameZhTw.slice(0, 1), 146, 214);
+  ctx.fillText(brand.nameZhTw.slice(0, 1), 198, 214);
   ctx.textAlign = "left";
   ctx.fillStyle = "#1E293B";
-  ctx.font = "bold 42px sans-serif";
-  ctx.fillText(brand.nameZhTw, 196, 204);
+  ctx.font = "bold 38px sans-serif";
+  ctx.fillText(brand.nameZhTw, 244, 206);
   ctx.fillStyle = isReefer ? "#0284C7" : brand.accentHex;
-  ctx.font = "bold 19px sans-serif";
-  ctx.fillText(brand.nameEn.toUpperCase(), 198, 242);
+  ctx.font = "bold 17px sans-serif";
+  ctx.fillText(brand.nameEn.toUpperCase(), 246, 240);
   ctx.restore();
 
   // Right half (u: 0.5..1.0): Full Bright White Insulated FRP Rear Barn Doors
@@ -594,26 +594,36 @@ export class FleetVisualManager {
     hMerged.material = trim;
     hMerged.parent = steerPivot;
 
-    // Pair of rear-view mirror stalks + heads as explicit sibling meshes parented to steerPivot
-    // (guaranteed visible in every view + thin-profile authentic Taiwanese utility scooter look!)
+    // Pair of clearly silhouetted rear-view mirror stalks + oval heads (`後照鏡`)
+    // rising +0.28 m above the handlebar cowl (double-sided so guaranteed visible at every angle!).
     const mirParts: Mesh[] = [];
     for (const sx of [-0.28, 0.28] as const) {
-      const stalk = vtxColor(MeshBuilder.CreateCylinder(`sc0_mirrorStalk_${sx}`, { diameter: 0.028, height: 0.32, tessellation: 8 }, this.scene), "#475569");
-      stalk.position.set(sx, 0.20, -0.02);
-      stalk.rotation.z = sx > 0 ? -0.26 : 0.26;
+      const stalk = vtxColor(
+        MeshBuilder.CreateCylinder(`sc0_mirrorStalk_${sx}`, { diameter: 0.032, height: 0.36, tessellation: 8 }, this.scene),
+        "#334155",
+      );
+      stalk.position.set(sx, 0.22, -0.02);
+      stalk.rotation.z = sx > 0 ? -0.24 : 0.24;
       stalk.bakeCurrentTransformIntoVertices();
       mirParts.push(stalk);
-      const mir = vtxColor(MeshBuilder.CreateBox(`sc0_mirrorHead_${sx}`, { width: 0.145, height: 0.088, depth: 0.036 }, this.scene), "#1E293B");
-      mir.position.set(sx * 1.24, 0.35, -0.02);
+      const mir = vtxColor(
+        MeshBuilder.CreateBox(`sc0_mirrorHead_${sx}`, { width: 0.17, height: 0.105, depth: 0.042, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
+        "#1E293B",
+      );
+      mir.position.set(sx * 1.26, 0.40, -0.02);
       mir.bakeCurrentTransformIntoVertices();
       mirParts.push(mir);
-      const mirGlass = vtxColor(MeshBuilder.CreateBox(`sc0_mirrorGlass_${sx}`, { width: 0.125, height: 0.068, depth: 0.012 }, this.scene), "#E2E8F0");
-      mirGlass.position.set(sx * 1.24, 0.35, -0.036);
+      const mirGlass = vtxColor(
+        MeshBuilder.CreateBox(`sc0_mirrorGlass_${sx}`, { width: 0.145, height: 0.082, depth: 0.014, sideOrientation: Mesh.DOUBLESIDE }, this.scene),
+        "#F8FAFC",
+      );
+      mirGlass.position.set(sx * 1.26, 0.40, -0.040);
       mirGlass.bakeCurrentTransformIntoVertices();
       mirParts.push(mirGlass);
     }
     const mirMerged = merge(mirParts, "tier0Scooter_mirrors");
     mirMerged.material = trim;
+    mirMerged.alwaysSelectAsActiveMesh = true;
     mirMerged.parent = steerPivot;
 
     const headLamp = MeshBuilder.CreateBox("sc0_hl", { width: 0.18, height: 0.10, depth: 0.05 }, this.scene);

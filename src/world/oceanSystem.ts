@@ -137,12 +137,12 @@ void main() {
 
   vec3 L = normalize(uSunDir);
 
-  // Depth-based Pacific color: Hualien-Taitung slate-teal shallows -> Kuroshio cobalt -> deep navy
+  // Depth-based Pacific color: vivid Hualien-Taitung slate-teal shallows -> Kuroshio cobalt -> deep navy
   float shallowT = smoothstep(0.0, 5.8, vDepth);
   float deepT = smoothstep(3.2, 20.0, vDepth);
-  vec3 colShallow = vec3(0.042, 0.255, 0.285);
-  vec3 colMid     = vec3(0.022, 0.168, 0.238);
-  vec3 colDeep    = vec3(0.012, 0.088, 0.168);
+  vec3 colShallow = vec3(0.036, 0.305, 0.340);
+  vec3 colMid     = vec3(0.018, 0.205, 0.278);
+  vec3 colDeep    = vec3(0.010, 0.105, 0.195);
   vec3 waterBody  = mix(colShallow, colMid, shallowT);
   waterBody       = mix(waterBody, colDeep, deepT);
   // WP16.1c: feathered muted slate-teal nearshore tint (0..4.5 m depth) with
@@ -161,8 +161,8 @@ void main() {
     waterBody = mix(waterBody, colSediment, plumeEdge * 0.86);
   }
 
-  // Scale water body luminance with daylight factor (deep dark ocean at night)
-  float dayLit = 0.14 + 0.86 * uDayFactor;
+  // Scale water body luminance with daylight factor (retain slate-teal chroma under monsoon rain!)
+  float dayLit = 0.24 + 0.76 * uDayFactor;
   waterBody *= dayLit;
 
   // Subsurface emerald-turquoise glow through curling wave crests
