@@ -984,6 +984,7 @@ export class Truck {
   readonly courierMode = true;
   heavyCoeRigCount = 0;
   compactVan: CompactVanVisual | null = null;
+  hideCompactVanBody = false;
   throttleLockedByTailLift = false;
   activeFleetTierOverride: {
     totalMassKg: number;
@@ -3520,7 +3521,9 @@ export class Truck {
   /** Set cargo bay state (LIFO stacks, cold box, trolley, doors) and update visuals + mass. */
   setCargoBayState(next: VehicleCargoBayState): void {
     this.cargoBay = next;
-    this.compactVan?.syncFromCargoBay(this.cargoBay);
+    if (!this.hideCompactVanBody) {
+      this.compactVan?.syncFromCargoBay(this.cargoBay);
+    }
     this.syncCompactVanPhysicsOverride();
   }
 
@@ -3963,7 +3966,9 @@ export class Truck {
     if (this.courierMode && this.compactVan) {
       this.compactVan.setSteeringAndWheels(p.steerAngle, p.wheelSpin);
       this.compactVan.setWiperAngle(this.wiperAngle);
-      this.compactVan.syncFromCargoBay(this.cargoBay);
+      if (!this.hideCompactVanBody) {
+        this.compactVan.syncFromCargoBay(this.cargoBay);
+      }
       this.trailerRoot.setEnabled(false);
       return;
     }

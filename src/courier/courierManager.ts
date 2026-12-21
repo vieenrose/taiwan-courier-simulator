@@ -304,20 +304,13 @@ export class CourierManager {
     const spec = FLEET_VEHICLE_SPECS[tier];
 
     if (cv) {
-      // Hide/show Compact Van child meshes cleanly without hiding cv.root (which hosts fleetVisuals!)
+      // directDescendantsOnly = true! Only toggle direct Compact Van children, NEVER fleetVisuals subtrees!
+      const isVan = tier === "TIER_1_COMPACT_VAN";
+      this.truck.hideCompactVanBody = !isVan;
       for (const ch of cv.root.getChildren(undefined, true)) {
         const nm = ch.name;
-        if (
-          nm === "tier0ScooterRoot" ||
-          nm.startsWith("tier2Root_") ||
-          nm.startsWith("sc0_") ||
-          nm.startsWith("t2_") ||
-          nm.startsWith("contactShadow_scooter") ||
-          nm.startsWith("contactShadow_TIER_2")
-        ) {
-          continue;
-        }
-        ch.setEnabled(tier === "TIER_1_COMPACT_VAN");
+        if (nm === "tier0ScooterRoot" || nm.startsWith("tier2Root_")) continue;
+        ch.setEnabled(isVan);
       }
     }
 

@@ -236,7 +236,8 @@ function mapSideLiveryHalf(mesh: Mesh, zMin: number, zMax: number, yMin: number,
     const py = pos[i * 3 + 1]! + cy;
     const pz = pos[i * 3 + 2]! + cz;
     if (Math.abs(nx) > 0.7) {
-      const un = nx > 0 ? (pz - zMin) / zSpan : (zMax - pz) / zSpan;
+      // Upright left-to-right side livery on BOTH +X and -X faces (DynamicTexture: row 0 -> v=0!)
+      const un = nx > 0 ? (zMax - pz) / zSpan : (pz - zMin) / zSpan;
       const vn = 1 - (py - yMin) / ySpan;
       out[i * 2] = 0.008 + Math.max(0, Math.min(1, un)) * 0.484;
       out[i * 2 + 1] = 0.01 + Math.max(0, Math.min(1, vn)) * 0.98;
@@ -674,14 +675,27 @@ export class FleetVisualManager {
     const tlR = tlL.clone(`t2_tlR_${tier}`);
     tlR.position.x = 0.74;
 
-    // 4. Twin Articulated Rear Barn Doors + Curbside Door
+    // 4. Twin Articulated Rear Barn Doors (upright -Z outer UVs!) + Curbside Door
     const rearLeftDoorPivot = new TransformNode(`t2_rlDoorPiv_${tier}`, this.scene);
     rearLeftDoorPivot.parent = root;
     rearLeftDoorPivot.position.set(-halfW + 0.06, deckY + boxH * 0.5, -2.89);
-    const rlDoor = mapBoxUvRegion(
-      MeshBuilder.CreateBox(`t2_rlDoor_${tier}`, { width: halfW - 0.08, height: boxH - 0.10, depth: 0.05 }, this.scene),
-      0.50, 0.75, 0.35, 0.99,
-    );
+    const rlDoor = MeshBuilder.CreateBox(`t2_rlDoor_${tier}`, { width: halfW - 0.08, height: boxH - 0.10, depth: 0.05 }, this.scene);
+    {
+      const p = rlDoor.getVerticesData("position")!;
+      const n = rlDoor.getVerticesData("normal")!;
+      const u = rlDoor.getVerticesData("uv")!;
+      const out = new Float32Array(u.length);
+      const dw = halfW - 0.08, dh = boxH - 0.10;
+      for (let i = 0; i < p.length / 3; i++) {
+        if (n[i * 3 + 2]! < -0.7) {
+          out[i * 2] = 0.505 + Math.max(0, Math.min(1, (p[i * 3]! + dw * 0.5) / dw)) * 0.245;
+          out[i * 2 + 1] = 0.99 - Math.max(0, Math.min(1, (p[i * 3 + 1]! + dh * 0.5) / dh)) * 0.64;
+        } else {
+          out[i * 2] = 0.75; out[i * 2 + 1] = 0.16;
+        }
+      }
+      rlDoor.setVerticesData("uv", out);
+    }
     rlDoor.position.set((halfW - 0.08) * 0.5, 0, 0);
     rlDoor.material = this.fleetLiveryMat;
     rlDoor.parent = rearLeftDoorPivot;
@@ -689,10 +703,23 @@ export class FleetVisualManager {
     const rearRightDoorPivot = new TransformNode(`t2_rrDoorPiv_${tier}`, this.scene);
     rearRightDoorPivot.parent = root;
     rearRightDoorPivot.position.set(halfW - 0.06, deckY + boxH * 0.5, -2.89);
-    const rrDoor = mapBoxUvRegion(
-      MeshBuilder.CreateBox(`t2_rrDoor_${tier}`, { width: halfW - 0.08, height: boxH - 0.10, depth: 0.05 }, this.scene),
-      0.75, 1.0, 0.35, 0.99,
-    );
+    const rrDoor = MeshBuilder.CreateBox(`t2_rrDoor_${tier}`, { width: halfW - 0.08, height: boxH - 0.10, depth: 0.05 }, this.scene);
+    {
+      const p = rrDoor.getVerticesData("position")!;
+      const n = rrDoor.getVerticesData("normal")!;
+      const u = rrDoor.getVerticesData("uv")!;
+      const out = new Float32Array(u.length);
+      const dw = halfW - 0.08, dh = boxH - 0.10;
+      for (let i = 0; i < p.length / 3; i++) {
+        if (n[i * 3 + 2]! < -0.7) {
+          out[i * 2] = 0.75 + Math.max(0, Math.min(1, (p[i * 3]! + dw * 0.5) / dw)) * 0.245;
+          out[i * 2 + 1] = 0.99 - Math.max(0, Math.min(1, (p[i * 3 + 1]! + dh * 0.5) / dh)) * 0.64;
+        } else {
+          out[i * 2] = 0.75; out[i * 2 + 1] = 0.16;
+        }
+      }
+      rrDoor.setVerticesData("uv", out);
+    }
     rrDoor.position.set(-(halfW - 0.08) * 0.5, 0, 0);
     rrDoor.material = this.fleetLiveryMat;
     rrDoor.parent = rearRightDoorPivot;
