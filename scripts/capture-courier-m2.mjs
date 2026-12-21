@@ -196,7 +196,7 @@ try {
   })()`);
   await shot("m2-smart-locker-3d-cubby-overflow.jpg", 1000);
 
-  // 3) m2-tier0-scooter-qilou-alley.jpg — Tier 0 125cc Scooter in legal 機車格 beside 透天厝 騎樓 w/ trunk open + footboard parcel
+  // 3) m2-tier0-scooter-qilou-alley.jpg — Tier 0 125cc Scooter in legal white 機車格 beside 透天厝 騎樓 w/ open trunk & footboard parcel
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     c.clearMissionOverrides();
@@ -205,18 +205,25 @@ try {
     c.setScooterFootboardParcel(true);
     c.setHazard(false);
     const st = c.teleportToStop(2);
-    const tr = t.truck;
-    const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
+    const vy = c.stops()[2].visualYawRad;
+    const wfx = -Math.sin(vy), wfz = -Math.cos(vy);
+    // Align scooter squarely inside the painted white 機車格 bay at local z = -3.45!
+    const sx = st.position.x + wfx * 3.45, sz = st.position.z + wfz * 3.45;
+    t.truck.physics.setPose(sx, sz, st.roadYawRad, () => st.position.y, true);
+    t.truck.x = sx; t.truck.y = st.position.y; t.truck.z = sz;
+    t.truck.tractorRoot.position.set(sx, st.position.y + 0.12, sz);
+    t.truck.tractorRoot.rotation.set(0, st.roadYawRad, 0);
+    c.forceParkingAlert('scooter_bay', false, 8, 'scooter');
+    const fx = Math.sin(st.roadYawRad), fz = Math.cos(st.roadYawRad), rx = Math.cos(st.roadYawRad), rz = -Math.sin(st.roadYawRad);
     t.setCamOverride(
-      tr.x + fx * 2.4 + rx * 2.8, tr.y + 1.45, tr.z + fz * 2.4 + rz * 2.8,
-      tr.x, tr.y + 0.85, tr.z,
-      0.86,
+      sx + fx * 1.9 + rx * 2.5, st.position.y + 1.55, sz + fz * 1.9 + rz * 2.5,
+      sx - fx * 0.25, st.position.y + 0.85, sz - fz * 0.25,
+      0.88,
     );
-    void st;
   })()`);
   await shot("m2-tier0-scooter-qilou-alley.jpg", 1000);
 
-  // 4) m2-tier2b-reefer-taillift-rollcage.jpg — Tier 2B 5t Dual-Zone Reefer, lowered tail-lift, 2 latched roll cages + contact AO
+  // 4) m2-tier2b-reefer-taillift-rollcage.jpg — Tier 2B 5t Dual-Zone Reefer close apron framing (no exposed plinth corner!)
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     c.activateMissionM2('M2_TA30_YUCHANG_COLDCHAIN', 20261222);
@@ -225,11 +232,12 @@ try {
     c.setDoor('rear_tailgate', 1);
     c.setTailLiftImmediate('LOWERED_GROUND');
     c.deployRollCages(2, true);
+    c.forceParkingAlert('cvs_lot', true, 12, 'compact_van');
     const tr = t.truck;
     const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
     t.setCamOverride(
-      tr.x - fx * 9.2 - rx * 3.8, tr.y + 2.55, tr.z - fz * 9.2 - rz * 3.8,
-      tr.x - fx * 2.2, tr.y + 1.35, tr.z - fz * 2.2,
+      tr.x - fx * 7.8 - rx * 3.1, tr.y + 1.95, tr.z - fz * 7.8 - rz * 3.1,
+      tr.x - fx * 2.0 + rx * 0.5, tr.y + 1.45, tr.z - fz * 2.0 + rz * 0.5,
       0.92,
     );
   })()`);
@@ -294,12 +302,17 @@ try {
     const wash = c.triggerMataanWashout();
     const bp = c.getMataanBarrierPose();
     const fx = Math.sin(bp.yaw), fz = Math.cos(bp.yaw), rx = Math.cos(bp.yaw), rz = -Math.sin(bp.yaw);
-    t.teleportToEdge('e_ta9_guangfu_ruisui', 0.008, 1);
+    // Back the 橘皮購 van cleanly ~6.8 m behind the barrier (well behind crosswalk!) so sign +07:00 reads cleanly!
+    const vx = bp.x - fx * 8.4 + rx * 1.9, vz = bp.z - fz * 8.4 + rz * 1.9;
+    t.truck.physics.setPose(vx, vz, bp.yaw, () => bp.y, true);
+    t.truck.x = vx; t.truck.y = bp.y; t.truck.z = vz;
+    t.truck.tractorRoot.position.set(vx, bp.y + 0.12, vz);
+    t.truck.tractorRoot.rotation.set(0, bp.yaw, 0);
     t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
     c.setHazard(true);
     t.setCamOverride(
-      bp.x - fx * 12.2 - rx * 3.0, bp.y + 2.85, bp.z - fz * 12.2 - rz * 3.0,
-      bp.x, bp.y + 1.45, bp.z,
+      bp.x - fx * 14.2 - rx * 3.2, bp.y + 3.0, bp.z - fz * 14.2 - rz * 3.2,
+      bp.x, bp.y + 1.55, bp.z,
       0.94,
     );
     void wash;

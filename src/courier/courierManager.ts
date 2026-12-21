@@ -312,6 +312,14 @@ export class CourierManager {
         if (nm === "tier0ScooterRoot" || nm.startsWith("tier2Root_")) continue;
         ch.setEnabled(isVan);
       }
+      // Extra explicit guard against thin-instance cargo cartons or trolley leaking onto Scooter!
+      if (!isVan) {
+        for (const m of this.scene.meshes) {
+          if (m.name === "compactVan_cargoCartons" || m.name === "compactVan_trolley" || m.name.startsWith("cv_tr")) {
+            m.setEnabled(false);
+          }
+        }
+      }
     }
 
     if (fv) {
@@ -770,21 +778,26 @@ export class CourierManager {
       }
     }
 
-    // 5. Curb parking judge
+    // 5. Curb parking judge (pick CLOSEST stop; Tier 0 Scooter gets legal `scooter_bay` at `toutian` stops!)
     let matchedZone: CurbZoneType | null = null;
     let matchedZoneId: string | undefined;
+    let bestStopDist = 16.0;
     for (const st of this.stops) {
-      if (Math.hypot(st.position.x - this.truck.x, st.position.z - this.truck.z) <= 16.0) {
-        matchedZone = st.curbZoneType;
+      const d = Math.hypot(st.position.x - this.truck.x, st.position.z - this.truck.z);
+      if (d <= bestStopDist) {
+        bestStopDist = d;
+        matchedZone =
+          this.activeFleetTier === "TIER_0_SCOOTER_125" && st.archetype === "toutian"
+            ? "scooter_bay"
+            : st.curbZoneType;
         matchedZoneId = st.stopId;
-        break;
       }
     }
     const parkRes = stepCurbParkingJudge(this.parkingState, {
       dtSeconds: safeDt,
       zoneType: matchedZone,
       zoneId: matchedZoneId,
-      vehicleClass: "compact_van",
+      vehicleClass: this.activeFleetTier === "TIER_0_SCOOTER_125" ? "scooter" : "compact_van",
       speedMps: Math.abs(this.truck.speed),
       hazardFlashersOn: this.truck.physics.blinker === "hazard",
       clockMinutesFromMidnight: 9 * 60 + 25,
@@ -1265,13 +1278,13 @@ export class CourierManager {
         this.truck.updateLightsAndSignals(0);
         this.renderHud();
       },
-      forceParkingAlert: (zone: CurbZoneType, hazardOn: boolean, dwellSec = 25) => {
+      forceParkingAlert: (zone: CurbZoneType, hazardOn: boolean, dwellSec = 25, vehClass: "compact_van" | "scooter" = "compact_van") => {
         this.parkingState = createCurbParkingJudgeState(20261221);
         const r = stepCurbParkingJudge(this.parkingState, {
           dtSeconds: dwellSec,
           zoneType: zone,
           zoneId: `DBG-${zone}`,
-          vehicleClass: "compact_van",
+          vehicleClass: vehClass,
           speedMps: 0,
           hazardFlashersOn: hazardOn,
         });
@@ -1279,6 +1292,15 @@ export class CourierManager {
         this.lastParkingAlerts = r.hudAlerts;
         this.renderHud();
         return r;
+      },
+      scooterVanCargoHidden: () => {
+        const prevTier = this.activeFleetTier;
+        this.setFleetTier("TIER_0_SCOOTER_125");
+        const cartons = this.scene.meshes.find((m) => m.name === "compactVan_cargoCartons");
+        const trolley = this.scene.meshes.find((m) => m.name === "compactVan_trolley");
+        const hidden = (!cartons || !cartons.isEnabled()) && (!trolley || !trolley.isEnabled());
+        this.setFleetTier(prevTier);
+        return hidden;
       },
       exitCab: () => this.handleCabToggleF(),
       forceOnFootAt: (pos: Vec3, yaw: number, persp: "first_person" | "third_person" = "third_person") => {

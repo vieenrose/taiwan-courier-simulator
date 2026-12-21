@@ -226,6 +226,8 @@ try {
   check("activeLockerDoorAngleRad < -1.10", sys.lockerAngle < -1.10, `angle=${sys.lockerAngle.toFixed(3)}`);
   check("cubbyLuma > 0.22", sys.cubbyLuma > 0.22, `luma=${sys.cubbyLuma}`);
   check("heldPreviewHiddenWhenEmpty === true", sys.heldHidden === true);
+  const scooterCargoHidden = await ev(`window.__tts.courier.scooterVanCargoHidden()`);
+  check("scooterVanCargoHidden === true", scooterCargoHidden === true);
   check("Tail-lift STOWED allows throttle", sys.stowedUnlocked);
   check("Tail-lift UNFOLDED_LEVEL locks throttle", sys.unfoldOk && sys.unfoldLocked);
   check("Tail-lift LOWERED_GROUND locks throttle", sys.loweredLocked);

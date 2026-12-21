@@ -3522,7 +3522,9 @@ export class Truck {
   setCargoBayState(next: VehicleCargoBayState): void {
     this.cargoBay = next;
     if (!this.hideCompactVanBody) {
-      this.compactVan?.syncFromCargoBay(this.cargoBay);
+      if (!this.hideCompactVanBody) {
+        this.compactVan?.syncFromCargoBay(this.cargoBay);
+      }
     }
     this.syncCompactVanPhysicsOverride();
   }
@@ -3883,7 +3885,9 @@ export class Truck {
           rearTailgateLifoStack: nextRear,
         };
       }
-      this.compactVan?.syncFromCargoBay(this.cargoBay);
+      if (!this.hideCompactVanBody) {
+        this.compactVan?.syncFromCargoBay(this.cargoBay);
+      }
       this.syncCompactVanPhysicsOverride();
     }
 

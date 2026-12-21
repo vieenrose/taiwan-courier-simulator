@@ -1323,6 +1323,19 @@ export class ModularCourierStopKits {
         isHousePlate: true,
       });
 
+      // White painted `機車格` legal scooter parking bay right beside the `騎樓` curb (+0 mats, +1 draw!)
+      const mbParts: Mesh[] = [];
+      const mbW = 2.45, mbD = 1.25, mbX = 0.0, mbZ = -3.45, mbY = 0.018;
+      const b1 = MeshBuilder.CreateBox("mb_front", { width: mbW, height: 0.02, depth: 0.10 }, this.scene);
+      b1.position.set(mbX, mbY, mbZ - mbD * 0.5); mbParts.push(b1);
+      const b2 = MeshBuilder.CreateBox("mb_back", { width: mbW, height: 0.02, depth: 0.10 }, this.scene);
+      b2.position.set(mbX, mbY, mbZ + mbD * 0.5); mbParts.push(b2);
+      const b3 = MeshBuilder.CreateBox("mb_left", { width: 0.10, height: 0.02, depth: mbD }, this.scene);
+      b3.position.set(mbX - mbW * 0.5, mbY, mbZ); mbParts.push(b3);
+      const b4 = MeshBuilder.CreateBox("mb_right", { width: 0.10, height: 0.02, depth: mbD }, this.scene);
+      b4.position.set(mbX + mbW * 0.5, mbY, mbZ); mbParts.push(b4);
+      glowParts.push(...mbParts);
+
       this.buildParcelCartonCluster(root, 1.18, 0.12, 0.72, 2, false);
       aoPatches.push([1.42, 0.12, 1.34, 1.75, 0.68]);
       aoPatches.push([1.41, 0.12, 0.72, 1.15, 0.60]);

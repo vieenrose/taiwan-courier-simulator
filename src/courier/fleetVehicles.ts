@@ -173,39 +173,69 @@ function paintBoxTruckLiveryAtlas(
   ctx.fillText(brand.nameEn.toUpperCase(), 142, 246);
   ctx.restore();
 
-  // Right half (u: 0.5..1.0): Rear barn doors + solid cab paint band + dual-temp LED badge
+  // Right half (u: 0.5..1.0): Full Bright White Insulated FRP Rear Barn Doors
   ctx.save();
   ctx.translate(512, 0);
   ctx.fillStyle = isReefer ? "#F8FAFC" : brand.primaryHex;
   ctx.fillRect(0, 0, 512, H);
-  // Upper-right solid base paint swatch for cab/roof (u: 0.52..0.98, v: 0.02..0.32)
-  ctx.fillStyle = isReefer ? "#EBF3F8" : "#F5F7FA";
-  ctx.fillRect(0, 0, 512, 170);
-  // Rear door graphic (bottom-right)
+  // Subtle crisp white FRP panel border & vertical center gasket seam
+  ctx.strokeStyle = "#CBD5E1";
+  ctx.lineWidth = 6;
+  ctx.strokeRect(4, 4, 504, H - 8);
+  ctx.fillStyle = "#475569";
+  ctx.fillRect(253, 0, 6, H);
+
+  // Top cold-chain dual-temp LED header banner
   ctx.fillStyle = isReefer ? "#0369A1" : brand.accentHex;
-  ctx.fillRect(0, 398, 512, 114);
+  ctx.fillRect(0, 0, 512, 68);
   ctx.fillStyle = "#0F172A";
-  ctx.fillRect(108, 198, 296, 68);
+  ctx.fillRect(96, 12, 320, 44);
   ctx.fillStyle = "#38BDF8";
-  ctx.font = "bold 28px monospace";
+  ctx.font = "bold 26px monospace";
   ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
   ctx.fillText(
     isReefer ? `${frozenC.toFixed(1)}°C | +${chilledC.toFixed(1)}°C` : "5T 營業用小貨車",
     256,
-    240,
+    35,
   );
-  ctx.fillStyle = "#1E293B";
+
+  // Centered emblem + upright brand wordmark
+  ctx.fillStyle = isReefer ? "#0C4A6E" : brand.accentHex;
+  ctx.beginPath();
+  ctx.arc(256, 168, 44, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#FFFFFF";
   ctx.font = "bold 42px sans-serif";
-  ctx.fillText(brand.nameZhTw, 256, 326);
-  // Taiwan plate
+  ctx.fillText(brand.nameZhTw.slice(0, 1), 256, 170);
+
+  ctx.fillStyle = "#1E293B";
+  ctx.font = "bold 48px sans-serif";
+  ctx.fillText(brand.nameZhTw, 256, 266);
+  ctx.fillStyle = isReefer ? "#0284C7" : brand.accentHex;
+  ctx.font = "bold 20px sans-serif";
+  ctx.fillText(brand.nameEn.toUpperCase(), 256, 304);
+
+  // Bottom accent stripe + upright Taiwan plate `KLC-2088`
+  ctx.fillStyle = isReefer ? "#38BDF8" : "#F4C430";
+  ctx.fillRect(0, 356, 512, 18);
+  ctx.fillStyle = isReefer ? "#0369A1" : brand.accentHex;
+  ctx.fillRect(0, 374, 512, 138);
+
+  // MOTC red/white reflective tape bar across bottom edge
+  for (let i = 0; i < 8; i++) {
+    ctx.fillStyle = i % 2 === 0 ? "#DC2626" : "#F8FAFC";
+    ctx.fillRect(16 + i * 60, 480, 60, 18);
+  }
+
   ctx.fillStyle = "#F8FAFC";
-  ctx.fillRect(162, 424, 188, 62);
+  ctx.fillRect(162, 396, 188, 66);
   ctx.strokeStyle = "#1E293B";
   ctx.lineWidth = 4;
-  ctx.strokeRect(162, 424, 188, 62);
+  ctx.strokeRect(162, 396, 188, 66);
   ctx.fillStyle = "#0F172A";
   ctx.font = "bold 30px monospace";
-  ctx.fillText(isReefer ? "KLC-2088" : "KLC-2035", 256, 466);
+  ctx.fillText(isReefer ? "KLC-2088" : "KLC-2035", 256, 431);
   ctx.restore();
 
   tex.update(false);
@@ -223,7 +253,20 @@ function mapBoxUvRegion(mesh: Mesh, u0: number, u1: number, v0: number, v1: numb
   return mesh;
 }
 
-function mapSideLiveryHalf(mesh: Mesh, zMin: number, zMax: number, yMin: number, yMax: number, cy = 0, cz = 0): Mesh {
+/**
+ * Map side cargo box livery strictly onto the OUTER normal face (`outerNormalX`: -1 left, +1 right).
+ * Interior walls, top, bottom & edges map to clean solid white insulated FRP (ZERO decal bleed!).
+ */
+function mapSideLiveryHalf(
+  mesh: Mesh,
+  zMin: number,
+  zMax: number,
+  yMin: number,
+  yMax: number,
+  cy = 0,
+  cz = 0,
+  outerNormalX: -1 | 1 = 1,
+): Mesh {
   const pos = mesh.getVerticesData("position");
   const norm = mesh.getVerticesData("normal");
   const uvs = mesh.getVerticesData("uv");
@@ -235,16 +278,19 @@ function mapSideLiveryHalf(mesh: Mesh, zMin: number, zMax: number, yMin: number,
     const nx = norm[i * 3]!;
     const py = pos[i * 3 + 1]! + cy;
     const pz = pos[i * 3 + 2]! + cz;
-    if (Math.abs(nx) > 0.7) {
-      // Upright left-to-right side livery on BOTH +X and -X faces (DynamicTexture: row 0 -> v=0!)
-      const un = nx > 0 ? (zMax - pz) / zSpan : (pz - zMin) / zSpan;
+    const isOuter = outerNormalX > 0 ? nx > 0.7 : nx < -0.7;
+    if (isOuter) {
+      // Looking from outside truck:
+      // -X left side: +Z (front) is screen-LEFT => u=0 at zMax, u=1 at zMin
+      // +X right side: -Z (rear) is screen-LEFT => u=0 at zMin, u=1 at zMax
+      const un = outerNormalX < 0 ? (zMax - pz) / zSpan : (pz - zMin) / zSpan;
       const vn = 1 - (py - yMin) / ySpan;
       out[i * 2] = 0.008 + Math.max(0, Math.min(1, un)) * 0.484;
       out[i * 2 + 1] = 0.01 + Math.max(0, Math.min(1, vn)) * 0.98;
     } else {
-      // Solid clean cab/box paint swatch on top/front/edges
-      out[i * 2] = 0.75;
-      out[i * 2 + 1] = 0.16;
+      // Clean solid white insulated FRP swatch on interior wall & edges!
+      out[i * 2] = 0.56;
+      out[i * 2 + 1] = 0.24;
     }
   }
   mesh.setVerticesData("uv", out);
@@ -372,13 +418,32 @@ export class FleetVisualManager {
     const stripe = vtxColor(MeshBuilder.CreateBox("sc0_stripe", { width: 0.46, height: 0.06, depth: 0.68 }, this.scene), "#F4E3B2");
     stripe.position.set(0, 0.48, -0.28);
     parts.push(stripe);
-    // Sealed 6-slot rear FRP insulated trunk base (`<= 30 kg`)
-    const trunkBase = vtxColor(MeshBuilder.CreateBox("sc0_trunkBase", { width: 0.48, height: 0.38, depth: 0.46 }, this.scene), "#165C40");
-    trunkBase.position.set(0, 0.94, -0.78);
-    parts.push(trunkBase);
+    // Sealed 6-slot rear FRP insulated trunk (open-top box with 2 visible small parcels inside!)
+    const tW = 0.48, tH = 0.36, tD = 0.46, tCy = 0.94, tCz = -0.78;
+    const tBot = vtxColor(MeshBuilder.CreateBox("sc0_trBot", { width: tW, height: 0.04, depth: tD }, this.scene), "#165C40");
+    tBot.position.set(0, tCy - tH * 0.5 + 0.02, tCz);
+    parts.push(tBot);
+    for (const sx of [-1, 1] as const) {
+      const tw = vtxColor(MeshBuilder.CreateBox(`sc0_trS_${sx}`, { width: 0.035, height: tH, depth: tD }, this.scene), "#165C40");
+      tw.position.set(sx * (tW * 0.5 - 0.018), tCy, tCz);
+      parts.push(tw);
+    }
+    const tFront = vtxColor(MeshBuilder.CreateBox("sc0_trF", { width: tW, height: tH, depth: 0.035 }, this.scene), "#165C40");
+    tFront.position.set(0, tCy, tCz + tD * 0.5 - 0.018);
+    parts.push(tFront);
+    const tBack = vtxColor(MeshBuilder.CreateBox("sc0_trB", { width: tW, height: tH, depth: 0.035 }, this.scene), "#165C40");
+    tBack.position.set(0, tCy, tCz - tD * 0.5 + 0.018);
+    parts.push(tBack);
     const trunkRack = vtxColor(MeshBuilder.CreateBox("sc0_rack", { width: 0.40, height: 0.04, depth: 0.38 }, this.scene), "#94A3B8");
     trunkRack.position.set(0, 0.73, -0.78);
     parts.push(trunkRack);
+    // Two neat small parcels visible inside the open trunk!
+    const trP1 = vtxColor(MeshBuilder.CreateBox("sc0_trP1", { width: 0.19, height: 0.24, depth: 0.22 }, this.scene), "#C89B64");
+    trP1.position.set(-0.09, tCy - 0.02, tCz + 0.02);
+    parts.push(trP1);
+    const trP2 = vtxColor(MeshBuilder.CreateBox("sc0_trP2", { width: 0.18, height: 0.18, depth: 0.22 }, this.scene), "#D9B382");
+    trP2.position.set(0.10, tCy - 0.05, tCz - 0.03);
+    parts.push(trP2);
     // Kickstand (`側柱`) resting near ground
     const stand = vtxColor(MeshBuilder.CreateCylinder("sc0_stand", { diameter: 0.032, height: 0.32, tessellation: 8 }, this.scene), "#64748B");
     stand.position.set(-0.22, 0.14, -0.05);
@@ -508,39 +573,39 @@ export class FleetVisualManager {
     // Box shell — left, right, roof, front wall
     const boxLeft = MeshBuilder.CreateBox(`t2_bL_${tier}`, { width: 0.08, height: boxH, depth: boxL }, this.scene);
     boxLeft.position.set(-halfW + 0.04, deckY + boxH * 0.5, -0.98);
-    mapSideLiveryHalf(boxLeft, -2.89, 0.93, deckY, deckY + boxH, deckY + boxH * 0.5, -0.98);
+    mapSideLiveryHalf(boxLeft, -2.89, 0.93, deckY, deckY + boxH, deckY + boxH * 0.5, -0.98, -1);
     liveryParts.push(boxLeft);
 
     const boxRight = MeshBuilder.CreateBox(`t2_bR_${tier}`, { width: 0.08, height: boxH, depth: boxL }, this.scene);
     boxRight.position.set(halfW - 0.04, deckY + boxH * 0.5, -0.98);
-    mapSideLiveryHalf(boxRight, -2.89, 0.93, deckY, deckY + boxH, deckY + boxH * 0.5, -0.98);
+    mapSideLiveryHalf(boxRight, -2.89, 0.93, deckY, deckY + boxH, deckY + boxH * 0.5, -0.98, 1);
     liveryParts.push(boxRight);
 
     const boxRoof = mapBoxUvRegion(
       MeshBuilder.CreateBox(`t2_bRoof_${tier}`, { width: W, height: 0.10, depth: boxL }, this.scene),
-      0.56, 0.94, 0.04, 0.28,
+      0.53, 0.62, 0.20, 0.28,
     );
     boxRoof.position.set(0, deckY + boxH - 0.05, -0.98);
     liveryParts.push(boxRoof);
 
     const boxFront = mapBoxUvRegion(
       MeshBuilder.CreateBox(`t2_bFront_${tier}`, { width: W, height: boxH, depth: 0.09 }, this.scene),
-      0.56, 0.94, 0.04, 0.28,
+      0.53, 0.62, 0.20, 0.28,
     );
     boxFront.position.set(0, deckY + boxH * 0.5, 0.90);
     liveryParts.push(boxFront);
 
-    // Cab-over Hino 300 / Canter forward-tilt cab (steep 14° windshield!)
+    // Cab-over Hino 300 / Canter forward-tilt cab (clean solid white paint!)
     const cabBase = mapBoxUvRegion(
       MeshBuilder.CreateBox(`t2_cabLow_${tier}`, { width: 1.88, height: 0.96, depth: 1.56 }, this.scene),
-      0.56, 0.94, 0.04, 0.28,
+      0.53, 0.62, 0.20, 0.28,
     );
     cabBase.position.set(0, 1.04, 1.98);
     liveryParts.push(cabBase);
 
     const cabRoof = mapBoxUvRegion(
       MeshBuilder.CreateBox(`t2_cabRoof_${tier}`, { width: 1.82, height: 0.14, depth: 1.38 }, this.scene),
-      0.56, 0.94, 0.04, 0.28,
+      0.53, 0.62, 0.20, 0.28,
     );
     cabRoof.position.set(0, 2.26, 1.90);
     liveryParts.push(cabRoof);
@@ -548,7 +613,7 @@ export class FleetVisualManager {
     for (const s of [-1, 1] as const) {
       const aP = mapBoxUvRegion(
         MeshBuilder.CreateBox(`t2_aP_${s}_${tier}`, { width: 0.09, height: 0.78, depth: 0.11 }, this.scene),
-        0.56, 0.94, 0.04, 0.28,
+        0.53, 0.62, 0.20, 0.28,
       );
       aP.position.set(s * 0.87, 1.88, 2.66);
       aP.rotation.x = -0.22;
@@ -556,7 +621,7 @@ export class FleetVisualManager {
 
       const bP = mapBoxUvRegion(
         MeshBuilder.CreateBox(`t2_bP_${s}_${tier}`, { width: 0.09, height: 0.82, depth: 0.26 }, this.scene),
-        0.56, 0.94, 0.04, 0.28,
+        0.53, 0.62, 0.20, 0.28,
       );
       bP.position.set(s * 0.87, 1.88, 1.34);
       liveryParts.push(bP);
@@ -675,54 +740,52 @@ export class FleetVisualManager {
     const tlR = tlL.clone(`t2_tlR_${tier}`);
     tlR.position.x = 0.74;
 
-    // 4. Twin Articulated Rear Barn Doors (upright -Z outer UVs!) + Curbside Door
+    // 4. Twin Articulated Rear Barn Doors (FULL upright white FRP + stainless cam-lock rods!)
+    const mapRearDoorUv = (door: Mesh, uStart: number, uEnd: number, dw: number, dh: number) => {
+      const p = door.getVerticesData("position")!;
+      const n = door.getVerticesData("normal")!;
+      const u = door.getVerticesData("uv")!;
+      const out = new Float32Array(u.length);
+      for (let i = 0; i < p.length / 3; i++) {
+        if (n[i * 3 + 2]! < -0.7) {
+          out[i * 2] = uStart + Math.max(0, Math.min(1, (p[i * 3]! + dw * 0.5) / dw)) * (uEnd - uStart);
+          // DynamicTexture row 0 (top header) -> v=0.01; row 512 (plate & MOTC tape) -> v=0.99
+          out[i * 2 + 1] = 0.99 - Math.max(0, Math.min(1, (p[i * 3 + 1]! + dh * 0.5) / dh)) * 0.98;
+        } else {
+          // Clean solid white insulated FRP interior door face (ZERO decal bleed!)
+          out[i * 2] = 0.56;
+          out[i * 2 + 1] = 0.24;
+        }
+      }
+      door.setVerticesData("uv", out);
+    };
+
+    const dw = halfW - 0.08, dh = boxH - 0.10;
     const rearLeftDoorPivot = new TransformNode(`t2_rlDoorPiv_${tier}`, this.scene);
     rearLeftDoorPivot.parent = root;
     rearLeftDoorPivot.position.set(-halfW + 0.06, deckY + boxH * 0.5, -2.89);
-    const rlDoor = MeshBuilder.CreateBox(`t2_rlDoor_${tier}`, { width: halfW - 0.08, height: boxH - 0.10, depth: 0.05 }, this.scene);
-    {
-      const p = rlDoor.getVerticesData("position")!;
-      const n = rlDoor.getVerticesData("normal")!;
-      const u = rlDoor.getVerticesData("uv")!;
-      const out = new Float32Array(u.length);
-      const dw = halfW - 0.08, dh = boxH - 0.10;
-      for (let i = 0; i < p.length / 3; i++) {
-        if (n[i * 3 + 2]! < -0.7) {
-          out[i * 2] = 0.505 + Math.max(0, Math.min(1, (p[i * 3]! + dw * 0.5) / dw)) * 0.245;
-          out[i * 2 + 1] = 0.99 - Math.max(0, Math.min(1, (p[i * 3 + 1]! + dh * 0.5) / dh)) * 0.64;
-        } else {
-          out[i * 2] = 0.75; out[i * 2 + 1] = 0.16;
-        }
-      }
-      rlDoor.setVerticesData("uv", out);
-    }
-    rlDoor.position.set((halfW - 0.08) * 0.5, 0, 0);
+    const rlDoor = MeshBuilder.CreateBox(`t2_rlDoor_${tier}`, { width: dw, height: dh, depth: 0.05 }, this.scene);
+    mapRearDoorUv(rlDoor, 0.502, 0.750, dw, dh);
+    rlDoor.position.set(dw * 0.5, 0, 0);
     rlDoor.material = this.fleetLiveryMat;
     rlDoor.parent = rearLeftDoorPivot;
+    const rlRod = vtxColor(MeshBuilder.CreateCylinder(`t2_rlRod_${tier}`, { diameter: 0.032, height: dh - 0.14, tessellation: 8 }, this.scene), "#CBD5E1");
+    rlRod.position.set(dw - 0.16, 0, -0.038);
+    rlRod.material = trim;
+    rlRod.parent = rearLeftDoorPivot;
 
     const rearRightDoorPivot = new TransformNode(`t2_rrDoorPiv_${tier}`, this.scene);
     rearRightDoorPivot.parent = root;
     rearRightDoorPivot.position.set(halfW - 0.06, deckY + boxH * 0.5, -2.89);
-    const rrDoor = MeshBuilder.CreateBox(`t2_rrDoor_${tier}`, { width: halfW - 0.08, height: boxH - 0.10, depth: 0.05 }, this.scene);
-    {
-      const p = rrDoor.getVerticesData("position")!;
-      const n = rrDoor.getVerticesData("normal")!;
-      const u = rrDoor.getVerticesData("uv")!;
-      const out = new Float32Array(u.length);
-      const dw = halfW - 0.08, dh = boxH - 0.10;
-      for (let i = 0; i < p.length / 3; i++) {
-        if (n[i * 3 + 2]! < -0.7) {
-          out[i * 2] = 0.75 + Math.max(0, Math.min(1, (p[i * 3]! + dw * 0.5) / dw)) * 0.245;
-          out[i * 2 + 1] = 0.99 - Math.max(0, Math.min(1, (p[i * 3 + 1]! + dh * 0.5) / dh)) * 0.64;
-        } else {
-          out[i * 2] = 0.75; out[i * 2 + 1] = 0.16;
-        }
-      }
-      rrDoor.setVerticesData("uv", out);
-    }
-    rrDoor.position.set(-(halfW - 0.08) * 0.5, 0, 0);
+    const rrDoor = MeshBuilder.CreateBox(`t2_rrDoor_${tier}`, { width: dw, height: dh, depth: 0.05 }, this.scene);
+    mapRearDoorUv(rrDoor, 0.750, 0.998, dw, dh);
+    rrDoor.position.set(-dw * 0.5, 0, 0);
     rrDoor.material = this.fleetLiveryMat;
     rrDoor.parent = rearRightDoorPivot;
+    const rrRod = vtxColor(MeshBuilder.CreateCylinder(`t2_rrRod_${tier}`, { diameter: 0.032, height: dh - 0.14, tessellation: 8 }, this.scene), "#CBD5E1");
+    rrRod.position.set(-(dw - 0.16), 0, -0.038);
+    rrRod.material = trim;
+    rrRod.parent = rearRightDoorPivot;
 
     const curbDoorPivot = new TransformNode(`t2_curbDoorPiv_${tier}`, this.scene);
     curbDoorPivot.parent = root;
@@ -807,8 +870,8 @@ export class FleetVisualManager {
         const p = status.transition?.progress01 ?? 1;
 
         const stateToPose = (st: HydraulicTailLiftStatus["state"]): [number, number] => {
-          // [verticalY, foldAngleX]
-          if (st === "STOWED") return [deckY, Math.PI * 0.5];
+          // [verticalY, foldAngleX] — STOWED tucks under rear bumper so full barn doors shine!
+          if (st === "STOWED") return [deckY - 0.28, 0.0];
           if (st === "UNFOLDED_LEVEL") return [deckY, 0.0];
           if (st === "LOWERED_GROUND") return [0.05, 0.0];
           return [deckY, 0.0]; // RAISED_BED
@@ -817,6 +880,9 @@ export class FleetVisualManager {
         const [y1, a1] = stateToPose(to);
         tailLiftVerticalNode.position.y = y0 + (y1 - y0) * p;
         tailLiftPlatformPivot.rotation.x = a0 + (a1 - a0) * p;
+        // Tuck-under stow hides vertical gate behind doors cleanly when fully stowed
+        const isStowed = status.state === "STOWED" && status.transition === null;
+        tailLiftPlatformPivot.setEnabled(!isStowed);
       },
       setRearDoorsOpen(openRatio01: number) {
         const rOpen = Math.max(0, Math.min(1, openRatio01));
