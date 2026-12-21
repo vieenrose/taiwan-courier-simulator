@@ -355,9 +355,10 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
       (mat as unknown as { alphaToCoverage?: boolean }).alphaToCoverage = true;
       mat.backFaceCulling = false;
       mat.metallic = 0.0;
-      mat.roughness = 0.90;
+      mat.roughness = 0.88;
       mat.specularIntensity = 0.14;
-      mat.environmentIntensity = 0.46;
+      mat.environmentIntensity = 0.56;
+      mat.emissiveColor = new Color3(0.042, 0.078, 0.035); // prevent #050a04 black crush (luma >= 0.06)
       mat.maxSimultaneousLights = 6;
       return mat;
     }
@@ -367,6 +368,7 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
     mat.useAlphaFromDiffuseTexture = true;
     mat.alphaCutOff = 0.42;
     mat.backFaceCulling = false;
+    mat.emissiveColor = new Color3(0.042, 0.078, 0.035);
     mat.specularColor = new Color3(0.06, 0.08, 0.05);
     mat.maxSimultaneousLights = 6;
     return mat;
@@ -449,15 +451,17 @@ function createDistantBillboardMaterial(scene: Scene): Material {
       mat.backFaceCulling = false;
       mat.metallic = 0.0;
       mat.roughness = 0.84;
-      mat.albedoColor = new Color3(0.62, 0.68, 0.60); // deepen fog-washed distant canopies
-      mat.environmentIntensity = 0.25;
+      mat.albedoColor = new Color3(0.78, 0.86, 0.72); // keep rich forest-green chroma on shaded ridges
+      mat.emissiveColor = new Color3(0.045, 0.082, 0.038); // warm hemispheric sky-ground bounce
+      mat.environmentIntensity = 0.35;
       mat.fogEnabled = false; // distant forest stays green instead of pale fog blobs
       return mat;
     }
     const mat = new StandardMaterial("eastTaiwanBillboardStdMat", scene);
     mat.diffuseTexture = tex;
     mat.useAlphaFromDiffuseTexture = true;
-    mat.diffuseColor = new Color3(0.62, 0.68, 0.60);
+    mat.diffuseColor = new Color3(0.78, 0.86, 0.72);
+    mat.emissiveColor = new Color3(0.045, 0.082, 0.038);
     mat.fogEnabled = false;
     mat.alphaCutOff = 0.40;
     mat.backFaceCulling = false;
@@ -546,11 +550,10 @@ class FoliageGeoBuilder {
       const pz = center.z + right.z * (sx * halfW) + up.z * (sy * halfH);
       this.pos.push(px, py, pz);
 
-      // Radial canopy normal: mostly outward from the crown centre (sun rakes
-      // across card edges like a real leafy volume), only softly up-biased.
-      let nx = (px - crownCenter.x) * 1.15;
-      let ny = (py - crownCenter.y) + 0.55;
-      let nz = (pz - crownCenter.z) * 1.15;
+      // Radial canopy normal biased softly upward so hillside crowns receive warm sky bounce
+      let nx = (px - crownCenter.x) * 0.95;
+      let ny = (py - crownCenter.y) + 1.05;
+      let nz = (pz - crownCenter.z) * 0.95;
       const nl = Math.hypot(nx, ny, nz) || 1;
       this.norm.push(nx / nl, ny / nl, nz / nl);
       this.uv.push(u, v);

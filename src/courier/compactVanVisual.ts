@@ -424,18 +424,18 @@ export function buildCompactVanVisual(
   trimMat.specularPower = 36;
   trimMat.ambientColor = new Color3(0.45, 0.45, 0.45);
 
-  // Translucent Fresnel glass showing dark cab interior + sky specular!
+  // Translucent Fresnel glass showing dark cab interior + crisp sky-tint reflection!
   const glassMat = new StandardMaterial("compactVan_glassMat", scene);
-  glassMat.diffuseColor = new Color3(0.10, 0.16, 0.21);
-  glassMat.specularColor = new Color3(0.88, 0.92, 0.96);
-  glassMat.specularPower = 110;
-  glassMat.alpha = 0.44;
-  glassMat.emissiveColor = new Color3(0.08, 0.12, 0.16);
+  glassMat.diffuseColor = new Color3(0.14, 0.22, 0.30);
+  glassMat.specularColor = new Color3(0.98, 0.99, 1.0);
+  glassMat.specularPower = 128;
+  glassMat.alpha = 0.46;
+  glassMat.emissiveColor = new Color3(0.12, 0.19, 0.28);
   glassMat.emissiveFresnelParameters = new FresnelParameters();
-  glassMat.emissiveFresnelParameters.bias = 0.22;
-  glassMat.emissiveFresnelParameters.power = 2.6;
-  glassMat.emissiveFresnelParameters.leftColor = new Color3(0.42, 0.52, 0.62);
-  glassMat.emissiveFresnelParameters.rightColor = new Color3(0.04, 0.06, 0.09);
+  glassMat.emissiveFresnelParameters.bias = 0.28;
+  glassMat.emissiveFresnelParameters.power = 2.2;
+  glassMat.emissiveFresnelParameters.leftColor = new Color3(0.58, 0.74, 0.90);
+  glassMat.emissiveFresnelParameters.rightColor = new Color3(0.06, 0.10, 0.16);
   glassMat.backFaceCulling = false;
 
   const lampMat = new StandardMaterial("compactVan_lampMat", scene);
@@ -1103,24 +1103,24 @@ export function buildCompactVanVisual(
   tireShoulderR.position.x = 0.068;
   tireShoulderR.bakeCurrentTransformIntoVertices();
 
-  // 14" dished steel rim (`鐵圈`) + lug-nut hub center (proud of tire tread!)
+  // 14" bright silver stamped-steel rim (`鐵圈`) + lug-nut hub center (proud of tire tread!)
   const steelRim = makeSolidVtxColor(
-    MeshBuilder.CreateCylinder("cv_steelRim", { diameter: 0.37, height: 0.225, tessellation: 16 }, scene),
-    "#DDE3E8",
+    MeshBuilder.CreateCylinder("cv_steelRim", { diameter: 0.37, height: 0.228, tessellation: 16 }, scene),
+    "#F1F5F9",
   );
   steelRim.rotation.z = Math.PI / 2;
   steelRim.bakeCurrentTransformIntoVertices();
 
   const rimDish = makeSolidVtxColor(
-    MeshBuilder.CreateCylinder("cv_rimDish", { diameter: 0.23, height: 0.236, tessellation: 12 }, scene),
-    "#A6B0B9",
+    MeshBuilder.CreateCylinder("cv_rimDish", { diameter: 0.23, height: 0.240, tessellation: 12 }, scene),
+    "#CBD5E1",
   );
   rimDish.rotation.z = Math.PI / 2;
   rimDish.bakeCurrentTransformIntoVertices();
 
   const hubCap = makeSolidVtxColor(
-    MeshBuilder.CreateCylinder("cv_hubCap", { diameter: 0.10, height: 0.248, tessellation: 10 }, scene),
-    "#2A3036",
+    MeshBuilder.CreateCylinder("cv_hubCap", { diameter: 0.10, height: 0.252, tessellation: 10 }, scene),
+    "#475569",
   );
   hubCap.rotation.z = Math.PI / 2;
   hubCap.bakeCurrentTransformIntoVertices();
@@ -1279,14 +1279,14 @@ export function buildCompactVanVisual(
         opts.lightsOn ? 0.80 : 0.28,
       );
       brakeMat.emissiveColor.set(
-        opts.braking ? 1.0 : opts.lightsOn ? 0.65 : 0.26,
-        0.04,
-        0.04,
+        opts.braking ? 1.0 : opts.lightsOn ? 0.92 : 0.32,
+        opts.lightsOn ? 0.06 : 0.04,
+        opts.lightsOn ? 0.06 : 0.04,
       );
       const blinkOn = opts.leftBlink || opts.rightBlink;
       blinkMat.emissiveColor.set(
         blinkOn ? 1.0 : 0.14,
-        blinkOn ? 0.62 : 0.08,
+        blinkOn ? 0.55 : 0.08,
         0.0,
       );
       void opts.reversing;

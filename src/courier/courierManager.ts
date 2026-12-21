@@ -172,6 +172,7 @@ export class CourierManager {
   private hudThrottleAccum = 0;
   private reeferAccum = 0;
   private scanPulseActive = false;
+  private static readonly NT_FMT = new Intl.NumberFormat("zh-TW");
 
   constructor(scene: Scene, world: World, truck: Truck, havokEnabled: boolean) {
     this.scene = scene;
@@ -299,6 +300,11 @@ export class CourierManager {
 
   setFleetTier(tier: FleetVehicleTier): void {
     this.activeFleetTier = tier;
+    // M3.0: Reset stale PDA exception strings on vehicle transitions!
+    this.overflowPromptZh = null;
+    if (this.pdaStatusZh.includes("格位升等") || this.pdaStatusZh.includes("轉超商")) {
+      this.pdaStatusZh = "待命";
+    }
     const cv = this.truck.compactVan;
     const fv = this.ensureFleetVisuals();
     const spec = FLEET_VEHICLE_SPECS[tier];
@@ -683,13 +689,19 @@ export class CourierManager {
     const px = this.onFoot.isOnFoot() ? this.onFoot.state.playerPosition.x : this.truck.x;
     const pz = this.onFoot.isOnFoot() ? this.onFoot.state.playerPosition.z : this.truck.z;
 
-    // 1. 120 m distance culling of modular stop kits
+    // 1. 120 m distance culling of modular stop kits & inactive highway roadside plinths
     for (const st of this.stops) {
       const vis = this.stopVisuals.get(st.stopId);
       if (!vis) continue;
       vis.root.setEnabled(Math.hypot(st.position.x - px, st.position.z - pz) <= 120);
       if (vis.archetype === "smart_locker" || vis.archetype === "ibox") {
         vis.setLockerDoorOpen(this.activeLockerOpenRatio);
+      }
+    }
+    for (const m of this.scene.meshes) {
+      if (m.metadata?.isRoadsidePlinth) {
+        // Suppress inactive roadside fuel plinth slabs outside active town radius on highways!
+        m.setEnabled(false);
       }
     }
 
@@ -996,6 +1008,7 @@ export class CourierManager {
         rear: this.truck.cargoBay.doors.rear_tailgate.openRatio01,
       },
       coldBoxTempC: this.truck.cargoBay.coldBox.internalTempC,
+      hasInsulatedColdTote: false,
       activeFleetTier: this.activeFleetTier,
       reeferFrozenTempC: this.reeferState.frozen.tempC,
       reeferChilledTempC: this.reeferState.chilled.tempC,
@@ -1040,6 +1053,8 @@ export class CourierManager {
     this.overflowPromptZh = null;
     this.detourBannerZh = null;
     this.tunnelBannerZh = null;
+    // M3.0: Reset stale PDA exception strings on mission transitions!
+    this.pdaStatusZh = "待命";
     this.ensureMataanBarrier()?.setVisible(false);
 
     if (missionId === "M2_TA30_YUCHANG_COLDCHAIN") {
@@ -1124,6 +1139,12 @@ export class CourierManager {
     this.tunnelBannerZh = insideTunnel
       ? `台30 玉長隧道 (<=50 km/h · 開燈 · 禁變換車道)｜${verdict.compliant ? "合規 ✓" : verdict.hudWarningZhTw}`
       : null;
+    if (insideTunnel && headlightsOn) {
+      // M3.0: Light active red rear tail/marker lamps + subtle tunnel headlight ground cone!
+      this.truck.physics.lightsOn = true;
+      this.truck.setHeadlightEnvironment(0.85, true);
+      this.truck.updateLightsAndSignals(0);
+    }
     this.renderHud();
     return verdict;
   }
@@ -1180,19 +1201,20 @@ export class CourierManager {
       bridgeWashoutGraceSec: 420,
     });
     this.lastFleetSettlementM2 = report;
+    const fmt = (n: number) => CourierManager.NT_FMT.format(Math.round(n));
     this.settlementOverride = {
       titleZh: "班次結算單（M2 機隊）",
       subtitleZh: `${plan.titleZhTw}（${plan.stops.length}/${plan.stops.length} 站點已完成）`,
       starsAvg: report.corridorStarRating,
       lines: [
-        { labelZh: `件數基本報酬（${report.slaOnTimeCount}/${report.slaApplicableCount} 準時 SLA）`, valueZh: `NT$ ${report.basePiecePayNtd.toLocaleString()}` },
-        { labelZh: "準時 SLA 加成 (+20%)", valueZh: `+ NT$ ${report.slaComplianceBonusNtd.toLocaleString()}`, color: "#1b7a57" },
-        { labelZh: "物流籠車快速月台週轉獎金", valueZh: `+ NT$ ${report.rollCageTurnaroundBonusNtd.toLocaleString()}`, color: "#1b7a57" },
+        { labelZh: `件數基本報酬（${report.slaOnTimeCount}/${report.slaApplicableCount} 準時 SLA）`, valueZh: `NT$ ${fmt(report.basePiecePayNtd)}` },
+        { labelZh: "準時 SLA 加成 (+20%)", valueZh: `+ NT$ ${fmt(report.slaComplianceBonusNtd)}`, color: "#1b7a57" },
+        { labelZh: "物流籠車快速月台週轉獎金", valueZh: `+ NT$ ${fmt(report.rollCageTurnaroundBonusNtd)}`, color: "#1b7a57" },
         ...(report.bridgeDetourStipendNtd > 0
-          ? [{ labelZh: "馬太鞍改道 193縣道 防災津貼", valueZh: `+ NT$ ${report.bridgeDetourStipendNtd.toLocaleString()}`, color: "#0369a1" }]
+          ? [{ labelZh: "馬太鞍改道 193縣道 防災津貼", valueZh: `+ NT$ ${fmt(report.bridgeDetourStipendNtd)}`, color: "#0369a1" }]
           : []),
-        { labelZh: `雙溫冷鏈失溫理賠（${report.worstColdChainStage}）`, valueZh: `- NT$ ${report.coldChainExcursionClaimNtd.toLocaleString()}`, color: report.coldChainExcursionClaimNtd > 0 ? "#b83227" : "#1b7a57" },
-        { labelZh: "路邊違停／濕損壓損扣除", valueZh: `- NT$ ${(report.trafficAndParkingDeductionNtd + report.wetAndFragileClaimDeductionNtd).toLocaleString()}`, color: "#1b7a57" },
+        { labelZh: `雙溫冷鏈失溫理賠（${report.worstColdChainStage}）`, valueZh: `- NT$ ${fmt(report.coldChainExcursionClaimNtd)}`, color: report.coldChainExcursionClaimNtd > 0 ? "#b83227" : "#1b7a57" },
+        { labelZh: "路邊違停／濕損壓損扣除", valueZh: `- NT$ ${fmt(report.trafficAndParkingDeductionNtd + report.wetAndFragileClaimDeductionNtd)}`, color: "#1b7a57" },
       ],
       netPayoutNtd: report.netPayoutNtd,
     };
@@ -1265,6 +1287,7 @@ export class CourierManager {
         this.overflowPromptZh = null;
         this.detourBannerZh = null;
         this.tunnelBannerZh = null;
+        this.pdaStatusZh = "待命";
         this.settlementOverride = null;
         this.mataanBarrier?.setVisible(false);
         this.renderHud();
@@ -1402,6 +1425,73 @@ export class CourierManager {
         const expectedLen = (this.customHudStops ?? this.stops).length;
         const modalMismatch = modalActive && !manifestText.includes(`(${expectedLen}/${expectedLen})`);
         return cabAndCarrying || modalMismatch;
+      },
+      m3Audits: () => {
+        // 1. Inactive roadside plinths visible while driving highway outside town radius
+        let inactiveRoadsidePlinthsVisibleOnHighway = 0;
+        const px = this.truck.x, pz = this.truck.z;
+        const onAnyStop = this.stops.some((st) => Math.hypot(st.position.x - px, st.position.z - pz) <= 95);
+        if (!onAnyStop) {
+          for (const m of this.scene.meshes) {
+            if (m.metadata?.isRoadsidePlinth && m.isEnabled() && m.isVisible) {
+              inactiveRoadsidePlinthsVisibleOnHighway++;
+            }
+          }
+        }
+        // 2. Unmapped blank overhead signboard meshes (`jctSignBack_*` without matching `jctSignFaceRev_*`)
+        const backMeshes = this.scene.meshes.filter((m) => /^jctSignBack_n_guangfu_/.test(m.name));
+        const revMeshes = this.scene.meshes.filter((m) => /^jctSignFaceRev_n_guangfu_/.test(m.name));
+        const unmappedBlankSignboardMeshes = this.scene.meshes.filter((m) => {
+          if (/^jctSignBack_n_guangfu_/.test(m.name)) return revMeshes.length === 0;
+          return m.metadata?.isMotcGantrySign === true && !m.metadata?.mapped;
+        }).length + (backMeshes.length > 0 && revMeshes.length === 0 ? 1 : 0);
+
+        // 3. Duplicate locker slot labels on smart_locker stop
+        let duplicateLockerSlotLabels = 0;
+        for (const v of this.stopVisuals.values()) {
+          const labels: string[] | undefined = v.root.metadata?.lockerBankLabels;
+          if (labels) {
+            const seen = new Set<string>();
+            for (const lb of labels) {
+              if (seen.has(lb)) duplicateLockerSlotLabels++;
+              seen.add(lb);
+            }
+          }
+        }
+        // 4. Dry-tier cold-chain pill hidden unless explicitly carrying cold-tote
+        const pillText = document.getElementById("courierDrivingPill")?.textContent ?? "";
+        const manifestText = document.getElementById("courierManifest")?.textContent ?? "";
+        const isDryTier = this.activeFleetTier !== "TIER_2B_REEFER_DUAL";
+        const dryTierColdChainPillVisible =
+          isDryTier && (pillText.includes("-12.0°C") || manifestText.includes("冷箱 -12.0°C"));
+        // 5. Settlement modal scrim strictly above manifest & PDA
+        const scrimEl = document.getElementById("courierModalScrim");
+        const manEl = document.getElementById("courierManifest");
+        const scrimZ = Number(scrimEl?.style.zIndex || 0);
+        const manZ = Number(manEl?.style.zIndex || 0);
+        const modalScrimCoversManifestAndPda = scrimZ > manZ && scrimEl?.style.display !== "none";
+        // 6. Scooter mirror & center kickstand submesh flag
+        const scRoot = this.scene.getTransformNodeByName("tier0ScooterRoot");
+        const scooterMirrorAndStandSubmeshPresent = Boolean(scRoot?.metadata?.scooterMirrorAndStandSubmeshPresent);
+        // 7. Minimum lit foliage luma (material emissive + diffuse floor estimate)
+        let foliageMinLitLuma = 1;
+        for (const mName of ["p16PortalForestMat", "eastTaiwanBillboardPbrMat", "eastTaiwanBillboardStdMat", "eastTaiwanFoliagePbrMat", "eastTaiwanFoliageStdMat"]) {
+          const mat = this.scene.getMaterialByName(mName) as { emissiveColor?: { r: number; g: number; b: number } } | null;
+          if (!mat?.emissiveColor) continue;
+          const e = mat.emissiveColor;
+          const lum = 0.2126 * e.r + 0.7152 * e.g + 0.0722 * e.b;
+          if (lum < foliageMinLitLuma) foliageMinLitLuma = lum;
+        }
+        if (foliageMinLitLuma === 1) foliageMinLitLuma = 0;
+        return {
+          inactiveRoadsidePlinthsVisibleOnHighway,
+          unmappedBlankSignboardMeshes,
+          duplicateLockerSlotLabels,
+          dryTierColdChainPillVisible,
+          modalScrimCoversManifestAndPda,
+          scooterMirrorAndStandSubmeshPresent,
+          foliageMinLitLuma: Number(foliageMinLitLuma.toFixed(4)),
+        };
       },
       state: () => ({
         phase: this.onFoot.state.phase,

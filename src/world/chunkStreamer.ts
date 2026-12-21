@@ -172,6 +172,12 @@ function mergeByMaterial(scene: Scene, meshes: Mesh[], prefix: string): Mesh[] {
 
   for (const m of meshes) {
     if (m.isDisposed() || m.getTotalVertices() === 0 || !m.material) continue;
+    if (m.metadata?.excludeFromMerge) {
+      m.computeWorldMatrix(true);
+      m.freezeWorldMatrix();
+      passthrough.push(m);
+      continue;
+    }
     bakeSolidColorToVertex(m, scene);
     const id = m.material.uniqueId;
     let arr = groups.get(id);
@@ -3667,6 +3673,11 @@ export class ChunkStreamer {
     pad.rotation.y = fs.yaw;
     pad.material = sharedApronMat;
     pad.receiveShadows = true;
+    const hidePlinthInCourier = this.courierApronKeepouts.length > 0;
+    if (hidePlinthInCourier) {
+      pad.metadata = { ...(pad.metadata ?? {}), isRoadsidePlinth: true, excludeFromMerge: true, fuelId: fs.id };
+      pad.setEnabled(false);
+    }
     meshes.push(pad);
     // Solid retaining plinth below the concrete forecourt so the pad never floats above sloped hillside terrain.
     {
@@ -3685,6 +3696,10 @@ export class ChunkStreamer {
       plinth.rotation.y = fs.yaw;
       plinth.material = concBaseMat;
       plinth.receiveShadows = true;
+      if (hidePlinthInCourier) {
+        plinth.metadata = { ...(plinth.metadata ?? {}), isRoadsidePlinth: true, excludeFromMerge: true, fuelId: fs.id };
+        plinth.setEnabled(false);
+      }
       meshes.push(plinth);
       // Phase 12 WP12.2: -1.5 m concrete perimeter skirt around the forecourt slab
       const fTx = Math.sin(fs.yaw), fTz = Math.cos(fs.yaw);
@@ -3698,6 +3713,10 @@ export class ChunkStreamer {
           m.material = concBaseMat;
           m.receiveShadows = true;
           m.isPickable = false;
+          if (hidePlinthInCourier) {
+            m.metadata = { ...(m.metadata ?? {}), isRoadsidePlinth: true, excludeFromMerge: true, fuelId: fs.id };
+            m.setEnabled(false);
+          }
           meshes.push(m);
           this.p12ApronSkirts++;
           this.p12FuelPadSkirts++;
@@ -3901,6 +3920,10 @@ export class ChunkStreamer {
           curb.material = concBaseMat;
           curb.receiveShadows = true;
           curb.isPickable = false;
+          if (hidePlinthInCourier) {
+            curb.metadata = { ...(curb.metadata ?? {}), isRoadsidePlinth: true, excludeFromMerge: true, fuelId: fs.id };
+            curb.setEnabled(false);
+          }
           meshes.push(curb);
           // Flared low curb ramp at pad edge (sloped concrete apron transition)
           const ramp = MeshBuilder.CreateBox(`fuelCurbRamp_${fs.id}_${sgn}`, { width: 1.25, height: 0.16, depth: 2.6 }, scene);
@@ -3909,6 +3932,10 @@ export class ChunkStreamer {
           ramp.material = concBaseMat;
           ramp.receiveShadows = true;
           ramp.isPickable = false;
+          if (hidePlinthInCourier) {
+            ramp.metadata = { ...(ramp.metadata ?? {}), isRoadsidePlinth: true, excludeFromMerge: true, fuelId: fs.id };
+            ramp.setEnabled(false);
+          }
           meshes.push(ramp);
           curbRampCount++;
         }
@@ -3921,6 +3948,10 @@ export class ChunkStreamer {
       tie.material = sharedApronMat;
       tie.receiveShadows = true;
       tie.isPickable = false;
+      if (hidePlinthInCourier) {
+        tie.metadata = { ...(tie.metadata ?? {}), isRoadsidePlinth: true, excludeFromMerge: true, fuelId: fs.id };
+        tie.setEnabled(false);
+      }
       meshes.push(tie);
       (this as unknown as { _p11FuelCurbRamps?: number })._p11FuelCurbRamps = ((this as unknown as { _p11FuelCurbRamps?: number })._p11FuelCurbRamps ?? 0) + curbRampCount;
       this.fuelP11CurbRamps.set(fs.id, curbRampCount);
@@ -4066,6 +4097,10 @@ export class ChunkStreamer {
       pPad.position.set(pcx, y + 0.015, pcz);
       pPad.rotation.y = fs.yaw;
       pPad.material = sharedApronMat;
+      if (hidePlinthInCourier) {
+        pPad.metadata = { ...(pPad.metadata ?? {}), isRoadsidePlinth: true, excludeFromMerge: true, fuelId: fs.id };
+        pPad.setEnabled(false);
+      }
       meshes.push(pPad);
       {
         let minTy = y - 0.4;
@@ -4082,6 +4117,10 @@ export class ChunkStreamer {
         parkPlinth.rotation.y = fs.yaw;
         parkPlinth.material = concBaseMat;
         parkPlinth.receiveShadows = true;
+        if (hidePlinthInCourier) {
+          parkPlinth.metadata = { ...(parkPlinth.metadata ?? {}), isRoadsidePlinth: true, excludeFromMerge: true, fuelId: fs.id };
+          parkPlinth.setEnabled(false);
+        }
         meshes.push(parkPlinth);
       }
       for (let i = 0; i < 4; i++) {
@@ -4089,12 +4128,20 @@ export class ChunkStreamer {
         line.position.set(pcx + rx * (pOut + 0.8) + fx * (-4.5 + i * 3.0), y + 0.05, pcz + rz * (pOut + 0.8) + fz * (-4.5 + i * 3.0));
         line.rotation.y = fs.yaw;
         bakeHexToVertex(line, "#e6eaec", scene);
+        if (hidePlinthInCourier) {
+          line.metadata = { ...(line.metadata ?? {}), isRoadsidePlinth: true, excludeFromMerge: true, fuelId: fs.id };
+          line.setEnabled(false);
+        }
         meshes.push(line);
         if (i < 3) {
           const stop = MeshBuilder.CreateBox(`fuelParkStop_${fs.id}_${i}`, { width: 0.22, height: 0.14, depth: 1.35 }, scene);
           stop.position.set(pcx + rx * (pOut + 3.7) + fx * (-3.0 + i * 3.0), y + 0.08, pcz + rz * (pOut + 3.7) + fz * (-3.0 + i * 3.0));
           stop.rotation.y = fs.yaw;
           bakeHexToVertex(stop, "#d8b32a", scene);
+          if (hidePlinthInCourier) {
+            stop.metadata = { ...(stop.metadata ?? {}), isRoadsidePlinth: true, excludeFromMerge: true, fuelId: fs.id };
+            stop.setEnabled(false);
+          }
           meshes.push(stop);
         }
       }
@@ -4109,6 +4156,10 @@ export class ChunkStreamer {
         extSlab.material = sharedApronMat;
         extSlab.receiveShadows = true;
         extSlab.isPickable = false;
+        if (hidePlinthInCourier) {
+          extSlab.metadata = { ...(extSlab.metadata ?? {}), isRoadsidePlinth: true, excludeFromMerge: true, fuelId: fs.id };
+          extSlab.setEnabled(false);
+        }
         meshes.push(extSlab);
         // Sloped curb ramp / gutter lip at highway shoulder edge of the extension
         const lip = MeshBuilder.CreateBox(`fuelParkApronLip_${fs.id}`, { width: 0.55, height: 0.16, depth: 15.5 }, scene);
@@ -4117,6 +4168,10 @@ export class ChunkStreamer {
         lip.material = concBaseMat;
         lip.receiveShadows = true;
         lip.isPickable = false;
+        if (hidePlinthInCourier) {
+          lip.metadata = { ...(lip.metadata ?? {}), isRoadsidePlinth: true, excludeFromMerge: true, fuelId: fs.id };
+          lip.setEnabled(false);
+        }
         meshes.push(lip);
       }
 
@@ -4823,6 +4878,8 @@ export class ChunkStreamer {
       const m = new StandardMaterial("p16CivilConcreteMat", this.scene);
       m.diffuseTexture = mkTex("textures/generated/concrete-seawall-seamless.jpg");
       m.diffuseColor = new Color3(0.70, 0.69, 0.66);
+      // Soft ambient bounce so shaded concrete bridge parapets never crush to black
+      m.emissiveColor = new Color3(0.14, 0.14, 0.135);
       m.specularColor = new Color3(0.09, 0.09, 0.09);
       m.specularPower = 18;
       m.backFaceCulling = false;
@@ -4871,6 +4928,32 @@ export class ChunkStreamer {
         triCount += b.triangleCount;
         vertCount += b.vertexCount;
       }
+      // M3.0: Clear overlapping culvert slab vertices across e_ta30_west_climb carriageway
+      // so the double-yellow centerline renders cleanly without z-fighting/overlap
+      // (zero edits to protected roadPrismBuilder.ts!).
+      if (material === "civilConcrete") {
+        const ta30Edge = this.map.graph.getEdge("e_ta30_west_climb");
+        if (ta30Edge) {
+          const halfW = ta30Edge.asphaltHalfWidth + 0.85;
+          for (let v = 0; v < totalV; v++) {
+            const vx = positions[v * 3]!;
+            const vy = positions[v * 3 + 1]!;
+            const vz = positions[v * 3 + 2]!;
+            for (let si = 0; si < ta30Edge.samples.length; si++) {
+              const smp = ta30Edge.samples[si]!;
+              const dx = vx - smp.x;
+              const dz = vz - smp.z;
+              if (dx * dx + dz * dz < 256) {
+                const lat = Math.abs(dx * smp.rx + dz * smp.rz);
+                if (lat < halfW && Math.abs(vy - smp.y) < 0.85) {
+                  positions[v * 3 + 1] = Math.min(vy, smp.y - 0.18);
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
       const mesh = new Mesh(`p16Prism_${material === "shotcreteDrain" ? "drainWeathered" : material}`, this.scene);
       const vd = new VertexData();
       vd.positions = positions;
@@ -4894,6 +4977,44 @@ export class ChunkStreamer {
     }
     this.prismTriangleCount = triCount;
     this.prismVertexCount = vertCount;
+
+    // M3.0: Low-poly concrete bridge side parapets (橋欄杆) along e_ta30_west_climb approach
+    // between white delineator posts (merged into 1 draw call using shared civilMat, +0 mats!).
+    const ta30 = this.map.graph.getEdge("e_ta30_west_climb");
+    if (ta30) {
+      const parParts: Mesh[] = [];
+      const sStart = Math.max(0, ta30.length * 0.945);
+      const sEnd = Math.min(ta30.length - 8, ta30.length * 0.975);
+      const lat = ta30.asphaltHalfWidth + ta30.shoulderWidth + 0.55;
+      const step = 4.5;
+      for (const side of [-1, 1] as const) {
+        for (let s = sStart; s < sEnd; s += step) {
+          const a = this.map.graph.sampleEdgeAtS(ta30, s);
+          const b = this.map.graph.sampleEdgeAtS(ta30, Math.min(sEnd, s + step));
+          const ax = a.x + (side === 1 ? a.lx : a.rx) * lat;
+          const az = a.z + (side === 1 ? a.lz : a.rz) * lat;
+          const bx = b.x + (side === 1 ? b.lx : b.rx) * lat;
+          const bz = b.z + (side === 1 ? b.lz : b.rz) * lat;
+          const len = Math.hypot(bx - ax, bz - az);
+          if (len < 0.5) continue;
+          const wall = MeshBuilder.CreateBox(`ta30Par_${side}_${s.toFixed(0)}`, { width: 0.34, height: 0.92, depth: len + 0.12 }, this.scene);
+          wall.position.set((ax + bx) * 0.5, (a.y + b.y) * 0.5 + 0.44, (az + bz) * 0.5);
+          wall.rotation.y = Math.atan2(bx - ax, bz - az);
+          wall.rotation.x = -Math.atan2(b.y - a.y, len);
+          parParts.push(wall);
+        }
+      }
+      if (parParts.length > 0) {
+        const mergedPar = Mesh.MergeMeshes(parParts, true, true, undefined, false, false);
+        if (mergedPar) {
+          mergedPar.name = "m3_ta30BridgeParapets";
+          mergedPar.material = civilMat;
+          mergedPar.receiveShadows = true;
+          mergedPar.isPickable = false;
+          mergedPar.freezeWorldMatrix();
+        }
+      }
+    }
   }
 
   /**

@@ -137,12 +137,12 @@ void main() {
 
   vec3 L = normalize(uSunDir);
 
-  // Depth-based Pacific color: muted slate-teal shallows -> Kuroshio cobalt -> deep abyssal navy
+  // Depth-based Pacific color: Hualien-Taitung slate-teal shallows -> Kuroshio cobalt -> deep navy
   float shallowT = smoothstep(0.0, 5.8, vDepth);
   float deepT = smoothstep(3.2, 20.0, vDepth);
-  vec3 colShallow = vec3(0.045, 0.175, 0.195);
-  vec3 colMid     = vec3(0.025, 0.115, 0.185);
-  vec3 colDeep    = vec3(0.012, 0.052, 0.115);
+  vec3 colShallow = vec3(0.042, 0.255, 0.285);
+  vec3 colMid     = vec3(0.022, 0.168, 0.238);
+  vec3 colDeep    = vec3(0.012, 0.088, 0.168);
   vec3 waterBody  = mix(colShallow, colMid, shallowT);
   waterBody       = mix(waterBody, colDeep, deepT);
   // WP16.1c: feathered muted slate-teal nearshore tint (0..4.5 m depth) with
@@ -170,16 +170,15 @@ void main() {
   float sss = pow(max(0.0, dot(V, -L + N * 0.48)), 3.2) * smoothstep(0.35, 0.72, sssN) * nDistAtten;
   waterBody += vec3(0.04, 0.24, 0.22) * sss * (0.45 + 0.55 * (1.0 - deepT)) * uDayFactor;
 
-  // Schlick Fresnel (F0 = 0.02 for water) sky reflection synced to live sky,
-  // plus a grazing-angle horizon wash so the sea melts into the sky dome.
+  // Schlick Fresnel (restrained sky wash so overcast rain keeps Hualien-Taitung slate-teal!)
   float ndv = max(dot(N, V), 0.0);
   float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
   vec3 R = reflect(-V, N);
   float skyElev = clamp(R.y, 0.0, 1.0);
   vec3 skyRefl = mix(uSkyHorizon, uSkyZenith, pow(skyElev, 0.55));
-  vec3 col = mix(waterBody, skyRefl, clamp(fresnel * 0.92, 0.0, 1.0));
+  vec3 col = mix(waterBody, skyRefl, clamp(fresnel * 0.48, 0.0, 0.58));
   float graze = pow(1.0 - ndv, 3.0);
-  col = mix(col, uSkyHorizon * (0.35 + 0.65 * uDayFactor), graze * 0.38);
+  col = mix(col, uSkyHorizon * (0.35 + 0.65 * uDayFactor), graze * 0.14);
 
   // Sun / moon specular glints across wave facets
   vec3 H = normalize(L + V);
@@ -218,9 +217,9 @@ void main() {
     // breaker crests and lacy webs dominate, background wash is feathered.
     float foamFeather = 0.30 + 0.70 * smoothstep(0.28, 0.72, foamLace);
     float foamAmt = clamp(
-      breaker1 * (0.44 + 0.56 * foamLace) + breaker2 * 0.58 + breaker3 * 0.44 + breaker4 * 0.40
-      + swash * 0.42 * foamFeather + washSheet * 0.15 * foamFeather + laceWeb * 0.46 + waterline * 0.30,
-      0.0, 0.94);
+      breaker1 * (0.58 + 0.56 * foamLace) + breaker2 * 0.72 + breaker3 * 0.52 + breaker4 * 0.46
+      + swash * 0.54 * foamFeather + washSheet * 0.24 * foamFeather + laceWeb * 0.54 + waterline * 0.42,
+      0.0, 0.96);
     float beachFade = smoothstep(-0.30, 0.12, effDepth);
     vec3 foamColor = mix(vec3(0.14, 0.18, 0.24), vec3(0.95, 0.98, 1.0), dayLit);
     col = mix(col, foamColor, foamAmt * beachFade * 0.92);

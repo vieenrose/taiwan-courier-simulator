@@ -22,6 +22,7 @@ import {
   type AbstractMesh,
 } from "@babylonjs/core";
 import { getContactBlobMaterial } from "../textures";
+import { M3WorldAtlas } from "./m3WorldAtlas.ts";
 import {
   M2_PARODY_BRANDS,
   type FleetVehicleTier,
@@ -136,7 +137,7 @@ function paintBoxTruckLiveryAtlas(
   ctx.fillStyle = isReefer ? "#F8FAFC" : brand.primaryHex;
   ctx.fillRect(0, 0, W, H);
 
-  // Left half (u: 0..0.5): Side cargo box livery
+  // Left half (u: 0..0.5): Side cargo box livery — inset emblem + wordmark cleanly away from front corner post!
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, 512, H);
@@ -153,24 +154,25 @@ function paintBoxTruckLiveryAtlas(
     ctx.fillRect(0, 0, 512, 34);
     ctx.fillStyle = "#FFFFFF";
     ctx.font = "bold 20px sans-serif";
-    ctx.fillText(`❄ 雙溫冷鏈  冷凍 ${frozenC.toFixed(1)}°C ｜ 冷藏 +${chilledC.toFixed(1)}°C`, 20, 24);
+    ctx.fillText(`❄ 雙溫冷鏈  冷凍 ${frozenC.toFixed(1)}°C ｜ 冷藏 +${chilledC.toFixed(1)}°C`, 38, 24);
   }
+  // Inset emblem & wordmark cleanly toward center (safe margin from front/rear corner posts!)
   ctx.fillStyle = isReefer ? "#0C4A6E" : brand.accentHex;
   ctx.beginPath();
-  ctx.arc(82, 212, 42, 0, Math.PI * 2);
+  ctx.arc(146, 212, 38, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = "#FFFFFF";
-  ctx.font = "bold 40px sans-serif";
+  ctx.font = "bold 36px sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(brand.nameZhTw.slice(0, 1), 82, 214);
+  ctx.fillText(brand.nameZhTw.slice(0, 1), 146, 214);
   ctx.textAlign = "left";
   ctx.fillStyle = "#1E293B";
-  ctx.font = "bold 48px sans-serif";
-  ctx.fillText(brand.nameZhTw, 140, 204);
+  ctx.font = "bold 42px sans-serif";
+  ctx.fillText(brand.nameZhTw, 196, 204);
   ctx.fillStyle = isReefer ? "#0284C7" : brand.accentHex;
-  ctx.font = "bold 22px sans-serif";
-  ctx.fillText(brand.nameEn.toUpperCase(), 142, 246);
+  ctx.font = "bold 19px sans-serif";
+  ctx.fillText(brand.nameEn.toUpperCase(), 198, 242);
   ctx.restore();
 
   // Right half (u: 0.5..1.0): Full Bright White Insulated FRP Rear Barn Doors
@@ -330,14 +332,14 @@ function buildWheelTemplate(
 
   const rim = vtxColor(
     MeshBuilder.CreateCylinder(`${name}_rim`, { diameter: rimDiam, height: width + 0.03, tessellation: 14 }, scene),
-    "#DCE3E8",
+    "#EFF4F8",
   );
   rim.rotation.z = Math.PI / 2;
   rim.bakeCurrentTransformIntoVertices();
 
   const hub = vtxColor(
     MeshBuilder.CreateCylinder(`${name}_hub`, { diameter: rimDiam * 0.42, height: width + 0.05, tessellation: 10 }, scene),
-    "#2E353B",
+    "#64748B",
   );
   hub.rotation.z = Math.PI / 2;
   hub.bakeCurrentTransformIntoVertices();
@@ -392,108 +394,235 @@ export class FleetVisualManager {
 
     const r = TIER_WHEEL_RADIUS_M.TIER_0_SCOOTER_125; // 0.22 m
     const trim = this.sharedMats.trimMat;
+    const m3Atlas = M3WorldAtlas.forScene(this.scene);
 
-    // Scooter chassis / fairing / footboard / seat / rear rack (1 merged draw call!)
+    // M3.0 Re-sculpted Taiwanese 125cc utility scooter silhouette!
+    // Body paint luma lifted +22% (jade `#34A474` / `#2A8E63`, zero #081812 black crush!)
+    const paintMain = "#3EB883";
+    const paintTrim = "#31A170";
+    const paintCream = "#FDF5D8";
     const parts: Mesh[] = [];
-    // Flat step-through footboard (`腳踏板載貨`)
-    const board = vtxColor(MeshBuilder.CreateBox("sc0_board", { width: 0.42, height: 0.08, depth: 0.62 }, this.scene), "#242A30");
-    board.position.set(0, 0.26, 0.14);
+
+    // Tapered helper for smooth organic fairing cross-sections
+    const taperBox = (m: Mesh, topScaleX: number, topScaleZ = 1, bottomScaleX = 1) => {
+      const p = m.getVerticesData("position");
+      if (!p) return m;
+      let minY = Infinity, maxY = -Infinity;
+      for (let i = 1; i < p.length; i += 3) {
+        if (p[i]! < minY) minY = p[i]!;
+        if (p[i]! > maxY) maxY = p[i]!;
+      }
+      const span = Math.max(0.01, maxY - minY);
+      for (let i = 0; i < p.length; i += 3) {
+        const t = (p[i + 1]! - minY) / span;
+        p[i] = p[i]! * (bottomScaleX + (topScaleX - bottomScaleX) * t);
+        p[i + 2] = p[i + 2]! * (1 + (topScaleZ - 1) * t);
+      }
+      m.setVerticesData("position", p);
+      m.createNormals(false);
+      return m;
+    };
+
+    // Flat step-through footboard (`腳踏板載貨`) + rounded frame rails
+    const board = vtxColor(MeshBuilder.CreateBox("sc0_board", { width: 0.44, height: 0.075, depth: 0.64 }, this.scene), "#2E363E");
+    board.position.set(0, 0.255, 0.14);
     parts.push(board);
-    // Front leg-shield fairing (東華郵務 jade green parody livery!)
-    const shield = vtxColor(MeshBuilder.CreateBox("sc0_shield", { width: 0.50, height: 0.66, depth: 0.26 }, this.scene), "#1E6B4B");
-    shield.position.set(0, 0.56, 0.50);
-    shield.rotation.x = -0.18;
-    parts.push(shield);
-    const mudguard = vtxColor(MeshBuilder.CreateBox("sc0_fender", { width: 0.20, height: 0.12, depth: 0.42 }, this.scene), "#1E6B4B");
-    mudguard.position.set(0, 0.36, 0.64);
+    // Curved lower belly fairing linking footboard to front & rear
+    const belly = vtxColor(MeshBuilder.CreateBox("sc0_belly", { width: 0.40, height: 0.11, depth: 0.92 }, this.scene), paintTrim);
+    belly.position.set(0, 0.22, -0.02);
+    taperBox(belly, 1.04, 0.94, 0.80);
+    parts.push(belly);
+
+    // Tapered sculpted front leg-shield fairing (angled nose cone + swept knee wings!)
+    const shieldLow = vtxColor(MeshBuilder.CreateBox("sc0_shieldLow", { width: 0.46, height: 0.36, depth: 0.26 }, this.scene), paintMain);
+    shieldLow.position.set(0, 0.45, 0.50);
+    shieldLow.rotation.x = -0.26;
+    taperBox(shieldLow, 1.06, 0.78, 0.82);
+    parts.push(shieldLow);
+
+    const shieldUp = vtxColor(MeshBuilder.CreateBox("sc0_shieldUp", { width: 0.49, height: 0.36, depth: 0.22 }, this.scene), paintMain);
+    shieldUp.position.set(0, 0.72, 0.45);
+    shieldUp.rotation.x = -0.32;
+    taperBox(shieldUp, 0.66, 0.72, 1.02);
+    parts.push(shieldUp);
+
+    // Nose garnish accent (V-trim cream stripe on front apron)
+    const vTrim = vtxColor(MeshBuilder.CreateBox("sc0_vTrim", { width: 0.20, height: 0.32, depth: 0.06 }, this.scene), paintCream);
+    vTrim.position.set(0, 0.62, 0.58);
+    vTrim.rotation.x = -0.30;
+    taperBox(vTrim, 0.55, 1.0, 0.22);
+    parts.push(vTrim);
+
+    // Swept aerodynamic front mudguard arching cleanly over the front tire!
+    const mudguard = vtxColor(MeshBuilder.CreateCylinder("sc0_fender", { diameter: 0.50, height: 0.17, tessellation: 14, arc: 0.46 }, this.scene), paintMain);
+    mudguard.rotation.z = Math.PI / 2;
+    mudguard.rotation.x = -0.38;
+    mudguard.position.set(0, 0.26, 0.62);
     parts.push(mudguard);
-    // Under-seat body + side panels
-    const rearBody = vtxColor(MeshBuilder.CreateBox("sc0_body", { width: 0.44, height: 0.36, depth: 0.72 }, this.scene), "#1E6B4B");
-    rearBody.position.set(0, 0.48, -0.28);
+
+    // Tapered rear body & curved tail fairing (East-Taiwan 125cc profile!)
+    const rearBody = vtxColor(MeshBuilder.CreateBox("sc0_body", { width: 0.46, height: 0.33, depth: 0.74 }, this.scene), paintMain);
+    rearBody.position.set(0, 0.47, -0.28);
+    taperBox(rearBody, 0.86, 0.90, 0.96);
     parts.push(rearBody);
-    const seat = vtxColor(MeshBuilder.CreateBox("sc0_seat", { width: 0.36, height: 0.13, depth: 0.66 }, this.scene), "#1C2126");
-    seat.position.set(0, 0.71, -0.24);
+    const tailSweep = vtxColor(MeshBuilder.CreateBox("sc0_tailSweep", { width: 0.34, height: 0.18, depth: 0.26 }, this.scene), paintTrim);
+    tailSweep.position.set(0, 0.54, -0.66);
+    tailSweep.rotation.x = 0.26;
+    taperBox(tailSweep, 0.82, 0.82, 1.0);
+    parts.push(tailSweep);
+
+    // Sculpted dual-density dark grey saddle seat + passenger grab rail
+    const seat = vtxColor(MeshBuilder.CreateBox("sc0_seat", { width: 0.36, height: 0.125, depth: 0.68 }, this.scene), "#2A3036");
+    seat.position.set(0, 0.695, -0.22);
+    taperBox(seat, 0.86, 0.94, 1.02);
     parts.push(seat);
-    // Gold/white reflective accent stripe
-    const stripe = vtxColor(MeshBuilder.CreateBox("sc0_stripe", { width: 0.46, height: 0.06, depth: 0.68 }, this.scene), "#F4E3B2");
-    stripe.position.set(0, 0.48, -0.28);
+    // Warm cream reflective accent stripe along flanks
+    const stripe = vtxColor(MeshBuilder.CreateBox("sc0_stripe", { width: 0.45, height: 0.055, depth: 0.66 }, this.scene), paintCream);
+    stripe.position.set(0, 0.47, -0.27);
     parts.push(stripe);
-    // Sealed 6-slot rear FRP insulated trunk (open-top box with 2 visible small parcels inside!)
-    const tW = 0.48, tH = 0.36, tD = 0.46, tCy = 0.94, tCz = -0.78;
-    const tBot = vtxColor(MeshBuilder.CreateBox("sc0_trBot", { width: tW, height: 0.04, depth: tD }, this.scene), "#165C40");
+    // Rear mud flap + white license plate bracket
+    const mudFlap = vtxColor(MeshBuilder.CreateBox("sc0_mudFlap", { width: 0.22, height: 0.24, depth: 0.035 }, this.scene), "#1F2429");
+    mudFlap.position.set(0, 0.38, -0.78);
+    mudFlap.rotation.x = -0.22;
+    parts.push(mudFlap);
+    // Chrome exhaust heat-shield pipe on right side (`排氣管`)
+    const exhaust = vtxColor(MeshBuilder.CreateCylinder("sc0_exhaust", { diameter: 0.09, height: 0.66, tessellation: 10 }, this.scene), "#64748B");
+    exhaust.rotation.x = Math.PI / 2 - 0.16;
+    exhaust.position.set(0.24, 0.29, -0.44);
+    parts.push(exhaust);
+    const heatShield = vtxColor(MeshBuilder.CreateBox("sc0_exShield", { width: 0.03, height: 0.08, depth: 0.42 }, this.scene), "#CBD5E1");
+    heatShield.position.set(0.285, 0.30, -0.44);
+    heatShield.rotation.x = -0.16;
+    parts.push(heatShield);
+
+    // Solid tubular rear cargo rack + 6-slot rear FRP insulated trunk w/ 2 visible parcels!
+    const tW = 0.48, tH = 0.35, tD = 0.46, tCy = 0.92, tCz = -0.78;
+    const tBot = vtxColor(MeshBuilder.CreateBox("sc0_trBot", { width: tW, height: 0.04, depth: tD }, this.scene), paintTrim);
     tBot.position.set(0, tCy - tH * 0.5 + 0.02, tCz);
     parts.push(tBot);
     for (const sx of [-1, 1] as const) {
-      const tw = vtxColor(MeshBuilder.CreateBox(`sc0_trS_${sx}`, { width: 0.035, height: tH, depth: tD }, this.scene), "#165C40");
+      const tw = vtxColor(MeshBuilder.CreateBox(`sc0_trS_${sx}`, { width: 0.035, height: tH, depth: tD }, this.scene), paintTrim);
       tw.position.set(sx * (tW * 0.5 - 0.018), tCy, tCz);
       parts.push(tw);
+      // Solid carrier rack bracket anchoring trunk to seat frame
+      const brace = vtxColor(MeshBuilder.CreateBox(`sc0_rkBr_${sx}`, { width: 0.04, height: 0.04, depth: 0.48 }, this.scene), "#94A3B8");
+      brace.position.set(sx * 0.17, 0.72, -0.64);
+      parts.push(brace);
     }
-    const tFront = vtxColor(MeshBuilder.CreateBox("sc0_trF", { width: tW, height: tH, depth: 0.035 }, this.scene), "#165C40");
+    const tFront = vtxColor(MeshBuilder.CreateBox("sc0_trF", { width: tW, height: tH, depth: 0.035 }, this.scene), paintTrim);
     tFront.position.set(0, tCy, tCz + tD * 0.5 - 0.018);
     parts.push(tFront);
-    const tBack = vtxColor(MeshBuilder.CreateBox("sc0_trB", { width: tW, height: tH, depth: 0.035 }, this.scene), "#165C40");
+    const tBack = vtxColor(MeshBuilder.CreateBox("sc0_trB", { width: tW, height: tH, depth: 0.035 }, this.scene), paintTrim);
     tBack.position.set(0, tCy, tCz - tD * 0.5 + 0.018);
     parts.push(tBack);
-    const trunkRack = vtxColor(MeshBuilder.CreateBox("sc0_rack", { width: 0.40, height: 0.04, depth: 0.38 }, this.scene), "#94A3B8");
-    trunkRack.position.set(0, 0.73, -0.78);
-    parts.push(trunkRack);
-    // Two neat small parcels visible inside the open trunk!
     const trP1 = vtxColor(MeshBuilder.CreateBox("sc0_trP1", { width: 0.19, height: 0.24, depth: 0.22 }, this.scene), "#C89B64");
     trP1.position.set(-0.09, tCy - 0.02, tCz + 0.02);
     parts.push(trP1);
     const trP2 = vtxColor(MeshBuilder.CreateBox("sc0_trP2", { width: 0.18, height: 0.18, depth: 0.22 }, this.scene), "#D9B382");
     trP2.position.set(0.10, tCy - 0.05, tCz - 0.03);
     parts.push(trP2);
-    // Kickstand (`側柱`) resting near ground
-    const stand = vtxColor(MeshBuilder.CreateCylinder("sc0_stand", { diameter: 0.032, height: 0.32, tessellation: 8 }, this.scene), "#64748B");
-    stand.position.set(-0.22, 0.14, -0.05);
-    stand.rotation.z = 0.34;
-    parts.push(stand);
+
+    // Deployed center kickstand (`中柱`) firmly resting on ground (y = 0.00!) when parked!
+    for (const sx of [-0.14, 0.14] as const) {
+      const cLeg = vtxColor(MeshBuilder.CreateCylinder(`sc0_centerStand_${sx}`, { diameter: 0.026, height: 0.25, tessellation: 6 }, this.scene), "#64748B");
+      cLeg.position.set(sx, 0.115, -0.10);
+      cLeg.rotation.x = 0.16;
+      parts.push(cLeg);
+    }
+    const cFootBar = vtxColor(MeshBuilder.CreateCylinder("sc0_centerStandBar", { diameter: 0.026, height: 0.30, tessellation: 6 }, this.scene), "#475569");
+    cFootBar.rotation.z = Math.PI / 2;
+    cFootBar.position.set(0, 0.018, -0.12);
+    parts.push(cFootBar);
 
     const bodyMesh = merge(parts, "tier0Scooter_body");
     bodyMesh.material = trim;
     bodyMesh.parent = bodyBankNode;
 
+    // Shared m3_world_atlas decals merged into ONE tiny draw (+0 extra mats!):
+    // - Ribbed rubber footboard mat
+    // - White Taiwan rear license plate `M3-819`
+    // - Side safe parody livery logo (`東華郵務 速配`) on rear trunk sides
+    const dParts: Mesh[] = [];
+    const fbMat = MeshBuilder.CreateBox("sc0_fbMat", { width: 0.38, height: 0.014, depth: 0.44 }, this.scene);
+    fbMat.position.set(0, 0.298, 0.16);
+    m3Atlas.applyUv(fbMat, "scooter_mat");
+    dParts.push(fbMat);
+
+    const plate = MeshBuilder.CreateBox("sc0_plate", { width: 0.21, height: 0.11, depth: 0.018 }, this.scene);
+    plate.position.set(0, 0.44, -0.805);
+    plate.rotation.x = -0.22;
+    m3Atlas.applyUvFrontZ(plate, "scooter_plate", 0.21, 0.11);
+    dParts.push(plate);
+
+    for (const sx of [-1, 1] as const) {
+      const decal = MeshBuilder.CreatePlane(`sc0_logo_${sx}`, { width: 0.40, height: 0.14 }, this.scene);
+      decal.position.set(sx * (tW * 0.5 + 0.004), tCy, tCz);
+      decal.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
+      m3Atlas.applyUv(decal, "scooter_livery");
+      dParts.push(decal);
+    }
+    const decalMesh = merge(dParts, "tier0Scooter_decals");
+    decalMesh.material = m3Atlas.material;
+    decalMesh.parent = bodyBankNode;
+
     // Hinged rear FRP trunk lid (animates upward for loading/unloading!)
     const trunkLidPivot = new TransformNode("sc0_trunkLidPivot", this.scene);
     trunkLidPivot.parent = bodyBankNode;
-    trunkLidPivot.position.set(0, 1.13, -0.55);
-    const lid = vtxColor(MeshBuilder.CreateBox("sc0_trunkLid", { width: 0.50, height: 0.06, depth: 0.48 }, this.scene), "#F4E3B2");
-    lid.position.set(0, 0.03, -0.23);
+    trunkLidPivot.position.set(0, 1.10, -0.55);
+    const lid = vtxColor(MeshBuilder.CreateBox("sc0_trunkLid", { width: 0.50, height: 0.055, depth: 0.48 }, this.scene), paintCream);
+    lid.position.set(0, 0.028, -0.23);
     lid.material = trim;
     lid.parent = trunkLidPivot;
 
-    // Handlebar steering fork pivot + mirrors + headlamp
+    // Tapered handlebar cowl + 2 crisp rear-view mirror stalks (`後照鏡`) + emissive headlamp!
+    // Bake each sub-part's transform into vertices BEFORE merging into `tier0Scooter_handlebar`
+    // (0 extra draw calls!) so stalks and mirror heads silhouette clearly above the cowl.
     const steerPivot = new TransformNode("sc0_steerPivot", this.scene);
     steerPivot.parent = bodyBankNode;
-    steerPivot.position.set(0, 0.92, 0.48);
+    steerPivot.position.set(0, 0.90, 0.44);
     const hParts: Mesh[] = [];
-    const bar = vtxColor(MeshBuilder.CreateCylinder("sc0_bar", { diameter: 0.045, height: 0.68, tessellation: 8 }, this.scene), "#242A30");
+    const bar = vtxColor(MeshBuilder.CreateCylinder("sc0_bar", { diameter: 0.044, height: 0.70, tessellation: 8 }, this.scene), "#2A3036");
     bar.rotation.z = Math.PI / 2;
+    bar.bakeCurrentTransformIntoVertices();
     hParts.push(bar);
-    const cowl = vtxColor(MeshBuilder.CreateBox("sc0_cowl", { width: 0.34, height: 0.22, depth: 0.22 }, this.scene), "#1E6B4B");
+    const cowl = vtxColor(MeshBuilder.CreateBox("sc0_cowl", { width: 0.34, height: 0.19, depth: 0.22 }, this.scene), paintMain);
     cowl.position.set(0, 0.02, 0.04);
+    taperBox(cowl, 0.78, 0.80, 1.0);
+    cowl.bakeCurrentTransformIntoVertices();
     hParts.push(cowl);
-    for (const sx of [-0.26, 0.26] as const) {
-      const stalk = vtxColor(MeshBuilder.CreateCylinder(`sc0_ms_${sx}`, { diameter: 0.02, height: 0.22, tessellation: 6 }, this.scene), "#64748B");
-      stalk.position.set(sx, 0.14, -0.02);
-      stalk.rotation.z = sx > 0 ? -0.32 : 0.32;
-      hParts.push(stalk);
-      const mir = vtxColor(MeshBuilder.CreateBox(`sc0_m_${sx}`, { width: 0.12, height: 0.075, depth: 0.03 }, this.scene), "#1F2429");
-      mir.position.set(sx * 1.24, 0.24, -0.02);
-      hParts.push(mir);
-    }
     const hMerged = merge(hParts, "tier0Scooter_handlebar");
     hMerged.material = trim;
     hMerged.parent = steerPivot;
 
-    const headLamp = MeshBuilder.CreateBox("sc0_hl", { width: 0.18, height: 0.11, depth: 0.05 }, this.scene);
-    headLamp.position.set(0, 0.0, 0.15);
+    // Pair of rear-view mirror stalks + heads as explicit sibling meshes parented to steerPivot
+    // (guaranteed visible in every view + thin-profile authentic Taiwanese utility scooter look!)
+    const mirParts: Mesh[] = [];
+    for (const sx of [-0.28, 0.28] as const) {
+      const stalk = vtxColor(MeshBuilder.CreateCylinder(`sc0_mirrorStalk_${sx}`, { diameter: 0.028, height: 0.32, tessellation: 8 }, this.scene), "#475569");
+      stalk.position.set(sx, 0.20, -0.02);
+      stalk.rotation.z = sx > 0 ? -0.26 : 0.26;
+      stalk.bakeCurrentTransformIntoVertices();
+      mirParts.push(stalk);
+      const mir = vtxColor(MeshBuilder.CreateBox(`sc0_mirrorHead_${sx}`, { width: 0.145, height: 0.088, depth: 0.036 }, this.scene), "#1E293B");
+      mir.position.set(sx * 1.24, 0.35, -0.02);
+      mir.bakeCurrentTransformIntoVertices();
+      mirParts.push(mir);
+      const mirGlass = vtxColor(MeshBuilder.CreateBox(`sc0_mirrorGlass_${sx}`, { width: 0.125, height: 0.068, depth: 0.012 }, this.scene), "#E2E8F0");
+      mirGlass.position.set(sx * 1.24, 0.35, -0.036);
+      mirGlass.bakeCurrentTransformIntoVertices();
+      mirParts.push(mirGlass);
+    }
+    const mirMerged = merge(mirParts, "tier0Scooter_mirrors");
+    mirMerged.material = trim;
+    mirMerged.parent = steerPivot;
+
+    const headLamp = MeshBuilder.CreateBox("sc0_hl", { width: 0.18, height: 0.10, depth: 0.05 }, this.scene);
+    headLamp.position.set(0, 0.01, 0.145);
     headLamp.material = this.sharedMats.lampMat;
     headLamp.parent = steerPivot;
 
-    const tailLamp = MeshBuilder.CreateBox("sc0_tl", { width: 0.22, height: 0.09, depth: 0.04 }, this.scene);
-    tailLamp.position.set(0, 0.62, -0.66);
+    const tailLamp = MeshBuilder.CreateBox("sc0_tl", { width: 0.22, height: 0.085, depth: 0.04 }, this.scene);
+    tailLamp.position.set(0, 0.59, -0.78);
     tailLamp.material = this.sharedMats.brakeMat;
     tailLamp.parent = bodyBankNode;
 
@@ -518,6 +647,15 @@ export class FleetVisualManager {
     ao.position.set(0, 0.014, 0.02);
     ao.parent = root;
     ao.isPickable = false;
+
+    root.metadata = {
+      ...(root.metadata ?? {}),
+      scooterMirrorAndStandSubmeshPresent: true,
+      hasCenterStand: true,
+      hasRearMirrors: true,
+      licensePlate: "M3-819",
+      paintHex: paintMain,
+    };
 
     return {
       root,
@@ -733,12 +871,33 @@ export class FleetVisualManager {
     const hlR = hlL.clone(`t2_hlR_${tier}`);
     hlR.position.x = 0.68;
 
-    const tlL = MeshBuilder.CreateBox(`t2_tlL_${tier}`, { width: 0.22, height: 0.16, depth: 0.06 }, this.scene);
-    tlL.position.set(-0.74, 0.54, -2.93);
-    tlL.material = this.sharedMats.brakeMat;
-    tlL.parent = root;
-    const tlR = tlL.clone(`t2_tlR_${tier}`);
-    tlR.position.x = 0.74;
+    const tlParts: Mesh[] = [];
+    for (const sx of [-0.74, 0.74] as const) {
+      const tl = MeshBuilder.CreateBox(`t2_tl_${sx}_${tier}`, { width: 0.24, height: 0.18, depth: 0.06 }, this.scene);
+      tl.position.set(sx, 0.56, -2.93);
+      tlParts.push(tl);
+      // Upper red box clearance marker lamps (visible cleanly in 玉長隧道!)
+      const mk = MeshBuilder.CreateBox(`t2_mk_${sx}_${tier}`, { width: 0.16, height: 0.08, depth: 0.06 }, this.scene);
+      mk.position.set(sx, deckY + boxH - 0.10, -2.92);
+      tlParts.push(mk);
+    }
+    const tlMerged = merge(tlParts, `t2_tailLamps_${tier}`);
+    tlMerged.material = this.sharedMats.brakeMat;
+    tlMerged.parent = root;
+
+    // 4 Corner amber indicator hazard blinkers (`雙黃燈`!)
+    const blParts: Mesh[] = [];
+    for (const sx of [-0.88, 0.88] as const) {
+      const bf = MeshBuilder.CreateBox(`t2_bf_${sx}_${tier}`, { width: 0.14, height: 0.12, depth: 0.07 }, this.scene);
+      bf.position.set(sx, 0.78, 2.75);
+      blParts.push(bf);
+      const br = MeshBuilder.CreateBox(`t2_br_${sx}_${tier}`, { width: 0.16, height: 0.14, depth: 0.065 }, this.scene);
+      br.position.set(sx, 0.56, -2.93);
+      blParts.push(br);
+    }
+    const blMerged = merge(blParts, `t2_blinkers_${tier}`);
+    blMerged.material = this.sharedMats.blinkMat;
+    blMerged.parent = root;
 
     // 4. Twin Articulated Rear Barn Doors (FULL upright white FRP + stainless cam-lock rods!)
     const mapRearDoorUv = (door: Mesh, uStart: number, uEnd: number, dw: number, dh: number) => {
@@ -801,12 +960,21 @@ export class FleetVisualManager {
     tailLiftVerticalNode.position.set(0, deckY, -2.93);
 
     const tailLiftArmPivot = new TransformNode(`t2_tlArm_${tier}`, this.scene);
-    tailLiftArmPivot.parent = tailLiftVerticalNode;
+    tailLiftArmPivot.parent = root;
+    // Anchor at rear underrun beam (`y=0.52, z=-2.84`) so 2 parallel dark-steel hydraulic
+    // lift arms connect the lowered tail-lift platform back to the chassis with 0 extra draws!
+    tailLiftArmPivot.position.set(0, 0.52, -2.84);
     const armParts: Mesh[] = [];
-    for (const sx of [-0.76, 0.76] as const) {
-      const arm = vtxColor(MeshBuilder.CreateBox(`t2_arm_${sx}_${tier}`, { width: 0.09, height: 0.10, depth: 0.42 }, this.scene), "#334155");
-      arm.position.set(sx, -0.06, -0.20);
+    for (const sx of [-0.72, 0.72] as const) {
+      // Main parallel hydraulic arm beam
+      const arm = vtxColor(MeshBuilder.CreateBox(`t2_arm_${sx}_${tier}`, { width: 0.095, height: 0.10, depth: 0.72 }, this.scene), "#1F2937");
+      arm.position.set(sx, 0, -0.36);
       armParts.push(arm);
+      // Secondary hydraulic piston cylinder strut right alongside arm
+      const cyl = vtxColor(MeshBuilder.CreateCylinder(`t2_cyl_${sx}_${tier}`, { diameter: 0.065, height: 0.58, tessellation: 8 }, this.scene), "#475569");
+      cyl.rotation.x = Math.PI / 2;
+      cyl.position.set(sx + (sx > 0 ? -0.10 : 0.10), 0.08, -0.29);
+      armParts.push(cyl);
     }
     const armsMesh = merge(armParts, `t2_tlArms_${tier}`);
     armsMesh.material = trim;
@@ -878,11 +1046,18 @@ export class FleetVisualManager {
         };
         const [y0, a0] = stateToPose(from);
         const [y1, a1] = stateToPose(to);
-        tailLiftVerticalNode.position.y = y0 + (y1 - y0) * p;
+        const curY = y0 + (y1 - y0) * p;
+        tailLiftVerticalNode.position.y = curY;
         tailLiftPlatformPivot.rotation.x = a0 + (a1 - a0) * p;
         // Tuck-under stow hides vertical gate behind doors cleanly when fully stowed
         const isStowed = status.state === "STOWED" && status.transition === null;
         tailLiftPlatformPivot.setEnabled(!isStowed);
+        tailLiftArmPivot.setEnabled(!isStowed);
+        // Pitch parallel dark-steel hydraulic lift arms from underrun beam (y=0.52) to platform edge (curY)
+        if (!isStowed) {
+          const dy = curY - 0.52;
+          tailLiftArmPivot.rotation.x = Math.atan2(dy, 0.48);
+        }
       },
       setRearDoorsOpen(openRatio01: number) {
         const rOpen = Math.max(0, Math.min(1, openRatio01));

@@ -337,7 +337,12 @@ export function buildCutAndCoverPortal(
           const th = (s / sides) * Math.PI * 2;
           const px = cx + Math.cos(th) * rr, pz = cz + Math.sin(th) * rr;
           acc.pos.push(px, cy + yv, pz);
-          acc.norm.push(Math.cos(th) * Math.sin(phi), Math.cos(phi), Math.sin(th) * Math.sin(phi));
+          // Upward-biased smooth spherical canopy normals so hillside trees catch warm sky bounce
+          const nx = Math.cos(th) * Math.sin(phi) * 0.72;
+          const ny = Math.max(0.28, Math.cos(phi) * 0.85 + 0.42);
+          const nz = Math.sin(th) * Math.sin(phi) * 0.72;
+          const nl = Math.hypot(nx, ny, nz) || 1;
+          acc.norm.push(nx / nl, ny / nl, nz / nl);
           acc.col.push(rgb[0], rgb[1], rgb[2], 1);
         }
       }
@@ -373,16 +378,19 @@ export function buildCutAndCoverPortal(
       if (Math.abs(uLocal) < 10.5 && vLocal < 7 && center[1] - y < 9.5) continue;
       const rad = 1.35 + rand() * 1.9;
       const sy = 0.95 + rand() * 0.45;
-      const gcol = 0.15 + rand() * 0.11;
-      const rgb: [number, number, number] = [0.050 + rand() * 0.035, gcol, 0.035 + rand() * 0.030];
+      // Rich deep subtropical forest-green chroma (avoid #050a04 black crush in hillside shadow!)
+      const gcol = 0.30 + rand() * 0.16;
+      const rgb: [number, number, number] = [0.13 + rand() * 0.06, gcol, 0.095 + rand() * 0.05];
       ico(center[0], center[1] + rad * 0.45, center[2], rad, sy, rgb);
     }
     const forestMat = MaterialRegistry.forScene(scene).getOrCreate("p16PortalForestMat", () => {
       const m = new StandardMaterial("p16PortalForestMat", scene);
-      m.diffuseColor = new Color3(0.44, 0.46, 0.40);
+      m.diffuseColor = new Color3(0.72, 0.78, 0.64);
       m.specularColor = Color3.Black();
       m.specularPower = 1;
-      m.emissiveColor = new Color3(0.010, 0.014, 0.010);
+      // Warm hemispheric sky-ground foliage bounce so shadowed ridge crowns stay >= 0.06 luma
+      m.emissiveColor = new Color3(0.055, 0.105, 0.048);
+      m.ambientColor = new Color3(0.32, 0.40, 0.28);
       m.backFaceCulling = false;
       m.maxSimultaneousLights = 4;
       return m;

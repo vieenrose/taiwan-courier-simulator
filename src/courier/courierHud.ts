@@ -63,6 +63,7 @@ export interface CourierHudSnapshot {
     readonly rear: number;
   };
   readonly coldBoxTempC: number;
+  readonly hasInsulatedColdTote?: boolean;
   readonly activeFleetTier: FleetVehicleTier;
   readonly reeferFrozenTempC: number;
   readonly reeferChilledTempC: number;
@@ -95,6 +96,9 @@ export interface CourierHudCallbacks {
   readonly onToggleManifestCollapsed: () => void;
   readonly onSelectFleetTier: (tier: FleetVehicleTier) => void;
 }
+
+const NT_FMT = new Intl.NumberFormat("zh-TW");
+const fmtNtd = (val: number): string => NT_FMT.format(Math.round(val));
 
 const TIER_SHORT_ZH: Readonly<Record<FleetVehicleTier, string>> = {
   TIER_0_SCOOTER_125: "T0 機車",
@@ -246,19 +250,25 @@ export class CourierHud {
           })
           .join("");
 
-    const tempLine =
-      s.activeFleetTier === "TIER_2B_REEFER_DUAL"
-        ? `冷凍 ${s.reeferFrozenTempC.toFixed(1)}°C / 冷藏 +${s.reeferChilledTempC.toFixed(1)}°C`
-        : `冷箱 ${s.coldBoxTempC.toFixed(1)}°C`;
+    const isReefer = s.activeFleetTier === "TIER_2B_REEFER_DUAL";
+    const showColdTote = !isReefer && Boolean(s.hasInsulatedColdTote);
+    const tempSuffix = isReefer
+      ? ` · 冷凍 ${s.reeferFrozenTempC.toFixed(1)}°C / 冷藏 +${s.reeferChilledTempC.toFixed(1)}°C`
+      : showColdTote
+        ? ` · 保冷袋 ${s.coldBoxTempC.toFixed(1)}°C`
+        : "";
 
-    this.manifestEl.style.opacity = modalOpen ? "0.95" : "1";
-    this.manifestEl.style.zIndex = modalOpen ? "58" : "42";
+    // M3.0: Tuck top-left manifest strictly BELOW modal scrim (z-index 42 < scrim 55),
+    // matching the dimmed PDA card!
+    this.manifestEl.style.opacity = modalOpen ? "0.45" : "1";
+    this.manifestEl.style.zIndex = "42";
+    this.manifestEl.style.pointerEvents = modalOpen ? "none" : "auto";
     this.manifestEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:${s.manifestCollapsed ? "2px" : "4px"};gap:6px;">
         <b data-chud-act="toggleManifest" style="cursor:pointer;color:#6fe6bc;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${toggleIcon} ${s.missionTitleZh} (${s.completedStopIds.length}/${s.stops.length})</b>
         <span style="background:#1F6E58;padding:1px 6px;border-radius:4px;font-size:10px;white-space:nowrap;">${TIER_SHORT_ZH[s.activeFleetTier]} · ${s.gearLabel}</span>
       </div>
-      ${s.manifestCollapsed ? "" : `<div style="font-size:10.5px;color:#b8c6cc;margin-bottom:3px;">${s.brandLabelZh} · ${s.activeDepotIdsCount} 站點 · ${tempLine}</div>`}
+      ${s.manifestCollapsed ? "" : `<div style="font-size:10.5px;color:#b8c6cc;margin-bottom:3px;">${s.brandLabelZh} · ${s.activeDepotIdsCount} 站點${tempSuffix}</div>`}
       ${stopRows}
     `;
 
@@ -303,11 +313,13 @@ export class CourierHud {
       const leftLit = (s.leftBlinkOn || s.hazardFlashersOn) && s.blinkerFlashOn;
       const rightLit = (s.rightBlinkOn || s.hazardFlashersOn) && s.blinkerFlashOn;
       const hazLit = s.hazardFlashersOn;
-      const thermalPill =
-        s.activeFleetTier === "TIER_2B_REEFER_DUAL"
-          ? `<span style="padding:2px 7px;border-radius:6px;background:rgba(14,165,233,0.22);border:1px solid rgba(56,189,248,0.55);color:#bae6fd;font-size:11px;font-weight:700;">冷凍 ${s.reeferFrozenTempC.toFixed(1)}°C</span>
-             <span style="padding:2px 7px;border-radius:6px;background:rgba(16,185,129,0.20);border:1px solid rgba(52,211,153,0.55);color:#a7f3d0;font-size:11px;font-weight:700;">冷藏 +${s.reeferChilledTempC.toFixed(1)}°C</span>`
-          : `<span style="padding:2px 7px;border-radius:6px;background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.45);color:#bae6fd;font-size:11px;font-weight:700;">❄ ${s.coldBoxTempC.toFixed(1)}°C</span>`;
+      // M3.0: Hide cold-chain temperature pill on non-reefer dry tiers unless carrying an insulated cold-tote (`保冷袋`)!
+      const thermalPill = isReefer
+        ? `<span data-cold-chain-pill="reefer" style="padding:2px 7px;border-radius:6px;background:rgba(14,165,233,0.22);border:1px solid rgba(56,189,248,0.55);color:#bae6fd;font-size:11px;font-weight:700;">冷凍 ${s.reeferFrozenTempC.toFixed(1)}°C</span>
+           <span data-cold-chain-pill="reefer" style="padding:2px 7px;border-radius:6px;background:rgba(16,185,129,0.20);border:1px solid rgba(52,211,153,0.55);color:#a7f3d0;font-size:11px;font-weight:700;">冷藏 +${s.reeferChilledTempC.toFixed(1)}°C</span>`
+        : showColdTote
+          ? `<span data-cold-chain-pill="tote" style="padding:2px 7px;border-radius:6px;background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.45);color:#bae6fd;font-size:11px;font-weight:700;">保冷袋 ${s.coldBoxTempC.toFixed(1)}°C</span>`
+          : "";
       const lockBadge = s.throttleLockedByTailLift
         ? `<span style="padding:2px 6px;border-radius:6px;background:#b91c1c;color:#fff;font-size:10.5px;font-weight:800;">尾門鎖油門</span>`
         : "";
@@ -373,7 +385,7 @@ export class CourierHud {
         ? `<div style="margin-top:6px;padding:6px;border-radius:6px;background:rgba(244,196,48,0.14);border:1px solid rgba(244,196,48,0.45);">
             <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:4px;">
               <b style="color:#ffd86b;">COD 找零腰包</b>
-              <span>應收 NT$${s.codDueNtd}</span>
+              <span>應收 NT$ ${fmtNtd(s.codDueNtd)}</span>
             </div>
             <div style="display:flex;gap:4px;flex-wrap:wrap;">
               ${([500, 100, 50, 10] as const)
@@ -439,7 +451,7 @@ export class CourierHud {
           ${rowsHtml}
           <div style="grid-column:1 / -1;border-top:2px solid #cbd5d1;margin:4px 0;"></div>
           <span style="font-size:16px;font-weight:800;">實領淨收入</span>
-          <span style="font-size:18px;font-weight:800;color:#1F6E58;">NT$ ${ov.netPayoutNtd.toLocaleString()}</span>
+          <span style="font-size:18px;font-weight:800;color:#1F6E58;">NT$ ${fmtNtd(ov.netPayoutNtd)}</span>
         </div>
         <button data-chud-act="closeSettle" style="width:100%;cursor:pointer;padding:9px;border:none;border-radius:8px;background:#1F6E58;color:#fff;font-size:14px;font-weight:700;">確認簽核並返回路線</button>
       `;
@@ -464,14 +476,14 @@ export class CourierHud {
           <div style="text-align:right;font-size:18px;color:#d98b16;">${stars}<div style="font-size:11px;color:#445257;">${avgStars.toFixed(2)} / 5.0</div></div>
         </div>
         <div style="display:grid;grid-template-columns:1fr auto;row-gap:5px;font-size:13px;margin-bottom:12px;">
-          <span>件數基本報酬（${st.slaOnTimeCount}/${st.slaEligibleCount} 件準時 SLA，含${scamRefused}件詐騙勸退）</span><b>NT$ ${st.pieceEarningsNtd.toLocaleString()}</b>
-          <span>準時 SLA 加成 (+20%)</span><b style="color:#1b7a57;">+ NT$ ${st.slaBonusNtd.toLocaleString()}</b>
-          <span>路邊違停罰單扣除</span><b style="color:#b83227;">- NT$ ${st.ticketDeductionNtd.toLocaleString()}</b>
-          <span>濕損／壓損／失溫理賠</span><b style="color:#b83227;">- NT$ ${(st.wetClaimDeductionNtd + st.crushClaimDeductionNtd + st.thawClaimDeductionNtd).toLocaleString()}</b>
-          <span>COD 代收現金帳差</span><b style="color:${st.codMismatchDeductionNtd > 0 ? "#b83227" : "#1b7a57"};">${st.codMismatchDeductionNtd > 0 ? `- NT$ ${st.codMismatchDeductionNtd}` : "NT$ 0 ✓"}</b>
+          <span>件數基本報酬（${st.slaOnTimeCount}/${st.slaEligibleCount} 件準時 SLA，含${scamRefused}件詐騙勸退）</span><b>NT$ ${fmtNtd(st.pieceEarningsNtd)}</b>
+          <span>準時 SLA 加成 (+20%)</span><b style="color:#1b7a57;">+ NT$ ${fmtNtd(st.slaBonusNtd)}</b>
+          <span>路邊違停罰單扣除</span><b style="color:#b83227;">- NT$ ${fmtNtd(st.ticketDeductionNtd)}</b>
+          <span>濕損／壓損／失溫理賠</span><b style="color:#b83227;">- NT$ ${fmtNtd(st.wetClaimDeductionNtd + st.crushClaimDeductionNtd + st.thawClaimDeductionNtd)}</b>
+          <span>COD 代收現金帳差</span><b style="color:${st.codMismatchDeductionNtd > 0 ? "#b83227" : "#1b7a57"};">${st.codMismatchDeductionNtd > 0 ? `- NT$ ${fmtNtd(st.codMismatchDeductionNtd)}` : "NT$ 0 ✓"}</b>
           <div style="grid-column:1 / -1;border-top:2px solid #cbd5d1;margin:4px 0;"></div>
           <span style="font-size:16px;font-weight:800;">實領淨收入</span>
-          <span style="font-size:18px;font-weight:800;color:#1F6E58;">NT$ ${st.netPayoutNtd.toLocaleString()}</span>
+          <span style="font-size:18px;font-weight:800;color:#1F6E58;">NT$ ${fmtNtd(st.netPayoutNtd)}</span>
         </div>
         <button data-chud-act="closeSettle" style="width:100%;cursor:pointer;padding:9px;border:none;border-radius:8px;background:#1F6E58;color:#fff;font-size:14px;font-weight:700;">確認簽核並返回路線</button>
       `;

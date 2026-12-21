@@ -273,18 +273,63 @@ try {
   check("Rough detour fragility triggers on overspeed", missions.vibTriggered === true);
   check("M2 Fleet Settlement modal scrim & zero contradictions", missions.netPayout > 0 && missions.scrim && missions.promptsHidden && !missions.contradiction, `NT$${missions.netPayout}`);
 
-  // 5. Dry & Wet Frame Budget Gates (< 294 draws / < 79 mats; target <= 270 / <= 77)
+  // 5. M3.0 Pre-Flight Visual Craft & HUD Isolation Assertions (7 mandatory gates!)
+  const m3 = await ev(`(() => {
+    const c = window.__tts.courier;
+    // Check dry-tier cold-chain pill hidden
+    c.clearMissionOverrides();
+    c.setFleetTier('TIER_1_COMPACT_VAN');
+    c.teleportToStop(2);
+    const aDry = c.m3Audits();
+
+    // Check scooter mirror + center stand submesh
+    c.setFleetTier('TIER_0_SCOOTER_125');
+    const aScooter = c.m3Audits();
+
+    // Check settlement scrim covers manifest & PDA
+    c.activateMissionM2('M2_TA30_YUCHANG_COLDCHAIN', 20261222);
+    c.showFleetSettlementM2();
+    const aModal = c.m3Audits();
+    c.hideSettlement();
+
+    // Check highway plinths culled on wet TA11
+    c.activateMissionM2('M2_TA11_COASTAL_WAVE', 20261222);
+    c.setFleetTier('TIER_1_COMPACT_VAN');
+    window.__tts.teleportToEdge('e_ta11_yanliao_fengbin', 0.45, 1);
+    window.__tts.scene.render();
+    const aHwy = c.m3Audits();
+
+    return {
+      inactiveRoadsidePlinthsVisibleOnHighway: aHwy.inactiveRoadsidePlinthsVisibleOnHighway,
+      unmappedBlankSignboardMeshes: aHwy.unmappedBlankSignboardMeshes,
+      duplicateLockerSlotLabels: aDry.duplicateLockerSlotLabels,
+      dryTierColdChainPillVisible: aDry.dryTierColdChainPillVisible,
+      modalScrimCoversManifestAndPda: aModal.modalScrimCoversManifestAndPda,
+      scooterMirrorAndStandSubmeshPresent: aScooter.scooterMirrorAndStandSubmeshPresent,
+      foliageMinLitLuma: aHwy.foliageMinLitLuma,
+    };
+  })()`);
+  check("inactiveRoadsidePlinthsVisibleOnHighway === 0", m3.inactiveRoadsidePlinthsVisibleOnHighway === 0, `got=${m3.inactiveRoadsidePlinthsVisibleOnHighway}`);
+  check("unmappedBlankSignboardMeshes === 0", m3.unmappedBlankSignboardMeshes === 0, `got=${m3.unmappedBlankSignboardMeshes}`);
+  check("duplicateLockerSlotLabels === 0", m3.duplicateLockerSlotLabels === 0, `got=${m3.duplicateLockerSlotLabels}`);
+  check("dryTierColdChainPillVisible === false", m3.dryTierColdChainPillVisible === false, `got=${m3.dryTierColdChainPillVisible}`);
+  check("modalScrimCoversManifestAndPda === true", m3.modalScrimCoversManifestAndPda === true, `got=${m3.modalScrimCoversManifestAndPda}`);
+  check("scooterMirrorAndStandSubmeshPresent === true", m3.scooterMirrorAndStandSubmeshPresent === true, `got=${m3.scooterMirrorAndStandSubmeshPresent}`);
+  check("foliageMinLitLuma >= 0.06", m3.foliageMinLitLuma >= 0.06, `got=${m3.foliageMinLitLuma}`);
+
+  // 6. Dry & Wet Frame Budget Gates (M3.0 targets: dry <= 150, wet <= 195, peak <= 215, mats <= 74)
   await ev(`window.__tts.setWeatherState('clear', true); window.__tts.setWetness(0); window.__tts.courier.clearMissionOverrides(); window.__tts.courier.setFleetTier('TIER_2B_REEFER_DUAL'); window.__tts.courier.teleportToStop(0); window.__tts.courier.deployRollCages(2, true);`);
   await sleep(800);
   const dryStats = await ev(`window.__tts.sampleFrameStats(3)`);
-  check("Dry Tier 2B draws < 294 (target <= 270)", dryStats.draws < 294, `draws=${dryStats.draws}`);
-  check("Dry Tier 2B mats < 79 (target <= 77)", dryStats.mats < 79, `mats=${dryStats.mats}`);
+  check("Dry Tier 2B draws <= 150", dryStats.draws <= 150, `draws=${dryStats.draws}`);
+  check("Dry Tier 2B mats <= 74", dryStats.mats <= 74, `mats=${dryStats.mats}`);
 
   await ev(`window.__tts.setWeatherState('rain', true); window.__tts.setWetness(1); window.__tts.teleportToEdge('e_ta11_yanliao_fengbin', 0.45, 1);`);
   await sleep(800);
   const wetStats = await ev(`window.__tts.sampleFrameStats(3)`);
-  check("Wet 台11 draws < 294 (target <= 270)", wetStats.draws < 294, `draws=${wetStats.draws}`);
-  check("Wet 台11 mats < 79 (target <= 77)", wetStats.mats < 79, `mats=${wetStats.mats}`);
+  check("Wet 台11 draws <= 195", wetStats.draws <= 195, `draws=${wetStats.draws}`);
+  check("Wet 台11 mats <= 74", wetStats.mats <= 74, `mats=${wetStats.mats}`);
+  check("Peak draws <= 215", Math.max(dryStats.draws, wetStats.draws) <= 215, `peak=${Math.max(dryStats.draws, wetStats.draws)}`);
 
   check("Zero pageErrors / console errors", pageErrors.length === 0, pageErrors.slice(0, 3).join("; "));
   check("Zero HTTP 404s", http404s.length === 0, http404s.slice(0, 3).join("; "));

@@ -24,6 +24,7 @@ import { buildCutAndCoverPortal } from "./cutAndCoverPortal";
 import type { RoadEdge, RoadNode, RoadSample, RoadGraph } from "./roadGraph";
 import { computeMoTcCrosswalk } from "./phase9Specs";
 import type { EastTaiwanMapData } from "./eastTaiwanMap";
+import { M3WorldAtlas } from "../courier/m3WorldAtlas";
 import type { TerrainField } from "./terrainField";
 
 export type AsphaltVariant = "dashed" | "doubleYellow" | "town" | "plain";
@@ -1275,7 +1276,6 @@ export function buildRoadEdgeSlice(
     const flushWallRun = (run: { s: RoadSample; nx: number; nz: number; wallH: number }[]) => {
       if (run.length < 2) return;
       const base = rv2;
-      const P = 3;
       for (let i = 0; i < run.length; i++) {
         const rw = run[i];
         const s = rw.s;
@@ -1286,21 +1286,23 @@ export function buildRoadEdgeSlice(
         const hMax = rw.wallH;
         const pts: [number, number, number, number][] = [
           [latFoot, -0.45, 0.0, 0.35],
-          [latTop, hMax, 0.72, 0.42],
-          [latCap, hMax + 0.12, 0.94, 0.96],
+          [latTop, hMax - 0.18, 0.72, 0.40],
+          [latTop - 0.14, hMax, 0.80, 0.62], // crisp overhanging concrete coping lip (擋土牆壓頂)
+          [latCap, hMax + 0.14, 0.96, 0.96],
         ];
         for (const [lat, dy, uC, nY] of pts) {
           retPos.push(s.x + rw.nx * lat, s.y + dy, s.z + rw.nz * lat);
           retNorm.push(-rw.nx * (0.86 - nY * 0.5), nY, -rw.nz * (0.86 - nY * 0.5));
           retUv.push(uC, vC);
         }
-        rv2 += P;
+        rv2 += 4;
         if (i < run.length - 1) {
-          const a = base + i * P;
-          const b = a + P;
-          // face strip (foot->top) + top cap strip (top->cap)
+          const a = base + i * 4;
+          const b = a + 4;
+          // face strip + coping overhang bevel + top cap strip
           retIdx.push(a, a + 1, b + 1, a, b + 1, b);
           retIdx.push(a + 1, a + 2, b + 2, a + 1, b + 2, b + 1);
+          retIdx.push(a + 2, a + 3, b + 3, a + 2, b + 3, b + 2);
         }
       }
     };
@@ -1823,6 +1825,24 @@ export function buildJunctionBundle(
       faceRev.isPickable = false;
       faceRev.freezeWorldMatrix();
       meshes.push(faceRev);
+    } else if (node.id === "n_guangfu" && e.id === "e_ta9_guangfu_ruisui") {
+      // M3.0: Replace blank dark-grey overhead signboard blocking upper-left sky on the
+      // 馬太鞍 washout detour approach with an authentic MOTC green directional sign
+      // (`⬆ 瑞穗 玉里 台9線 | ➡ 光豐公路 193縣道`) packed onto shared `m3_world_atlas`!
+      const m3Atlas = M3WorldAtlas.forScene(scene);
+      const faceRev = MeshBuilder.CreatePlane(`jctSignFaceRev_${node.id}_${ci}`, { width: 4.5, height: 1.68 }, scene);
+      faceRev.position.set(
+        boardX + Math.sin(inYaw) * 0.055,
+        boardY,
+        boardZ + Math.cos(inYaw) * 0.055,
+      );
+      faceRev.rotation.y = inYaw + Math.PI;
+      m3Atlas.applyUv(faceRev, "motc_guangfu_sign");
+      faceRev.material = m3Atlas.material;
+      faceRev.isPickable = false;
+      faceRev.metadata = { isMotcGantrySign: true, mapped: true };
+      faceRev.freezeWorldMatrix();
+      meshes.push(faceRev);
     }
   }
 
@@ -2073,10 +2093,10 @@ export function buildBridgeBundle(
         }
       }
 
-      // Steel deck expansion joints at bridge ends and arch springpoints
+      // Steel deck expansion joints at bridge ends and arch springpoints (flush below double-yellow!)
       if (i === spanStart || i === spanEnd - 1 || i === Math.floor((spanStart + spanEnd) * 0.5)) {
-        const expJoint = MeshBuilder.CreateBox("bridgeExpJoint", { width: edge.asphaltHalfWidth * 2.02, height: 0.04, depth: 0.42 }, scene);
-        expJoint.position.set(s0.x, s0.y + 0.045, s0.z);
+        const expJoint = MeshBuilder.CreateBox("bridgeExpJoint", { width: edge.asphaltHalfWidth * 2.02, height: 0.02, depth: 0.36 }, scene);
+        expJoint.position.set(s0.x, s0.y + 0.018, s0.z);
         expJoint.rotation.y = s0.yaw;
         expJoint.material = railMat;
         expJoint.receiveShadows = true;

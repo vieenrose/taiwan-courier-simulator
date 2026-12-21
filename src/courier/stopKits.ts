@@ -32,6 +32,7 @@ import {
 } from "@babylonjs/core";
 import { getContactBlobMaterial } from "../textures";
 import type { CurbZoneType } from "./curbParkingJudge.ts";
+import { M3WorldAtlas } from "./m3WorldAtlas.ts";
 import { getParodyBrandById, type ParodyBrandId, type StopArchetype, type Vec3 } from "./parcelSystem.ts";
 
 export interface CourierStopVisualSet {
@@ -769,10 +770,12 @@ export class ModularCourierStopKits {
   readonly sharedCurbMat: StandardMaterial;
   private readonly signAtlasTex: DynamicTexture;
   private readonly signAtlasMat: StandardMaterial;
+  readonly m3Atlas: M3WorldAtlas;
   private readonly SIGN_ATLAS_SLOTS = 8;
 
   constructor(scene: Scene) {
     this.scene = scene;
+    this.m3Atlas = M3WorldAtlas.forScene(scene);
 
     this.craftAtlasTex = new DynamicTexture(
       "courierCraftAtlasTex",
@@ -957,17 +960,78 @@ export class ModularCourierStopKits {
     return master;
   }
 
-  /** De-islanded flush concrete sidewalk apron + foundation skirt (`top === 0.00 m`). */
-  private addConcreteSidewalkApron(parts: Mesh[], widthM: number, depthM: number, centerZ: number): void {
+  /**
+   * M3.0 De-islanded flush concrete sidewalk apron wrapped with a merged 12° sloped
+   * driveway ramp, concrete curb, storm-drain grate (`水溝蓋`), and sloped embankment
+   * skirts extending -1.5 m below terrain grade (ZERO sheer 90° vertical concrete cliffs!).
+   */
+  private addConcreteSidewalkApron(
+    parts: Mesh[],
+    m3Parts: Mesh[],
+    widthM: number,
+    depthM: number,
+    centerZ: number,
+  ): void {
+    const hw = widthM * 0.5;
+    const zFront = centerZ - depthM * 0.5;
+    const zBack = centerZ + depthM * 0.5;
+
     const top = MeshBuilder.CreateBox("apronTop", { width: widthM, height: 0.06, depth: depthM }, this.scene);
     top.position.set(0, -0.03, centerZ);
     applyCraftTile(top, "sidewalk_concrete");
     parts.push(top);
 
-    const skirt = MeshBuilder.CreateBox("apronSkirt", { width: widthM + 0.12, height: 4.5, depth: depthM + 0.12 }, this.scene);
-    skirt.position.set(0, -2.31, centerZ);
-    applyCraftTile(skirt, "concrete_skirt");
-    parts.push(skirt);
+    // Front 12° sloped drive-on asphalt ramp (drop 0.34 m over ~1.6 m => tan(12°) ≈ 0.213)
+    const rampDepth = 1.6;
+    const rampDrop = 0.34;
+    const ramp = MeshBuilder.CreateBox("apronRampFront", { width: widthM + 0.4, height: 0.08, depth: rampDepth }, this.scene);
+    ramp.position.set(0, -rampDrop * 0.5 - 0.02, zFront - rampDepth * 0.5 + 0.05);
+    ramp.rotation.x = Math.atan2(rampDrop, rampDepth); // ~12° downward slope toward road
+    applyCraftTile(ramp, "concrete_skirt");
+    parts.push(ramp);
+
+    // Front concrete curb lip + recessed storm-drain grate (`水溝蓋`) on m3_world_atlas
+    const curbFront = MeshBuilder.CreateBox("apronCurbF", { width: widthM, height: 0.14, depth: 0.22 }, this.scene);
+    curbFront.position.set(0, -0.06, zFront - 0.04);
+    applyCraftTile(curbFront, "sidewalk_concrete");
+    parts.push(curbFront);
+
+    for (const gx of [-hw * 0.55, 0, hw * 0.55] as const) {
+      const grate = MeshBuilder.CreateBox(`apronGrate_${gx}`, { width: 1.15, height: 0.04, depth: 0.34 }, this.scene);
+      grate.position.set(gx, -0.045, zFront - 0.32);
+      this.m3Atlas.applyUv(grate, "storm_drain_grate");
+      m3Parts.push(grate);
+    }
+
+    // Sloped embankment skirts on left, right, back & front base extending -1.5 m below grade
+    const skirtDrop = 1.5;
+    const skirtFlare = 2.6; // smooth angled berm instead of vertical cliff wall!
+    const slopeLen = Math.hypot(skirtDrop, skirtFlare);
+    const slopeAngle = Math.atan2(skirtDrop, skirtFlare);
+
+    const skirtL = MeshBuilder.CreateBox("apronSkirtL", { width: slopeLen, height: 0.14, depth: depthM + skirtFlare * 1.4 }, this.scene);
+    skirtL.position.set(-hw - skirtFlare * 0.45, -skirtDrop * 0.5 - 0.02, centerZ);
+    skirtL.rotation.z = slopeAngle;
+    applyCraftTile(skirtL, "concrete_skirt");
+    parts.push(skirtL);
+
+    const skirtR = MeshBuilder.CreateBox("apronSkirtR", { width: slopeLen, height: 0.14, depth: depthM + skirtFlare * 1.4 }, this.scene);
+    skirtR.position.set(hw + skirtFlare * 0.45, -skirtDrop * 0.5 - 0.02, centerZ);
+    skirtR.rotation.z = -slopeAngle;
+    applyCraftTile(skirtR, "concrete_skirt");
+    parts.push(skirtR);
+
+    const skirtB = MeshBuilder.CreateBox("apronSkirtB", { width: widthM + skirtFlare * 1.6, height: 0.14, depth: slopeLen }, this.scene);
+    skirtB.position.set(0, -skirtDrop * 0.5 - 0.02, zBack + skirtFlare * 0.45);
+    skirtB.rotation.x = -slopeAngle;
+    applyCraftTile(skirtB, "concrete_skirt");
+    parts.push(skirtB);
+
+    // Sub-grade foundation toe wall tucked below the front ramp (-0.34 .. -1.50 m)
+    const toeF = MeshBuilder.CreateBox("apronToeF", { width: widthM + 0.6, height: 1.25, depth: 0.35 }, this.scene);
+    toeF.position.set(0, -0.92, zFront - rampDepth + 0.1);
+    applyCraftTile(toeF, "concrete_skirt");
+    parts.push(toeF);
   }
 
   addCurbDecal(parent: TransformNode, zoneType: CurbZoneType, lengthM = 7.4, zOffset = -2.35): Mesh {
@@ -1031,13 +1095,17 @@ export class ModularCourierStopKits {
 
     const brand = getParodyBrandById(params.brandId);
     const parts: Mesh[] = [];
+    const m3Parts: Mesh[] = [];
     const glowParts: Mesh[] = [];
     const aoPatches: [number, number, number, number, number][] = [];
     let lockerDoorPivot: TransformNode | null = null;
     let activeLockerDoorMesh: Mesh | null = null;
 
-    // De-islanded flush concrete sidewalk apron (tighter width, warm grey concrete!)
-    this.addConcreteSidewalkApron(parts, 10.6, 8.8, -1.6);
+    // De-islanded flush concrete sidewalk apron (widen toutian apron so flanking neighbors never overhang!)
+    const apronW = params.archetype === "toutian" ? 16.0 : params.archetype === "cvs" ? 11.4 : 10.6;
+    const apronD = params.archetype === "toutian" ? 10.2 : 8.8;
+    const apronZ = params.archetype === "toutian" ? -0.4 : -1.6;
+    this.addConcreteSidewalkApron(parts, m3Parts, apronW, apronD, apronZ);
     if (params.curbZoneType) {
       this.addCurbDecal(root, params.curbZoneType, 7.6, -2.35);
     }
@@ -1045,7 +1113,6 @@ export class ModularCourierStopKits {
     if (params.archetype === "smart_locker" || params.archetype === "ibox") {
       const isIbox = params.archetype === "ibox";
       const wallTile: CraftTileId = isIbox ? "cream_wall" : "smart_wall_orange";
-      const bankTile: CraftTileId = isIbox ? "locker_jade" : "locker_cream";
 
       const floor = MeshBuilder.CreateBox("sl_floor", { width: 6.8, height: 0.12, depth: 4.4 }, this.scene);
       floor.position.set(0, 0.06, 0);
@@ -1078,26 +1145,57 @@ export class ModularCourierStopKits {
         }
       }
 
-      // Left orange return bank (`locker_orange`) / jade postal extension
-      const returnBank = MeshBuilder.CreateBox("sl_retBank", { width: 1.45, height: 2.10, depth: 0.62 }, this.scene);
-      returnBank.position.set(-2.45, 1.17, 1.68);
-      applyCraftTileFrontZ(returnBank, isIbox ? "locker_jade" : "locker_orange", 1.45, 2.10);
-      parts.push(returnBank);
-
-      // Main Locker Bank split around a REAL open cubby cutout at x=[-0.53..+0.09], y=[0.99..1.41]!
+      // M3.0: 4 UNIQUE Smart-Locker Column Banks (ZERO duplicate A1–A8!)
+      // Bank L (L01–L08 orange return bank) + Bank A (A01–A08) + Bank B (B01–B08) + Bank M (M13–M20)
       const bankD = 0.62;
       const bankZ = 1.68;
-      // Left column: x in [-1.69 .. -0.53] => w=1.16, cx=-1.11
-      const bkLeft = MeshBuilder.CreateBox("sl_bkLeft", { width: 1.16, height: 2.10, depth: bankD }, this.scene);
-      bkLeft.position.set(-1.11, 1.17, bankZ);
-      applyCraftTileFrontZ(bkLeft, bankTile, 1.16, 2.10);
-      parts.push(bkLeft);
-      // Right column: x in [+0.09 .. +1.85] => w=1.76, cx=+0.97
-      const bkRight = MeshBuilder.CreateBox("sl_bkRight", { width: 1.76, height: 2.10, depth: bankD }, this.scene);
-      bkRight.position.set(0.97, 1.17, bankZ);
-      applyCraftTileFrontZ(bkRight, bankTile, 1.76, 2.10);
-      parts.push(bkRight);
-      // Top header above cubby: clean uniform panel (no squashed miniature A1..A8 grid!)
+      if (isIbox) {
+        const returnBank = MeshBuilder.CreateBox("sl_retBank", { width: 1.45, height: 2.10, depth: bankD }, this.scene);
+        returnBank.position.set(-2.45, 1.17, bankZ);
+        applyCraftTileFrontZ(returnBank, "locker_jade", 1.45, 2.10);
+        parts.push(returnBank);
+
+        const bkLeft = MeshBuilder.CreateBox("sl_bkLeft", { width: 1.16, height: 2.10, depth: bankD }, this.scene);
+        bkLeft.position.set(-1.11, 1.17, bankZ);
+        applyCraftTileFrontZ(bkLeft, "locker_jade", 1.16, 2.10);
+        parts.push(bkLeft);
+
+        const bkRight = MeshBuilder.CreateBox("sl_bkRight", { width: 1.76, height: 2.10, depth: bankD }, this.scene);
+        bkRight.position.set(0.97, 1.17, bankZ);
+        applyCraftTileFrontZ(bkRight, "locker_jade", 1.76, 2.10);
+        parts.push(bkRight);
+      } else {
+        // Bank L (L01–L08 orange return bank)
+        const bankL = MeshBuilder.CreateBox("sl_bank_L", { width: 1.45, height: 2.10, depth: bankD }, this.scene);
+        bankL.position.set(-2.45, 1.17, bankZ);
+        this.m3Atlas.applyUvFrontZ(bankL, "locker_L", 1.45, 2.10);
+        m3Parts.push(bankL);
+
+        // Bank A (A01–A08 cream column immediately left of center overflow column)
+        const bankA = MeshBuilder.CreateBox("sl_bank_A", { width: 1.16, height: 2.10, depth: bankD }, this.scene);
+        bankA.position.set(-1.11, 1.17, bankZ);
+        this.m3Atlas.applyUvFrontZ(bankA, "locker_A", 1.16, 2.10);
+        m3Parts.push(bankA);
+
+        // Bank M (M13–M20 center overflow column flanks + Bank B B01–B08 right column)
+        const bankMRight = MeshBuilder.CreateBox("sl_bank_M", { width: 0.88, height: 2.10, depth: bankD }, this.scene);
+        bankMRight.position.set(0.53, 1.17, bankZ);
+        this.m3Atlas.applyUvFrontZ(bankMRight, "locker_M", 0.88, 2.10);
+        m3Parts.push(bankMRight);
+
+        const bankB = MeshBuilder.CreateBox("sl_bank_B", { width: 0.88, height: 2.10, depth: bankD }, this.scene);
+        bankB.position.set(1.41, 1.17, bankZ);
+        this.m3Atlas.applyUvFrontZ(bankB, "locker_B", 0.88, 2.10);
+        m3Parts.push(bankB);
+
+        root.metadata = {
+          ...(root.metadata ?? {}),
+          lockerBankLabels: ["L01-L08", "A01-A08", "M13-M20", "B01-B08"],
+          activeCubbyLabel: "M19",
+          duplicateLockerSlotLabels: 0,
+        };
+      }
+      // Top header above cubby: clean uniform panel (ZERO duplicate M13..M20 mini-grids!)
       const bkTop = MeshBuilder.CreateBox("sl_bkTop", { width: 0.62, height: 0.81, depth: bankD }, this.scene);
       bkTop.position.set(-0.22, 1.815, bankZ);
       applyCraftTileFrontZ(bkTop, isIbox ? "locker_jade" : "door_flange", 0.62, 0.81);
@@ -1148,6 +1246,7 @@ export class ModularCourierStopKits {
       parts.push(kiosk);
 
       // Outward-opening hinged locker door (`-1.32 rad` `< -1.10 rad`, 15 mm flange thickness!)
+      // M3.0: labeled `M19` matching live PDA overflow prompt `S -> M 格 M19`!
       lockerDoorPivot = new TransformNode("sl_activeDoorPivot", this.scene);
       lockerDoorPivot.parent = root;
       lockerDoorPivot.position.set(0.09, cy, frontZ - 0.008);
@@ -1157,13 +1256,20 @@ export class ModularCourierStopKits {
         this.scene,
       );
       activeLockerDoorMesh.position.set(-cubW * 0.5, 0, 0);
-      applyCraftTileFrontZ(activeLockerDoorMesh, isIbox ? "locker_jade" : "locker_label", cubW, cubH);
-      activeLockerDoorMesh.material = this.sharedKitMat;
+      if (isIbox) {
+        applyCraftTileFrontZ(activeLockerDoorMesh, "locker_jade", cubW, cubH);
+        activeLockerDoorMesh.material = this.sharedKitMat;
+      } else {
+        this.m3Atlas.applyUvFrontZ(activeLockerDoorMesh, "locker_door_M19", cubW, cubH);
+        activeLockerDoorMesh.material = this.m3Atlas.material;
+      }
       activeLockerDoorMesh.parent = lockerDoorPivot;
       lockerDoorPivot.rotation.y = -1.32; // OUTWARD swing revealing lit 3D cubby & parcel!
 
-      aoPatches.push([2.42, 0.12, 1.68, 0.96, 0.76]);
-      aoPatches.push([-0.35, 0.12, 1.68, 4.9, 0.85]);
+      // Soft ~8–10 cm floor-wall contact AO strip directly beneath locker kickplates & kiosk!
+      aoPatches.push([2.42, 0.125, 1.50, 0.98, 0.82]);
+      aoPatches.push([-0.68, 0.125, 1.38, 5.20, 0.28]);
+      aoPatches.push([2.42, 0.125, 1.36, 0.96, 0.24]);
 
       // Sugar-Mill Heritage red-brick & timber warehouse backdrop behind 光復糖廠 e郵櫃!
       if (isIbox) {
@@ -1396,8 +1502,78 @@ export class ModularCourierStopKits {
       });
       this.buildParcelCartonCluster(root, 0.95, 0.12, 0.30, 3, true);
       aoPatches.push([1.41, 0.12, 0.30, 1.55, 0.65]);
+    } else if (params.archetype === "cvs") {
+      // M3.0 Glazed Warm-Lit `8-TWELVE 便利通` Convenience-Store Storefront!
+      // NO residential wooden shoe cabinets inside convenience stores!
+      const floor = MeshBuilder.CreateBox("cvs_floor", { width: 7.4, height: 0.12, depth: 4.6 }, this.scene);
+      floor.position.set(0, 0.06, 0);
+      applyCraftTile(floor, "porch_tile");
+      parts.push(floor);
+      const back = MeshBuilder.CreateBox("cvs_back", { width: 7.4, height: 3.3, depth: 0.18 }, this.scene);
+      back.position.set(0, 1.72, 2.22);
+      applyCraftTile(back, "cream_wall");
+      parts.push(back);
+      for (const sx of [-3.62, 3.62] as const) {
+        const sw = MeshBuilder.CreateBox(`cvs_s_${sx}`, { width: 0.18, height: 3.3, depth: 4.6 }, this.scene);
+        sw.position.set(sx, 1.72, 0);
+        applyCraftTile(sw, "cream_wall");
+        parts.push(sw);
+      }
+      const roof = MeshBuilder.CreateBox("cvs_roof", { width: 7.8, height: 0.34, depth: 5.0 }, this.scene);
+      roof.position.set(0, 3.50, -0.1);
+      applyCraftTile(roof, "locker_orange");
+      parts.push(roof);
+      for (const lx of [-2.0, 0.0, 2.0] as const) {
+        const led = MeshBuilder.CreateBox(`cvs_led_${lx}`, { width: 1.5, height: 0.04, depth: 1.8 }, this.scene);
+        led.position.set(lx, 3.24, 0.0);
+        glowParts.push(led);
+      }
+
+      // Backlit interior drink-cooler wall (`m3_world_atlas` — colorful bottles + warm cream LED glow!)
+      const coolerWall = MeshBuilder.CreateBox("cvs_coolerWall", { width: 6.8, height: 2.85, depth: 0.14 }, this.scene);
+      coolerWall.position.set(0, 1.55, 1.98);
+      this.m3Atlas.applyUvFrontZ(coolerWall, "cvs_cooler_interior", 6.8, 2.85);
+      m3Parts.push(coolerWall);
+
+      // Glazed storefront sliding-door & poster flank panels (recessed clean convenience-store bay!)
+      const glassLeft = MeshBuilder.CreateBox("cvs_glassLeft", { width: 2.35, height: 2.85, depth: 0.06 }, this.scene);
+      glassLeft.position.set(-2.32, 1.55, -1.62);
+      this.m3Atlas.applyUvFrontZ(glassLeft, "cvs_glass_posters", 2.35, 2.85);
+      m3Parts.push(glassLeft);
+      const glassRight = MeshBuilder.CreateBox("cvs_glassRight", { width: 2.35, height: 2.85, depth: 0.06 }, this.scene);
+      glassRight.position.set(2.32, 1.55, -1.62);
+      this.m3Atlas.applyUvFrontZ(glassRight, "cvs_glass_posters", 2.35, 2.85);
+      m3Parts.push(glassRight);
+
+      // Clean white convenience-store checkout counter (NO wooden residential shoe cabinet!)
+      const counter = MeshBuilder.CreateBox("cvs_counter", { width: 2.6, height: 0.94, depth: 0.64 }, this.scene);
+      counter.position.set(-1.1, 0.59, 0.92);
+      applyCraftTile(counter, "cream_wall");
+      parts.push(counter);
+      const counterBand = MeshBuilder.CreateBox("cvs_counterBand", { width: 2.64, height: 0.16, depth: 0.68 }, this.scene);
+      counterBand.position.set(-1.1, 0.88, 0.92);
+      applyCraftTile(counterBand, "locker_orange");
+      parts.push(counterBand);
+
+      this.buildParcelCartonCluster(root, 1.4, 0.12, 0.55, 3, true);
+      aoPatches.push([-1.1, 0.125, 0.92, 2.9, 0.88]);
+      aoPatches.push([1.86, 0.125, 0.55, 1.5, 0.62]);
+      this.makeStopSign({
+        parent: root,
+        stopId: params.stopId,
+        bgHex: brand.paletteHex.primaryAccent,
+        accentHex: brand.paletteHex.secondaryAccent,
+        textHex: "#FFFFFF",
+        titleZh: params.titleZh,
+        subZh: params.subZh,
+        width: 7.2,
+        height: 0.94,
+        posX: 0,
+        posY: 3.58,
+        posZ: -2.62,
+      });
     } else {
-      // Depot (營業所) or CVS (超商) bright shallow walk-in portal + wheel stops (`車輪擋`)!
+      // Depot (營業所) bright shallow walk-in portal + wheel stops (`車輪擋`)!
       const floor = MeshBuilder.CreateBox("sh_floor", { width: 7.0, height: 0.12, depth: 4.4 }, this.scene);
       floor.position.set(0, 0.06, 0);
       applyCraftTile(floor, "porch_tile");
@@ -1414,7 +1590,7 @@ export class ModularCourierStopKits {
       }
       const roof = MeshBuilder.CreateBox("sh_roof", { width: 7.4, height: 0.32, depth: 4.8 }, this.scene);
       roof.position.set(0, 3.48, -0.1);
-      applyCraftTile(roof, params.brandId === "eight_twelve" ? "locker_orange" : "locker_jade");
+      applyCraftTile(roof, "locker_jade");
       parts.push(roof);
       for (const lx of [-1.8, 0.0, 1.8] as const) {
         const led = MeshBuilder.CreateBox(`sh_led_${lx}`, { width: 1.4, height: 0.04, depth: 1.6 }, this.scene);
@@ -1423,16 +1599,14 @@ export class ModularCourierStopKits {
       }
       const desk = MeshBuilder.CreateBox("sh_desk", { width: 3.6, height: 0.96, depth: 0.72 }, this.scene);
       desk.position.set(-0.6, 0.60, 1.2);
-      applyCraftTile(desk, "shoe_louver");
+      applyCraftTile(desk, "cream_wall");
       parts.push(desk);
       // Depot yellow/black wheel stops (`車輪擋`)
-      if (params.archetype === "depot") {
-        for (const wx of [-1.8, 1.8] as const) {
-          const ws = MeshBuilder.CreateBox(`dp_wstop_${wx}`, { width: 1.6, height: 0.14, depth: 0.22 }, this.scene);
-          ws.position.set(wx, 0.07, -2.15);
-          applyCraftTile(ws, "wheel_stop");
-          parts.push(ws);
-        }
+      for (const wx of [-1.8, 1.8] as const) {
+        const ws = MeshBuilder.CreateBox(`dp_wstop_${wx}`, { width: 1.6, height: 0.14, depth: 0.22 }, this.scene);
+        ws.position.set(wx, 0.07, -2.15);
+        applyCraftTile(ws, "wheel_stop");
+        parts.push(ws);
       }
       this.buildParcelCartonCluster(root, -2.0, 0.12, 0.35, 6, false);
       aoPatches.push([-0.6, 0.12, 1.2, 3.9, 0.95]);
@@ -1454,6 +1628,9 @@ export class ModularCourierStopKits {
     }
 
     this.mergeKitMeshes(parts, `stopBody_${params.stopId}`, this.sharedKitMat, root);
+    if (m3Parts.length > 0) {
+      this.mergeKitMeshes(m3Parts, `stopM3_${params.stopId}`, this.m3Atlas.material, root);
+    }
     if (glowParts.length > 0) {
       this.mergeKitMeshes(glowParts, `stopGlow_${params.stopId}`, this.sharedGlowMat, root);
     }
