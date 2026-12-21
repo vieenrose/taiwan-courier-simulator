@@ -253,6 +253,12 @@ export interface GameGisRegistration {
 
 const registryCache = new WeakMap<RoadGraph, GameGisRegistration>();
 
+/** Phase 16 WP16.2: bind a re-seated RoadGraph to the base registration transform
+ *  (keeps the deterministic 13.6x13.4 km game frame + pyramid projection stable). */
+export function bindGameGisRegistration(graph: RoadGraph, reg: GameGisRegistration): void {
+  registryCache.set(graph, reg);
+}
+
 export function getGameGisRegistration(mapOrGraph: EastTaiwanMapData | RoadGraph): GameGisRegistration {
   const graph = (mapOrGraph as EastTaiwanMapData).graph ?? (mapOrGraph as RoadGraph);
   const hit = registryCache.get(graph);
@@ -617,13 +623,21 @@ function createGameGisRegistration(graph: RoadGraph): GameGisRegistration {
     const raw = Math.max(0.4, s.heightM);
     const base = baseHeightImpl(x, z);
     const dSea = signedSeaDistance(x, z); // negative inland of the OSM coastline
-    const h = projectAnamorphicElevation({
+    let h = projectAnamorphicElevation({
       rawFilteredHeightM: raw,
       corridorBaseHeightM: base,
       jacobianX: j.jx,
       jacobianZ: j.jz,
       seaSignedDistM: Math.max(1e-4, -dSea),
     });
+    // WP16.2 coastal taper: blend the land bluff smoothly down to Y=0 over the
+    // final 28 m inland of the OSM coastline so the rendered shoreline is a
+    // continuous slope (no vertical shelf cliff / straight chunk-edge dogleg)
+    // and nearshore ocean foam runs continuously along the waterline.
+    if (!inIsland && dSea > -28 && dSea <= 0) {
+      const inland = Math.max(0, -dSea);
+      h *= smoothstep01(0, 28, inland);
+    }
     return { height: h, isSea: false, landFraction: lf, gisX: gx, gisZ: gz, dtmClamped: dtmClampedAt(gx, gz) };
   };
 

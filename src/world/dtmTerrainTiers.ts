@@ -22,6 +22,21 @@ import { type TerrainField, CORRIDOR_GRID, type TierHeightGrid } from "./terrain
 
 export type TerrainTierKind = "near" | "mid" | "far";
 
+/**
+ * WP16.2 Carbon condition 4: an ocean/coastal terrain chunk may be culled ONLY
+ * when the maximum vertex Y across ALL vertices — including its 1-ring shared
+ * seam border — is <= -1.0 m. Never cull by centre/mean elevation.
+ */
+export function shouldCullOceanChunkByMaxVertex(
+  vertexYs: readonly number[],
+  seamBorderYs: readonly number[] = [],
+): boolean {
+  let maxY = -Infinity;
+  for (let i = 0; i < vertexYs.length; i++) if (vertexYs[i] > maxY) maxY = vertexYs[i];
+  for (let i = 0; i < seamBorderYs.length; i++) if (seamBorderYs[i] > maxY) maxY = seamBorderYs[i];
+  return Number.isFinite(maxY) && maxY <= -1.0;
+}
+
 export interface DtmTerrainTierMesh {
   readonly kind: TerrainTierKind;
   readonly key: string;
@@ -180,7 +195,9 @@ function buildTierMeshFromGrid(
       normals[i * 3 + 2] = nz;
 
       const slopeDeg = (Math.acos(Math.max(0, Math.min(1, ny))) * 180) / Math.PI;
-      const w = field.getSplatWeights(wx, h, wz, slopeDeg, skirtAt(wx, wz));
+      const skirtRaw = skirtAt(wx, wz);
+      const slopeFade = 1 - Math.max(0, Math.min(1, (slopeDeg - 14) / 14));
+      const w = field.getSplatWeights(wx, h, wz, slopeDeg, skirtRaw * slopeFade);
       colorArr[i * 4] = w.grass;
       colorArr[i * 4 + 1] = w.rock;
       colorArr[i * 4 + 2] = w.paddy;

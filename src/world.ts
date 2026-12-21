@@ -991,13 +991,15 @@ export class World implements IWorldMap {
     };
   }
 
-  /** Phase 16 WP16.1 real DTM + OSM coastline telemetry for verification. */
+  /** Phase 16 WP16.1/WP16.2 real DTM + OSM coastline + prisms telemetry for verification. */
   getPhase16Stats(): Record<string, unknown> {
     const chunk = this.chunkStreamer.getPhase16TerrainTierTelemetry();
     const oceanStats = (this.ocean as unknown as { getStats?: () => Record<string, unknown> }).getStats?.() ?? {};
     return {
       terrain: this.terrainField.getPhase16TerrainTelemetry(),
       tiers: chunk,
+      prisms: this.chunkStreamer.getPhase16PrismMeshTelemetry(),
+      roadReseat: this.map.reseatTelemetry ?? null,
       ocean: {
         ...oceanStats,
         seaPlaneY: this.ocean.mesh?.position?.y ?? 0,

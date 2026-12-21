@@ -165,6 +165,34 @@ try {
         phase16b: p16b ? { corridor: p16b.corridor, far: p16b.far, paddy: p16b.paddy, yuliPad: p16b.yuliPad, lateralJacobian: p16b.lateralJacobian } : null };
     })()`);
     const rec = { label, ...st, draws: fsStats.draws, mats: fsStats.mats, frame: fsStats.frame, hook: fsStats.hook };
+    try {
+      const extra = await ev(`(() => {
+        const t = window.__tts; const tr = t.truck;
+        const rq = t.world.graph.queryNearestRoad(tr.x, tr.z, 10);
+        const p = t.world.getPhase16Stats();
+        const p16b = t.world.terrainField.getPhase16bTerrainTelemetry();
+        const hudPitch = document.getElementById('hudGrade')?.textContent ?? '';
+        const mats = t.scene.materials.map(m => m.name);
+        return {
+          roadGradePctAtTruck: rq ? rq.grade * 100 : null,
+          roadEdgeAtTruck: rq ? rq.edgeId : null,
+          hudPitchText: hudPitch,
+          materialNames: mats,
+          prisms: p.prisms,
+          roadReseat: p.roadReseat,
+          paddy: p16b.paddy,
+          corridor: p16b.corridor,
+          far: p16b.far,
+          lateralJacobian: p16b.lateralJacobian,
+          yuliPad: p16b.yuliPad,
+          prismStamps: p16b.prismStamps,
+          ocean: p.ocean,
+          camera: { x: t.camera.position.x, y: t.camera.position.y, z: t.camera.position.z, fov: t.camera.fov },
+          truck: { x: tr.x, y: tr.y, z: tr.z },
+        };
+      })()`);
+      Object.assign(rec, extra);
+    } catch (e) { rec.extraError = String(e?.message ?? e); }
     budgets.push(rec);
     captureReport.push(rec);
     console.log(label, JSON.stringify({ draws: rec.draws, mats: rec.mats, frame: rec.frame, hook: rec.hook, avgSpeedZone: rec.avgSpeedZone, avgRowVisible: rec.avgRowVisible, tiers: rec.tiers, terrain: rec.terrain }));
@@ -266,8 +294,8 @@ try {
     const smp = t.world.graph.sampleEdgeAtS(e, e.length * 0.12);
     const tr = t.truck;
     const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
-    t.setCamOverride(smp.x - fx * 20 - rx * 10, smp.y + 6.8, smp.z - fz * 20 - rz * 10,
-      smp.x + fx * 24 + rx * 2, smp.y + 1.4, smp.z + fz * 24 + rz * 2, 0.86);
+    t.setCamOverride(smp.x + fx * 68 + rx * 5, smp.y + 8.0, smp.z + fz * 68 + rz * 5,
+      smp.x - fx * 20, smp.y + 2.6, smp.z - fz * 20, 0.84);
   })()`);
   await sleep(1300);
   await shot("p16.1b-yuli-corridor.jpg");
@@ -297,6 +325,138 @@ try {
   await hideHud(true);
   await shot("p14-wet-highway-spray.jpg", 120);
   await logState("p14-wet-highway-spray");
+  await hideHud(false);
+
+  // =====================================================================
+  // WP16.2 5 NEW REQUIRED GATE STILLS (2560x1440 High)
+  // =====================================================================
+
+  // 5) p16.2-ta11-seawall-coast: 台11 426 m seawall/retaining/cut prism + coast foam
+  await ev(`(() => {
+    const t = window.__tts;
+    window.__p16Job('hualien', 'taitung');
+    t.setTimeOfDay(10.4); t.setWeatherState('clear', true); t.setWetness(0);
+    t.setCamera('chase'); t.clearCamOverride();
+    const e = t.world.graph.getEdge('e_ta11_yanliao_fengbin');
+    t.teleportToEdge('e_ta11_yanliao_fengbin', 0.39, 1);
+    t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
+    try { t.jobs.dismissDeliveryChoice(); } catch (e) {}
+  })()`);
+  await sleep(1800);
+  await ev(`(() => {
+    const t = window.__tts;
+    const e = t.world.graph.getEdge('e_ta11_yanliao_fengbin');
+    const mid = t.world.graph.sampleEdgeAtS(e, e.length * 0.39);
+    const tx = mid.tx, tz = mid.tz, rx = mid.rx, rz = mid.rz;
+    const camX = mid.x - tx * 92 + rx * 30;
+    const camZ = mid.z - tz * 92 + rz * 30;
+    const groundY = t.world.terrainField.getTerrainHeight(camX, camZ);
+    const camY = Math.max(mid.y + 34, groundY + 20);
+    const tgt = t.world.graph.sampleEdgeAtS(e, Math.min(e.length - 20, e.length * 0.39 + 105));
+    t.setCamOverride(camX, camY, camZ, tgt.x + rx * 14, tgt.y + 2.0, tgt.z + rz * 14, 0.86);
+  })()`);
+  await sleep(1400);
+  await hideHud(true);
+  await shot("p16.2-ta11-seawall-coast.jpg");
+  await logState("p16.2-ta11-seawall-coast");
+  await hideHud(false);
+  await ev(`window.__tts.clearCamOverride(); window.__tts.snapCamera();`);
+
+  // 6) p16.2-chishang-valley: corrected two-sided paddy luma & no hillside zebra
+  await ev(`(() => {
+    const t = window.__tts;
+    t.setTimeOfDay(10.4); t.setWeatherState('clear', true); t.setWetness(0);
+    t.setCamera('chase'); t.clearCamOverride();
+    t.teleportToEdge('e_ta9_yuli_chishang', 0.85, 1);
+    t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
+  })()`);
+  await sleep(1700);
+  await ev(`(() => {
+    const t = window.__tts;
+    const f = t.world.terrainField;
+    const cx = -1480, cz = -2130;
+    const cy = f.getTerrainHeight(cx, cz) + 100;
+    const lx = -3650, lz = -2060;
+    const ly = cy + 55;
+    t.setCamOverride(cx, cy, cz, lx, ly, lz, 0.90);
+  })()`);
+  await sleep(1300);
+  await hideHud(true);
+  await shot("p16.2-chishang-valley.jpg");
+  await logState("p16.2-chishang-valley");
+  await hideHud(false);
+  await ev(`window.__tts.clearCamOverride(); window.__tts.snapCamera();`);
+
+  // 7) p16.2-yuli-ta30-approach: flattened 台9 ≤2.8%, Yuli pad, pergola <15% width
+  await ev(`(() => {
+    const t = window.__tts;
+    window.__p16Job('yuli', 'chenggong');
+    t.setTimeOfDay(10.8); t.setWeatherState('clear', true); t.setWetness(0);
+    t.setCamera('chase'); t.clearCamOverride();
+    t.teleportToEdge('e_ta9_yuli_chishang', 0.12, 1);
+    t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
+    try { t.jobs.dismissDeliveryChoice(); } catch (e) {}
+  })()`);
+  await sleep(1800);
+  await ev(`(() => {
+    const t = window.__tts;
+    const e = t.world.graph.getEdge('e_ta9_yuli_chishang');
+    const smp = t.world.graph.sampleEdgeAtS(e, e.length * 0.12);
+    const tr = t.truck;
+    const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
+    t.setCamOverride(smp.x + fx * 68 + rx * 5, smp.y + 8.0, smp.z + fz * 68 + rz * 5,
+      smp.x - fx * 20, smp.y + 2.6, smp.z - fz * 20, 0.84);
+  })()`);
+  await sleep(1300);
+  await shot("p16.2-yuli-ta30-approach.jpg");
+  await logState("p16.2-yuli-ta30-approach");
+  await ev(`window.__tts.clearCamOverride(); window.__tts.snapCamera();`);
+
+  // 8) p16.2-yuchang-west-portal: 台30 west portal collar/horseshoe/berm seated in DTM
+  await ev(`(() => {
+    const t = window.__tts;
+    t.setTimeOfDay(10.6); t.setWeatherState('clear', true); t.setWetness(0);
+    t.setCamera('chase'); t.clearCamOverride();
+    t.teleportToEdge('e_ta30_west_climb', 0.93, 1);
+    t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
+  })()`);
+  await sleep(1700);
+  await ev(`(() => {
+    const t = window.__tts;
+    const tun = t.world.graph.getEdge('e_ta30_yuchang_tunnel');
+    const p = t.world.graph.sampleEdgeAtS(tun, 0);
+    const app = t.world.graph.getEdge('e_ta30_west_climb');
+    const cs = t.world.graph.sampleEdgeAtS(app, Math.max(0, app.length - 30));
+    t.setCamOverride(cs.x, cs.y + 2.45, cs.z, p.x, p.y + 4.1, p.z, 0.80);
+  })()`);
+  await sleep(1400);
+  await shot("p16.2-yuchang-west-portal.jpg");
+  await logState("p16.2-yuchang-west-portal");
+  await ev(`window.__tts.clearCamOverride(); window.__tts.snapCamera();`);
+
+  // 9) p16.2-wet-highway-canary: canonical High wet highway + spray (<=255 draws / <=71 mats)
+  await ev(`(() => {
+    const t = window.__tts;
+    window.__p16Job('hualien', 'taitung');
+    t.setWeatherState('pacific_downpour', true); t.setWetness(1.0); t.setTimeOfDay(10.0);
+    t.setCamera('chase'); t.clearCamOverride();
+    const e = t.world.graph.getEdge('e_ta11_yanliao_fengbin');
+    t.teleportToEdge('e_ta11_yanliao_fengbin', 0.42, 1);
+    t.debugSetSim({ speedKmh: 62, handbrake: false, fuel: 285, dmg: 0, fatigue: 0 });
+    t.setRouteAdvisorMode('full'); t.setRouteAdvisorTab('gps');
+  })()`);
+  await sleep(1700);
+  await waitFor(`(() => { const sp = window.__tts.state().phase13.wheelSpray; return sp.active && sp.particleCount > 0; })()`, 5000, "spray active wp2").catch(() => undefined);
+  await ev(`(() => {
+    const t = window.__tts; const tr = t.truck;
+    const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
+    t.setCamOverride(tr.x - fx * 15 - rx * 8, tr.y + 2.4, tr.z - fz * 15 - rz * 8,
+      tr.x - fx * 2.0, tr.y + 1.1, tr.z - fz * 2.0, 0.85);
+  })()`);
+  await sleep(750);
+  await hideHud(true);
+  await shot("p16.2-wet-highway-canary.jpg", 120);
+  await logState("p16.2-wet-highway-canary");
   await hideHud(false);
 
   if (pageErrors.length) console.log("pageErrors:", pageErrors.slice(0, 8));

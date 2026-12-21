@@ -77,6 +77,11 @@ export class ChishangPaddyWaterPlugin extends MaterialPluginBase {
           #ifdef PADDY_WATER_REFLECT
             // vColor.a encodes flooded cells (1 = flooded reflective water, 0 = dry crop).
             float paddyFlooded = clamp(vColor.a, 0.0, 1.0);
+            if (paddyFlooded <= 0.01) {
+              // WP16.2: gentle midday linear lift for dry terraced crop quad
+              // ROI (Chishang 75-105 luma) without pushing glints >155.
+              baseColor.rgb += vec3(0.020, 0.026, 0.017);
+            }
             if (paddyFlooded > 0.01) {
               vec2 pwd = vPositionW.xz;
               float paddyDist = length(vPositionW - vEyePosition.xyz);
@@ -89,16 +94,17 @@ export class ChishangPaddyWaterPlugin extends MaterialPluginBase {
               float fres = pow(1.0 - clamp(dot(nWave, Vp), 0.0, 1.0), 2.4);
               float spec = pow(clamp(dot(reflect(-Vp, nWave), normalize(vec3(0.32, 0.72, -0.28))), 0.0, 1.0), 96.0);
               // Roughness ~0.16 flooded paddy: low-roughness sky Fresnel reflection + subdued sun glint.
-              vec3 skyRefl = mix(uPaddySkyHorizon, uPaddySkyZenith, 0.52) * (0.24 + 0.76 * uPaddyDay);
-              vec3 waterBody = mix(baseColor.rgb * 0.85, vec3(0.040, 0.092, 0.072) * (0.36 + 0.64 * uPaddyDay), 0.55);
-              vec3 rippleCol = vec3(0.024, 0.034, 0.036) * (w1 * 0.55 + w2 * 0.35) * (0.35 + 0.65 * uPaddyDay);
-              // WP16.1c: fade high-frequency rice-row/ripple & sun-glint highlights
-              // across 70..140 m into smooth muted olive-jade water (no bright white rows).
-              vec3 smoothFar = mix(vec3(0.048, 0.078, 0.050), waterBody, 0.30);
-              vec3 floodedCol = waterBody + skyRefl * (0.012 + 0.085 * fres) + rippleCol * (1.0 - 0.90 * paddyFar)
-                              + vec3(1.0, 0.97, 0.90) * spec * (0.18 + 0.55 * uPaddyDay) * 0.32;
-              floodedCol = mix(floodedCol, smoothFar, paddyFar * 0.92);
-              baseColor.rgb = mix(baseColor.rgb, floodedCol, paddyFlooded * 0.88);
+              float paddyDay = 0.35 + 0.65 * uPaddyDay;
+              vec3 skyRefl = mix(uPaddySkyHorizon, uPaddySkyZenith, 0.48) * (0.34 + 0.66 * uPaddyDay);
+              // WP16.2: lift flooded celadon-jade water body & far smooth field into the
+              // midday two-sided luma band (75-105) while keeping bright glint <155 (<0.5%).
+              vec3 waterBody = mix(baseColor.rgb * 0.95, vec3(0.185, 0.285, 0.195) * paddyDay, 0.60);
+              vec3 rippleCol = vec3(0.045, 0.060, 0.058) * (w1 * 0.50 + w2 * 0.34) * paddyDay;
+              vec3 smoothFar = mix(vec3(0.150, 0.225, 0.160) * paddyDay, waterBody, 0.38);
+              vec3 floodedCol = waterBody * 0.94 + skyRefl * (0.040 + 0.16 * fres) + rippleCol * (1.0 - 0.90 * paddyFar)
+                              + vec3(1.0, 0.97, 0.90) * spec * (0.10 + 0.40 * uPaddyDay) * 0.14;
+              floodedCol = mix(floodedCol, smoothFar, paddyFar * 0.82);
+              baseColor.rgb = mix(baseColor.rgb, floodedCol, paddyFlooded * 0.90);
             }
           #endif
         #endif

@@ -438,7 +438,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float valleyMaskShader = smoothstep(-2660.0, -2300.0, wXZ.x) * (1.0 - smoothstep(-1680.0, -1340.0, wXZ.x));
 
           // 1) Subtropical broadleaf forest canopy & lowland scrub (PBR grass detail)
-          vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.062, 0.021, macroMix);
+          vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.024, 0.008, macroMix);
           vec3 bioTint = mix(vec3(0.80, 0.95, 0.74), vec3(0.54, 0.80, 0.50), macroLo);
           colGrass *= bioTint * hueDrift * (0.76 + 0.30 * macroMd) * 1.15;
           float hillCanopy = max(smoothstep(24.0, 120.0, yH) * (1.0 - valleyMaskShader * 0.94),
@@ -458,7 +458,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float dualCanopyLum = dot(dualCanopy, vec3(0.2126, 0.7152, 0.0722));
           if (dualCanopyLum > 0.12) dualCanopy *= 0.12 / dualCanopyLum;
           vec3 deepJungle = mix(vec3(0.022, 0.050, 0.020), vec3(0.044, 0.086, 0.030), canopyPatch);
-          colGrass = mix(colGrass, mix(deepJungle * (0.88 + 0.22 * macroHi), dualCanopy * 1.08, 0.82), hillCanopy * 0.92);
+          colGrass = mix(colGrass, mix(deepJungle * (0.88 + 0.22 * macroHi), dualCanopy * 1.08, 0.82), hillCanopy);
           float canopyLum = dot(colGrass, vec3(0.2126, 0.7152, 0.0722));
           float maxCanopyLum = mix(0.115, 0.12, hillCanopy);
           if (canopyLum > maxCanopyLum && hillCanopy > 0.03) {
@@ -497,11 +497,14 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           vec3 paddySmooth = vec3(0.060, 0.104, 0.066) * (0.86 + 0.28 * macroLo);
           vec3 paddyCropNear = mix(colPaddy, colGrass * vec3(0.90, 1.06, 0.86), 0.16 + 0.22 * paddyDistFade);
           colPaddy = mix(paddyCropNear, paddySmooth, paddyDistFade * 0.78);
+          // WP16.2: lift two-sided Chishang paddy crop into the midday luma band
+          // (ROI mean 75-105) while keeping bright glint / row moire <155 (<0.5%).
+          colPaddy = colPaddy * 1.66 + vec3(0.036, 0.048, 0.034) * (0.60 + 0.40 * paddyFres);
 
           // 3) Weathered dark-slate / landslide rock ONLY where local slope > 38 deg,
           // modulated by 2D noise; desaturated luminance <= 0.22, NO sin(y) contour stripes.
           float rockNoise2D = ttsNoise2(wXZ * 0.028 + vec2(7.1, -3.4));
-          float rockGate = smoothstep(38.0, 44.0, slopeDeg);
+          float rockGate = smoothstep(30.0, 52.0, slopeDeg);
           float autoRockW = rockGate * max(clamp(splatW.g, 0.0, 1.0), smoothstep(0.34, 0.78, rockNoise2D));
           autoRockW = clamp(autoRockW, 0.0, 1.0);
           vec3 rockClose = ttsTriplanar(uRockSampler, vPositionW, wN, 0.105);
@@ -514,8 +517,8 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           // 2D-noise geological strata / weathering (zero elevation sine bands)
           float strataN = ttsNoise2(vec2(wXZ.x * 0.019 + wXZ.y * 0.011, wXZ.y * 0.017 - wXZ.x * 0.008) + vec2(1.7, 4.3));
           float strataN2 = ttsNoise2(wXZ * 0.055 + vec2(-2.3, 7.9));
-          vec3 slateDark = vec3(0.048, 0.054, 0.060);
-          vec3 slateWarm = vec3(0.088, 0.080, 0.068);
+          vec3 slateDark = vec3(0.032, 0.038, 0.036);
+          vec3 slateWarm = vec3(0.058, 0.057, 0.046);
           vec3 rockBase = mix(slateDark, slateWarm, smoothstep(0.24, 0.78, strataN));
           rockBase *= 0.78 + 0.34 * strataN2 + 0.16 * (rockLuma - 0.35);
           float mossW = smoothstep(0.44, 0.80, ttsNoise2(wXZ * 0.041 + vec2(5.1, -2.3)))
@@ -524,7 +527,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float surfWet = (1.0 - smoothstep(0.5, 3.0, yH)) * smoothstep(-0.6, 0.4, yH);
           colRock *= mix(1.0, 0.55, surfWet);
           float colRockLum = dot(colRock, vec3(0.2126, 0.7152, 0.0722));
-          if (colRockLum > 0.21) colRock *= 0.21 / colRockLum;
+          if (colRockLum > 0.14) colRock *= 0.14 / colRockLum;
 
           // 4) Smooth asphalt/gravel road-bed & shoulder transition skirt (PBR, world-space anti-tiling)
           vec3 roadNear = texture2D(uRoadSampler, wXZ * 0.085).rgb;
@@ -648,10 +651,10 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float skyFacing = clamp(normalW.y * 0.5 + 0.5, 0.0, 1.0);
           float steepFill = max(autoRockW, smoothstep(24.0, 38.0, slopeDeg) * 0.9);
           float nearCliff = 1.0 - 0.85 * smoothstep(220.0, 900.0, distCam);
-          float cliffLift = steepFill * nearCliff * dayFill * (0.50 + 0.50 * smoothstep(40.0, 420.0, vPositionW.y));
+          float cliffLift = steepFill * nearCliff * dayFill * (0.28 + 0.34 * smoothstep(40.0, 420.0, vPositionW.y));
           float rampLift = splatW.r * dayFill * 0.16 * smoothstep(24.0, 110.0, slopeDeg);
           vec3 skyFillTint = mix(vec3(0.16, 0.18, 0.22), vec3(0.24, 0.225, 0.19), smoothstep(0.65, 0.95, vPositionW.y * 0.5 + 0.45));
-          color.rgb += (skyFillTint + baseColor.rgb * 1.15) * cliffLift * (0.58 + 0.42 * skyFacing) * 1.45;
+          color.rgb += (skyFillTint * 0.70 + baseColor.rgb * 1.10) * cliffLift * (0.58 + 0.42 * skyFacing) * 1.15;
           color.rgb += baseColor.rgb * rampLift * skyFacing;
           // WP16.1c: hemisphere sky/bounce ambient floor so away-facing seaward
           // slopes/quads can never crush to near-black (<14/255 RGB).
@@ -667,7 +670,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float exp2Fog = 1.0 - exp(-fogTerms * fogTerms);
           float ridgeMist = smoothstep(350.0, 1600.0, distCam) * smoothstep(120.0, 720.0, vPositionW.y) * 0.30;
           // Near-cliff atmospheric scatter on tall back-lit faces (> 120 m) keeps them readable by day.
-          float nearCliffHaze = autoRockW * dayFill * smoothstep(120.0, 360.0, vPositionW.y) * 0.22;
+          float nearCliffHaze = autoRockW * dayFill * smoothstep(120.0, 360.0, vPositionW.y) * 0.12;
           float hazeAmt = clamp(exp2Fog * 0.94 + ridgeMist * (1.0 - exp2Fog) + nearCliffHaze, 0.0, 0.90);
           vec3 mistCol = mix(uHazeColor, uHazeColor * vec3(0.80, 0.90, 1.10), smoothstep(90.0, 650.0, vPositionW.y));
           color.rgb = mix(color.rgb, mistCol, hazeAmt);
@@ -873,7 +876,8 @@ export function buildTerrainPatchMesh(
       const rq = field.map.graph.queryNearestRoad(x, z, 44);
       if (rq && rq.style !== "bridge" && rq.style !== "tunnel") {
         const bedHalf = rq.asphaltHalfWidth + rq.edge.shoulderWidth;
-        roadSkirt = 1 - smoothstep(bedHalf + 0.08, bedHalf + 4.6, rq.distance);
+        roadSkirt = (1 - smoothstep(bedHalf + 0.08, bedHalf + 4.6, rq.distance))
+          * (1 - smoothstep(14, 28, slopeDeg));
       }
       const w = field.getSplatWeights(x, h, z, slopeDeg, roadSkirt);
       colors[vi * 4] = w.grass;

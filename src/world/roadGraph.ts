@@ -79,6 +79,9 @@ export interface RoadEdgeInput {
   readonly endTangent?: Vec2XZ;
   /** Optional double-yellow override (auto-true on mountain_pass, tunnel, bridge). */
   readonly doubleYellow?: boolean;
+  /** Phase 16 WP16.2: optional game-space arc vertical profile (metres above sea) applied after
+   *  horizontal spline sampling; anchors pin solved OSM corridor heights & depot aprons. */
+  readonly verticalProfile?: readonly { readonly s: number; readonly y: number }[];
 }
 
 export interface RoadEdge {
@@ -421,6 +424,26 @@ export class RoadGraph {
     }
     dense.push({ ...to.position });
 
+    // Phase 16 WP16.2: optional solved game-space vertical profile overrides the
+    // spline Y while leaving the horizontal X/Z geometry untouched.
+    if (inp.verticalProfile && inp.verticalProfile.length >= 2) {
+      const anchors = [...inp.verticalProfile].sort((a, b) => a.s - b.s);
+      const horizCum: number[] = [0];
+      for (let i = 1; i < dense.length; i++) {
+        horizCum.push(horizCum[i - 1] + Math.hypot(dense[i].x - dense[i - 1].x, dense[i].z - dense[i - 1].z));
+      }
+      let ai = 0;
+      for (let i = 0; i < dense.length; i++) {
+        const s = horizCum[i];
+        while (ai < anchors.length - 2 && anchors[ai + 1].s < s) ai++;
+        const a = anchors[ai];
+        const b = anchors[Math.min(anchors.length - 1, ai + 1)];
+        const span = b.s - a.s;
+        const t = span > 1e-9 ? clamp((s - a.s) / span, 0, 1) : 0;
+        dense[i] = { ...dense[i], y: a.y + (b.y - a.y) * t };
+      }
+    }
+
     // Flatten elevation smoothly across junction aprons so intersections are perfectly horizontal
     const denseCum: number[] = [0];
     for (let i = 1; i < dense.length; i++) {
@@ -456,8 +479,8 @@ export class RoadGraph {
     // + apron flattening can overshoot near endpoints; cap every dense segment at a
     // drivable safe grade (<= 8.8%) while pinning both node endpoints exactly.
     if (dense.length > 2) {
-      const MAX_DENSE_GRADE = 0.086;
-      for (let pass = 0; pass < 6; pass++) {
+      const MAX_DENSE_GRADE = 0.084;
+      for (let pass = 0; pass < 32; pass++) {
         dense[0] = { ...dense[0], y: from.position.y };
         dense[dense.length - 1] = { ...dense[dense.length - 1], y: to.position.y };
         for (let i = 1; i < dense.length - 1; i++) {

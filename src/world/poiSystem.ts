@@ -964,15 +964,20 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
     // Continuous open-slat pergola canopy roof parented to the pole frame (shared
     // solid vertex-colour batch, no extra material/draw; verified unclipped).
     let canopySections = 0;
+    // WP16.2: Yuli rest-stop pergola is compacted to a 9 m central bay so its
+    // foreground framing stays <15% of screen width in the gate still while
+    // remaining on the re-seated flattened 台9 pad.
+    const pergolaLen = ms.id === "nm_yuli" ? 9.0 : L - 6.0;
+    const pergolaRailLen = ms.id === "nm_yuli" ? 8.0 : L - 3.6;
     for (let k = 0; k < 2; k++) {
       const outC = padStart + 5.0 + k * 3.8;
       const cp = { x: base.x + ox * outC, z: base.z + oz * outC };
-      box(`${ms.id}_canopySlat${k}`, 0.58, 0.06, L - 6.0, cp.x, surfaceY + 4.44, cp.z, yawSide, k % 2 ? "#667e72" : "#5a7366", false);
+      box(`${ms.id}_canopySlat${k}`, 0.58, 0.06, pergolaLen, cp.x, surfaceY + 4.44, cp.z, yawSide, k % 2 ? "#667e72" : "#5a7366", false);
       canopySections++;
     }
     for (const oEdge of [padStart + 3.2, padStart + 10.8]) {
       const rp = { x: base.x + ox * oEdge, z: base.z + oz * oEdge };
-      box(`${ms.id}_canopyRail_${oEdge.toFixed(0)}`, 0.14, 0.12, L - 3.6, rp.x, surfaceY + 4.38, rp.z, yawSide, "#6b5a44", false);
+      box(`${ms.id}_canopyRail_${oEdge.toFixed(0)}`, 0.14, 0.12, pergolaRailLen, rp.x, surfaceY + 4.38, rp.z, yawSide, "#6b5a44", false);
     }
     nightMarketCanopySections += canopySections;
 

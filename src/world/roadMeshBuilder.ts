@@ -2319,89 +2319,19 @@ export function buildTunnelBundle(
     const r = worldRightFromYaw(ep.outYaw);
     const portalParts: Mesh[] = [];
 
-    // Left & right thick concrete portal piers + wing walls extending into mountain slope
-    for (const side of [-1, 1]) {
-      const pier = MeshBuilder.CreateBox("pPier", { width: 8.5, height: 18.0, depth: 11.0 }, scene);
-      pier.position.set(
-        s.x + r.x * (innerHW + 4.15) * side - outFwdX * 3.5,
-        s.y + 8.0,
-        s.z + r.z * (innerHW + 4.15) * side - outFwdZ * 3.5,
-      );
-      pier.rotation.y = ep.outYaw;
-      pier.material = concMat;
-      portalParts.push(pier);
-
-      // Phase 14 gate: flush root buttress matching the headwall plane eliminates the old
-      // sharp vertical brightness step where the rotated wing wall met the portal face.
-      const wingRoot = MeshBuilder.CreateBox("pWingRoot", { width: 3.0, height: 10.8, depth: 3.4 }, scene);
-      wingRoot.position.set(
-        s.x + r.x * (innerHW + 3.55) * side + outFwdX * 1.35,
-        s.y + 3.1,
-        s.z + r.z * (innerHW + 3.55) * side + outFwdZ * 1.35,
-      );
-      wingRoot.rotation.y = ep.outYaw;
-      wingRoot.material = concMat;
-      portalParts.push(wingRoot);
-
-      // Approach retaining wing wall (near-parallel to portal, seated into the earthwork berm)
-      const wing = MeshBuilder.CreateBox("pWing", { width: 2.2, height: 8.8, depth: 18.0 }, scene);
-      wing.position.set(
-        s.x + r.x * (innerHW + 3.4) * side + outFwdX * 10.2,
-        s.y + 2.55,
-        s.z + r.z * (innerHW + 3.4) * side + outFwdZ * 10.2,
-      );
-      wing.rotation.y = ep.outYaw + side * 0.055;
-      wing.material = concMat;
-      portalParts.push(wing);
-
-      // Phase 14 gate: earthwork/retaining berm mass seating the wing wall into the cut slope.
-      for (const [bw, bh, bd, bLat, bOut, bY] of [
-        [8.6, 9.5, 23.0, 12.6, 10.2, 1.9],
-        [7.4, 7.2, 19.0, 17.2, 11.6, 3.1],
-        [6.0, 4.4, 10.0, 10.4, 2.6, 0.5],
-      ] as [number, number, number, number, number, number][]) {
-        const berm = MeshBuilder.CreateBox("pWingBerm", { width: bw, height: bh, depth: bd }, scene);
-        berm.position.set(
-          s.x + r.x * (innerHW + bLat) * side + outFwdX * bOut,
-          s.y + bY,
-          s.z + r.z * (innerHW + bLat) * side + outFwdZ * bOut,
-        );
-        berm.rotation.y = ep.outYaw;
-        berm.material = concMat;
-        portalParts.push(berm);
-      }
-    }
-
-    // Heavy concrete portal lintel & stepped rockfall catchment parapet sealing mountain hillside cleanly!
-    const headwall = MeshBuilder.CreateBox("pHead", { width: (innerHW + 8.6) * 2, height: 11.4, depth: 13.0 }, scene);
-    headwall.position.set(
-      s.x - outFwdX * 4.2,
-      s.y + 11.8,
-      s.z - outFwdZ * 4.2,
+    // WP16.2: package roadPrismBuilder builds the arched portal collar,
+    // wing-less shotcrete arch and earthwork berm (wingWallCount=0). Keep a
+    // concise concrete sign backplane above the arch crown instead of the old
+    // 22 m box headwall so the horseshoe collar stays authentic and visible.
+    const signBacking = MeshBuilder.CreateBox("pSignBackplane", { width: 8.2, height: 2.15, depth: 0.28 }, scene);
+    signBacking.position.set(
+      s.x + outFwdX * 1.46,
+      s.y + 9.05,
+      s.z + outFwdZ * 1.46,
     );
-    headwall.rotation.y = ep.outYaw;
-    headwall.material = concMat;
-    portalParts.push(headwall);
-
-    // Projecting architectural concrete arch collar hood framing tunnel mouth + upper rockfall catchment coping!
-    const collarHood = MeshBuilder.CreateBox("pCollarHood", { width: (innerHW + 1.8) * 2, height: 1.45, depth: 3.6 }, scene);
-    collarHood.position.set(s.x + outFwdX * 2.1, s.y + 6.95, s.z + outFwdZ * 2.1);
-    collarHood.rotation.y = ep.outYaw;
-    collarHood.material = concMat;
-    portalParts.push(collarHood);
-
-    const catchCoping = MeshBuilder.CreateBox("pCatchCoping", { width: (innerHW + 9.0) * 2, height: 1.15, depth: 2.4 }, scene);
-    catchCoping.position.set(s.x + outFwdX * 2.2, s.y + 17.6, s.z + outFwdZ * 2.2);
-    catchCoping.rotation.y = ep.outYaw;
-    catchCoping.material = concMat;
-    portalParts.push(catchCoping);
-
-    // Concrete collar sleeve extending 18 m INSIDE the portal so terrain cutout edges are 100% sealed!
-    const collarRoof = MeshBuilder.CreateBox("pCollarRoof", { width: 22.0, height: 6.5, depth: 26.0 }, scene);
-    collarRoof.position.set(s.x - outFwdX * 14.0, s.y + 9.8, s.z - outFwdZ * 14.0);
-    collarRoof.rotation.y = ep.outYaw;
-    collarRoof.material = concMat;
-    portalParts.push(collarRoof);
+    signBacking.rotation.y = ep.outYaw;
+    signBacking.material = concMat;
+    portalParts.push(signBacking);
 
     const mergedPortal = Mesh.MergeMeshes(portalParts, true, true, undefined, false, false);
     if (mergedPortal) {
@@ -2414,55 +2344,15 @@ export function buildTunnelBundle(
       shadowCasters.push(mergedPortal);
     }
 
-    // Phase-5c brow skirt: sloped rock apron from the lintel top back into the
-    // hillside, sealing the jagged triangulation/shadow seam where the graded
-    // terrain brow meets the concrete headwall (visible sawtooth in p5b).
-    {
-      const prof: [number, number, number][] = [ // [distAlongOutFwd, yOff, halfWidth]
-        [2.6, 16.9, (innerHW + 8.8)],
-        [-2.0, 19.2, (innerHW + 9.6)],
-        [-7.0, 22.0, (innerHW + 10.2)],
-        [-13.0, 26.0, (innerHW + 10.8)],
-        [-20.0, 31.0, (innerHW + 11.4)],
-      ];
-      const spos: number[] = [], snorm: number[] = [], suv: number[] = [], sidx: number[] = [];
-      const nLen = Math.hypot(0.55, 1);
-      for (let i = 0; i < prof.length; i++) {
-        const [dOut, yOff, hw2] = prof[i];
-        for (const side2 of [-1, 1] as const) {
-          spos.push(
-            s.x + r.x * hw2 * side2 + outFwdX * dOut,
-            s.y + yOff,
-            s.z + r.z * hw2 * side2 + outFwdZ * dOut,
-          );
-          snorm.push((-outFwdX * 0.55) / nLen, 1 / nLen, (-outFwdZ * 0.55) / nLen);
-          suv.push(side2 * 0.5 + 0.5, -dOut * 0.08);
-        }
-        if (i < prof.length - 1) {
-          const a = i * 2;
-          sidx.push(a, a + 1, a + 3, a, a + 3, a + 2);
-        }
-      }
-      const skirt = new Mesh(`tunnelBrowSkirt_${ep.label}`, scene);
-      const svd = new VertexData();
-      svd.positions = spos; svd.normals = snorm; svd.uvs = suv; svd.indices = sidx;
-      svd.applyToMesh(skirt, false);
-      skirt.material = rockMaterial(scene, "portalBrowRock");
-      skirt.receiveShadows = true;
-      skirt.isPickable = false;
-      skirt.freezeWorldMatrix();
-      meshes.push(skirt);
-    }
-
     // Yellow-and-black hazard chevron approach panels flanking both portal jambs + approach rumble strips!
     const chevMat = getHazardChevronMaterial(scene);
     const chevParts: Mesh[] = [];
     for (const side of [-1, 1]) {
       const jamb = MeshBuilder.CreateBox("pChev", { width: 1.35, height: 3.8, depth: 0.18 }, scene);
       jamb.position.set(
-        s.x + r.x * (innerHW + 0.65) * side + outFwdX * 2.55,
+        s.x + r.x * (innerHW + 0.55) * side + outFwdX * 1.35,
         s.y + 2.05,
-        s.z + r.z * (innerHW + 0.65) * side + outFwdZ * 2.55,
+        s.z + r.z * (innerHW + 0.55) * side + outFwdZ * 1.35,
       );
       jamb.rotation.y = ep.outYaw;
       jamb.material = chevMat;
@@ -2512,22 +2402,36 @@ export function buildTunnelBundle(
     // Bilingual Tunnel Portal Header Sign (`玉長隧道 YUCHANG TUNNEL · 620m`) mounted proudly on front of headwall face!
     const signFace = MeshBuilder.CreatePlane(`tunnelSign_${ep.label}`, { width: 7.6, height: 1.85 }, scene);
     signFace.position.set(
-      s.x + outFwdX * 2.42,
-      s.y + 10.6,
-      s.z + outFwdZ * 2.42,
+      s.x + outFwdX * 1.62,
+      s.y + 9.05,
+      s.z + outFwdZ * 1.62,
     );
     signFace.rotation.y = ep.outYaw + Math.PI;
-    signAtlas.applyHighwaySign(signFace, ["玉長隧道 620m"], "YUCHANG TUNNEL · 台30線");
+    signAtlas.applyHighwaySign(signFace, ["玉長隧道"], "YUCHANG TUNNEL · 台30線");
     signFace.isPickable = false;
     signFace.freezeWorldMatrix();
     meshes.push(signFace);
 
+    // Roadside factual length plate: 玉長隧道 real length is 2,660 m (compressed
+    // game mesh length 620 m must never appear on signage).
+    const lengthSign = MeshBuilder.CreatePlane(`tunnelLength_${ep.label}`, { width: 4.2, height: 1.15 }, scene);
+    lengthSign.position.set(
+      s.x + outFwdX * 4.6 + r.x * 7.8,
+      s.y + 3.4,
+      s.z + outFwdZ * 4.6 + r.z * 7.8,
+    );
+    lengthSign.rotation.y = ep.outYaw + Math.PI;
+    signAtlas.applyShopSign(lengthSign, "玉長隧道 長度 2660 公尺", "#f4f1e4", "#1c2520");
+    lengthSign.isPickable = false;
+    lengthSign.freezeWorldMatrix();
+    meshes.push(lengthSign);
+
     // Yellow-black Clearance Sign (`限高 4.6m`) centered on the projecting arch collar hood
     const clearSign = MeshBuilder.CreatePlane(`tunnelClear_${ep.label}`, { width: 3.1, height: 0.96 }, scene);
     clearSign.position.set(
-      s.x + outFwdX * 3.94,
-      s.y + 6.95,
-      s.z + outFwdZ * 3.94,
+      s.x + outFwdX * 1.62,
+      s.y + 7.05,
+      s.z + outFwdZ * 1.62,
     );
     clearSign.rotation.y = ep.outYaw + Math.PI;
     signAtlas.applyShopSign(clearSign, "限高 4.6m", "#f2c12e", "#111111");

@@ -2,6 +2,7 @@ import { Engine, Scene } from "@babylonjs/core";
 import { initHavok } from "./havok";
 import { World } from "./world";
 import { preloadPhase16GisAssets } from "./geo/dtmAsset";
+import { loadWp2GeoJsonAssets } from "./geo/phase16Wp2Assets";
 import { Truck } from "./truck";
 import { Hud } from "./hud";
 import { GamepadReader } from "./gamepad";
@@ -44,7 +45,7 @@ async function init(): Promise<void> {
   const cameraRig = new CameraRig(scene, "camera");
   // Phase 16 WP16.1: fetch + hard-validate the 16-bit MOI DTM and OSM coastline assets
   // before World/TerrainField construction (never decodes PNG via canvas/Image).
-  const gisAssetsPromise = preloadPhase16GisAssets();
+  const gisAssetsPromise = Promise.all([preloadPhase16GisAssets(), loadWp2GeoJsonAssets()]);
   const renderPipeline = await createRenderPipeline(scene, cameraRig.camera, assetManager);
 
   const havok = await initHavok(scene);

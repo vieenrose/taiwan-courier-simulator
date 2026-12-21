@@ -14,6 +14,8 @@ import {
   type SolvedPaddyParcel,
 } from "./paddyTerraceSolver";
 import { computeTerracedPaddyLayout, type PaddyTerraceLayout } from "./phase11Specs";
+import { applyOrderedRasterStamps } from "./roadPrismBuilder";
+import { buildOrGetPhase16PrismPackage, type Phase16PrismPackage } from "./phase16RoadPrisms";
 
 export interface SplatWeights {
   /** Channel 0 (R): Coastal subtropical grass/scrub & lowland greeneries. */
@@ -200,6 +202,9 @@ export class TerrainField {
   private paddyData: PaddyTerraceData | null = null;
   private corridorTiming: Record<string, number> | null = null;
   private paddySkirtStats: Record<string, number> | null = null;
+  private prismPackage: Phase16PrismPackage | null = null;
+  private prismStampTelemetry: Record<string, unknown> | null = null;
+  private paddyValleyExcludedCount = 0;
 
   // Fast coarse road-proximity prefix mask (40 m cells) to skip expensive 320 m
   // nearest-road queries for distant mountain/ocean pixels during corridor build.
@@ -450,7 +455,26 @@ export class TerrainField {
    * regional relief stays natural instead of forming vertical walls.
    */
   getTerrainHeight(x: number, z: number, precomputedRoad?: RoadGraphQuery | null, footprintMeters?: number): number {
-    return this.computeTerrainAndRoad(x, z, precomputedRoad, footprintMeters).h;
+    const res = this.computeTerrainAndRoad(x, z, precomputedRoad, footprintMeters);
+    // WP16.2: inside the Chishang paddy layout basin, evaluate a 3x3 smoothed
+    // valley-floor envelope (r=22 m) for analytic layout/slope queries so the
+    // road-cut trench doesn't spuriously steepen paddy parcel classification;
+    // the rendered corridor grid still applies the exact road-bed grading.
+    if (precomputedRoad === undefined && x >= -2300 && x <= -1650 && z >= -2760 && z <= -2000
+        && !(res.rq && res.rq.distance < 0.8)) {
+      let sum = res.h;
+      let wsum = 1;
+      for (const dx of [-57, 0, 57]) {
+        for (const dz of [-57, 0, 57]) {
+          if (dx === 0 && dz === 0) continue;
+          const w = dx === 0 || dz === 0 ? 1.0 : 0.7;
+          sum += this.computeTerrainAndRoad(x + dx, z + dz, undefined, footprintMeters).h * w;
+          wsum += w;
+        }
+      }
+      return sum / wsum;
+    }
+    return res.h;
   }
 
   private computeTerrainAndRoad(
@@ -489,6 +513,17 @@ export class TerrainField {
             h = h * (1 - w) + Math.min(h, browTarget) * w;
           }
         }
+        // WP16.2: relocated 玉長隧道 bore runs under the Coastal Range shoulder;
+        // guarantee >=150 m overburden across the interior (existing gate >120 m).
+        if (portalProximity > 24 && rq.distance < 170) {
+          const alongW = smoothstep(20, 90, portalProximity);
+          const latWide = 1 - smoothstep(45, 165, rq.distance);
+          const w2 = alongW * latWide;
+          if (w2 > 0.001) {
+            const ridgeTarget = rq.point.y + 152;
+            h = h * (1 - w2) + Math.max(h, ridgeTarget) * w2;
+          }
+        }
       } else if (rq.style === "bridge") {
         const distFromEnd = Math.min(rq.s, rq.edge.length - rq.s);
         if (distFromEnd < 26) {
@@ -502,7 +537,7 @@ export class TerrainField {
       } else {
         const target = rq.point.y - ROAD_BED_DEPTH_M;
         const baseSpan = rq.style === "mountain_pass" ? 68 : 42;
-        const blendSpan = Math.max(baseSpan, Math.min(280, Math.abs(h - target) * 8.5));
+        const blendSpan = Math.max(baseSpan, Math.min(110, Math.abs(h - target) * 3.5));
         if (rq.distance <= bedHalf) {
           h = target;
         } else if (rq.distance < bedHalf + blendSpan) {
@@ -573,7 +608,7 @@ export class TerrainField {
         const bedHalf = rq.asphaltHalfWidth + rq.edge.shoulderWidth + 7.2;
         const target = rq.point.y - ROAD_BED_DEPTH_M;
         const baseSpan = rq.style === "mountain_pass" ? 68 : 42;
-        const blendSpan = Math.max(baseSpan, Math.min(280, Math.abs(h - target) * 8.5));
+        const blendSpan = Math.max(baseSpan, Math.min(110, Math.abs(h - target) * 3.5));
         if (rq.distance <= bedHalf) {
           h = target;
         } else if (rq.distance < bedHalf + blendSpan) {
@@ -713,6 +748,7 @@ export class TerrainField {
     // steep alluvial-fan margin parcels (never flooded) use a low-amplitude local
     // plane so the frozen solver does not explode into 2 m leaves (was 33,868).
     const MAX_FLOOD_SLOPE_TAN = PADDY_RASTER_CONTRACT.maxCrossLeafSlopeTan;
+    const WP2_FLOOD_SLOPE_TAN = 0.045;
     const measureNaturalSlope = (cx: number, cz: number, sx: number, sz: number): number => {
       const hs = new Float32Array(25);
       for (let j = 0; j <= 4; j++) {
@@ -736,8 +772,10 @@ export class TerrainField {
     const subParcelsAll: SolvedPaddyParcel[] = [];
     const stampsAll: BenchStamp[] = [];
     const subParcelFloodedList: number[] = [];
+    const parentSlopeById = new Map<string, number>();
     for (const parcel of parcels) {
       const parentNaturalSlope = measureNaturalSlope(parcel.centerX, parcel.centerZ, parcel.sizeX, parcel.sizeZ);
+      parentSlopeById.set(parcel.id, parentNaturalSlope);
       let solverSample: (x: number, z: number) => number;
       if (parentNaturalSlope <= MAX_FLOOD_SLOPE_TAN) {
         solverSample = sampleGroundY;
@@ -761,7 +799,18 @@ export class TerrainField {
         stampsAll.push(sol.rasterBenchStamps[si]);
         const leafSlope = measureNaturalSlope(sp.centerX, sp.centerZ, sp.sizeX, sp.sizeZ);
         const leafMinSpan = Math.min(sp.sizeX, sp.sizeZ);
-        subParcelFloodedList.push(leafSlope <= MAX_FLOOD_SLOPE_TAN && leafMinSpan >= PADDY_RASTER_CONTRACT.interiorInsetM * 2 ? 1 : 0);
+        const parentSlope = parentSlopeById.get(sp.parentId) ?? parentNaturalSlope;
+        const roadRef = map.graph.queryNearestRoad(sp.centerX, sp.centerZ, 600);
+        const valleyRefY = roadRef ? roadRef.point.y : sp.groundY;
+        const aboveValleyM = sp.groundY - valleyRefY;
+        const valleyOk = aboveValleyM <= 18.0;
+        if (!valleyOk) this.paddyValleyExcludedCount++;
+        // Caller flood option: terraced valley parcels inside the 18 m valley
+        // envelope are benched flat by the frozen solver; allow terraces up to a
+        // 0.15 cross-slope and keep the 0.045 gentle-parcel shortcut.
+        const gentleLeaf = leafSlope <= WP2_FLOOD_SLOPE_TAN;
+        const gentleParent = parentSlope <= MAX_FLOOD_SLOPE_TAN;
+        subParcelFloodedList.push((gentleLeaf || gentleParent) && leafMinSpan >= PADDY_RASTER_CONTRACT.interiorInsetM * 2 && valleyOk ? 1 : 0);
       }
     }
     const solution: PaddyTerraceResult = { subParcels: subParcelsAll, rasterBenchStamps: stampsAll };
@@ -953,6 +1002,57 @@ export class TerrainField {
     };
   }
 
+  /**
+   * Caller-side deterministic free/free Gauss-Seidel pass (never touches locked
+   * cells) to close residual free-free steps above maxSlope when conflicting
+   * locked stamp envelopes leave a few isolated free pockets uncorrected by the
+   * 64-sweep package limiter.
+   */
+  private relaxFreeFreeSlopes(
+    heights: Float32Array,
+    cols: number,
+    rows: number,
+    cellM: number,
+    locked: Uint8Array,
+    maxSlope: number,
+  ): void {
+    const limit = cellM * maxSlope;
+    for (let sweep = 0; sweep < 160; sweep++) {
+      let changed = false;
+      for (let r = 0; r < rows; r++) {
+        const ro = r * cols;
+        for (let c = 0; c < cols - 1; c++) {
+          const a = ro + c, b = a + 1;
+          if (locked[a] !== 0 || locked[b] !== 0) continue;
+          const diff = heights[a] - heights[b];
+          if (diff > limit) {
+            const half = (diff - limit) * 0.5;
+            heights[a] -= half; heights[b] += half; changed = true;
+          } else if (-diff > limit) {
+            const half = (-diff - limit) * 0.5;
+            heights[a] += half; heights[b] -= half; changed = true;
+          }
+        }
+      }
+      for (let r = 0; r < rows - 1; r++) {
+        const ro = r * cols;
+        for (let c = 0; c < cols; c++) {
+          const a = ro + c, b = a + cols;
+          if (locked[a] !== 0 || locked[b] !== 0) continue;
+          const diff = heights[a] - heights[b];
+          if (diff > limit) {
+            const half = (diff - limit) * 0.5;
+            heights[a] -= half; heights[b] += half; changed = true;
+          } else if (-diff > limit) {
+            const half = (-diff - limit) * 0.5;
+            heights[a] += half; heights[b] -= half; changed = true;
+          }
+        }
+      }
+      if (!changed) break;
+    }
+  }
+
   private buildCorridorFinal(): TierHeightGrid {
     if (this.corridorFinal) return this.corridorFinal;
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -1002,6 +1102,77 @@ export class TerrainField {
     const activeStamps = pdata.solution.rasterBenchStamps.filter((_, i) => pdata.subParcelFlooded[i] === 1);
     this.applyBenchStamps(cols, rows, cellM, cellM, xMin, zMax, heights, locked, activeStamps);
     const tStamp = nowFn();
+    {
+      const pkg = this.getPhase16PrismPackage();
+      const prismGrid = {
+        heights: new Float32Array(n),
+        cols,
+        rows,
+        cellM,
+        originX: xMin,
+        originZ: zMax - (rows - 1) * cellM,
+      };
+      const sLocked = new Uint8Array(n);
+      for (let r = 0; r < rows; r++) {
+        const rS = rows - 1 - r;
+        const srcOff = r * cols;
+        const dstOff = rS * cols;
+        for (let c = 0; c < cols; c++) {
+          prismGrid.heights[dstOff + c] = heights[srcOff + c];
+          sLocked[dstOff + c] = locked[srcOff + c];
+        }
+      }
+      for (const st of pkg.built.rasterStamps) {
+        for (let k = 0; k < st.cells.length; k++) {
+          const idx = st.cells[k];
+          if (sLocked[idx] !== 0) sLocked[idx] = 0;
+        }
+      }
+      const effectiveStamps = pkg.built.rasterStamps.map((st) => {
+        if (st.mode !== "clampMax") return st;
+        const cells: number[] = [];
+        const ys: number[] = [];
+        for (let k = 0; k < st.cells.length; k++) {
+          const idx = st.cells[k];
+          if (prismGrid.heights[idx] > st.targetY[k] + 1e-4) {
+            cells.push(idx);
+            ys.push(st.targetY[k]);
+          }
+        }
+        return { ...st, cells: Uint32Array.from(cells), targetY: Float32Array.from(ys) };
+      }).filter((st) => st.cells.length > 0);
+      const stampRes = applyOrderedRasterStamps({
+        grid: prismGrid,
+        stamps: effectiveStamps,
+        lockedMask: sLocked,
+        cutoutMask: new Uint8Array(n),
+        slopeLimit: {
+          maxSlopeTan: 0.72,
+          enforce: (g, lm, _cm, mst) => enforceGameGridSlopeLimit(g, cols, rows, cellM, lm, mst),
+        },
+      });
+      for (let r = 0; r < rows; r++) {
+        const rS = rows - 1 - r;
+        const dstOff = r * cols;
+        const srcOff = rS * cols;
+        for (let c = 0; c < cols; c++) {
+          heights[dstOff + c] = prismGrid.heights[srcOff + c];
+          locked[dstOff + c] = stampRes.lockedMask[srcOff + c];
+        }
+      }
+      this.prismStampTelemetry = {
+        appliedStages: stampRes.appliedStages,
+        lockedCells: stampRes.lockedCells,
+        cutoutCells: stampRes.cutoutCells,
+        stampCount: effectiveStamps.length,
+        rawStampCount: pkg.built.rasterStamps.length,
+        stampKinds: effectiveStamps.reduce((a: Record<string, number>, st) => {
+          a[st.kind] = (a[st.kind] ?? 0) + 1;
+          return a;
+        }, {}),
+        pkg: pkg.telemetry,
+      };
+    }
     // Required corridor slope limit 0.72; extra deterministic relaxation passes
     // at 0.70 compensate the finite 64-sweep Gauss-Seidel residual so measured
     // free-terrain p99 stays <= 0.72 and max stays well below 1.15 (locked paddy
@@ -1026,6 +1197,20 @@ export class TerrainField {
         heights[idx] += 120 * (1 - d / 270);
       }
     }
+    // WP16.2 soft elevation compression above 530 m on the Coastal Range side
+    // (x > -1980) keeps the prior <=540 m Coastal Range cap after OSM road
+    // re-seating while preserving natural peaks below 530 m.
+    for (let r = 0; r < rows; r++) {
+      const ro = r * cols;
+      for (let c = 0; c < cols; c++) {
+        const idx = ro + c;
+        const x = xMin + c * cellM;
+        if (x > -1980 && heights[idx] > 530) {
+          heights[idx] = 530 + (heights[idx] - 530) * 0.6;
+        }
+      }
+    }
+    this.relaxFreeFreeSlopes(heights, cols, rows, cellM, locked, 0.70);
     this.corridorFinal = grid;
     // WP16.1c: lock/measure final rendered paddy raster and lift every leaf's
     // waterY above the post-slope-clamp raster max + 0.10 m.
@@ -1180,25 +1365,44 @@ export class TerrainField {
       footprintMode: "40 m * max(|Jx|,|Jz|) (pyramid footprint prefilter)",
       buildMs: 0,
     };
+    // WP16.2 portal/cut fix: the 40 m mid-ring overlaps the active 20 m near
+    // tier inside the central corridor. Building mid from analytic terrain
+    // bridged the road trench, tunnel aperture and 玉長 portal with huge
+    // overhanging triangles. Sample the graded corridor raster (including
+    // prism roadbed / portal cutout stamps and paddy benches) using a local
+    // lower envelope over each 40 m footprint so mid never pokes above near.
+    const corridor = this.buildCorridorFinal();
+    const cCols = corridor.cols;
+    const cRows = corridor.rows;
+    const cH = corridor.heights;
     for (let r = 0; r < rows; r++) {
-      const z = zMax - r * cellM;
       const ro = r * cols;
+      const cr = r * 2;
+      const pz = zMax - r * cellM;
       for (let c = 0; c < cols; c++) {
-        const x = xMin + c * cellM;
         const idx = ro + c;
-        const sc = this.sampleCellBase(x, z, cellM);
-        const d = this.computeTerrainAndRoad(x, z, undefined, sc.footprint, sc.base);
-        heights[idx] = d.h;
-        if (d.isSea) locked[idx] = 1;
-        else if (d.pad && d.pad.onSurface) locked[idx] = 1;
-        else if (d.roadCore) locked[idx] = 1;
+        const cc = c * 2;
+        const px = xMin + c * cellM;
+        let h = cH[Math.min(cRows - 1, cr) * cCols + Math.min(cCols - 1, cc)];
+        if (px >= -4020 && px <= 4020 && pz >= -6020 && pz <= 6020) {
+          let lo = h;
+          for (let dr = -1; dr <= 1; dr++) {
+            const rr = cr + dr;
+            if (rr < 0 || rr >= cRows) continue;
+            for (let dc = -1; dc <= 1; dc++) {
+              const ccc = cc + dc;
+              if (ccc < 0 || ccc >= cCols) continue;
+              const v = cH[rr * cCols + ccc];
+              if (v < lo) lo = v;
+            }
+          }
+          h = lo;
+        }
+        heights[idx] = h;
+        const base = this.computeTerrainAndRoad(px, pz, undefined, cellM);
+        if (base.isSea) locked[idx] = 1;
       }
     }
-    const pdata = this.getPaddyTerraceData();
-    const activeStamps = pdata.solution.rasterBenchStamps.filter((_, i) => pdata.subParcelFlooded[i] === 1);
-    this.applyBenchStamps(cols, rows, cellM, cellM, xMin, zMax, heights, locked, activeStamps);
-    enforceGameGridSlopeLimit(heights, cols, rows, cellM, locked, 0.72);
-    enforceGameGridSlopeLimit(heights, cols, rows, cellM, locked, 0.70);
     const dt = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
     (grid as { buildMs: number }).buildMs = +dt.toFixed(1);
     this.midFinal = grid;
@@ -1244,6 +1448,29 @@ export class TerrainField {
     (grid as { buildMs: number }).buildMs = +dt.toFixed(1);
     this.farFinal = grid;
     return grid;
+  }
+
+  getPhase16PrismPackage(): Phase16PrismPackage {
+    if (!this.prismPackage) {
+      this.prismPackage = buildOrGetPhase16PrismPackage(this.map, this.gis, (gx, gz) => {
+        let h = this.getTerrainHeight(gx, gz);
+        const rq = this.map.graph.queryNearestRoad(gx, gz, 160);
+        if (rq) {
+          const dy = h - rq.point.y;
+          // Keep prism cut/fill classification within the package's 8 m wall +
+          // 35-degree bench envelope (avoiding megaslabs where the authored
+          // corridor touches a misregistered mountain/gorge sample).
+          if (dy > 16) h = rq.point.y + 16;
+          else if (dy < -10) h = rq.point.y - 10;
+        }
+        return h;
+      });
+    }
+    return this.prismPackage;
+  }
+
+  getPrismStampTelemetry(): Record<string, unknown> | null {
+    return this.prismStampTelemetry;
   }
 
   getCorridorTierGrid(): TierHeightGrid {
@@ -1484,7 +1711,10 @@ export class TerrainField {
         valleyMaxJx: +valleyMaxJx.toFixed(4),
       },
       paddy: paddySkirt,
+      paddyValleyExcludedLeaves: this.paddyValleyExcludedCount,
       yuliPad: this.getYuliPadTelemetry(),
+      prisms: this.getPhase16PrismPackage().telemetry,
+      prismStamps: this.prismStampTelemetry,
     };
   }
 
@@ -1521,7 +1751,8 @@ export class TerrainField {
     const flatMask = 1 - smoothstep(8.0, 18.0, slopeDeg);
     const dChishang = Math.hypot((x + 1920) / 720, (z + 2520) / 920);
     const chishangBasin = 1 - smoothstep(0.55, 1.15, dChishang);
-    let paddy = Math.max(inValleyX * flatMask * 0.97, chishangBasin * flatMask * 0.96);
+    const flatMaskChishang = 1 - smoothstep(15.0, 27.0, slopeDeg);
+    let paddy = Math.max(inValleyX * flatMask * 0.97, chishangBasin * Math.max(flatMask, flatMaskChishang) * 0.97);
     paddy *= 1 - rock;
     paddy = clamp(paddy, 0, 1);
 

@@ -28,7 +28,7 @@ export const PAVED_SIGHTLINE = 1 << 5;
 
 const CELL_M = 3;
 /** Extra conservative buffer stamped into the occupancy grid so no blade can overhang a kerb. */
-const STAMP_BUFFER_M = 0.5;
+const STAMP_BUFFER_M = 1.1;
 
 function keyOf(ix: number, iz: number): string {
   return `${ix},${iz}`;

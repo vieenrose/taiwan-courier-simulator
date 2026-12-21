@@ -6,7 +6,8 @@ import {
   type RoadRouteCode,
 } from "./roadGraph";
 import type { Vec3 } from "../engine/coords";
-import { getGameGisRegistration } from "../geo/gisRegistration";
+import { bindGameGisRegistration, getGameGisRegistration } from "../geo/gisRegistration";
+import { reseatRoadGraphWithOsmProfiles, type ReseatDepotAnchor } from "./roadReseat";
 
 export interface TownZoneDef {
   readonly id: string;
@@ -100,6 +101,8 @@ export interface EastTaiwanMapData {
   readonly fourWayHubs: readonly FourWayHubDef[];
   /** Analytical baseline coastline X(z) immediately east (+X) of 台11線. */
   readonly coastXAtZ: (z: number) => number;
+  /** Phase 16 WP16.2 re-seat diagnostics. */
+  readonly reseatTelemetry?: Record<string, unknown>;
   /** Tunnel portal aperture boxes used for clean heightfield cutout & clearance verification. */
   readonly tunnelPortals: readonly {
     readonly id: string;
@@ -656,7 +659,39 @@ let cachedMap: EastTaiwanMapData | null = null;
 export function getEastTaiwanMap(): EastTaiwanMapData {
   if (cachedMap) return cachedMap;
 
-  const graph = new RoadGraph(NODE_INPUTS, EDGE_INPUTS);
+  const baseGraph = new RoadGraph(NODE_INPUTS, EDGE_INPUTS);
+  // Phase 16 WP16.1b/WP16.2: the GIS registration transform is anchored once on the
+  // authored base graph so the 13.6x13.4 km compressed game frame, DTM pyramid
+  // projection, coastline and lateral Jacobian caps remain stable when the road
+  // graph is re-seated onto the solved OSM profiles below.
+  const baseReg = getGameGisRegistration(baseGraph);
+
+  // Compute authored depot anchor coordinates/heights (repo real coordinates/heights).
+  const baseDepotAnchors: ReseatDepotAnchor[] = DEPOT_SPECS.map((spec) => {
+    const edge = baseGraph.getEdge(spec.edgeId)!;
+    const samp = baseGraph.sampleEdgeAtS(edge, spec.edgeS);
+    return {
+      id: spec.id,
+      edgeId: spec.edgeId,
+      edgeS: spec.edgeS,
+      roadPoint: { x: samp.x, y: samp.y, z: samp.z },
+      elevation: samp.y,
+      corridor: spec.corridor,
+    };
+  });
+
+  let graph = baseGraph;
+  let reseatTelemetry: Record<string, unknown> = { applied: false };
+  try {
+    const reseated = reseatRoadGraphWithOsmProfiles(baseGraph, NODE_INPUTS, EDGE_INPUTS, baseDepotAnchors, baseReg);
+    graph = reseated.graph;
+    bindGameGisRegistration(graph, baseReg);
+    reseatTelemetry = { ...reseated.telemetry, solved: reseated.solved?.telemetry ?? null };
+  } catch (err) {
+    // Assets unavailable outside browser/test boot: keep the authored graph (legacy tests).
+    if (typeof console !== "undefined") console.warn("[TTS] WP16.2 OSM road reseat unavailable:", (err as Error)?.message ?? err);
+    bindGameGisRegistration(graph, baseReg);
+  }
 
   // Phase 16 WP16.1: coastline now comes from the real OSM natural=coastline
   // surf_polyline transformed into game corridor space by the GIS registration
@@ -884,6 +919,7 @@ export function getEastTaiwanMap(): EastTaiwanMapData {
     nightMarketSites,
     fourWayHubs,
     coastXAtZ,
+    reseatTelemetry,
     tunnelPortals,
   };
   return cachedMap;
