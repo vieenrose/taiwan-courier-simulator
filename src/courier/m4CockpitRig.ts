@@ -86,6 +86,7 @@ export class M4CockpitRig {
   private readonly mirrorProxyMeshes: Mesh[] = [];
 
   private wiperState: WiperWetnessState = createInitialWiperState();
+  private lasttelemetryPeakWiperRad = 0;
   private lastTelemetry: CockpitTelemetryState | null = null;
   private mirrorAccum = 0;
   private rainAccum = 0;
@@ -105,31 +106,31 @@ export class M4CockpitRig {
 
     const cabParts: Mesh[] = [];
 
-    // Main molded dashboard cowling spanning full cab width
+    // Main molded dashboard cowling spanning full cab width (front edge at z=0.52 behind cluster/GPS!)
     const dash = MeshBuilder.CreateBox("m4_dash", { width: 1.72, height: 0.36, depth: 0.56 }, scene);
-    dash.position.set(0.32, -0.34, 0.72);
+    dash.position.set(0.32, -0.36, 0.80);
     this.atlas.applyUv(dash, "cab_dash_grain");
     cabParts.push(dash);
 
-    // Upper instrument binnacle hood over gauge dials
-    const hood = MeshBuilder.CreateBox("m4_hood", { width: 0.62, height: 0.14, depth: 0.30 }, scene);
-    hood.position.set(0.0, -0.14, 0.62);
+    // Upper instrument binnacle hood over gauge dials (compact eyebrow so dials stay unobstructed!)
+    const hood = MeshBuilder.CreateBox("m4_hood", { width: 0.56, height: 0.045, depth: 0.16 }, scene);
+    hood.position.set(0.0, -0.055, 0.55);
     this.atlas.applyUv(hood, "cab_dash_grain");
     cabParts.push(hood);
 
-    // Backlit LHD instrument cluster (`km/h`, `RPM`, `D3`, signals)
-    const cluster = MeshBuilder.CreateBox("m4_cluster", { width: 0.44, height: 0.21, depth: 0.03 }, scene);
-    cluster.position.set(0.0, -0.21, 0.54);
-    cluster.rotation.x = 0.18;
-    this.atlas.applyUvFrontZ(cluster, "cab_cluster_gauges", 0.44, 0.21);
+    // Backlit LHD instrument cluster (`km/h`, `RPM`, `D3`, signals) — proud of dash!
+    const cluster = MeshBuilder.CreateBox("m4_cluster", { width: 0.46, height: 0.19, depth: 0.03 }, scene);
+    cluster.position.set(0.0, -0.155, 0.49);
+    cluster.rotation.x = 0.06;
+    this.atlas.applyUvFrontZ(cluster, "cab_cluster_gauges", 0.46, 0.19);
     cabParts.push(cluster);
 
-    // Mini East-Taiwan GPS navigation screen on center console
-    const gps = MeshBuilder.CreateBox("m4_gps", { width: 0.24, height: 0.17, depth: 0.03 }, scene);
-    gps.position.set(0.46, -0.19, 0.58);
-    gps.rotation.x = 0.12;
-    gps.rotation.y = -0.26;
-    this.atlas.applyUvFrontZ(gps, "gps_mini_map", 0.24, 0.17);
+    // Mini East-Taiwan GPS navigation screen on center console — proud of dash!
+    const gps = MeshBuilder.CreateBox("m4_gps", { width: 0.28, height: 0.19, depth: 0.03 }, scene);
+    gps.position.set(0.45, -0.150, 0.495);
+    gps.rotation.x = 0.06;
+    gps.rotation.y = -0.18;
+    this.atlas.applyUvFrontZ(gps, "gps_mini_map", 0.28, 0.19);
     cabParts.push(gps);
 
     // Left & right raked A-pillars framing the windshield
@@ -183,6 +184,7 @@ export class M4CockpitRig {
     swParts.push(rim);
     const hub = MeshBuilder.CreateCylinder("m4_swHub", { diameter: 0.13, height: 0.04, tessellation: 16 }, scene);
     hub.rotation.x = Math.PI / 2;
+    hub.rotation.z = Math.PI; // orient 山貓 emblem upright facing driver!
     this.atlas.applyUv(hub, "steering_hub_emblem");
     swParts.push(hub);
     for (const ang of [Math.PI, -0.35, Math.PI + 0.35] as const) {
@@ -429,6 +431,10 @@ export class M4CockpitRig {
     return this.active;
   }
 
+  getMaxWiperBladeAngleRad(): number {
+    return Math.max(this.lasttelemetryPeakWiperRad, this.wiperState.bladeAngleRad);
+  }
+
   getMirrorRttActiveDraws(): number {
     if (!this.active || !this.cab1pRoot.isEnabled()) return 0;
     return this.mirrorRtt.renderList?.length ?? 0;
@@ -453,6 +459,9 @@ export class M4CockpitRig {
       input.rainIntensity01,
       input.dtSec,
     );
+    if (this.wiperState.bladeAngleRad > this.lasttelemetryPeakWiperRad) {
+      this.lasttelemetryPeakWiperRad = this.wiperState.bladeAngleRad;
+    }
     const cullExteriorCargo = shouldCullExteriorCargoIn1p(input.perspective, input.tierId);
     this.active = input.perspective === "cockpit_1p";
 
@@ -544,6 +553,9 @@ export class M4CockpitRig {
     this.wiperState = createInitialWiperState();
     this.wiperState = { ...this.wiperState, windshieldWetness01: wetness01 };
     this.wiperState = stepWiperAndWetness(this.wiperState, mode, 0.9, 0.28);
+    if (this.wiperState.bladeAngleRad > this.lasttelemetryPeakWiperRad) {
+      this.lasttelemetryPeakWiperRad = this.wiperState.bladeAngleRad;
+    }
     this.wiperLeftPivot.rotation.z = this.wiperState.bladeAngleRad;
     this.wiperRightPivot.rotation.z = this.wiperState.bladeAngleRad;
     this.raindropGlassMesh.setEnabled(true);

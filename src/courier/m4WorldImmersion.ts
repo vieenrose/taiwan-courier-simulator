@@ -117,6 +117,7 @@ export class M4WorldImmersionSystem {
   lastSample: DiurnalLightingSample;
   lastProximity: LandmarkProximityResult;
   lastNpcStates: readonly NpcMicroInteractionState[] = [];
+  maxCvsDoorAperture01 = 0;
   private elapsedSec = 0;
   private lastAmbientCue: string | null = null;
   private readonly getGroundY: (x: number, z: number) => number;
@@ -246,8 +247,8 @@ export class M4WorldImmersionSystem {
     craneLh.material = this.atlas.material;
     craneLh.parent = node;
 
-    // Draw 4: Warm glowing lighthouse beacon lamp
-    const beacon = MeshBuilder.CreateSphere("hp_lhBeacon", { diameter: 2.4, segments: 10 }, this.scene);
+    // Draw 4: Warm glowing lighthouse beacon lamp (prominent lantern room ring!)
+    const beacon = MeshBuilder.CreateSphere("hp_lhBeacon", { diameter: 3.1, segments: 10 }, this.scene);
     beacon.position.set(24.0, 16.9, 10.0);
     beacon.material = glowMat;
     beacon.parent = node;
@@ -333,7 +334,7 @@ export class M4WorldImmersionSystem {
     const baseY = Math.max(1.5, this.getGroundY(spec.centerXZ.x, spec.centerXZ.z));
     node.position.set(spec.centerXZ.x, baseY, spec.centerXZ.z);
 
-    // Draw 1: Concrete seawall pier deck + covered cold-chain fish auction roof
+    // Draw 1: Concrete seawall pier deck + covered cold-chain fish auction roof + seafood totes
     const dockParts: Mesh[] = [];
     const deck = vtx(MeshBuilder.CreateBox("cg_deck", { width: 58, height: 2.0, depth: 34 }, this.scene), "#CBD5E1");
     deck.position.set(0, -0.4, 0);
@@ -341,6 +342,19 @@ export class M4WorldImmersionSystem {
     const roof = vtx(MeshBuilder.CreateBox("cg_roof", { width: 26, height: 0.55, depth: 14 }, this.scene), "#0369A1");
     roof.position.set(-8, 5.8, -4);
     dockParts.push(roof);
+    const fascia = vtx(MeshBuilder.CreateBox("cg_fascia", { width: 26.4, height: 0.45, depth: 14.4 }, this.scene), "#E0F2FE");
+    fascia.position.set(-8, 5.45, -4);
+    dockParts.push(fascia);
+    for (let rx = -20; rx <= 4; rx += 2.4) {
+      const rib = vtx(MeshBuilder.CreateBox(`cg_rib_${rx}`, { width: 0.28, height: 0.14, depth: 14.0 }, this.scene), "#0284C7");
+      rib.position.set(rx, 6.12, -4);
+      dockParts.push(rib);
+    }
+    for (const [tx, tz] of [[-12, -2], [-10.2, -2], [-11, -4.5], [-4, -2], [-2.2, -2]] as const) {
+      const tote = vtx(MeshBuilder.CreateBox(`cg_tote_${tx}_${tz}`, { width: 1.4, height: 0.9, depth: 1.1 }, this.scene), "#7DD3FC");
+      tote.position.set(tx, 1.05, tz);
+      dockParts.push(tote);
+    }
     for (const px of [-20, -8, 4] as const) {
       for (const pz of [-10, 2] as const) {
         const col = vtx(MeshBuilder.CreateBox(`cg_col_${px}_${pz}`, { width: 0.55, height: 5.8, depth: 0.55 }, this.scene), "#64748B");
@@ -543,6 +557,11 @@ export class M4WorldImmersionSystem {
       this.elapsedSec,
     );
     this.lastNpcStates = npcStates;
+    for (const st of npcStates) {
+      if (st.cvsDoorAperture01 > this.maxCvsDoorAperture01) {
+        this.maxCvsDoorAperture01 = st.cvsDoorAperture01;
+      }
+    }
 
     return { proximity: prox, npcStates };
   }

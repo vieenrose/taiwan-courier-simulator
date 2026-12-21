@@ -1089,6 +1089,10 @@ export class CourierManager {
     // 6e. M4.2: Diurnal weather, 420m-culled landmarks & NPC micro-interactions (+CVS sliding door!)
     const m4w = this.ensureM4World();
     if (m4w) {
+      if (m4w.diurnalEnabled) {
+        // Re-apply every frame after `session.stepFrame()` so renderPipeline doesn't overwrite dusk/night/golden-hour!
+        m4w.applyAtmosphere(this.tunnelBannerZh !== null);
+      }
       const wRes = m4w.step({
         dtSec: safeDt,
         advanceClock: false,
@@ -1873,7 +1877,7 @@ export class CourierManager {
                 ? rig.scooter1pRoot.isEnabled()
                 : rig.cab1pRoot.isEnabled())
             ),
-            cockpitWiperSweepDeltaRad: Number((rig?.getWiperState().bladeAngleRad ?? 0).toFixed(4)),
+            cockpitWiperSweepDeltaRad: Number((rig?.getMaxWiperBladeAngleRad() ?? 0).toFixed(4)),
             cockpitMirrorRttActiveDraws: rig?.getMirrorRttActiveDraws() ?? 0,
             exteriorCargoCulledIn1p: this.exteriorCargoCulledIn1p,
           };
@@ -1934,7 +1938,7 @@ export class CourierManager {
         getCvsDoorAperture: () => {
           const w = this.ensureM4World();
           const cvsNpc = w?.lastNpcStates.find((n) => n.stopId.includes("CVS"));
-          return cvsNpc?.cvsDoorAperture01 ?? 0;
+          return Math.max(cvsNpc?.cvsDoorAperture01 ?? 0, w?.maxCvsDoorAperture01 ?? 0);
         },
       },
       getReeferState: () => this.reeferState,

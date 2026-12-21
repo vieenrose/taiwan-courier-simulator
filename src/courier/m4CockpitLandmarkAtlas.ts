@@ -291,12 +291,23 @@ function paintM4Atlas(tex: DynamicTexture): void {
   ctx.fillStyle = "#3B4652";
   ctx.fillRect(256, 256, 256, 10);
 
-  // 6. Mirror housing [512..768, 256..384]
-  ctx.fillStyle = "#1C242C";
-  ctx.fillRect(512, 256, 256, 128);
-  ctx.strokeStyle = "#94A3B8";
-  ctx.lineWidth = 6;
-  ctx.strokeRect(522, 266, 236, 108);
+  // 6. Mirror housing + reflective sky-silver glass [512..768, 256..384]
+  {
+    ctx.save();
+    ctx.translate(512, 256);
+    ctx.fillStyle = "#1C242C";
+    ctx.fillRect(0, 0, 256, 128);
+    const mg = ctx.createLinearGradient(0, 0, 256, 128);
+    mg.addColorStop(0, "#CBE4F6");
+    mg.addColorStop(0.55, "#8AB4D0");
+    mg.addColorStop(1, "#4E6F88");
+    ctx.fillStyle = mg;
+    ctx.fillRect(14, 14, 228, 100);
+    ctx.strokeStyle = "#CBD5E1";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(10, 10, 236, 108);
+    ctx.restore();
+  }
 
   // 7. GPS Mini-Map [768..1024, 256..512]
   {
