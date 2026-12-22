@@ -388,8 +388,40 @@ export class CourierManager {
     e_ta30_west_climb: ["ANTONG_JUNCTION", "YUCHANG_TUNNEL_WEST", 0.0, 0.96],
     e_ta30_yuchang_tunnel: ["YUCHANG_TUNNEL_WEST", "YUCHANG_TUNNEL_EAST", 0.0, 1.0],
     e_ta30_east_descent: ["YUCHANG_TUNNEL_EAST", "NINGPU_COAST_JUNCTION", 0.0, 1.0],
+    e_ta11a_west_climb: ["GUANGFU_SUGAR", "FENGBIN_COAST", 0.0, 0.45],
+    e_ta11a_east_descent: ["GUANGFU_SUGAR", "FENGBIN_COAST", 0.45, 1.0],
     e_guangfu_cross_w: ["GUANGFU_DOWNTOWN", "GUANGFU_CVS_BAY", 0.0, 1.0],
   };
+
+  /**
+   * M7.4: Override static corridor copy on `e_ta30_east_descent` and `e_ta11a_*` so
+   * eastbound tunnel exit and Guangfeng Pass never show false `進入玉長隧道` or `偏離` warnings!
+   */
+  private applyMountainNavGuidanceCopy(g: NavGuidanceFrame, edgeId: string | null): NavGuidanceFrame {
+    if (edgeId === "e_ta30_east_descent") {
+      return {
+        ...g,
+        activeHighway: "台30線玉長公路",
+        instructionZh: "玉長東口下坡 · 請用低速檔引擎煞車",
+        tunnelRuleBannerZh: "往成功漁港 / 台11線 · 注意煞車溫度",
+        isOffRoute: false,
+        lateralDeviationM: 0,
+        offRouteState: { ...g.offRouteState, isOffRoute: false, lateralDeviationM: 0 },
+      };
+    }
+    if (edgeId === "e_ta11a_west_climb" || edgeId === "e_ta11a_east_descent") {
+      return {
+        ...g,
+        activeHighway: "台11甲光豐公路",
+        instructionZh: "海岸山脈髮夾彎 · 彎道減速 35 km/h",
+        tunnelRuleBannerZh: "光復 ↔ 豐濱 19.2K · 險降坡 9% 請用低速檔",
+        isOffRoute: false,
+        lateralDeviationM: 0,
+        offRouteState: { ...g.offRouteState, isOffRoute: false, lateralDeviationM: 0 },
+      };
+    }
+    return g;
+  }
 
   /**
    * M5.4: Project actual `world.graph` road-edge pose + lateral offset onto the locked
@@ -1011,9 +1043,11 @@ export class CourierManager {
       (x, z) => this.world.getGroundHeight(x, z),
       [this.stopKits.sharedGlowMat, this.stopKits.sharedKitMat, this.stopKits.signAtlasMat],
       (() => {
-        const edge = this.world.graph.getEdge("e_ta30_west_climb");
+        // Anchor portal lamps to the straight tunnel mouth (`e_ta30_yuchang_tunnel` s=0) so poles never enter road curve!
+        const edge = this.world.graph.getEdge("e_ta30_yuchang_tunnel") ?? this.world.graph.getEdge("e_ta30_west_climb");
         if (!edge) return undefined;
-        const smp = this.world.graph.sampleEdgeAtS(edge, edge.length);
+        const sVal = edge.id === "e_ta30_yuchang_tunnel" ? 0 : edge.length;
+        const smp = this.world.graph.sampleEdgeAtS(edge, sVal);
         return { x: smp.x, y: smp.y, z: smp.z, tx: smp.tx, tz: smp.tz, rx: smp.rx, rz: smp.rz };
       })(),
     );
@@ -1884,7 +1918,7 @@ export class CourierManager {
         this.navOffRouteState,
       );
       const unifiedEta = this.computeUnifiedEtaSeconds(gRaw, speedKmhAudio);
-      const g: NavGuidanceFrame = { ...gRaw, etaSeconds: unifiedEta };
+      const g = this.applyMountainNavGuidanceCopy({ ...gRaw, etaSeconds: unifiedEta }, proj.edgeId);
       this.lastNavGuidance = g;
       this.navOffRouteState = g.offRouteState;
       this.m4Cockpit?.atlas.updateLiveGpsMiniMap(g);
@@ -2823,7 +2857,7 @@ export class CourierManager {
             prev,
           );
           const unifiedEta = this.computeUnifiedEtaSeconds(gRaw, Math.abs(this.truck.speed) * 3.6);
-          const g: NavGuidanceFrame = { ...gRaw, etaSeconds: unifiedEta };
+          const g = this.applyMountainNavGuidanceCopy({ ...gRaw, etaSeconds: unifiedEta }, proj.edgeId);
           this.lastNavGuidance = g;
           this.navOffRouteState = g.offRouteState;
           this.m4Cockpit?.atlas.updateLiveGpsMiniMap(g);

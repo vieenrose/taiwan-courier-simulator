@@ -218,7 +218,7 @@ export class M7MountainCrossingsCraft {
         trimParts.push(alcove);
 
         const plaque = MeshBuilder.CreateBox(`m7_bPlq_${dist}`, { width: 1.9, height: 0.72, depth: 0.08 }, this.scene);
-        plaque.position.set(smp.x - smp.rx * 4.95, smp.y + 3.0, smp.z - smp.rz * 4.95);
+        plaque.position.set(smp.x - smp.rx * 4.55 + smp.tx * 5.5, smp.y + 3.05, smp.z - smp.rz * 4.55 + smp.tz * 5.5);
         plaque.rotation.y = yaw + Math.PI * 0.5;
         applyUvRect(plaque, ...M7_UV.yuchangBore1200m, 1.9, 0.72, true);
         signParts.push(plaque);
@@ -265,65 +265,62 @@ export class M7MountainCrossingsCraft {
     const trimParts: Mesh[] = [];
     const signParts: Mesh[] = [];
 
-    // Tall steel portal gantry frame cleanly AHEAD of WP16 arch (`z = -16.5`, truss at y = 7.15 m!)
-    for (const sx of [-6.4, 6.4] as const) {
+    // Tall steel portal gantry frame cleanly AHEAD of WP16 arch (`z = -16.5`, truss at y = 7.45 m!)
+    for (const sx of [-6.8, 6.8] as const) {
       const leg = vtx(
-        MeshBuilder.CreateBox(`${name}_leg_${sx}`, { width: 0.48, height: 7.7, depth: 0.48 }, this.scene),
+        MeshBuilder.CreateBox(`${name}_leg_${sx}`, { width: 0.48, height: 7.9, depth: 0.48 }, this.scene),
         "#475569",
       );
-      leg.position.set(sx, 3.85, -16.5);
+      leg.position.set(sx, 3.95, -16.5);
       trimParts.push(leg);
     }
     const truss = vtx(
-      MeshBuilder.CreateBox(`${name}_truss`, { width: 13.4, height: 0.44, depth: 0.44 }, this.scene),
+      MeshBuilder.CreateBox(`${name}_truss`, { width: 14.2, height: 0.44, depth: 0.44 }, this.scene),
       "#475569",
     );
-    truss.position.set(0, 7.25, -16.5);
+    truss.position.set(0, 7.45, -16.5);
     trimParts.push(truss);
 
-    // Subtle shoulder barrier wing curbs framing the portal apron
-    for (const sx of [-5.8, 5.8] as const) {
-      const wing = vtx(
-        MeshBuilder.CreateBox(`${name}_wing_${sx}`, { width: 0.65, height: 1.4, depth: 12.0 }, this.scene),
-        "#CBD5E1",
-      );
-      wing.position.set(sx, 0.7, -9.5);
-      trimParts.push(wing);
-    }
-
     // Overhead MOTC Tunnel Name / Rules Gantry Fascia (facing approaching drivers at -Z!)
-    const fascia = MeshBuilder.CreateBox(`${name}_fascia`, { width: 10.6, height: 1.85, depth: 0.16 }, this.scene);
-    fascia.position.set(0, 6.95, -16.78);
-    applyUvRect(fascia, ...M7_UV.yuchangPortal, 10.6, 1.85, true);
+    const fascia = MeshBuilder.CreateBox(`${name}_fascia`, { width: 10.8, height: 1.88, depth: 0.16 }, this.scene);
+    fascia.position.set(0, 7.15, -16.78);
+    applyUvRect(fascia, ...M7_UV.yuchangPortal, 10.8, 1.88, true);
     signParts.push(fascia);
 
-    // Roadside compliance warning plaque on outer embankment shoulder (`x = 5.65`, clear of road apron!)
-    const sidePost = vtx(
-      MeshBuilder.CreateCylinder(`${name}_wPost`, { diameter: 0.14, height: 3.1, tessellation: 8 }, this.scene),
-      "#475569",
-    );
-    sidePost.position.set(5.65, 1.55, -20.5);
-    trimParts.push(sidePost);
+    if (!isWest) {
+      // Shoulder wing curbs & steep-grade sign on East exit (avoid duplicating portal fascia on West approach!)
+      for (const sx of [-5.8, 5.8] as const) {
+        const wing = vtx(
+          MeshBuilder.CreateBox(`${name}_wing_${sx}`, { width: 0.65, height: 1.4, depth: 12.0 }, this.scene),
+          "#CBD5E1",
+        );
+        wing.position.set(sx, 0.7, -9.5);
+        trimParts.push(wing);
+      }
+      const sidePost = vtx(
+        MeshBuilder.CreateCylinder(`${name}_wPost`, { diameter: 0.14, height: 3.1, tessellation: 8 }, this.scene),
+        "#475569",
+      );
+      sidePost.position.set(5.65, 1.55, -20.5);
+      trimParts.push(sidePost);
 
-    const warnPlaque = MeshBuilder.CreateBox(`${name}_warn`, { width: 2.8, height: 0.92, depth: 0.08 }, this.scene);
-    warnPlaque.position.set(5.65, 2.75, -20.6);
-    const warnUv: readonly [number, number, number, number] = isWest
-      ? M7_UV.yuchangPortal
-      : M7_UV.steepGrade9Pct;
-    applyUvRect(warnPlaque, warnUv[0], warnUv[1], warnUv[2], warnUv[3], 2.8, 0.92, true);
-    signParts.push(warnPlaque);
+      const warnPlaque = MeshBuilder.CreateBox(`${name}_warn`, { width: 2.8, height: 0.92, depth: 0.08 }, this.scene);
+      warnPlaque.position.set(5.65, 2.75, -20.6);
+      applyUvRect(warnPlaque, ...M7_UV.steepGrade9Pct, 2.8, 0.92, true);
+      signParts.push(warnPlaque);
+    }
 
-    // SOS emergency cabinet beacon on portal entrance shoulder
+    // SOS emergency cabinet tucked cleanly OUTSIDE the road shoulder (`x = -7.35`)
     const sosBox = vtx(
       MeshBuilder.CreateBox(`${name}_sos`, { width: 0.52, height: 1.9, depth: 0.44 }, this.scene),
       "#F97316",
     );
-    sosBox.position.set(-5.35, 0.95, -8.5);
+    sosBox.position.set(-7.35, 0.95, -16.5);
     trimParts.push(sosBox);
 
     // Warm sodium-amber overhead portal beacon strip (shares `sharedGlowMat`, +0 mats!)
     const beacon = MeshBuilder.CreateBox(`${name}_glow`, { width: 7.4, height: 0.18, depth: 0.22 }, this.scene);
-    beacon.position.set(0, 5.82, -16.5);
+    beacon.position.set(0, 6.02, -16.5);
     beacon.material = this.sharedGlowMat;
     beacon.isPickable = false;
     beacon.parent = node;
@@ -355,21 +352,24 @@ export class M7MountainCrossingsCraft {
     const p = new Vector3();
     const m = new Matrix();
 
-    // Place red/white MOTC curve chevrons along the descent hairpins (single thin-instanced draw!)
-    for (let frac = 0.12; frac <= 0.88; frac += 0.032) {
+    // Place crisp upright red/white MOTC curve chevrons along the descent hairpins (single thin-instanced draw!)
+    for (let frac = 0.12; frac <= 0.88; frac += 0.008) {
       const smp = world.graph.sampleEdgeAtS(edge, edge.length * frac);
       const yaw = Math.atan2(smp.tx, smp.tz);
-      p.set(smp.x - smp.rx * 4.95, smp.y + 1.15, smp.z - smp.rz * 4.95);
-      Quaternion.RotationYawPitchRollToRef(yaw + Math.PI, 0, 0, q);
+      p.set(smp.x - smp.rx * 4.75, smp.y + 1.25, smp.z - smp.rz * 4.75);
+      Quaternion.RotationYawPitchRollToRef(yaw, 0, 0, q);
       Matrix.ComposeToRef(s, q, p, m);
       chevMatrices.push(...m.asArray());
     }
 
-    // Hero signage cluster near `frac = 0.42`: `險降坡 9%`, `彎道減速 35 km/h`, `台11甲 10K`, guardrail bay
+    // Hero signage cluster cleanly visible in mid-foreground around `frac = 0.376..0.386`
     const signsToPlace: readonly [number, number, readonly [number, number, number, number], number, number][] = [
-      [0.39, 4.95, M7_UV.steepGrade9Pct, 2.7, 0.92],
-      [0.415, -4.95, M7_UV.curveSlow35, 2.7, 0.92],
-      [0.435, 4.85, M7_UV.ta11aMilestone10k, 1.35, 0.56],
+      [0.376, 5.45, M7_UV.steepGrade9Pct, 2.8, 0.98],
+      [0.382, -4.75, M7_UV.curveSlow35, 2.7, 0.94],
+      [0.386, 5.20, M7_UV.ta11aMilestone10k, 1.55, 0.64],
+      [0.54, 5.45, M7_UV.steepGrade9Pct, 2.8, 0.98],
+      [0.548, -4.75, M7_UV.curveSlow35, 2.7, 0.94],
+      [0.554, 5.20, M7_UV.ta11aMilestone10k, 1.55, 0.64],
     ];
     for (const [frac, lat, uv, w, h] of signsToPlace) {
       const smp = world.graph.sampleEdgeAtS(edge, edge.length * frac);
@@ -377,14 +377,14 @@ export class M7MountainCrossingsCraft {
       const sx = smp.x + smp.rx * lat;
       const sz = smp.z + smp.rz * lat;
       const post = vtx(
-        MeshBuilder.CreateCylinder(`m7_t11aPost_${frac}`, { diameter: 0.13, height: 2.9, tessellation: 8 }, this.scene),
+        MeshBuilder.CreateCylinder(`m7_t11aPost_${frac}`, { diameter: 0.14, height: 3.4, tessellation: 8 }, this.scene),
         "#475569",
       );
-      post.position.set(sx, smp.y + 1.45, sz);
+      post.position.set(sx, smp.y + 1.7, sz);
       trimParts.push(post);
 
       const board = MeshBuilder.CreateBox(`m7_t11aSign_${frac}`, { width: w, height: h, depth: 0.08 }, this.scene);
-      board.position.set(sx - smp.tx * 0.08, smp.y + 2.55, sz - smp.tz * 0.08);
+      board.position.set(sx - smp.tx * 0.08, smp.y + 3.05, sz - smp.tz * 0.08);
       board.rotation.y = yaw;
       applyUvRect(board, ...uv, w, h, true);
       signParts.push(board);
@@ -435,7 +435,7 @@ export class M7MountainCrossingsCraft {
       world.graph.getEdge("e_ta11a_east_descent");
     if (!edge) return;
     const isCoastal = edge.id === "e_ta11_fengbin_shitiping";
-    const endSmp = world.graph.sampleEdgeAtS(edge, isCoastal ? Math.min(34, edge.length * 0.2) : Math.max(8, edge.length - 18));
+    const endSmp = world.graph.sampleEdgeAtS(edge, isCoastal ? Math.min(82, edge.length * 0.25) : Math.max(8, edge.length - 18));
     const yaw = Math.atan2(endSmp.tx, endSmp.tz);
 
     const fNode = new TransformNode("m7_fengbinLoopClosureGantry", this.scene);

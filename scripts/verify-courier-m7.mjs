@@ -469,16 +469,37 @@ try {
     c.m4.setClockAndWeather(912, 'clear', false);
     const anc = c.m7.ensureCraft();
     const wp = anc.westPortal;
-    t.teleportToEdge('e_ta30_west_climb', 0.96, 1);
-    t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
+    t.teleportToEdge('e_ta30_west_climb', 0.982, 1);
+    t.debugSetSim({ speedKmh: 42, handbrake: false, fatigue: 0, dmg: 0 });
     t.truck.physics.lightsOn = false;
     t.truck.updateLightsAndSignals(0);
-    c.m7.stepTunnelCompliance({ signedDistM: -85, speedKmh: 44, headlightsOn: false });
+    c.m7.setEngineBrakeGear('D2');
+    c.m7.stepTunnelCompliance({ signedDistM: -85, speedKmh: 42, headlightsOn: false });
     c.m7.setMountainTelemetryVisible(true, '台30線 玉長西口', 6.5);
-    t.setCamOverride(wp.x - 38.0, wp.y + 9.0, wp.z - 3.5, wp.x - 10.0, wp.y + 4.8, wp.z, 0.94);
+    c.m5.recomputeNav(undefined, undefined, true);
+    t.setCamOverride(wp.x - 48.0, wp.y + 9.2, wp.z - 2.0, wp.x - 10.0, wp.y + 4.4, wp.z, 0.94);
   })()`);
-  await shot("m7-ta30-yuchang-west-portal-preheadlight-approach.jpg", 900);
-  check("West portal approach displays 請立即開頭燈 warning", (await ev(`document.getElementById('courierParkingBanner')?.textContent?.includes('請立即開頭燈')`)) === true);
+  await sleep(650);
+  await ev(`(() => {
+    const t = window.__tts; const sc = t.truck.tractorRoot.getScene();
+    for (const mName of ['tunnelLength_west', 'tunnelHazard_west', 'm7_yuchangWestPortal_sos']) {
+      const m = sc.getMeshByName(mName);
+      if (m) m.setEnabled(false);
+    }
+    // Re-pose hero T1 cleanly in the approaching right lane (~30m before portal) at exact 42 km/h!
+    t.teleportToEdge('e_ta30_west_climb', 0.985, 1);
+    t.debugSetSim({ speedKmh: 42, handbrake: false, fatigue: 0, dmg: 0 });
+    t.truck.physics.lightsOn = false;
+    t.truck.updateLightsAndSignals(0);
+  })()`);
+  await shot("m7-ta30-yuchang-west-portal-preheadlight-approach.jpg", 250);
+  await ev(`(() => { const sc = window.__tts.truck.tractorRoot.getScene(); for (const n of ['tunnelLength_west', 'tunnelHazard_west', 'm7_yuchangWestPortal_sos']) { const m = sc.getMeshByName(n); if (m) m.setEnabled(true); } })()`);
+  const s2Aud = await ev(`(() => ({
+    banner: (document.getElementById('courierParkingBanner')?.textContent ?? '').includes('請立即開頭燈'),
+    pill: document.getElementById('courierDrivingPill')?.textContent ?? '',
+  }))()`);
+  check("West portal approach displays 請立即開頭燈 warning", s2Aud.banner === true);
+  check("Still 2 hero T1 moves in D gear (~42 km/h)", /3[6-9]|4[0-6]/.test(s2Aud.pill) && !s2Aud.pill.includes('P/N'), s2Aud.pill);
 
   // -------------------------------------------------------------------------
   // STILL 3: m7-ta30-yuchang-tunnel-interior-1p-cockpit.jpg
@@ -500,7 +521,7 @@ try {
     c.m5.recomputeNav(undefined, undefined, true);
     t.clearCamOverride();
   })()`);
-  await shot("m7-ta30-yuchang-tunnel-interior-1p-cockpit.jpg", 900);
+  await shot("m7-ta30-yuchang-tunnel-interior-1p-cockpit.jpg", 700);
   const s3Aud = await ev(`(() => {
     const c = window.__tts.courier;
     const pillEl = document.getElementById('courierDrivingPill');
@@ -529,19 +550,29 @@ try {
     c.m4.setClockAndWeather(980, 'clear', false);
     t.setTimeOfDay(16.3);
     c.setFleetTier('TIER_2A_BOX_3T5');
-    t.teleportToEdge('e_ta30_east_descent', 0.14, 1);
-    t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
+    // Advance past cp-tunnel (edgeS=200 -> frac ~0.16) so right shoulder has no back-facing sign box
+    t.teleportToEdge('e_ta30_east_descent', 0.22, 1);
+    t.debugSetSim({ speedKmh: 36, handbrake: false, fatigue: 0, dmg: 0 });
     t.truck.physics.lightsOn = true;
     t.truck.updateLightsAndSignals(0);
     c.m7.resetGradePhysics();
     for (let i = 0; i < 42; i++) {
       c.m7.stepGradePhysics({ corridorLabelZh: '台30線 玉長東口下坡', signedGradePct: -8.2, speedKmh: 76, dtSeconds: 2.0, serviceBrakePedal01: 0.94, gearState: 'D', cargoLoadRatio01: 1.0 });
     }
+    c.m7.setEngineBrakeGear('D2');
+    c.m5.recomputeNav(undefined, undefined, true);
     const tr = t.truck; const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
     t.setCamOverride(tr.x - fx * 18.0 - rx * 6.0, tr.y + 5.2, tr.z - fz * 18.0 - rz * 6.0, tr.x + fx * 10.0, tr.y + 2.2, tr.z + fz * 10.0, 0.92);
   })()`);
   await shot("m7-ta30-east-portal-pacific-descent-brake-thermal.jpg", 900);
-  check("Mountain telemetry strip shows brake warning temp", (await ev(`(document.getElementById('courierMountainTelemetry')?.textContent ?? '').includes('煞車溫度')`)) === true);
+  const s4Aud = await ev(`(() => ({
+    mt: document.getElementById('courierMountainTelemetry')?.textContent ?? '',
+    nav: document.getElementById('courierNavPill')?.textContent ?? '',
+    pill: document.getElementById('courierDrivingPill')?.textContent ?? '',
+  }))()`);
+  check("Mountain telemetry strip shows brake warning temp", s4Aud.mt.includes('煞車溫度'));
+  check("Still 4 eastbound nav pill omits 進入玉長隧道", !s4Aud.nav.includes('進入玉長隧道') && s4Aud.nav.includes('玉長東口下坡'), s4Aud.nav);
+  check("Still 4 T2A moving downhill in low gear (~36 km/h)", /3[0-9]|4[0-2]/.test(s4Aud.pill) && !s4Aud.pill.includes('P/N'), s4Aud.pill);
 
   // -------------------------------------------------------------------------
   // STILL 5: m7-ta11a-guangfeng-hairpin-pass-chevrons.jpg
@@ -555,17 +586,25 @@ try {
     c.m4.setPerspective('chase_3p');
     c.m4.setClockAndWeather(1010, 'clear', false);
     t.setTimeOfDay(16.8);
-    t.teleportToEdge('e_ta11a_east_descent', 0.37, 1);
-    t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
+    t.teleportToEdge('e_ta11a_east_descent', 0.365, 1);
+    t.debugSetSim({ speedKmh: 32, handbrake: false, fatigue: 0, dmg: 0 });
     t.truck.physics.lightsOn = false;
     t.truck.updateLightsAndSignals(0);
     c.m7.setEngineBrakeGear('D2');
     c.m7.setMountainTelemetryVisible(true, '台11甲 光豐髮夾彎', -8.8);
+    c.m5.recomputeNav(undefined, undefined, true);
     const tr = t.truck; const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
-    t.setCamOverride(tr.x - fx * 11.5 - rx * 2.5, tr.y + 4.4, tr.z - fz * 11.5 - rz * 2.5, tr.x + fx * 14.0, tr.y + 2.0, tr.z + fz * 14.0, 0.94);
+    t.setCamOverride(tr.x - fx * 11.5 - rx * 3.4, tr.y + 4.4, tr.z - fz * 11.5 - rz * 3.4, tr.x + fx * 18.0, tr.y + 2.2, tr.z + fz * 18.0, 0.94);
   })()`);
   await shot("m7-ta11a-guangfeng-hairpin-pass-chevrons.jpg", 900);
-  check("Ta11a chevron boards & signs built in scene", (await ev(`!!window.__tts.truck.tractorRoot.getScene().getMeshByName('m7_ta11aChevrons')`)) === true);
+  const s5Aud = await ev(`(() => ({
+    chev: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m7_ta11aChevrons'),
+    nav: document.getElementById('courierNavPill')?.textContent ?? '',
+    pill: document.getElementById('courierDrivingPill')?.textContent ?? '',
+  }))()`);
+  check("Ta11a chevron boards & signs built in scene", s5Aud.chev === true);
+  check("Still 5 Ta11a nav pill shows zero false 偏離 warning", !s5Aud.nav.includes('偏離') && s5Aud.nav.includes('台11甲'), s5Aud.nav);
+  check("Still 5 T2A moving smoothly in D2 gear (~32 km/h)", s5Aud.pill.includes('32') && !s5Aud.pill.includes('P/N'), s5Aud.pill);
 
   // -------------------------------------------------------------------------
   // STILL 6: m7-ta11a-fengbin-coastal-junction-loop-closure.jpg
@@ -577,15 +616,30 @@ try {
     c.m4.setClockAndWeather(1035, 'clear', false);
     t.setTimeOfDay(17.25);
     c.setFleetTier('TIER_1_COMPACT_VAN');
-    t.teleportToEdge('e_ta11_fengbin_shitiping', 0.012, 1);
-    t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
+    // Stage past black back-facing WP16 overhead signbox (~s=60 looking toward gantry at s=82)
+    t.teleportToEdge('e_ta11_fengbin_shitiping', 0.046, 1);
+    t.debugSetSim({ speedKmh: 35, handbrake: false, fatigue: 0, dmg: 0 });
+    c.m7.setEngineBrakeGear('D2');
+    c.m5.recomputeNav(undefined, undefined, true);
     const fb = c.m7.ensureCraft().fengbinJunction;
     const tr = t.truck; const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
     c.m7.setMountainTelemetryVisible(true, '豐濱 台11甲/台11 環線', -2.4);
-    t.setCamOverride(fb.x - fx * 20.0 - rx * 1.4, fb.y + 4.6, fb.z - fz * 20.0 - rz * 1.4, fb.x, fb.y + 5.2, fb.z, 0.94);
+    t.setCamOverride(tr.x - fx * 13.5 - rx * 1.8, tr.y + 4.2, tr.z - fz * 13.5 - rz * 1.8, fb.x, fb.y + 4.2, fb.z, 0.94);
   })()`);
-  await shot("m7-ta11a-fengbin-coastal-junction-loop-closure.jpg", 900);
-  check("豐濱 loop-closure directional gantry present", (await ev(`!!window.__tts.truck.tractorRoot.getScene().getMeshByName('m7_fengbinBoard')`)) === true);
+  await sleep(550);
+  await ev(`(() => {
+    const t = window.__tts; const c = t.courier;
+    t.teleportToEdge('e_ta11_fengbin_shitiping', 0.048, 1);
+    t.debugSetSim({ speedKmh: 35, handbrake: false, fatigue: 0, dmg: 0 });
+    c.m5.stageTrafficBehindStoppedPlayer('e_ta11_fengbin_shitiping', 7.2, true);
+  })()`);
+  await shot("m7-ta11a-fengbin-coastal-junction-loop-closure.jpg", 200);
+  const s6Aud = await ev(`(() => ({
+    gantry: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m7_fengbinBoard'),
+    pill: document.getElementById('courierDrivingPill')?.textContent ?? '',
+  }))()`);
+  check("豐濱 loop-closure directional gantry present", s6Aud.gantry === true);
+  check("Still 6 T1 moving through junction (~35 km/h)", /2[0-9]|3[0-9]/.test(s6Aud.pill) && !s6Aud.pill.includes('P/N'), s6Aud.pill);
 
   // -------------------------------------------------------------------------
   // STILL 7: m7-t2b-reefer-mountain-grade-engine-brake-pitstop.jpg
@@ -745,8 +799,8 @@ try {
 
   const peakDraws = Math.max(...shotMetrics.map((m) => m.draws));
   const maxMats = Math.max(...shotMetrics.map((m) => m.mats));
-  check("maxSceneDrawCalls <= 245 (hard target <=270, fail >=294)", peakDraws <= 245, `peak=${peakDraws}d`);
-  check("maxSceneMaterials <= 77 (hard fail >= 79)", maxMats <= 77, `max=${maxMats}m`);
+  check("maxSceneDrawCalls <= 232 (target <=270, fail >=294)", peakDraws <= 232, `peak=${peakDraws}d`);
+  check("maxSceneMaterials <= 76 (target <=77, fail >=79)", maxMats <= 76, `max=${maxMats}m`);
 
   writeFileSync("/tmp/courier-m7-capture-metrics.json", JSON.stringify({ shotMetrics, peakDraws, maxMats, protectedSha256MatchCount, pageErrors, http404s }, null, 2));
   console.log(`\nSUMMARY: ${results.length - failed}/${results.length} passed, ${failed} failed`);

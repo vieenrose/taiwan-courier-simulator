@@ -262,22 +262,22 @@ export class M4WorldImmersionSystem {
       const poleParts: Mesh[] = [];
       const bulbParts: Mesh[] = [];
       for (const side of [-1, 1] as const) {
-        const distBack = 14.0;
-        const lx = portalAnchor.x - portalAnchor.tx * distBack + portalAnchor.rx * side * 6.4;
-        const lz = portalAnchor.z - portalAnchor.tz * distBack + portalAnchor.rz * side * 6.4;
+        const distBack = 8.0;
+        const lx = portalAnchor.x - portalAnchor.tx * distBack + portalAnchor.rx * side * 9.2;
+        const lz = portalAnchor.z - portalAnchor.tz * distBack + portalAnchor.rz * side * 9.2;
         const ly = portalAnchor.y;
-        const pole = vtx(MeshBuilder.CreateCylinder(`pl_pole_${side}`, { diameterTop: 0.16, diameterBottom: 0.24, height: 7.2, tessellation: 8 }, scene), "#475569");
-        pole.position.set(lx, ly + 3.6, lz);
+        const pole = vtx(MeshBuilder.CreateCylinder(`pl_pole_${side}`, { diameterTop: 0.16, diameterBottom: 0.24, height: 7.4, tessellation: 8 }, scene), "#475569");
+        pole.position.set(lx, ly + 3.7, lz);
         poleParts.push(pole);
-        const arm = vtx(MeshBuilder.CreateBox(`pl_arm_${side}`, { width: 2.2, height: 0.14, depth: 0.14 }, scene), "#64748B");
-        arm.position.set(lx - portalAnchor.rx * side * 1.0, ly + 7.1, lz - portalAnchor.rz * side * 1.0);
+        const arm = vtx(MeshBuilder.CreateBox(`pl_arm_${side}`, { width: 1.5, height: 0.14, depth: 0.14 }, scene), "#64748B");
+        arm.position.set(lx - portalAnchor.rx * side * 0.72, ly + 7.25, lz - portalAnchor.rz * side * 0.72);
         arm.rotation.y = Math.atan2(portalAnchor.rx, portalAnchor.rz) + Math.PI * 0.5;
         poleParts.push(arm);
-        const head = vtx(MeshBuilder.CreateBox(`pl_hd_${side}`, { width: 0.85, height: 0.24, depth: 0.42 }, scene), "#334155");
-        head.position.set(lx - portalAnchor.rx * side * 1.9, ly + 7.02, lz - portalAnchor.rz * side * 1.9);
+        const head = vtx(MeshBuilder.CreateBox(`pl_hd_${side}`, { width: 0.78, height: 0.22, depth: 0.38 }, scene), "#334155");
+        head.position.set(lx - portalAnchor.rx * side * 1.35, ly + 7.18, lz - portalAnchor.rz * side * 1.35);
         poleParts.push(head);
-        const bulb = MeshBuilder.CreateSphere(`pl_bulb_${side}`, { diameter: 0.90, segments: 10 }, scene);
-        bulb.position.set(lx - portalAnchor.rx * side * 1.9, ly + 6.76, lz - portalAnchor.rz * side * 1.9);
+        const bulb = MeshBuilder.CreateSphere(`pl_bulb_${side}`, { diameter: 0.82, segments: 10 }, scene);
+        bulb.position.set(lx - portalAnchor.rx * side * 1.35, ly + 6.92, lz - portalAnchor.rz * side * 1.35);
         this.atlas.applyUv(bulb, "paddy_golden_waves"); // M5.0 warm sodium-amber #ffb347 bulb swatch!
         bulbParts.push(bulb);
       }
