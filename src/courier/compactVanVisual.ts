@@ -1180,12 +1180,8 @@ export function buildCompactVanVisual(
   const MAX_CARGO_SLOTS = 30;
   const cartonMaster = MeshBuilder.CreateBox("compactVan_cargoCartons", { size: 1 }, scene);
   cartonMaster.parent = root;
-  const cartonMat = new StandardMaterial("compactVan_cartonMat", scene);
-  cartonMat.diffuseColor = Color3.White();
-  cartonMat.emissiveColor = new Color3(0.34, 0.30, 0.25);
-  cartonMat.specularColor = new Color3(0.06, 0.06, 0.06);
-  cartonMat.ambientColor = new Color3(0.45, 0.45, 0.45);
-  cartonMaster.material = cartonMat;
+  cartonMaster.material = trimMat;
+  cartonMaster.hasVertexAlpha = false;
   const cartonMatBuf = new Float32Array(MAX_CARGO_SLOTS * 16);
   const cartonColorBuf = new Float32Array(MAX_CARGO_SLOTS * 4);
   cartonMaster.thinInstanceSetBuffer("matrix", cartonMatBuf, 16, false);
@@ -1224,7 +1220,7 @@ export function buildCompactVanVisual(
     coldBoxLidPivot,
     trolleyRoot,
     shadowCasters,
-    materials: [liveryMat, trimMat, glassMat, lampMat, blinkMat, brakeMat, cartonMat],
+    materials: [liveryMat, trimMat, glassMat, lampMat, blinkMat, brakeMat],
     setLivery(brandId: ParodyBrandId) {
       paintParodyLiveryAtlas(liveryTex, brandId);
     },
@@ -1320,7 +1316,6 @@ export function buildCompactVanVisual(
       lampMat.dispose();
       blinkMat.dispose();
       brakeMat.dispose();
-      cartonMat.dispose();
     },
   };
 }

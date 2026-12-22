@@ -23,13 +23,11 @@ import {
   Matrix,
   Quaternion,
   Vector3,
-  StandardMaterial,
   Color3,
 } from "@babylonjs/core";
 import { wrapAngle, worldRightFromYaw } from "../engine/coords";
-import { MaterialRegistry } from "../engine/materialRegistry";
+import { bakeHexToVertex, bakeVertexColor, getSharedVertexColorPropMat } from "../engine/meshOptimizer";
 import { SignAtlas } from "../engine/signAtlas";
-import { bakeHexToVertex } from "../engine/meshOptimizer";
 import { SIM_CONFIG } from "../sim";
 import type { RoadGraph, RoadEdge, RoadNode } from "./roadGraph";
 
@@ -533,32 +531,24 @@ export class TrafficLightSystem {
 
   private buildLensMasters(): { red: Mesh; amber: Mesh; green: Mesh } {
     const scene = this.scene;
-    const reg = MaterialRegistry.forScene(scene);
-    const makeLens = (name: string, key: string, hex: string, slot: "red" | "amber" | "green"): Mesh => {
+    const sharedPropMat = getSharedVertexColorPropMat(scene);
+    const makeLens = (name: string, hex: string, slot: "red" | "amber" | "green"): Mesh => {
       // Real circular MOTC 30 cm diameter lens disc (cylinder baked to face local -Z).
       const m = MeshBuilder.CreateCylinder(name, { diameter: 0.30, height: 0.035, tessellation: 20 }, scene);
       m.rotation.x = Math.PI * 0.5;
       m.bakeCurrentTransformIntoVertices();
       m.rotation.x = 0;
-      const mat = reg.getOrCreate(key, () => {
-        const sm = new StandardMaterial(key, scene);
-        const col = Color3.FromHexString(hex);
-        sm.diffuseColor = col;
-        sm.emissiveColor = col;
-        sm.disableLighting = true;
-        sm.freeze();
-        return sm;
-      });
-      m.material = mat;
+      bakeVertexColor(m, Color3.FromHexString(hex));
+      m.material = sharedPropMat;
       m.isPickable = false;
       m.alwaysSelectAsActiveMesh = true;
       m.metadata = { phase12SignalLens: { shape: "cylinder", diameterM: 0.30, heightM: 0.035, slot } };
       return m;
     };
     return {
-      red: makeLens("sigLensRedMaster", "sharedUnlitLampRed", "#ff2a22", "red"),
-      amber: makeLens("sigLensAmberMaster", "sharedUnlitLampAmber", "#ffae14", "amber"),
-      green: makeLens("sigLensGreenMaster", "sharedUnlitLampGreen", "#1ef272", "green"),
+      red: makeLens("sigLensRedMaster", "#ff2a22", "red"),
+      amber: makeLens("sigLensAmberMaster", "#ffae14", "amber"),
+      green: makeLens("sigLensGreenMaster", "#1ef272", "green"),
     };
   }
 

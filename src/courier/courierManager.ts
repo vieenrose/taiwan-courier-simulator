@@ -1265,8 +1265,9 @@ export class CourierManager {
     if (this.fleetVisuals) return this.fleetVisuals;
     const cv = this.truck.compactVan;
     if (!cv) return null;
-    const [_, trimMat, glassMat, lampMat, blinkMat, brakeMat, cartonMat] = cv.materials;
-    if (!trimMat || !glassMat || !lampMat || !blinkMat || !brakeMat || !cartonMat) return null;
+    const [_, trimMat, glassMat, lampMat, blinkMat, brakeMat] = cv.materials;
+    if (!trimMat || !glassMat || !lampMat || !blinkMat || !brakeMat) return null;
+    const cartonMat = trimMat;
     this.fleetVisuals = new FleetVisualManager(this.scene, cv.root, {
       trimMat,
       glassMat,

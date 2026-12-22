@@ -21,7 +21,7 @@ import { IS_LOW, USE_DENSE_SCENERY, USE_PBR } from "../quality";
 import { MaterialRegistry } from "../engine/materialRegistry";
 import { SignAtlas } from "../engine/signAtlas";
 import { resolveAssetUrl } from "../engine/assetManager";
-import { bakeHexToVertex, bakeSolidColorToVertex, getWorldSolidVertexMat } from "../engine/meshOptimizer";
+import { bakeHexToVertex, bakeSolidColorToVertex, bakeVertexColor, getWorldSolidVertexMat } from "../engine/meshOptimizer";
 import { isPointInPaddyPolygon } from "./phase14Specs";
 import {
   buildingMaterial,
@@ -599,8 +599,8 @@ function buildPowerWiresMesh(
   vd.normals = norm;
   vd.indices = idx;
   vd.applyToMesh(mesh, false);
-  const mat = MaterialRegistry.forScene(scene).getSolid("powerWireDark", "#25292e", { backFaceCulling: false });
-  mesh.material = mat;
+  bakeVertexColor(mesh, Color3.FromHexString("#25292e"));
+  mesh.material = getWorldSolidVertexMat(scene, false);
   mesh.isPickable = false;
   mesh.receiveShadows = false;
   mesh.computeWorldMatrix(true);
@@ -763,7 +763,7 @@ function hashStringSeed(str: string, salt = 0): number {
   return h | 0;
 }
 
-function drawShopSignSpec(ctx: CanvasRenderingContext2D, w: number, h: number, spec: { text: string; bg: string; fg: string; vertical?: boolean; stripes?: boolean }): void {
+function drawShopSignSpec(ctx: CanvasRenderingContext2D, w: number, h: number, spec: { text: string; bg: string; fg: string; vertical?: boolean; rotatedVertical?: boolean; stripes?: boolean }): void {
   // Clamp near-white lightbox backgrounds to ~0.82 luminance so dusk emissive never clips to #FFFFFF.
   const fillBg = spec.bg === "#f3eee2" ? "#d6cfc0" : spec.bg === "#f2f5f4" ? "#d4dcdc" : spec.bg;
   ctx.fillStyle = fillBg;
@@ -780,7 +780,22 @@ function drawShopSignSpec(ctx: CanvasRenderingContext2D, w: number, h: number, s
   ctx.fillStyle = spec.fg;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  if (spec.vertical) {
+  if (spec.rotatedVertical) {
+    // Drawn rotated -90 deg into landscape cell (w=256 maps along 2.55 m height, h=128 along 0.78 m width)
+    // and pre-scaled on local Y so Chinese glyphs render crisp & exact 1:1 square on narrow vertical boards!
+    const chars = [...spec.text];
+    const aspectY = (0.78 / Math.max(1, h)) / (2.55 / Math.max(1, w));
+    ctx.save();
+    ctx.translate(w * 0.5, h * 0.5);
+    ctx.rotate(-Math.PI * 0.5);
+    ctx.scale(1, aspectY);
+    const virtualH = (w - 28) / aspectY;
+    const step = Math.min(virtualH / Math.max(1, chars.length), h * 0.92);
+    const fs = Math.max(24, Math.min(h * 0.72, step * 0.88));
+    ctx.font = `bold ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
+    chars.forEach((ch, i) => ctx.fillText(ch, 0, (i - (chars.length - 1) * 0.5) * step));
+    ctx.restore();
+  } else if (spec.vertical) {
     const chars = [...spec.text];
     const step = Math.min(28, (h - 22) / Math.max(1, chars.length));
     ctx.font = `bold ${Math.min(30, step * 1.05)}px "Noto Sans TC","Microsoft JhengHei",sans-serif`;
@@ -4664,7 +4679,19 @@ export class ChunkStreamer {
           const vSign = MeshBuilder.CreatePlane(`townShopVSign_${bId}_${faceFlip ? "b" : "a"}`, { width: 0.78, height: 2.55 }, scene);
           vSign.position.set(vsX + (faceFlip ? 0.015 : -0.015), by + groundH + 1.12, vsZ);
           vSign.rotation.y = samp.yaw + faceFlip;
-          signAtlas.applySlot(vSign, `shop:${vspec.bg}:${vspec.text}`, (ctx, w, h) => drawShopSignSpec(ctx, w, h, { ...vspec, vertical: true }));
+          // Rotate UVs 90° so the 256 px cell axis aligns with the 2.55 m tall signboard (exact 1:1 glyphs, +0 mats!)
+          const vUv = vSign.getVerticesData(VertexBuffer.UVKind);
+          if (vUv) {
+            const rotUv = new Float32Array(vUv.length);
+            for (let ui = 0; ui < vUv.length; ui += 2) {
+              const u = vUv[ui]!;
+              const v = vUv[ui + 1]!;
+              rotUv[ui] = 1 - v;
+              rotUv[ui + 1] = u;
+            }
+            vSign.setVerticesData(VertexBuffer.UVKind, rotUv);
+          }
+          signAtlas.applySlot(vSign, `shopv:${vspec.bg}:${vspec.text}`, (ctx, w, h) => drawShopSignSpec(ctx, w, h, { ...vspec, rotatedVertical: true }));
           this.shopSignTexts.add(vspec.text);
           meshes.push(vSign);
         }

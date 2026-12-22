@@ -24,6 +24,7 @@ import {
 } from "@babylonjs/core";
 import type { World } from "../world";
 import { M8_SIGN_UV } from "./m6WorldCraft.ts";
+import { bakeVertexColor, getSharedVertexColorPropMat, getWorldSolidVertexMat } from "../engine/meshOptimizer";
 
 function vtx(mesh: Mesh, hex: string): Mesh {
   const c = Color3.FromHexString(hex);
@@ -170,6 +171,27 @@ export class M8ColdChainNightshiftCraft {
       tMesh.material = this.sharedTrimMat;
       tMesh.parent = node;
 
+      // M9.0: Matte coastal hillside treeline silhouette behind the right gantry post
+      // using worldSolidVertexMat (low specular, zero glossy highlights, +0 mats!) to
+      // soften the harsh angular low-poly cliff edge against the dusk sky.
+      const ridgeParts: Mesh[] = [];
+      const ridgeSpecs: readonly [number, number, number, number, number, number, string][] = [
+        [7.6, 1.5, 13.8, 7.2, 4.2, 5.8, "#25312B"],
+        [11.8, 2.2, 16.4, 9.6, 5.4, 6.8, "#1F2A25"],
+        [16.2, 3.0, 19.6, 11.4, 6.6, 7.8, "#1B2420"],
+        [6.4, 0.9, 10.6, 4.4, 2.6, 4.2, "#2B3831"],
+      ];
+      ridgeSpecs.forEach(([bx, by, bz, sxB, syB, szB, hex], bi) => {
+        const mound = vtx(MeshBuilder.CreateIcoSphere(`m8_cgRidgeSoft_${bi}`, { radius: 0.5, subdivisions: 3, flat: false }, this.scene), hex);
+        mound.scaling.set(sxB, syB, szB);
+        mound.position.set(bx, by, bz);
+        ridgeParts.push(mound);
+      });
+      const ridgeMesh = mergeSafely(ridgeParts, "m8_chenggongCoastalSilhouette");
+      ridgeMesh.material = getWorldSolidVertexMat(this.scene, false);
+      ridgeMesh.hasVertexAlpha = false;
+      ridgeMesh.parent = node;
+
       const signParts: Mesh[] = [];
       const banner = MeshBuilder.CreateBox("m8_cgBanner", { width: 7.4, height: 1.85, depth: 0.14 }, this.scene);
       banner.position.set(0, 4.55, 5.02);
@@ -257,6 +279,47 @@ export class M8ColdChainNightshiftCraft {
       rail.position.set(0, 4.8, 6.2);
       trimParts.push(rail);
 
+      // M9.0: 3 distant peaked night-market stall tent silhouettes behind the festoon bar (+0 mats!)
+      // Positioned cleanly beyond the parked van's bright headlight hotspot using matte worldSolidVertexMat
+      // so the warm amber/coral tent awnings read cozy & alive against the night background.
+      const stallSpecs: readonly { x: number; z: number; w: number; d: number; yaw: number; glowHex: string }[] = [
+        { x: -1.8, z: 16.6, w: 5.2, d: 3.4, yaw: 0.08, glowHex: "#B45309" },
+        { x: 6.8, z: 15.6, w: 5.6, d: 3.6, yaw: -0.18, glowHex: "#9A3412" },
+        { x: 12.6, z: 7.4, w: 5.2, d: 3.4, yaw: Math.PI * 0.44, glowHex: "#A16207" },
+      ];
+      const stallBodyParts: Mesh[] = [];
+      const stallGlowParts: Mesh[] = [];
+      stallSpecs.forEach((st, si) => {
+        const roof = vtx(MeshBuilder.CreateCylinder(`m8_ddStallRoof_${si}`, { diameterTop: 0.6, diameterBottom: 1.0, height: 1.15, tessellation: 4 }, this.scene), "#3A2216");
+        roof.scaling.set(st.w * 1.18, 1.0, st.d * 1.25);
+        roof.rotation.y = st.yaw + Math.PI * 0.25;
+        roof.position.set(st.x, 3.35, st.z);
+        stallBodyParts.push(roof);
+
+        const body = vtx(MeshBuilder.CreateBox(`m8_ddStallBody_${si}`, { width: st.w, height: 2.55, depth: st.d * 0.85 }, this.scene), "#1C1410");
+        body.rotation.y = st.yaw;
+        body.position.set(st.x, 1.28, st.z);
+        stallBodyParts.push(body);
+
+        const glowPanel = MeshBuilder.CreateBox(`m8_ddStallGlow_${si}`, { width: st.w * 0.84, height: 1.18, depth: 0.14 }, this.scene);
+        glowPanel.rotation.y = st.yaw;
+        const gzBack = -st.d * 0.45;
+        glowPanel.position.set(
+          st.x + Math.sin(st.yaw) * gzBack,
+          1.82,
+          st.z + Math.cos(st.yaw) * gzBack,
+        );
+        bakeVertexColor(glowPanel, Color3.FromHexString(st.glowHex));
+        stallGlowParts.push(glowPanel);
+      });
+      const stallBodyMesh = mergeSafely(stallBodyParts, "m8_dongdamenStallBodies");
+      stallBodyMesh.material = getWorldSolidVertexMat(this.scene, false);
+      stallBodyMesh.hasVertexAlpha = false;
+      stallBodyMesh.parent = node;
+      const stallGlowMesh = mergeSafely(stallGlowParts, "m8_dongdamenDistantStalls");
+      stallGlowMesh.material = getSharedVertexColorPropMat(this.scene);
+      stallGlowMesh.parent = node;
+
       const tMesh = mergeSafely(trimParts, "m8_dongdamenTrim");
       tMesh.material = this.sharedTrimMat;
       tMesh.parent = node;
@@ -324,8 +387,20 @@ export class M8ColdChainNightshiftCraft {
         Matrix.ComposeToRef(s, q, p, m);
         lMats.push(...m.asArray());
       }
+      // M9.0: Extra distant lantern accents hanging under the 3 silhouette tents (+0 mats, +0 draws!)
+      const distantLanterns: readonly [number, number, number][] = [
+        [-3.3, 2.76, 14.9], [-1.8, 2.76, 14.8], [-0.3, 2.76, 14.7],
+        [5.2, 2.78, 13.8], [6.8, 2.78, 13.7], [8.4, 2.78, 13.6],
+        [10.9, 2.74, 5.8], [11.0, 2.74, 7.4], [11.1, 2.74, 9.0],
+      ];
+      for (const [lx, ly, lz] of distantLanterns) {
+        p.set(lx, ly, lz);
+        Quaternion.RotationYawPitchRollToRef(0, 0, 0, q);
+        Matrix.ComposeToRef(s, q, p, m);
+        lMats.push(...m.asArray());
+      }
       lanternProto.thinInstanceSetBuffer("matrix", new Float32Array(lMats), 16, false);
-      lanternProto.thinInstanceCount = 16;
+      lanternProto.thinInstanceCount = 16 + distantLanterns.length;
 
       this.buildGlowApron("m8_dongdamenGlowApron", 8.8, 13.8, node);
 

@@ -28,12 +28,11 @@ import {
   Matrix,
   Quaternion,
   Vector3,
-  StandardMaterial,
   Color3,
 } from "@babylonjs/core";
 import { IS_LOW, IS_HIGH } from "../quality";
 import { MaterialRegistry } from "../engine/materialRegistry";
-import { bakeHexToVertex } from "../engine/meshOptimizer";
+import { bakeHexToVertex, bakeVertexColor, getSharedVertexColorPropMat } from "../engine/meshOptimizer";
 import { clamp, wrapAngle, worldRightFromYaw } from "../engine/coords";
 import type { RoadGraph, RoadEdge } from "./roadGraph";
 import type { TrafficLightController } from "./trafficLights";
@@ -275,17 +274,19 @@ export class TrafficSystem {
     const total = this.vehicles.length;
     this.brakeBuf = new Float32Array(total * 16);
     this.turnBuf = new Float32Array(total * 16);
-    this.brakeLightMaster = this.buildLampMaster("aiBrakeLightMaster", "sharedUnlitLampRed", "#ff2a22", 1.35, 0.16, 0.08);
-    this.turnSignalMaster = this.buildLampMaster("aiTurnSignalMaster", "sharedUnlitLampAmber", "#ffae14", 0.24, 0.18, 0.12);
+    this.brakeLightMaster = this.buildLampMaster("aiBrakeLightMaster", "#ff2a22", 1.35, 0.16, 0.08);
+    this.turnSignalMaster = this.buildLampMaster("aiTurnSignalMaster", "#ffae14", 0.24, 0.18, 0.12);
     this.headlightBuf = new Float32Array(total * 16);
     this.tailBuf = new Float32Array(total * 16);
     const headMat = MaterialRegistry.forScene(this.scene).getSolid("tunnelCeilingLight", "#fff4d4", {
       emissive: "#ffda85",
       specular: [0, 0, 0],
     });
-    this.headlightMaster = this.buildLampMaster("aiHeadlightMaster", "sharedUnlitHeadlight", "#fff4d4", 1.0, 0.16, 0.10);
+    this.headlightMaster = MeshBuilder.CreateBox("aiHeadlightMaster", { width: 1.0, height: 0.16, depth: 0.10 }, this.scene);
     this.headlightMaster.material = headMat;
-    this.tailLightMaster = this.buildLampMaster("aiTailLightMaster", "sharedUnlitLampRed", "#ff2a22", 1.0, 0.14, 0.08);
+    this.headlightMaster.isPickable = false;
+    this.headlightMaster.alwaysSelectAsActiveMesh = true;
+    this.tailLightMaster = this.buildLampMaster("aiTailLightMaster", "#ff2a22", 1.0, 0.14, 0.08);
     this.headlightMaster.setEnabled(false);
     this.tailLightMaster.setEnabled(false);
     this.blobBuf = new Float32Array(total * 16);
@@ -344,19 +345,10 @@ export class TrafficSystem {
     return [...SEDAN_TINTS[idx % SEDAN_TINTS.length]];
   }
 
-  private buildLampMaster(name: string, matKey: string, hex: string, w: number, h: number, d: number): Mesh {
+  private buildLampMaster(name: string, hex: string, w: number, h: number, d: number): Mesh {
     const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, this.scene);
-    const reg = MaterialRegistry.forScene(this.scene);
-    const mat = reg.getOrCreate(matKey, () => {
-      const sm = new StandardMaterial(matKey, this.scene);
-      const c = Color3.FromHexString(hex);
-      sm.diffuseColor = c;
-      sm.emissiveColor = c;
-      sm.disableLighting = true;
-      sm.freeze();
-      return sm;
-    });
-    m.material = mat;
+    bakeVertexColor(m, Color3.FromHexString(hex));
+    m.material = getSharedVertexColorPropMat(this.scene);
     m.isPickable = false;
     m.alwaysSelectAsActiveMesh = true;
     return m;

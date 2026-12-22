@@ -84,6 +84,7 @@ export class OnFootController {
   readonly carryAnchor: TransformNode;
   private readonly avatarBodyMesh: Mesh;
   private readonly vestMat: StandardMaterial;
+  private readonly ownsVestMat: boolean;
   private readonly heldBoxMesh: Mesh;
   private readonly trolleyVisual: TransformNode;
 
@@ -109,12 +110,19 @@ export class OnFootController {
     this.avatarRoot = new TransformNode("courierAvatarRoot", scene);
     this.avatarRoot.setEnabled(false);
 
-    // Pure white base so vertex colors render true (emerald vest, marigold cap, kraft box, skin)
-    this.vestMat = new StandardMaterial("courier_avatarMat", scene);
-    this.vestMat.diffuseColor = Color3.White();
-    this.vestMat.emissiveColor = new Color3(0.22, 0.22, 0.22);
-    this.vestMat.specularColor = new Color3(0.08, 0.08, 0.08);
-    this.vestMat.ambientColor = new Color3(0.55, 0.55, 0.55);
+    // Reuse shared compactVan_trimMat (white base + vertex colors) to avoid a duplicate material slot
+    const existingTrim = scene.getMaterialByName("compactVan_trimMat") as StandardMaterial | null;
+    if (existingTrim) {
+      this.vestMat = existingTrim;
+      this.ownsVestMat = false;
+    } else {
+      this.vestMat = new StandardMaterial("courier_avatarMat", scene);
+      this.vestMat.diffuseColor = Color3.White();
+      this.vestMat.emissiveColor = new Color3(0.22, 0.22, 0.22);
+      this.vestMat.specularColor = new Color3(0.08, 0.08, 0.08);
+      this.vestMat.ambientColor = new Color3(0.55, 0.55, 0.55);
+      this.ownsVestMat = true;
+    }
 
     // Merged stylized East-Taiwan courier avatar (1 draw call total, zero child drift!)
     const parts: Mesh[] = [];
@@ -518,6 +526,6 @@ export class OnFootController {
 
   dispose(): void {
     this.avatarRoot.dispose(false, true);
-    this.vestMat.dispose();
+    if (this.ownsVestMat) this.vestMat.dispose();
   }
 }

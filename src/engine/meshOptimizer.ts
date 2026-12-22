@@ -25,6 +25,34 @@ function getWorldEmissiveVertexMat(scene: Scene): StandardMaterial {
   });
 }
 
+export function getSharedVertexColorPropMat(scene: Scene): StandardMaterial {
+  return MaterialRegistry.forScene(scene).getOrCreate("m_sharedVertexColorPropMat", () => {
+    const m = new StandardMaterial("m_sharedVertexColorPropMat", scene);
+    m.diffuseColor = Color3.White();
+    m.emissiveColor = Color3.White();
+    m.specularColor = Color3.Black();
+    m.disableLighting = true;
+    m.backFaceCulling = true;
+    m.freeze();
+    return m;
+  });
+}
+
+export function bakeVertexColor(mesh: Mesh, color: Color3): void {
+  const vCount = mesh.getTotalVertices();
+  if (vCount <= 0) return;
+  const colors = new Float32Array(vCount * 4);
+  for (let i = 0; i < vCount; i++) {
+    colors[i * 4] = color.r;
+    colors[i * 4 + 1] = color.g;
+    colors[i * 4 + 2] = color.b;
+    colors[i * 4 + 3] = 1;
+  }
+  mesh.setVerticesData(VertexBuffer.ColorKind, colors, false, 4);
+  mesh.useVertexColors = true;
+  mesh.hasVertexAlpha = false;
+}
+
 export function bakeHexToVertex(
   mesh: Mesh,
   hex: string,
@@ -33,16 +61,7 @@ export function bakeHexToVertex(
 ): void {
   const vCount = mesh.getTotalVertices();
   if (vCount <= 0) return;
-  const c = Color3.FromHexString(hex);
-  const colors = new Float32Array(vCount * 4);
-  for (let i = 0; i < vCount; i++) {
-    colors[i * 4] = c.r;
-    colors[i * 4 + 1] = c.g;
-    colors[i * 4 + 2] = c.b;
-    colors[i * 4 + 3] = 1;
-  }
-  mesh.setVerticesData(VertexBuffer.ColorKind, colors, false, 4);
-  mesh.useVertexColors = true;
+  bakeVertexColor(mesh, Color3.FromHexString(hex));
   mesh.material = emissive ? getWorldEmissiveVertexMat(scene) : getWorldSolidVertexMat(scene, false);
 }
 

@@ -257,7 +257,7 @@ try {
     return {
       visible: window.__tts.courier.m5.getLobbyVisible(),
       legacyHidden: !ss || getComputedStyle(ss).display === 'none',
-      hasV11Eyebrow: txt.includes('v1.1-dev'),
+      hasV11Eyebrow: /v1\.[12]-dev/.test(txt),
       hasOdoBaseline: txt.includes('（含車隊移交里程）'),
       hasPlannerTab: txt.includes('跨山路線規劃'),
       hasTa30Rec: txt.includes('台30線玉長'),
@@ -270,7 +270,7 @@ try {
   })()`);
   check("Cold-start dispatch lobby visible without ?autostart=1", lobbyCheck.visible === true);
   check("legacyStartOverlayHiddenInLobby === true", lobbyCheck.legacyHidden === true);
-  check("Dispatch lobby eyebrow displays v1.1-dev", lobbyCheck.hasV11Eyebrow === true);
+  check("Dispatch lobby eyebrow displays active version kicker", lobbyCheck.hasV11Eyebrow === true);
   check("odometerBaselineLabelPresent === true", lobbyCheck.hasOdoBaseline === true);
   check("Lobby shows 跨山路線規劃 tab", lobbyCheck.hasPlannerTab === true);
   check("Planner compares 台30 玉長 & 台11甲 光豐 routes", lobbyCheck.hasTa30Rec && lobbyCheck.hasTa11aRec);

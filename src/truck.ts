@@ -1272,8 +1272,9 @@ export class Truck {
     }
   }
 
-  /** Phase 13/14: procedural soft beam cookie projected by both headlight spotlights.
-   *  Phase 14 gate: multi-pass canvas blur (10 px) feathers the old hard theatrical cutoff. */
+  /** Phase 13/14/M9.0: procedural soft beam cookie projected by both headlight spotlights.
+   *  Multi-pass canvas blur (18 px) + smooth radial edge vignette feathers any diagonal
+   *  cone-edge cutoff against steep dark mountain cuts (台11甲 / 豐濱). */
   private createHeadlightCookieTexture(): DynamicTexture {
     const S = 256;
     const tex = new DynamicTexture("headlightSpotCookieTex", { width: S, height: S }, this.scene, true);
@@ -1283,36 +1284,49 @@ export class Truck {
     const c0 = src.getContext("2d")!;
     c0.fillStyle = "#000000";
     c0.fillRect(0, 0, S, S);
-    // Asymmetric low-beam hot spot: broad road pool + strong feathered upper cutoff so
-    // low beams illuminate the asphalt cleanly without floodlighting tree crowns 6-10 m high.
-    const g = c0.createRadialGradient(S * 0.5, S * 0.62, 3, S * 0.5, S * 0.62, S * 0.40);
-    g.addColorStop(0.0, "rgba(255, 246, 224, 0.94)");
-    g.addColorStop(0.22, "rgba(255, 238, 198, 0.80)");
-    g.addColorStop(0.48, "rgba(255, 224, 172, 0.44)");
-    g.addColorStop(0.74, "rgba(255, 210, 152, 0.14)");
+    // Asymmetric low-beam hot spot: broad road pool with smooth quadratic outer falloff
+    // well inside the UV border so zero sharp diagonal projection edge appears on steep banks.
+    const g = c0.createRadialGradient(S * 0.5, S * 0.62, 3, S * 0.5, S * 0.62, S * 0.36);
+    g.addColorStop(0.0, "rgba(255, 246, 224, 0.90)");
+    g.addColorStop(0.22, "rgba(255, 238, 198, 0.72)");
+    g.addColorStop(0.46, "rgba(255, 224, 172, 0.34)");
+    g.addColorStop(0.70, "rgba(255, 210, 152, 0.10)");
+    g.addColorStop(0.88, "rgba(255, 202, 140, 0.015)");
     g.addColorStop(1.0, "rgba(255, 200, 136, 0)");
     c0.save();
-    c0.translate(S * 0.5, S * 0.56);
-    c0.scale(1.0, 0.72);
+    c0.translate(S * 0.5, S * 0.58);
+    c0.scale(1.0, 0.74);
     c0.translate(-S * 0.5, -S * 0.62);
     c0.fillStyle = g;
     c0.fillRect(-S, -S, S * 3, S * 3);
     c0.restore();
-    // Crisp yet feathered ECE-style low-beam upper cutoff masking the top half of the cone.
-    const cut = c0.createLinearGradient(0, S * 0.30, 0, S * 0.52);
-    cut.addColorStop(0, "rgba(0,0,0,1)");
-    cut.addColorStop(0.60, "rgba(0,0,0,0.72)");
-    cut.addColorStop(1, "rgba(0,0,0,0)");
+    // Softly feathered low-beam upper gradient (no hard straight top chord).
+    const cut = c0.createLinearGradient(0, S * 0.18, 0, S * 0.58);
+    cut.addColorStop(0.0, "rgba(0,0,0,1)");
+    cut.addColorStop(0.42, "rgba(0,0,0,0.82)");
+    cut.addColorStop(0.76, "rgba(0,0,0,0.28)");
+    cut.addColorStop(1.0, "rgba(0,0,0,0)");
     c0.fillStyle = "#000000";
-    c0.fillRect(0, 0, S, S * 0.30);
+    c0.fillRect(0, 0, S, S * 0.18);
     c0.fillStyle = cut;
-    c0.fillRect(0, S * 0.30, S, S * 0.22);
-    // Feather the whole projection cone with a 10 px blur + soft radial vignette.
+    c0.fillRect(0, S * 0.18, S, S * 0.40);
+    // Smooth radial edge vignette fading strictly to 0 well inside the SpotLight cone boundary.
+    c0.save();
+    c0.globalCompositeOperation = "destination-in";
+    const vig = c0.createRadialGradient(S * 0.5, S * 0.54, S * 0.10, S * 0.5, S * 0.54, S * 0.36);
+    vig.addColorStop(0.0, "rgba(255,255,255,1)");
+    vig.addColorStop(0.45, "rgba(255,255,255,0.62)");
+    vig.addColorStop(0.76, "rgba(255,255,255,0.14)");
+    vig.addColorStop(1.0, "rgba(255,255,255,0)");
+    c0.fillStyle = vig;
+    c0.fillRect(0, 0, S, S);
+    c0.restore();
+    // Feather the whole projection cone with an 18 px blur without scaling past the UV border.
     ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, S, S);
     ctx.save();
-    try { ctx.filter = "blur(10px)"; } catch { /* ignore */ }
-    ctx.drawImage(src, -6, -6, S + 12, S + 12);
+    try { ctx.filter = "blur(18px)"; } catch { /* ignore */ }
+    ctx.drawImage(src, 0, 0, S, S);
     try { ctx.filter = "none"; } catch { /* ignore */ }
     ctx.restore();
     tex.wrapU = Texture.CLAMP_ADDRESSMODE;
@@ -1347,7 +1361,8 @@ export class Truck {
       spot.projectionTextureLightFar = 145;
       spot.projectionTextureUpDirection = new Vector3(0, 1, 0);
       spot.falloffType = Light.FALLOFF_STANDARD;
-      spot.exponent = 4.0;
+      spot.angle = 1.08;
+      spot.exponent = 18.0;
       spot.parent = this.cabGroup;
       this.headlightSpots.push(spot);
     }
@@ -1406,7 +1421,7 @@ export class Truck {
       exponent: +(spot?.exponent ?? 0).toFixed(2),
       falloffType: spot?.falloffType ?? -1,
       groundTriangles,
-      cookieEdgeSoftnessPx: 10,
+      cookieEdgeSoftnessPx: 18,
       softCookieEdge: true,
     };
   }
@@ -1457,8 +1472,8 @@ export class Truck {
       const side = s.name.endsWith("_L") ? -1 : 1;
       s.intensity = targetInt;
       s.range = high ? 280 : 140;
-      s.angle = high ? 0.62 : 0.74;
-      s.exponent = high ? 3.5 : 5.0;
+      s.angle = high ? 0.88 : 1.08;
+      s.exponent = high ? 12.0 : 18.0;
       s.direction.set(side * (high ? 0.025 : 0.04), high ? -0.055 : -0.18, 1.0).normalize();
       s.diffuse.set(1.0, high ? 0.985 : 0.96, high ? 0.92 : 0.86);
     }

@@ -31,6 +31,7 @@ import {
   TransformNode,
 } from "@babylonjs/core";
 import { getContactBlobMaterial } from "../textures";
+import { bakeVertexColor, getSharedVertexColorPropMat } from "../engine/meshOptimizer";
 import type { CurbZoneType } from "./curbParkingJudge.ts";
 import { M3WorldAtlas, M3_ATLAS_RECTS } from "./m3WorldAtlas.ts";
 import { getParodyBrandById, type ParodyBrandId, type StopArchetype, type Vec3 } from "./parcelSystem.ts";
@@ -800,11 +801,7 @@ export class ModularCourierStopKits {
     this.sharedGlowMat.specularColor = new Color3(0, 0, 0);
     this.sharedGlowMat.disableLighting = true;
 
-    this.sharedCurbMat = new StandardMaterial("courierKit_curbMat", scene);
-    this.sharedCurbMat.diffuseColor = new Color3(0.96, 0.77, 0.19);
-    this.sharedCurbMat.emissiveColor = new Color3(0.75, 0.58, 0.12);
-    this.sharedCurbMat.specularColor = new Color3(0, 0, 0);
-    this.sharedCurbMat.disableLighting = true;
+    this.sharedCurbMat = getSharedVertexColorPropMat(scene);
 
     this.signAtlasTex = new DynamicTexture("courierSignAtlasTex", { width: 1024, height: 1024 }, scene, false);
     this.signAtlasTex.hasAlpha = false;
@@ -1048,6 +1045,8 @@ export class ModularCourierStopKits {
       borderR.position.set(lengthM * 0.5, 0.015, zOffset - 1.25);
       parts.push(borderR);
     }
+    const curbColor = new Color3(0.96, 0.77, 0.19);
+    for (const part of parts) bakeVertexColor(part, curbColor);
     return this.mergeKitMeshes(parts, `curbDecal_${zoneType}`, this.sharedCurbMat, parent);
   }
 
@@ -1753,7 +1752,6 @@ export class ModularCourierStopKits {
   dispose(): void {
     this.sharedKitMat.dispose();
     this.sharedGlowMat.dispose();
-    this.sharedCurbMat.dispose();
     this.craftAtlasTex.dispose();
     this.signAtlasTex.dispose();
     this.signAtlasMat.dispose();

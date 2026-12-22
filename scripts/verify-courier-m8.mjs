@@ -233,7 +233,7 @@ try {
     writeFileSync(join(SHOTS, name), Buffer.from(r.data, "base64"));
     shotMetrics.push({ shot: name, draws: fsStats.draws, mats: fsStats.mats });
     console.log(`captured ${name} -> draws=${fsStats.draws}, mats=${fsStats.mats}`);
-    check(`G1 Shot budget ${name} (draws<=245, mats<=77)`, fsStats.draws <= 245 && fsStats.mats <= 77, `${fsStats.draws}d/${fsStats.mats}m`);
+    check(`G1 Shot budget ${name} (draws<=245, mats<=74)`, fsStats.draws <= 245 && fsStats.mats <= 74, `${fsStats.draws}d/${fsStats.mats}m`);
   }
 
   // -------------------------------------------------------------------------
@@ -271,6 +271,7 @@ try {
     const hasNoTrademarks = !/(7-Eleven|FamilyMart|CPC|中油|黑貓|宅配通|新竹物流|統一速達|大榮)/i.test(txt);
     return {
       visible: window.__tts.courier.m5.getLobbyVisible(),
+      hasVersionKicker: txt.includes('v1.2-dev'),
       hasTab: txt.includes('夜間冷鏈班次'),
       hasPrecool: txt.includes('東油岸電預冷 NT$ 180'),
       hasWave1: txt.includes('成功漁港傍晚生魚片競標直配班'),
@@ -283,6 +284,7 @@ try {
     };
   })()`);
   check("G6 Cold-start lobby shows 夜間冷鏈班次 tab", lobbyCheck.visible && lobbyCheck.hasTab);
+  check("M9.0 Lobby eyebrow displays dynamic v1.2-dev version kicker", lobbyCheck.hasVersionKicker === true);
   check("G4 Lobby displays 東油岸電預冷 NT$ 180 toggle", lobbyCheck.hasPrecool);
   check("G6 Lobby renders all 4 dusk/night perishable waves", lobbyCheck.hasWave1 && lobbyCheck.hasWave2 && lobbyCheck.hasWave3 && lobbyCheck.hasWave4 && lobbyCheck.waveCount === 4);
   check("G1 Lobby uses safe-parody brands only (0 real corporate trademarks)", lobbyCheck.hasNoTrademarks);
@@ -781,6 +783,11 @@ try {
     c.m4.setClockAndWeather(1434, 'clear', false);
     c.m8.setReeferMode('eco_auto');
     c.m8.computeParasiticLoad('eco_auto', 20.5, 1650, 32, 2.4);
+    // M9.0: Stage realistic partial convective brake-rotor cooldown (~175-190°C) arriving into 豐濱 off the descent.
+    for (let i = 0; i < 120; i++) {
+      const gp = c.m7.stepGradePhysics({ corridorLabelZh: '豐濱 夜間台11環線', signedGradePct: -2.4, speedKmh: 48, dtSeconds: 2.0, serviceBrakePedal01: 0.0, gearState: 'D2', cargoLoadRatio01: 1.0, reeferActive: true });
+      if ((gp.nextBrakeTempC ?? gp.brakeTempC) <= 184) break;
+    }
     t.teleportToEdge('e_ta11_fengbin_shitiping', 0.046, 1);
     t.debugSetSim({ speedKmh: 32, handbrake: false, fatigue: 0, dmg: 0 });
     t.truck.physics.lightsOn = true; t.truck.updateLightsAndSignals(0);
@@ -794,8 +801,11 @@ try {
   const s6Aud = await ev(`(() => {
     const cc = document.getElementById('courierColdChainPill');
     const dp = document.getElementById('courierDrivingPill');
+    const mtTxt = document.getElementById('courierMountainTelemetry')?.textContent ?? '';
+    const mTemp = mtTxt.match(/(\\d+)\\s*°C/);
     return {
       hasGantry: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m7_fengbinBoard'),
+      brakeTempC: mTemp ? Number(mTemp[1]) : -1,
       ccF: cc?.dataset.frozenC ?? '',
       ccC: cc?.dataset.chilledC ?? '',
       dpF: dp?.querySelector('[data-frozen-c]')?.getAttribute('data-frozen-c') ?? '',
@@ -803,6 +813,7 @@ try {
     };
   })()`);
   check("G9 Fengbin night gantry remains mounted & visible", s6Aud.hasGantry === true);
+  check("M9.0 Fengbin brake rotor cooled via convection (~175-190°C)", s6Aud.brakeTempC >= 175 && s6Aud.brakeTempC <= 190, `${s6Aud.brakeTempC}°C`);
   check("M8.4 #courierDrivingPill temps match #courierColdChainPill on Still 6", s6Aud.dpF === s6Aud.ccF && s6Aud.dpC === s6Aud.ccC, `dp=${s6Aud.dpF}/${s6Aud.dpC} cc=${s6Aud.ccF}/${s6Aud.ccC}`);
 
   // -------------------------------------------------------------------------
@@ -940,7 +951,7 @@ try {
   const peakDraws = Math.max(...shotMetrics.map((m) => m.draws));
   const maxMats = Math.max(...shotMetrics.map((m) => m.mats));
   check("G1 maxSceneDrawCalls <= 245 (hard fail >=294)", peakDraws <= 245, `peak=${peakDraws}d`);
-  check("G1 maxSceneMaterials <= 77 (hard fail >=79)", maxMats <= 77, `max=${maxMats}m`);
+  check("G1 maxSceneMaterials <= 74 (M9.0 reclamation >= 3m)", maxMats <= 74, `max=${maxMats}m`);
 
   writeFileSync("/tmp/courier-m8-capture-metrics.json", JSON.stringify({ shotMetrics, peakDraws, maxMats, protectedSha256MatchCount, pageErrors, http404s }, null, 2));
   console.log(`\nSUMMARY: ${results.length - failed}/${results.length} passed, ${failed} failed`);
