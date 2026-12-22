@@ -1152,9 +1152,9 @@ export class M4WorldImmersionSystem {
           Math.min(1, s.skyZenithRgb.b * 1.2 + 0.22),
         );
         hemi.groundColor.set(
-          0.24 * s.hemisphericGroundIntensity + 0.08,
-          0.26 * s.hemisphericGroundIntensity + 0.08,
-          0.24 * s.hemisphericGroundIntensity + 0.08,
+          0.24 * s.hemisphericGroundIntensity + 0.18,
+          0.26 * s.hemisphericGroundIntensity + 0.18,
+          0.24 * s.hemisphericGroundIntensity + 0.18,
         );
       }
     }

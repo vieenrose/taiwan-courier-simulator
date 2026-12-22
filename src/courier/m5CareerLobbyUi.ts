@@ -423,16 +423,36 @@ export class M5CareerLobbyUi {
           reeferActive: tier === "TIER_2B_REEFER_DUAL",
         });
         const missions = listMountainCrossingMissions();
+        // M8.0: Display 3 distinct rows so row 3 reconciles directly with the outer-ring baseline cited in the banner!
+        const recRow = quote.options[0];
+        const altRow =
+          quote.options.find((o) => o !== recRow && o.usesMountainShortcut && o.primaryCrossingCorridorId === "TA11A_GUANGFENG_CROSSING") ??
+          quote.options.find((o) => o !== recRow && o.usesMountainShortcut) ??
+          quote.options[1];
+        const baselineRow =
+          quote.options.find((o) => !o.usesMountainShortcut) ??
+          quote.options[quote.options.length - 1];
+        const plannerRows = [recRow, altRow, baselineRow]
+          .filter((o, i, arr): o is NonNullable<typeof o> => Boolean(o) && arr.indexOf(o) === i)
+          .slice(0, 3);
+        const formatPlannerLabel = (opt: (typeof plannerRows)[number], idx: number): string => {
+          if (!opt.usesMountainShortcut) {
+            return "台9/台11 花蓮—台東外環繞行";
+          }
+          if (idx > 0 && opt.routeLabelZh.startsWith("花64瑞港")) {
+            return opt.routeLabelZh.replace(/^花64瑞港峽谷聯絡線/, "花64瑞港・台9縱谷線");
+          }
+          return opt.routeLabelZh;
+        };
         bodyHtml = `
           <div style="margin-bottom:8px;padding:7px 10px;border-radius:9px;background:rgba(15,118,110,0.22);border:1px solid rgba(74,211,164,0.48);font-size:11px;color:#d1fae5;line-height:1.4;">
             <b style="color:#6fe6bc;">玉里 → 成功漁港 · 跨山路線推薦：</b>${quote.recommendationZh}
           </div>
           <div style="display:grid;grid-template-columns:1.35fr 0.6fr 0.6fr 0.7fr 0.65fr 0.65fr;gap:4px 8px;padding:7px 10px;border-radius:9px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);font-size:10.5px;color:#e2e8f0;margin-bottom:9px;">
             <b style="color:#94a3b8;">路線選項</b><b style="color:#94a3b8;">里程</b><b style="color:#94a3b8;">ETA</b><b style="color:#94a3b8;">東油油資</b><b style="color:#94a3b8;">煞車耗損</b><b style="color:#94a3b8;">側風風險</b>
-            ${quote.options
-              .slice(0, 3)
+            ${plannerRows
               .map(
-                (opt, idx) => `<span style="color:${idx === 0 ? "#6fe6bc" : "#f1f5f9"};font-weight:${idx === 0 ? "700" : "400"};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${idx === 0 ? "★ " : ""}${opt.routeLabelZh}</span><span>${opt.distanceKm} km</span><span>${opt.etaMinutes} 分</span><span>NT$ ${opt.fuelCostNtd}</span><span>${opt.brakeWearDeltaPct.toFixed(2)}%</span><span>${Math.round(opt.stormCrosswindRisk01 * 100)}%</span>`,
+                (opt, idx) => `<span style="color:${idx === 0 ? "#6fe6bc" : "#f1f5f9"};font-weight:${idx === 0 ? "700" : "400"};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${idx === 0 ? "★ " : ""}${formatPlannerLabel(opt, idx)}</span><span>${opt.distanceKm} km</span><span>${opt.etaMinutes} 分</span><span>NT$ ${opt.fuelCostNtd}</span><span>${opt.brakeWearDeltaPct.toFixed(2)}%</span><span>${Math.round(opt.stormCrosswindRisk01 * 100)}%</span>`,
               )
               .join("")}
           </div>

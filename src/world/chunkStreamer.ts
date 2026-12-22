@@ -4890,7 +4890,9 @@ export class ChunkStreamer {
     const drainMat = reg.getOrCreate("p16ShotcreteDrainMat", () => {
       const m = new StandardMaterial("p16ShotcreteDrainMat", this.scene);
       m.diffuseTexture = mkTex("textures/generated/gravel-dirt.jpg");
-      m.diffuseColor = new Color3(0.56, 0.58, 0.53);
+      m.diffuseColor = new Color3(0.64, 0.65, 0.60);
+      // M8.0: Soft ambient fill prevents shaded retaining slopes & curbs from crushing to #080a0c (+0 mats)
+      m.emissiveColor = new Color3(0.16, 0.162, 0.152);
       m.specularColor = new Color3(0.05, 0.05, 0.05);
       m.specularPower = 12;
       m.backFaceCulling = false;
@@ -4928,10 +4930,10 @@ export class ChunkStreamer {
         triCount += b.triangleCount;
         vertCount += b.vertexCount;
       }
-      // M3.0/M5.0: Flush overlapping culvert/bridge deck slab vertices across e_ta30_west_climb
-      // carriageway (both civilConcrete & shotcreteDrain) strictly down below road crown so
-      // continuous double-yellow centerlines stay uninterrupted across the joint
-      // (zero edits to protected roadPrismBuilder.ts!).
+      // M3.0/M5.0/M8.0: Surgical vertex-level fixes on merged prism meshes (zero edits to locked roadPrismBuilder.ts!):
+      //  1. e_ta30_west_climb carriageway: flush overlapping slab vertices below road crown & smooth west portal lip
+      //  2. e_ta11_fengbin_shitiping (s=0..240): lower 3-6 m urban cut walls to 0.25 m concrete sidewalk curbs w/ upward normals
+      //  3. e_ta11a_east_descent: retract dark cut-slope skirt vertices >= 1.8 m outside shoulder line (zero asphalt intrusion)
       if (material === "civilConcrete" || material === "shotcreteDrain") {
         const ta30Edge = this.map.graph.getEdge("e_ta30_west_climb");
         if (ta30Edge) {
@@ -4950,6 +4952,71 @@ export class ChunkStreamer {
                   positions[v * 3 + 1] = smp.y - 0.28;
                   break;
                 }
+              }
+            }
+          }
+        }
+
+        const fbEdge = this.map.graph.getEdge("e_ta11_fengbin_shitiping");
+        if (fbEdge) {
+          const fbMinLat = fbEdge.asphaltHalfWidth - 0.15;
+          for (let v = 0; v < totalV; v++) {
+            const vx = positions[v * 3]!;
+            const vy = positions[v * 3 + 1]!;
+            const vz = positions[v * 3 + 2]!;
+            let bestS = null as (typeof fbEdge.samples)[number] | null;
+            let bestD2 = 784; // 28 m radius
+            for (let si = 0; si < fbEdge.samples.length; si++) {
+              const smp = fbEdge.samples[si]!;
+              if (smp.s > 240) continue;
+              const dx = vx - smp.x;
+              const dz = vz - smp.z;
+              const d2 = dx * dx + dz * dz;
+              if (d2 < bestD2) {
+                bestD2 = d2;
+                bestS = smp;
+              }
+            }
+            if (!bestS) continue;
+            const lat = (vx - bestS.x) * bestS.rx + (vz - bestS.z) * bestS.rz;
+            if (Math.abs(lat) >= fbMinLat && vy > bestS.y + 0.25) {
+              positions[v * 3 + 1] = bestS.y + 0.25;
+              const sign = lat >= 0 ? 1 : -1;
+              normals[v * 3 + 0] = bestS.rx * sign * 0.12;
+              normals[v * 3 + 1] = 0.99;
+              normals[v * 3 + 2] = bestS.rz * sign * 0.12;
+            }
+          }
+        }
+
+        const ta11aEdge = this.map.graph.getEdge("e_ta11a_east_descent");
+        if (ta11aEdge) {
+          const clearLat = ta11aEdge.asphaltHalfWidth + ta11aEdge.shoulderWidth + 2.2;
+          for (let v = 0; v < totalV; v++) {
+            const vx = positions[v * 3]!;
+            const vy = positions[v * 3 + 1]!;
+            const vz = positions[v * 3 + 2]!;
+            let bestS = null as (typeof ta11aEdge.samples)[number] | null;
+            let bestD2 = 400; // 20 m radius
+            for (let si = 0; si < ta11aEdge.samples.length; si++) {
+              const smp = ta11aEdge.samples[si]!;
+              const dx = vx - smp.x;
+              const dz = vz - smp.z;
+              const d2 = dx * dx + dz * dz;
+              if (d2 < bestD2) {
+                bestD2 = d2;
+                bestS = smp;
+              }
+            }
+            if (!bestS) continue;
+            const lat = (vx - bestS.x) * bestS.rx + (vz - bestS.z) * bestS.rz;
+            if (Math.abs(lat) < clearLat && vy > bestS.y - 0.5) {
+              const sign = lat < 0 ? -1 : 1;
+              const push = clearLat - Math.abs(lat);
+              positions[v * 3 + 0] = vx + bestS.rx * sign * push;
+              positions[v * 3 + 2] = vz + bestS.rz * sign * push;
+              if (vy > bestS.y + 0.15) {
+                positions[v * 3 + 1] = bestS.y + 0.15;
               }
             }
           }

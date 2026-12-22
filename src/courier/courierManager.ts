@@ -128,6 +128,7 @@ import { M6WorldCraftSystem } from "./m6WorldCraft.ts";
 import { M7MountainCrossingsCraft } from "./m7MountainCrossingsCraft.ts";
 import {
   MOUNTAIN_AMBIENT_TEMP_C,
+  YUCHANG_TUNNEL_BORE_LENGTH_M,
   compareCrossCorridorRoutes,
   computeCappedShiftStarRating,
   computePortalEyeAdaptationLuminance,
@@ -394,10 +395,36 @@ export class CourierManager {
   };
 
   /**
-   * M7.4: Override static corridor copy on `e_ta30_east_descent` and `e_ta11a_*` so
-   * eastbound tunnel exit and Guangfeng Pass never show false `進入玉長隧道` or `偏離` warnings!
+   * M7.4/M8.0: Override static corridor copy on `e_ta30_yuchang_tunnel`, `e_ta30_east_descent`,
+   * and `e_ta11a_*` so inside-bore navigation counts down remaining bore distance to the east portal
+   * (`出玉長隧道東口 · 剩餘 <N> m`) and eastbound exit / Guangfeng Pass never show stale warnings.
    */
-  private applyMountainNavGuidanceCopy(g: NavGuidanceFrame, edgeId: string | null): NavGuidanceFrame {
+  private applyMountainNavGuidanceCopy(
+    g: NavGuidanceFrame,
+    edgeId: string | null,
+    edgeS?: number,
+  ): NavGuidanceFrame {
+    if (edgeId === "e_ta30_yuchang_tunnel" || this.tunnelCompliance.inTunnelBore) {
+      const tunEdge = this.world.graph.getEdge("e_ta30_yuchang_tunnel");
+      const progressM = this.tunnelCompliance.inTunnelBore
+        ? this.tunnelCompliance.distanceInsideBoreM
+        : tunEdge && typeof edgeS === "number" && tunEdge.length > 0
+          ? Math.max(0, Math.min(1, edgeS / tunEdge.length)) * YUCHANG_TUNNEL_BORE_LENGTH_M
+          : YUCHANG_TUNNEL_BORE_LENGTH_M * 0.5;
+      const remainingM = Math.max(0, Math.round(YUCHANG_TUNNEL_BORE_LENGTH_M - progressM));
+      const remLabel = remainingM.toLocaleString("en-US");
+      return {
+        ...g,
+        activeHighway: "台30線玉長公路",
+        nextManeuverDistanceM: remainingM,
+        instructionZh: "出玉長隧道東口 · 維持開燈限速 50 km/h",
+        tunnelRuleBannerZh: `剩餘 ${remLabel} m · 禁變換車道`,
+        tunnelRuleActive: true,
+        isOffRoute: false,
+        lateralDeviationM: 0,
+        offRouteState: { ...g.offRouteState, isOffRoute: false, lateralDeviationM: 0 },
+      };
+    }
     if (edgeId === "e_ta30_east_descent") {
       return {
         ...g,
@@ -423,6 +450,41 @@ export class CourierManager {
     return g;
   }
 
+  /** M8.0: Single canonical active vehicle gear & fuel telemetry shared across all HUD pills & 1P MFD. */
+  private getCanonicalGearState(): {
+    readonly gearNumber: number;
+    readonly gearCode: string;
+    readonly gearLabel: string;
+    readonly isParked: boolean;
+    readonly speedKmh: number;
+  } {
+    const tx = this.truck.vanTransmission;
+    const speedKmh = Math.abs(this.truck.speed) * 3.6;
+    if (this.truck.speed < -0.1) {
+      return { gearNumber: -1, gearCode: "R", gearLabel: "R", isParked: false, speedKmh };
+    }
+    if (speedKmh < 1) {
+      return { gearNumber: 0, gearCode: "P/N", gearLabel: "P/N", isParked: true, speedKmh };
+    }
+    const gNum =
+      tx === "5MT"
+        ? Math.min(5, Math.max(1, Math.ceil(speedKmh / 18)))
+        : Math.min(4, Math.max(1, Math.ceil(speedKmh / 22)));
+    const gearCode = `D${gNum}`;
+    const gearLabel = tx === "5MT" ? `${gNum}檔` : gearCode;
+    return { gearNumber: gNum, gearCode, gearLabel, isParked: false, speedKmh };
+  }
+
+  private getActiveFuelPct(): number {
+    return Math.max(0, Math.min(100, Math.round((this.careerSavePayloadV2.fuelByTier01[this.activeFleetTier] ?? 1) * 100)));
+  }
+
+  private isAtEastOilPitStop(): boolean {
+    const anc = this.m6WorldCraft?.getEastOilAnchor() ?? null;
+    if (!anc) return false;
+    return Math.hypot(this.truck.x - anc.x, this.truck.z - anc.z) < 28;
+  }
+
   /**
    * M5.4: Project actual `world.graph` road-edge pose + lateral offset onto the locked
    * `navigationDirector.ts` corridor segment so on-road driving produces authentic
@@ -431,10 +493,12 @@ export class CourierManager {
   projectWorldPoseToNavCoord(worldX: number, worldZ: number): {
     readonly navXZ: { readonly x: number; readonly z: number };
     readonly edgeId: string | null;
+    readonly edgeS: number;
     readonly lateralM: number;
     readonly suggestedStopIds: readonly string[] | null;
   } {
     let bestEdgeId: string | null = null;
+    let bestEdgeS = 0;
     let bestDistSq = Infinity;
     let bestT = 0;
     let bestSignedLat = 0;
@@ -450,6 +514,7 @@ export class CourierManager {
         if (d2 < bestDistSq) {
           bestDistSq = d2;
           bestEdgeId = edgeId;
+          bestEdgeS = s.s;
           bestT = samples.length > 1 ? i / (samples.length - 1) : 0;
           bestSignedLat = dx * s.rx + dz * s.rz;
         }
@@ -457,13 +522,13 @@ export class CourierManager {
     }
     const bestDist = Math.sqrt(bestDistSq);
     if (!bestEdgeId || bestDist > 64) {
-      return { navXZ: { x: worldX, z: worldZ }, edgeId: null, lateralM: bestDist, suggestedStopIds: null };
+      return { navXZ: { x: worldX, z: worldZ }, edgeId: null, edgeS: 0, lateralM: bestDist, suggestedStopIds: null };
     }
     const seg = CourierManager.WORLD_EDGE_TO_NAV_SEGMENT[bestEdgeId]!;
     const wa = this.navGraph.waypoints[seg[0]];
     const wb = this.navGraph.waypoints[seg[1]];
     if (!wa || !wb) {
-      return { navXZ: { x: worldX, z: worldZ }, edgeId: bestEdgeId, lateralM: bestDist, suggestedStopIds: null };
+      return { navXZ: { x: worldX, z: worldZ }, edgeId: bestEdgeId, edgeS: bestEdgeS, lateralM: bestDist, suggestedStopIds: null };
     }
     const u = seg[2] + (seg[3] - seg[2]) * Math.max(0, Math.min(1, bestT));
     const sx = wb.posXZ.x - wa.posXZ.x;
@@ -479,6 +544,7 @@ export class CourierManager {
         z: wa.posXZ.z + sz * u + rz * latClamped,
       },
       edgeId: bestEdgeId,
+      edgeS: bestEdgeS,
       lateralM: Math.abs(bestSignedLat),
       suggestedStopIds: [seg[0], seg[1]],
     };
@@ -941,7 +1007,13 @@ export class CourierManager {
         // Ignore quota errors gracefully
       }
     }
-    this.m4Cockpit?.atlas.updateCabCluster(this.careerSavePayload.odometerKm, "D3", Math.abs(this.truck.speed) * 3.6);
+    const gsInit = this.getCanonicalGearState();
+    this.m4Cockpit?.atlas.updateCabCluster(
+      this.careerSavePayload.odometerKm,
+      gsInit.gearCode,
+      gsInit.speedKmh,
+      this.getActiveFuelPct(),
+    );
     this.syncLobbyUi();
     return this.careerSavePayload;
   }
@@ -1740,6 +1812,7 @@ export class CourierManager {
         vehicleYaw: this.truck.yaw,
         skyHorizonRgb: this.getMirrorSkyHorizonRgb(),
         isNight: (this.m4World?.lastSample.emissiveAutoFactor ?? 0) >= 0.5,
+        boreExposure01: this.tunnelCompliance.inTunnelBore ? this.tunnelCompliance.eyeAdaptationLuminance : 1.0,
       });
       // M6.2: Spring-damped ±0.75° 1P cab pitch/roll suspension nod (hard-zeroed 0.0000/0.0000 on modal!)
       const modalNow = this.settlement !== null || this.settlementOverride !== null;
@@ -1883,10 +1956,12 @@ export class CourierManager {
         };
       }
     }
+    const gsTick = this.getCanonicalGearState();
     this.m4Cockpit?.atlas.updateCabCluster(
       this.careerSavePayload.odometerKm,
-      this.truck.speed > 0.5 ? "D3" : "P/N",
+      gsTick.gearCode,
       speedKmhAudio,
+      this.getActiveFuelPct(),
     );
     this.navPulseSec += safeDt;
     this.navAccum += safeDt;
@@ -1918,7 +1993,7 @@ export class CourierManager {
         this.navOffRouteState,
       );
       const unifiedEta = this.computeUnifiedEtaSeconds(gRaw, speedKmhAudio);
-      const g = this.applyMountainNavGuidanceCopy({ ...gRaw, etaSeconds: unifiedEta }, proj.edgeId);
+      const g = this.applyMountainNavGuidanceCopy({ ...gRaw, etaSeconds: unifiedEta }, proj.edgeId, proj.edgeS);
       this.lastNavGuidance = g;
       this.navOffRouteState = g.offRouteState;
       this.m4Cockpit?.atlas.updateLiveGpsMiniMap(g);
@@ -2047,16 +2122,17 @@ export class CourierManager {
               ? `雙手搬運 ${carry.encumbrance.totalWeightKg.toFixed(1)} kg (鎖PDA)`
               : `單手搬運 ${carry.encumbrance.totalWeightKg.toFixed(1)} kg`
             : "雙手空著 (PDA 可用)";
-    const tx = this.truck.vanTransmission;
-    const speedKmh = Math.abs(this.truck.speed) * 3.6;
-    const gearLabel =
-      this.truck.speed < -0.1
-        ? "R"
-        : speedKmh < 1
-          ? "P/N"
-          : tx === "5MT"
-            ? `${Math.min(5, Math.max(1, Math.ceil(speedKmh / 18)))}檔`
-            : `D${Math.min(4, Math.max(1, Math.ceil(speedKmh / 22)))}`;
+    const gs = this.getCanonicalGearState();
+    const speedKmh = gs.speedKmh;
+    const gearLabel = gs.gearLabel;
+    const activeFuelPct = this.getActiveFuelPct();
+    const isPitStop = this.isAtEastOilPitStop();
+    this.m4Cockpit?.atlas.updateCabCluster(
+      this.careerSavePayload.odometerKm,
+      gs.gearCode,
+      speedKmh,
+      activeFuelPct,
+    );
 
     const blk = this.truck.physics.blinker;
     const modalOpen = this.settlement !== null || this.settlementOverride !== null;
@@ -2140,11 +2216,15 @@ export class CourierManager {
       mountainTelemetry: this.mountainTelemetryActive
         ? {
             corridorLabelZh: this.mountainCorridorLabelZh,
-            gradePct: this.mountainGradePct,
+            gradePct: isPitStop && gs.isParked ? 0.0 : this.mountainGradePct,
             brakeTempC: this.brakeTempC,
             engineBrakeGear: this.engineBrakeGear,
+            gearLabel: gs.gearCode,
+            gearNumber: gs.gearNumber,
+            isParked: gs.isParked,
+            isPitStop,
             thermalAlertLevel: this.lastMountainGradeStep?.thermalAlertLevel ?? "NOMINAL",
-            fuelPct: (this.careerSavePayloadV2.fuelByTier01[this.activeFleetTier] ?? 1) * 100,
+            fuelPct: activeFuelPct,
             tunnelBadgeZh:
               this.tunnelCompliance.inPrePortalZone || this.tunnelCompliance.inTunnelBore
                 ? `玉長隧道 · ${this.tunnelCompliance.badgeState}`
@@ -2845,7 +2925,7 @@ export class CourierManager {
         recomputeNav: (stopIds?: readonly string[], overridePosXZ?: { x: number; z: number }, resetOffRoute = false) => {
           this.dismissLobby();
           const proj = overridePosXZ
-            ? { navXZ: overridePosXZ, edgeId: null, lateralM: 0, suggestedStopIds: null }
+            ? { navXZ: overridePosXZ, edgeId: null, edgeS: 0, lateralM: 0, suggestedStopIds: null }
             : this.projectWorldPoseToNavCoord(this.truck.x, this.truck.z);
           const ids = stopIds ?? proj.suggestedStopIds ?? [this.stops[this.activeStopIndex]?.stopId ?? "YULI_ZHONGSHAN"];
           const prev = resetOffRoute ? { isOffRoute: false, lateralDeviationM: 0, recalculationCount: 0 } : this.navOffRouteState;
@@ -2857,7 +2937,7 @@ export class CourierManager {
             prev,
           );
           const unifiedEta = this.computeUnifiedEtaSeconds(gRaw, Math.abs(this.truck.speed) * 3.6);
-          const g = this.applyMountainNavGuidanceCopy({ ...gRaw, etaSeconds: unifiedEta }, proj.edgeId);
+          const g = this.applyMountainNavGuidanceCopy({ ...gRaw, etaSeconds: unifiedEta }, proj.edgeId, proj.edgeS);
           this.lastNavGuidance = g;
           this.navOffRouteState = g.offRouteState;
           this.m4Cockpit?.atlas.updateLiveGpsMiniMap(g);
@@ -3108,6 +3188,7 @@ export class CourierManager {
           };
           this.saveCareerV2Now();
           this.syncLobbyUi();
+          this.renderHud();
           return this.careerSavePayloadV2;
         },
         serviceAtEastOil: (req: { refuelToFull?: boolean; replaceTires?: boolean; replaceBrakePads?: boolean }) =>
@@ -3249,13 +3330,25 @@ export class CourierManager {
           if (typeof gradePct === "number") this.mountainGradePct = gradePct;
           this.renderHud();
         },
-        getMountainTelemetry: () => ({
-          active: this.mountainTelemetryActive,
-          brakeTempC: this.brakeTempC,
-          engineBrakeGear: this.engineBrakeGear,
-          gradePct: this.mountainGradePct,
-          lastStep: this.lastMountainGradeStep,
-        }),
+        getMountainTelemetry: () => {
+          const gs = this.getCanonicalGearState();
+          const pit = this.isAtEastOilPitStop();
+          return {
+            active: this.mountainTelemetryActive,
+            brakeTempC: this.brakeTempC,
+            engineBrakeGear: this.engineBrakeGear,
+            gearCode: gs.gearCode,
+            gearLabel: gs.gearLabel,
+            gearNumber: gs.gearNumber,
+            isParked: gs.isParked,
+            isPitStop: pit,
+            fuelPct: this.getActiveFuelPct(),
+            cabClusterFuelPct: this.m4Cockpit?.atlas.getLastClusterFuelPct() ?? this.getActiveFuelPct(),
+            cabClusterGear: this.m4Cockpit?.atlas.getLastClusterGear() ?? gs.gearCode,
+            gradePct: pit && gs.isParked ? 0.0 : this.mountainGradePct,
+            lastStep: this.lastMountainGradeStep,
+          };
+        },
         compareRoutes: (origin: M7DepotId, dest: M7DepotId, weather: WeatherStormLevel = "CLEAR") =>
           compareCrossCorridorRoutes({
             originDepotId: origin,

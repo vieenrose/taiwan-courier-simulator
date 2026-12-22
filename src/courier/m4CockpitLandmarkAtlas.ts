@@ -305,6 +305,7 @@ function paintCabClusterTile(
   odoKm = 14286,
   gearLabel = "D3",
   speedKmh = 52,
+  fuelPct = 100,
 ): void {
   ctx.save();
   ctx.fillStyle = "#0B1218";
@@ -344,7 +345,7 @@ function paintCabClusterTile(
   ctx.fillText(`${Math.round(clampedSpd)}`, 256, 124);
   ctx.fillStyle = "#CBD5E1";
   ctx.font = "bold 12px monospace";
-  ctx.fillText("FUEL 78%", 256, 148);
+  ctx.fillText(`FUEL ${Math.max(0, Math.min(100, Math.round(fuelPct)))}%`, 256, 148);
   ctx.restore();
 }
 
@@ -365,9 +366,11 @@ function paintLiveGpsTile(
   ctx.textAlign = "left";
   ctx.fillText("花東配送 GPS", 12, 24);
   if (guidance) {
-    const distTxt = guidance.nextManeuverDistanceM >= 1000
-      ? `${(guidance.nextManeuverDistanceM / 1000).toFixed(1)}km`
-      : `${Math.round(guidance.nextManeuverDistanceM)}m`;
+    const distTxt = guidance.tunnelRuleActive && guidance.nextManeuverDistanceM >= 1000
+      ? `${Math.round(guidance.nextManeuverDistanceM).toLocaleString("en-US")}m`
+      : guidance.nextManeuverDistanceM >= 1000
+        ? `${(guidance.nextManeuverDistanceM / 1000).toFixed(1)}km`
+        : `${Math.round(guidance.nextManeuverDistanceM)}m`;
     ctx.fillStyle = guidance.tunnelRuleActive ? "#38BDF8" : guidance.isOffRoute ? "#FBBF24" : "#6FE6BC";
     ctx.font = "bold 13px monospace";
     ctx.textAlign = "right";
@@ -896,6 +899,7 @@ export class M4CockpitLandmarkAtlas {
   private lastOdoInt = 14286;
   private lastClusterSpeedInt = 52;
   private lastClusterGear = "D3";
+  private lastClusterFuelPct = 78;
   private lastGpsKey = "";
   private lastGpsEtaSeconds = 0;
 
@@ -935,17 +939,32 @@ export class M4CockpitLandmarkAtlas {
     this.texture.update(true);
   }
 
-  /** M5.1/M5.2: Dynamically repaint 1P cab cluster ODO, gear & dial needles when changed. */
-  updateCabCluster(odoKm: number, gearLabel: string, speedKmh: number): void {
+  /** M5.1/M5.2/M8.0: Dynamically repaint 1P cab cluster ODO, gear, fuel % & dial needles when changed. */
+  updateCabCluster(odoKm: number, gearLabel: string, speedKmh: number, fuelPct = 100): void {
     const odoInt = Math.max(0, Math.round(odoKm));
     const spdInt = Math.max(0, Math.min(120, Math.round(speedKmh)));
-    if (odoInt === this.lastOdoInt && spdInt === this.lastClusterSpeedInt && gearLabel === this.lastClusterGear) return;
+    const fuelInt = Math.max(0, Math.min(100, Math.round(fuelPct)));
+    if (
+      odoInt === this.lastOdoInt &&
+      spdInt === this.lastClusterSpeedInt &&
+      gearLabel === this.lastClusterGear &&
+      fuelInt === this.lastClusterFuelPct
+    ) return;
     this.lastOdoInt = odoInt;
     this.lastClusterSpeedInt = spdInt;
     this.lastClusterGear = gearLabel;
+    this.lastClusterFuelPct = fuelInt;
     const ctx = this.texture.getContext() as CanvasRenderingContext2D;
-    paintCabClusterTile(ctx, odoInt, gearLabel, spdInt);
+    paintCabClusterTile(ctx, odoInt, gearLabel, spdInt, fuelInt);
     this.texture.update(true);
+  }
+
+  getLastClusterFuelPct(): number {
+    return this.lastClusterFuelPct;
+  }
+
+  getLastClusterGear(): string {
+    return this.lastClusterGear;
   }
 
   /** M5.1: Dynamically repaint live 1P `花東配送 GPS` moving-map sub-rect clipped above footer legend. */

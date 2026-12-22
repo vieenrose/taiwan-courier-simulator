@@ -681,6 +681,39 @@ export class M6WorldCraftSystem {
       apronW.position.set(-6.9, -0.02, 0);
       apronW.rotation.z = 0.08;
       parts.push(apronW);
+      // M8.0: 2-quad tapered concrete driveway ramps connecting the 0.9 m forecourt plinth smoothly to the highway shoulder (+0 mats!)
+      const makeDriveRamp = (rName: string, z0: number, z1: number, xInner: number, xOuter: number, yTop: number, yBot: number): Mesh => {
+        const ramp = new Mesh(rName, this.scene);
+        const pos = [
+          xInner, yTop, z0,
+          xInner, yTop, z1,
+          xOuter, yBot, z1,
+          xOuter, yBot, z0,
+        ];
+        const dx = xOuter - xInner;
+        const dy = yBot - yTop;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = dy / len;
+        const ny = -dx / len;
+        const nSign = ny >= 0 ? 1 : -1;
+        const norm = [
+          nx * nSign, ny * nSign, 0,
+          nx * nSign, ny * nSign, 0,
+          nx * nSign, ny * nSign, 0,
+          nx * nSign, ny * nSign, 0,
+        ];
+        const uv = [0, 0, 1, 0, 1, 1, 0, 1];
+        const idx = [0, 1, 2, 0, 2, 3];
+        ramp.setVerticesData("position", pos);
+        ramp.setVerticesData("normal", norm);
+        ramp.setVerticesData("uv", uv);
+        ramp.setIndices(idx);
+        return vtx(ramp, "#9AA4B0");
+      };
+      // Entry ramp (south-west road edge) & exit ramp (north-west road edge), plus full-edge apron blend
+      parts.push(makeDriveRamp("eo_rampEntry", -10.3, -3.5, -6.5, -9.2, 0.08, -0.82));
+      parts.push(makeDriveRamp("eo_rampExit", 3.5, 10.3, -6.5, -9.2, 0.08, -0.82));
+      parts.push(makeDriveRamp("eo_rampCenter", -3.5, 3.5, -6.5, -9.2, 0.08, -0.82));
       // Subtle grass-side concrete footing skirt buried cleanly into slope
       const footing = vtx(MeshBuilder.CreateBox("eo_footing", { width: 14.0, height: 2.0, depth: 21.6 }, this.scene), "#7C8794");
       footing.position.set(0.3, -1.55, 0);
@@ -827,6 +860,10 @@ export class M6WorldCraftSystem {
   triggerSpeedcamFlash(durationSec = 0.45): void {
     this.flashRemainingSec = Math.max(this.flashRemainingSec, durationSec);
     if (this.speedcamFlashMesh) this.speedcamFlashMesh.setEnabled(true);
+  }
+
+  getEastOilAnchor(): { readonly x: number; readonly y: number; readonly z: number; readonly yaw: number } | null {
+    return this.eastOilAnchor;
   }
 
   getSignalPhase(): RoadworkSignalPhase {

@@ -399,7 +399,8 @@ try {
     window.__tts.courier.m5.skipOnboarding();
     window.__tts.courier.m5.clearNotice();
     window.__tts.courier.m7.ensureCraft();
-    window.__tts.courier.m7.setCraftForceVisible(true);
+    // M8.0: Rely on M7's natural 420m/1100m distance culling instead of force-enabling distant island meshes
+    window.__tts.courier.m7.setCraftForceVisible(false);
   })()`);
 
   // Verify M7.1 Tunnel compliance transitions
@@ -469,37 +470,64 @@ try {
     c.m4.setClockAndWeather(912, 'clear', false);
     const anc = c.m7.ensureCraft();
     const wp = anc.westPortal;
-    t.teleportToEdge('e_ta30_west_climb', 0.982, 1);
-    t.debugSetSim({ speedKmh: 42, handbrake: false, fatigue: 0, dmg: 0 });
-    t.truck.physics.lightsOn = false;
-    t.truck.updateLightsAndSignals(0);
-    c.m7.setEngineBrakeGear('D2');
-    c.m7.stepTunnelCompliance({ signedDistM: -85, speedKmh: 42, headlightsOn: false });
-    c.m7.setMountainTelemetryVisible(true, '台30線 玉長西口', 6.5);
-    c.m5.recomputeNav(undefined, undefined, true);
-    t.setCamOverride(wp.x - 48.0, wp.y + 9.2, wp.z - 2.0, wp.x - 10.0, wp.y + 4.4, wp.z, 0.94);
-  })()`);
-  await sleep(650);
-  await ev(`(() => {
-    const t = window.__tts; const sc = t.truck.tractorRoot.getScene();
-    for (const mName of ['tunnelLength_west', 'tunnelHazard_west', 'm7_yuchangWestPortal_sos']) {
-      const m = sc.getMeshByName(mName);
-      if (m) m.setEnabled(false);
-    }
-    // Re-pose hero T1 cleanly in the approaching right lane (~30m before portal) at exact 42 km/h!
     t.teleportToEdge('e_ta30_west_climb', 0.985, 1);
     t.debugSetSim({ speedKmh: 42, handbrake: false, fatigue: 0, dmg: 0 });
     t.truck.physics.lightsOn = false;
     t.truck.updateLightsAndSignals(0);
+    c.m7.stepTunnelCompliance({ signedDistM: -85, speedKmh: 42, headlightsOn: false });
+    c.m7.setMountainTelemetryVisible(true, '台30線 玉長西口', 6.5);
+    c.m5.recomputeNav(undefined, undefined, true);
+    const tr = t.truck;
+    const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw);
+    // M8.0: Pull camera ~6.5 m back and lower pitch ~4 deg along approach so hero T1 anchors lower third WITH gantry!
+    t.setCamOverride(tr.x - fx * 15.8, tr.y + 4.4, tr.z - fz * 15.8, wp.x - 6.0, wp.y + 4.5, wp.z, 0.98);
+  })()`);
+  await sleep(650);
+  await ev(`(() => {
+    const t = window.__tts; const c = t.courier; const sc = t.truck.tractorRoot.getScene();
+    for (const mName of ['tunnelLength_west', 'tunnelHazard_west']) {
+      const m = sc.getMeshByName(mName);
+      if (m) m.setEnabled(false);
+    }
+    t.teleportToEdge('e_ta30_west_climb', 0.985, 1);
+    t.debugSetSim({ speedKmh: 42, handbrake: false, fatigue: 0, dmg: 0 });
+    t.truck.physics.lightsOn = false;
+    t.truck.updateLightsAndSignals(0);
+    const wp = c.m7.ensureCraft().westPortal;
+    const tr = t.truck;
+    const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw);
+    t.setCamOverride(tr.x - fx * 15.8, tr.y + 4.4, tr.z - fz * 15.8, wp.x - 6.0, wp.y + 4.5, wp.z, 0.98);
   })()`);
   await shot("m7-ta30-yuchang-west-portal-preheadlight-approach.jpg", 250);
-  await ev(`(() => { const sc = window.__tts.truck.tractorRoot.getScene(); for (const n of ['tunnelLength_west', 'tunnelHazard_west', 'm7_yuchangWestPortal_sos']) { const m = sc.getMeshByName(n); if (m) m.setEnabled(true); } })()`);
-  const s2Aud = await ev(`(() => ({
-    banner: (document.getElementById('courierParkingBanner')?.textContent ?? '').includes('請立即開頭燈'),
-    pill: document.getElementById('courierDrivingPill')?.textContent ?? '',
-  }))()`);
+  await ev(`(() => { const sc = window.__tts.truck.tractorRoot.getScene(); for (const n of ['tunnelLength_west', 'tunnelHazard_west']) { const m = sc.getMeshByName(n); if (m) m.setEnabled(true); } })()`);
+  const s2Aud = await ev(`(() => {
+    const t = window.__tts;
+    const tr = t.truck;
+    const sc = tr.tractorRoot.getScene();
+    const cam = sc.activeCamera;
+    const bb = tr.tractorRoot.getHierarchyBoundingVectors(true);
+    const cx = (bb.min.x + bb.max.x) * 0.5, cy = (bb.min.y + bb.max.y) * 0.5, cz = (bb.min.z + bb.max.z) * 0.5;
+    const vw = sc.getEngine().getRenderWidth(), vh = sc.getEngine().getRenderHeight();
+    const vp = cam.getTransformationMatrix();
+    const v = { x: cx, y: cy, z: cz };
+    const x = v.x * vp.m[0] + v.y * vp.m[4] + v.z * vp.m[8] + vp.m[12];
+    const y = v.x * vp.m[1] + v.y * vp.m[5] + v.z * vp.m[9] + vp.m[13];
+    const w = v.x * vp.m[3] + v.y * vp.m[7] + v.z * vp.m[11] + vp.m[15];
+    const sx = ((x / w) * 0.5 + 0.5) * vw;
+    const sy = (0.5 - (y / w) * 0.5) * vh;
+    const mtEl = document.getElementById('courierMountainTelemetry');
+    return {
+      banner: (document.getElementById('courierParkingBanner')?.textContent ?? '').includes('請立即開頭燈'),
+      pill: document.getElementById('courierDrivingPill')?.textContent ?? '',
+      mtTxt: mtEl?.textContent ?? '',
+      mtGear: mtEl?.dataset.gear ?? '',
+      heroInViewport: w > 0 && sx >= vw * 0.08 && sx <= vw * 0.92 && sy >= vh * 0.15 && sy <= vh * 0.96,
+      heroScreen: { sx: Math.round(sx), sy: Math.round(sy), vw, vh, w: +w.toFixed(2) },
+    };
+  })()`);
   check("West portal approach displays 請立即開頭燈 warning", s2Aud.banner === true);
   check("Still 2 hero T1 moves in D gear (~42 km/h)", /3[6-9]|4[0-6]/.test(s2Aud.pill) && !s2Aud.pill.includes('P/N'), s2Aud.pill);
+  check("Still 2 hero T1 bounding box visible inside viewport", s2Aud.heroInViewport === true, JSON.stringify(s2Aud.heroScreen));
 
   // -------------------------------------------------------------------------
   // STILL 3: m7-ta30-yuchang-tunnel-interior-1p-cockpit.jpg
@@ -507,6 +535,7 @@ try {
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     c.setFleetTier('TIER_1_COMPACT_VAN');
+    c.m6.setWearForTest('TIER_1_COMPACT_VAN', 0.78, 0.96, 0.95);
     c.m4.setPerspective('cockpit_1p');
     c.m4.setWiperMode('off');
     c.m4.setClockAndWeather(920, 'clear', true);
@@ -525,13 +554,22 @@ try {
   const s3Aud = await ev(`(() => {
     const c = window.__tts.courier;
     const pillEl = document.getElementById('courierDrivingPill');
+    const mtEl = document.getElementById('courierMountainTelemetry');
+    const navTxt = document.getElementById('courierNavPill')?.textContent ?? '';
     const cp = c.m4.cockpitAudits();
     const eta = c.m6.getEtaSyncAudit();
+    const mtData = c.m7.getMountainTelemetry();
     return {
       drivingPillHiddenIn1p: !pillEl || getComputedStyle(pillEl).display === 'none',
       cp,
       etaDelta: Math.abs(eta.hudEtaSeconds - eta.cabGpsEtaSeconds),
       bannerOk: (document.getElementById('courierParkingBanner')?.textContent ?? '').includes('合規'),
+      navTxt,
+      mtTxt: mtEl?.textContent ?? '',
+      mtGear: mtEl?.dataset.gear ?? '',
+      mtFuelPct: Number(mtEl?.dataset.fuelPct ?? -1),
+      cabClusterFuelPct: mtData.cabClusterFuelPct,
+      cabClusterGear: mtData.cabClusterGear,
     };
   })()`);
   check("drivingPillHiddenIn1p === true", s3Aud.drivingPillHiddenIn1p === true);
@@ -539,6 +577,8 @@ try {
   check("cockpitMirrorRttActiveDraws <= 16", s3Aud.cp.cockpitMirrorRttActiveDraws > 0 && s3Aud.cp.cockpitMirrorRttActiveDraws <= 16, `got=${s3Aud.cp.cockpitMirrorRttActiveDraws}`);
   check("Exact 0s ETA parity inside tunnel (hud vs cab)", s3Aud.etaDelta <= 1, `delta=${s3Aud.etaDelta}s`);
   check("Tunnel interior compliance banner shows 合規 ✓", s3Aud.bannerOk === true);
+  check("Still 3 inside-bore nav banner shows 出玉長隧道東口 and omits 進入玉長隧道", s3Aud.navTxt.includes('出玉長隧道東口') && !s3Aud.navTxt.includes('進入玉長隧道'), s3Aud.navTxt);
+  check("Still 3 mountainPill fuelPct matches 1P cockpit MFD fuel % (78%)", s3Aud.mtFuelPct === s3Aud.cabClusterFuelPct && s3Aud.mtFuelPct === 78, `pill=${s3Aud.mtFuelPct}% mfd=${s3Aud.cabClusterFuelPct}%`);
 
   // -------------------------------------------------------------------------
   // STILL 4: m7-ta30-east-portal-pacific-descent-brake-thermal.jpg
@@ -565,11 +605,15 @@ try {
     t.setCamOverride(tr.x - fx * 18.0 - rx * 6.0, tr.y + 5.2, tr.z - fz * 18.0 - rz * 6.0, tr.x + fx * 10.0, tr.y + 2.2, tr.z + fz * 10.0, 0.92);
   })()`);
   await shot("m7-ta30-east-portal-pacific-descent-brake-thermal.jpg", 900);
-  const s4Aud = await ev(`(() => ({
-    mt: document.getElementById('courierMountainTelemetry')?.textContent ?? '',
-    nav: document.getElementById('courierNavPill')?.textContent ?? '',
-    pill: document.getElementById('courierDrivingPill')?.textContent ?? '',
-  }))()`);
+  const s4Aud = await ev(`(() => {
+    const mtEl = document.getElementById('courierMountainTelemetry');
+    return {
+      mt: mtEl?.textContent ?? '',
+      mtGear: mtEl?.dataset.gear ?? '',
+      nav: document.getElementById('courierNavPill')?.textContent ?? '',
+      pill: document.getElementById('courierDrivingPill')?.textContent ?? '',
+    };
+  })()`);
   check("Mountain telemetry strip shows brake warning temp", s4Aud.mt.includes('煞車溫度'));
   check("Still 4 eastbound nav pill omits 進入玉長隧道", !s4Aud.nav.includes('進入玉長隧道') && s4Aud.nav.includes('玉長東口下坡'), s4Aud.nav);
   check("Still 4 T2A moving downhill in low gear (~36 km/h)", /3[0-9]|4[0-2]/.test(s4Aud.pill) && !s4Aud.pill.includes('P/N'), s4Aud.pill);
@@ -597,11 +641,15 @@ try {
     t.setCamOverride(tr.x - fx * 11.5 - rx * 3.4, tr.y + 4.4, tr.z - fz * 11.5 - rz * 3.4, tr.x + fx * 18.0, tr.y + 2.2, tr.z + fz * 18.0, 0.94);
   })()`);
   await shot("m7-ta11a-guangfeng-hairpin-pass-chevrons.jpg", 900);
-  const s5Aud = await ev(`(() => ({
-    chev: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m7_ta11aChevrons'),
-    nav: document.getElementById('courierNavPill')?.textContent ?? '',
-    pill: document.getElementById('courierDrivingPill')?.textContent ?? '',
-  }))()`);
+  const s5Aud = await ev(`(() => {
+    const mtEl = document.getElementById('courierMountainTelemetry');
+    return {
+      chev: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m7_ta11aChevrons'),
+      nav: document.getElementById('courierNavPill')?.textContent ?? '',
+      pill: document.getElementById('courierDrivingPill')?.textContent ?? '',
+      mtGear: mtEl?.dataset.gear ?? '',
+    };
+  })()`);
   check("Ta11a chevron boards & signs built in scene", s5Aud.chev === true);
   check("Still 5 Ta11a nav pill shows zero false 偏離 warning", !s5Aud.nav.includes('偏離') && s5Aud.nav.includes('台11甲'), s5Aud.nav);
   check("Still 5 T2A moving smoothly in D2 gear (~32 km/h)", s5Aud.pill.includes('32') && !s5Aud.pill.includes('P/N'), s5Aud.pill);
@@ -678,7 +726,25 @@ try {
   })()`);
   await shot("m7-t2b-reefer-mountain-grade-engine-brake-pitstop.jpg", 900);
   await ev(`(() => { if (window.__m7OrigGh) { window.__tts.world.getGroundHeight = window.__m7OrigGh; delete window.__m7OrigGh; } const isT = window.__m7IsTrafficMesh; for (const m of window.__tts.truck.tractorRoot.getScene().meshes) { if (isT && isT(m.name)) m.setEnabled(true); } delete window.__m7IsTrafficMesh; })()`);
-  check("T2B reefer telemetry strip shows L engine-brake badge", (await ev(`(document.getElementById('courierMountainTelemetry')?.textContent ?? '').includes('L 低速檔引擎煞車')`)) === true);
+  const s7Aud = await ev(`(() => {
+    const mtEl = document.getElementById('courierMountainTelemetry');
+    const txt = mtEl?.textContent ?? '';
+    return {
+      txt,
+      gear: mtEl?.dataset.gear ?? '',
+      gradePct: mtEl?.dataset.gradePct ?? '',
+      pill: document.getElementById('courierDrivingPill')?.textContent ?? '',
+    };
+  })()`);
+  check("Pit-stop Still 7 reports 0.0% grade and P/N 駐車待命 (no L/low-gear leak)", s7Aud.gradePct === '0.0' && s7Aud.txt.includes('坡度 0.0%') && s7Aud.txt.includes('P/N 駐車待命') && !s7Aud.txt.includes('低速檔引擎煞車'), s7Aud.txt);
+  const gearSyncOk =
+    s2Aud.mtGear === 'D3' && !s2Aud.mtTxt.includes('低速檔引擎煞車') &&
+    s3Aud.mtGear === s3Aud.cabClusterGear && !s3Aud.mtTxt.includes('低速檔引擎煞車') &&
+    (s4Aud.mtGear === 'D2' || s4Aud.pill.includes(s4Aud.mtGear.replace('D', '') + '檔')) &&
+    (s5Aud.mtGear === 'D2' || s5Aud.pill.includes(s5Aud.mtGear.replace('D', '') + '檔')) &&
+    s7Aud.gear === 'P/N' && s7Aud.pill.includes('P/N');
+  check("mountainPill.gear matches active cockpit/driving gear across Stills 2,3,4,5,7", gearSyncOk, JSON.stringify({ s2: s2Aud.mtGear, s3: s3Aud.mtGear, s3Mfd: s3Aud.cabClusterGear, s4: s4Aud.mtGear, s5: s5Aud.mtGear, s7: s7Aud.gear }));
+  check("Still 2 mountainPill hides 低速檔引擎煞車 in D3 cruise gear", !s2Aud.mtTxt.includes('低速檔引擎煞車') && s2Aud.mtTxt.includes('D3 巡航檔'), s2Aud.mtTxt);
 
   // Additional live 3D craft, 4-tier physics, audio, kinematics, gamepad & landmark invariants
   const liveAud = await ev(`(() => {
@@ -757,6 +823,8 @@ try {
     c.m3Career.showCareerSettlement();
     const el = document.getElementById('courierSettlementSheet');
     const txt = el?.textContent ?? '';
+    const emptyStarEl = el?.querySelector('[data-star-empty="true"]');
+    const hasMutedEmptyStar = !!emptyStarEl && emptyStarEl.textContent?.includes('☆') && Number(getComputedStyle(emptyStarEl).opacity) <= 0.35;
     const gross = Number(el?.dataset.grossNtd ?? NaN);
     const ded = Number(el?.dataset.deductionsNtd ?? NaN);
     const net = Number(el?.dataset.netNtd ?? NaN);
@@ -770,6 +838,7 @@ try {
       doubleEntryOk: Number.isFinite(gross) && gross - ded === net && disc === 0,
       gross, ded, net, disc,
       stars,
+      hasMutedEmptyStar,
       hasTunnelLine: txt.includes('玉長隧道違規罰鍰'),
       badgeV2: txt.includes('tts.courier.career.v2'),
       wallet: v2.walletNtd,
@@ -781,6 +850,7 @@ try {
   check("hasHudStateContradiction() === false", modalOk.contradiction === false);
   check("settlementLedgerDoubleEntryExact (disc === 0)", modalOk.doubleEntryOk === true, `${modalOk.gross} - ${modalOk.ded} = ${modalOk.net}`);
   check("starRatingCappedOnPenalty === true", Number.isFinite(modalOk.stars) && modalOk.stars <= 4.5, `stars=${modalOk.stars}`);
+  check("Muted 5th star ☆ renders when rating < 4.75 on Still 8", modalOk.hasMutedEmptyStar === true, `stars=${modalOk.stars}`);
   check("Settlement includes 玉長隧道違規罰鍰 line", modalOk.hasTunnelLine === true);
   check("Settlement modal shows tts.courier.career.v2 badge", modalOk.badgeV2 === true);
 
@@ -799,7 +869,7 @@ try {
 
   const peakDraws = Math.max(...shotMetrics.map((m) => m.draws));
   const maxMats = Math.max(...shotMetrics.map((m) => m.mats));
-  check("maxSceneDrawCalls <= 232 (target <=270, fail >=294)", peakDraws <= 232, `peak=${peakDraws}d`);
+  check("maxSceneDrawCalls <= 226 (target <=226, fail >=294)", peakDraws <= 226, `peak=${peakDraws}d`);
   check("maxSceneMaterials <= 76 (target <=77, fail >=79)", maxMats <= 76, `max=${maxMats}m`);
 
   writeFileSync("/tmp/courier-m7-capture-metrics.json", JSON.stringify({ shotMetrics, peakDraws, maxMats, protectedSha256MatchCount, pageErrors, http404s }, null, 2));

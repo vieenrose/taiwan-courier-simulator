@@ -310,13 +310,25 @@ export class M7MountainCrossingsCraft {
       signParts.push(warnPlaque);
     }
 
-    // SOS emergency cabinet tucked cleanly OUTSIDE the road shoulder (`x = -7.35`)
+    // M8.0: Recess SOS emergency cabinet +13 m back into the portal wing-wall niche/cheek
+    // (never protruding on the open left approach shoulder ahead of the gantry leg!).
     const sosBox = vtx(
       MeshBuilder.CreateBox(`${name}_sos`, { width: 0.52, height: 1.9, depth: 0.44 }, this.scene),
       "#F97316",
     );
-    sosBox.position.set(-7.35, 0.95, -16.5);
+    sosBox.position.set(-6.18, 0.95, -3.5);
     trimParts.push(sosBox);
+
+    if (isWest) {
+      // M8.0: Subtle concrete curb/apron shoulder cheek blending the right embankment seam into the west portal base
+      const cheekR = vtx(
+        MeshBuilder.CreateBox(`${name}_cheekR`, { width: 1.15, height: 0.95, depth: 18.0 }, this.scene),
+        "#8A94A0",
+      );
+      cheekR.position.set(5.95, 0.12, -9.0);
+      cheekR.rotation.z = -0.18;
+      trimParts.push(cheekR);
+    }
 
     // Warm sodium-amber overhead portal beacon strip (shares `sharedGlowMat`, +0 mats!)
     const beacon = MeshBuilder.CreateBox(`${name}_glow`, { width: 7.4, height: 0.18, depth: 0.22 }, this.scene);
@@ -363,8 +375,10 @@ export class M7MountainCrossingsCraft {
     }
 
     // Hero signage cluster cleanly visible in mid-foreground around `frac = 0.376..0.386`
+    // M8.0: Place yellow `險降坡 9%` sign on the clear RIGHT shoulder (`+8.65 m` along `+rx`, slightly closer
+    // ahead before the left curve tangent pulls it behind the roof) clear of the T2A white cargo box!
     const signsToPlace: readonly [number, number, readonly [number, number, number, number], number, number][] = [
-      [0.376, 5.45, M7_UV.steepGrade9Pct, 2.8, 0.98],
+      [0.374, 8.65, M7_UV.steepGrade9Pct, 2.8, 0.98],
       [0.382, -4.75, M7_UV.curveSlow35, 2.7, 0.94],
       [0.386, 5.20, M7_UV.ta11aMilestone10k, 1.55, 0.64],
       [0.54, 5.45, M7_UV.steepGrade9Pct, 2.8, 0.98],

@@ -62,6 +62,8 @@ export interface M4CockpitUpdateInput {
   readonly vehicleYaw: number;
   readonly skyHorizonRgb?: { readonly r: number; readonly g: number; readonly b: number };
   readonly isNight?: boolean;
+  /** M8.0: Canonical bore exposure in [0..1]; <= 0.45 dims headliner & A-pillars ~35%. */
+  readonly boreExposure01?: number;
 }
 
 export class M4CockpitRig {
@@ -88,6 +90,10 @@ export class M4CockpitRig {
   private lastMirrorSkyG = -1;
   private lastMirrorSkyB = -1;
   private readonly mirrorProxyMeshes: Mesh[] = [];
+  private cabShellMesh: Mesh | null = null;
+  private cabShellBaseColors: Float32Array | null = null;
+  private headlinerVertIndices: number[] = [];
+  private lastHeadlinerDimFactor = 1.0;
 
   private wiperState: WiperWetnessState = createInitialWiperState();
   private lasttelemetryPeakWiperRad = 0;
@@ -250,11 +256,24 @@ export class M4CockpitRig {
       }
     }
 
+    const headlinerIdx: number[] = [];
+    let vertCursor = 0;
+    for (const part of cabParts) {
+      const nVerts = part.getTotalVertices();
+      if (part.name === "m4_header" || part.name === "m4_aPilL" || part.name === "m4_aPilR") {
+        for (let k = 0; k < nVerts; k++) headlinerIdx.push(vertCursor + k);
+      }
+      vertCursor += nVerts;
+    }
     const cabShell = Mesh.MergeMeshes(cabParts, true, true, undefined, false, false)!;
     cabShell.name = "m4_cab1pShell";
     cabShell.material = this.atlas.material;
     cabShell.parent = this.cab1pRoot;
     cabShell.isPickable = false;
+    this.cabShellMesh = cabShell;
+    this.headlinerVertIndices = headlinerIdx;
+    const baseCols = cabShell.getVerticesData("color");
+    this.cabShellBaseColors = baseCols ? Float32Array.from(baseCols) : null;
 
     // M6.4b: Restore steering wheel to -0.288 so FUEL 78%, D3, 52, 120, 6000 & ODO sit 100% unoccluded with clear margin above rim!
     this.steeringWheelPivot = new TransformNode("m4_steeringWheelPivot", scene);
@@ -634,6 +653,18 @@ export class M4CockpitRig {
         this.scooter1pRoot.position.set(pose.eyeOffsetLocal.x, pose.eyeOffsetLocal.y - 0.12, pose.eyeOffsetLocal.z);
         this.scooterHandlePivot.rotation.y = pose.wheelVisualAngleRad;
       } else {
+        // M8.0: Dim upper beige cab headliner & A-pillars ~35% inside dark tunnel bore (exposure <= 0.45)
+        const dimFactor = typeof input.boreExposure01 === "number" && input.boreExposure01 <= 0.45 ? 0.65 : 1.0;
+        if (this.cabShellMesh && this.cabShellBaseColors && Math.abs(dimFactor - this.lastHeadlinerDimFactor) > 0.01) {
+          this.lastHeadlinerDimFactor = dimFactor;
+          const outCols = Float32Array.from(this.cabShellBaseColors);
+          for (const vi of this.headlinerVertIndices) {
+            outCols[vi * 4 + 0] = this.cabShellBaseColors[vi * 4 + 0]! * dimFactor;
+            outCols[vi * 4 + 1] = this.cabShellBaseColors[vi * 4 + 1]! * dimFactor;
+            outCols[vi * 4 + 2] = this.cabShellBaseColors[vi * 4 + 2]! * dimFactor;
+          }
+          this.cabShellMesh.setVerticesData("color", outCols);
+        }
         this.cab1pRoot.position.set(pose.eyeOffsetLocal.x, pose.eyeOffsetLocal.y - 0.12, pose.eyeOffsetLocal.z);
         this.steeringWheelPivot.rotation.z = -pose.wheelVisualAngleRad;
         this.wiperLeftPivot.rotation.z = this.wiperState.bladeAngleRad;

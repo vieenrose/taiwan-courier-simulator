@@ -144,6 +144,10 @@ export interface CourierHudSnapshot {
     readonly gradePct: number;
     readonly brakeTempC: number;
     readonly engineBrakeGear: "D" | "D2" | "D1" | "L";
+    readonly gearLabel: string;
+    readonly gearNumber: number;
+    readonly isParked: boolean;
+    readonly isPitStop: boolean;
     readonly thermalAlertLevel: "NOMINAL" | "WARNING" | "FADE";
     readonly fuelPct: number;
     readonly tunnelBadgeZh?: string | null;
@@ -418,9 +422,11 @@ export class CourierHud {
     // 2b. M5.1 Compact Turn-by-Turn Nav Pill (only shown while driving/navigating & no modal open!)
     const ng = s.navGuidance;
     if (!modalOpen && ng && s.phase === "in_cab") {
-      const distStr = ng.nextManeuverDistanceM >= 1000
-        ? `${(ng.nextManeuverDistanceM / 1000).toFixed(1)} km`
-        : `${Math.round(ng.nextManeuverDistanceM)} m`;
+      const distStr = ng.tunnelRuleBannerZh?.startsWith("剩餘 ") && ng.nextManeuverDistanceM >= 1000
+        ? `${Math.round(ng.nextManeuverDistanceM).toLocaleString("en-US")} m`
+        : ng.nextManeuverDistanceM >= 1000
+          ? `${(ng.nextManeuverDistanceM / 1000).toFixed(1)} km`
+          : `${Math.round(ng.nextManeuverDistanceM)} m`;
       const etaM = Math.floor(ng.etaSeconds / 60);
       const etaS = Math.floor(ng.etaSeconds % 60);
       const bannerVisible = this.parkingBannerEl.style.display !== "none";
@@ -440,22 +446,33 @@ export class CourierHud {
       this.navPillEl.style.display = "none";
     }
 
-    // 2c. M7.2 Compact Mountain Crossing Telemetry Strip (grade %, brake temp, L/D2 engine brake, tunnel badge)
+    // 2c. M7.2/M8.0 Compact Mountain Crossing Telemetry Strip (single-source gear, fuel %, grade %)
     const mt = s.mountainTelemetry;
     if (!modalOpen && mt) {
       const navTop = this.navPillEl.style.display !== "none" ? (parseFloat(this.navPillEl.style.top) || 56) + 34 : (this.parkingBannerEl.style.display !== "none" ? 56 : 14);
       const tColor = mt.thermalAlertLevel === "FADE" ? "#f87171" : mt.thermalAlertLevel === "WARNING" ? "#fbbf24" : "#6fe6bc";
       const tBorder = mt.thermalAlertLevel === "FADE" ? "rgba(248,113,113,0.85)" : mt.thermalAlertLevel === "WARNING" ? "rgba(251,191,36,0.82)" : "rgba(74,211,164,0.55)";
-      const gradeSign = mt.gradePct >= 0 ? "+" : "";
-      const engBadge = mt.engineBrakeGear !== "D"
-        ? `<span style="background:#0f766e;color:#a7f3d0;padding:1px 6px;border-radius:4px;font-size:10.5px;">${mt.engineBrakeGear} 低速檔引擎煞車</span>`
-        : `<span style="background:#334155;color:#cbd5e1;padding:1px 6px;border-radius:4px;font-size:10.5px;">D 檔</span>`;
+      const clampedGrade = mt.isPitStop && mt.isParked ? 0.0 : mt.gradePct;
+      const gradeSign = clampedGrade > 0 ? "+" : "";
+      const gradeText = `${gradeSign}${clampedGrade.toFixed(1)}%`;
+      const fuelInt = Math.round(mt.fuelPct);
+      const engBadge = mt.isParked || mt.gearNumber === 0
+        ? `<span style="background:#334155;color:#e2e8f0;padding:1px 6px;border-radius:4px;font-size:10.5px;">P/N 駐車待命</span>`
+        : mt.gearNumber < 0
+          ? `<span style="background:#475569;color:#fde68a;padding:1px 6px;border-radius:4px;font-size:10.5px;">R 倒車檔</span>`
+          : mt.gearNumber <= 2
+            ? `<span style="background:#0f766e;color:#a7f3d0;padding:1px 6px;border-radius:4px;font-size:10.5px;">${mt.gearLabel} 低速檔引擎煞車</span>`
+            : `<span style="background:#334155;color:#e2e8f0;padding:1px 6px;border-radius:4px;font-size:10.5px;">${mt.gearLabel} 巡航檔</span>`;
       const alertLabel = mt.thermalAlertLevel === "FADE" ? "熱衰退警戒" : mt.thermalAlertLevel === "WARNING" ? "高溫注意" : "正常";
       const tunnelPart = mt.tunnelBadgeZh ? `<span style="color:#7dd3fc;">｜${mt.tunnelBadgeZh}</span>` : "";
       this.mountainPillEl.style.top = `${navTop}px`;
       this.mountainPillEl.style.borderColor = tBorder;
       this.mountainPillEl.style.display = "flex";
-      this.mountainPillEl.innerHTML = `<span style="color:#fde68a;">${mt.corridorLabelZh}</span><span>坡度 ${gradeSign}${mt.gradePct.toFixed(1)}%</span><span style="color:${tColor};">煞車溫度 ${Math.round(mt.brakeTempC)}°C（${alertLabel}）</span>${engBadge}<span>油量 ${Math.round(mt.fuelPct)}%</span>${tunnelPart}`;
+      this.mountainPillEl.dataset.gear = mt.isParked || mt.gearNumber === 0 ? "P/N" : mt.gearLabel;
+      this.mountainPillEl.dataset.gearNumber = String(mt.gearNumber);
+      this.mountainPillEl.dataset.fuelPct = String(fuelInt);
+      this.mountainPillEl.dataset.gradePct = clampedGrade.toFixed(1);
+      this.mountainPillEl.innerHTML = `<span style="color:#fde68a;">${mt.corridorLabelZh}</span><span>坡度 ${gradeText}</span><span style="color:${tColor};">煞車溫度 ${Math.round(mt.brakeTempC)}°C（${alertLabel}）</span>${engBadge}<span>油量 ${fuelInt}%</span>${tunnelPart}`;
     } else {
       this.mountainPillEl.style.display = "none";
     }
@@ -645,12 +662,23 @@ export class CourierHud {
       this.contractBoardEl.style.display = "none";
     }
 
+    const renderStarSlots = (rating: number): string => {
+      const filled = rating >= 4.75 ? 5 : Math.max(1, Math.min(4, Math.floor(rating + 0.25)));
+      const empty = Math.max(0, 5 - filled);
+      return (
+        "★".repeat(filled) +
+        (empty > 0
+          ? `<span data-star-empty="true" style="opacity:0.25;color:#94a3b8;">${"☆".repeat(empty)}</span>`
+          : "")
+      );
+    };
+
     // 6. Dimmed Backdrop Scrim + Shift Settlement Sheet (班次結算單)
     if (s.settlementOverride) {
       this.modalScrimEl.style.display = "block";
       this.settlementEl.style.display = "block";
       const ov = s.settlementOverride;
-      const stars = "★".repeat(Math.max(1, Math.min(5, Math.round(ov.starsAvg))));
+      const stars = renderStarSlots(ov.starsAvg);
       const rowsHtml = ov.lines
         .map(
           (l) =>
@@ -708,7 +736,7 @@ export class CourierHud {
         townEntries.length > 0
           ? townEntries.reduce((sum, t) => sum + t.updatedStars, 0) / townEntries.length
           : 4.5;
-      const stars = "★".repeat(Math.max(1, Math.min(5, Math.round(avgStars))));
+      const stars = renderStarSlots(avgStars);
       const scamRefused = Math.max(0, s.stops.length > 0 ? 1 : 0);
       delete this.settlementEl.dataset.grossNtd;
       delete this.settlementEl.dataset.deductionsNtd;
