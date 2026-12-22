@@ -225,6 +225,11 @@ export class M5CareerLobbyUi {
     }, 6000);
   }
 
+  clearNotice(): void {
+    this.corruptNoticeText = null;
+    this.noticeEl.style.display = "none";
+  }
+
   update(payload: CareerSavePayloadV1, onboarding: OnboardingState, profileId: GamepadProfileId, modalOpen: boolean): void {
     this.lastPayload = payload;
     this.lastOnboarding = onboarding;
@@ -250,16 +255,16 @@ export class M5CareerLobbyUi {
       let bodyHtml = "";
       if (this.activeTab === "hubs") {
         const hubs = getDispatchLobbyHubCatalog();
-        bodyHtml = `<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;max-height:260px;overflow-y:auto;padding-right:2px;">
+        bodyHtml = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding-right:0;">
           ${hubs
             .map(
-              (h) => `<button data-m5-act="hub" data-depot="${h.depotId}" type="button" style="text-align:left;cursor:pointer;padding:9px 11px;border-radius:10px;border:1px solid ${p.activeDepotId === h.depotId ? "#4ad3a4" : "rgba(255,255,255,0.14)"};background:${p.activeDepotId === h.depotId ? "rgba(15,118,110,0.34)" : "rgba(255,255,255,0.05)"};color:#f1f5f9;">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                  <b style="font-size:12.5px;color:#ecfdf5;">${h.hubNameZh}</b>
-                  <span style="font-size:10px;padding:1px 6px;border-radius:4px;background:rgba(56,189,248,0.22);color:#bae6fd;">${h.primaryHighway}</span>
+              (h) => `<button data-m5-act="hub" data-depot="${h.depotId}" type="button" style="text-align:left;cursor:pointer;padding:8px 10px;border-radius:10px;border:1px solid ${p.activeDepotId === h.depotId ? "#4ad3a4" : "rgba(255,255,255,0.14)"};background:${p.activeDepotId === h.depotId ? "rgba(15,118,110,0.34)" : "rgba(255,255,255,0.05)"};color:#f1f5f9;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:5px;">
+                  <b style="font-size:12px;color:#ecfdf5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${h.hubNameZh}</b>
+                  <span style="font-size:9.5px;padding:1px 5px;border-radius:4px;background:rgba(56,189,248,0.22);color:#bae6fd;white-space:nowrap;">${h.primaryHighway}</span>
                 </div>
-                <div style="font-size:10.5px;color:#94a3b8;margin-top:3px;">${h.townshipZh} · ${h.streetAnchorsZh.slice(0, 2).join(" / ")}</div>
-                <div style="font-size:10px;color:#6fe6bc;margin-top:4px;">預設 ${TIER_BADGE_ZH[h.defaultVehicleTier]} · 聲望 ${p.hubReputation[h.depotId] ?? 0}</div>
+                <div style="font-size:10px;color:#94a3b8;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${h.townshipZh} · ${h.streetAnchorsZh[0] ?? ""}</div>
+                <div style="font-size:9.5px;color:#6fe6bc;margin-top:3px;">預設 ${TIER_BADGE_ZH[h.defaultVehicleTier]} · 聲望 ${p.hubReputation[h.depotId] ?? 0}</div>
               </button>`,
             )
             .join("")}
@@ -299,7 +304,7 @@ export class M5CareerLobbyUi {
         : "";
 
       this.lobbyEl.innerHTML = `
-        <div style="width:min(760px,92vw);background:rgba(12,22,28,0.94);border:2px solid rgba(74,211,164,0.65);border-radius:18px;padding:20px 24px;box-shadow:0 24px 64px rgba(0,0,0,0.62);">
+        <div style="width:min(860px,94vw);background:rgba(12,22,28,0.94);border:2px solid rgba(74,211,164,0.65);border-radius:18px;padding:20px 24px;box-shadow:0 24px 64px rgba(0,0,0,0.62);">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;border-bottom:1px solid rgba(255,255,255,0.14);padding-bottom:14px;margin-bottom:14px;">
             <div>
               <div style="font-size:11px;letter-spacing:1.2px;color:#6fe6bc;font-weight:700;">TAIWAN COURIER SIMULATOR · 東台灣花東配送 RC1</div>
@@ -356,11 +361,12 @@ export class M5CareerLobbyUi {
     // Render Non-Blocking 5-Step Onboarding Coach Pill
     if (!this.lobbyVisible && !modalOpen && ob && !ob.isSkipped && !ob.isCompleted) {
       const pill = ob.coachPill;
+      const cleanTitle = pill.titleZh.replace(/^步驟\s*\d+\/\d+\s*[：:]\s*/, "");
       this.onboardingEl.style.display = "block";
       this.onboardingEl.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
-          <b style="color:#6fe6bc;font-size:11.5px;">新手引導 ${pill.stepNumber}/${pill.totalSteps} · ${pill.titleZh}</b>
-          <button data-m5o-act="skip" type="button" style="cursor:pointer;border:none;background:rgba(255,255,255,0.12);color:#cbd5e1;border-radius:4px;padding:1px 6px;font-size:10px;">略過</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:3px;">
+          <b style="color:#6fe6bc;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">新手引導 ${pill.stepNumber}/${pill.totalSteps} · ${cleanTitle}</b>
+          <button data-m5o-act="skip" type="button" style="cursor:pointer;border:none;background:rgba(255,255,255,0.14);color:#e2e8f0;border-radius:4px;padding:2px 7px;font-size:10px;white-space:nowrap;flex-shrink:0;">略過</button>
         </div>
         <div style="font-size:10.5px;color:#e2e8f0;line-height:1.45;">${pill.hintZh}</div>
         <div style="margin-top:4px;display:flex;justify-content:space-between;align-items:center;font-size:10px;color:#94a3b8;">

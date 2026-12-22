@@ -104,15 +104,22 @@ async function init(): Promise<void> {
   });
 
   // Apply URL boot flags (?start=1, ?autostart=1, ?autopilot=1, ?cam=cab, ?depot=...)
-  if (params.get("start") === "1" || params.get("autostart") === "1" || params.get("autopilot") === "1") {
+  const autoStartRequested = params.get("start") === "1" || params.get("autostart") === "1" || params.get("autopilot") === "1";
+  if (autoStartRequested) {
     courier.dismissLobby();
-    session.startGame();
   }
   if (params.get("autopilot") === "1") session.autopilot = true;
   if (params.get("cam")) session.applyCameraMode(params.get("cam")!);
   else if (profile.data.settings.defaultCamera === "cab") session.applyCameraMode("cab");
   const depotParam = params.get("depot");
   if (depotParam) session.teleportToDepot(depotParam);
+  if (autoStartRequested) {
+    // Wait until the first render frame initializes SSAO2 / geometry buffers before starting gameplay loop.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      courier.dismissLobby();
+      session.startGame();
+    }));
+  }
 
   // Keyboard bindings & keybind-capture listener
   window.addEventListener("keydown", (e) => {

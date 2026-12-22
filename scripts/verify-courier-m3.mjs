@@ -418,7 +418,7 @@ try {
     t.setWetness(1);
     t.teleportToEdge('e_ta11_yanliao_fengbin', 0.45, 1);
     t.debugSetSim({ speedKmh: 52, handbrake: false, fatigue: 0, dmg: 0 });
-    c.m3Career.stageOncomingHero('e_ta11_yanliao_fengbin', 51.0);
+    c.m3Career.stageOncomingHero('e_ta11_yanliao_fengbin', 44.0);
     const tr = t.truck;
     const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
     t.setCamOverride(

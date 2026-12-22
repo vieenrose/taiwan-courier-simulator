@@ -1282,7 +1282,8 @@ export class CourierManager {
     }
 
     // 6d. M4.1: Step 1P cockpit rig, wipers/raindrops & 30 Hz left wing-mirror RTT
-    const rig = this.ensureM4Cockpit();
+    // Lazy-init strictly when entering `cockpit_1p` so `m4_leftMirrorRtt` never races SSAO2 prePass init on `?autostart=1`!
+    const rig = this.perspectiveMode === "cockpit_1p" || this.m4Cockpit ? this.ensureM4Cockpit() : null;
     if (rig) {
       const blk = this.truck.physics.blinker;
       const rain01 = this.surfaceCondition === "dry" ? 0 : this.surfaceCondition === "sea_spray" ? 0.92 : 0.65;
@@ -1416,13 +1417,13 @@ export class CourierManager {
       const activeSt = this.stops[this.activeStopIndex];
       const stopIds: string[] = [];
       if (this.activeMissionIdM2 === "M2_TA30_YUCHANG_COLDCHAIN") {
-        stopIds.push("yuchang_west_portal", "yuchang_east_portal", "chenggong_harbor");
+        stopIds.push("YUCHANG_TUNNEL_WEST", "YUCHANG_TUNNEL_EAST", "CHENGGONG_HARBOR");
       } else if (this.activeMissionIdM2 === "M2_TA11_COASTAL_WAVE") {
-        stopIds.push("hualien_meilun", "fengbin_coastal", "chenggong_harbor");
+        stopIds.push("HUALIEN_MEILUN", "FENGBIN_COAST", "CHENGGONG_HARBOR");
       } else if (activeSt) {
         stopIds.push(activeSt.stopId);
       } else {
-        stopIds.push("yuli_zhongshan");
+        stopIds.push("YULI_ZHONGSHAN");
       }
       const g = computeNavigationGuidance(
         this.navGraph,
@@ -2258,15 +2259,18 @@ export class CourierManager {
       // M5.1/M5.2 Live Navigation, Traffic AI, Persistence, Lobby & Onboarding APIs
       m5: {
         getNavGuidance: () => this.lastNavGuidance,
-        recomputeNav: (stopIds?: readonly string[]) => {
+        clearNotice: () => this.lobbyUi.clearNotice(),
+        recomputeNav: (stopIds?: readonly string[], overridePosXZ?: { x: number; z: number }, resetOffRoute = false) => {
           this.dismissLobby();
-          const ids = stopIds ?? [this.stops[this.activeStopIndex]?.stopId ?? "yuli_zhongshan"];
+          const ids = stopIds ?? [this.stops[this.activeStopIndex]?.stopId ?? "YULI_ZHONGSHAN"];
+          const pos = overridePosXZ ?? { x: this.truck.x, z: this.truck.z };
+          const prev = resetOffRoute ? { isOffRoute: false, lateralDeviationM: 0, recalculationCount: 0 } : this.navOffRouteState;
           const g = computeNavigationGuidance(
             this.navGraph,
             ids,
-            { x: this.truck.x, z: this.truck.z },
+            pos,
             Math.abs(this.truck.speed) * 3.6,
-            this.navOffRouteState,
+            prev,
           );
           this.lastNavGuidance = g;
           this.navOffRouteState = g.offRouteState;

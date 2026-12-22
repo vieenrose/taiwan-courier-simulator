@@ -979,11 +979,11 @@ export class LivingStreetscapeSystem {
           const aheadSmp = this.world.graph.sampleEdgeAtS(edge, Math.min(edge.length, ag.s + 3.0));
           const toPx = playerCtx.x - ax, toPz = playerCtx.z - az;
           const dot = toPx * (aheadSmp.tx * ag.dir) + toPz * (aheadSmp.tz * ag.dir);
-          if (dot > 0 && dPlayer < 10.5) {
+          if (dot > 0 && dPlayer < 16.5) {
             targetSpeed = 0;
             ag.turnIndicator = playerCtx.curbParking ? "left" : "hazard";
             ag.yieldReason = "player_ahead_or_curb_park";
-          } else if (dot > 0 && dPlayer < 22.0) {
+          } else if (dot > 0 && dPlayer < 26.0) {
             targetSpeed = Math.min(targetSpeed, Math.max(0, playerCtx.speedMps));
           }
         }
