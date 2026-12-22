@@ -177,7 +177,7 @@ export class M8ColdChainNightshiftCraft {
       signParts.push(banner);
 
       const coldZone = MeshBuilder.CreateBox("m8_cgColdSign", { width: 3.8, height: 1.15, depth: 0.10 }, this.scene);
-      coldZone.position.set(-4.9, 2.15, -2.5);
+      coldZone.position.set(4.65, 2.35, -1.2);
       coldZone.rotation.y = Math.PI * 0.5;
       applyUvRect(coldZone, ...M8_SIGN_UV.freshColdZone, 3.8, 1.15, true);
       signParts.push(coldZone);
@@ -296,8 +296,14 @@ export class M8ColdChainNightshiftCraft {
       bollardProto.thinInstanceSetBuffer("matrix", new Float32Array(bMats), 16, false);
       bollardProto.thinInstanceCount = 10;
 
-      // Warm night-market lantern clusters (ThinInstanced = 1 draw, sharedGlowMat, 0 dynamic lights!)
-      const lanternProto = MeshBuilder.CreateSphere("m8_dongdamenLanterns", { diameter: 0.52, segments: 8 }, this.scene);
+      // Warm night-market lantern string clusters mounted on dark perimeter rail (ThinInstanced = 1 draw, 0 dynamic lights!)
+      const sideRail = vtx(MeshBuilder.CreateBox("m8_ddSideRail", { width: 0.12, height: 0.12, depth: 11.4 }, this.scene), "#451A03");
+      sideRail.position.set(4.2, 3.42, 0.2);
+      const tSide = mergeSafely([tMesh, sideRail], "m8_dongdamenTrim");
+      tSide.material = this.sharedTrimMat;
+      tSide.parent = node;
+
+      const lanternProto = MeshBuilder.CreateSphere("m8_dongdamenLanterns", { diameter: 0.40, segments: 8 }, this.scene);
       lanternProto.material = this.sharedGlowMat;
       lanternProto.isPickable = false;
       lanternProto.parent = node;
@@ -305,7 +311,11 @@ export class M8ColdChainNightshiftCraft {
       for (let i = 0; i < 16; i++) {
         const row = i < 8 ? 0 : 1;
         const idx = i % 8;
-        p.set(row === 0 ? -3.4 + idx * 0.97 : 4.2, row === 0 ? 3.35 + Math.sin(idx * 0.9) * 0.08 : 3.25, row === 0 ? 5.9 : -6.8 + idx * 1.9);
+        p.set(
+          row === 0 ? -3.4 + idx * 0.97 : 4.2,
+          row === 0 ? 3.30 : 3.22,
+          row === 0 ? 5.9 : -5.0 + idx * 1.48,
+        );
         Quaternion.RotationYawPitchRollToRef(0, 0, 0, q);
         Matrix.ComposeToRef(s, q, p, m);
         lMats.push(...m.asArray());
@@ -343,7 +353,7 @@ export class M8ColdChainNightshiftCraft {
       tMesh.parent = node;
 
       const sign = MeshBuilder.CreateBox("m8_eastOilPrecoolSign", { width: 3.1, height: 1.15, depth: 0.10 }, this.scene);
-      sign.position.set(1.2, 2.75, 2.2);
+      sign.position.set(1.85, 2.95, -4.6);
       applyUvRect(sign, ...M8_SIGN_UV.eastOilPrecool, 3.1, 1.15, true);
       sign.material = signMat;
       sign.isPickable = false;
@@ -374,7 +384,7 @@ export class M8ColdChainNightshiftCraft {
     r.parent = parent;
 
     const rearLed = MeshBuilder.CreateBox("m8_t2bRearTempDecal", { width: 1.65, height: 0.52, depth: 0.04 }, this.scene);
-    rearLed.position.set(0, 2.52, -2.58);
+    rearLed.position.set(0, 2.58, -2.64);
     applyUvRect(rearLed, ...M8_SIGN_UV.reeferTempLed, 1.65, 0.52, true);
     rearLed.material = signMat;
     rearLed.isPickable = false;
@@ -383,7 +393,7 @@ export class M8ColdChainNightshiftCraft {
     this.rearLedDecalMesh = rearLed;
 
     const rearPvc = MeshBuilder.CreateBox("m8_t2bRearPvcCurtain", { width: 1.88, height: 1.68, depth: 0.04 }, this.scene);
-    rearPvc.position.set(0, 1.56, -2.54);
+    rearPvc.position.set(0, 1.56, -2.58);
     applyUvRect(rearPvc, ...M8_SIGN_UV.pvcStripCurtain, 1.88, 1.68, true);
     rearPvc.material = signMat;
     rearPvc.isPickable = false;

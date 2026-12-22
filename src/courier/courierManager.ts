@@ -467,6 +467,7 @@ export class CourierManager {
     e_ta11a_west_climb: ["GUANGFU_SUGAR", "FENGBIN_COAST", 0.0, 0.45],
     e_ta11a_east_descent: ["GUANGFU_SUGAR", "FENGBIN_COAST", 0.45, 1.0],
     e_guangfu_cross_w: ["GUANGFU_DOWNTOWN", "GUANGFU_CVS_BAY", 0.0, 1.0],
+    e_conn_north_hualien: ["HUALIEN_MEILUN", "HUALIEN_PORT", 0.0, 1.0],
   };
 
   /**
@@ -986,6 +987,9 @@ export class CourierManager {
       ledger.lineAmountsByLabel["東油加油站預冷插電費"] +
       ledger.lineAmountsByLabel["失溫折價扣款"] +
       ledger.lineAmountsByLabel["貨損退貨理賠"];
+    const activeList = this.customHudStops ?? this.stops;
+    this.completedStopIds = activeList.map((s) => s.stopId);
+    this.activeStopIndex = Math.max(0, activeList.length - 1);
     this.settlementOverride = {
       titleZh: "夜間冷鏈雙溫結算單",
       subtitleZh: `${wave.titleZhTw} · ${wave.shiftSpanLabel} · ${wave.operatorBrand}`,
@@ -1213,6 +1217,7 @@ export class CourierManager {
       gsInit.gearCode,
       gsInit.speedKmh,
       this.getActiveFuelPct(),
+      this.getM8ReeferDisplayText(),
     );
     this.syncLobbyUi();
     return this.careerSavePayload;
@@ -2221,6 +2226,7 @@ export class CourierManager {
       gsTick.gearCode,
       speedKmhAudio,
       this.getActiveFuelPct(),
+      this.getM8ReeferDisplayText(),
     );
     this.navPulseSec += safeDt;
     this.navAccum += safeDt;
@@ -3722,9 +3728,25 @@ export class CourierManager {
           return this.m8ThermalState;
         },
         setDoorState: (opts: { rearOpen: boolean; sideOpen?: boolean; pvcFitted?: boolean; speedKmh?: number; openSec?: number }) => {
+          const sideOpen = Boolean(opts.sideOpen);
+          this.truck.cargoBay = setCargoDoorTarget(this.truck.cargoBay, "rear_tailgate", opts.rearOpen ? "open" : "closed");
+          this.truck.cargoBay = setCargoDoorTarget(this.truck.cargoBay, "curbside_right_sliding", sideOpen ? "open" : "closed");
+          this.truck.cargoBay = {
+            ...this.truck.cargoBay,
+            doors: {
+              ...this.truck.cargoBay.doors,
+              rear_tailgate: { ...this.truck.cargoBay.doors.rear_tailgate, openRatio01: opts.rearOpen ? 1 : 0 },
+              curbside_right_sliding: { ...this.truck.cargoBay.doors.curbside_right_sliding, openRatio01: sideOpen ? 1 : 0 },
+            },
+          };
+          const t2 = this.getActiveTier2Visual();
+          if (t2) {
+            t2.setRearDoorsOpen(opts.rearOpen ? 1 : 0);
+            t2.setCurbDoorOpen(sideOpen ? 1 : 0);
+          }
           this.m8DoorIngress = createInitialDoorIngressState({
             rearDoorOpen: opts.rearOpen,
-            sideDoorOpen: Boolean(opts.sideOpen),
+            sideDoorOpen: sideOpen,
             pvcStripCurtainFitted: opts.pvcFitted ?? true,
             vehicleSpeedKmh: opts.speedKmh ?? Math.abs(this.truck.speed) * 3.6,
             continuousOpenSec: opts.openSec ?? 0,
@@ -3732,7 +3754,7 @@ export class CourierManager {
           this.ensureM8Craft()?.syncVehicleOverlays({
             isT2bReefer: this.activeFleetTier === "TIER_2B_REEFER_DUAL",
             rearDoorOpen: opts.rearOpen,
-            sideDoorOpen: Boolean(opts.sideOpen),
+            sideDoorOpen: sideOpen,
             pvcCurtainFitted: opts.pvcFitted ?? true,
           });
           this.renderHud();
