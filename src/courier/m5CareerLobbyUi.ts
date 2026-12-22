@@ -1,0 +1,383 @@
+/**
+ * M5.2 Cold-Start East-Taiwan Dispatch Lobby, Career Persistence Drawer &
+ * Non-Blocking 5-Step Onboarding Coach Pill (`0d / 0m`).
+ *
+ * Strictly delegates all catalog, save checksum/recovery, and onboarding logic to
+ * `src/courier/m5/*.ts` (byte-identical locked RC modules).
+ */
+
+import {
+  CAREER_STORAGE_KEY,
+  formatCameraTogglePrompt,
+  getDispatchLobbyHubCatalog,
+  getLandmarkTourPresets,
+  type CareerLoadStatus,
+  type CareerSavePayloadV1,
+  type EastTaiwanDepotId,
+  type FleetVehicleTier,
+  type GamepadProfileId,
+  type LandmarkZoneId,
+  type OnboardingState,
+  type ShiftLobbySelection,
+} from "./m5/index.ts";
+
+export interface M5LobbyCallbacks {
+  readonly onLaunchSelection: (sel: ShiftLobbySelection) => void;
+  readonly onDismissLobby: () => void;
+  readonly onToggleDrawer: (open: boolean) => void;
+  readonly onExportJson: () => string;
+  readonly onImportJson: (raw: string) => { ok: boolean; status: CareerLoadStatus; reason: string | null };
+  readonly onResetSave: () => void;
+  readonly onSkipOnboarding: () => void;
+  readonly onReplayOnboarding: () => void;
+  readonly onSelectGamepadProfile: (profileId: GamepadProfileId) => void;
+}
+
+const NT_FMT = new Intl.NumberFormat("zh-TW");
+const fmtNtd = (val: number): string => NT_FMT.format(Math.round(val));
+
+const TIER_BADGE_ZH: Readonly<Record<FleetVehicleTier, string>> = {
+  TIER_0_SCOOTER_125: "T0 機車",
+  TIER_1_COMPACT_VAN: "T1 廂車",
+  TIER_2A_BOX_3T5: "T2A 3.5t",
+  TIER_2B_REEFER_DUAL: "T2B 冷鏈",
+};
+
+export class M5CareerLobbyUi {
+  readonly lobbyEl: HTMLDivElement;
+  readonly drawerBtnEl: HTMLButtonElement;
+  readonly drawerEl: HTMLDivElement;
+  readonly onboardingEl: HTMLDivElement;
+  readonly noticeEl: HTMLDivElement;
+
+  private lobbyVisible = false;
+  private drawerOpen = false;
+  private activeTab: "hubs" | "landmarks" | "controls" = "hubs";
+  private readonly callbacks: M5LobbyCallbacks;
+  private lastPayload: CareerSavePayloadV1 | null = null;
+  private lastOnboarding: OnboardingState | null = null;
+  private lastProfile: GamepadProfileId = "generic";
+  private corruptNoticeText: string | null = null;
+
+  constructor(callbacks: M5LobbyCallbacks) {
+    this.callbacks = callbacks;
+
+    // 1. Cold-Start East-Taiwan Dispatch Lobby overlay
+    this.lobbyEl = document.createElement("div");
+    this.lobbyEl.id = "courierDispatchLobby";
+    this.lobbyEl.style.cssText =
+      "position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:68;" +
+      "background:radial-gradient(circle at 50% 35%, rgba(16,32,38,0.42), rgba(8,14,18,0.82));" +
+      "backdrop-filter:blur(5px);font-family:'Noto Sans TC','PingFang TC','Microsoft JhengHei',sans-serif;color:#f8fafc;";
+    document.body.appendChild(this.lobbyEl);
+
+    // 2. Compact Career / Save Drawer toggle button (top-right corner!)
+    this.drawerBtnEl = document.createElement("button");
+    this.drawerBtnEl.id = "courierCareerDrawerBtn";
+    this.drawerBtnEl.type = "button";
+    this.drawerBtnEl.textContent = "職涯 / 存檔";
+    this.drawerBtnEl.style.cssText =
+      "position:fixed;top:14px;right:14px;z-index:46;cursor:pointer;display:none;" +
+      "padding:6px 12px;border-radius:999px;border:1px solid rgba(111,230,188,0.55);" +
+      "background:rgba(14,24,30,0.88);color:#6fe6bc;font-size:11.5px;font-weight:700;" +
+      "box-shadow:0 4px 14px rgba(0,0,0,0.38);";
+    this.drawerBtnEl.addEventListener("click", () => {
+      this.drawerOpen = !this.drawerOpen;
+      this.callbacks.onToggleDrawer(this.drawerOpen);
+      this.render();
+    });
+    document.body.appendChild(this.drawerBtnEl);
+
+    // 3. Compact Pause / Career Persistence Drawer (Export / Import / Reset JSON)
+    this.drawerEl = document.createElement("div");
+    this.drawerEl.id = "courierCareerDrawer";
+    this.drawerEl.style.cssText =
+      "position:fixed;top:52px;right:14px;width:320px;display:none;z-index:62;" +
+      "background:rgba(15,23,30,0.95);backdrop-filter:blur(10px);border:1.5px solid rgba(111,230,188,0.6);" +
+      "border-radius:12px;padding:12px;color:#f1f5f9;font-size:12px;box-shadow:0 12px 32px rgba(0,0,0,0.5);";
+    document.body.appendChild(this.drawerEl);
+
+    // 4. Non-blocking Traditional Chinese 5-step Onboarding Coach Pill
+    this.onboardingEl = document.createElement("div");
+    this.onboardingEl.id = "courierOnboardingPill";
+    this.onboardingEl.style.cssText =
+      "position:fixed;bottom:14px;right:14px;width:304px;display:none;z-index:45;" +
+      "background:rgba(12,26,32,0.92);backdrop-filter:blur(8px);border:1.5px solid rgba(74,211,164,0.68);" +
+      "border-radius:12px;padding:9px 11px;color:#f1f5f9;font-size:11.5px;box-shadow:0 8px 24px rgba(0,0,0,0.44);";
+    document.body.appendChild(this.onboardingEl);
+
+    // 5. Non-blocking Corrupt-Save Auto-Recovery Notice Banner
+    this.noticeEl = document.createElement("div");
+    this.noticeEl.id = "courierSaveNotice";
+    this.noticeEl.style.cssText =
+      "position:fixed;top:54px;right:14px;max-width:320px;display:none;z-index:72;" +
+      "background:rgba(146,64,14,0.95);border:1px solid rgba(251,191,36,0.8);border-radius:8px;" +
+      "padding:7px 11px;color:#fef3c7;font-size:11.5px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,0.42);";
+    document.body.appendChild(this.noticeEl);
+
+    this.bindEvents();
+  }
+
+  private bindEvents(): void {
+    this.lobbyEl.addEventListener("click", (ev) => {
+      const target = (ev.target as HTMLElement | null)?.closest("[data-m5-act]") as HTMLElement | null;
+      if (!target) return;
+      const act = target.dataset.m5Act;
+      if (act === "continue") {
+        this.callbacks.onLaunchSelection({ mode: "continue" });
+      } else if (act === "tab") {
+        const t = target.dataset.tab as "hubs" | "landmarks" | "controls" | undefined;
+        if (t) {
+          this.activeTab = t;
+          this.render();
+        }
+      } else if (act === "hub") {
+        const depotId = target.dataset.depot as EastTaiwanDepotId | undefined;
+        if (depotId) {
+          this.callbacks.onLaunchSelection({ mode: "hub_shift", depotId });
+        }
+      } else if (act === "landmark") {
+        const landmarkId = target.dataset.landmark as LandmarkZoneId | undefined;
+        if (landmarkId) {
+          this.callbacks.onLaunchSelection({ mode: "free_roam_landmark", landmarkId });
+        }
+      } else if (act === "profile") {
+        const p = target.dataset.profile as GamepadProfileId | undefined;
+        if (p) {
+          this.lastProfile = p;
+          this.callbacks.onSelectGamepadProfile(p);
+          this.render();
+        }
+      } else if (act === "dismiss") {
+        this.callbacks.onDismissLobby();
+      }
+    });
+
+    this.drawerEl.addEventListener("click", (ev) => {
+      const target = (ev.target as HTMLElement | null)?.closest("[data-m5d-act]") as HTMLElement | null;
+      if (!target) return;
+      const act = target.dataset.m5dAct;
+      const ta = this.drawerEl.querySelector("textarea") as HTMLTextAreaElement | null;
+      if (act === "close") {
+        this.drawerOpen = false;
+        this.callbacks.onToggleDrawer(false);
+        this.render();
+      } else if (act === "export") {
+        const raw = this.callbacks.onExportJson();
+        if (ta) ta.value = raw;
+      } else if (act === "import") {
+        const raw = ta?.value?.trim() ?? "";
+        if (!raw) return;
+        const res = this.callbacks.onImportJson(raw);
+        if (!res.ok) {
+          this.showNotice(`存檔匯入失敗（已保留原檔）：${res.reason ?? "invalid"}`);
+        } else {
+          this.showNotice("存檔已匯入並通過 FNV-1a 校驗 ✓");
+        }
+        this.render();
+      } else if (act === "reset") {
+        this.callbacks.onResetSave();
+        this.showNotice("已重設為預設職涯存檔（ODO 14,286 km）");
+        this.render();
+      } else if (act === "replayOnboard") {
+        this.callbacks.onReplayOnboarding();
+        this.drawerOpen = false;
+        this.callbacks.onToggleDrawer(false);
+        this.render();
+      }
+    });
+
+    this.onboardingEl.addEventListener("click", (ev) => {
+      const target = (ev.target as HTMLElement | null)?.closest("[data-m5o-act]") as HTMLElement | null;
+      if (!target) return;
+      const act = target.dataset.m5oAct;
+      if (act === "skip") {
+        this.callbacks.onSkipOnboarding();
+      } else if (act === "replay") {
+        this.callbacks.onReplayOnboarding();
+      }
+    });
+  }
+
+  setLobbyVisible(visible: boolean): void {
+    this.lobbyVisible = visible;
+    this.render();
+  }
+
+  isLobbyVisible(): boolean {
+    return this.lobbyVisible;
+  }
+
+  setDrawerOpen(open: boolean): void {
+    this.drawerOpen = open;
+    this.render();
+  }
+
+  showNotice(text: string): void {
+    this.corruptNoticeText = text;
+    this.noticeEl.textContent = text;
+    this.noticeEl.style.display = "block";
+    window.setTimeout(() => {
+      if (this.corruptNoticeText === text) {
+        this.corruptNoticeText = null;
+        this.noticeEl.style.display = "none";
+      }
+    }, 6000);
+  }
+
+  update(payload: CareerSavePayloadV1, onboarding: OnboardingState, profileId: GamepadProfileId, modalOpen: boolean): void {
+    this.lastPayload = payload;
+    this.lastOnboarding = onboarding;
+    this.lastProfile = profileId;
+    this.render(modalOpen);
+  }
+
+  render(modalOpen = false): void {
+    const p = this.lastPayload;
+    const ob = this.lastOnboarding;
+
+    this.lobbyEl.style.display = this.lobbyVisible ? "flex" : "none";
+    this.drawerBtnEl.style.display = !this.lobbyVisible && !modalOpen ? "block" : "none";
+    this.drawerEl.style.display = !this.lobbyVisible && this.drawerOpen && !modalOpen ? "block" : "none";
+
+    // Render Cold-Start Dispatch Lobby
+    if (this.lobbyVisible && p) {
+      const camPrompt = formatCameraTogglePrompt(this.lastProfile);
+      const unlockedStr = p.unlockedVehicleTiers.map((t) => TIER_BADGE_ZH[t]).join(" · ");
+      const tabBtn = (id: "hubs" | "landmarks" | "controls", label: string) =>
+        `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;padding:6px 12px;border-radius:8px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:12px;font-weight:700;">${label}</button>`;
+
+      let bodyHtml = "";
+      if (this.activeTab === "hubs") {
+        const hubs = getDispatchLobbyHubCatalog();
+        bodyHtml = `<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;max-height:260px;overflow-y:auto;padding-right:2px;">
+          ${hubs
+            .map(
+              (h) => `<button data-m5-act="hub" data-depot="${h.depotId}" type="button" style="text-align:left;cursor:pointer;padding:9px 11px;border-radius:10px;border:1px solid ${p.activeDepotId === h.depotId ? "#4ad3a4" : "rgba(255,255,255,0.14)"};background:${p.activeDepotId === h.depotId ? "rgba(15,118,110,0.34)" : "rgba(255,255,255,0.05)"};color:#f1f5f9;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                  <b style="font-size:12.5px;color:#ecfdf5;">${h.hubNameZh}</b>
+                  <span style="font-size:10px;padding:1px 6px;border-radius:4px;background:rgba(56,189,248,0.22);color:#bae6fd;">${h.primaryHighway}</span>
+                </div>
+                <div style="font-size:10.5px;color:#94a3b8;margin-top:3px;">${h.townshipZh} · ${h.streetAnchorsZh.slice(0, 2).join(" / ")}</div>
+                <div style="font-size:10px;color:#6fe6bc;margin-top:4px;">預設 ${TIER_BADGE_ZH[h.defaultVehicleTier]} · 聲望 ${p.hubReputation[h.depotId] ?? 0}</div>
+              </button>`,
+            )
+            .join("")}
+        </div>`;
+      } else if (this.activeTab === "landmarks") {
+        const lms = getLandmarkTourPresets();
+        bodyHtml = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:9px;">
+          ${lms
+            .map(
+              (lm) => `<button data-m5-act="landmark" data-landmark="${lm.landmarkId}" type="button" style="text-align:left;cursor:pointer;padding:11px;border-radius:10px;border:1px solid rgba(251,191,36,0.42);background:rgba(251,191,36,0.08);color:#f8fafc;">
+                <b style="font-size:13px;color:#fde68a;">${lm.headerZh}</b>
+                <div style="font-size:10.5px;color:#cbd5e1;margin-top:4px;">${lm.highway} · ${TIER_BADGE_ZH[lm.recommendedTier]}</div>
+                <div style="font-size:10px;color:#94a3b8;margin-top:5px;">${lm.showcaseStopsZh[0] ?? ""}</div>
+              </button>`,
+            )
+            .join("")}
+        </div>`;
+      } else {
+        const profBtn = (id: GamepadProfileId, label: string, prompt: string) =>
+          `<button data-m5-act="profile" data-profile="${id}" type="button" style="cursor:pointer;flex:1;padding:9px;border-radius:9px;border:1px solid ${this.lastProfile === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.lastProfile === id ? "rgba(15,118,110,0.45)" : "rgba(255,255,255,0.05)"};color:#f8fafc;font-size:11.5px;">
+            <b>${label}</b><div style="color:#6fe6bc;font-size:12px;margin-top:3px;">${prompt}</div>
+          </button>`;
+        bodyHtml = `
+          <div style="display:flex;gap:8px;margin-bottom:10px;">
+            ${profBtn("dualsense", "PS5 DualSense / DS4", "R3 1P/3P")}
+            ${profBtn("xbox_standard", "Xbox / XInput", "RS 1P/3P")}
+            ${profBtn("generic", "鍵盤 / 滑鼠", "V 1P/3P")}
+          </div>
+          <div style="background:rgba(255,255,255,0.05);border-radius:9px;padding:9px 12px;font-size:11.5px;color:#cbd5e1;line-height:1.6;">
+            目前視角切換提示：<b style="color:#6fe6bc;">${camPrompt}</b> ｜ <b>WASD / LT·RT</b> 駕駛 ｜ <b>F</b> 上下車 ｜ <b>E</b> 掃描 / 門鎖 ｜ <b>D→ / 雨刷</b> ｜ <b>雙黃燈</b> 臨停合規
+          </div>
+        `;
+      }
+
+      const noticeBanner = this.corruptNoticeText
+        ? `<div style="margin-bottom:10px;padding:6px 10px;border-radius:8px;background:rgba(146,64,14,0.85);border:1px solid #fbbf24;color:#fef3c7;font-size:11.5px;">${this.corruptNoticeText}</div>`
+        : "";
+
+      this.lobbyEl.innerHTML = `
+        <div style="width:min(760px,92vw);background:rgba(12,22,28,0.94);border:2px solid rgba(74,211,164,0.65);border-radius:18px;padding:20px 24px;box-shadow:0 24px 64px rgba(0,0,0,0.62);">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;border-bottom:1px solid rgba(255,255,255,0.14);padding-bottom:14px;margin-bottom:14px;">
+            <div>
+              <div style="font-size:11px;letter-spacing:1.2px;color:#6fe6bc;font-weight:700;">TAIWAN COURIER SIMULATOR · 東台灣花東配送 RC1</div>
+              <h1 style="margin:3px 0 4px;font-size:24px;font-weight:800;color:#ffffff;">台灣宅配模擬器 · 派單大廳</h1>
+              <div style="font-size:11.5px;color:#cbd5e1;">7 座真實花東營業所連線 · 累計里程 <b style="color:#fde68a;">${Math.round(p.odometerKm).toLocaleString()} km</b> · 已解鎖：${unlockedStr}</div>
+            </div>
+            <div style="text-align:right;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:8px 12px;">
+              <div style="font-size:10px;color:#94a3b8;">職涯錢包</div>
+              <div style="font-size:19px;font-weight:800;color:#6fe6bc;">NT$ ${fmtNtd(p.walletNtd)}</div>
+              <div style="font-size:10px;color:#cbd5e1;">完成班次 ${p.completedShiftCount} 次</div>
+            </div>
+          </div>
+          ${noticeBanner}
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
+            <div style="display:flex;gap:7px;">
+              ${tabBtn("hubs", "7 座營業所班次")}
+              ${tabBtn("landmarks", "自由巡航地標導覽")}
+              ${tabBtn("controls", "控制與手把校準")}
+            </div>
+            <button data-m5-act="continue" type="button" style="cursor:pointer;padding:9px 20px;border:none;border-radius:10px;background:#10b981;color:#052e22;font-size:13.5px;font-weight:800;box-shadow:0 4px 16px rgba(16,185,129,0.4);">繼續職涯 / 開始班次 →</button>
+          </div>
+          ${bodyHtml}
+          <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#64748b;">
+            <span>自動存檔鍵值：${CAREER_STORAGE_KEY} · FNV-1a 校驗</span>
+            <span>純虛擬安全戲仿品牌 · zero real corporate trademarks</span>
+          </div>
+        </div>
+      `;
+    }
+
+    // Render Career / Save Drawer
+    if (this.drawerEl.style.display === "block" && p) {
+      this.drawerEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <b style="color:#6fe6bc;font-size:13px;">職涯與存檔管理</b>
+          <button data-m5d-act="close" type="button" style="cursor:pointer;border:none;background:#334155;color:#fff;border-radius:5px;padding:2px 8px;font-size:11px;">關閉</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr auto;row-gap:3px;font-size:11.5px;margin-bottom:8px;color:#cbd5e1;">
+          <span>累計里程 ODO</span><b style="color:#fde68a;">${p.odometerKm.toFixed(1)} km</b>
+          <span>職涯錢包</span><b style="color:#6fe6bc;">NT$ ${fmtNtd(p.walletNtd)}</b>
+          <span>完成班次</span><b>${p.completedShiftCount} 次</b>
+          <span>存檔鍵值</span><b style="font-size:10.5px;">${CAREER_STORAGE_KEY}</b>
+        </div>
+        <textarea placeholder="匯出或貼上存檔 JSON..." style="width:100%;height:74px;box-sizing:border-box;border-radius:7px;border:1px solid rgba(255,255,255,0.18);background:rgba(8,14,18,0.85);color:#e2e8f0;font-size:10.5px;padding:5px;margin-bottom:7px;font-family:monospace;"></textarea>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:6px;">
+          <button data-m5d-act="export" type="button" style="cursor:pointer;padding:5px;border:none;border-radius:6px;background:#0284c7;color:#fff;font-size:11px;font-weight:700;">匯出 JSON</button>
+          <button data-m5d-act="import" type="button" style="cursor:pointer;padding:5px;border:none;border-radius:6px;background:#0f766e;color:#fff;font-size:11px;font-weight:700;">匯入 JSON</button>
+          <button data-m5d-act="reset" type="button" style="cursor:pointer;padding:5px;border:none;border-radius:6px;background:#b91c1c;color:#fff;font-size:11px;font-weight:700;">重設存檔</button>
+        </div>
+        <button data-m5d-act="replayOnboard" type="button" style="width:100%;cursor:pointer;padding:5px;border:1px solid rgba(111,230,188,0.4);border-radius:6px;background:rgba(15,118,110,0.22);color:#a7f3d0;font-size:11px;font-weight:600;">重看新手教學（5 步驟）</button>
+      `;
+    }
+
+    // Render Non-Blocking 5-Step Onboarding Coach Pill
+    if (!this.lobbyVisible && !modalOpen && ob && !ob.isSkipped && !ob.isCompleted) {
+      const pill = ob.coachPill;
+      this.onboardingEl.style.display = "block";
+      this.onboardingEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <b style="color:#6fe6bc;font-size:11.5px;">新手引導 ${pill.stepNumber}/${pill.totalSteps} · ${pill.titleZh}</b>
+          <button data-m5o-act="skip" type="button" style="cursor:pointer;border:none;background:rgba(255,255,255,0.12);color:#cbd5e1;border-radius:4px;padding:1px 6px;font-size:10px;">略過</button>
+        </div>
+        <div style="font-size:10.5px;color:#e2e8f0;line-height:1.45;">${pill.hintZh}</div>
+        <div style="margin-top:4px;display:flex;justify-content:space-between;align-items:center;font-size:10px;color:#94a3b8;">
+          <span>視角：<b style="color:#fde68a;">${pill.cameraPrompt}</b></span>
+          <span>${pill.primaryActionPromptZh}</span>
+        </div>
+      `;
+    } else {
+      this.onboardingEl.style.display = "none";
+    }
+  }
+
+  dispose(): void {
+    this.lobbyEl.remove();
+    this.drawerBtnEl.remove();
+    this.drawerEl.remove();
+    this.onboardingEl.remove();
+    this.noticeEl.remove();
+  }
+}

@@ -120,6 +120,14 @@ export interface CourierHudSnapshot {
     readonly lateralDeviationM: number;
     readonly tunnelRuleBannerZh: string | null;
   } | null;
+  readonly careerPersistenceSummary?: {
+    readonly odometerKm: number;
+    readonly walletNtd: number;
+    readonly completedShiftCount: number;
+    readonly unlockedCount: number;
+    readonly storageKey: string;
+    readonly autoSaved: boolean;
+  } | null;
 }
 
 export interface CourierHudCallbacks {
@@ -479,7 +487,7 @@ export class CourierHud {
             <span><b>${s.gamepadGlyphs.doorsLift}</b>尾門</span>
             <span><b>${s.gamepadGlyphs.enterExit}</b>上下車</span>
             <span><b>${s.gamepadGlyphs.brake}/${s.gamepadGlyphs.throttle}</b>煞/油</span>
-            <span><b>${s.gamepadGlyphs.profileId === "xbox_standard" || s.gamepadGlyphs.profileId === "generic" ? "RS" : s.gamepadGlyphs.toggleCamera}</b> 1P/3P</span>
+            <span><b>${s.gamepadGlyphs.profileId === "xbox_standard" ? "RS" : s.gamepadGlyphs.profileId === "generic" ? "V" : s.gamepadGlyphs.toggleCamera}</b> 1P/3P</span>
           </div>`
         : "";
 
@@ -586,12 +594,26 @@ export class CourierHud {
           </div>
           <div style="text-align:right;font-size:18px;color:#d98b16;">${stars}<div style="font-size:11px;color:#445257;">${ov.starsAvg.toFixed(2)} / 5.0</div></div>
         </div>
-        <div style="display:grid;grid-template-columns:1fr auto;row-gap:5px;font-size:12.5px;margin-bottom:12px;">
+        <div style="display:grid;grid-template-columns:1fr auto;row-gap:5px;font-size:12.5px;margin-bottom:10px;">
           ${rowsHtml}
           <div style="grid-column:1 / -1;border-top:2px solid #cbd5d1;margin:4px 0;"></div>
           <span style="font-size:16px;font-weight:800;">實領淨收入</span>
           <span style="font-size:18px;font-weight:800;color:#1F6E58;">NT$ ${fmtNtd(ov.netPayoutNtd)}</span>
         </div>
+        ${
+          s.careerPersistenceSummary
+            ? `<div style="margin-bottom:10px;padding:7px 9px;border-radius:8px;background:#ecfdf5;border:1px solid #6ee7b7;font-size:11px;color:#065f46;">
+                <div style="display:flex;justify-content:space-between;font-weight:800;">
+                  <span>已自動存檔 ✓ (${s.careerPersistenceSummary.storageKey})</span>
+                  <span>班次 #${s.careerPersistenceSummary.completedShiftCount}</span>
+                </div>
+                <div style="display:flex;justify-content:space-between;margin-top:2px;color:#047857;">
+                  <span>累計里程 ${s.careerPersistenceSummary.odometerKm.toFixed(1)} km</span>
+                  <span>累計錢包 NT$ ${fmtNtd(s.careerPersistenceSummary.walletNtd)} · 車型 ${s.careerPersistenceSummary.unlockedCount}/4</span>
+                </div>
+              </div>`
+            : ""
+        }
         <button data-chud-act="closeSettle" style="width:100%;cursor:pointer;padding:9px;border:none;border-radius:8px;background:#1F6E58;color:#fff;font-size:14px;font-weight:700;">確認簽核並返回路線</button>
       `;
       this.lastSettlementShown = true;

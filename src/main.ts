@@ -96,11 +96,18 @@ async function init(): Promise<void> {
   const origStartGame = session.startGame.bind(session);
   session.startGame = () => {
     origStartGame();
+    courier.dismissLobby();
     courier.setHudVisible(true);
   };
+  courier.setOnStartGame(() => {
+    origStartGame();
+  });
 
-  // Apply URL boot flags (?start=1, ?autopilot=1, ?cam=cab, ?depot=...)
-  if (params.get("start") === "1" || params.get("autopilot") === "1") session.startGame();
+  // Apply URL boot flags (?start=1, ?autostart=1, ?autopilot=1, ?cam=cab, ?depot=...)
+  if (params.get("start") === "1" || params.get("autostart") === "1" || params.get("autopilot") === "1") {
+    courier.dismissLobby();
+    session.startGame();
+  }
   if (params.get("autopilot") === "1") session.autopilot = true;
   if (params.get("cam")) session.applyCameraMode(params.get("cam")!);
   else if (profile.data.settings.defaultCamera === "cab") session.applyCameraMode("cab");

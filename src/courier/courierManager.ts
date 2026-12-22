@@ -97,12 +97,33 @@ import {
   type WiperSpeedMode,
 } from "./m4/index.ts";
 import {
+  CAREER_STORAGE_KEY,
+  advanceOnboardingOnEvent,
+  applyShiftSettlementToCareer,
   buildEastTaiwanNavGraph,
   computeNavigationGuidance,
+  createDefaultCareerPayload,
+  createOnboardingState,
+  deserializeCareerEnvelope,
+  loadCareerFromStorage,
+  parseLaunchQueryFlags,
+  replayOnboarding as replayOnboardingState,
+  resolveLobbySelection,
+  saveCareerToStorage,
+  serializeCareerEnvelope,
+  skipOnboarding as skipOnboardingState,
+  syncManifestToZone as syncManifestToZoneM5,
+  type CareerLoadStatus,
+  type CareerSavePayloadV1,
   type NavGuidanceFrame,
   type NavOffRouteState,
   type NavRouteGraph,
+  type OnboardingEventKind,
+  type OnboardingState,
+  type ShiftLobbySelection,
+  type ShiftSettlementDelta,
 } from "./m5/index.ts";
+import { M5CareerLobbyUi } from "./m5CareerLobbyUi.ts";
 import {
   ALL_EAST_TAIWAN_DEPOT_IDS,
   DRIVER_RANK_TITLES_ZHTW,
@@ -249,6 +270,21 @@ export class CourierManager {
   private waypointRingMesh: Mesh | null = null;
   private navAccum = 0;
   private navPulseSec = 0;
+
+  // M5.2 Multi-Shift Career Persistence, Cold-Start Dispatch Lobby & 5-Step Onboarding (`0d / 0m`)
+  careerSavePayload: CareerSavePayloadV1 = createDefaultCareerPayload();
+  careerLoadStatus: CareerLoadStatus = "empty_default";
+  careerLoadReason: string | null = null;
+  onboardingState: OnboardingState = createOnboardingState("generic", false);
+  readonly lobbyUi: M5CareerLobbyUi;
+  private lastOdoTickX = 0;
+  private lastOdoTickZ = 0;
+  private odoInitialized = false;
+  private startGameCallback: (() => void) | null = null;
+
+  setOnStartGame(cb: () => void): void {
+    this.startGameCallback = cb;
+  }
   private static readonly NT_FMT = new Intl.NumberFormat("zh-TW");
 
   constructor(scene: Scene, world: World, truck: Truck, havokEnabled: boolean) {
@@ -356,6 +392,163 @@ export class CourierManager {
       onSelectFleetTier: (tier) => this.setFleetTier(tier),
     });
     this.hud.setVisible(false);
+
+    // M5.2: Load persisted career save (`tts.courier.career.v1`) safely with corrupt auto-recovery!
+    const storage = this.getSafeLocalStorage();
+    if (storage) {
+      const loaded = loadCareerFromStorage(storage);
+      this.careerSavePayload = loaded.payload;
+      this.careerLoadStatus = loaded.status;
+      this.careerLoadReason = loaded.reason;
+    } else {
+      this.careerSavePayload = createDefaultCareerPayload();
+      this.careerLoadStatus = "empty_default";
+    }
+    this.onboardingState = createOnboardingState(
+      this.gamepadBridge.getProfileId(),
+      this.careerSavePayload.onboardingCompleted,
+    );
+
+    this.lobbyUi = new M5CareerLobbyUi({
+      onLaunchSelection: (sel) => {
+        this.applyLobbySelection(sel);
+      },
+      onDismissLobby: () => {
+        this.dismissLobby();
+      },
+      onToggleDrawer: () => {
+        this.syncLobbyUi();
+      },
+      onExportJson: () => this.exportCareerJson(),
+      onImportJson: (raw) => this.importCareerJson(raw),
+      onResetSave: () => this.resetCareerSave(),
+      onSkipOnboarding: () => {
+        this.onboardingState = skipOnboardingState(this.onboardingState);
+        this.syncLobbyUi();
+      },
+      onReplayOnboarding: () => {
+        this.onboardingState = replayOnboardingState(this.onboardingState, this.gamepadBridge.getProfileId());
+        this.syncLobbyUi();
+      },
+      onSelectGamepadProfile: (profileId) => {
+        this.gamepadBridge.forceProfile(profileId);
+        this.onboardingState = createOnboardingState(profileId, this.onboardingState.isCompleted);
+        this.renderHud();
+        this.syncLobbyUi();
+      },
+    });
+
+    if (this.careerLoadStatus === "recovered_corrupt") {
+      this.lobbyUi.showNotice(`偵測到損毀存檔，已安全重設為預設職涯（${this.careerLoadReason ?? "recovered_corrupt"}）`);
+    }
+
+    // Parse `?autostart=1` query flag via locked M5 RC helper (`parseLaunchQueryFlags`)
+    const flags = parseLaunchQueryFlags(typeof window !== "undefined" ? window.location.search : "");
+    if (!flags.autostart && typeof window !== "undefined") {
+      this.lobbyUi.setLobbyVisible(true);
+    }
+    this.syncLobbyUi();
+  }
+
+  private getSafeLocalStorage(): Storage | null {
+    try {
+      return typeof window !== "undefined" && window.localStorage ? window.localStorage : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private syncLobbyUi(): void {
+    const modalOpen = this.settlement !== null || this.settlementOverride !== null;
+    this.lobbyUi.update(this.careerSavePayload, this.onboardingState, this.gamepadBridge.getProfileId(), modalOpen);
+  }
+
+  dismissLobby(): void {
+    if (this.lobbyUi.isLobbyVisible()) {
+      this.lobbyUi.setLobbyVisible(false);
+    }
+  }
+
+  applyLobbySelection(sel: ShiftLobbySelection) {
+    const resolved = resolveLobbySelection(this.careerSavePayload, sel);
+    this.dismissLobby();
+    this.startGameCallback?.();
+    this.setHudVisible(true);
+    if (resolved.resolvedLandmarkId) {
+      this.syncManifestToZone(resolved.resolvedLandmarkId);
+      const lmNode = this.ensureM4World()?.landmarkRoots.get(resolved.resolvedLandmarkId);
+      lmNode?.setEnabled(true);
+      this.ensureM4World()?.setClockAndWeather(
+        resolved.resolvedLandmarkId === "hualien_port" ? 1085 : resolved.resolvedLandmarkId === "chishang_paddies" ? 1040 : 540,
+        "clear",
+        false,
+      );
+    } else {
+      const m5Sync = syncManifestToZoneM5(resolved.resolvedDepotId);
+      this.missionTitleZh = m5Sync.headerZh;
+      this.customHudStops = m5Sync.stops.map((s) => ({
+        stopId: s.stopId,
+        townZh: m5Sync.corridorLabelZh,
+        nameZh: s.labelZh,
+      }));
+      this.activeStopIndex = 0;
+    }
+    this.onboardingState = advanceOnboardingOnEvent(this.onboardingState, "lobby_confirmed", this.gamepadBridge.getProfileId());
+    this.renderHud();
+    this.syncLobbyUi();
+    return resolved;
+  }
+
+  persistCareerDelta(delta?: ShiftSettlementDelta): CareerSavePayloadV1 {
+    if (delta) {
+      this.careerSavePayload = applyShiftSettlementToCareer(this.careerSavePayload, delta);
+    }
+    const storage = this.getSafeLocalStorage();
+    if (storage) {
+      try {
+        saveCareerToStorage(storage, this.careerSavePayload, new Date().toISOString());
+      } catch {
+        // Ignore quota errors gracefully
+      }
+    }
+    this.m4Cockpit?.atlas.updateCabCluster(this.careerSavePayload.odometerKm, "D3", Math.abs(this.truck.speed) * 3.6);
+    this.syncLobbyUi();
+    return this.careerSavePayload;
+  }
+
+  exportCareerJson(): string {
+    return serializeCareerEnvelope(this.careerSavePayload, new Date().toISOString());
+  }
+
+  importCareerJson(raw: string): { ok: boolean; status: CareerLoadStatus; reason: string | null } {
+    const res = deserializeCareerEnvelope(raw);
+    if (res.status === "ok") {
+      this.careerSavePayload = res.payload;
+      this.careerLoadStatus = "ok";
+      this.careerLoadReason = null;
+      const storage = this.getSafeLocalStorage();
+      if (storage) saveCareerToStorage(storage, res.payload, new Date().toISOString());
+      this.syncLobbyUi();
+      this.renderHud();
+      return { ok: true, status: res.status, reason: null };
+    }
+    return { ok: false, status: res.status, reason: res.reason };
+  }
+
+  resetCareerSave(): CareerSavePayloadV1 {
+    this.careerSavePayload = createDefaultCareerPayload();
+    this.careerLoadStatus = "empty_default";
+    this.careerLoadReason = null;
+    const storage = this.getSafeLocalStorage();
+    if (storage) {
+      try {
+        saveCareerToStorage(storage, this.careerSavePayload, new Date().toISOString());
+      } catch { /* ignore */ }
+    }
+    this.onboardingState = createOnboardingState(this.gamepadBridge.getProfileId(), false);
+    this.syncLobbyUi();
+    this.renderHud();
+    return this.careerSavePayload;
   }
 
   private ensureFleetVisuals(): FleetVisualManager | null {
@@ -473,6 +666,7 @@ export class CourierManager {
   }
 
   setFleetTier(tier: FleetVehicleTier): void {
+    this.dismissLobby();
     this.activeFleetTier = tier;
     // M3.0: Reset stale PDA exception strings on vehicle transitions!
     this.overflowPromptZh = null;
@@ -658,7 +852,11 @@ export class CourierManager {
 
   setHudVisible(v: boolean): void {
     this.hud.setVisible(v);
-    if (v) this.renderHud();
+    if (v) {
+      this.dismissLobby();
+      this.renderHud();
+      this.syncLobbyUi();
+    }
   }
 
   toggleVanDoor(doorId: CargoDoorId): number {
@@ -1190,7 +1388,27 @@ export class CourierManager {
       }
     }
 
-    // 6g. M5.1 Live Turn-by-Turn Navigation & 1P Moving-Map GPS Canvas + Grounded Waypoint Chevron Guide!
+    // 6g. M5.1/M5.2 Live ODO Accumulation + Turn-by-Turn Navigation & 1P Moving-Map GPS Canvas + Waypoint Guide!
+    if (!this.odoInitialized) {
+      this.odoInitialized = true;
+      this.lastOdoTickX = this.truck.x;
+      this.lastOdoTickZ = this.truck.z;
+    } else {
+      const stepDistM = Math.hypot(this.truck.x - this.lastOdoTickX, this.truck.z - this.lastOdoTickZ);
+      this.lastOdoTickX = this.truck.x;
+      this.lastOdoTickZ = this.truck.z;
+      if (stepDistM > 0.05 && stepDistM < 80) {
+        this.careerSavePayload = {
+          ...this.careerSavePayload,
+          odometerKm: Number((this.careerSavePayload.odometerKm + stepDistM / 1000).toFixed(3)),
+        };
+      }
+    }
+    this.m4Cockpit?.atlas.updateCabCluster(
+      this.careerSavePayload.odometerKm,
+      this.truck.speed > 0.5 ? "D3" : "P/N",
+      speedKmhAudio,
+    );
     this.navPulseSec += safeDt;
     this.navAccum += safeDt;
     if (this.navAccum >= 0.10 || this.lastNavGuidance === null) {
@@ -1227,6 +1445,7 @@ export class CourierManager {
   }
 
   teleportToStop(index: number): SnappedMorningStop {
+    this.dismissLobby();
     const idx = Math.max(0, Math.min(this.stops.length - 1, index));
     this.activeStopIndex = idx;
     const st = this.stops[idx]!;
@@ -1410,6 +1629,14 @@ export class CourierManager {
             tunnelRuleBannerZh: this.lastNavGuidance.tunnelRuleBannerZh,
           }
         : null,
+      careerPersistenceSummary: {
+        odometerKm: this.careerSavePayload.odometerKm,
+        walletNtd: this.careerSavePayload.walletNtd,
+        completedShiftCount: this.careerSavePayload.completedShiftCount,
+        unlockedCount: this.careerSavePayload.unlockedVehicleTiers.length,
+        storageKey: CAREER_STORAGE_KEY,
+        autoSaved: true,
+      },
       careerContractBoard: this.careerContractBoardVisible
         ? (() => {
             const dep = EAST_TAIWAN_DEPOTS[this.careerDepotPreviewId];
@@ -1552,6 +1779,7 @@ export class CourierManager {
   }
 
   activateMissionM2(missionId: EastTaiwanMissionIdM2, seed = 20261222): EastTaiwanMissionPlanM2 {
+    this.dismissLobby();
     const plan = generateEastTaiwanMissionM2(missionId, seed);
     this.activeMissionIdM2 = missionId;
     this.activeMissionPlanM2 = plan;
@@ -1735,6 +1963,15 @@ export class CourierManager {
       netPayoutNtd: report.netPayoutNtd,
     };
     this.renderHud();
+    this.persistCareerDelta({
+      drivenDistanceKm: 18.4,
+      netPayoutNtd: report.netPayoutNtd,
+      depotId: this.careerSavePayload.activeDepotId,
+      reputationDelta: 4,
+      activeVehicleTier: this.activeFleetTier,
+      unlockVehicleTiers: ["TIER_2A_BOX_3T5"],
+      markOnboardingCompleted: true,
+    });
     return report;
   }
 
@@ -1796,6 +2033,7 @@ export class CourierManager {
       testDetourRoughFragility: (kmh: number, latG: number) => this.testDetourRoughFragility(kmh, latG),
       showFleetSettlementM2: () => this.showFleetSettlementM2(),
       clearMissionOverrides: () => {
+        this.dismissLobby();
         this.activeLandmarkDeck = null;
         this.activeMissionIdM2 = null;
         this.activeMissionPlanM2 = null;
@@ -1989,6 +2227,15 @@ export class CourierManager {
             netPayoutNtd: entry.netCalculatedNtd,
           };
           this.completedStopIds = (this.customHudStops ?? this.stops).map((s) => s.stopId);
+          this.persistCareerDelta({
+            drivenDistanceKm: 24.5,
+            netPayoutNtd: entry.netCalculatedNtd,
+            depotId: this.careerSavePayload.activeDepotId,
+            reputationDelta: 6,
+            activeVehicleTier: this.activeFleetTier,
+            unlockVehicleTiers: ["TIER_2A_BOX_3T5", "TIER_2B_REEFER_DUAL"],
+            markOnboardingCompleted: true,
+          });
           this.renderHud();
           return res;
         },
@@ -2008,10 +2255,11 @@ export class CourierManager {
         stageOncomingHero: (edgeId: string, aheadM = 26.0) =>
           this.ensureLivingStreetscape()?.stageOncomingHero(edgeId, this.truck.x, this.truck.z, aheadM) ?? -1,
       },
-      // M5.1 Live Navigation & Traffic AI debug helpers
+      // M5.1/M5.2 Live Navigation, Traffic AI, Persistence, Lobby & Onboarding APIs
       m5: {
         getNavGuidance: () => this.lastNavGuidance,
         recomputeNav: (stopIds?: readonly string[]) => {
+          this.dismissLobby();
           const ids = stopIds ?? [this.stops[this.activeStopIndex]?.stopId ?? "yuli_zhongshan"];
           const g = computeNavigationGuidance(
             this.navGraph,
@@ -2026,10 +2274,86 @@ export class CourierManager {
           this.renderHud();
           return g;
         },
-        stageTrafficBehindStoppedPlayer: (edgeId: string, behindDistM = 11.5) =>
-          this.ensureLivingStreetscape()?.stageTrafficBehindStoppedPlayer(edgeId, this.truck.x, this.truck.z, behindDistM) ?? null,
+        stageTrafficBehindStoppedPlayer: (edgeId: string, behindDistM = 11.5) => {
+          this.dismissLobby();
+          return this.ensureLivingStreetscape()?.stageTrafficBehindStoppedPlayer(edgeId, this.truck.x, this.truck.z, behindDistM) ?? null;
+        },
         getTrafficBrainAudit: () => this.ensureLivingStreetscape()?.getTrafficBrainAudit() ?? null,
         waypointGuideVisible: () => Boolean(this.waypointChevronMesh?.isEnabled() || this.waypointRingMesh?.isEnabled()),
+        getLobbyVisible: () => this.lobbyUi.isLobbyVisible(),
+        setLobbyVisible: (v: boolean) => {
+          this.lobbyUi.setLobbyVisible(v);
+          this.syncLobbyUi();
+        },
+        launchLobbySelection: (sel: ShiftLobbySelection) => this.applyLobbySelection(sel),
+        setCareerDrawerVisible: (v: boolean) => this.lobbyUi.setDrawerOpen(v),
+        getCareerSaveState: () => ({
+          status: this.careerLoadStatus,
+          reason: this.careerLoadReason,
+          payload: this.careerSavePayload,
+          storageKey: CAREER_STORAGE_KEY,
+        }),
+        reloadCareerFromStorage: () => {
+          const storage = this.getSafeLocalStorage();
+          if (!storage) return null;
+          const loaded = loadCareerFromStorage(storage);
+          this.careerSavePayload = loaded.payload;
+          this.careerLoadStatus = loaded.status;
+          this.careerLoadReason = loaded.reason;
+          if (loaded.status === "recovered_corrupt") {
+            this.lobbyUi.showNotice(`偵測到損毀存檔，已安全重設為預設職涯（${loaded.reason ?? "recovered_corrupt"}）`);
+          }
+          this.syncLobbyUi();
+          this.renderHud();
+          return loaded;
+        },
+        saveCareerDelta: (delta: ShiftSettlementDelta) => this.persistCareerDelta(delta),
+        exportCareerJson: () => this.exportCareerJson(),
+        importCareerJson: (raw: string) => this.importCareerJson(raw),
+        resetCareerSave: () => this.resetCareerSave(),
+        corruptSaveAndRecover: () => {
+          const storage = this.getSafeLocalStorage();
+          if (!storage) return null;
+          storage.setItem(CAREER_STORAGE_KEY, "{broken-json-tampered!!");
+          const loaded = loadCareerFromStorage(storage);
+          this.careerSavePayload = loaded.payload;
+          this.careerLoadStatus = loaded.status;
+          this.careerLoadReason = loaded.reason;
+          if (loaded.status === "recovered_corrupt") {
+            this.lobbyUi.showNotice(`偵測到損毀存檔，已安全重設為預設職涯（${loaded.reason ?? "recovered_corrupt"}）`);
+          }
+          this.syncLobbyUi();
+          this.renderHud();
+          return loaded;
+        },
+        getOnboardingState: () => this.onboardingState,
+        advanceOnboarding: (ev: OnboardingEventKind) => {
+          this.onboardingState = advanceOnboardingOnEvent(this.onboardingState, ev, this.gamepadBridge.getProfileId());
+          this.syncLobbyUi();
+          return this.onboardingState;
+        },
+        skipOnboarding: () => {
+          this.onboardingState = skipOnboardingState(this.onboardingState);
+          this.syncLobbyUi();
+          return this.onboardingState;
+        },
+        replayOnboarding: () => {
+          this.onboardingState = replayOnboardingState(this.onboardingState, this.gamepadBridge.getProfileId());
+          this.syncLobbyUi();
+          return this.onboardingState;
+        },
+        syncManifestToZone: (zone: string) => {
+          const res = syncManifestToZoneM5(zone);
+          this.missionTitleZh = res.headerZh;
+          this.customHudStops = res.stops.map((s) => ({
+            stopId: s.stopId,
+            townZh: res.corridorLabelZh,
+            nameZh: s.labelZh,
+          }));
+          this.activeStopIndex = 0;
+          this.renderHud();
+          return res;
+        },
       },
       m4: {
         setPerspective: (mode: CameraPerspectiveMode) => this.setPerspectiveMode(mode),
@@ -2130,6 +2454,7 @@ export class CourierManager {
           return { proximity: w.lastProximity, activeNodes };
         },
         teleportNearLandmark: (id: LandmarkZoneId, offsetDistM = 46, yawRad = 0, lateralOffsetM = 0) => {
+          this.dismissLobby();
           const spec = EAST_TAIWAN_M4_LANDMARKS.find((l) => l.id === id);
           if (!spec) return null;
           const w = this.ensureM4World();
