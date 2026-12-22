@@ -18,7 +18,7 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 - **Full On-Foot B2C Delivery Loop (M1–M3):** curb parking judgment, hazard flashers, cab exit, cargo door / tail-lift / roll-cage handling, barcode PDA scanning, COD cash change, smart-locker cubby drops & return pickups, guardhouse/lunch rules, 2-call absent-recipient redirects, drop-photo checks, and itemized shift settlement ledgers.
 - **Immersion & Feel (M4):** 1P LHD van/truck cockpit and T0 scooter handlebar view with animated wipers, windshield raindrops, and 30 Hz RTT mirrors (`≤ 24` draws); Xbox / DualShock 4 / DualSense controller ergonomics (0.08 deadzone, curved speed-attenuated steering, tail-lift throttle interlock, live glyph switching); diurnal dusk/night/rain weather with EXP2 fog, rain streaks, and wheel spray; 420 m-culled **花蓮港** (Hualien Port), **池上** (Chishang terraced paddies), and **成功漁港** (Chenggong Harbor) landmarks; and living NPC street micro-interactions.
 - **Verified:** `npm test` **355/355** (`192` repo + `163` courier) · headless M1–M4 harnesses (`44/44`, `39/39`, `35/35`, `29/29`) · `33/33` protected SHA-256 package hashes intact · High-preset GPU budgets `≤ 270 draws / ≤ 77 materials`, `0` console errors, `0` HTTP 404s.
-- **License:** Prime Open-Source License (POSL) v1.0 (see [License](#license)).
+- **License:** Prime Open-Source Non-Commercial License (POSL-NC) v1.0 (`LicenseRef-Prime-Open-Source-NC-1.0`, see [License](#license)).
 
 ## Preview — Milestones 3 & 4
 
@@ -116,6 +116,6 @@ node scripts/verify-phase16-portal.mjs
 
 ## License
 
-Released under the **Prime Open-Source License (POSL) v1.0** — see [LICENSE](LICENSE). It is free for non-commercial, research, evaluation and educational use; commercial use is licensed only for licensees below the **USD 1,000,000,000** consolidated revenue threshold.
+Released under the **Prime Open-Source Non-Commercial License (POSL-NC) v1.0** (`LicenseRef-Prime-Open-Source-NC-1.0`) — see [LICENSE](LICENSE). It is strictly for non-commercial (personal, hobbyist, academic, research, evaluation, and educational) use only; any commercial use requires a separate written commercial license from the copyright holder.
 
 Terrain and geospatial assets use open data: **MOI 20 m DTM** (Open Government Data License v1.0) and **OpenStreetMap** (ODbL 1.0). Required attribution is in [data/ATTRIBUTION.md](data/ATTRIBUTION.md).
