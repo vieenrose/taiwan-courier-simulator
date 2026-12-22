@@ -433,7 +433,7 @@ export class M5CareerLobbyUi {
         <div style="width:min(860px,94vw);background:rgba(12,22,28,0.94);border:2px solid rgba(74,211,164,0.65);border-radius:18px;padding:20px 24px;box-shadow:0 24px 64px rgba(0,0,0,0.62);">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;border-bottom:1px solid rgba(255,255,255,0.14);padding-bottom:14px;margin-bottom:14px;">
             <div>
-              <div style="font-size:11px;letter-spacing:1.2px;color:#6fe6bc;font-weight:700;">TAIWAN COURIER SIMULATOR · 東台灣花東配送 RC1</div>
+              <div style="font-size:11px;letter-spacing:1.2px;color:#6fe6bc;font-weight:700;">TAIWAN COURIER SIMULATOR · 東台灣花東配送 v1.0</div>
               <h1 style="margin:3px 0 4px;font-size:24px;font-weight:800;color:#ffffff;">台灣宅配模擬器 · 派單大廳</h1>
               <div style="font-size:11.5px;color:#cbd5e1;">7 座真實花東營業所連線 · 累計里程 <b style="color:#fde68a;">${p.odometerKm.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km</b> · 已解鎖 <b style="color:#a7f3d0;">${p.unlockedVehicleTiers.length}/4 車型</b>（${unlockedStr}）</div>
             </div>

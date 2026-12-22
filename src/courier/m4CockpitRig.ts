@@ -256,10 +256,10 @@ export class M4CockpitRig {
     cabShell.parent = this.cab1pRoot;
     cabShell.isPickable = false;
 
-    // Articulated LHD steering wheel (14.5:1 ratio, clamped ±420°; M5.4: green/gold 山貓 hub emblem fully visible above bottom pill while keeping D3 clear!)
+    // M6.4: Nudge steering wheel slightly up (+0.012 m -> -0.273) so full green/gold 山貓 hub clears bottom pill while keeping FUEL 78%/120/6000 crisp!
     this.steeringWheelPivot = new TransformNode("m4_steeringWheelPivot", scene);
     this.steeringWheelPivot.parent = this.cab1pRoot;
-    this.steeringWheelPivot.position.set(0.0, -0.285, 0.42);
+    this.steeringWheelPivot.position.set(0.0, -0.273, 0.42);
     this.steeringWheelPivot.rotation.x = -0.42;
     const swParts: Mesh[] = [];
     const rim = MeshBuilder.CreateTorus("m4_swRim", { diameter: 0.34, thickness: 0.034, tessellation: 24 }, scene);

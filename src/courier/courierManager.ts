@@ -694,7 +694,7 @@ export class CourierManager {
       this.saveCareerV2Now();
       this.persistCareerDelta();
       this.audio.playPitstopServiceChime();
-      this.lobbyUi.showNotice(`東油加油站維保完成 ✓（實付 NT$ ${out.totalCostNtd.toLocaleString("zh-TW")}）`);
+      this.lobbyUi.showNotice(`東油加油站進站保養完成：油量 ${Math.round(out.state.fuelByTier01[tier] * 100)}% · 胎紋 ${Math.round(out.state.tireTreadByTier01[tier] * 100)}% · 煞車 ${Math.round(out.state.brakePadByTier01[tier] * 100)}%（實付 NT$ ${out.totalCostNtd.toLocaleString("zh-TW")}）`);
     } else {
       this.lobbyUi.showNotice(`餘額不足（需 NT$ ${out.totalCostNtd.toLocaleString("zh-TW")}）`);
     }

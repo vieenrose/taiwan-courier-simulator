@@ -194,33 +194,38 @@ function paintM6SignAtlas(tex: DynamicTexture): void {
     ctx.restore();
   }
 
-  // Tile 5 [0..512, 320..512]: Portable Fuel/Price Pylon & Pump Readout
+  // Tile 5 [0..512, 320..512]: Crisp horizontal Fuel/Service Price Pylon (`92/95/柴油/胎壓打氣`)
   {
     ctx.save();
     ctx.translate(0, 320);
-    ctx.fillStyle = "#1E293B";
+    ctx.fillStyle = "#0F172A";
     ctx.fillRect(0, 0, 512, 192);
+    ctx.strokeStyle = "#38BDF8";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(4, 4, 504, 184);
     ctx.fillStyle = "#005BAC";
-    ctx.fillRect(16, 16, 480, 46);
+    ctx.fillRect(10, 10, 492, 42);
     ctx.fillStyle = "#FFFFFF";
-    ctx.font = "bold 26px sans-serif";
+    ctx.font = "bold 24px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("東油自助 / 輪胎保養站", 256, 48);
+    ctx.textBaseline = "middle";
+    ctx.fillText("東油加油站 · 自助／保養", 256, 32);
     const items: readonly [string, string, string][] = [
-      ["92 無鉛", "29.4", "#22C55E"],
-      ["95 無鉛", "30.9", "#FACC15"],
-      ["超級柴油", "27.1", "#38BDF8"],
+      ["92 無鉛", "29.5", "#4ADE80"],
+      ["95 無鉛", "31.0", "#FACC15"],
+      ["超級柴油", "28.0", "#38BDF8"],
+      ["胎壓打氣", "FREE", "#F8FAFC"],
     ];
     items.forEach(([lbl, price, col], idx) => {
-      const y = 92 + idx * 32;
+      const y = 72 + idx * 30;
       ctx.fillStyle = "#E2E8F0";
-      ctx.font = "bold 22px sans-serif";
+      ctx.font = "bold 21px sans-serif";
       ctx.textAlign = "left";
-      ctx.fillText(lbl, 36, y);
+      ctx.fillText(lbl, 28, y);
       ctx.fillStyle = col;
-      ctx.font = "bold 24px monospace";
+      ctx.font = "bold 23px monospace";
       ctx.textAlign = "right";
-      ctx.fillText(`${price} 元/L`, 476, y);
+      ctx.fillText(price, 484, y);
     });
     ctx.restore();
   }
@@ -229,6 +234,9 @@ function paintM6SignAtlas(tex: DynamicTexture): void {
   {
     ctx.save();
     ctx.translate(512, 320);
+    ctx.beginPath();
+    ctx.rect(0, 0, 512, 192);
+    ctx.clip();
     ctx.fillStyle = "#FACC15";
     ctx.fillRect(0, 0, 512, 192);
     ctx.fillStyle = "#111827";
@@ -335,37 +343,45 @@ export class M6WorldCraftSystem {
       const rNode = new TransformNode("m6_roadworkSite", this.scene);
       rNode.parent = this.root;
 
-      // Orange/white jersey barriers, cones, signal pole & housing merged into 1 draw!
+      // M6.4: Crisp high-contrast orange/white diagonal-striped `施工圍籬` panels (NOT dark brown blocks!)
       const rwParts: Mesh[] = [];
       for (const zOff of [-2.4, -0.4, 1.8, 4.0] as const) {
-        const isOrange = Math.abs(Math.round(zOff)) % 2 === 0;
-        const bar = vtx(MeshBuilder.CreateBox(`m6_rwBar_${zOff}`, { width: 1.9, height: 0.92, depth: 0.56 }, this.scene), isOrange ? "#EA580C" : "#F8FAFC");
-        bar.position.set(1.65, 0.46, zOff);
-        bar.rotation.y = 0.08;
-        rwParts.push(bar);
+        // Steel frame legs & concrete base shoe
+        const base = vtx(MeshBuilder.CreateBox(`m6_rwBase_${zOff}`, { width: 1.98, height: 0.22, depth: 0.56 }, this.scene), "#CBD5E1");
+        base.position.set(1.65, 0.11, zOff);
+        base.rotation.y = 0.08;
+        rwParts.push(base);
+        // Alternating vivid safety orange + crisp reflective white horizontal barrier slats
+        for (let si = 0; si < 3; si++) {
+          const isOrange = si % 2 === 0;
+          const slat = vtx(MeshBuilder.CreateBox(`m6_rwSlat_${zOff}_${si}`, { width: 1.94, height: 0.24, depth: 0.34 }, this.scene), isOrange ? "#FF6B00" : "#FFFFFF");
+          slat.position.set(1.65, 0.34 + si * 0.26, zOff);
+          slat.rotation.y = 0.08;
+          rwParts.push(slat);
+        }
       }
       for (const zOff of [-5.2, -3.8, -1.6] as const) {
-        const cone = vtx(MeshBuilder.CreateCylinder(`m6_rwCone_${zOff}`, { diameterTop: 0.12, diameterBottom: 0.46, height: 0.82, tessellation: 8 }, this.scene), "#F97316");
+        const cone = vtx(MeshBuilder.CreateCylinder(`m6_rwCone_${zOff}`, { diameterTop: 0.12, diameterBottom: 0.46, height: 0.82, tessellation: 8 }, this.scene), "#FF6B00");
         cone.position.set(0.55 + (zOff + 5.2) * 0.22, 0.41, zOff);
         rwParts.push(cone);
-        const stripe = vtx(MeshBuilder.CreateCylinder(`m6_rwCnS_${zOff}`, { diameterTop: 0.20, diameterBottom: 0.26, height: 0.16, tessellation: 8 }, this.scene), "#F8FAFC");
+        const stripe = vtx(MeshBuilder.CreateCylinder(`m6_rwCnS_${zOff}`, { diameterTop: 0.20, diameterBottom: 0.26, height: 0.18, tessellation: 8 }, this.scene), "#FFFFFF");
         stripe.position.set(0.55 + (zOff + 5.2) * 0.22, 0.54, zOff);
         rwParts.push(stripe);
       }
-      // Portable countdown signal stand + dark signal head box
+      // Portable countdown signal stand + dark signal head box (kept clearly separated from speedcam!)
       const sigPole = vtx(MeshBuilder.CreateCylinder("m6_sigPole", { diameter: 0.14, height: 3.1, tessellation: 8 }, this.scene), "#334155");
-      sigPole.position.set(3.45, 1.55, -2.2);
+      sigPole.position.set(3.25, 1.55, -2.2);
       rwParts.push(sigPole);
       const sigBox = vtx(MeshBuilder.CreateBox("m6_sigBox", { width: 0.46, height: 1.24, depth: 0.34 }, this.scene), "#0F172A");
-      sigBox.position.set(3.45, 3.1, -2.2);
+      sigBox.position.set(3.25, 3.1, -2.2);
       rwParts.push(sigBox);
-      // Speedcam post & twin-lens housing box placed relative to speedcam offset
+      // Speedcam post & twin-lens housing box staggered further down shoulder (~17 m from signal!)
       const scBox = vtx(MeshBuilder.CreateBox("m6_scCamHead", { width: 0.62, height: 0.92, depth: 0.48 }, this.scene), "#E2E8F0");
-      scBox.position.set(4.1, 4.45, speedcamAheadM - aheadM);
+      scBox.position.set(4.55, 4.45, speedcamAheadM - aheadM);
       rwParts.push(scBox);
       const scLens = vtx(MeshBuilder.CreateCylinder("m6_scLens", { diameter: 0.24, height: 0.14, tessellation: 10 }, this.scene), "#0F172A");
       scLens.rotation.x = Math.PI / 2;
-      scLens.position.set(4.1, 4.55, speedcamAheadM - aheadM - 0.26);
+      scLens.position.set(4.55, 4.55, speedcamAheadM - aheadM - 0.26);
       rwParts.push(scLens);
       // Overhead MOTC green sign gantry steel arch spanning road cleanly!
       for (const sx of [-5.2, 5.2] as const) {
@@ -383,15 +399,15 @@ export class M6WorldCraftSystem {
       // Crisp Traditional Chinese signboards merged into 1 draw (`m6_signAtlasMat`)!
       const sParts: Mesh[] = [];
       const rwSign = MeshBuilder.CreateBox("m6_rwSign", { width: 2.35, height: 0.78, depth: 0.08 }, this.scene);
-      rwSign.position.set(3.45, 2.02, -2.0);
+      rwSign.position.set(2.85, 2.02, -2.0);
       applyUvRect(rwSign, 0.502, 0.998, 1 - 318 / 512, 1 - 162 / 512, true);
       sParts.push(rwSign);
       const scSign = MeshBuilder.CreateBox("m6_scWarnSign", { width: 2.2, height: 0.74, depth: 0.08 }, this.scene);
-      scSign.position.set(4.1, 2.35, speedcamAheadM - aheadM - 0.15);
+      scSign.position.set(4.75, 2.45, speedcamAheadM - aheadM - 0.25);
       applyUvRect(scSign, 0.002, 0.498, 1 - 318 / 512, 1 - 162 / 512, true);
       sParts.push(scSign);
       const scPoleStriped = MeshBuilder.CreateBox("m6_scPoleStr", { width: 0.24, height: 4.1, depth: 0.24 }, this.scene);
-      scPoleStriped.position.set(4.1, 2.05, speedcamAheadM - aheadM);
+      scPoleStriped.position.set(4.55, 2.05, speedcamAheadM - aheadM);
       applyUvRect(scPoleStriped, 0.502, 0.998, 1 - 510 / 512, 1 - 322 / 512, false);
       sParts.push(scPoleStriped);
       const ovSign = MeshBuilder.CreateBox("m6_overheadSign", { width: 6.4, height: 2.0, depth: 0.14 }, this.scene);
@@ -406,7 +422,7 @@ export class M6WorldCraftSystem {
       const mkLamp = (name: string, ly: number, hex: string) => {
         const lm = vtx(MeshBuilder.CreateCylinder(name, { diameter: 0.30, height: 0.12, tessellation: 12 }, this.scene), hex);
         lm.rotation.x = Math.PI / 2;
-        lm.position.set(3.45, ly, -2.38);
+        lm.position.set(3.25, ly, -2.38);
         lm.material = this.sharedGlowMat;
         lm.parent = rNode;
         lm.isPickable = false;
@@ -418,7 +434,7 @@ export class M6WorldCraftSystem {
 
       // Additive amber warning strobe halo over workzone barrier (`m6_additiveBeamMat`, +0 extra mats!)
       const strobe = MeshBuilder.CreatePlane("m6_rwStrobeHalo", { width: 1.5, height: 1.5 }, this.scene);
-      strobe.position.set(3.45, 3.85, -2.2);
+      strobe.position.set(3.25, 3.85, -2.2);
       strobe.material = beamMat;
       strobe.parent = rNode;
       strobe.isPickable = false;
@@ -426,7 +442,7 @@ export class M6WorldCraftSystem {
 
       // Additive speedcam camera flash burst plane (`m6_additiveBeamMat`, +0 extra mats!)
       const flash = MeshBuilder.CreatePlane("m6_scFlashBurst", { width: 3.6, height: 3.6 }, this.scene);
-      flash.position.set(4.1, 4.5, speedcamAheadM - aheadM - 0.5);
+      flash.position.set(4.55, 4.5, speedcamAheadM - aheadM - 0.5);
       flash.material = beamMat;
       flash.parent = rNode;
       flash.isPickable = false;
@@ -450,14 +466,18 @@ export class M6WorldCraftSystem {
   }
 
   /** Place safe-parody `東油加油站` (`east_oil`) roadside pit-stop canopy + pump islands! */
-  stageEastOilStationAt(world: World, edgeId: string, frac = 0.55): { x: number; y: number; z: number; yaw: number } | null {
+  stageEastOilStationAt(world: World, edgeId: string, frac = 0.55): { x: number; y: number; z: number; yaw: number; gradePitch: number } | null {
     const edge = world.graph.getEdge(edgeId);
     if (!edge) return null;
     const smp = world.graph.sampleEdgeAtS(edge, edge.length * frac);
     const yaw = Math.atan2(smp.tx, smp.tz);
-    const sx = smp.x + smp.rx * 11.2;
-    const sz = smp.z + smp.rz * 11.2;
+    const sx = smp.x + smp.rx * 12.2;
+    const sz = smp.z + smp.rz * 12.2;
     const sy = Math.max(smp.y, world.getGroundHeight(sx, sz));
+    // Measure slight road grade so the station forecourt hugs the highway slope flush!
+    const smpBack = world.graph.sampleEdgeAtS(edge, Math.max(0, edge.length * frac - 8));
+    const smpAhead = world.graph.sampleEdgeAtS(edge, Math.min(edge.length, edge.length * frac + 8));
+    const gradePitch = -Math.atan2(smpAhead.y - smpBack.y, 16);
     const signMat = this.ensureSignAtlas();
 
     if (!this.eastOilRoot) {
@@ -465,59 +485,73 @@ export class M6WorldCraftSystem {
       node.parent = this.root;
       const parts: Mesh[] = [];
 
-      // Concrete service apron + sloped skirt
-      const pad = vtx(MeshBuilder.CreateBox("eo_pad", { width: 12.0, height: 1.8, depth: 20.0 }, this.scene), "#64748B");
-      pad.position.set(0, -0.82, 0);
+      // M6.4: Solid grounded concrete forecourt slab + low chamfered aprons seamlessly anchored into grass & road shoulder!
+      const pad = vtx(MeshBuilder.CreateBox("eo_pad", { width: 13.0, height: 1.6, depth: 20.6 }, this.scene), "#94A3B8");
+      pad.position.set(0, -0.72, 0);
       parts.push(pad);
-      // Canopy roof + 4 white steel columns
-      const roof = vtx(MeshBuilder.CreateBox("eo_roof", { width: 10.6, height: 0.45, depth: 16.0 }, this.scene), "#E2E8F0");
+      // Clean flush driveway apron extending right up to the road shoulder edge (no cliff or curb wall blocking entry!)
+      const apronW = vtx(MeshBuilder.CreateBox("eo_apronW", { width: 2.2, height: 0.16, depth: 19.8 }, this.scene), "#8A94A0");
+      apronW.position.set(-6.9, -0.02, 0);
+      apronW.rotation.z = 0.08;
+      parts.push(apronW);
+      // Subtle grass-side concrete footing skirt buried cleanly into slope
+      const footing = vtx(MeshBuilder.CreateBox("eo_footing", { width: 14.0, height: 2.0, depth: 21.6 }, this.scene), "#7C8794");
+      footing.position.set(0.3, -1.55, 0);
+      parts.push(footing);
+      // Wider canopy roof + 4 white steel columns leaving open road-side drive-through fuel lane!
+      const roof = vtx(MeshBuilder.CreateBox("eo_roof", { width: 11.6, height: 0.45, depth: 17.0 }, this.scene), "#E2E8F0");
       roof.position.set(0, 5.1, 0);
       parts.push(roof);
-      for (const cx of [-3.8, 3.8] as const) {
-        for (const cz of [-5.2, 5.2] as const) {
-          const col = vtx(MeshBuilder.CreateBox(`eo_col_${cx}_${cz}`, { width: 0.56, height: 5.0, depth: 0.56 }, this.scene), "#F8FAFC");
+      for (const cx of [-4.6, 4.4] as const) {
+        for (const cz of [-6.0, 6.0] as const) {
+          const col = vtx(MeshBuilder.CreateBox(`eo_col_${cx}_${cz}`, { width: 0.54, height: 5.0, depth: 0.54 }, this.scene), "#F8FAFC");
           col.position.set(cx, 2.55, cz);
           parts.push(col);
-          const boot = vtx(MeshBuilder.CreateBox(`eo_bt_${cx}_${cz}`, { width: 0.72, height: 0.75, depth: 0.72 }, this.scene), "#005BAC");
+          const boot = vtx(MeshBuilder.CreateBox(`eo_bt_${cx}_${cz}`, { width: 0.68, height: 0.72, depth: 0.68 }, this.scene), "#005BAC");
           boot.position.set(cx, 0.42, cz);
           parts.push(boot);
         }
       }
-      // Twin fuel pump islands (`92 / 95 / 98 / 柴油`) + tire-air maintenance bay cabinet
+      // Twin fuel pump islands shifted cleanly right (`x = -0.4`) so road-side lane (`x = -2.85`) is 100% open!
       for (const pz of [-2.8, 2.8] as const) {
-        const curb = vtx(MeshBuilder.CreateBox(`eo_curb_${pz}`, { width: 1.4, height: 0.24, depth: 3.4 }, this.scene), "#CBD5E1");
-        curb.position.set(-1.2, 0.16, pz);
+        const curb = vtx(MeshBuilder.CreateBox(`eo_curb_${pz}`, { width: 1.25, height: 0.20, depth: 3.2 }, this.scene), "#CBD5E1");
+        curb.position.set(-0.4, 0.14, pz);
         parts.push(curb);
-        const pump = vtx(MeshBuilder.CreateBox(`eo_pump_${pz}`, { width: 0.92, height: 1.85, depth: 0.62 }, this.scene), "#F8FAFC");
-        pump.position.set(-1.2, 1.15, pz);
+        const pump = vtx(MeshBuilder.CreateBox(`eo_pump_${pz}`, { width: 0.90, height: 1.85, depth: 0.62 }, this.scene), "#F8FAFC");
+        pump.position.set(-0.4, 1.12, pz);
         parts.push(pump);
-        const cap = vtx(MeshBuilder.CreateBox(`eo_pCap_${pz}`, { width: 0.98, height: 0.34, depth: 0.66 }, this.scene), "#005BAC");
-        cap.position.set(-1.2, 2.08, pz);
+        const cap = vtx(MeshBuilder.CreateBox(`eo_pCap_${pz}`, { width: 0.96, height: 0.34, depth: 0.66 }, this.scene), "#005BAC");
+        cap.position.set(-0.4, 2.04, pz);
         parts.push(cap);
-        const stripe = vtx(MeshBuilder.CreateBox(`eo_pStr_${pz}`, { width: 0.94, height: 0.16, depth: 0.64 }, this.scene), "#DC2626");
-        stripe.position.set(-1.2, 1.56, pz);
+        const stripe = vtx(MeshBuilder.CreateBox(`eo_pStr_${pz}`, { width: 0.92, height: 0.16, depth: 0.64 }, this.scene), "#DC2626");
+        stripe.position.set(-0.4, 1.54, pz);
         parts.push(stripe);
       }
       // Air / tire-pressure & quick-maintenance service bay shed along rear right edge
       const bay = vtx(MeshBuilder.CreateBox("eo_bay", { width: 3.8, height: 3.6, depth: 8.6 }, this.scene), "#E2E8F0");
-      bay.position.set(3.8, 1.85, 0);
+      bay.position.set(4.1, 1.85, 0);
       parts.push(bay);
       const bayDoor = vtx(MeshBuilder.CreateBox("eo_bayDoor", { width: 0.14, height: 2.5, depth: 3.8 }, this.scene), "#334155");
-      bayDoor.position.set(1.88, 1.32, 0);
+      bayDoor.position.set(2.18, 1.32, 0);
       parts.push(bayDoor);
       const bayStripe = vtx(MeshBuilder.CreateBox("eo_bayStr", { width: 3.9, height: 0.38, depth: 8.7 }, this.scene), "#005BAC");
-      bayStripe.position.set(3.8, 3.45, 0);
+      bayStripe.position.set(4.1, 3.45, 0);
       parts.push(bayStripe);
+      // Sleek twin steel posts tucked cleanly BEHIND the horizontal fuel price pylon (zero z-clipping across text!)
+      for (const px of [-2.4, -0.4] as const) {
+        const pp = vtx(MeshBuilder.CreateCylinder(`eo_pyPost_${px}`, { diameter: 0.14, height: 2.5, tessellation: 8 }, this.scene), "#334155");
+        pp.position.set(px, 1.25, -8.56);
+        parts.push(pp);
+      }
 
       const eoStruct = mergeSafely(parts, "m6_eastOilStructure");
       eoStruct.material = this.sharedTrimMat;
       eoStruct.parent = node;
 
-      // Crisp `東油加油站` illuminated fascia signs + fuel price pylon (`m6_signAtlasMat`)!
+      // Crisp `東油加油站` illuminated fascia signs + aspect-matched horizontal price pylon (`m6_signAtlasMat`)!
       const sParts: Mesh[] = [];
-      // Map X-facing left/right canopy fascia horizontally upright along (z, y)!
-      const fasciaW = MeshBuilder.CreateBox("eo_fasciaW", { width: 0.16, height: 1.48, depth: 16.0 }, this.scene);
-      fasciaW.position.set(-5.32, 5.15, 0);
+      const fasciaW = MeshBuilder.CreateBox("eo_fasciaW", { width: 0.16, height: 1.48, depth: 17.0 }, this.scene);
+      fasciaW.position.set(-5.82, 5.15, 0);
       {
         const pos = fasciaW.getVerticesData("position");
         const norm = fasciaW.getVerticesData("normal");
@@ -530,7 +564,7 @@ export class M6WorldCraftSystem {
             const py = pos[i * 3 + 1]!;
             const pz = pos[i * 3 + 2]!;
             if (Math.abs(nx) > 0.7) {
-              const unRaw = Math.max(0, Math.min(1, (pz + 8.0) / 16.0));
+              const unRaw = Math.max(0, Math.min(1, (pz + 8.5) / 17.0));
               const un = nx < 0 ? 1 - unRaw : unRaw;
               const vn = Math.max(0, Math.min(1, (py + 0.74) / 1.48));
               out[i * 2] = u0 + un * (u1 - u0);
@@ -544,12 +578,13 @@ export class M6WorldCraftSystem {
         }
       }
       sParts.push(fasciaW);
-      const fasciaS = MeshBuilder.CreateBox("eo_fasciaS", { width: 10.6, height: 1.48, depth: 0.16 }, this.scene);
-      fasciaS.position.set(0, 5.15, -8.02);
+      const fasciaS = MeshBuilder.CreateBox("eo_fasciaS", { width: 11.6, height: 1.48, depth: 0.16 }, this.scene);
+      fasciaS.position.set(0, 5.15, -8.52);
       applyUvRect(fasciaS, 0.002, 0.498, 1 - 158 / 512, 1 - 2 / 512, true);
       sParts.push(fasciaS);
-      const pylon = MeshBuilder.CreateBox("eo_pylon", { width: 1.85, height: 2.2, depth: 0.24 }, this.scene);
-      pylon.position.set(-4.2, 2.2, -7.2);
+      // Aspect-matched horizontal price pylon (2.67:1 ratio matching Tile 5 512x192 -> ZERO squishing!)
+      const pylon = MeshBuilder.CreateBox("eo_pylon", { width: 3.2, height: 1.2, depth: 0.22 }, this.scene);
+      pylon.position.set(-1.4, 2.3, -8.8);
       applyUvRect(pylon, 0.002, 0.498, 1 - 510 / 512, 1 - 322 / 512, true);
       sParts.push(pylon);
       const eoSigns = mergeSafely(sParts, "m6_eastOilSigns");
@@ -561,9 +596,9 @@ export class M6WorldCraftSystem {
 
     this.eastOilAnchor = { x: sx, y: sy, z: sz, yaw };
     this.eastOilRoot.position.set(sx, sy, sz);
-    this.eastOilRoot.rotation.y = yaw;
+    this.eastOilRoot.rotation.set(gradePitch, yaw, 0);
     this.eastOilRoot.setEnabled(true);
-    return { x: sx, y: sy, z: sz, yaw };
+    return { x: sx, y: sy, z: sz, yaw, gradePitch };
   }
 
   /** Build thin-instanced retroreflective `貓眼石` road studs along night `台30` / `台11` (+0 mats!). */

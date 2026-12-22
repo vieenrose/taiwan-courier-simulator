@@ -591,20 +591,46 @@ export class M4WorldImmersionSystem {
     return mat;
   }
 
-  /** Enable M6.1 rotating dual volumetric warm-gold lighthouse beams + soft radial halo (+1 shared mat max). */
+  /** Enable M6.1/M6.4 rotating open-ended dual volumetric warm-gold lighthouse beams + soft radial halo (+1 shared mat max). */
   setVolumetricBeaconEnabled(enabled: boolean): void {
     this.volumetricBeaconEnabled = enabled;
     if (enabled && this.hualienVolumetricPivot && !this.hualienVolumetricCones) {
       const mat = this.ensureAdditiveBeamMat();
       const coneParts: Mesh[] = [];
       for (const side of [-1, 1] as const) {
+        // Open-ended cone (cap: Mesh.NO_CAP) with subdivisions for smooth quadratic fade to exact 0 at far tip!
+        const coneH = 38.0;
         const cone = MeshBuilder.CreateCylinder(
           `hp_lhVolCone_${side}`,
-          { diameterTop: 0.45, diameterBottom: 9.2, height: 34.0, tessellation: 18, sideOrientation: Mesh.DOUBLESIDE },
+          {
+            diameterTop: 0.45,
+            diameterBottom: 10.6,
+            height: coneH,
+            tessellation: 20,
+            subdivisions: 6,
+            cap: Mesh.NO_CAP,
+            sideOrientation: Mesh.DOUBLESIDE,
+          },
           this.scene,
         );
-        cone.rotation.z = side > 0 ? Math.PI * 0.5 - 0.12 : -Math.PI * 0.5 + 0.12;
-        cone.position.set(side * 17.5, -1.8, 0);
+        // Bake vertex-color taper: bright warm-gold at apex (+coneH/2) -> exact black (0 additive) at open far tip (-coneH/2)!
+        const pos = cone.getVerticesData("position");
+        if (pos) {
+          const n = pos.length / 3;
+          const cols = new Float32Array(n * 4);
+          for (let i = 0; i < n; i++) {
+            const ly = pos[i * 3 + 1]!;
+            const t = Math.max(0, Math.min(1, (ly + coneH * 0.5) / coneH));
+            const fade = Math.pow(t, 2.35);
+            cols[i * 4 + 0] = 1.0 * fade;
+            cols[i * 4 + 1] = 0.88 * fade;
+            cols[i * 4 + 2] = 0.56 * fade;
+            cols[i * 4 + 3] = 1.0;
+          }
+          cone.setVerticesData("color", cols);
+        }
+        cone.rotation.z = side > 0 ? Math.PI * 0.5 - 0.10 : -Math.PI * 0.5 + 0.10;
+        cone.position.set(side * 19.2, -1.6, 0);
         coneParts.push(cone);
       }
       const mergedCones = mergeSafely(coneParts, "hp_lhVolumetricCones");
@@ -613,7 +639,7 @@ export class M4WorldImmersionSystem {
       mergedCones.isPickable = false;
       this.hualienVolumetricCones = mergedCones;
 
-      const halo = MeshBuilder.CreatePlane("hp_lhVolumetricHalo", { width: 12.0, height: 12.0 }, this.scene);
+      const halo = MeshBuilder.CreatePlane("hp_lhVolumetricHalo", { width: 11.5, height: 11.5 }, this.scene);
       halo.material = mat;
       halo.parent = this.hualienVolumetricPivot;
       halo.isPickable = false;

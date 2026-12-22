@@ -548,7 +548,7 @@ try {
     t.truck.physics.blinker = 'hazard';
     t.truck.physics.blinkerFlashOn = true;
     t.truck.updateLightsAndSignals(0);
-    const rw = c.m6.stageRoadworkAndSpeedcam('e_ta9_guangfu_ruisui', 16.5, 31.0, 'red');
+    const rw = c.m6.stageRoadworkAndSpeedcam('e_ta9_guangfu_ruisui', 16.0, 33.5, 'red');
     const scRes = c.m6.evaluateSpeedcam({ prevDistM: 12, distM: -1, speedKmh: 62, limitKmh: 50 });
     const sigSample = c.m6.sampleRoadworkSignal(14.0, 0);
     const yieldRed = c.m6.shouldTrafficYieldAtRoadwork('red', 24, 30);
@@ -557,10 +557,11 @@ try {
     const audit = c.m5.getTrafficBrainAudit();
     const tr = t.truck;
     const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
+    // M6.4: Pull camera back & left so the ENTIRE sculpted pearl-white AI sedan (plate, brake lights, left amber blinker!) sits inside frame!
     t.setCamOverride(
-      tr.x - fx * 17.6 - rx * 4.8, tr.y + 3.4, tr.z - fz * 17.6 - rz * 4.8,
-      tr.x + fx * 12.0 + rx * 1.4, tr.y + 2.0, tr.z + fz * 12.0 + rz * 1.4,
-      0.90,
+      tr.x - fx * 22.8 - rx * 4.2, tr.y + 3.6, tr.z - fz * 22.8 - rz * 4.2,
+      tr.x + fx * 6.0 + rx * 0.8, tr.y + 1.6, tr.z + fz * 6.0 + rz * 0.8,
+      0.94,
     );
     return { rw, scRes, sigSample, yieldRed, staged, audit, flashOn: c.m6.getSpeedcamFlashActive() };
   })()`);
@@ -590,18 +591,37 @@ try {
     const upg = c.m6.purchaseUpgrade('bt_ring_scanner');
     const fx = c.m6.getUpgradeEffects();
     const wetMultFresh = c.m6.getWetBrakingMultiplier(true);
-    // Position van neatly & flush in the open drive-through fuel lane between pump islands & service bay!
-    const lx = eo.x + Math.cos(eo.yaw) * 0.55, lz = eo.z - Math.sin(eo.yaw) * 0.55;
-    t.truck.physics.setPose(lx, lz, eo.yaw, () => eo.y + 0.14, true);
-    t.truck.x = lx; t.truck.y = eo.y + 0.14; t.truck.z = lz; t.truck.yaw = eo.yaw;
-    t.truck.speed = 0; t.truck.physics.speed = 0; t.truck.physics.pitch = 0; t.truck.physics.roll = 0;
-    t.truck.tractorRoot.position.set(lx, eo.y + 0.24, lz);
-    t.truck.tractorRoot.rotation.set(0, eo.yaw, 0);
-    c.m5.clearNotice();
+    // Re-trigger 東油加油站 service toast so pit-stop confirmation card displays cleanly in Still 6!
+    c.m6.setWearForTest('TIER_1_COMPACT_VAN', 0.99, 0.99, 0.99);
+    c.m6.serviceAtEastOil({ refuelToFull: true, replaceTires: true, replaceBrakePads: true });
+    // Clear any nearby ambient WP16 bus/traffic out of foreground camera sightline!
+    const scene = t.truck.tractorRoot.getScene();
+    for (const m of scene.meshes) {
+      if (m.name.startsWith('traffic_') || m.name === 'm3_ambientTraffic' || m.name === 'm4_ambientTrafficHeadlamps' || m.name === 'm5_ambientTrafficBrakeLights' || m.name === 'm5_ambientTrafficBlinkers') {
+        m.setEnabled(false);
+      }
+    }
+    // Position van neatly & flush in the open road-side drive-through fuel lane (local x = -2.85, clear of pumps & pillars!)
+    const lx = eo.x - Math.cos(eo.yaw) * 2.85, lz = eo.z + Math.sin(eo.yaw) * 2.85;
+    const padTopY = eo.y + 0.08;
+    const gp = eo.gradePitch || 0;
+    const origGh = t.world.getGroundHeight.bind(t.world);
+    window.__m6OrigGh = origGh;
+    t.world.getGroundHeight = (wx, wz) => {
+      const dzLocal = (wx - eo.x) * Math.sin(eo.yaw) + (wz - eo.z) * Math.cos(eo.yaw);
+      if (Math.hypot(wx - eo.x, wz - eo.z) < 12) return padTopY + Math.tan(-gp) * dzLocal;
+      return origGh(wx, wz);
+    };
+    t.truck.physics.setPose(lx, lz, eo.yaw, () => padTopY, true);
+    t.truck.x = lx; t.truck.y = padTopY; t.truck.z = lz; t.truck.yaw = eo.yaw;
+    t.truck.speed = 0; t.truck.physics.speed = 0; t.truck.physics.pitch = gp; t.truck.physics.roll = 0;
+    t.truck.tractorRoot.position.set(lx, padTopY, lz);
+    t.truck.tractorRoot.rotation.set(gp, eo.yaw, 0);
+    // Clean 3/4 driveway-entrance hero angle framing 東油加油站 canopy, readable price pylon & full T1 van!
     t.setCamOverride(
-      eo.x - Math.cos(eo.yaw) * 16.5 - Math.sin(eo.yaw) * 14.0, eo.y + 4.4, eo.z + Math.sin(eo.yaw) * 16.5 - Math.cos(eo.yaw) * 14.0,
-      eo.x, eo.y + 2.4, eo.z,
-      0.92,
+      eo.x - Math.cos(eo.yaw) * 14.5 - Math.sin(eo.yaw) * 16.5, eo.y + 3.6, eo.z + Math.sin(eo.yaw) * 14.5 - Math.cos(eo.yaw) * 16.5,
+      eo.x - Math.cos(eo.yaw) * 1.2, eo.y + 2.3, eo.z + Math.sin(eo.yaw) * 1.2,
+      0.88,
     );
     return {
       walletBefore,
@@ -613,6 +633,7 @@ try {
     };
   })()`);
   await shot("m6-service-pitstop-refuel-and-tire-maintenance.jpg", 900);
+  await ev(`(() => { if (window.__m6OrigGh) { window.__tts.world.getGroundHeight = window.__m6OrigGh; delete window.__m6OrigGh; } for (const m of window.__tts.truck.tractorRoot.getScene().meshes) { if (m.name.startsWith('traffic_') || m.name === 'm3_ambientTraffic' || m.name === 'm4_ambientTrafficHeadlamps' || m.name === 'm5_ambientTrafficBrakeLights' || m.name === 'm5_ambientTrafficBlinkers') m.setEnabled(true); } })()`);
   check("東油加油站 pit-stop refuel/service deducts exact NTD & improves wet braking", pitCheck.svcOk && pitCheck.wetImproved && pitCheck.station === "east_oil");
   check("Bluetooth ring scanner upgrade shortens scan 0.30s -> 0.12s", pitCheck.upgOk === true);
   const upgMirror = await ev(`(() => {
