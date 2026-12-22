@@ -7,19 +7,32 @@
  */
 
 import {
-  CAREER_STORAGE_KEY,
   formatCameraTogglePrompt,
   getDispatchLobbyHubCatalog,
-  getLandmarkTourPresets,
   type CareerLoadStatus,
   type CareerSavePayloadV1,
   type EastTaiwanDepotId,
   type FleetVehicleTier,
   type GamepadProfileId,
-  type LandmarkZoneId,
   type OnboardingState,
   type ShiftLobbySelection,
 } from "./m5/index.ts";
+
+import {
+  CAREER_V2_STORAGE_KEY,
+  COURIER_UPGRADE_CATALOG,
+  COURIER_UPGRADE_IDS,
+  FULL_BRAKE_SERVICE_PRICE_NTD,
+  FULL_TANK_REFUEL_PRICE_NTD,
+  FULL_TIRE_SERVICE_PRICE_NTD,
+  SAFE_SERVICE_STATION_DISPLAY_NAME,
+  buildLandmarkTourChecklist,
+  normalizeControlsSettings,
+  type CareerSavePayloadV2,
+  type ControlsCalibrationSettings,
+  type CourierUpgradeId,
+  type DiscoveryLandmarkId,
+} from "./m6/index.ts";
 
 export interface M5LobbyCallbacks {
   readonly onLaunchSelection: (sel: ShiftLobbySelection) => void;
@@ -31,6 +44,10 @@ export interface M5LobbyCallbacks {
   readonly onSkipOnboarding: () => void;
   readonly onReplayOnboarding: () => void;
   readonly onSelectGamepadProfile: (profileId: GamepadProfileId) => void;
+  readonly onPitStopService?: (req: { refuelToFull?: boolean; replaceTires?: boolean; replaceBrakePads?: boolean }) => void;
+  readonly onPurchaseUpgrade?: (upgradeId: CourierUpgradeId) => void;
+  readonly onUpdateControls?: (partial: Partial<ControlsCalibrationSettings>) => void;
+  readonly onLaunchDiscoveryLandmark?: (landmarkId: DiscoveryLandmarkId) => void;
 }
 
 const NT_FMT = new Intl.NumberFormat("zh-TW");
@@ -52,9 +69,10 @@ export class M5CareerLobbyUi {
 
   private lobbyVisible = false;
   private drawerOpen = false;
-  private activeTab: "hubs" | "landmarks" | "controls" = "hubs";
+  private activeTab: "hubs" | "landmarks" | "controls" | "workshop" = "hubs";
   private readonly callbacks: M5LobbyCallbacks;
   private lastPayload: CareerSavePayloadV1 | null = null;
+  private lastPayloadV2: CareerSavePayloadV2 | null = null;
   private lastOnboarding: OnboardingState | null = null;
   private lastProfile: GamepadProfileId = "generic";
   private corruptNoticeText: string | null = null;
@@ -127,7 +145,7 @@ export class M5CareerLobbyUi {
       if (act === "continue") {
         this.callbacks.onLaunchSelection({ mode: "continue" });
       } else if (act === "tab") {
-        const t = target.dataset.tab as "hubs" | "landmarks" | "controls" | undefined;
+        const t = target.dataset.tab as "hubs" | "landmarks" | "controls" | "workshop" | undefined;
         if (t) {
           this.activeTab = t;
           this.render();
@@ -138,10 +156,24 @@ export class M5CareerLobbyUi {
           this.callbacks.onLaunchSelection({ mode: "hub_shift", depotId });
         }
       } else if (act === "landmark") {
-        const landmarkId = target.dataset.landmark as LandmarkZoneId | undefined;
+        const landmarkId = target.dataset.landmark as DiscoveryLandmarkId | undefined;
         if (landmarkId) {
-          this.callbacks.onLaunchSelection({ mode: "free_roam_landmark", landmarkId });
+          if (this.callbacks.onLaunchDiscoveryLandmark) {
+            this.callbacks.onLaunchDiscoveryLandmark(landmarkId);
+          } else if (landmarkId !== "yuchang_tunnel") {
+            this.callbacks.onLaunchSelection({ mode: "free_roam_landmark", landmarkId });
+          }
         }
+      } else if (act === "pitstop") {
+        const svc = target.dataset.svc;
+        this.callbacks.onPitStopService?.({
+          refuelToFull: svc === "fuel" || svc === "all",
+          replaceTires: svc === "tires" || svc === "all",
+          replaceBrakePads: svc === "brakes" || svc === "all",
+        });
+      } else if (act === "upgrade") {
+        const uid = target.dataset.upgrade as CourierUpgradeId | undefined;
+        if (uid) this.callbacks.onPurchaseUpgrade?.(uid);
       } else if (act === "profile") {
         const p = target.dataset.profile as GamepadProfileId | undefined;
         if (p) {
@@ -152,6 +184,17 @@ export class M5CareerLobbyUi {
       } else if (act === "dismiss") {
         this.callbacks.onDismissLobby();
       }
+    });
+
+    this.lobbyEl.addEventListener("input", (ev) => {
+      const el = ev.target as HTMLInputElement | null;
+      const key = el?.dataset?.m6Ctrl;
+      if (!el || !key) return;
+      const val = Number(el.value);
+      if (!Number.isFinite(val)) return;
+      if (key === "steeringDeadzone") this.callbacks.onUpdateControls?.({ steeringDeadzone: val });
+      else if (key === "vibrationStrength") this.callbacks.onUpdateControls?.({ vibrationStrength: val });
+      else if (key === "cockpitFovDeg") this.callbacks.onUpdateControls?.({ cockpitFovDeg: val });
     });
 
     this.drawerEl.addEventListener("click", (ev) => {
@@ -231,8 +274,20 @@ export class M5CareerLobbyUi {
     this.noticeEl.style.display = "none";
   }
 
-  update(payload: CareerSavePayloadV1, onboarding: OnboardingState, profileId: GamepadProfileId, modalOpen: boolean): void {
+  setActiveTab(tab: "hubs" | "landmarks" | "controls" | "workshop"): void {
+    this.activeTab = tab;
+    this.render();
+  }
+
+  update(
+    payload: CareerSavePayloadV1,
+    onboarding: OnboardingState,
+    profileId: GamepadProfileId,
+    modalOpen: boolean,
+    payloadV2?: CareerSavePayloadV2 | null,
+  ): void {
     this.lastPayload = payload;
+    if (payloadV2 !== undefined) this.lastPayloadV2 = payloadV2;
     this.lastOnboarding = onboarding;
     this.lastProfile = profileId;
     this.render(modalOpen);
@@ -273,8 +328,8 @@ export class M5CareerLobbyUi {
     if (this.lobbyVisible && p) {
       const camPrompt = formatCameraTogglePrompt(this.lastProfile);
       const unlockedStr = p.unlockedVehicleTiers.map((t) => TIER_BADGE_ZH[t]).join(" · ");
-      const tabBtn = (id: "hubs" | "landmarks" | "controls", label: string) =>
-        `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;padding:6px 12px;border-radius:8px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:12px;font-weight:700;">${label}</button>`;
+      const tabBtn = (id: "hubs" | "landmarks" | "controls" | "workshop", label: string) =>
+        `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;padding:6px 11px;border-radius:8px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:11.5px;font-weight:700;">${label}</button>`;
 
       let bodyHtml = "";
       if (this.activeTab === "hubs") {
@@ -294,31 +349,78 @@ export class M5CareerLobbyUi {
             .join("")}
         </div>`;
       } else if (this.activeTab === "landmarks") {
-        const lms = getLandmarkTourPresets();
-        bodyHtml = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:9px;">
-          ${lms
-            .map(
-              (lm) => `<button data-m5-act="landmark" data-landmark="${lm.landmarkId}" type="button" style="text-align:left;cursor:pointer;padding:11px;border-radius:10px;border:1px solid rgba(251,191,36,0.42);background:rgba(251,191,36,0.08);color:#f8fafc;">
-                <b style="font-size:13px;color:#fde68a;">${lm.headerZh}</b>
-                <div style="font-size:10.5px;color:#cbd5e1;margin-top:4px;">${lm.highway} · ${TIER_BADGE_ZH[lm.recommendedTier]}</div>
-                <div style="font-size:10px;color:#94a3b8;margin-top:5px;">${lm.showcaseStopsZh[0] ?? ""}</div>
-              </button>`,
-            )
-            .join("")}
-        </div>`;
+        const chk = buildLandmarkTourChecklist(this.lastPayloadV2?.discoveredLandmarkIds ?? []);
+        bodyHtml = `
+          <div style="margin-bottom:7px;font-size:11px;color:#cbd5e1;display:flex;justify-content:space-between;">
+            <span>已收集地標印章：<b style="color:#fde68a;">${chk.discoveredCount} / ${chk.totalCount} (${chk.completionPct}%)</b></span>
+            <span>點擊任一景點啟動觀景視角</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:9px;">
+            ${chk.items
+              .map(
+                (lm) => `<button data-m5-act="landmark" data-landmark="${lm.id}" type="button" style="text-align:left;cursor:pointer;padding:10px 12px;border-radius:10px;border:1px solid ${lm.discovered ? "rgba(74,211,164,0.65)" : "rgba(251,191,36,0.42)"};background:${lm.discovered ? "rgba(15,118,110,0.22)" : "rgba(251,191,36,0.08)"};color:#f8fafc;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                    <b style="font-size:12.5px;color:#fde68a;">${lm.titleZhTw}</b>
+                    <span style="font-size:10px;padding:1px 6px;border-radius:99px;background:${lm.discovered ? "#0f766e" : "rgba(255,255,255,0.12)"};color:${lm.discovered ? "#a7f3d0" : "#cbd5e1"};">${lm.discovered ? "已探索 ✓" : "未探索"}</span>
+                  </div>
+                  <div style="font-size:10.5px;color:#cbd5e1;margin-top:4px;">${lm.highway} · 視角 FOV ${lm.vistaCameraPreset.fovDeg}° · ${lm.vistaCameraPreset.recommendedPhase}</div>
+                </button>`,
+              )
+              .join("")}
+          </div>
+        `;
+      } else if (this.activeTab === "workshop") {
+        const tier = this.lastPayloadV2?.activeVehicleTier ?? p.activeVehicleTier;
+        const fuel = this.lastPayloadV2?.fuelByTier01[tier] ?? 1;
+        const tire = this.lastPayloadV2?.tireTreadByTier01[tier] ?? 1;
+        const brake = this.lastPayloadV2?.brakePadByTier01[tier] ?? 1;
+        const owned = this.lastPayloadV2?.ownedUpgradeIds ?? [];
+        const fuelCost = Math.round((1 - fuel) * FULL_TANK_REFUEL_PRICE_NTD[tier]);
+        const tireCost = Math.round((1 - tire) * FULL_TIRE_SERVICE_PRICE_NTD[tier]);
+        const brakeCost = Math.round((1 - brake) * FULL_BRAKE_SERVICE_PRICE_NTD[tier]);
+        bodyHtml = `
+          <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:10px;">
+            <div style="background:rgba(255,255,255,0.05);border:1px solid rgba(56,189,248,0.32);border-radius:10px;padding:10px;">
+              <b style="color:#7dd3fc;font-size:12px;">${SAFE_SERVICE_STATION_DISPLAY_NAME} · ${TIER_BADGE_ZH[tier]} 維保</b>
+              <div style="margin-top:7px;display:grid;grid-template-columns:1fr auto auto;gap:6px 8px;align-items:center;font-size:11px;color:#e2e8f0;">
+                <span>油量</span><b>${Math.round(fuel * 100)}%</b><button data-m5-act="pitstop" data-svc="fuel" type="button" style="cursor:pointer;padding:3px 8px;border:none;border-radius:5px;background:#0284c7;color:#fff;font-size:10.5px;font-weight:700;">加滿 NT$ ${fmtNtd(fuelCost)}</button>
+                <span>胎紋</span><b>${Math.round(tire * 100)}%</b><button data-m5-act="pitstop" data-svc="tires" type="button" style="cursor:pointer;padding:3px 8px;border:none;border-radius:5px;background:#0f766e;color:#fff;font-size:10.5px;font-weight:700;">換胎 NT$ ${fmtNtd(tireCost)}</button>
+                <span>煞車</span><b>${Math.round(brake * 100)}%</b><button data-m5-act="pitstop" data-svc="brakes" type="button" style="cursor:pointer;padding:3px 8px;border:none;border-radius:5px;background:#b45309;color:#fff;font-size:10.5px;font-weight:700;">來令 NT$ ${fmtNtd(brakeCost)}</button>
+              </div>
+              <button data-m5-act="pitstop" data-svc="all" type="button" style="margin-top:8px;width:100%;cursor:pointer;padding:5px;border:none;border-radius:6px;background:#10b981;color:#052e22;font-size:11px;font-weight:800;">全套進站檢修 (NT$ ${fmtNtd(fuelCost + tireCost + brakeCost)})</button>
+            </div>
+            <div style="background:rgba(255,255,255,0.05);border:1px solid rgba(111,230,188,0.28);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px;">
+              <b style="color:#6fe6bc;font-size:12px;">車隊裝備升級 (${owned.length}/3)</b>
+              ${COURIER_UPGRADE_IDS.map((uid) => {
+                const u = COURIER_UPGRADE_CATALOG[uid];
+                const has = owned.includes(uid);
+                return `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,0.04);font-size:10.5px;">
+                  <div><b style="color:${has ? "#6fe6bc" : "#f8fafc"};">${u.nameZhTw}</b><div style="font-size:9.5px;color:#94a3b8;">${u.summaryZhTw}</div></div>
+                  <button data-m5-act="upgrade" data-upgrade="${uid}" type="button" style="cursor:pointer;white-space:nowrap;padding:3px 7px;border:none;border-radius:5px;background:${has ? "#1F6E58" : "#d97706"};color:#fff;font-size:10px;font-weight:700;">${has ? "已安裝 ✓" : `NT$ ${fmtNtd(u.priceNtd)}`}</button>
+                </div>`;
+              }).join("")}
+            </div>
+          </div>
+        `;
       } else {
+        const ctrl = normalizeControlsSettings(this.lastPayloadV2?.controlsSettings);
         const profBtn = (id: GamepadProfileId, label: string, prompt: string) =>
-          `<button data-m5-act="profile" data-profile="${id}" type="button" style="cursor:pointer;flex:1;padding:9px;border-radius:9px;border:1px solid ${this.lastProfile === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.lastProfile === id ? "rgba(15,118,110,0.45)" : "rgba(255,255,255,0.05)"};color:#f8fafc;font-size:11.5px;">
-            <b>${label}</b><div style="color:#6fe6bc;font-size:12px;margin-top:3px;">${prompt}</div>
+          `<button data-m5-act="profile" data-profile="${id}" type="button" style="cursor:pointer;flex:1;padding:8px;border-radius:9px;border:1px solid ${this.lastProfile === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.lastProfile === id ? "rgba(15,118,110,0.45)" : "rgba(255,255,255,0.05)"};color:#f8fafc;font-size:11.5px;">
+            <b>${label}</b><div style="color:#6fe6bc;font-size:12px;margin-top:2px;">${prompt}</div>
           </button>`;
         bodyHtml = `
-          <div style="display:flex;gap:8px;margin-bottom:10px;">
+          <div style="display:flex;gap:8px;margin-bottom:9px;">
             ${profBtn("dualsense", "PS5 DualSense / DS4", "R3 1P/3P")}
             ${profBtn("xbox_standard", "Xbox / XInput", "RS 1P/3P")}
             ${profBtn("generic", "鍵盤 / 滑鼠", "V 1P/3P")}
           </div>
-          <div style="background:rgba(255,255,255,0.05);border-radius:9px;padding:9px 12px;font-size:11.5px;color:#cbd5e1;line-height:1.6;">
-            目前視角切換提示：<b style="color:#6fe6bc;">${camPrompt}</b> ｜ <b>WASD / LT·RT</b> 駕駛 ｜ <b>F</b> 上下車 ｜ <b>E</b> 掃描 / 門鎖 ｜ <b>D→ / 雨刷</b> ｜ <b>雙黃燈</b> 臨停合規
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:9px;background:rgba(255,255,255,0.05);border-radius:9px;padding:8px 10px;font-size:11px;color:#cbd5e1;">
+            <label>轉向死區 <b style="color:#6fe6bc;">${ctrl.steeringDeadzone.toFixed(2)}</b><input data-m6-ctrl="steeringDeadzone" type="range" min="0.02" max="0.25" step="0.01" value="${ctrl.steeringDeadzone}" style="width:100%;" /></label>
+            <label>震動強度 <b style="color:#6fe6bc;">${Math.round(ctrl.vibrationStrength * 100)}%</b><input data-m6-ctrl="vibrationStrength" type="range" min="0" max="1" step="0.05" value="${ctrl.vibrationStrength}" style="width:100%;" /></label>
+            <label>駕駛艙 FOV <b style="color:#fde68a;">${ctrl.cockpitFovDeg}°</b><input data-m6-ctrl="cockpitFovDeg" type="range" min="58" max="75" step="1" value="${ctrl.cockpitFovDeg}" style="width:100%;" /></label>
+          </div>
+          <div style="background:rgba(255,255,255,0.05);border-radius:9px;padding:7px 11px;font-size:11px;color:#cbd5e1;line-height:1.5;">
+            目前視角切換提示：<b style="color:#6fe6bc;">${camPrompt}</b> ｜ <b>WASD / LT·RT</b> 駕駛 ｜ <b>F</b> 上下車 ｜ <b>E</b> 掃描 / 門鎖 ｜ <b>雙黃燈</b> 臨停合規
           </div>
         `;
       }
@@ -343,17 +445,18 @@ export class M5CareerLobbyUi {
           </div>
           ${noticeBanner}
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
-            <div style="display:flex;gap:7px;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
               ${tabBtn("hubs", "7 座營業所班次")}
               ${tabBtn("landmarks", "自由巡航地標導覽")}
               ${tabBtn("controls", "控制與手把校準")}
+              ${tabBtn("workshop", "保養與裝備升級")}
             </div>
             <button data-m5-act="continue" type="button" style="cursor:pointer;padding:9px 20px;border:none;border-radius:10px;background:#10b981;color:#052e22;font-size:13.5px;font-weight:800;box-shadow:0 4px 16px rgba(16,185,129,0.4);">繼續職涯 / 開始班次 →</button>
           </div>
           ${bodyHtml}
           <div style="margin-top:12px;padding-top:9px;border-top:1px solid rgba(255,255,255,0.10);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:10.5px;color:#94a3b8;">
             <span style="color:#cbd5e1;">DualSense: <b style="color:#6fe6bc;">✕確認 ○返回 R3 1P/3P</b> ｜ Xbox: <b style="color:#6fe6bc;">A確認 B返回 RS 1P/3P</b> ｜ 鍵盤: <b style="color:#6fe6bc;">Enter / V 1P/3P</b></span>
-            <span>${CAREER_STORAGE_KEY} · FNV-1a</span>
+            <span>${CAREER_V2_STORAGE_KEY} · FNV-1a</span>
           </div>
         </div>
       `;
@@ -370,7 +473,7 @@ export class M5CareerLobbyUi {
           <span>累計里程 ODO</span><b style="color:#fde68a;">${p.odometerKm.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km</b>
           <span>職涯錢包</span><b style="color:#6fe6bc;">NT$ ${fmtNtd(p.walletNtd)}</b>
           <span>完成班次</span><b>${p.completedShiftCount} 次</b>
-          <span>存檔鍵值</span><b style="font-size:10.5px;">${CAREER_STORAGE_KEY}</b>
+          <span>存檔鍵值</span><b style="font-size:10.5px;">${CAREER_V2_STORAGE_KEY}</b>
         </div>
         <textarea placeholder="匯出或貼上存檔 JSON..." style="width:100%;height:74px;box-sizing:border-box;border-radius:7px;border:1px solid rgba(255,255,255,0.18);background:rgba(8,14,18,0.85);color:#e2e8f0;font-size:10.5px;padding:5px;margin-bottom:7px;font-family:monospace;"></textarea>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:6px;">

@@ -15,6 +15,7 @@
  */
 
 import type { FleetVehicleTier } from "./m3/index.ts";
+import { scheduleCourierAudioCues, type AudioCueEvent, type CourierAudioScheduleInput } from "./m6/index.ts";
 
 export interface CourierAudioStatus {
   readonly initialized: boolean;
@@ -306,6 +307,62 @@ export class CourierAudioEngine {
     g.connect(this.masterGain);
     osc.start(t);
     osc.stop(t + 0.55);
+  }
+
+  /** M6.2: Play a scheduled procedural WebAudio cue from `pkg-courier-m6-final` (`0d / 0m`). */
+  playCueEvent(ev: AudioCueEvent): void {
+    this.recordEvent(ev.cueId);
+    const ctx = this.canPlay();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    const durSec = Math.max(0.02, ev.durationMs / 1000);
+    const playTone = (freq: number, delay: number, d: number) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = ev.waveform;
+      osc.frequency.setValueAtTime(freq, t + delay);
+      g.gain.setValueAtTime(Math.max(0.001, ev.gain01 * 0.45), t + delay);
+      g.gain.exponentialRampToValueAtTime(0.001, t + delay + d);
+      osc.connect(g);
+      g.connect(this.masterGain!);
+      osc.start(t + delay);
+      osc.stop(t + delay + d + 0.02);
+    };
+    if (ev.secondaryFrequencyHz !== null) {
+      playTone(ev.frequencyHz, 0, durSec * 0.55);
+      playTone(ev.secondaryFrequencyHz, durSec * 0.42, durSec * 0.65);
+    } else {
+      playTone(ev.frequencyHz, 0, durSec);
+    }
+  }
+
+  /** M6.2: Dual-tone warning chime for `前方 250m 測速照相`. */
+  playSpeedcamWarnChime(): void {
+    this.scheduleAndPlayM6Cues({
+      frameStartSec: 0,
+      frameDurationSec: 0.25,
+      vehicleTier: "TIER_1_COMPACT_VAN",
+      speedcamWarningTriggered: true,
+    });
+  }
+
+  /** M6.2: Service completion chime at `東油加油站` pit-stop. */
+  playPitstopServiceChime(): void {
+    this.scheduleAndPlayM6Cues({
+      frameStartSec: 0,
+      frameDurationSec: 0.3,
+      vehicleTier: "TIER_1_COMPACT_VAN",
+      pitstopServiceTriggered: true,
+    });
+  }
+
+  /** M6.2: Schedule & dispatch procedural cues via locked `scheduleCourierAudioCues`. */
+  scheduleAndPlayM6Cues(input: CourierAudioScheduleInput): readonly AudioCueEvent[] {
+    const events = scheduleCourierAudioCues(input);
+    for (const ev of events) {
+      this.playCueEvent(ev);
+    }
+    return events;
   }
 
   getStatus(): CourierAudioStatus {

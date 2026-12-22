@@ -129,16 +129,35 @@ import {
   CAREER_V2_STORAGE_KEY,
   ROADWORK_BANNER_LABEL,
   SPEED_CAMERA_WARN_BANNER,
+  applyWorkshopStateToCareerV2,
+  buildReconciledSettlementLedger,
   computeUnifiedRouteEta,
+  computeWetBrakingDistanceMultiplier,
+  createDefaultCareerPayloadV2,
+  createZeroCabKinematicsState,
   evaluateCargoIntegrity,
   evaluateSpeedCameraZone,
   generateSeededRoadsideEvents,
+  loadCareerV2WithV1Migration,
+  markLandmarkDiscovered,
+  normalizeControlsSettings,
+  purchaseCourierUpgrade,
   resolveB2cDeliveryException,
+  resolveCourierUpgradeEffects,
   sampleRoadworkSignalState,
+  serializeCareerV2Envelope,
+  serviceVehicleAtPitStop,
   shouldTrafficYield,
+  stepCabKinematics,
   type B2cDeliveryExceptionInput,
+  type CabKinematicsState,
   type CargoIntegrityInput,
+  type CareerSavePayloadV2,
+  type ControlsCalibrationSettings,
+  type CourierUpgradeId,
+  type DiscoveryLandmarkId,
   type EastTaiwanHighwayName,
+  type LoadCareerV2Status,
   type RoadworkSignalPhase,
 } from "./m6/index.ts";
 import {
@@ -301,7 +320,7 @@ export class CourierManager {
   private emaCruiseKmh = 48;
   private startGameCallback: (() => void) | null = null;
 
-  // M6.1 Roadside events, fragile cargo integrity & shared world craft (`0` extra mats on M1–M5!)
+  // M6.1/M6.2 Roadside events, fragile cargo integrity, v2 persistence, workshop, controls & cab suspension nod
   m6WorldCraft: M6WorldCraftSystem | null = null;
   cargoIntegrityPct: number | null = null;
   b2cExceptionLabelZh: string | null = null;
@@ -309,6 +328,13 @@ export class CourierManager {
   roadworkBannerZh: string | null = null;
   private roadworkPhaseOverride: RoadworkSignalPhase | undefined = undefined;
   private lastSpeedcamFineNtd = 0;
+  careerSavePayloadV2: CareerSavePayloadV2 = createDefaultCareerPayloadV2();
+  careerV2LoadStatus: LoadCareerV2Status = "created_fresh";
+  careerV2MigratedFromV1 = false;
+  cabKinematics: CabKinematicsState = createZeroCabKinematicsState();
+  private prevSimSpeedMps = 0;
+  private prevSimYawRad = 0;
+  private m6AudioAccumSec = 0;
 
   private static readonly WORLD_EDGE_TO_NAV_SEGMENT: Readonly<Record<string, readonly [string, string, number, number]>> = {
     e_ta11_hualien_yanliao: ["HUALIEN_PORT", "FENGBIN_COAST", 0.0, 0.4],
@@ -502,9 +528,13 @@ export class CourierManager {
     });
     this.hud.setVisible(false);
 
-    // M5.2: Load persisted career save (`tts.courier.career.v1`) safely with corrupt auto-recovery!
+    // M5.2 + M6.2: Load persisted career save (`v1` legacy compat + `v1 → v2` migration to `tts.courier.career.v2`)!
     const storage = this.getSafeLocalStorage();
     if (storage) {
+      const loadedV2 = loadCareerV2WithV1Migration(storage, new Date().toISOString());
+      this.careerSavePayloadV2 = loadedV2.payload;
+      this.careerV2LoadStatus = loadedV2.status;
+      this.careerV2MigratedFromV1 = loadedV2.migratedFromV1;
       const loaded = loadCareerFromStorage(storage);
       this.careerSavePayload = loaded.payload;
       this.careerLoadStatus = loaded.status;
@@ -512,6 +542,8 @@ export class CourierManager {
     } else {
       this.careerSavePayload = createDefaultCareerPayload();
       this.careerLoadStatus = "empty_default";
+      this.careerSavePayloadV2 = createDefaultCareerPayloadV2();
+      this.careerV2LoadStatus = "created_fresh";
     }
     this.onboardingState = createOnboardingState(
       this.gamepadBridge.getProfileId(),
@@ -544,6 +576,26 @@ export class CourierManager {
         this.onboardingState = createOnboardingState(profileId, this.onboardingState.isCompleted);
         this.renderHud();
         this.syncLobbyUi();
+      },
+      onPitStopService: (req) => {
+        this.serviceAtEastOil(req);
+      },
+      onPurchaseUpgrade: (upgradeId) => {
+        this.purchaseFleetUpgrade(upgradeId);
+      },
+      onUpdateControls: (partial) => {
+        this.updateControlsSettings(partial);
+      },
+      onLaunchDiscoveryLandmark: (landmarkId) => {
+        this.markDiscoveryStamp(landmarkId);
+        if (landmarkId === "yuchang_tunnel") {
+          this.dismissLobby();
+          this.startGameCallback?.();
+          this.setHudVisible(true);
+          this.syncLobbyUi();
+        } else {
+          this.applyLobbySelection({ mode: "free_roam_landmark", landmarkId });
+        }
       },
     });
 
@@ -606,7 +658,99 @@ export class CourierManager {
 
   private syncLobbyUi(): void {
     const modalOpen = this.settlement !== null || this.settlementOverride !== null;
-    this.lobbyUi.update(this.careerSavePayload, this.onboardingState, this.gamepadBridge.getProfileId(), modalOpen);
+    this.lobbyUi.update(this.careerSavePayload, this.onboardingState, this.gamepadBridge.getProfileId(), modalOpen, this.careerSavePayloadV2);
+  }
+
+  private saveCareerV2Now(): void {
+    const storage = this.getSafeLocalStorage();
+    if (storage) {
+      try {
+        storage.setItem(
+          CAREER_V2_STORAGE_KEY,
+          serializeCareerV2Envelope(this.careerSavePayloadV2, new Date().toISOString()),
+        );
+      } catch {
+        // Ignore quota errors gracefully
+      }
+    }
+  }
+
+  serviceAtEastOil(req: { refuelToFull?: boolean; replaceTires?: boolean; replaceBrakePads?: boolean }) {
+    const tier = this.activeFleetTier;
+    const out = serviceVehicleAtPitStop(
+      {
+        walletNtd: this.careerSavePayloadV2.walletNtd,
+        fuelByTier01: this.careerSavePayloadV2.fuelByTier01,
+        tireTreadByTier01: this.careerSavePayloadV2.tireTreadByTier01,
+        brakePadByTier01: this.careerSavePayloadV2.brakePadByTier01,
+        ownedUpgradeIds: this.careerSavePayloadV2.ownedUpgradeIds,
+      },
+      { tier, ...req },
+    );
+    if (out.ok) {
+      this.careerSavePayloadV2 = applyWorkshopStateToCareerV2(this.careerSavePayloadV2, out.state);
+      this.careerSavePayload = { ...this.careerSavePayload, walletNtd: out.state.walletNtd };
+      this.saveCareerV2Now();
+      this.persistCareerDelta();
+      this.audio.playPitstopServiceChime();
+      this.lobbyUi.showNotice(`東油加油站維保完成 ✓（實付 NT$ ${out.totalCostNtd.toLocaleString("zh-TW")}）`);
+    } else {
+      this.lobbyUi.showNotice(`餘額不足（需 NT$ ${out.totalCostNtd.toLocaleString("zh-TW")}）`);
+    }
+    this.syncLobbyUi();
+    this.renderHud();
+    return out;
+  }
+
+  purchaseFleetUpgrade(upgradeId: CourierUpgradeId) {
+    const out = purchaseCourierUpgrade(
+      {
+        walletNtd: this.careerSavePayloadV2.walletNtd,
+        fuelByTier01: this.careerSavePayloadV2.fuelByTier01,
+        tireTreadByTier01: this.careerSavePayloadV2.tireTreadByTier01,
+        brakePadByTier01: this.careerSavePayloadV2.brakePadByTier01,
+        ownedUpgradeIds: this.careerSavePayloadV2.ownedUpgradeIds,
+      },
+      upgradeId,
+    );
+    if (out.ok && !out.alreadyOwned) {
+      this.careerSavePayloadV2 = applyWorkshopStateToCareerV2(this.careerSavePayloadV2, out.state);
+      this.careerSavePayload = { ...this.careerSavePayload, walletNtd: out.state.walletNtd };
+      this.saveCareerV2Now();
+      this.persistCareerDelta();
+      this.audio.playBarcodeChirp();
+      this.lobbyUi.showNotice(`已安裝升級裝備 ✓（扣款 NT$ ${out.chargedNtd.toLocaleString("zh-TW")}）`);
+    } else if (!out.ok) {
+      this.lobbyUi.showNotice(`餘額不足，無法購買裝備`);
+    }
+    this.syncLobbyUi();
+    this.renderHud();
+    return out;
+  }
+
+  updateControlsSettings(partial: Partial<ControlsCalibrationSettings>): ControlsCalibrationSettings {
+    const next = normalizeControlsSettings({
+      ...this.careerSavePayloadV2.controlsSettings,
+      ...partial,
+    });
+    this.careerSavePayloadV2 = {
+      ...this.careerSavePayloadV2,
+      controlsSettings: next,
+    };
+    this.saveCareerV2Now();
+    this.syncLobbyUi();
+    return next;
+  }
+
+  markDiscoveryStamp(landmarkId: DiscoveryLandmarkId) {
+    const res = markLandmarkDiscovered(this.careerSavePayloadV2.discoveredLandmarkIds, landmarkId);
+    this.careerSavePayloadV2 = {
+      ...this.careerSavePayloadV2,
+      discoveredLandmarkIds: res.discoveredLandmarkIds,
+    };
+    this.saveCareerV2Now();
+    this.syncLobbyUi();
+    return res;
   }
 
   dismissLobby(): void {
@@ -652,6 +796,18 @@ export class CourierManager {
   persistCareerDelta(delta?: ShiftSettlementDelta): CareerSavePayloadV1 {
     if (delta) {
       this.careerSavePayload = applyShiftSettlementToCareer(this.careerSavePayload, delta);
+      this.careerSavePayloadV2 = {
+        ...this.careerSavePayloadV2,
+        odometerKm: this.careerSavePayload.odometerKm,
+        walletNtd: this.careerSavePayload.walletNtd,
+        activeDepotId: this.careerSavePayload.activeDepotId,
+        activeVehicleTier: this.careerSavePayload.activeVehicleTier,
+        unlockedVehicleTiers: this.careerSavePayload.unlockedVehicleTiers,
+        hubReputation: this.careerSavePayload.hubReputation,
+        completedShiftCount: this.careerSavePayload.completedShiftCount,
+        onboardingCompleted: this.careerSavePayload.onboardingCompleted,
+      };
+      this.saveCareerV2Now();
     }
     const storage = this.getSafeLocalStorage();
     if (storage) {
@@ -687,8 +843,10 @@ export class CourierManager {
 
   resetCareerSave(): CareerSavePayloadV1 {
     this.careerSavePayload = createDefaultCareerPayload();
+    this.careerSavePayloadV2 = createDefaultCareerPayloadV2();
     this.careerLoadStatus = "empty_default";
     this.careerLoadReason = null;
+    this.saveCareerV2Now();
     const storage = this.getSafeLocalStorage();
     if (storage) {
       try {
@@ -1457,12 +1615,51 @@ export class CourierManager {
         skyHorizonRgb: this.getMirrorSkyHorizonRgb(),
         isNight: (this.m4World?.lastSample.emissiveAutoFactor ?? 0) >= 0.5,
       });
+      // M6.2: Spring-damped ±0.75° 1P cab pitch/roll suspension nod (hard-zeroed 0.0000/0.0000 on modal!)
+      const modalNow = this.settlement !== null || this.settlementOverride !== null;
+      const longAccel = safeDt > 0 ? (this.truck.speed - this.prevSimSpeedMps) / safeDt : 0;
+      let dyaw = this.truck.yaw - this.prevSimYawRad;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      const latAccel = safeDt > 0 ? (dyaw / safeDt) * Math.abs(this.truck.speed) : 0;
+      this.prevSimSpeedMps = this.truck.speed;
+      this.prevSimYawRad = this.truck.yaw;
+      this.cabKinematics = stepCabKinematics(this.cabKinematics, {
+        longitudinalAccelMps2: longAccel,
+        lateralAccelMps2: latAccel,
+        dtSec: safeDt,
+        modalOpen: modalNow,
+      });
+      if (modalNow) {
+        this.truck.physics.pitch = 0;
+        this.truck.physics.roll = 0;
+        this.truck.physics.cabPitch = 0;
+        this.truck.physics.cabRoll = 0;
+      }
+
+      // M6.2: Schedule procedural turn_signal_tick / t2_reverse_buzzer cues cleanly
+      this.m6AudioAccumSec += safeDt;
+      if (this.m6AudioAccumSec >= 0.5 && (blk !== "off" || this.truck.speed < -0.25)) {
+        this.audio.scheduleAndPlayM6Cues({
+          frameStartSec: this.m6AudioAccumSec - safeDt,
+          frameDurationSec: safeDt,
+          vehicleTier: this.activeFleetTier,
+          turnSignalActive: blk !== "off",
+          reverseGearEngaged: this.truck.speed < -0.25,
+        });
+      }
+
       this.exteriorCargoCulledIn1p = cOut.cullExteriorCargo;
       if (this.perspectiveMode === "cockpit_1p" && !skipCameraApply && !this.onFoot.isOnFootOrTransitioning()) {
+        const pitchNodRad = (this.cabKinematics.pitchDeg * Math.PI) / 180;
+        const rollNodRad = (this.cabKinematics.rollDeg * Math.PI) / 180;
+        rig.cab1pRoot.rotation.x = pitchNodRad * 0.5;
+        rig.cab1pRoot.rotation.z = rollNodRad * 0.65;
         camera.position.x = cOut.eyeWorld.x;
         camera.position.y = cOut.eyeWorld.y;
         camera.position.z = cOut.eyeWorld.z;
-        camera.fov = (cOut.pose.fovDeg * Math.PI) / 180;
+        // Apply persisted M6.2 cockpit FOV setting ([58..75])!
+        camera.fov = (this.careerSavePayloadV2.controlsSettings.cockpitFovDeg * Math.PI) / 180;
         camera.setTarget(cOut.targetWorld as never);
       }
     }
@@ -2382,8 +2579,20 @@ export class CourierManager {
           const unlockLine = entry.withheldByCodNtd === 0 && (rep.reputation >= 45 || shiftStars >= 4.5)
             ? { labelZh: "下一階解鎖 / 新合約", valueZh: `已解鎖新合約：${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw} ${rep.slaTier} 固定波次 ✓`, color: "#1b7a57" }
             : { labelZh: "下一階解鎖", valueZh: "T1 廂車合約（需見習升等 Rank 2 · NT$ 18,000）", color: "#0f766e" };
-          // M6.0: Exact double-entry reconciliation (gross - sum(all displayed deductions) === net, NT$ 0 discrepancy!)
+          // M6.2: Reconcile double-entry voucher via locked `buildReconciledSettlementLedger` (`discrepancy === 0`!)
           const fuelAndMaintNtd = entry.fuelDeductionNtd + entry.maintenanceReserveNtd;
+          const totalFinesNtd = entry.curbViolationDeductionNtd + entry.breachPenaltyDeductionNtd + this.lastSpeedcamFineNtd;
+          const ledgerReceipt = buildReconciledSettlementLedger({
+            baseFreightNtd: entry.grossAdjustedPayoutNtd,
+            surgeBonusNtd: 0,
+            fragileCargoBonusNtd: 0,
+            codCollectedNtd: 0,
+            codRemittanceNtd: 0,
+            leaseFixedFeeNtd: entry.leaseOrFinanceDeductionNtd,
+            fuelWearReserveNtd: fuelAndMaintNtd,
+            trafficFinesNtd: entry.curbViolationDeductionNtd + entry.breachPenaltyDeductionNtd,
+            speedcamFinesNtd: this.lastSpeedcamFineNtd,
+          });
           const deductionLines: { labelZh: string; valueZh: string; color?: string }[] = [
             { labelZh: "租賃／分期固定費用", valueZh: `- ${formatNtdZhTw(entry.leaseOrFinanceDeductionNtd)}`, color: "#475569" },
             { labelZh: "油資與車輛折舊保養提列", valueZh: `- ${formatNtdZhTw(fuelAndMaintNtd)}`, color: "#b83227" },
@@ -2402,37 +2611,42 @@ export class CourierManager {
               color: "#b83227",
             });
           }
-          const displayedDeductionsNtd =
-            entry.leaseOrFinanceDeductionNtd +
-            fuelAndMaintNtd +
-            entry.curbViolationDeductionNtd +
-            entry.breachPenaltyDeductionNtd;
-          const discrepancyNtd = entry.grossAdjustedPayoutNtd - displayedDeductionsNtd - entry.netCalculatedNtd;
+          if (this.lastSpeedcamFineNtd > 0) {
+            deductionLines.push({
+              labelZh: "測速照相超速罰鍰",
+              valueZh: `- ${formatNtdZhTw(this.lastSpeedcamFineNtd)}`,
+              color: "#b83227",
+            });
+          }
+          const displayedDeductionsNtd = ledgerReceipt.totalDeductionsNtd;
+          const displayedNetNtd = ledgerReceipt.displayedNetNtd;
+          const discrepancyNtd = ledgerReceipt.unitemizedDeltaNtd;
+          void totalFinesNtd;
           this.settlement = null;
           this.settlementOverride = {
             titleZh: "生涯班次結算與聲望單",
             subtitleZh: `${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw} · ${DRIVER_RANK_TITLES_ZHTW[res.state.driverRank]} · 第 ${entry.dayIndex} 日`,
             starsAvg: shiftStars,
             lines: [
-              { labelZh: "配送件數與激增總報酬", valueZh: formatNtdZhTw(entry.grossAdjustedPayoutNtd) },
+              { labelZh: "配送件數與激增總報酬", valueZh: formatNtdZhTw(ledgerReceipt.displayedGrossNtd) },
               ...deductionLines,
               { labelZh: "COD 代收帳務狀態", valueZh: entry.withheldByCodNtd > 0 ? `凍結 ${formatNtdZhTw(entry.withheldByCodNtd)}` : "已入帳 ✓", color: entry.withheldByCodNtd > 0 ? "#b83227" : "#1b7a57" },
               { labelZh: `承運商聲望（${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw}）`, valueZh: `${Math.round(rep.reputation)} / 100 (${rep.slaTier})`, color: "#0369a1" },
               { labelZh: `車況耗損（${veh.plateNumber}）`, valueZh: `胎紋 ${Math.round(veh.tireHealth01 * 100)}% · 煞車 ${Math.round(veh.brakeHealth01 * 100)}%`, color: "#475569" },
               unlockLine,
             ],
-            netPayoutNtd: entry.netCalculatedNtd,
+            netPayoutNtd: displayedNetNtd,
             doubleEntry: {
-              grossNtd: entry.grossAdjustedPayoutNtd,
+              grossNtd: ledgerReceipt.displayedGrossNtd,
               totalDeductionsNtd: displayedDeductionsNtd,
-              netNtd: entry.netCalculatedNtd,
+              netNtd: displayedNetNtd,
               discrepancyNtd,
             },
           };
           this.completedStopIds = (this.customHudStops ?? this.stops).map((s) => s.stopId);
           this.persistCareerDelta({
             drivenDistanceKm: 24.5,
-            netPayoutNtd: entry.netCalculatedNtd,
+            netPayoutNtd: displayedNetNtd,
             depotId: this.careerSavePayload.activeDepotId,
             reputationDelta: 6,
             activeVehicleTier: this.activeFleetTier,
@@ -2659,6 +2873,85 @@ export class CourierManager {
           cabGpsEtaSeconds: this.m4Cockpit?.atlas.getLastCabGpsEtaSeconds() ?? 0,
           effectiveSpeedKmh: Number(Math.max(22, Math.min(this.lastNavGuidance?.speedLimitKmh ?? 60, this.emaCruiseKmh)).toFixed(1)),
         }),
+        getCareerV2State: () => ({
+          status: this.careerV2LoadStatus,
+          migratedFromV1: this.careerV2MigratedFromV1,
+          storageKey: CAREER_V2_STORAGE_KEY,
+          payload: this.careerSavePayloadV2,
+        }),
+        reloadCareerV2FromStorage: () => {
+          const storage = this.getSafeLocalStorage();
+          if (!storage) return null;
+          const loaded = loadCareerV2WithV1Migration(storage, new Date().toISOString());
+          this.careerSavePayloadV2 = loaded.payload;
+          this.careerV2LoadStatus = loaded.status;
+          this.careerV2MigratedFromV1 = loaded.migratedFromV1;
+          this.syncLobbyUi();
+          this.renderHud();
+          return loaded;
+        },
+        seedLegacyV1AndMigrate: (v1RawJson: string) => {
+          const storage = this.getSafeLocalStorage();
+          if (!storage) return null;
+          storage.removeItem?.(CAREER_V2_STORAGE_KEY);
+          storage.setItem(CAREER_STORAGE_KEY, v1RawJson);
+          const loaded = loadCareerV2WithV1Migration(storage, new Date().toISOString());
+          this.careerSavePayloadV2 = loaded.payload;
+          this.careerV2LoadStatus = loaded.status;
+          this.careerV2MigratedFromV1 = loaded.migratedFromV1;
+          this.syncLobbyUi();
+          this.renderHud();
+          return loaded;
+        },
+        corruptV2AndRecover: () => {
+          const storage = this.getSafeLocalStorage();
+          if (!storage) return null;
+          storage.setItem(CAREER_V2_STORAGE_KEY, "{broken-v2-tampered");
+          const loaded = loadCareerV2WithV1Migration(storage, new Date().toISOString());
+          this.careerSavePayloadV2 = loaded.payload;
+          this.careerV2LoadStatus = loaded.status;
+          this.careerV2MigratedFromV1 = false;
+          this.syncLobbyUi();
+          this.renderHud();
+          return loaded;
+        },
+        setWearForTest: (tier: FleetVehicleTier, fuel01: number, tire01: number, brake01: number) => {
+          this.careerSavePayloadV2 = {
+            ...this.careerSavePayloadV2,
+            fuelByTier01: { ...this.careerSavePayloadV2.fuelByTier01, [tier]: fuel01 },
+            tireTreadByTier01: { ...this.careerSavePayloadV2.tireTreadByTier01, [tier]: tire01 },
+            brakePadByTier01: { ...this.careerSavePayloadV2.brakePadByTier01, [tier]: brake01 },
+          };
+          this.saveCareerV2Now();
+          this.syncLobbyUi();
+          return this.careerSavePayloadV2;
+        },
+        serviceAtEastOil: (req: { refuelToFull?: boolean; replaceTires?: boolean; replaceBrakePads?: boolean }) =>
+          this.serviceAtEastOil(req),
+        purchaseUpgrade: (id: CourierUpgradeId) => this.purchaseFleetUpgrade(id),
+        getUpgradeEffects: () => resolveCourierUpgradeEffects(this.careerSavePayloadV2.ownedUpgradeIds),
+        getWetBrakingMultiplier: (isWetRoad: boolean) =>
+          computeWetBrakingDistanceMultiplier(
+            this.careerSavePayloadV2.tireTreadByTier01[this.activeFleetTier],
+            this.careerSavePayloadV2.brakePadByTier01[this.activeFleetTier],
+            isWetRoad,
+          ),
+        updateControls: (partial: Partial<ControlsCalibrationSettings>) => this.updateControlsSettings(partial),
+        markLandmarkDiscovered: (id: DiscoveryLandmarkId) => this.markDiscoveryStamp(id),
+        setLobbyTab: (tab: "hubs" | "landmarks" | "controls" | "workshop") => this.lobbyUi.setActiveTab(tab),
+        getCabKinematics: () => this.cabKinematics,
+        stepCabKinematicsForTest: (longAccel: number, latAccel: number, dtSec: number, modalOpen = false) => {
+          this.cabKinematics = stepCabKinematics(this.cabKinematics, {
+            longitudinalAccelMps2: longAccel,
+            lateralAccelMps2: latAccel,
+            dtSec,
+            modalOpen,
+          });
+          return this.cabKinematics;
+        },
+        playSpeedcamChime: () => { this.audio.playSpeedcamWarnChime(); return this.audio.getStatus(); },
+        playPitstopChime: () => { this.audio.playPitstopServiceChime(); return this.audio.getStatus(); },
+        resetSpeedcamFines: () => { this.lastSpeedcamFineNtd = 0; },
       },
       m4: {
         setPerspective: (mode: CameraPerspectiveMode) => this.setPerspectiveMode(mode),
