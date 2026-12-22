@@ -1,32 +1,68 @@
-# Taiwan Courier Simulator (台灣宅配模擬器) — v1.0.0
+# Taiwan Courier Simulator (台灣宅配模擬器) — v1.1.0
 
-> **Status: `v1.0.0` Gold Master** — Carbon Multimodal Gate **PASS (`9.6 / 10` Visual & Craft, `9.9 / 10` Engineering & Systems, `0` blockers)** · **`494/494`** unit tests · **`73/73`** live Chromium M6 E2E checks · **`218 draws / 77 mats`** peak (`< 294 / < 79` cap) · **`47/47`** locked SHA-256 core module hashes.
+> **Status: `v1.1.0` Gold Master** — Carbon Visual **`9.6 / 10`** · Engineering **`9.9 / 10`** · **`61/61`** locked SHA-256 hashes · **`637/637`** unit tests · **`106/106`** M8 Cold-Chain & Night-Shift E2E · **`97/97`** M7 Mountain Crossings E2E · peak **`210d / 77m`** (`+0` new materials / `0` new dynamic lights, RTT `8/16`).
 
-An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Run last-mile doorstep, smart-locker, convenience-store (CVS), guard-lobby, COD, absent-recipient, and return-pickup routes across the Hualien–Taitung corridors on real **MOI 20 m DTM** terrain and **OpenStreetMap** coastline/road geometry.
+An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Run daytime last-mile, cross-mountain-pass (`台30線 玉長公路`, `台11甲 光豐公路`), and dusk/night **T2B dual-zone cold-chain** routes across the Hualien–Taitung corridors on real **MOI 20 m DTM** terrain and **OpenStreetMap** coastline/road geometry.
 
 Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://github.com/vieenrose/taiwan-courier-simulator)
 
-![Hualien Port at dusk — rotating volumetric beacon beam and red gantry](docs/screenshots/m6-hualien-port-dusk-volumetric-beacon-beam.jpg)
+![成功漁港 dusk sashimi reefer loading in T2B dual-zone truck](docs/screenshots/m8-chenggong-harbor-dusk-sashimi-reefer-loading.jpg)
 
-## v1.0.0 Preview Showcase
+## v1.1.0 Showcase — M8 Cold-Chain & Night-Shift (`8/8`)
 
 | | |
 |:---:|:---:|
-| ![Cold-start Dispatch Lobby with 東油加油站 workshop and 3 upgrades](docs/screenshots/m6-dispatch-lobby-clean-vista-workshop.jpg) | ![T1 compact van 1P LHD cockpit with unified ETA and clear center LCD](docs/screenshots/m6-t1-1p-cockpit-unified-eta-clear-mfd.jpg) |
-| **Dispatch Lobby & Workshop** — clean vista, 7 hubs, tour/controls tabs & `東油加油站` upgrades | **T1 1P LHD Cockpit** — unified `HUD === GPS` ETA, clear `FUEL 78%` LCD, wipers & 30 Hz RTT mirror |
-| ![Hualien Port dusk volumetric lighthouse beam and gantry](docs/screenshots/m6-hualien-port-dusk-volumetric-beacon-beam.jpg) | ![Chishang smooth valley skirt and irrigation ditch at golden hour](docs/screenshots/m6-chishang-smooth-valley-skirt-irrigation-ditch.jpg) |
-| **花蓮港 at Dusk** — rotating volumetric red lighthouse beam & container terminal | **池上 Golden-Hour Paddies** — smooth valley skirt, irrigation ditch & landmark |
-| ![台9線 East Rift Valley roadwork signal and speed-camera enforcement with AI queue](docs/screenshots/m6-ta11-roadwork-signal-ai-queue-and-speedcam.jpg) | ![Grounded 東油加油站 pit-stop refuel, tire, and brake maintenance](docs/screenshots/m6-service-pitstop-refuel-and-tire-maintenance.jpg) |
-| **`台9線` East Rift Valley Roadwork Signal & Speed Camera** — `單線雙向施工號誌管制`, `測速照相` & AI queue w/ amber blinker | **`東油加油站` Pit-Stop** — grounded service bay for refuel, tires & brake pads |
-| ![M19 smart locker compact badge and cargo integrity readout](docs/screenshots/m6-locker-m19-compact-badge-and-cargo-integrity.jpg) | ![Reconciled double-entry shift settlement ledger](docs/screenshots/m6-settlement-reconciled-double-entry-ledger.jpg) |
-| **Smart Locker & Cargo Integrity** — compact M19 cubby badge & damage tracking | **Shift Settlement Ledger** — reconciled double-entry payout & `v2` career save |
+| ![Dispatch Lobby cold-chain night-shift planner](docs/screenshots/m8-dispatch-lobby-coldchain-nightshift-planner.jpg) | ![成功漁港 dusk sashimi reefer loading](docs/screenshots/m8-chenggong-harbor-dusk-sashimi-reefer-loading.jpg) |
+| **Cold-Chain & Night-Shift Planner** — dusk/night wave selector (`17:30–02:30`), `T2B` thermal preview & `東油加油站` pre-cool | **成功漁港 Dusk Sashimi Loading** — `全速強冷` pre-staged reefer apron under warm harbor sodium glow |
+| ![台30線 玉長隧道 night bore 1P reefer cockpit](docs/screenshots/m8-ta30-yuchang-night-bore-1p-reefer-cockpit.jpg) | ![花蓮東大門夜市 on-foot door ingress timer](docs/screenshots/m8-dongdamen-nightmarket-door-ingress-timer-onfoot.jpg) |
+| **`台30線 玉長隧道` Night Bore (1P)** — dual-zone readout above wheel rim, reverse eye adaptation & bore culling | **花蓮東大門夜市 On-Foot Unload** — `PDA 步行配送中`, door-open heat-ingress timer & synced `-16.8 / +5.4°C` |
+| ![台11甲 光豐公路 midnight descent compressor load](docs/screenshots/m8-ta11a-guangfeng-midnight-descent-compressor-load.jpg) | ![豐濱 night junction illuminated gantry](docs/screenshots/m8-fengbin-night-junction-illuminated-gantry.jpg) |
+| **`台11甲 光豐公路` Midnight Descent** — compressor fuel/grade coupling & downhill `247°C 高溫注意` brake thermal | **豐濱夜間交匯處** — illuminated `台11 ↔ 台11甲` overhead gantry closing the coastal loop |
+| ![東油加油站 night pit-stop shore-power pre-cool](docs/screenshots/m8-east-oil-night-pitstop-precool-recharge.jpg) | ![Cold-chain settlement excursion double-entry ledger](docs/screenshots/m8-coldchain-settlement-excursion-double-entry-ledger.jpg) |
+| **`東油加油站` Night Pre-Cool Pit-Stop** — `岸電供電 0.00 L/h` (`NT$ 180` shore-power pull-down) & brake reset | **Cold-Chain Double-Entry Ledger** — thermal excursion SLA rating & reconciled settlement (`discrepancy === 0`) |
+
+## M7 Mountain Crossings Highlights (`4/8` Key Stills)
+
+| | |
+|:---:|:---:|
+| ![台30線 玉長隧道 west portal pre-headlight approach](docs/screenshots/m7-ta30-yuchang-west-portal-preheadlight-approach.jpg) | ![台30線 east portal Pacific descent brake thermal](docs/screenshots/m7-ta30-east-portal-pacific-descent-brake-thermal.jpg) |
+| **`台30線 玉長隧道` West Portal** — `50 km/h`, headlight & no-lane-change MOTC enforcement approach | **East Portal Pacific Descent** — daylight exit eye adaptation overlooking the Pacific with brake thermal load |
+| ![台11甲 光豐公路 hairpin pass chevrons](docs/screenshots/m7-ta11a-guangfeng-hairpin-pass-chevrons.jpg) | ![台11甲 豐濱 coastal junction loop closure](docs/screenshots/m7-ta11a-fengbin-coastal-junction-loop-closure.jpg) |
+| **`台11甲 光豐公路` Hairpin Pass** — `19.2 km` switchback corridor with reflective curve chevrons | **豐濱 Coastal Junction** — `台11 ↔ 台11甲` loop closure connecting East Rift Valley to the Pacific coast |
 
 ## Key Features
 
-- **B2C Light Fleet & Full On-Foot Loop (`heavyCoeRigCount === 0`):** Strictly light-duty East-Taiwan courier gameplay — **T0** `125cc` scooter (`TIER_0_SCOOTER_125`), **T1** compact van (`TIER_1_COMPACT_VAN`, Town Ace / J Space class), **T2A** `3.5t` dry box truck (`TIER_2A_BOX_3T5`), and **T2B** dual-zone reefer (`TIER_2B_REEFER_DUAL`) with full on-foot curb parking, hazard flashers, door/tail-lift/roll-cage handling, PDA barcode scanning, COD cash change, smart-locker cubbies, guard-lobby drops, 2-call absent-recipient redirects, and return pickups.
-- **Authentic East-Taiwan Geography & Safe-Parody Brands:** Public Hualien–Taitung corridors (`台9線`, `台11線`, `台30線 玉長公路`), landmarks (**花蓮港**, **池上稻浪 & 奉茶樹**, **成功漁港**, 玉長隧道東口), and **7 real East-Taiwan `營業所` street addresses** (花蓮美崙, 吉安中正, 光復糖廠, 瑞穗站前, 玉里中山, 池上復興, 成功漁港低溫), paired with **12 safe-parody courier/retail brands** plus safe-parody **`東油加油站`** (`east_oil`) — zero real corporate trademarks.
-- **1P Cockpits, Mirrors, Kinematics & Audio:** Left-hand-drive van/truck and `125cc` scooter 1P cockpits with animated wipers, `512×256` windshield raindrop masks, **30 Hz `MIRROR_PROXY_MASK` wing-mirror RTT** (`8` draws), exact same-tick unified ETA (`HUD === 3D cab GPS`), spring-damped cab suspension nod, and procedural WebAudio cues.
-- **Living Traffic, Road Events & Career Economy:** Cold-start **Dispatch Lobby** (`?autostart=1` bypass for headless harnesses), **5-step onboarding coach pills**, **9-car IDM-lite lane-aware traffic AI** with amber blinkers & night headlamp dipping, **`單線雙向施工號誌管制`** (alternating single-lane roadwork signals), **`測速照相`** speed-camera enforcement, **`東油加油站`** pit-stop wear & **3 fleet upgrades** (`防潑水廣角輔助鏡`, `藍牙指環快掃器`, `雙溫強化保冷簾／省力爬梯手推車`), reconciled **double-entry shift settlement ledger**, and **`tts.courier.career.v2`** FNV-1a LocalStorage persistence (with `v1 → v2` migration and corrupt-save recovery).
+### M7 — Mountain Crossings
+- **`台30線 玉長公路` (`2,660 m` tunnel):** Full Yuchang Tunnel crossing linking the East Rift Valley to the Pacific coast with MOTC **`50 km/h`** speed limit, mandatory **headlight** and **no-lane-change** enforcement, bore interior lighting, and portal eye-adaptation transitions.
+- **`台11甲 光豐公路` (`19.2 km` hairpin loop):** Scenic mountain pass closing the **`台9線 ↔ 台11線`** loop via Guangfu and Fengbin with switchback chevrons, overhead junction gantry, and clean bore/corridor visibility culling.
+- **4-Tier Grade Thermal & Fuel Physics:** Climb/descent engine, brake thermal buildup (`高溫注意`), and fuel-consumption modeling tuned across `T0`–`T2B` fleet tiers.
+- **Cross-Corridor Route Planner:** Lobby planner tab spanning `台9線`, `台11線`, `台30線`, and `台11甲線` with distance, elevation, and mission routing.
+
+### M8 — Cold-Chain & Night-Shift
+- **`T2B` Dual-Zone Thermodynamic ODE (`-18.0°C / +3.5°C`):** Real-time frozen and chilled compartment simulation accounting for diurnal/nocturnal/bore ambient curves, bulkhead leakage, and `continuous_max` vs. `standby_off` reefer modes.
+- **Compressor Diesel & Grade Load:** Parasitic kW and extra `L/h` fuel draw coupled to engine RPM, ambient heat, and mountain-grade climb load.
+- **`東油加油站` Shore-Power Pre-Cool (`NT$ 180`):** Plug-in bay mode runs at **`0.00 L/h`** (`岸電供電`) to pull both chambers down to target temperature and reset downhill brake temperatures before dusk/night departures.
+- **On-Foot Door-Open Ingress Timer & `0.48×` PVC Strip Curtains:** Exiting to deliver opens a live thermal ingress timer (>6× closed-door flux baseline), mitigated to **`0.48×`** with PVC strip curtains, plus `45 s / 75 s` exposure bands and `> 3 km/h` door-open alarm.
+- **4 Dusk/Night Perishable Waves (`17:30–02:30`):** Authentic East-Taiwan cold-chain runs across **`成功漁港`**, **`玉里鎮公有市場`**, **`花蓮港`**, **`花蓮東大門夜市`**, and **`光復` / `池上`** paired with safe-parody brands.
+- **Reverse Night-Tunnel Eye Adaptation:** Smooth brightness/exposure transitions entering and exiting `玉長隧道` at night (`0.42 → 0.86 → 0.42`) alongside courtesy glare dipping for oncoming traffic.
+- **Double-Entry Cold-Chain Ledger & `v2` Career Save:** Thermal excursion penalties and SLA star caps reconciled to **`discrepancy === 0`**, persisted under **`tts.courier.career.v2`** with FNV-1a checksum integrity and `v1 → v2` migration.
+
+### Core Foundation (M1–M6)
+- **Light-Duty Fleet & On-Foot Loop (`heavyCoeRigCount === 0`):** `T0` `125cc` scooter, `T1` compact van, `T2A` `3.5t` dry box truck, and `T2B` dual-zone reefer with curb parking, hazards, hydraulic tail-lift/roll-cage handling, PDA scanning, COD cash change, smart lockers, guard lobbies, 2-call absent-recipient redirects, and return pickups.
+- **East-Taiwan World & Safe-Parody Brands:** 7 real East-Taiwan `營業所` depots, **`東油加油站`** pit-stop maintenance & 3 fleet upgrades, `單線雙向施工號誌管制` alternating roadwork signals, `測速照相` enforcement, 9-car IDM-lite traffic AI, 1P LHD cockpits with 30 Hz wing-mirror RTT, and procedural WebAudio cues.
+
+## Milestone Progression (M1–M8)
+
+| Milestone | Focus | Visual / Eng (Carbon) | Status |
+|---|---|---|---|
+| **M1** | Core B2C van, curb parking, on-foot PDA loop & parcel system | **`6.1 / 9.2`** | Completed |
+| **M2** | `T0–T2B` light fleet specs, reefer thermodynamics & tail-lift/roll-cage | — | Completed |
+| **M3** | Career ledger, contracts, 7 East-Taiwan depots, exceptions & weather surge | — | Completed |
+| **M4** | 1P cockpit rigs, corridor landmarks, diurnal weather, gamepad & NPCs | — | Completed |
+| **M5** | Dispatch Lobby, onboarding pills, navigation director, IDM-lite AI & `v1` save | — | Completed |
+| **M6 (`v1.0.0`)** | Roadwork/speedcam events, `東油加油站` workshop, cab kinematics & `v2` ledger | **`9.6 / 9.9`** | Gold Master |
+| **M7** | Mountain Crossings (`台30線 玉長隧道`, `台11甲 光豐公路`, 4-tier grade physics) | **`9.3 / 9.8`** | Completed |
+| **M8 (`v1.1.0`)** | Cold-Chain & Night-Shift (`T2B` dual-zone ODE, door ingress, 4 night waves, ledger) | **`9.6 / 9.9`** | **Gold Master** |
 
 ## Quick Start
 
@@ -36,11 +72,12 @@ Requires Node.js and a WebGL2-capable browser.
 npm install
 npm run dev                        # http://127.0.0.1:5173/ (add ?autostart=1 to bypass lobby)
 npm run build                      # tsc --noEmit && vite build
-npm test                           # 494/494 unit tests (repo + courier M1–M6)
-node scripts/verify-courier-m6.mjs # 73/73 live Chromium M6 E2E + 47/47 SHA-256 lock check
+npm test                           # 637/637 unit tests (repo + courier M1–M8)
+node scripts/verify-courier-m8.mjs # 106/106 live Chromium M8 E2E + 61/61 SHA-256 lock check
+node scripts/verify-courier-m7.mjs # 97/97 live Chromium M7 Mountain Crossings E2E
 ```
 
-Headless harnesses and quick test runs can append **`?autostart=1`** to the URL to skip the cold-start Dispatch Lobby and drop directly into an active shift.
+Build with `--base ./` (`npx vite build --base ./`) before running the headless Chromium E2E harnesses, which serve `dist/` under a subpath. Append **`?autostart=1`** to the URL to skip the cold-start Dispatch Lobby and drop directly into an active shift.
 
 ## Controls
 
@@ -70,16 +107,18 @@ src/
     m4/      1P cockpit rig model, corridor landmarks, diurnal weather, gamepad & NPCs
     m5/      Dispatch lobby catalog, onboarding flow, navigation director, IDM-lite AI & v1 persistence
     m6/      East-Taiwan road events, 東油 workshop/upgrades, cab kinematics/audio, ETA/ledger reconciler & tour/controls
+    m7/      Mountain corridor topology (台30/台11甲), cross-corridor router, 4-tier grade physics & tunnel enforcer
+    m8/      Dual-zone thermal ODE, compressor fuel/grade load, door ingress timer, night-shift catalog & excursion ledger
   geo/       MOI 20 m DTM loader/sampler, mip pyramid, OSM highway compiler & corridor profile solver
   world/     Terrain tiers, road prisms, cut-and-cover portal, ocean, paddies, traffic, POIs & road graph
   physics/   Havok vehicle physics, drivetrain, suspension & steering curve
   engine/    Render pipeline, materials, weather, wet surfaces & shadows
   ui/        HUD modals, Route Advisor, configurator & overlays
   audio/     Procedural WebAudio engine, ambience & effects
-test/        Courier M1–M6 unit test suites (node --experimental-strip-types --test)
+test/        Courier M1–M8 unit test suites (node --experimental-strip-types --test)
 tests/       Repository unit test suites (tsx --test)
-scripts/     Headless Chromium CDP verification harnesses (verify-courier-m6.mjs, etc.)
-docs/        Screenshots (m6-*.jpg showcase stills) and design notes
+scripts/     Headless Chromium CDP verification harnesses (verify-courier-m1..m8.mjs)
+docs/        Screenshots (m6-*.jpg, m7-*.jpg, m8-*.jpg showcase stills) and design notes
 data/        GIS attribution notes (data/ATTRIBUTION.md)
 ```
 
