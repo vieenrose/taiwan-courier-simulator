@@ -62,13 +62,13 @@ export class M5CareerLobbyUi {
   constructor(callbacks: M5LobbyCallbacks) {
     this.callbacks = callbacks;
 
-    // 1. Cold-Start East-Taiwan Dispatch Lobby overlay
+    // 1. Cold-Start East-Taiwan Dispatch Lobby overlay (M5.4: lighter scrim so golden-hour vista breathes behind glass card!)
     this.lobbyEl = document.createElement("div");
     this.lobbyEl.id = "courierDispatchLobby";
     this.lobbyEl.style.cssText =
       "position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:68;" +
-      "background:radial-gradient(circle at 50% 35%, rgba(16,32,38,0.42), rgba(8,14,18,0.82));" +
-      "backdrop-filter:blur(5px);font-family:'Noto Sans TC','PingFang TC','Microsoft JhengHei',sans-serif;color:#f8fafc;";
+      "background:radial-gradient(circle at 50% 35%, rgba(16,32,38,0.22), rgba(10,18,22,0.56));" +
+      "backdrop-filter:blur(3px);font-family:'Noto Sans TC','PingFang TC','Microsoft JhengHei',sans-serif;color:#f8fafc;";
     document.body.appendChild(this.lobbyEl);
 
     // 2. Compact Career / Save Drawer toggle button (top-right corner!)
@@ -309,7 +309,7 @@ export class M5CareerLobbyUi {
             <div>
               <div style="font-size:11px;letter-spacing:1.2px;color:#6fe6bc;font-weight:700;">TAIWAN COURIER SIMULATOR · 東台灣花東配送 RC1</div>
               <h1 style="margin:3px 0 4px;font-size:24px;font-weight:800;color:#ffffff;">台灣宅配模擬器 · 派單大廳</h1>
-              <div style="font-size:11.5px;color:#cbd5e1;">7 座真實花東營業所連線 · 累計里程 <b style="color:#fde68a;">${Math.round(p.odometerKm).toLocaleString()} km</b> · 已解鎖：${unlockedStr}</div>
+              <div style="font-size:11.5px;color:#cbd5e1;">7 座真實花東營業所連線 · 累計里程 <b style="color:#fde68a;">${p.odometerKm.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km</b> · 已解鎖 <b style="color:#a7f3d0;">${p.unlockedVehicleTiers.length}/4 車型</b>（${unlockedStr}）</div>
             </div>
             <div style="text-align:right;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:8px 12px;">
               <div style="font-size:10px;color:#94a3b8;">職涯錢包</div>
@@ -327,9 +327,9 @@ export class M5CareerLobbyUi {
             <button data-m5-act="continue" type="button" style="cursor:pointer;padding:9px 20px;border:none;border-radius:10px;background:#10b981;color:#052e22;font-size:13.5px;font-weight:800;box-shadow:0 4px 16px rgba(16,185,129,0.4);">繼續職涯 / 開始班次 →</button>
           </div>
           ${bodyHtml}
-          <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#64748b;">
-            <span>自動存檔鍵值：${CAREER_STORAGE_KEY} · FNV-1a 校驗</span>
-            <span>純虛擬安全戲仿品牌 · zero real corporate trademarks</span>
+          <div style="margin-top:12px;padding-top:9px;border-top:1px solid rgba(255,255,255,0.10);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:10.5px;color:#94a3b8;">
+            <span style="color:#cbd5e1;">DualSense: <b style="color:#6fe6bc;">✕確認 ○返回 R3 1P/3P</b> ｜ Xbox: <b style="color:#6fe6bc;">A確認 B返回 RS 1P/3P</b> ｜ 鍵盤: <b style="color:#6fe6bc;">Enter / V 1P/3P</b></span>
+            <span>${CAREER_STORAGE_KEY} · FNV-1a</span>
           </div>
         </div>
       `;
@@ -343,7 +343,7 @@ export class M5CareerLobbyUi {
           <button data-m5d-act="close" type="button" style="cursor:pointer;border:none;background:#334155;color:#fff;border-radius:5px;padding:2px 8px;font-size:11px;">關閉</button>
         </div>
         <div style="display:grid;grid-template-columns:1fr auto;row-gap:3px;font-size:11.5px;margin-bottom:8px;color:#cbd5e1;">
-          <span>累計里程 ODO</span><b style="color:#fde68a;">${p.odometerKm.toFixed(1)} km</b>
+          <span>累計里程 ODO</span><b style="color:#fde68a;">${p.odometerKm.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km</b>
           <span>職涯錢包</span><b style="color:#6fe6bc;">NT$ ${fmtNtd(p.walletNtd)}</b>
           <span>完成班次</span><b>${p.completedShiftCount} 次</b>
           <span>存檔鍵值</span><b style="font-size:10.5px;">${CAREER_STORAGE_KEY}</b>

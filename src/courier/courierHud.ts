@@ -204,8 +204,8 @@ export class CourierHud {
     this.drivingPillEl = document.createElement("div");
     this.drivingPillEl.id = "courierDrivingPill";
     this.drivingPillEl.style.cssText =
-      "position:fixed;bottom:14px;left:50%;transform:translateX(-50%);display:none;" +
-      "align-items:center;gap:10px;padding:7px 16px;border-radius:999px;" +
+      "position:fixed;bottom:6px;left:50%;transform:translateX(-50%);display:none;" +
+      "align-items:center;gap:10px;padding:3px 12px;border-radius:999px;" +
       "background:rgba(14,21,26,0.90);backdrop-filter:blur(8px);border:1.5px solid rgba(255,255,255,0.18);" +
       "box-shadow:0 8px 22px rgba(0,0,0,0.42);white-space:nowrap;z-index:44;";
     this.root.appendChild(this.drivingPillEl);
@@ -608,7 +608,7 @@ export class CourierHud {
                   <span>班次 #${s.careerPersistenceSummary.completedShiftCount}</span>
                 </div>
                 <div style="display:flex;justify-content:space-between;margin-top:2px;color:#047857;">
-                  <span>累計里程 ${s.careerPersistenceSummary.odometerKm.toFixed(1)} km</span>
+                  <span>累計里程 ${s.careerPersistenceSummary.odometerKm.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km</span>
                   <span>累計錢包 NT$ ${fmtNtd(s.careerPersistenceSummary.walletNtd)} · 車型 ${s.careerPersistenceSummary.unlockedCount}/4</span>
                 </div>
               </div>`

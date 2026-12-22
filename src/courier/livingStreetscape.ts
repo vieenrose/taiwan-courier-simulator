@@ -148,6 +148,7 @@ export class LivingStreetscapeSystem {
   readonly ambientTrafficMesh: Mesh;
   readonly ambientTrafficLampsMesh: Mesh;
   readonly ambientTrafficBlinkersMesh: Mesh;
+  readonly ambientTrafficBrakeMesh: Mesh;
   readonly pedShirtsMesh: Mesh;
   readonly pedDetailsMesh: Mesh;
   readonly tunnelBeamPool: Mesh;
@@ -181,6 +182,7 @@ export class LivingStreetscapeSystem {
   private readonly trafficColBuf: Float32Array;
   private readonly trafficLampMatBuf: Float32Array;
   private readonly trafficBlinkerMatBuf: Float32Array;
+  private readonly trafficBrakeMatBuf: Float32Array;
   private trafficPool: readonly TrafficAgentState[] = [];
   private lastTrafficStep: TrafficStepResult | null = null;
   private blinkerPhaseSec = 0;
@@ -366,42 +368,83 @@ export class LivingStreetscapeSystem {
     this.parkedScootersTrimMesh.thinInstanceSetBuffer("matrix", scMatBuf.slice(), 16, false);
     this.parkedScootersTrimMesh.thinInstanceCount = this.parkedScooters.length;
 
-    // -----------------------------------------------------------------------
-    // 2. Spline-Following AI Ambient Traffic (6 vehicles, 1 draw, +0 mats!)
-    //    Strictly opposite-lane separation (`laneOffsetM: -2.05`) on `e_ta11` so
-    //    oncoming vehicles NEVER clip the player's right-hand lane (`+1.96 m`)!
-    // -----------------------------------------------------------------------
+    // M5.4: Sculpted realistic Taiwan sedan silhouette (sloped hood/trunk, raked cabin & windows,
+    // 4 wheel arches + silver alloy hubs, front grille, white plates BKD-5128, dark ground contact AO!)
     const carParts: Mesh[] = [];
-    const cLow = vtx(MeshBuilder.CreateBox("ls_carLow", { width: 1.72, height: 0.68, depth: 4.10 }, scene), "#FFFFFF");
-    cLow.position.set(0, 0.64, 0);
+    // Soft dark ground contact AO shadow skirt directly under chassis
+    const cAo = vtx(MeshBuilder.CreateBox("ls_carAo", { width: 1.54, height: 0.015, depth: 3.60 }, scene), "#161B20");
+    cAo.position.set(0, 0.012, 0);
+    cAo.bakeCurrentTransformIntoVertices();
+    carParts.push(cAo);
+    // Lower painted body tub (receives realistic pearl white / silver / slate navy instance color)
+    const cLow = taperBox(vtx(MeshBuilder.CreateBox("ls_carLow", { width: 1.74, height: 0.46, depth: 4.24 }, scene), "#FFFFFF"), 0.96, 0.98, 1.0);
+    cLow.position.set(0, 0.56, 0);
     cLow.bakeCurrentTransformIntoVertices();
     carParts.push(cLow);
-    const cCab = vtx(MeshBuilder.CreateBox("ls_carCab", { width: 1.56, height: 0.62, depth: 2.15 }, scene), "#FFFFFF");
-    cCab.position.set(0, 1.24, -0.18);
+    // Gently sloped front hood deck & rear trunk lip
+    const cHood = taperBox(vtx(MeshBuilder.CreateBox("ls_cHood", { width: 1.62, height: 0.16, depth: 1.24 }, scene), "#FFFFFF"), 0.94, 0.96, 1.0);
+    cHood.position.set(0, 0.84, 1.44);
+    cHood.rotation.x = 0.08;
+    cHood.bakeCurrentTransformIntoVertices();
+    carParts.push(cHood);
+    const cTrunk = taperBox(vtx(MeshBuilder.CreateBox("ls_cTrunk", { width: 1.60, height: 0.18, depth: 0.82 }, scene), "#FFFFFF"), 0.94, 0.94, 1.0);
+    cTrunk.position.set(0, 0.86, -1.66);
+    cTrunk.rotation.x = -0.05;
+    cTrunk.bakeCurrentTransformIntoVertices();
+    carParts.push(cTrunk);
+    // Raked sedan cabin greenhouse + roof panel
+    const cCab = taperBox(vtx(MeshBuilder.CreateBox("ls_carCab", { width: 1.56, height: 0.54, depth: 2.28 }, scene), "#FFFFFF"), 0.84, 0.72, 1.0);
+    cCab.position.set(0, 1.06, -0.14);
     cCab.bakeCurrentTransformIntoVertices();
     carParts.push(cCab);
-    const cGlass = vtx(MeshBuilder.CreateBox("ls_carGlass", { width: 1.60, height: 0.42, depth: 1.85 }, scene), "#243442");
-    cGlass.position.set(0, 1.24, -0.16);
+    // Glazed dark tinted windshield, rear glass & side window band
+    const cGlass = taperBox(vtx(MeshBuilder.CreateBox("ls_carGlass", { width: 1.58, height: 0.36, depth: 2.02 }, scene), "#1E2D3B"), 0.86, 0.76, 0.98);
+    cGlass.position.set(0, 1.06, -0.14);
     cGlass.bakeCurrentTransformIntoVertices();
     carParts.push(cGlass);
-    // Front dark grille recess so oncoming car front reads distinctly from rear trunk!
-    const cGrille = vtx(MeshBuilder.CreateBox("ls_cGrille", { width: 1.06, height: 0.24, depth: 0.06 }, scene), "#0F172A");
-    cGrille.position.set(0, 0.62, 2.04);
+    // Front & rear dark bumper trim + front grille recess
+    const cGrille = vtx(MeshBuilder.CreateBox("ls_cGrille", { width: 1.02, height: 0.22, depth: 0.08 }, scene), "#0F172A");
+    cGrille.position.set(0, 0.58, 2.11);
     cGrille.bakeCurrentTransformIntoVertices();
     carParts.push(cGrille);
-    for (const hx of [-0.62, 0.62] as const) {
-      const tl = vtx(MeshBuilder.CreateBox(`ls_ctl_${hx}`, { width: 0.28, height: 0.14, depth: 0.08 }, scene), "#EF4444");
-      tl.position.set(hx, 0.76, -2.06);
-      tl.bakeCurrentTransformIntoVertices();
-      carParts.push(tl);
+    const cRearDiff = vtx(MeshBuilder.CreateBox("ls_cDiff", { width: 1.58, height: 0.14, depth: 0.06 }, scene), "#1E293B");
+    cRearDiff.position.set(0, 0.37, -2.09);
+    cRearDiff.bakeCurrentTransformIntoVertices();
+    carParts.push(cRearDiff);
+    // Crisp white Taiwan license plates front & rear (`BKD-5128` silhouette band, clear of bumper/diffuser)
+    for (const pz of [2.16, -2.16] as const) {
+      const sign = pz > 0 ? 1 : -1;
+      const plate = vtx(MeshBuilder.CreateBox(`ls_cPl_${pz}`, { width: 0.46, height: 0.17, depth: 0.03 }, scene), "#F8FAFC");
+      plate.position.set(0, 0.56, pz);
+      plate.bakeCurrentTransformIntoVertices();
+      carParts.push(plate);
+      const plateInk = vtx(MeshBuilder.CreateBox(`ls_cPlI_${pz}`, { width: 0.34, height: 0.055, depth: 0.032 }, scene), "#1E293B");
+      plateInk.position.set(0, 0.56, pz + sign * 0.006);
+      plateInk.bakeCurrentTransformIntoVertices();
+      carParts.push(plateInk);
     }
-    for (const sx of [-0.78, 0.78] as const) {
-      for (const sz of [-1.25, 1.25] as const) {
-        const w = vtx(MeshBuilder.CreateCylinder(`ls_cw_${sx}_${sz}`, { diameter: 0.62, height: 0.22, tessellation: 10 }, scene), "#1B1F23");
+    // 4 wing mirrors + 4 recessed dark wheel arches + tires + bright silver alloy rims!
+    for (const sx of [-0.79, 0.79] as const) {
+      const mir = vtx(MeshBuilder.CreateBox(`ls_cMir_${sx}`, { width: 0.16, height: 0.10, depth: 0.14 }, scene), "#263038");
+      mir.position.set(sx * 1.08, 0.96, 0.56);
+      mir.bakeCurrentTransformIntoVertices();
+      carParts.push(mir);
+      for (const sz of [-1.32, 1.32] as const) {
+        const arch = vtx(MeshBuilder.CreateCylinder(`ls_cAr_${sx}_${sz}`, { diameter: 0.72, height: 0.24, tessellation: 12 }, scene), "#0F1418");
+        arch.rotation.z = Math.PI / 2;
+        arch.position.set(sx * 0.92, 0.34, sz);
+        arch.bakeCurrentTransformIntoVertices();
+        carParts.push(arch);
+        const w = vtx(MeshBuilder.CreateCylinder(`ls_cw_${sx}_${sz}`, { diameter: 0.62, height: 0.22, tessellation: 12 }, scene), "#181C20");
         w.rotation.z = Math.PI / 2;
         w.position.set(sx, 0.31, sz);
         w.bakeCurrentTransformIntoVertices();
         carParts.push(w);
+        const hub = vtx(MeshBuilder.CreateCylinder(`ls_ch_${sx}_${sz}`, { diameter: 0.36, height: 0.245, tessellation: 10 }, scene), "#D6DCE5");
+        hub.rotation.z = Math.PI / 2;
+        hub.position.set(sx, 0.31, sz);
+        hub.bakeCurrentTransformIntoVertices();
+        carParts.push(hub);
       }
     }
     this.ambientTrafficMesh = mergeSafely(carParts, "m3_ambientTraffic");
@@ -410,11 +453,11 @@ export class LivingStreetscapeSystem {
     this.ambientTrafficMesh.isPickable = false;
     this.ambientTrafficMesh.alwaysSelectAsActiveMesh = true;
 
-    // M4.1: Unlit glowing oncoming headlamp lenses protruding past +2.05 (sharedGlowMat -> +0 extra mats!)
+    // M4.1: Unlit glowing oncoming headlamp lenses protruding past +2.11 (sharedGlowMat -> +0 extra mats!)
     const lampParts: Mesh[] = [];
-    for (const hx of [-0.62, 0.62] as const) {
-      const hl = MeshBuilder.CreateBox(`ls_hlGlow_${hx}`, { width: 0.34, height: 0.16, depth: 0.08 }, scene);
-      hl.position.set(hx, 0.74, 2.08);
+    for (const hx of [-0.60, 0.60] as const) {
+      const hl = MeshBuilder.CreateBox(`ls_hlGlow_${hx}`, { width: 0.38, height: 0.14, depth: 0.08 }, scene);
+      hl.position.set(hx, 0.70, 2.13);
       hl.bakeCurrentTransformIntoVertices();
       lampParts.push(hl);
     }
@@ -424,17 +467,15 @@ export class LivingStreetscapeSystem {
     this.ambientTrafficLampsMesh.isPickable = false;
     this.ambientTrafficLampsMesh.alwaysSelectAsActiveMesh = true;
 
-    // M5.1: Thin-instanced amber turn-indicator lenses (reusing m4_cockpit_landmark_atlas #ffb347 -> +0 mats, +1 draw!)
+    // M5.4: Crisp glowing LEFT amber turn-indicator lenses (`#FFB347`, reusing m4_cockpit_landmark_atlas -> +0 mats!)
     const m4Atlas = M4CockpitLandmarkAtlas.forScene(scene);
     const blParts: Mesh[] = [];
-    for (const bx of [-0.68, 0.68] as const) {
-      for (const bz of [2.09, -2.09] as const) {
-        const bl = MeshBuilder.CreateBox(`ls_bl_${bx}_${bz}`, { width: 0.22, height: 0.14, depth: 0.09 }, scene);
-        bl.position.set(bx, 0.66, bz);
-        bl.bakeCurrentTransformIntoVertices();
-        m4Atlas.applyUv(bl, "paddy_golden_waves");
-        blParts.push(bl);
-      }
+    for (const bz of [2.14, -2.14] as const) {
+      const bl = MeshBuilder.CreateBox(`ls_bl_L_${bz}`, { width: 0.28, height: 0.15, depth: 0.09 }, scene);
+      bl.position.set(-0.68, 0.69, bz);
+      bl.bakeCurrentTransformIntoVertices();
+      m4Atlas.applyUv(bl, "paddy_golden_waves");
+      blParts.push(bl);
     }
     this.ambientTrafficBlinkersMesh = mergeSafely(blParts, "m5_ambientTrafficBlinkers");
     this.ambientTrafficBlinkersMesh.material = m4Atlas.material;
@@ -442,21 +483,39 @@ export class LivingStreetscapeSystem {
     this.ambientTrafficBlinkersMesh.isPickable = false;
     this.ambientTrafficBlinkersMesh.alwaysSelectAsActiveMesh = true;
 
-    // M5.1: Upgraded 9-vehicle East-Taiwan lane-aware traffic pool (<= 10 cap, IDM-lite headway!)
+    // M5.4: Glowing crimson rear brake-light bar (reusing lighthouse_stripe red band on m4_cockpit_landmark_atlas -> +0 mats, +1 draw!)
+    const brParts: Mesh[] = [];
+    for (const bx of [-0.62, 0.0, 0.62] as const) {
+      const w = bx === 0 ? 0.44 : 0.36;
+      const h = bx === 0 ? 0.08 : 0.14;
+      const y = bx === 0 ? 0.96 : 0.72;
+      const br = MeshBuilder.CreateBox(`ls_brk_${bx}`, { width: w, height: h, depth: 0.08 }, scene);
+      br.position.set(bx, y, -2.135);
+      br.bakeCurrentTransformIntoVertices();
+      m4Atlas.applyUv(br, "crane_steel_red");
+      brParts.push(br);
+    }
+    this.ambientTrafficBrakeMesh = mergeSafely(brParts, "m5_ambientTrafficBrakeLights");
+    this.ambientTrafficBrakeMesh.material = m4Atlas.material;
+    this.ambientTrafficBrakeMesh.parent = this.root;
+    this.ambientTrafficBrakeMesh.isPickable = false;
+    this.ambientTrafficBrakeMesh.alwaysSelectAsActiveMesh = true;
+
+    // M5.4: Upgraded 9-vehicle East-Taiwan lane-aware traffic pool with realistic sedan colors (pearl white, silver, slate navy!)
     this.trafficAgents.push(
       // TA11 coastal opposing lane cadence + same-lane follower
-      { edgeId: "e_ta11_yanliao_fengbin", s: 392, dir: -1, speedMps: 9.0, laneOffsetM: -2.05, colorHex: "#E2E8F0", scale: [1.0, 1.0, 1.0] },
-      { edgeId: "e_ta11_yanliao_fengbin", s: 545, dir: -1, speedMps: 12.5, laneOffsetM: -2.05, colorHex: "#2563EB", scale: [0.95, 0.92, 0.98] },
-      { edgeId: "e_ta11_yanliao_fengbin", s: 260, dir: 1, speedMps: 11.2, laneOffsetM: 2.05, colorHex: "#94A3B8", scale: [0.96, 0.96, 0.98] },
-      // Corridor traffic near 光復 & CVS street (junction turning / yielding!)
-      { edgeId: "e_ta9_guangfu_ruisui", s: 120, dir: 1, speedMps: 11.5, laneOffsetM: 2.05, colorHex: "#F59E0B", scale: [0.98, 1.05, 1.0] },
-      { edgeId: "e_ta9_guangfu_ruisui", s: 78, dir: 1, speedMps: 11.0, laneOffsetM: 2.05, colorHex: "#10B981", scale: [0.94, 0.94, 0.94] },
-      { edgeId: "e_guangfu_cross_w", s: 55, dir: -1, speedMps: 6.2, laneOffsetM: -1.95, colorHex: "#38BDF8", scale: [0.92, 0.92, 0.92] },
+      { edgeId: "e_ta11_yanliao_fengbin", s: 392, dir: -1, speedMps: 9.0, laneOffsetM: -2.05, colorHex: "#E8EEF5", scale: [1.0, 1.0, 1.0] },
+      { edgeId: "e_ta11_yanliao_fengbin", s: 545, dir: -1, speedMps: 12.5, laneOffsetM: -2.05, colorHex: "#465B75", scale: [0.97, 0.96, 0.98] },
+      { edgeId: "e_ta11_yanliao_fengbin", s: 260, dir: 1, speedMps: 11.2, laneOffsetM: 2.05, colorHex: "#9AA5B4", scale: [0.98, 0.98, 0.99] },
+      // Corridor traffic near 光復 & CVS street (junction turning / yielding — pearl white sedan!)
+      { edgeId: "e_ta9_guangfu_ruisui", s: 120, dir: 1, speedMps: 11.5, laneOffsetM: 2.05, colorHex: "#E8EEF5", scale: [1.0, 1.0, 1.0] },
+      { edgeId: "e_ta9_guangfu_ruisui", s: 78, dir: 1, speedMps: 11.0, laneOffsetM: 2.05, colorHex: "#465B75", scale: [0.96, 0.96, 0.96] },
+      { edgeId: "e_guangfu_cross_w", s: 55, dir: -1, speedMps: 6.2, laneOffsetM: -1.95, colorHex: "#9AA5B4", scale: [0.94, 0.94, 0.94] },
       // Corridor traffic near 玉里 / 池上
-      { edgeId: "e_ta9_yuli_chishang", s: 180, dir: -1, speedMps: 12.0, laneOffsetM: -2.05, colorHex: "#CBD5E1", scale: [1.0, 1.12, 1.04] },
-      { edgeId: "e_ta9_yuli_chishang", s: 235, dir: 1, speedMps: 11.6, laneOffsetM: 2.05, colorHex: "#0EA5E9", scale: [0.95, 0.98, 0.98] },
+      { edgeId: "e_ta9_yuli_chishang", s: 180, dir: -1, speedMps: 12.0, laneOffsetM: -2.05, colorHex: "#E8EEF5", scale: [1.0, 1.06, 1.02] },
+      { edgeId: "e_ta9_yuli_chishang", s: 235, dir: 1, speedMps: 11.6, laneOffsetM: 2.05, colorHex: "#6B7C90", scale: [0.96, 0.98, 0.98] },
       // TA30 oncoming vehicle far ahead near tunnel
-      { edgeId: "e_ta30_west_climb", s: 280, dir: -1, speedMps: 10.5, laneOffsetM: -2.05, colorHex: "#DC2626", scale: [0.94, 0.92, 0.94] },
+      { edgeId: "e_ta30_west_climb", s: 280, dir: -1, speedMps: 10.5, laneOffsetM: -2.05, colorHex: "#8C3B3B", scale: [0.96, 0.94, 0.96] },
     );
     this.trafficPool = createTrafficPool({
       corridorLengthM: 1200,
@@ -471,6 +530,7 @@ export class LivingStreetscapeSystem {
     this.trafficColBuf = new Float32Array(this.trafficAgents.length * 4);
     this.trafficLampMatBuf = new Float32Array(this.trafficAgents.length * 16);
     this.trafficBlinkerMatBuf = new Float32Array(this.trafficAgents.length * 16);
+    this.trafficBrakeMatBuf = new Float32Array(this.trafficAgents.length * 16);
     this.trafficAgents.forEach((ag, i) => {
       this.agentWorldXZ.push({ x: 0, z: 0 });
       const c = Color3.FromHexString(ag.colorHex);
@@ -486,6 +546,8 @@ export class LivingStreetscapeSystem {
     this.ambientTrafficLampsMesh.thinInstanceCount = this.trafficAgents.length;
     this.ambientTrafficBlinkersMesh.thinInstanceSetBuffer("matrix", this.trafficBlinkerMatBuf, 16, false);
     this.ambientTrafficBlinkersMesh.thinInstanceCount = this.trafficAgents.length;
+    this.ambientTrafficBrakeMesh.thinInstanceSetBuffer("matrix", this.trafficBrakeMatBuf, 16, false);
+    this.ambientTrafficBrakeMesh.thinInstanceCount = this.trafficAgents.length;
     this.stepTraffic(0);
 
     // -----------------------------------------------------------------------
@@ -1010,7 +1072,14 @@ export class LivingStreetscapeSystem {
       }
       this.tmpMat.copyToArray(this.trafficLampMatBuf, i * 16);
 
-      // Render amber turn-indicator lenses ONLY when blinking on!
+      // Always update rear crimson brake lights (active on yielding/braking/stopped vehicles!)
+      this.tmpPos.set(px, smp.y, pz);
+      this.tmpScale.set(ag.scale[0], ag.scale[1], ag.scale[2]);
+      Quaternion.RotationYawPitchRollToRef(yaw, 0, 0, this.tmpQuat);
+      Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
+      this.tmpMat.copyToArray(this.trafficBrakeMatBuf, i * 16);
+
+      // Render amber LEFT turn-indicator lenses ONLY when blinking on!
       const showBlink = blinkOn && ag.turnIndicator && ag.turnIndicator !== "none";
       if (showBlink) {
         this.tmpScale.set(ag.scale[0], ag.scale[1], ag.scale[2]);
@@ -1025,6 +1094,7 @@ export class LivingStreetscapeSystem {
     this.ambientTrafficMesh.thinInstanceBufferUpdated("matrix");
     this.ambientTrafficLampsMesh.thinInstanceBufferUpdated("matrix");
     this.ambientTrafficBlinkersMesh.thinInstanceBufferUpdated("matrix");
+    this.ambientTrafficBrakeMesh.thinInstanceBufferUpdated("matrix");
     void pEdge;
 
     // Gently stroll CVS entrance customer across the glazed walkway (0 extra draws/mats)

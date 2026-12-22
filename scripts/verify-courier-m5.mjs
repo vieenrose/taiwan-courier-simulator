@@ -210,26 +210,42 @@ try {
   }
 
   // -------------------------------------------------------------------------
-  // PHASE A: Cold-Start Dispatch Lobby (NO `?autostart=1`) -> Capture Still 1!
+  // PHASE A: Cold-Start Dispatch Lobby (NO `?autostart=1`) over golden-hour 池上 vista -> Capture Still 1!
   // -------------------------------------------------------------------------
   await S("Page.navigate", { url: BASE + "?quality=high" });
   await waitFor("!!(window.__tts && window.__tts.courier && window.__tts.courier.m5)", 120000, "cold boot");
   await sleep(900);
   await ev(`(() => {
+    const t = window.__tts; const c = t.courier;
     const st = document.createElement('style');
     st.textContent = '#prompt,#warn,#dockHudMeter,#dockChoiceModal,#toast,#tutorialBanner,#routeAdvisor,#cabHud,#hud,#speedo,#titleScreen,#splash{display:none!important}';
     document.head.appendChild(st);
-    window.__tts.setTimeOfDay(17.35);
-    window.__tts.courier.m4.setClockAndWeather(1040, 'clear', false);
-    window.__tts.courier.m5.setLobbyVisible(true);
+    t.setTimeOfDay(17.35);
+    c.m4.setClockAndWeather(1040, 'clear', false);
+    const lm = c.m4.teleportNearLandmark('chishang_paddies', 12, 0.0, -0.4);
+    const p = lm.center; const ty = lm.truck.y;
+    t.setCamOverride(p.x + 8.5, ty + 4.8, p.z - 25.5, p.x - 3.6, ty + 2.4, p.z + 1.0, 0.90);
+    // Stage realistic persisted career progress (NT$ 16,398, 1 shift, 14,310.5 km, 4/4 tiers)
+    c.m5.resetCareerSave();
+    c.m5.saveCareerDelta({
+      drivenDistanceKm: 24.5,
+      netPayoutNtd: 1398,
+      depotId: 'HUALIEN_MEILUN',
+      reputationDelta: 8,
+      unlockVehicleTiers: ['TIER_2A_BOX_3T5', 'TIER_2B_REEFER_DUAL'],
+      markOnboardingCompleted: false,
+    });
+    c.m5.setLobbyVisible(true);
   })()`);
   const lobbyColdOk = await ev(`window.__tts.courier.m5.getLobbyVisible()`);
   check("Cold-start dispatch lobby visible without ?autostart=1", lobbyColdOk === true);
-  await shot("m5-dispatch-lobby-hub-career-continue.jpg", 700);
+  await shot("m5-dispatch-lobby-hub-career-continue.jpg", 800);
 
-  // Verify lobby selection & onboarding flow transitions
+  // Reset to fresh onboarding state before testing Step 1 -> Step 2 -> skip -> replay transitions
   const obFlow = await ev(`(() => {
     const m5 = window.__tts.courier.m5;
+    m5.resetCareerSave();
+    m5.setLobbyVisible(true);
     const s0 = m5.getOnboardingState();
     m5.launchLobbySelection({ mode: 'continue' });
     const s1 = m5.getOnboardingState();
@@ -316,12 +332,13 @@ try {
   check("hudGamepadCameraPromptFormatted (R3 1P/3P / RS 1P/3P / V 1P/3P)", gpCheck.psOk && gpCheck.xbOk && gpCheck.kbOk, `ps=${gpCheck.psOk},xb=${gpCheck.xbOk},kb=${gpCheck.kbOk}`);
 
   // -------------------------------------------------------------------------
-  // STILL 2: m5-t1-1p-cockpit-live-gps-bevels-rain.jpg (Live 1P GPS + wipers + RTT)
+  // STILL 2: m5-t1-1p-cockpit-live-gps-bevels-rain.jpg (Live 1P GPS + ODO 14311 + wipers + RTT + oncoming headlamps)
   // -------------------------------------------------------------------------
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     c.m5.clearNotice();
     c.m5.skipOnboarding();
+    c.m5.saveCareerDelta({ drivenDistanceKm: 25.0, netPayoutNtd: 0, depotId: 'HUALIEN_MEILUN', reputationDelta: 0 });
     c.clearMissionOverrides();
     c.activateMissionM2('M2_TA11_COASTAL_WAVE', 20261222);
     c.m3Career.setCrosswindSurge(true);
@@ -333,11 +350,11 @@ try {
     t.setTimeOfDay(14.0);
     t.setWeatherState('rain', true);
     t.setWetness(1);
-    t.teleportToEdge('e_ta11_yanliao_fengbin', 0.40, 1);
+    t.teleportToEdge('e_ta11_yanliao_fengbin', 0.45, 1);
     t.debugSetSim({ speedKmh: 52, handbrake: false, fatigue: 0, dmg: 0 });
-    c.m3Career.stageOncomingHero('e_ta11_yanliao_fengbin', 38.0);
+    c.m3Career.stageOncomingHero('e_ta11_yanliao_fengbin', 36.0);
     c.m4.forceWiperMidSweep('high', 0.86);
-    c.m5.recomputeNav(['FENGBIN_COAST', 'CHENGGONG_HARBOR'], { x: 1460, z: -6500 });
+    c.m5.recomputeNav(undefined, undefined, true);
     t.clearCamOverride();
   })()`);
   // Verify live GPS turn-by-turn monotonic countdown along coastal corridor
@@ -346,9 +363,11 @@ try {
     const g1 = c.m5.recomputeNav(['FENGBIN_COAST', 'CHENGGONG_HARBOR'], { x: 1460, z: -6500 }, true);
     const g2 = c.m5.recomputeNav(['FENGBIN_COAST', 'CHENGGONG_HARBOR'], { x: 1472, z: -9200 }, true);
     const gExact = c.m5.recomputeNav(['FENGBIN_COAST', 'CHENGGONG_HARBOR'], { x: 1460, z: -11080 }, true);
+    // Restore live projected on-route state for screenshot capture!
+    c.m5.recomputeNav(undefined, undefined, true);
     return { distBefore: g1?.distanceRemainingM ?? -1, distAfter: g2?.distanceRemainingM ?? -1, footerY: g2?.minimapFooterMarginTopY ?? 1, onRoute: !gExact?.isOffRoute, exactDev: gExact?.lateralDeviationM ?? 999 };
   })()`);
-  await shot("m5-t1-1p-cockpit-live-gps-bevels-rain.jpg", 800);
+  await shot("m5-t1-1p-cockpit-live-gps-bevels-rain.jpg", 850);
   check("liveGpsTurnDistanceDecreasesOnDrive === true", gpsCheck.distAfter > 0 && gpsCheck.distAfter < gpsCheck.distBefore, `${gpsCheck.distBefore.toFixed(1)}m -> ${gpsCheck.distAfter.toFixed(1)}m`);
   check("GPS minimap footer margin cleanly separated", gpsCheck.footerY <= 0.84, `y=${gpsCheck.footerY}`);
   check("GPS reports on-route when aligned with corridor", gpsCheck.onRoute === true, `dev=${gpsCheck.exactDev}m`);
@@ -364,7 +383,7 @@ try {
   // -------------------------------------------------------------------------
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
-    c.m5.replayOnboarding();
+    c.m5.skipOnboarding();
     c.clearMissionOverrides();
     c.m4.setPerspective('chase_3p');
     c.setFleetTier('TIER_1_COMPACT_VAN');
@@ -420,23 +439,25 @@ try {
   // -------------------------------------------------------------------------
   const trafficCheck = await ev(`(() => {
     const t = window.__tts; const c = t.courier;
+    c.m5.skipOnboarding();
     c.clearMissionOverrides();
     t.setTimeOfDay(15.0);
     c.m4.setClockAndWeather(900, 'clear', false);
     c.setFleetTier('TIER_1_COMPACT_VAN');
-    t.teleportToEdge('e_ta9_guangfu_ruisui', 0.35, 1);
+    t.teleportToEdge('e_ta9_guangfu_ruisui', 0.72, 1);
     t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
     t.truck.physics.blinker = 'hazard';
     t.truck.physics.blinkerFlashOn = true;
     t.truck.updateLightsAndSignals(0);
-    const staged = c.m5.stageTrafficBehindStoppedPlayer('e_ta9_guangfu_ruisui', 11.5);
+    const staged = c.m5.stageTrafficBehindStoppedPlayer('e_ta9_guangfu_ruisui', 11.2);
+    c.m5.recomputeNav(undefined, undefined, true);
     const audit = c.m5.getTrafficBrainAudit();
     const tr = t.truck;
     const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
     t.setCamOverride(
-      tr.x - fx * 19.5 + rx * 6.5, tr.y + 4.4, tr.z - fz * 19.5 + rz * 6.5,
-      tr.x - fx * 4.5, tr.y + 1.2, tr.z - fz * 4.5,
-      0.92,
+      tr.x - fx * 18.2 - rx * 4.6, tr.y + 3.1, tr.z - fz * 18.2 - rz * 4.6,
+      tr.x - fx * 5.0 + rx * 0.4, tr.y + 1.15, tr.z - fz * 5.0 + rz * 0.4,
+      0.86,
     );
     return { staged, audit };
   })()`);
@@ -484,6 +505,7 @@ try {
     const t = window.__tts; const c = t.courier;
     c.setHazard(false);
     c.m5.skipOnboarding();
+    c.m4.forceGamepadProfile('dualsense');
     c.forceInCab();
     t.setTimeOfDay(20.5);
     c.m4.setClockAndWeather(1230, 'overcast', false);
@@ -495,6 +517,7 @@ try {
     t.truck.updateLightsAndSignals(0);
     c.evaluateTunnelCheck(true, 46, true, false);
     c.m3Career.syncTunnelBeamNow(true);
+    c.m5.recomputeNav(undefined, undefined, true);
     c.setManifestCollapsed(true);
     const tr = t.truck;
     const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
@@ -515,11 +538,13 @@ try {
     const t = window.__tts; const c = t.courier;
     c.m3Career.syncTunnelBeamNow(false);
     c.m5.resetCareerSave();
+    c.m3Career.resetCareer('HUALIEN_MEILUN', 120, 15000);
+    c.m3Career.startShift({ depotId: 'HUALIEN_MEILUN', destinationDepotId: 'YULI_ZHONGSHAN', carrierId: 'lynx_home', plannedStops: 4, initialCargoKg: 28, initialCargoSlots: 2 });
     c.m4.setClockAndWeather(1215, 'clear', false);
     c.teleportToStop(6);
     t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
     c.m3Career.completeCodHandoff('STOP-M5-01', 1350, 100, 4, 1);
-    c.m3Career.remitCod(1440);
+    c.m3Career.remitCod(c.m3Career.state().codPouch.expectedRemittanceNtd);
     c.m3Career.showCareerSettlement();
     const saved = c.m5.getCareerSaveState().payload;
     const text = document.getElementById("courierSettlementSheet")?.textContent ?? "";

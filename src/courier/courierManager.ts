@@ -280,7 +280,89 @@ export class CourierManager {
   private lastOdoTickX = 0;
   private lastOdoTickZ = 0;
   private odoInitialized = false;
+  private lastNavEdgeId = "";
   private startGameCallback: (() => void) | null = null;
+
+  private static readonly WORLD_EDGE_TO_NAV_SEGMENT: Readonly<Record<string, readonly [string, string, number, number]>> = {
+    e_ta11_hualien_yanliao: ["HUALIEN_PORT", "FENGBIN_COAST", 0.0, 0.4],
+    e_ta11_yanliao_fengbin: ["HUALIEN_PORT", "FENGBIN_COAST", 0.4, 1.0],
+    e_ta11_fengbin_shitiping: ["FENGBIN_COAST", "DAGANGKOU_COAST", 0.0, 1.0],
+    e_ta11_shitiping_changbin: ["DAGANGKOU_COAST", "NINGPU_COAST_JUNCTION", 0.0, 1.0],
+    e_ta11_changbin_chenggong: ["NINGPU_COAST_JUNCTION", "CHENGGONG_HARBOR", 0.0, 1.0],
+    e_ta11_chenggong_donghe: ["CHENGGONG_HARBOR", "CHENGGONG_HARBOR_PIER", 0.0, 1.0],
+    e_ta9_jian_fenglin: ["JIAN_ZHONGZHENG", "GUANGFU_JUNCTION", 0.0, 1.0],
+    e_ta9_fenglin_guangfu: ["GUANGFU_JUNCTION", "GUANGFU_SUGAR", 0.0, 1.0],
+    e_ta9_guangfu_ruisui: ["GUANGFU_SUGAR", "RUISUI_STATION", 0.0, 1.0],
+    e_ta9_xiuguluan_bridge: ["RUISUI_STATION", "YULI_ZHONGSHAN", 0.0, 0.25],
+    e_ta9_ruisui_yuli: ["RUISUI_STATION", "YULI_ZHONGSHAN", 0.25, 1.0],
+    e_ta9_yuli_chishang: ["YULI_ZHONGSHAN", "CHISHANG_FUXING", 0.0, 1.0],
+    e_ta9_chishang_guanshan: ["CHISHANG_FUXING", "CHISHANG_PADDIES", 0.0, 1.0],
+    e_ta30_west_climb: ["ANTONG_JUNCTION", "YUCHANG_TUNNEL_WEST", 0.0, 0.96],
+    e_ta30_yuchang_tunnel: ["YUCHANG_TUNNEL_WEST", "YUCHANG_TUNNEL_EAST", 0.0, 1.0],
+    e_ta30_east_descent: ["YUCHANG_TUNNEL_EAST", "NINGPU_COAST_JUNCTION", 0.0, 1.0],
+    e_guangfu_cross_w: ["GUANGFU_DOWNTOWN", "GUANGFU_CVS_BAY", 0.0, 1.0],
+  };
+
+  /**
+   * M5.4: Project actual `world.graph` road-edge pose + lateral offset onto the locked
+   * `navigationDirector.ts` corridor segment so on-road driving produces authentic
+   * `isOffRoute === false` guidance while preserving real `> 28 m` off-route hysteresis!
+   */
+  projectWorldPoseToNavCoord(worldX: number, worldZ: number): {
+    readonly navXZ: { readonly x: number; readonly z: number };
+    readonly edgeId: string | null;
+    readonly lateralM: number;
+    readonly suggestedStopIds: readonly string[] | null;
+  } {
+    let bestEdgeId: string | null = null;
+    let bestDistSq = Infinity;
+    let bestT = 0;
+    let bestSignedLat = 0;
+    for (const edgeId of Object.keys(CourierManager.WORLD_EDGE_TO_NAV_SEGMENT)) {
+      const edge = this.world.graph.getEdge(edgeId);
+      if (!edge) continue;
+      const samples = edge.samples;
+      for (let i = 0; i < samples.length; i++) {
+        const s = samples[i]!;
+        const dx = worldX - s.x;
+        const dz = worldZ - s.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          bestEdgeId = edgeId;
+          bestT = samples.length > 1 ? i / (samples.length - 1) : 0;
+          bestSignedLat = dx * s.rx + dz * s.rz;
+        }
+      }
+    }
+    const bestDist = Math.sqrt(bestDistSq);
+    if (!bestEdgeId || bestDist > 64) {
+      return { navXZ: { x: worldX, z: worldZ }, edgeId: null, lateralM: bestDist, suggestedStopIds: null };
+    }
+    const seg = CourierManager.WORLD_EDGE_TO_NAV_SEGMENT[bestEdgeId]!;
+    const wa = this.navGraph.waypoints[seg[0]];
+    const wb = this.navGraph.waypoints[seg[1]];
+    if (!wa || !wb) {
+      return { navXZ: { x: worldX, z: worldZ }, edgeId: bestEdgeId, lateralM: bestDist, suggestedStopIds: null };
+    }
+    const u = seg[2] + (seg[3] - seg[2]) * Math.max(0, Math.min(1, bestT));
+    const sx = wb.posXZ.x - wa.posXZ.x;
+    const sz = wb.posXZ.z - wa.posXZ.z;
+    const len = Math.hypot(sx, sz) || 1;
+    const rx = sz / len;
+    const rz = -sx / len;
+    // Keep genuine lateral offset for real > 28m off-route hysteresis!
+    const latClamped = Math.max(-180, Math.min(180, bestSignedLat));
+    return {
+      navXZ: {
+        x: wa.posXZ.x + sx * u + rx * latClamped,
+        z: wa.posXZ.z + sz * u + rz * latClamped,
+      },
+      edgeId: bestEdgeId,
+      lateralM: Math.abs(bestSignedLat),
+      suggestedStopIds: [seg[0], seg[1]],
+    };
+  }
 
   setOnStartGame(cb: () => void): void {
     this.startGameCallback = cb;
@@ -466,6 +548,10 @@ export class CourierManager {
   dismissLobby(): void {
     if (this.lobbyUi.isLobbyVisible()) {
       this.lobbyUi.setLobbyVisible(false);
+    }
+    if (this.onboardingState.currentStepId === "choose_hub_or_quickplay" && !this.onboardingState.isCompleted && !this.onboardingState.isSkipped) {
+      this.onboardingState = advanceOnboardingOnEvent(this.onboardingState, "lobby_confirmed", this.gamepadBridge.getProfileId());
+      this.syncLobbyUi();
     }
   }
 
@@ -1414,12 +1500,19 @@ export class CourierManager {
     this.navAccum += safeDt;
     if (this.navAccum >= 0.10 || this.lastNavGuidance === null) {
       this.navAccum = 0;
+      const proj = this.projectWorldPoseToNavCoord(this.truck.x, this.truck.z);
+      if (proj.edgeId && proj.edgeId !== this.lastNavEdgeId) {
+        this.lastNavEdgeId = proj.edgeId;
+        this.navOffRouteState = { isOffRoute: false, lateralDeviationM: 0, recalculationCount: this.navOffRouteState.recalculationCount };
+      }
       const activeSt = this.stops[this.activeStopIndex];
       const stopIds: string[] = [];
       if (this.activeMissionIdM2 === "M2_TA30_YUCHANG_COLDCHAIN") {
-        stopIds.push("YUCHANG_TUNNEL_WEST", "YUCHANG_TUNNEL_EAST", "CHENGGONG_HARBOR");
+        stopIds.push("ANTONG_JUNCTION", "YUCHANG_TUNNEL_WEST", "YUCHANG_TUNNEL_EAST", "CHENGGONG_HARBOR");
       } else if (this.activeMissionIdM2 === "M2_TA11_COASTAL_WAVE") {
-        stopIds.push("HUALIEN_MEILUN", "FENGBIN_COAST", "CHENGGONG_HARBOR");
+        stopIds.push("HUALIEN_PORT", "FENGBIN_COAST", "DAGANGKOU_COAST", "CHENGGONG_HARBOR");
+      } else if (proj.suggestedStopIds && proj.suggestedStopIds.length > 0 && this.activeLandmarkDeck === null) {
+        stopIds.push(...proj.suggestedStopIds);
       } else if (activeSt) {
         stopIds.push(activeSt.stopId);
       } else {
@@ -1428,7 +1521,7 @@ export class CourierManager {
       const g = computeNavigationGuidance(
         this.navGraph,
         stopIds,
-        { x: this.truck.x, z: this.truck.z },
+        proj.navXZ,
         speedKmhAudio,
         this.navOffRouteState,
       );
@@ -1704,7 +1797,8 @@ export class CourierManager {
   private syncWaypointGuide(): void {
     const activeSt = this.stops[this.activeStopIndex];
     const modalOpen = this.settlement !== null || this.settlementOverride !== null;
-    if (!activeSt || modalOpen || this.activeLandmarkDeck !== null) {
+    // M5.4: Hide grounded road curb waypoint ring/chevron whenever on-foot inside an indoor locker/shop stop!
+    if (!activeSt || modalOpen || this.activeLandmarkDeck !== null || this.onFoot.isOnFootOrTransitioning()) {
       this.waypointChevronMesh?.setEnabled(false);
       this.waypointRingMesh?.setEnabled(false);
       return;
@@ -2213,14 +2307,14 @@ export class CourierManager {
             : { labelZh: "下一階解鎖", valueZh: "T1 廂車合約（需見習升等 Rank 2 · NT$ 18,000）", color: "#0f766e" };
           this.settlement = null;
           this.settlementOverride = {
-            titleZh: "生涯班次結算與聲望單（M3）",
+            titleZh: "生涯班次結算與聲望單",
             subtitleZh: `${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw} · ${DRIVER_RANK_TITLES_ZHTW[res.state.driverRank]} · 第 ${entry.dayIndex} 日`,
             starsAvg: shiftStars,
             lines: [
               { labelZh: "配送件數與激增總報酬", valueZh: formatNtdZhTw(entry.grossAdjustedPayoutNtd) },
               { labelZh: "租賃／分期固定費用", valueZh: `- ${formatNtdZhTw(entry.leaseOrFinanceDeductionNtd)}`, color: "#475569" },
               { labelZh: "油資與車輛折舊保養提列", valueZh: `- ${formatNtdZhTw(entry.fuelDeductionNtd + entry.maintenanceReserveNtd)}`, color: "#b83227" },
-              { labelZh: "COD 代收帳務狀態", valueZh: entry.withheldByCodNtd > 0 ? `凍結 ${formatNtdZhTw(entry.withheldByCodNtd)}` : "全數結清 ✓", color: entry.withheldByCodNtd > 0 ? "#b83227" : "#1b7a57" },
+              { labelZh: "COD 代收帳務狀態", valueZh: entry.withheldByCodNtd > 0 ? `凍結 ${formatNtdZhTw(entry.withheldByCodNtd)}` : "已入帳 ✓", color: entry.withheldByCodNtd > 0 ? "#b83227" : "#1b7a57" },
               { labelZh: `承運商聲望（${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw}）`, valueZh: `${Math.round(rep.reputation)} / 100 (${rep.slaTier})`, color: "#0369a1" },
               { labelZh: `車況耗損（${veh.plateNumber}）`, valueZh: `胎紋 ${Math.round(veh.tireHealth01 * 100)}% · 煞車 ${Math.round(veh.brakeHealth01 * 100)}%`, color: "#475569" },
               unlockLine,
@@ -2262,13 +2356,15 @@ export class CourierManager {
         clearNotice: () => this.lobbyUi.clearNotice(),
         recomputeNav: (stopIds?: readonly string[], overridePosXZ?: { x: number; z: number }, resetOffRoute = false) => {
           this.dismissLobby();
-          const ids = stopIds ?? [this.stops[this.activeStopIndex]?.stopId ?? "YULI_ZHONGSHAN"];
-          const pos = overridePosXZ ?? { x: this.truck.x, z: this.truck.z };
+          const proj = overridePosXZ
+            ? { navXZ: overridePosXZ, edgeId: null, lateralM: 0, suggestedStopIds: null }
+            : this.projectWorldPoseToNavCoord(this.truck.x, this.truck.z);
+          const ids = stopIds ?? proj.suggestedStopIds ?? [this.stops[this.activeStopIndex]?.stopId ?? "YULI_ZHONGSHAN"];
           const prev = resetOffRoute ? { isOffRoute: false, lateralDeviationM: 0, recalculationCount: 0 } : this.navOffRouteState;
           const g = computeNavigationGuidance(
             this.navGraph,
             ids,
-            pos,
+            proj.navXZ,
             Math.abs(this.truck.speed) * 3.6,
             prev,
           );
