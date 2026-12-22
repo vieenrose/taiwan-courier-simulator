@@ -332,19 +332,19 @@ function paintCabClusterTile(
   paintDial(ctx, 382, 144, 78, "6000", "RPM", rpmDeg, "#F97316");
 
   ctx.fillStyle = "#111C28";
-  ctx.fillRect(218, 78, 76, 100);
+  ctx.fillRect(218, 70, 76, 90);
   ctx.strokeStyle = "#38BDF8";
   ctx.lineWidth = 2;
-  ctx.strokeRect(218, 78, 76, 100);
+  ctx.strokeRect(218, 70, 76, 90);
   ctx.fillStyle = "#6FE6BC";
   ctx.font = "bold 26px monospace";
-  ctx.fillText(gearLabel, 256, 112);
+  ctx.fillText(gearLabel, 256, 99);
   ctx.fillStyle = "#F8FAFC";
   ctx.font = "bold 16px monospace";
-  ctx.fillText(`${Math.round(clampedSpd)}`, 256, 139);
-  ctx.fillStyle = "#94A3B8";
+  ctx.fillText(`${Math.round(clampedSpd)}`, 256, 124);
+  ctx.fillStyle = "#CBD5E1";
   ctx.font = "bold 12px monospace";
-  ctx.fillText("FUEL 78%", 256, 166);
+  ctx.fillText("FUEL 78%", 256, 148);
   ctx.restore();
 }
 

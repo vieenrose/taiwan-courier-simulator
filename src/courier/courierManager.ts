@@ -3036,13 +3036,11 @@ export class CourierManager {
           let cockpitFuelLabelClearOfSteeringRim = false;
           if (rig) {
             // Cluster box: center y=-0.120, height=0.19 -> bottom y=-0.215, top y=-0.025 (canvas y=0..256)
-            // FUEL 78% drawn at canvas y=166 (bottom ~168) -> world local y = -0.025 - (168/256)*0.19 = -0.1497
-            // Steering wheel pivot: y=-0.285, rim radius 0.17+0.017=0.187 tilted -0.42 rad -> rim top y = -0.285 + 0.187*cos(0.42) = -0.114
-            //Wait! Check projected screen clearance from eye (0, 0, -0.08 or eyeOffsetLocal):
-            // Let's measure ACTUAL eye-to-cluster vs eye-to-rim ray angle!
-            const clusterBottomY = -0.025 - (168 / 256) * 0.19;
+            // M6.4b: FUEL 78% drawn at canvas y=148 (bottom ~150) inside compact LCD box y=70..160
+            // Steering wheel pivot: y=-0.288, rim radius 0.17+0.017=0.187 tilted -0.42 rad
+            const clusterBottomY = -0.025 - (150 / 256) * 0.19;
             const clusterZ = 0.49;
-            const rimTopY = -0.285 + (0.17 + 0.017) * Math.cos(0.42);
+            const rimTopY = -0.288 + (0.17 + 0.017) * Math.cos(0.42);
             const rimZ = 0.42 - (0.17 + 0.017) * Math.sin(0.42);
             // Eye is near (0, +0.12, 0.0) in cab1pRoot local space (`eyeOffsetLocal.y - 0.12`)
             const eyeY = 0.12;
