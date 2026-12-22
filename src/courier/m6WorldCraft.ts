@@ -375,14 +375,18 @@ export class M6WorldCraftSystem {
       const sigBox = vtx(MeshBuilder.CreateBox("m6_sigBox", { width: 0.46, height: 1.24, depth: 0.34 }, this.scene), "#0F172A");
       sigBox.position.set(3.25, 3.1, -2.2);
       rwParts.push(sigBox);
-      // Speedcam post & twin-lens housing box staggered further down shoulder (~17 m from signal!)
+      // Speedcam post & twin-lens housing box staggered further down shoulder (+0.5m right clear of signal lamp!)
       const scBox = vtx(MeshBuilder.CreateBox("m6_scCamHead", { width: 0.62, height: 0.92, depth: 0.48 }, this.scene), "#E2E8F0");
-      scBox.position.set(4.55, 4.45, speedcamAheadM - aheadM);
+      scBox.position.set(5.05, 4.45, speedcamAheadM - aheadM);
       rwParts.push(scBox);
       const scLens = vtx(MeshBuilder.CreateCylinder("m6_scLens", { diameter: 0.24, height: 0.14, tessellation: 10 }, this.scene), "#0F172A");
       scLens.rotation.x = Math.PI / 2;
-      scLens.position.set(4.55, 4.55, speedcamAheadM - aheadM - 0.26);
+      scLens.position.set(5.05, 4.55, speedcamAheadM - aheadM - 0.26);
       rwParts.push(scLens);
+      // Dedicated shoulder post for advance `前方 250m 測速照相` plaque (20m upstream of roadwork signal!)
+      const scWarnPost = vtx(MeshBuilder.CreateCylinder("m6_scWarnPost", { diameter: 0.12, height: 2.6, tessellation: 8 }, this.scene), "#475569");
+      scWarnPost.position.set(4.85, 1.3, -22.2);
+      rwParts.push(scWarnPost);
       // Overhead MOTC green sign gantry steel arch spanning road cleanly!
       for (const sx of [-5.2, 5.2] as const) {
         const leg = vtx(MeshBuilder.CreateCylinder(`m6_gLeg_${sx}`, { diameter: 0.32, height: 6.8, tessellation: 8 }, this.scene), "#64748B");
@@ -399,15 +403,15 @@ export class M6WorldCraftSystem {
       // Crisp Traditional Chinese signboards merged into 1 draw (`m6_signAtlasMat`)!
       const sParts: Mesh[] = [];
       const rwSign = MeshBuilder.CreateBox("m6_rwSign", { width: 2.35, height: 0.78, depth: 0.08 }, this.scene);
-      rwSign.position.set(2.85, 2.02, -2.0);
+      rwSign.position.set(2.85, 2.02, -2.45);
       applyUvRect(rwSign, 0.502, 0.998, 1 - 318 / 512, 1 - 162 / 512, true);
       sParts.push(rwSign);
       const scSign = MeshBuilder.CreateBox("m6_scWarnSign", { width: 2.2, height: 0.74, depth: 0.08 }, this.scene);
-      scSign.position.set(4.75, 2.45, speedcamAheadM - aheadM - 0.25);
+      scSign.position.set(4.85, 2.45, -22.28);
       applyUvRect(scSign, 0.002, 0.498, 1 - 318 / 512, 1 - 162 / 512, true);
       sParts.push(scSign);
       const scPoleStriped = MeshBuilder.CreateBox("m6_scPoleStr", { width: 0.24, height: 4.1, depth: 0.24 }, this.scene);
-      scPoleStriped.position.set(4.55, 2.05, speedcamAheadM - aheadM);
+      scPoleStriped.position.set(5.05, 2.05, speedcamAheadM - aheadM);
       applyUvRect(scPoleStriped, 0.502, 0.998, 1 - 510 / 512, 1 - 322 / 512, false);
       sParts.push(scPoleStriped);
       const ovSign = MeshBuilder.CreateBox("m6_overheadSign", { width: 6.4, height: 2.0, depth: 0.14 }, this.scene);
@@ -442,7 +446,7 @@ export class M6WorldCraftSystem {
 
       // Additive speedcam camera flash burst plane (`m6_additiveBeamMat`, +0 extra mats!)
       const flash = MeshBuilder.CreatePlane("m6_scFlashBurst", { width: 3.6, height: 3.6 }, this.scene);
-      flash.position.set(4.55, 4.5, speedcamAheadM - aheadM - 0.5);
+      flash.position.set(5.05, 4.5, speedcamAheadM - aheadM - 0.5);
       flash.material = beamMat;
       flash.parent = rNode;
       flash.isPickable = false;
@@ -466,7 +470,7 @@ export class M6WorldCraftSystem {
   }
 
   /** Place safe-parody `東油加油站` (`east_oil`) roadside pit-stop canopy + pump islands! */
-  stageEastOilStationAt(world: World, edgeId: string, frac = 0.55): { x: number; y: number; z: number; yaw: number; gradePitch: number } | null {
+  stageEastOilStationAt(world: World, edgeId: string, frac = 0.60): { x: number; y: number; z: number; yaw: number; gradePitch: number } | null {
     const edge = world.graph.getEdge(edgeId);
     if (!edge) return null;
     const smp = world.graph.sampleEdgeAtS(edge, edge.length * frac);

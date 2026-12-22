@@ -258,11 +258,13 @@ try {
       legacyHidden: (!ss || getComputedStyle(ss).display === 'none') && (!so || getComputedStyle(so).display === 'none'),
       hasEastOil: lobbyTxt.includes('東油加油站'),
       hasV2Badge: lobbyTxt.includes('tts.courier.career.v2'),
+      hasOdoBaselineLabel: lobbyTxt.includes('（含車隊移交里程）'),
     };
   })()`);
   check("Cold-start dispatch lobby visible without ?autostart=1", lobbyCheck.visible === true);
   check("legacyStartOverlayHiddenInLobby === true", lobbyCheck.legacyHidden === true);
   check("Dispatch lobby workshop tab shows 東油加油站 & v2 key", lobbyCheck.hasEastOil && lobbyCheck.hasV2Badge);
+  check("odometerBaselineLabelPresent === true", lobbyCheck.hasOdoBaselineLabel === true);
   await shot("m6-dispatch-lobby-clean-vista-workshop.jpg", 850);
 
   // Test onboarding + Tour/Controls persistence + workshop wallet deduction before reload test
@@ -432,11 +434,14 @@ try {
     const g1 = c.m5.recomputeNav(['FENGBIN_COAST', 'CHENGGONG_HARBOR'], { x: 1460, z: -6500 }, true);
     const g2 = c.m5.recomputeNav(['FENGBIN_COAST', 'CHENGGONG_HARBOR'], { x: 1472, z: -9200 }, true);
     c.m5.recomputeNav(undefined, undefined, true);
-    return { cp, eta, domEta, distBefore: g1?.distanceRemainingM ?? -1, distAfter: g2?.distanceRemainingM ?? -1, footerY: g2?.minimapFooterMarginTopY ?? 1 };
+    const pillEl = document.getElementById('courierDrivingPill');
+    const drivingPillHiddenIn1p = !pillEl || getComputedStyle(pillEl).display === 'none';
+    return { cp, eta, domEta, drivingPillHiddenIn1p, distBefore: g1?.distanceRemainingM ?? -1, distAfter: g2?.distanceRemainingM ?? -1, footerY: g2?.minimapFooterMarginTopY ?? 1 };
   })()`);
   check("liveGpsTurnDistanceDecreasesOnDrive === true", s2Aud.distAfter > 0 && s2Aud.distAfter < s2Aud.distBefore);
   check("GPS minimap footer margin cleanly separated", s2Aud.footerY <= 0.84);
   check("Math.abs(hudEtaSeconds - cabGpsEtaSeconds) <= 1 (0s pixel delta)", Math.abs(s2Aud.eta.hudEtaSeconds - s2Aud.eta.cabGpsEtaSeconds) <= 1 && Math.abs(s2Aud.domEta - s2Aud.eta.cabGpsEtaSeconds) <= 1, `hud=${s2Aud.eta.hudEtaSeconds}s, dom=${s2Aud.domEta}s, cab=${s2Aud.eta.cabGpsEtaSeconds}s`);
+  check("drivingPillHiddenIn1p === true", s2Aud.drivingPillHiddenIn1p === true);
   check("cockpitFuelLabelClearOfSteeringRim === true", s2Aud.cp.cockpitFuelLabelClearOfSteeringRim === true);
   check("cockpit1pInteriorVisible === true (T1)", s2Aud.cp.cockpit1pInteriorVisible === true);
   check("cockpitWiperSweepDeltaRad > 0.8", s2Aud.cp.cockpitWiperSweepDeltaRad > 0.8);
@@ -465,7 +470,7 @@ try {
     t.truck.physics.lightsOn = true;
     t.truck.updateLightsAndSignals(0);
     const p = lm.center; const ty = lm.truck.y;
-    t.setCamOverride(p.x - 16.0, ty + 11.2, p.z - 25.5, p.x + 8.5, ty + 9.2, p.z + 15.0, 0.96);
+    t.setCamOverride(p.x - 14.0, ty + 11.4, p.z - 30.5, p.x + 10.5, ty + 9.2, p.z + 15.0, 0.96);
   })()`);
   await shot("m6-hualien-port-dusk-volumetric-beacon-beam.jpg", 950);
   const hpBeacon = await ev(`window.__tts.courier.m4.getHualienBeaconStatus()`);
@@ -583,7 +588,7 @@ try {
     t.setTimeOfDay(16.0);
     c.m4.setClockAndWeather(960, 'clear', false);
     c.setFleetTier('TIER_1_COMPACT_VAN');
-    const eo = c.m6.stageEastOilStation('e_ta9_guangfu_ruisui', 0.55);
+    const eo = c.m6.stageEastOilStation('e_ta9_guangfu_ruisui', 0.60);
     c.m6.setWearForTest('TIER_1_COMPACT_VAN', 0.45, 0.52, 0.58);
     const wetMultWorn = c.m6.getWetBrakingMultiplier(true);
     const walletBefore = c.m6.getCareerV2State().payload.walletNtd;
@@ -594,12 +599,24 @@ try {
     // Re-trigger 東油加油站 service toast so pit-stop confirmation card displays cleanly in Still 6!
     c.m6.setWearForTest('TIER_1_COMPACT_VAN', 0.99, 0.99, 0.99);
     c.m6.serviceAtEastOil({ refuelToFull: true, replaceTires: true, replaceBrakePads: true });
-    // Clear any nearby ambient WP16 bus/traffic out of foreground camera sightline!
+    // Clear any nearby ambient WP16 bus/dump-truck/traffic out of foreground camera sightline!
     const scene = t.truck.tractorRoot.getScene();
+    const isTrafficMesh = (n) =>
+      n.startsWith('traffic_') ||
+      n.startsWith('aiBody_') ||
+      n.startsWith('aiTrim_') ||
+      n === 'aiHeadlightMaster' ||
+      n === 'aiTailLightMaster' ||
+      n === 'aiBrakeLightMaster' ||
+      n === 'aiTurnSignalMaster' ||
+      n === 'contactShadow_trafficBlobs' ||
+      n === 'm3_ambientTraffic' ||
+      n === 'm4_ambientTrafficHeadlamps' ||
+      n === 'm5_ambientTrafficBrakeLights' ||
+      n === 'm5_ambientTrafficBlinkers';
+    window.__m6IsTrafficMesh = isTrafficMesh;
     for (const m of scene.meshes) {
-      if (m.name.startsWith('traffic_') || m.name === 'm3_ambientTraffic' || m.name === 'm4_ambientTrafficHeadlamps' || m.name === 'm5_ambientTrafficBrakeLights' || m.name === 'm5_ambientTrafficBlinkers') {
-        m.setEnabled(false);
-      }
+      if (isTrafficMesh(m.name)) m.setEnabled(false);
     }
     // Position van neatly & flush in the open road-side drive-through fuel lane (local x = -2.85, clear of pumps & pillars!)
     const lx = eo.x - Math.cos(eo.yaw) * 2.85, lz = eo.z + Math.sin(eo.yaw) * 2.85;
@@ -633,7 +650,7 @@ try {
     };
   })()`);
   await shot("m6-service-pitstop-refuel-and-tire-maintenance.jpg", 900);
-  await ev(`(() => { if (window.__m6OrigGh) { window.__tts.world.getGroundHeight = window.__m6OrigGh; delete window.__m6OrigGh; } for (const m of window.__tts.truck.tractorRoot.getScene().meshes) { if (m.name.startsWith('traffic_') || m.name === 'm3_ambientTraffic' || m.name === 'm4_ambientTrafficHeadlamps' || m.name === 'm5_ambientTrafficBrakeLights' || m.name === 'm5_ambientTrafficBlinkers') m.setEnabled(true); } })()`);
+  await ev(`(() => { if (window.__m6OrigGh) { window.__tts.world.getGroundHeight = window.__m6OrigGh; delete window.__m6OrigGh; } const isT = window.__m6IsTrafficMesh; for (const m of window.__tts.truck.tractorRoot.getScene().meshes) { if (isT ? isT(m.name) : m.name.startsWith('traffic_')) m.setEnabled(true); } delete window.__m6IsTrafficMesh; })()`);
   check("東油加油站 pit-stop refuel/service deducts exact NTD & improves wet braking", pitCheck.svcOk && pitCheck.wetImproved && pitCheck.station === "east_oil");
   check("Bluetooth ring scanner upgrade shortens scan 0.30s -> 0.12s", pitCheck.upgOk === true);
   const upgMirror = await ev(`(() => {
@@ -706,12 +723,17 @@ try {
     const netNtd = Number(settleEl?.dataset.netNtd ?? NaN);
     const discrepancyNtd = Number(settleEl?.dataset.discrepancyNtd ?? NaN);
     const v2 = c.m6.getCareerV2State().payload;
+    const starMatch = text.match(/(\\d+\\.\\d{2})\\s*\\/\\s*5\\.0/);
+    const displayedStars = starMatch ? Number(starMatch[1]) : NaN;
+    const hasPenaltyLine = text.includes('違約／未完成站點扣款') || text.includes('路邊違停罰單扣除');
     return {
       scrim: c.m3Audits().modalScrimCoversManifestAndPda,
       contradiction: c.hasHudStateContradiction(),
       pitch: Math.abs(t.truck.physics.pitch),
       roll: Math.abs(t.truck.physics.roll),
       badgeV2: text.includes("tts.courier.career.v2"),
+      starRatingCappedOnPenalty: hasPenaltyLine && Number.isFinite(displayedStars) && displayedStars <= 4.5,
+      displayedStars,
       doubleEntryOk: Number.isFinite(grossNtd) && grossNtd - deductionsNtd === netNtd && discrepancyNtd === 0,
       grossNtd, deductionsNtd, netNtd, discrepancyNtd,
       wallet: v2.walletNtd,
@@ -727,6 +749,7 @@ try {
   check("hasHudStateContradiction() === false", modalOk.contradiction === false);
   check("Settlement parked truck level (0.0000 / 0.0000)", modalOk.pitch < 0.0001 && modalOk.roll < 0.0001);
   check("settlementLedgerDoubleEntryExact (disc === 0)", modalOk.doubleEntryOk === true, `${modalOk.grossNtd} - ${modalOk.deductionsNtd} = ${modalOk.netNtd}`);
+  check("starRatingCappedOnPenalty === true", modalOk.starRatingCappedOnPenalty === true, `stars=${modalOk.displayedStars}`);
   check("Settlement modal shows tts.courier.career.v2 badge", modalOk.badgeV2 === true);
 
   // -------------------------------------------------------------------------

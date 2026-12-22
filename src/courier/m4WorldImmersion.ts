@@ -505,8 +505,8 @@ export class M4WorldImmersionSystem {
     this.atlas.applyUv(boom, "crane_steel_red");
     crParts.push(boom);
 
-    // Secondary terracotta container stack (`東華貨櫃 PORT`) adding authentic color contrast
-    for (const [ox, oy, oz] of [[-14.5, 1.9, -15.5], [-14.5, 4.5, -15.5], [14, 1.9, -11.5]] as const) {
+    // Secondary terracotta container stack (`東華貨櫃 PORT`) adding authentic color contrast (shifted left clear of blue stack!)
+    for (const [ox, oy, oz] of [[-14.5, 1.9, -15.5], [-14.5, 4.5, -15.5], [6.2, 1.9, -11.5]] as const) {
       const oc = MeshBuilder.CreateBox(`hp_cO_${ox}_${oy}_${oz}`, { width: 6.1, height: 2.6, depth: 2.45 }, this.scene);
       oc.position.set(ox, oy, oz);
       applyContainerUv(oc, "container_side_orange", 6.1, 2.6, 2.45);

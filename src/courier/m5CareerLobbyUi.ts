@@ -435,7 +435,7 @@ export class M5CareerLobbyUi {
             <div>
               <div style="font-size:11px;letter-spacing:1.2px;color:#6fe6bc;font-weight:700;">TAIWAN COURIER SIMULATOR · 東台灣花東配送 v1.0</div>
               <h1 style="margin:3px 0 4px;font-size:24px;font-weight:800;color:#ffffff;">台灣宅配模擬器 · 派單大廳</h1>
-              <div style="font-size:11.5px;color:#cbd5e1;">7 座真實花東營業所連線 · 累計里程 <b style="color:#fde68a;">${p.odometerKm.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km</b> · 已解鎖 <b style="color:#a7f3d0;">${p.unlockedVehicleTiers.length}/4 車型</b>（${unlockedStr}）</div>
+              <div style="font-size:11.5px;color:#cbd5e1;">7 座真實花東營業所連線 · 累計里程 <b style="color:#fde68a;">${p.odometerKm.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km</b><span style="color:#94a3b8;font-size:10.5px;">（含車隊移交里程）</span> · 已解鎖 <b style="color:#a7f3d0;">${p.unlockedVehicleTiers.length}/4 車型</b>（${unlockedStr}）</div>
             </div>
             <div style="text-align:right;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:8px 12px;">
               <div style="font-size:10px;color:#94a3b8;">職涯錢包</div>

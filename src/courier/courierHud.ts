@@ -420,8 +420,12 @@ export class CourierHud {
       this.navPillEl.style.display = "none";
     }
 
-    // 3. Compact Bottom-Center Driving Mini-HUD Pill (shows dual-zone reefer telemetry & safety locks!)
-    if (!modalOpen && (s.phase === "in_cab" || s.activeFleetTier === "TIER_2B_REEFER_DUAL" || s.throttleLockedByTailLift)) {
+    // 3. Compact Bottom-Center Driving Mini-HUD Pill (auto-hidden in 1P cockpit so steering-hub emblem stays unoccluded!)
+    if (
+      !modalOpen &&
+      s.cameraPerspectiveLabel !== "1P" &&
+      (s.phase === "in_cab" || s.activeFleetTier === "TIER_2B_REEFER_DUAL" || s.throttleLockedByTailLift)
+    ) {
       const leftLit = (s.leftBlinkOn || s.hazardFlashersOn) && s.blinkerFlashOn;
       const rightLit = (s.rightBlinkOn || s.hazardFlashersOn) && s.blinkerFlashOn;
       const hazLit = s.hazardFlashersOn;

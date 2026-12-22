@@ -1661,7 +1661,10 @@ export class CourierManager {
         camera.position.z = cOut.eyeWorld.z;
         // Apply persisted M6.2 cockpit FOV setting ([58..75])!
         camera.fov = (this.careerSavePayloadV2.controlsSettings.cockpitFovDeg * Math.PI) / 180;
-        camera.setTarget(cOut.targetWorld as never);
+        const hubRevealDropY = this.activeFleetTier === "TIER_0_SCOOTER_125" ? 0 : 1.35;
+        const targetVec = cOut.targetWorld.clone();
+        targetVec.y -= hubRevealDropY;
+        camera.setTarget(targetVec as never);
       }
     }
 
@@ -2576,7 +2579,9 @@ export class CourierManager {
           const rep = res.state.carrierReputations[entry.carrierId];
           const veh = getActiveVehicle(res.state);
           const codPenalty = entry.withheldByCodNtd > 0 ? 0.6 : 0;
-          const shiftStars = Math.max(1.0, Math.min(5.0, Number((onTimeRatio * 5.0 - penaltyStars - codPenalty).toFixed(2))));
+          const rawShiftStars = Math.max(1.0, Math.min(5.0, Number((onTimeRatio * 5.0 - penaltyStars - codPenalty).toFixed(2))));
+          const hasPenaltyDeduction = entry.breachPenaltyDeductionNtd > 0 || entry.curbViolationDeductionNtd > 0;
+          const shiftStars = hasPenaltyDeduction ? Math.min(4.4, rawShiftStars) : rawShiftStars;
           const unlockLine = entry.withheldByCodNtd === 0 && (rep.reputation >= 45 || shiftStars >= 4.5)
             ? { labelZh: "下一階解鎖 / 新合約", valueZh: `已解鎖新合約：${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw} ${rep.slaTier} 固定波次 ✓`, color: "#1b7a57" }
             : { labelZh: "下一階解鎖", valueZh: "T1 廂車合約（需見習升等 Rank 2 · NT$ 18,000）", color: "#0f766e" };
@@ -2812,7 +2817,7 @@ export class CourierManager {
           this.roadworkPhaseOverride = phase;
           if (phase) this.m6WorldCraft?.syncSignalLamps(phase);
         },
-        stageEastOilStation: (edgeId: string, frac = 0.55) => {
+        stageEastOilStation: (edgeId: string, frac = 0.60) => {
           this.dismissLobby();
           return this.ensureM6WorldCraft()?.stageEastOilStationAt(this.world, edgeId, frac) ?? null;
         },
