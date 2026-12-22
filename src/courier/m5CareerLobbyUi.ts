@@ -34,6 +34,13 @@ import {
   type DiscoveryLandmarkId,
 } from "./m6/index.ts";
 
+import {
+  compareCrossCorridorRoutes,
+  formatOdometerBaselineLabel,
+  listMountainCrossingMissions,
+  type MountainCrossingMissionId,
+} from "./m7/index.ts";
+
 export interface M5LobbyCallbacks {
   readonly onLaunchSelection: (sel: ShiftLobbySelection) => void;
   readonly onDismissLobby: () => void;
@@ -48,6 +55,7 @@ export interface M5LobbyCallbacks {
   readonly onPurchaseUpgrade?: (upgradeId: CourierUpgradeId) => void;
   readonly onUpdateControls?: (partial: Partial<ControlsCalibrationSettings>) => void;
   readonly onLaunchDiscoveryLandmark?: (landmarkId: DiscoveryLandmarkId) => void;
+  readonly onLaunchM7Mission?: (missionId: MountainCrossingMissionId) => void;
 }
 
 const NT_FMT = new Intl.NumberFormat("zh-TW");
@@ -69,7 +77,7 @@ export class M5CareerLobbyUi {
 
   private lobbyVisible = false;
   private drawerOpen = false;
-  private activeTab: "hubs" | "landmarks" | "controls" | "workshop" = "hubs";
+  private activeTab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" = "hubs";
   private readonly callbacks: M5LobbyCallbacks;
   private lastPayload: CareerSavePayloadV1 | null = null;
   private lastPayloadV2: CareerSavePayloadV2 | null = null;
@@ -145,11 +153,14 @@ export class M5CareerLobbyUi {
       if (act === "continue") {
         this.callbacks.onLaunchSelection({ mode: "continue" });
       } else if (act === "tab") {
-        const t = target.dataset.tab as "hubs" | "landmarks" | "controls" | "workshop" | undefined;
+        const t = target.dataset.tab as "hubs" | "landmarks" | "controls" | "workshop" | "planner" | undefined;
         if (t) {
           this.activeTab = t;
           this.render();
         }
+      } else if (act === "m7mission") {
+        const mid = target.dataset.mission as MountainCrossingMissionId | undefined;
+        if (mid) this.callbacks.onLaunchM7Mission?.(mid);
       } else if (act === "hub") {
         const depotId = target.dataset.depot as EastTaiwanDepotId | undefined;
         if (depotId) {
@@ -274,7 +285,7 @@ export class M5CareerLobbyUi {
     this.noticeEl.style.display = "none";
   }
 
-  setActiveTab(tab: "hubs" | "landmarks" | "controls" | "workshop"): void {
+  setActiveTab(tab: "hubs" | "landmarks" | "controls" | "workshop" | "planner"): void {
     this.activeTab = tab;
     this.render();
   }
@@ -328,8 +339,8 @@ export class M5CareerLobbyUi {
     if (this.lobbyVisible && p) {
       const camPrompt = formatCameraTogglePrompt(this.lastProfile);
       const unlockedStr = p.unlockedVehicleTiers.map((t) => TIER_BADGE_ZH[t]).join(" · ");
-      const tabBtn = (id: "hubs" | "landmarks" | "controls" | "workshop", label: string) =>
-        `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;padding:6px 11px;border-radius:8px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:11.5px;font-weight:700;">${label}</button>`;
+      const tabBtn = (id: "hubs" | "landmarks" | "controls" | "workshop" | "planner", label: string) =>
+        `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;padding:6px 10px;border-radius:8px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:11px;font-weight:700;">${label}</button>`;
 
       let bodyHtml = "";
       if (this.activeTab === "hubs") {
@@ -402,6 +413,41 @@ export class M5CareerLobbyUi {
             </div>
           </div>
         `;
+      } else if (this.activeTab === "planner") {
+        const tier = this.lastPayloadV2?.activeVehicleTier ?? p.activeVehicleTier;
+        const quote = compareCrossCorridorRoutes({
+          originDepotId: "YULI_ZHONGSHAN",
+          destinationDepotId: "CHENGGONG_HARBOR",
+          vehicleTier: tier,
+          weather: "CLEAR",
+          reeferActive: tier === "TIER_2B_REEFER_DUAL",
+        });
+        const missions = listMountainCrossingMissions();
+        bodyHtml = `
+          <div style="margin-bottom:8px;padding:7px 10px;border-radius:9px;background:rgba(15,118,110,0.22);border:1px solid rgba(74,211,164,0.48);font-size:11px;color:#d1fae5;line-height:1.4;">
+            <b style="color:#6fe6bc;">玉里 → 成功漁港 · 跨山路線推薦：</b>${quote.recommendationZh}
+          </div>
+          <div style="display:grid;grid-template-columns:1.35fr 0.6fr 0.6fr 0.7fr 0.65fr 0.65fr;gap:4px 8px;padding:7px 10px;border-radius:9px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);font-size:10.5px;color:#e2e8f0;margin-bottom:9px;">
+            <b style="color:#94a3b8;">路線選項</b><b style="color:#94a3b8;">里程</b><b style="color:#94a3b8;">ETA</b><b style="color:#94a3b8;">東油油資</b><b style="color:#94a3b8;">煞車耗損</b><b style="color:#94a3b8;">側風風險</b>
+            ${quote.options
+              .slice(0, 3)
+              .map(
+                (opt, idx) => `<span style="color:${idx === 0 ? "#6fe6bc" : "#f1f5f9"};font-weight:${idx === 0 ? "700" : "400"};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${idx === 0 ? "★ " : ""}${opt.routeLabelZh}</span><span>${opt.distanceKm} km</span><span>${opt.etaMinutes} 分</span><span>NT$ ${opt.fuelCostNtd}</span><span>${opt.brakeWearDeltaPct.toFixed(2)}%</span><span>${Math.round(opt.stormCrosswindRisk01 * 100)}%</span>`,
+              )
+              .join("")}
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+            ${missions
+              .map(
+                (ms) => `<button data-m5-act="m7mission" data-mission="${ms.missionId}" type="button" style="text-align:left;cursor:pointer;padding:8px 10px;border-radius:9px;border:1px solid rgba(251,191,36,0.45);background:rgba(251,191,36,0.08);color:#f8fafc;">
+                  <div style="font-size:11.5px;font-weight:800;color:#fde68a;margin-bottom:2px;">${ms.titleZh}</div>
+                  <div style="font-size:9.5px;color:#cbd5e1;line-height:1.35;margin-bottom:4px;">${ms.subtitleZh}</div>
+                  <div style="font-size:9.5px;color:#6fe6bc;">${TIER_BADGE_ZH[ms.recommendedVehicleTier]} · NT$ ${fmtNtd(ms.basePayoutNtd + ms.mountainHazardBonusNtd)} · SLA ${ms.targetSlaMinutes}m</div>
+                </button>`,
+              )
+              .join("")}
+          </div>
+        `;
       } else {
         const ctrl = normalizeControlsSettings(this.lastPayloadV2?.controlsSettings);
         const profBtn = (id: GamepadProfileId, label: string, prompt: string) =>
@@ -433,9 +479,9 @@ export class M5CareerLobbyUi {
         <div style="width:min(860px,94vw);background:rgba(12,22,28,0.94);border:2px solid rgba(74,211,164,0.65);border-radius:18px;padding:20px 24px;box-shadow:0 24px 64px rgba(0,0,0,0.62);">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;border-bottom:1px solid rgba(255,255,255,0.14);padding-bottom:14px;margin-bottom:14px;">
             <div>
-              <div style="font-size:11px;letter-spacing:1.2px;color:#6fe6bc;font-weight:700;">TAIWAN COURIER SIMULATOR · 東台灣花東配送 v1.0</div>
+              <div style="font-size:11px;letter-spacing:1.2px;color:#6fe6bc;font-weight:700;">TAIWAN COURIER SIMULATOR · 東台灣花東越嶺 v1.1-dev</div>
               <h1 style="margin:3px 0 4px;font-size:24px;font-weight:800;color:#ffffff;">台灣宅配模擬器 · 派單大廳</h1>
-              <div style="font-size:11.5px;color:#cbd5e1;">7 座真實花東營業所連線 · 累計里程 <b style="color:#fde68a;">${p.odometerKm.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km</b><span style="color:#94a3b8;font-size:10.5px;">（含車隊移交里程）</span> · 已解鎖 <b style="color:#a7f3d0;">${p.unlockedVehicleTiers.length}/4 車型</b>（${unlockedStr}）</div>
+              <div style="font-size:11.5px;color:#cbd5e1;">7 座真實花東營業所連線 · 累計里程 <b style="color:#fde68a;">${formatOdometerBaselineLabel(p.odometerKm).replace(" (含車隊移交里程)", "")}</b><span style="color:#94a3b8;font-size:10.5px;">（含車隊移交里程）</span> · 已解鎖 <b style="color:#a7f3d0;">${p.unlockedVehicleTiers.length}/4 車型</b>（${unlockedStr}）</div>
             </div>
             <div style="text-align:right;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:8px 12px;">
               <div style="font-size:10px;color:#94a3b8;">職涯錢包</div>
@@ -447,6 +493,7 @@ export class M5CareerLobbyUi {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               ${tabBtn("hubs", "7 座營業所班次")}
+              ${tabBtn("planner", "跨山路線規劃")}
               ${tabBtn("landmarks", "自由巡航地標導覽")}
               ${tabBtn("controls", "控制與手把校準")}
               ${tabBtn("workshop", "保養與裝備升級")}

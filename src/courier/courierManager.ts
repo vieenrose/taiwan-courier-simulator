@@ -127,15 +127,28 @@ import { M5CareerLobbyUi } from "./m5CareerLobbyUi.ts";
 import { M6WorldCraftSystem } from "./m6WorldCraft.ts";
 import { M7MountainCrossingsCraft } from "./m7MountainCrossingsCraft.ts";
 import {
+  MOUNTAIN_AMBIENT_TEMP_C,
+  compareCrossCorridorRoutes,
+  computeCappedShiftStarRating,
   computePortalEyeAdaptationLuminance,
   createInitialTunnelComplianceState,
+  evaluateMountainMissionCompletion,
+  getMountainCrossingMissionSpec,
   getMountainCrossingProfile,
   getYuchangTunnelComplianceRule,
+  listMountainCrossingMissions,
   sampleCorridorElevationAndGrade,
+  stepMountainGradeThermalAndFuel,
   stepTunnelCompliance,
   type CrossingDirection,
+  type EastTaiwanDepotId as M7DepotId,
+  type EngineBrakeGearState,
   type MountainCrossingCorridorId,
+  type MountainCrossingMissionId,
+  type MountainGradeStepResult,
+  type MountainMissionCompletionInput,
   type TunnelComplianceState,
+  type WeatherStormLevel,
 } from "./m7/index.ts";
 import {
   CAREER_V2_STORAGE_KEY,
@@ -337,6 +350,13 @@ export class CourierManager {
   m6WorldCraft: M6WorldCraftSystem | null = null;
   m7Craft: M7MountainCrossingsCraft | null = null;
   tunnelCompliance: TunnelComplianceState = createInitialTunnelComplianceState();
+  brakeTempC: number = MOUNTAIN_AMBIENT_TEMP_C;
+  engineBrakeGear: EngineBrakeGearState = "D";
+  lastMountainGradeStep: MountainGradeStepResult | null = null;
+  private mountainTelemetryActive = false;
+  private mountainCorridorLabelZh = "台30線 玉長公路";
+  private mountainGradePct = 0;
+  private activeM7MissionId: MountainCrossingMissionId | null = null;
   cargoIntegrityPct: number | null = null;
   b2cExceptionLabelZh: string | null = null;
   speedcamBannerZh: string | null = null;
@@ -612,6 +632,10 @@ export class CourierManager {
           this.applyLobbySelection({ mode: "free_roam_landmark", landmarkId });
         }
       },
+      onLaunchM7Mission: (missionId) => {
+        this.activateM7Mission(missionId);
+        this.dismissLobby();
+      },
     });
 
     if (this.careerLoadStatus === "recovered_corrupt") {
@@ -679,6 +703,31 @@ export class CourierManager {
     );
     this.m7Craft.ensureBuilt(this.world);
     return this.m7Craft;
+  }
+
+  activateM7Mission(missionId: MountainCrossingMissionId) {
+    const spec = getMountainCrossingMissionSpec(missionId);
+    this.activeM7MissionId = missionId;
+    this.missionTitleZh = spec.titleZh;
+    this.setFleetTier(spec.recommendedVehicleTier);
+    this.ensureM7Craft();
+    this.customHudStops = [
+      { stopId: `${missionId}-O`, townZh: "起點", nameZh: `${spec.originDepotId}` },
+      ...spec.intermediateDepotIds.map((d, i) => ({
+        stopId: `${missionId}-M${i + 1}`,
+        townZh: "越嶺",
+        nameZh: d,
+      })),
+      { stopId: `${missionId}-D`, townZh: "終點", nameZh: `${spec.destinationDepotId}` },
+    ];
+    this.activeStopIndex = 0;
+    this.completedStopIds = [];
+    this.mountainCorridorLabelZh = spec.requiredCorridorIds.includes("TA30_YUCHANG_CROSSING")
+      ? "台30線 玉長公路"
+      : "台11甲 光豐公路";
+    this.mountainTelemetryActive = true;
+    this.renderHud();
+    return spec;
   }
 
   private getMirrorSkyHorizonRgb(): { readonly r: number; readonly g: number; readonly b: number } | undefined {
@@ -2044,6 +2093,20 @@ export class CourierManager {
       b2cExceptionLabelZh: this.b2cExceptionLabelZh,
       speedcamBannerZh: this.speedcamBannerZh,
       roadworkBannerZh: this.roadworkBannerZh,
+      mountainTelemetry: this.mountainTelemetryActive
+        ? {
+            corridorLabelZh: this.mountainCorridorLabelZh,
+            gradePct: this.mountainGradePct,
+            brakeTempC: this.brakeTempC,
+            engineBrakeGear: this.engineBrakeGear,
+            thermalAlertLevel: this.lastMountainGradeStep?.thermalAlertLevel ?? "NOMINAL",
+            fuelPct: (this.careerSavePayloadV2.fuelByTier01[this.activeFleetTier] ?? 1) * 100,
+            tunnelBadgeZh:
+              this.tunnelCompliance.inPrePortalZone || this.tunnelCompliance.inTunnelBore
+                ? `玉長隧道 · ${this.tunnelCompliance.badgeState}`
+                : null,
+          }
+        : null,
       careerContractBoard: this.careerContractBoardVisible
         ? (() => {
             const dep = EAST_TAIWAN_DEPOTS[this.careerDepotPreviewId];
@@ -2614,15 +2677,26 @@ export class CourierManager {
           const rep = res.state.carrierReputations[entry.carrierId];
           const veh = getActiveVehicle(res.state);
           const codPenalty = entry.withheldByCodNtd > 0 ? 0.6 : 0;
-          const rawShiftStars = Math.max(1.0, Math.min(5.0, Number((onTimeRatio * 5.0 - penaltyStars - codPenalty).toFixed(2))));
-          const hasPenaltyDeduction = entry.breachPenaltyDeductionNtd > 0 || entry.curbViolationDeductionNtd > 0;
-          const shiftStars = hasPenaltyDeduction ? Math.min(4.4, rawShiftStars) : rawShiftStars;
+          const tunnelFineNtd = this.tunnelCompliance.totalPenaltyNtd;
+          const totalBreachNtd = entry.breachPenaltyDeductionNtd + entry.curbViolationDeductionNtd;
+          const cappedRating = computeCappedShiftStarRating({
+            totalStops: Math.max(1, preShift?.plannedStops ?? 4),
+            onTimeStops: Math.max(0, Math.round(onTimeRatio * Math.max(1, preShift?.plannedStops ?? 4))),
+            cargoIntegrityPct: this.cargoIntegrityPct ?? 100,
+            breachPenaltyNtd: totalBreachNtd,
+            tunnelViolationsCount: this.tunnelCompliance.totalViolationsCount,
+          });
+          // Keep clean penalty-free shifts able to earn exact 5.00; clamp penalized shifts strictly <= 4.40!
+          const shiftStars =
+            totalBreachNtd > 0 || this.tunnelCompliance.totalViolationsCount > 0
+              ? Math.min(4.4, cappedRating.finalStars)
+              : Math.max(1.0, Math.min(5.0, Number((onTimeRatio * 5.0 - penaltyStars - codPenalty).toFixed(2))));
           const unlockLine = entry.withheldByCodNtd === 0 && (rep.reputation >= 45 || shiftStars >= 4.5)
             ? { labelZh: "下一階解鎖 / 新合約", valueZh: `已解鎖新合約：${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw} ${rep.slaTier} 固定波次 ✓`, color: "#1b7a57" }
             : { labelZh: "下一階解鎖", valueZh: "T1 廂車合約（需見習升等 Rank 2 · NT$ 18,000）", color: "#0f766e" };
-          // M6.2: Reconcile double-entry voucher via locked `buildReconciledSettlementLedger` (`discrepancy === 0`!)
+          // M6.2/M7.2: Reconcile double-entry voucher via locked `buildReconciledSettlementLedger` (`discrepancy === 0`!)
           const fuelAndMaintNtd = entry.fuelDeductionNtd + entry.maintenanceReserveNtd;
-          const totalFinesNtd = entry.curbViolationDeductionNtd + entry.breachPenaltyDeductionNtd + this.lastSpeedcamFineNtd;
+          const totalFinesNtd = entry.curbViolationDeductionNtd + entry.breachPenaltyDeductionNtd + this.lastSpeedcamFineNtd + tunnelFineNtd;
           const ledgerReceipt = buildReconciledSettlementLedger({
             baseFreightNtd: entry.grossAdjustedPayoutNtd,
             surgeBonusNtd: 0,
@@ -2632,7 +2706,7 @@ export class CourierManager {
             leaseFixedFeeNtd: entry.leaseOrFinanceDeductionNtd,
             fuelWearReserveNtd: fuelAndMaintNtd,
             trafficFinesNtd: entry.curbViolationDeductionNtd + entry.breachPenaltyDeductionNtd,
-            speedcamFinesNtd: this.lastSpeedcamFineNtd,
+            speedcamFinesNtd: this.lastSpeedcamFineNtd + tunnelFineNtd,
           });
           const deductionLines: { labelZh: string; valueZh: string; color?: string }[] = [
             { labelZh: "租賃／分期固定費用", valueZh: `- ${formatNtdZhTw(entry.leaseOrFinanceDeductionNtd)}`, color: "#475569" },
@@ -2656,6 +2730,13 @@ export class CourierManager {
             deductionLines.push({
               labelZh: "測速照相超速罰鍰",
               valueZh: `- ${formatNtdZhTw(this.lastSpeedcamFineNtd)}`,
+              color: "#b83227",
+            });
+          }
+          if (tunnelFineNtd > 0) {
+            deductionLines.push({
+              labelZh: "玉長隧道違規罰鍰",
+              valueZh: `- ${formatNtdZhTw(tunnelFineNtd)}`,
               color: "#b83227",
             });
           }
@@ -3061,6 +3142,90 @@ export class CourierManager {
           return this.tunnelCompliance;
         },
         getTunnelComplianceState: () => this.tunnelCompliance,
+        setEngineBrakeGear: (gear: EngineBrakeGearState) => {
+          this.engineBrakeGear = gear;
+          this.renderHud();
+          return gear;
+        },
+        stepGradePhysics: (opts: {
+          corridorLabelZh?: string;
+          signedGradePct: number;
+          speedKmh: number;
+          dtSeconds: number;
+          serviceBrakePedal01: number;
+          gearState?: EngineBrakeGearState;
+          cargoLoadRatio01?: number;
+          reeferActive?: boolean;
+        }) => {
+          if (opts.gearState) this.engineBrakeGear = opts.gearState;
+          if (opts.corridorLabelZh) this.mountainCorridorLabelZh = opts.corridorLabelZh;
+          this.mountainGradePct = opts.signedGradePct;
+          this.mountainTelemetryActive = true;
+          const res = stepMountainGradeThermalAndFuel({
+            vehicleTier: this.activeFleetTier,
+            signedGradePct: opts.signedGradePct,
+            speedKmh: opts.speedKmh,
+            dtSeconds: opts.dtSeconds,
+            currentBrakeTempC: this.brakeTempC,
+            gearState: this.engineBrakeGear,
+            serviceBrakePedal01: opts.serviceBrakePedal01,
+            cargoLoadRatio01: opts.cargoLoadRatio01,
+            reeferActive: opts.reeferActive,
+          });
+          this.brakeTempC = res.nextBrakeTempC;
+          this.lastMountainGradeStep = res;
+          const curFuel = this.careerSavePayloadV2.fuelByTier01[this.activeFleetTier] ?? 1;
+          const curBrake = this.careerSavePayloadV2.brakePadByTier01[this.activeFleetTier] ?? 1;
+          const tankL = this.activeFleetTier === "TIER_0_SCOOTER_125" ? 6.5 : this.activeFleetTier === "TIER_1_COMPACT_VAN" ? 45 : 85;
+          this.careerSavePayloadV2 = {
+            ...this.careerSavePayloadV2,
+            fuelByTier01: {
+              ...this.careerSavePayloadV2.fuelByTier01,
+              [this.activeFleetTier]: Math.max(0.05, Number((curFuel - res.fuelConsumedLiters / tankL).toFixed(4))),
+            },
+            brakePadByTier01: {
+              ...this.careerSavePayloadV2.brakePadByTier01,
+              [this.activeFleetTier]: Math.max(0.05, Number((curBrake - res.brakeWearDeltaPct / 100).toFixed(4))),
+            },
+          };
+          this.renderHud();
+          return res;
+        },
+        resetGradePhysics: () => {
+          this.brakeTempC = MOUNTAIN_AMBIENT_TEMP_C;
+          this.engineBrakeGear = "D";
+          this.lastMountainGradeStep = null;
+          this.mountainTelemetryActive = false;
+          this.mountainGradePct = 0;
+          this.renderHud();
+        },
+        setMountainTelemetryVisible: (v: boolean, corridorLabelZh?: string, gradePct?: number) => {
+          this.mountainTelemetryActive = v;
+          if (corridorLabelZh) this.mountainCorridorLabelZh = corridorLabelZh;
+          if (typeof gradePct === "number") this.mountainGradePct = gradePct;
+          this.renderHud();
+        },
+        getMountainTelemetry: () => ({
+          active: this.mountainTelemetryActive,
+          brakeTempC: this.brakeTempC,
+          engineBrakeGear: this.engineBrakeGear,
+          gradePct: this.mountainGradePct,
+          lastStep: this.lastMountainGradeStep,
+        }),
+        compareRoutes: (origin: M7DepotId, dest: M7DepotId, weather: WeatherStormLevel = "CLEAR") =>
+          compareCrossCorridorRoutes({
+            originDepotId: origin,
+            destinationDepotId: dest,
+            vehicleTier: this.activeFleetTier,
+            weather,
+            reeferActive: this.activeFleetTier === "TIER_2B_REEFER_DUAL",
+          }),
+        listMissions: () => listMountainCrossingMissions(),
+        activateMission: (missionId: MountainCrossingMissionId) => this.activateM7Mission(missionId),
+        evaluateMission: (missionId: MountainCrossingMissionId, input: MountainMissionCompletionInput) =>
+          evaluateMountainMissionCompletion(missionId, input),
+        setLobbyPlannerTab: () => this.lobbyUi.setActiveTab("planner"),
+        getActiveMissionId: () => this.activeM7MissionId,
       },
       m4: {
         setPerspective: (mode: CameraPerspectiveMode) => this.setPerspectiveMode(mode),

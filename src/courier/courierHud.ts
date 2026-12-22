@@ -12,6 +12,7 @@
 
 import type { CurbParkingHudAlert } from "./curbParkingJudge.ts";
 import type { FleetVehicleTier } from "./m2/index.ts";
+import { resolveCockpitHudVisibility } from "./m7/index.ts";
 import type { ResolvedInteractionPrompt } from "./onFootStateMachine.ts";
 import type {
   CodWaistPouchState,
@@ -138,6 +139,15 @@ export interface CourierHudSnapshot {
   readonly b2cExceptionLabelZh?: string | null;
   readonly speedcamBannerZh?: string | null;
   readonly roadworkBannerZh?: string | null;
+  readonly mountainTelemetry?: {
+    readonly corridorLabelZh: string;
+    readonly gradePct: number;
+    readonly brakeTempC: number;
+    readonly engineBrakeGear: "D" | "D2" | "D1" | "L";
+    readonly thermalAlertLevel: "NOMINAL" | "WARNING" | "FADE";
+    readonly fuelPct: number;
+    readonly tunnelBadgeZh?: string | null;
+  } | null;
 }
 
 export interface CourierHudCallbacks {
@@ -168,6 +178,7 @@ export class CourierHud {
   private readonly manifestEl: HTMLDivElement;
   private readonly parkingBannerEl: HTMLDivElement;
   private readonly navPillEl: HTMLDivElement;
+  private readonly mountainPillEl: HTMLDivElement;
   private readonly drivingPillEl: HTMLDivElement;
   private readonly promptEl: HTMLDivElement;
   private readonly pdaEl: HTMLDivElement;
@@ -210,6 +221,15 @@ export class CourierHud {
       "border:1.5px solid rgba(74,211,164,0.52);color:#e2e8f0;font-size:12px;font-weight:600;" +
       "box-shadow:0 4px 16px rgba(0,0,0,0.38);white-space:nowrap;z-index:43;";
     this.root.appendChild(this.navPillEl);
+
+    this.mountainPillEl = document.createElement("div");
+    this.mountainPillEl.id = "courierMountainTelemetry";
+    this.mountainPillEl.style.cssText =
+      "position:fixed;top:92px;left:50%;transform:translateX(-50%);display:none;align-items:center;gap:10px;" +
+      "padding:4px 14px;border-radius:999px;background:rgba(15,23,42,0.90);backdrop-filter:blur(8px);" +
+      "border:1.5px solid rgba(251,191,36,0.58);color:#f8fafc;font-size:11.5px;font-weight:700;" +
+      "box-shadow:0 4px 16px rgba(0,0,0,0.40);white-space:nowrap;z-index:43;";
+    this.root.appendChild(this.mountainPillEl);
 
     this.drivingPillEl = document.createElement("div");
     this.drivingPillEl.id = "courierDrivingPill";
@@ -420,10 +440,34 @@ export class CourierHud {
       this.navPillEl.style.display = "none";
     }
 
-    // 3. Compact Bottom-Center Driving Mini-HUD Pill (auto-hidden in 1P cockpit so steering-hub emblem stays unoccluded!)
+    // 2c. M7.2 Compact Mountain Crossing Telemetry Strip (grade %, brake temp, L/D2 engine brake, tunnel badge)
+    const mt = s.mountainTelemetry;
+    if (!modalOpen && mt) {
+      const navTop = this.navPillEl.style.display !== "none" ? (parseFloat(this.navPillEl.style.top) || 56) + 34 : (this.parkingBannerEl.style.display !== "none" ? 56 : 14);
+      const tColor = mt.thermalAlertLevel === "FADE" ? "#f87171" : mt.thermalAlertLevel === "WARNING" ? "#fbbf24" : "#6fe6bc";
+      const tBorder = mt.thermalAlertLevel === "FADE" ? "rgba(248,113,113,0.85)" : mt.thermalAlertLevel === "WARNING" ? "rgba(251,191,36,0.82)" : "rgba(74,211,164,0.55)";
+      const gradeSign = mt.gradePct >= 0 ? "+" : "";
+      const engBadge = mt.engineBrakeGear !== "D"
+        ? `<span style="background:#0f766e;color:#a7f3d0;padding:1px 6px;border-radius:4px;font-size:10.5px;">${mt.engineBrakeGear} 低速檔引擎煞車</span>`
+        : `<span style="background:#334155;color:#cbd5e1;padding:1px 6px;border-radius:4px;font-size:10.5px;">D 檔</span>`;
+      const alertLabel = mt.thermalAlertLevel === "FADE" ? "熱衰退警戒" : mt.thermalAlertLevel === "WARNING" ? "高溫注意" : "正常";
+      const tunnelPart = mt.tunnelBadgeZh ? `<span style="color:#7dd3fc;">｜${mt.tunnelBadgeZh}</span>` : "";
+      this.mountainPillEl.style.top = `${navTop}px`;
+      this.mountainPillEl.style.borderColor = tBorder;
+      this.mountainPillEl.style.display = "flex";
+      this.mountainPillEl.innerHTML = `<span style="color:#fde68a;">${mt.corridorLabelZh}</span><span>坡度 ${gradeSign}${mt.gradePct.toFixed(1)}%</span><span style="color:${tColor};">煞車溫度 ${Math.round(mt.brakeTempC)}°C（${alertLabel}）</span>${engBadge}<span>油量 ${Math.round(mt.fuelPct)}%</span>${tunnelPart}`;
+    } else {
+      this.mountainPillEl.style.display = "none";
+    }
+
+    // 3. Compact Bottom-Center Driving Mini-HUD Pill (governed by M7 `resolveCockpitHudVisibility`)
+    const hudPolicy = resolveCockpitHudVisibility({
+      cameraMode: s.cameraPerspectiveLabel === "1P" ? "cockpit_1p" : "chase_3p",
+      isDrivingShiftActive: s.phase === "in_cab",
+    });
     if (
       !modalOpen &&
-      s.cameraPerspectiveLabel !== "1P" &&
+      hudPolicy.showDrivingPill &&
       (s.phase === "in_cab" || s.activeFleetTier === "TIER_2B_REEFER_DUAL" || s.throttleLockedByTailLift)
     ) {
       const leftLit = (s.leftBlinkOn || s.hazardFlashersOn) && s.blinkerFlashOn;
