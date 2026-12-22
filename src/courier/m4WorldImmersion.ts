@@ -28,6 +28,7 @@ import {
   Color4,
   DirectionalLight,
   DynamicTexture,
+  Engine,
   HemisphericLight,
   Matrix,
   Mesh,
@@ -172,8 +173,15 @@ export class M4WorldImmersionSystem {
   private tractorPhase = 0;
   private hualienBeaconMesh: Mesh | null = null;
   private hualienBeaconFlareMesh: Mesh | null = null;
+  private hualienVolumetricPivot: TransformNode | null = null;
+  private hualienVolumetricCones: Mesh | null = null;
+  private hualienVolumetricHalo: Mesh | null = null;
+  private volumetricBeaconEnabled = false;
+  private additiveBeamTex: DynamicTexture | null = null;
+  private additiveBeamMat: StandardMaterial | null = null;
   private baseFoliageAlbedo: Color3 | null = null;
   private baseBillboardAlbedo: Color3 | null = null;
+  private baseFleetEmissive: Color3 | null = null;
 
   clockMinutes = 615;
   weatherKind: WeatherKind = "clear";
@@ -542,8 +550,76 @@ export class M4WorldImmersionSystem {
     flareHalo.setEnabled(false);
     this.hualienBeaconFlareMesh = flareHalo;
 
+    // M6.1: Pivot prepared for lazy rotating volumetric light cones + soft radial halo
+    const volPivot = new TransformNode("hp_lhVolumetricPivot", this.scene);
+    volPivot.parent = node;
+    volPivot.position.set(34.0, 18.25, 24.0);
+    volPivot.setEnabled(false);
+    this.hualienVolumetricPivot = volPivot;
+
     node.setEnabled(false);
     this.landmarkRoots.set("hualien_port", node);
+  }
+
+  /** Lazily create the single shared additive glow/beam material (`m6_additiveBeamMat`, ALPHA_ADD). */
+  ensureAdditiveBeamMat(): StandardMaterial {
+    if (this.additiveBeamMat) return this.additiveBeamMat;
+    const tex = new DynamicTexture("m6_additiveBeamTex", { width: 256, height: 256 }, this.scene, false);
+    tex.hasAlpha = true;
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, 256, 256);
+    const grad = ctx.createRadialGradient(128, 128, 8, 128, 128, 124);
+    grad.addColorStop(0.0, "rgba(255, 232, 168, 0.92)");
+    grad.addColorStop(0.32, "rgba(255, 206, 118, 0.48)");
+    grad.addColorStop(0.72, "rgba(255, 182, 86, 0.14)");
+    grad.addColorStop(1.0, "rgba(255, 170, 70, 0.0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+    tex.update(false);
+
+    const mat = new StandardMaterial("m6_additiveBeamMat", this.scene);
+    mat.diffuseColor = Color3.Black();
+    mat.emissiveTexture = tex;
+    mat.opacityTexture = tex;
+    mat.emissiveColor = new Color3(1.0, 0.84, 0.50);
+    mat.alpha = 0.72;
+    mat.alphaMode = Engine.ALPHA_ADD;
+    mat.disableLighting = true;
+    mat.backFaceCulling = false;
+    this.additiveBeamTex = tex;
+    this.additiveBeamMat = mat;
+    return mat;
+  }
+
+  /** Enable M6.1 rotating dual volumetric warm-gold lighthouse beams + soft radial halo (+1 shared mat max). */
+  setVolumetricBeaconEnabled(enabled: boolean): void {
+    this.volumetricBeaconEnabled = enabled;
+    if (enabled && this.hualienVolumetricPivot && !this.hualienVolumetricCones) {
+      const mat = this.ensureAdditiveBeamMat();
+      const coneParts: Mesh[] = [];
+      for (const side of [-1, 1] as const) {
+        const cone = MeshBuilder.CreateCylinder(
+          `hp_lhVolCone_${side}`,
+          { diameterTop: 0.45, diameterBottom: 9.2, height: 34.0, tessellation: 18, sideOrientation: Mesh.DOUBLESIDE },
+          this.scene,
+        );
+        cone.rotation.z = side > 0 ? Math.PI * 0.5 - 0.12 : -Math.PI * 0.5 + 0.12;
+        cone.position.set(side * 17.5, -1.8, 0);
+        coneParts.push(cone);
+      }
+      const mergedCones = mergeSafely(coneParts, "hp_lhVolumetricCones");
+      mergedCones.material = mat;
+      mergedCones.parent = this.hualienVolumetricPivot;
+      mergedCones.isPickable = false;
+      this.hualienVolumetricCones = mergedCones;
+
+      const halo = MeshBuilder.CreatePlane("hp_lhVolumetricHalo", { width: 12.0, height: 12.0 }, this.scene);
+      halo.material = mat;
+      halo.parent = this.hualienVolumetricPivot;
+      halo.isPickable = false;
+      this.hualienVolumetricHalo = halo;
+    }
+    this.applyAtmosphere(false);
   }
 
   private buildChishangPaddies(trimMat: StandardMaterial): void {
@@ -592,16 +668,22 @@ export class M4WorldImmersionSystem {
     // Draw 2: Raised earthen dirt bunds (`田埂`), concrete irrigation ditch (`水圳`),
     // wooden sign posts/roof cap & upgraded gnarled branching `奉茶樹` w/ 8 broadleaf clusters!
     const detailParts: Mesh[] = [];
-    // Concrete irrigation ditch (`水圳`) running beside the farm lane left shoulder
-    const ditchL = vtx(MeshBuilder.CreateBox("cs_ditchL", { width: 0.24, height: 0.42, depth: 92 }, this.scene), "#94A3B8");
-    ditchL.position.set(-3.15, 0.22, 0);
+    // Concrete irrigation ditch (`水圳`) running beside the farm lane left shoulder + crossing slab
+    const ditchL = vtx(MeshBuilder.CreateBox("cs_ditchL", { width: 0.26, height: 0.48, depth: 112 }, this.scene), "#9AA4AF");
+    ditchL.position.set(-3.12, 0.24, 10);
     detailParts.push(ditchL);
-    const ditchR = vtx(MeshBuilder.CreateBox("cs_ditchR", { width: 0.24, height: 0.42, depth: 92 }, this.scene), "#94A3B8");
-    ditchR.position.set(-4.15, 0.22, 0);
+    const ditchR = vtx(MeshBuilder.CreateBox("cs_ditchR", { width: 0.26, height: 0.48, depth: 112 }, this.scene), "#9AA4AF");
+    ditchR.position.set(-4.22, 0.24, 10);
     detailParts.push(ditchR);
-    const ditchWater = vtx(MeshBuilder.CreateBox("cs_ditchW", { width: 0.78, height: 0.14, depth: 92 }, this.scene), "#3B6E7C");
-    ditchWater.position.set(-3.65, 0.18, 0);
+    const ditchFloor = vtx(MeshBuilder.CreateBox("cs_ditchFlr", { width: 1.36, height: 0.14, depth: 112 }, this.scene), "#7C8794");
+    ditchFloor.position.set(-3.67, 0.08, 10);
+    detailParts.push(ditchFloor);
+    const ditchWater = vtx(MeshBuilder.CreateBox("cs_ditchW", { width: 0.84, height: 0.16, depth: 112 }, this.scene), "#3B7080");
+    ditchWater.position.set(-3.67, 0.22, 10);
     detailParts.push(ditchWater);
+    const ditchBridge = vtx(MeshBuilder.CreateBox("cs_ditchBrg", { width: 1.85, height: 0.14, depth: 3.4 }, this.scene), "#B0B9C2");
+    ditchBridge.position.set(-3.67, 0.48, -10.5);
+    detailParts.push(ditchBridge);
     // Raised dirt bunds (`田埂`) crossing the paddies
     for (const bz of [-28, -8, 12, 32] as const) {
       const bL = vtx(MeshBuilder.CreateBox(`cs_bL_${bz}`, { width: 58, height: 0.34, depth: 0.65 }, this.scene), "#6A5D3B");
@@ -732,7 +814,8 @@ export class M4WorldImmersionSystem {
     );
     valleyRing.position.set(0, -1.78, 0);
     hzParts.push(valleyRing);
-    // 360° broad overlapping East-Taiwan mountain ridge curtains (`中央山脈` & `海岸山脈`, NO spiky cones!)
+    // 360° smooth East-Taiwan mountain ridge curtains (M6.1: tessellation 18 + averaged smooth normals
+    // + vertical height-fog vertex tint eliminating Mach-band facets!)
     const segCount = 32;
     for (let i = 0; i < segCount; i++) {
       const ang = (i / segCount) * Math.PI * 2;
@@ -742,35 +825,52 @@ export class M4WorldImmersionSystem {
       const isCentralRange = Math.cos(ang) < 0;
       const baseH = isCentralRange ? 26 : 19;
       const h = baseH + Math.abs(Math.sin(i * 1.15 + 0.4)) * (isCentralRange ? 18 : 12);
-      const spanW = 86 + ((i * 17) % 24);
-      const hex = isCentralRange
-        ? i % 2 === 0 ? "#677270" : "#5F6C72"
-        : i % 2 === 0 ? "#6C7A68" : "#627366";
-      const ridge = vtx(
-        MeshBuilder.CreateCylinder(`cs_rdg_${i}`, { diameterTop: spanW * 0.42, diameterBottom: spanW * 1.65, height: h, tessellation: 7 }, this.scene),
-        hex,
+      const spanW = 92 + ((i * 17) % 24);
+      const ridge = MeshBuilder.CreateCylinder(
+        `cs_rdg_${i}`,
+        { diameterTop: spanW * 0.46, diameterBottom: spanW * 1.72, height: h, tessellation: 18 },
+        this.scene,
       );
-      ridge.scaling.set(1.35, 1.0, 0.72);
+      ridge.scaling.set(1.38, 1.0, 0.76);
       ridge.position.set(px, h * 0.34 - 4.0, pz);
       ridge.rotation.y = ang + Math.PI * 0.5;
+      ridge.createNormals(false);
+      // Apply vertical height-fog vertex tint (blending base seamlessly into golden-hour valley mist!)
+      const rPos = ridge.getVerticesData("position");
+      if (rPos) {
+        const cols = new Float32Array((rPos.length / 3) * 4);
+        const crestC = Color3.FromHexString(isCentralRange ? "#5F6E6E" : "#647664");
+        const mistC = Color3.FromHexString("#B4957A");
+        for (let vi = 0; vi < rPos.length / 3; vi++) {
+          const ly = rPos[vi * 3 + 1]!;
+          const t = Math.max(0, Math.min(1, (ly + h * 0.5) / h));
+          const blend = Math.pow(t, 0.85);
+          cols[vi * 4 + 0] = mistC.r + (crestC.r - mistC.r) * blend;
+          cols[vi * 4 + 1] = mistC.g + (crestC.g - mistC.g) * blend;
+          cols[vi * 4 + 2] = mistC.b + (crestC.b - mistC.b) * blend;
+          cols[vi * 4 + 3] = 1;
+        }
+        ridge.setVerticesData("color", cols);
+      }
       hzParts.push(ridge);
     }
-    // M5.1: Soft organic dark-green/olive tree-cluster silhouettes wrapping the far paddy perimeter (no flat brown rectangles!)
+    // M6.1: Randomized scale & yaw across perimeter hedgerow instances wrapping far paddy edge
     for (let i = 0; i < 42; i++) {
       const ang = (i / 42) * Math.PI * 2;
-      // Keep the distant farm lane centerline open near +Z (ang ~ PI/2)
       if (Math.abs(Math.sin(ang) - 1) < 0.025 && Math.cos(ang) > -0.1 && Math.cos(ang) < 0.1) continue;
-      const dist = 94 + ((i * 19) % 18);
-      const rad = 5.2 + ((i * 7) % 4) * 1.1;
-      const th = 3.2 + ((i * 5) % 3) * 0.9;
+      const hashA = ((i * 1103515245 + 12345) >>> 0) / 0xffffffff;
+      const hashB = (((i + 17) * 1664525 + 1013904223) >>> 0) / 0xffffffff;
+      const dist = 94 + hashA * 22;
+      const rad = 4.6 + hashB * 4.2;
+      const th = 2.8 + hashA * 2.8;
       const olivePalette = ["#445A36", "#4E653B", "#3B502F", "#566B41"];
       const clump = vtx(
         MeshBuilder.CreateIcoSphere(`cs_hzClump_${i}`, { radius: rad, subdivisions: 2 }, this.scene),
         olivePalette[i % olivePalette.length]!,
       );
-      clump.scaling.set(1.38, th / (rad * 2), 0.92);
+      clump.scaling.set(1.15 + hashB * 0.55, th / (rad * 2), 0.78 + hashA * 0.35);
       clump.position.set(Math.cos(ang) * dist, th * 0.24 - 0.15, Math.sin(ang) * dist);
-      clump.rotation.y = ang + 0.3;
+      clump.rotation.y = ang + hashB * Math.PI * 2;
       hzParts.push(clump);
     }
     // Subtle distant rural utility poles receding alongside the farm lane into valley haze
@@ -1070,14 +1170,31 @@ export class M4WorldImmersionSystem {
     if (this.hualienBeaconFlareMesh) {
       this.hualienBeaconFlareMesh.setEnabled(beaconActive);
     }
+    if (this.hualienVolumetricPivot) {
+      this.hualienVolumetricPivot.setEnabled(this.volumetricBeaconEnabled && beaconActive);
+    }
 
-    // M5.0: Gently cool/tone down overly bright lime-green coastal shrubs at dusk (keeping foliageMinLitLuma >= 0.06!)
+    // M6.1: Lower night ambient bounce on T2B rear cargo doors (~35-45% luma) so red tail-lamps & tape pop!
+    const t2Mat = this.scene.getMaterialByName("fleet_liveryMat") as { emissiveColor?: Color3 } | null;
+    if (t2Mat?.emissiveColor) {
+      if (!this.baseFleetEmissive) this.baseFleetEmissive = t2Mat.emissiveColor.clone();
+      if (s.phase === "night") {
+        t2Mat.emissiveColor.set(0.20, 0.22, 0.26);
+      } else {
+        t2Mat.emissiveColor.copyFrom(this.baseFleetEmissive);
+      }
+    }
+
+    // M5.0/M6.1: Tone coastal shrubs & match hillside canopy night fog softly to terrain albedo!
     const folMat = this.scene.getMaterialByName("eastTaiwanFoliagePbrMat") as { albedoColor?: Color3; environmentIntensity?: number } | null;
     if (folMat?.albedoColor) {
       if (!this.baseFoliageAlbedo) this.baseFoliageAlbedo = folMat.albedoColor.clone();
       if (s.phase === "dusk") {
         folMat.albedoColor.set(0.28, 0.30, 0.27);
         if (typeof folMat.environmentIntensity === "number") folMat.environmentIntensity = 0.14;
+      } else if (s.phase === "night") {
+        folMat.albedoColor.set(0.14, 0.19, 0.24);
+        if (typeof folMat.environmentIntensity === "number") folMat.environmentIntensity = 0.10;
       } else {
         folMat.albedoColor.copyFrom(this.baseFoliageAlbedo);
         if (typeof folMat.environmentIntensity === "number") folMat.environmentIntensity = 0.56;
@@ -1089,6 +1206,9 @@ export class M4WorldImmersionSystem {
       if (s.phase === "dusk") {
         bbMat.albedoColor.set(0.32, 0.34, 0.31);
         if (typeof bbMat.environmentIntensity === "number") bbMat.environmentIntensity = 0.14;
+      } else if (s.phase === "night") {
+        bbMat.albedoColor.set(0.16, 0.21, 0.26);
+        if (typeof bbMat.environmentIntensity === "number") bbMat.environmentIntensity = 0.10;
       } else {
         bbMat.albedoColor.copyFrom(this.baseBillboardAlbedo);
         if (typeof bbMat.environmentIntensity === "number") bbMat.environmentIntensity = 0.56;
@@ -1170,6 +1290,16 @@ export class M4WorldImmersionSystem {
       this.lastAmbientCue = null;
     }
 
+    // M6.1: Rotate dual volumetric warm-gold lighthouse cones around Y at dusk/night!
+    if (this.hualienVolumetricPivot?.isEnabled()) {
+      this.hualienVolumetricPivot.rotation.y += Math.max(0.012, safeDt) * 0.72;
+      if (this.hualienVolumetricHalo && this.scene.activeCamera) {
+        const cam = this.scene.activeCamera;
+        const hp = this.hualienVolumetricPivot.getAbsolutePosition();
+        this.hualienVolumetricHalo.rotation.y = Math.atan2(cam.position.x - hp.x, cam.position.z - hp.z) - this.hualienVolumetricPivot.rotation.y;
+      }
+    }
+
     // Gentle agricultural tractor motion cleanly along `chishang_paddies` paved farm lane
     if (this.chishangTractorMesh && this.landmarkRoots.get("chishang_paddies")?.isEnabled()) {
       this.tractorPhase += safeDt * 0.22;
@@ -1199,13 +1329,15 @@ export class M4WorldImmersionSystem {
     return { proximity: prox, npcStates };
   }
 
-  getHualienBeaconStatus(): { readonly visible: boolean; readonly flareEnabled: boolean; readonly emissiveAutoFactor: number; readonly activeAtDusk: boolean } {
+  getHualienBeaconStatus(): { readonly visible: boolean; readonly flareEnabled: boolean; readonly volumetricConeEnabled: boolean; readonly emissiveAutoFactor: number; readonly activeAtDusk: boolean } {
     const emBoost = this.lastSample.emissiveAutoFactor;
     const vis = Boolean(this.hualienBeaconMesh?.isEnabled() && (this.hualienBeaconMesh?.isVisible ?? false));
     const flare = Boolean(this.hualienBeaconFlareMesh?.isEnabled());
+    const vol = Boolean(this.hualienVolumetricPivot?.isEnabled() && this.hualienVolumetricCones?.isEnabled());
     return {
       visible: vis,
       flareEnabled: flare,
+      volumetricConeEnabled: vol,
       emissiveAutoFactor: emBoost,
       activeAtDusk: vis && flare && emBoost >= 0.5,
     };
@@ -1217,5 +1349,7 @@ export class M4WorldImmersionSystem {
     this.wheelSprayMesh.dispose();
     this.rainMat.dispose();
     this.rainTex.dispose();
+    this.additiveBeamMat?.dispose();
+    this.additiveBeamTex?.dispose();
   }
 }

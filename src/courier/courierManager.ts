@@ -124,6 +124,23 @@ import {
   type ShiftSettlementDelta,
 } from "./m5/index.ts";
 import { M5CareerLobbyUi } from "./m5CareerLobbyUi.ts";
+import { M6WorldCraftSystem } from "./m6WorldCraft.ts";
+import {
+  CAREER_V2_STORAGE_KEY,
+  ROADWORK_BANNER_LABEL,
+  SPEED_CAMERA_WARN_BANNER,
+  computeUnifiedRouteEta,
+  evaluateCargoIntegrity,
+  evaluateSpeedCameraZone,
+  generateSeededRoadsideEvents,
+  resolveB2cDeliveryException,
+  sampleRoadworkSignalState,
+  shouldTrafficYield,
+  type B2cDeliveryExceptionInput,
+  type CargoIntegrityInput,
+  type EastTaiwanHighwayName,
+  type RoadworkSignalPhase,
+} from "./m6/index.ts";
 import {
   ALL_EAST_TAIWAN_DEPOT_IDS,
   DRIVER_RANK_TITLES_ZHTW,
@@ -283,6 +300,15 @@ export class CourierManager {
   private lastNavEdgeId = "";
   private emaCruiseKmh = 48;
   private startGameCallback: (() => void) | null = null;
+
+  // M6.1 Roadside events, fragile cargo integrity & shared world craft (`0` extra mats on M1–M5!)
+  m6WorldCraft: M6WorldCraftSystem | null = null;
+  cargoIntegrityPct: number | null = null;
+  b2cExceptionLabelZh: string | null = null;
+  speedcamBannerZh: string | null = null;
+  roadworkBannerZh: string | null = null;
+  private roadworkPhaseOverride: RoadworkSignalPhase | undefined = undefined;
+  private lastSpeedcamFineNtd = 0;
 
   private static readonly WORLD_EDGE_TO_NAV_SEGMENT: Readonly<Record<string, readonly [string, string, number, number]>> = {
     e_ta11_hualien_yanliao: ["HUALIEN_PORT", "FENGBIN_COAST", 0.0, 0.4],
@@ -544,18 +570,30 @@ export class CourierManager {
   private computeUnifiedEtaSeconds(g: NavGuidanceFrame, liveSpeedKmh: number): number {
     if (g.distanceRemainingM <= 8) return 0;
     const rawLimit = g.speedLimitKmh > 0 ? g.speedLimitKmh : 60;
-    const clampedLive = Number.isFinite(liveSpeedKmh) && liveSpeedKmh > 5
-      ? Math.max(22, Math.min(rawLimit, liveSpeedKmh))
-      : null;
-    if (clampedLive !== null) {
-      if (Math.abs(clampedLive - this.emaCruiseKmh) > 14) {
-        this.emaCruiseKmh = clampedLive;
-      } else {
-        this.emaCruiseKmh = this.emaCruiseKmh * 0.9 + clampedLive * 0.1;
-      }
-    }
-    const effectiveSpeedKmh = Math.max(22, Math.min(rawLimit, this.emaCruiseKmh));
-    return Math.round(g.distanceRemainingM / (effectiveSpeedKmh / 3.6));
+    const prevEma = liveSpeedKmh > 5 && Math.abs(liveSpeedKmh - this.emaCruiseKmh) > 14 ? liveSpeedKmh : this.emaCruiseKmh;
+    const unified = computeUnifiedRouteEta(
+      g.distanceRemainingM,
+      liveSpeedKmh > 5 ? liveSpeedKmh : this.emaCruiseKmh,
+      prevEma,
+      rawLimit,
+      this.onFoot.isOnFootOrTransitioning(),
+    );
+    this.emaCruiseKmh = unified.emaCruiseKmh > 0 ? unified.emaCruiseKmh : this.emaCruiseKmh;
+    return unified.etaSec;
+  }
+
+  private ensureM6WorldCraft(): M6WorldCraftSystem | null {
+    if (this.m6WorldCraft) return this.m6WorldCraft;
+    const cv = this.truck.compactVan;
+    const m4w = this.ensureM4World();
+    if (!cv?.materials[1] || !m4w) return null;
+    this.m6WorldCraft = new M6WorldCraftSystem(
+      this.scene,
+      cv.materials[1],
+      this.stopKits.sharedGlowMat,
+      () => m4w.ensureAdditiveBeamMat(),
+    );
+    return this.m6WorldCraft;
   }
 
   private getMirrorSkyHorizonRgb(): { readonly r: number; readonly g: number; readonly b: number } | undefined {
@@ -1558,6 +1596,11 @@ export class CourierManager {
       this.lastNavGuidance = g;
       this.navOffRouteState = g.offRouteState;
       this.m4Cockpit?.atlas.updateLiveGpsMiniMap(g);
+      // M6.1: Flush HUD nav pill on the exact same tick as the 3D cab GPS canvas (0 s delta!)
+      this.renderHud();
+    }
+    if (this.m6WorldCraft) {
+      this.m6WorldCraft.step(safeDt, this.truck.x, this.truck.z, this.roadworkPhaseOverride);
     }
     this.syncWaypointGuide();
 
@@ -1761,6 +1804,10 @@ export class CourierManager {
         storageKey: CAREER_STORAGE_KEY,
         autoSaved: true,
       },
+      cargoIntegrityPct: this.cargoIntegrityPct,
+      b2cExceptionLabelZh: this.b2cExceptionLabelZh,
+      speedcamBannerZh: this.speedcamBannerZh,
+      roadworkBannerZh: this.roadworkBannerZh,
       careerContractBoard: this.careerContractBoardVisible
         ? (() => {
             const dep = EAST_TAIWAN_DEPOTS[this.careerDepotPreviewId];
@@ -2442,9 +2489,9 @@ export class CourierManager {
           cabGpsEtaSeconds: this.m4Cockpit?.atlas.getLastCabGpsEtaSeconds() ?? 0,
           effectiveSpeedKmh: Number(Math.max(22, Math.min(this.lastNavGuidance?.speedLimitKmh ?? 60, this.emaCruiseKmh)).toFixed(1)),
         }),
-        stageTrafficBehindStoppedPlayer: (edgeId: string, behindDistM = 11.5) => {
+        stageTrafficBehindStoppedPlayer: (edgeId: string, behindDistM = 11.5, lockBlinkerOn = false) => {
           this.dismissLobby();
-          return this.ensureLivingStreetscape()?.stageTrafficBehindStoppedPlayer(edgeId, this.truck.x, this.truck.z, behindDistM) ?? null;
+          return this.ensureLivingStreetscape()?.stageTrafficBehindStoppedPlayer(edgeId, this.truck.x, this.truck.z, behindDistM, lockBlinkerOn) ?? null;
         },
         getTrafficBrainAudit: () => this.ensureLivingStreetscape()?.getTrafficBrainAudit() ?? null,
         waypointGuideVisible: () => Boolean(this.waypointChevronMesh?.isEnabled() || this.waypointRingMesh?.isEnabled()),
@@ -2522,6 +2569,96 @@ export class CourierManager {
           this.renderHud();
           return res;
         },
+      },
+      // M6.1–M6.2 Final GA API namespace (additive beams, road events, speedcam, 東油, B2C, integrity!)
+      m6: {
+        v2StorageKey: CAREER_V2_STORAGE_KEY,
+        setVolumetricBeaconEnabled: (enabled: boolean) => {
+          this.ensureM4World()?.setVolumetricBeaconEnabled(enabled);
+          return this.ensureM4World()?.getHualienBeaconStatus() ?? null;
+        },
+        stageRoadworkAndSpeedcam: (edgeId: string, aheadM = 19, speedcamAheadM = 34, phase: RoadworkSignalPhase = "red") => {
+          this.dismissLobby();
+          this.roadworkPhaseOverride = phase;
+          const res = this.ensureM6WorldCraft()?.stageRoadworkAndSpeedcamAt(
+            this.world,
+            edgeId,
+            this.truck.x,
+            this.truck.z,
+            aheadM,
+            speedcamAheadM,
+          ) ?? null;
+          this.roadworkBannerZh = `${ROADWORK_BANNER_LABEL} · 紅燈停等 12s`;
+          this.speedcamBannerZh = null;
+          this.renderHud();
+          return res;
+        },
+        setRoadworkPhase: (phase: RoadworkSignalPhase | undefined) => {
+          this.roadworkPhaseOverride = phase;
+          if (phase) this.m6WorldCraft?.syncSignalLamps(phase);
+        },
+        stageEastOilStation: (edgeId: string, frac = 0.55) => {
+          this.dismissLobby();
+          return this.ensureM6WorldCraft()?.stageEastOilStationAt(this.world, edgeId, frac) ?? null;
+        },
+        buildNightRoadStuds: (edgeId: string, count = 24) => {
+          this.ensureM6WorldCraft()?.buildNightRoadStudsAlongEdge(this.world, edgeId, count);
+        },
+        hideWorldCraft: () => {
+          this.roadworkBannerZh = null;
+          this.speedcamBannerZh = null;
+          this.m6WorldCraft?.hideAll();
+          this.renderHud();
+        },
+        generateRoadsideEvents: (seed: number, highway: EastTaiwanHighwayName, lenM: number) =>
+          generateSeededRoadsideEvents(seed, highway, lenM),
+        sampleRoadworkSignal: (elapsedSec: number, offsetSec = 0) =>
+          sampleRoadworkSignalState(elapsedSec, offsetSec),
+        shouldTrafficYieldAtRoadwork: (phase: RoadworkSignalPhase, distM: number, spdKmh: number) =>
+          shouldTrafficYield(phase, distM, spdKmh),
+        evaluateSpeedcam: (opts: { prevDistM: number; distM: number; speedKmh: number; limitKmh?: 50 | 60 }) => {
+          const res = evaluateSpeedCameraZone({
+            prevDistanceToCameraM: opts.prevDistM,
+            distanceToCameraM: opts.distM,
+            currentSpeedKmh: opts.speedKmh,
+            postedLimitKmh: opts.limitKmh ?? 50,
+          });
+          this.speedcamBannerZh = res.warningBannerActive ? SPEED_CAMERA_WARN_BANNER : null;
+          if (res.cameraFlash) {
+            this.lastSpeedcamFineNtd += res.fineNtd;
+            this.m6WorldCraft?.triggerSpeedcamFlash(0.5);
+          }
+          this.renderHud();
+          return res;
+        },
+        getSpeedcamFlashActive: () => this.m6WorldCraft?.isSpeedcamFlashActive() ?? false,
+        getLastSpeedcamFineNtd: () => this.lastSpeedcamFineNtd,
+        clearEventBanners: () => {
+          this.roadworkBannerZh = null;
+          this.speedcamBannerZh = null;
+          this.renderHud();
+        },
+        resolveB2cException: (input: B2cDeliveryExceptionInput) => {
+          const out = resolveB2cDeliveryException(input);
+          this.b2cExceptionLabelZh = `${out.categoryLabel}：${out.selectedResolutionLabel}`;
+          this.renderHud();
+          return out;
+        },
+        assessCargoIntegrity: (input: CargoIntegrityInput) => {
+          const out = evaluateCargoIntegrity(input);
+          this.cargoIntegrityPct = out.cargoIntegrityPct;
+          this.renderHud();
+          return out;
+        },
+        setCargoIntegrityDisplay: (pct: number | null) => {
+          this.cargoIntegrityPct = pct;
+          this.renderHud();
+        },
+        getEtaSyncAudit: () => ({
+          hudEtaSeconds: Math.round(this.lastNavGuidance?.etaSeconds ?? 0),
+          cabGpsEtaSeconds: this.m4Cockpit?.atlas.getLastCabGpsEtaSeconds() ?? 0,
+          effectiveSpeedKmh: Number(Math.max(22, Math.min(this.lastNavGuidance?.speedLimitKmh ?? 60, this.emaCruiseKmh)).toFixed(1)),
+        }),
       },
       m4: {
         setPerspective: (mode: CameraPerspectiveMode) => this.setPerspectiveMode(mode),
@@ -2985,6 +3122,7 @@ export class CourierManager {
   }
 
   dispose(): void {
+    this.m6WorldCraft?.dispose();
     this.m4World?.dispose();
     this.m4Cockpit?.dispose();
     this.livingStreetscape?.dispose();

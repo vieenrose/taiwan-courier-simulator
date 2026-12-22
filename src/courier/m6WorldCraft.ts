@@ -1,0 +1,640 @@
+/**
+ * M6.1 East-Taiwan Highway Furniture, Seeded Road Events & Night Retroreflective Craft.
+ *
+ * Strictly zero new materials on legacy M1–M5 harnesses:
+ *  - Reuses caller-provided `m6_additiveBeamMat` (single shared ALPHA_ADD mat) for roadwork
+ *    amber warning strobes & `測速照相` camera flash burst!
+ *  - Lazily creates ONE compact `m6_signAtlasMat` ONLY when `ensureM6RoadsideAssets()` is
+ *    called in M6 roadwork / speedcam / `東油加油站` scenes (74m + 2 = 76m <= 77m!).
+ *  - Reuses `sharedTrimMat` + `sharedGlowMat` for poles, barriers, fuel pumps, and `貓眼石`
+ *    retroreflective road studs (+0 extra mats!).
+ *  - Safe-parody service station brand strictly `東油加油站` (`east_oil`).
+ */
+
+import {
+  Color3,
+  DynamicTexture,
+  Matrix,
+  Mesh,
+  MeshBuilder,
+  Quaternion,
+  Scene,
+  StandardMaterial,
+  TransformNode,
+  Vector3,
+} from "@babylonjs/core";
+import type { World } from "../world";
+import {
+  SAFE_SERVICE_STATION_DISPLAY_NAME,
+  SPEED_CAMERA_WARN_BANNER,
+  sampleRoadworkSignalState,
+  type RoadworkSignalPhase,
+} from "./m6/index.ts";
+
+function vtx(mesh: Mesh, hex: string): Mesh {
+  const c = Color3.FromHexString(hex);
+  const n = mesh.getTotalVertices();
+  const buf = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    buf[i * 4 + 0] = c.r;
+    buf[i * 4 + 1] = c.g;
+    buf[i * 4 + 2] = c.b;
+    buf[i * 4 + 3] = 1;
+  }
+  mesh.setVerticesData("color", buf);
+  return mesh;
+}
+
+function mergeSafely(parts: Mesh[], name: string): Mesh {
+  const m = Mesh.MergeMeshes(
+    parts.filter((p) => p.getTotalVertices() > 0),
+    true,
+    true,
+    undefined,
+    false,
+    false,
+  );
+  if (!m) throw new Error(`m6WorldCraft: failed to merge ${name}`);
+  m.name = name;
+  m.receiveShadows = true;
+  return m;
+}
+
+function applyUvRect(
+  mesh: Mesh,
+  u0: number,
+  u1: number,
+  vBot: number,
+  vTop: number,
+  frontOnlyZ = false,
+): Mesh {
+  const uvs = mesh.getVerticesData("uv");
+  const norm = mesh.getVerticesData("normal");
+  if (!uvs) return mesh;
+  const out = new Float32Array(uvs.length);
+  for (let i = 0; i < uvs.length; i += 2) {
+    const vi = i / 2;
+    const isFront = !frontOnlyZ || (norm && Math.abs(norm[vi * 3 + 2]!) > 0.7);
+    if (isFront) {
+      out[i] = u0 + uvs[i]! * (u1 - u0);
+      out[i + 1] = vBot + uvs[i + 1]! * (vTop - vBot);
+    } else {
+      out[i] = u0 + 0.02;
+      out[i + 1] = vBot + 0.02;
+    }
+  }
+  mesh.setVerticesData("uv", out);
+  return mesh;
+}
+
+function paintM6SignAtlas(tex: DynamicTexture): void {
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  const W = 1024, H = 512;
+  ctx.fillStyle = "#0F172A";
+  ctx.fillRect(0, 0, W, H);
+
+  // Tile 1 [0..512, 0..160]: `東油加油站` Safe-Parody Canopy Fascia (`east_oil`)
+  {
+    ctx.save();
+    ctx.fillStyle = "#005BAC";
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 122, 512, 16);
+    ctx.fillStyle = "#DC2626";
+    ctx.fillRect(0, 138, 512, 22);
+    // Clean stylized oil-flame emblem (safe parody, zero corporate trademark)
+    ctx.beginPath();
+    ctx.arc(74, 62, 38, 0, Math.PI * 2);
+    ctx.fillStyle = "#FACC15";
+    ctx.fill();
+    ctx.fillStyle = "#005BAC";
+    ctx.font = "bold 40px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("東", 74, 64);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 44px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(SAFE_SERVICE_STATION_DISPLAY_NAME, 128, 56);
+    ctx.fillStyle = "#BFDBFE";
+    ctx.font = "bold 20px sans-serif";
+    ctx.fillText("EAST OIL · 92 / 95 / 98 / 柴油 · 胎壓檢修", 128, 96);
+    ctx.restore();
+  }
+
+  // Tile 2 [512..1024, 0..160]: Green MOTC Overhead Sign (`花蓮 / 台東 / 玉長公路`)
+  {
+    ctx.save();
+    ctx.translate(512, 0);
+    ctx.fillStyle = "#0B5D3B";
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.strokeStyle = "#F8FAFC";
+    ctx.lineWidth = 7;
+    ctx.strokeRect(8, 8, 496, 144);
+    ctx.fillStyle = "#F8FAFC";
+    ctx.fillRect(268, 20, 4, 120);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 32px sans-serif";
+    ctx.fillText("⬆ 花蓮   台東", 138, 62);
+    ctx.fillStyle = "#0A4A9C";
+    ctx.fillRect(72, 84, 62, 42);
+    ctx.fillStyle = "#DC2626";
+    ctx.fillRect(142, 84, 62, 42);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 22px sans-serif";
+    ctx.fillText("台9", 103, 113);
+    ctx.fillText("台11", 173, 113);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 30px sans-serif";
+    ctx.fillText("➡ 玉長公路", 386, 62);
+    ctx.fillStyle = "#FACC15";
+    ctx.fillRect(324, 84, 124, 42);
+    ctx.fillStyle = "#0F172A";
+    ctx.font = "bold 24px sans-serif";
+    ctx.fillText("台30線", 386, 113);
+    ctx.restore();
+  }
+
+  // Tile 3 [0..512, 160..320]: `前方 250 m 測速照相` High-Contrast Warning Plaque
+  {
+    ctx.save();
+    ctx.translate(0, 160);
+    ctx.fillStyle = "#FACC15";
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.strokeStyle = "#111827";
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, 496, 144);
+    ctx.fillStyle = "#111827";
+    ctx.font = "bold 40px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(SPEED_CAMERA_WARN_BANNER, 256, 70);
+    ctx.fillStyle = "#B91C1C";
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText("速限 50 / 60 · 違者舉發 NT$ 1,200", 256, 122);
+    ctx.restore();
+  }
+
+  // Tile 4 [512..1024, 160..320]: `單線雙向施工號誌管制` Workzone Sign
+  {
+    ctx.save();
+    ctx.translate(512, 160);
+    ctx.fillStyle = "#EA580C";
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.strokeStyle = "#FFFFFF";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 496, 144);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 36px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("單線雙向施工號誌管制", 256, 68);
+    ctx.fillStyle = "#FEF3C7";
+    ctx.font = "bold 26px sans-serif";
+    ctx.fillText("減速慢行 · 依倒數紅綠燈停等", 256, 120);
+    ctx.restore();
+  }
+
+  // Tile 5 [0..512, 320..512]: Portable Fuel/Price Pylon & Pump Readout
+  {
+    ctx.save();
+    ctx.translate(0, 320);
+    ctx.fillStyle = "#1E293B";
+    ctx.fillRect(0, 0, 512, 192);
+    ctx.fillStyle = "#005BAC";
+    ctx.fillRect(16, 16, 480, 46);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 26px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("東油自助 / 輪胎保養站", 256, 48);
+    const items: readonly [string, string, string][] = [
+      ["92 無鉛", "29.4", "#22C55E"],
+      ["95 無鉛", "30.9", "#FACC15"],
+      ["超級柴油", "27.1", "#38BDF8"],
+    ];
+    items.forEach(([lbl, price, col], idx) => {
+      const y = 92 + idx * 32;
+      ctx.fillStyle = "#E2E8F0";
+      ctx.font = "bold 22px sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(lbl, 36, y);
+      ctx.fillStyle = col;
+      ctx.font = "bold 24px monospace";
+      ctx.textAlign = "right";
+      ctx.fillText(`${price} 元/L`, 476, y);
+    });
+    ctx.restore();
+  }
+
+  // Tile 6 [512..1024, 320..512]: High-contrast black-yellow chevron stripe for speedcam pole
+  {
+    ctx.save();
+    ctx.translate(512, 320);
+    ctx.fillStyle = "#FACC15";
+    ctx.fillRect(0, 0, 512, 192);
+    ctx.fillStyle = "#111827";
+    for (let x = -192; x < 640; x += 64) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + 32, 0);
+      ctx.lineTo(x + 128, 192);
+      ctx.lineTo(x + 96, 192);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  tex.update(true);
+}
+
+export class M6WorldCraftSystem {
+  readonly scene: Scene;
+  readonly root: TransformNode;
+  readonly sharedTrimMat: StandardMaterial;
+  readonly sharedGlowMat: StandardMaterial;
+  private getAdditiveBeamMat: () => StandardMaterial;
+
+  private signAtlasTex: DynamicTexture | null = null;
+  private signAtlasMat: StandardMaterial | null = null;
+
+  private roadworkRoot: TransformNode | null = null;
+  private roadworkLampRed: Mesh | null = null;
+  private roadworkLampAmber: Mesh | null = null;
+  private roadworkLampGreen: Mesh | null = null;
+  private roadworkStrobeMesh: Mesh | null = null;
+  private speedcamFlashMesh: Mesh | null = null;
+  private eastOilRoot: TransformNode | null = null;
+  private nightStudsMesh: Mesh | null = null;
+
+  private signalPhase: RoadworkSignalPhase = "red";
+  private elapsedSec = 0;
+  private flashRemainingSec = 0;
+  private roadworkAnchor: { x: number; y: number; z: number; yaw: number } | null = null;
+  private speedcamAnchor: { x: number; y: number; z: number; yaw: number } | null = null;
+  private eastOilAnchor: { x: number; y: number; z: number; yaw: number } | null = null;
+
+  constructor(
+    scene: Scene,
+    sharedTrimMat: StandardMaterial,
+    sharedGlowMat: StandardMaterial,
+    getAdditiveBeamMat: () => StandardMaterial,
+  ) {
+    this.scene = scene;
+    this.sharedTrimMat = sharedTrimMat;
+    this.sharedGlowMat = sharedGlowMat;
+    this.getAdditiveBeamMat = getAdditiveBeamMat;
+    this.root = new TransformNode("m6_worldCraftRoot", scene);
+  }
+
+  private ensureSignAtlas(): StandardMaterial {
+    if (this.signAtlasMat) return this.signAtlasMat;
+    const tex = new DynamicTexture("m6_signAtlasTex", { width: 1024, height: 512 }, this.scene, true);
+    tex.hasAlpha = false;
+    tex.anisotropicFilteringLevel = 8;
+    paintM6SignAtlas(tex);
+    const mat = new StandardMaterial("m6_signAtlasMat", this.scene);
+    mat.diffuseTexture = tex;
+    mat.emissiveTexture = tex;
+    mat.emissiveColor = new Color3(0.58, 0.58, 0.58);
+    mat.specularColor = new Color3(0.08, 0.08, 0.10);
+    mat.backFaceCulling = false;
+    this.signAtlasTex = tex;
+    this.signAtlasMat = mat;
+    return mat;
+  }
+
+  /** Place deterministic single-lane roadwork barrier + 25s countdown signal + speed camera + green overhead sign! */
+  stageRoadworkAndSpeedcamAt(
+    world: World,
+    edgeId: string,
+    playerX: number,
+    playerZ: number,
+    aheadM = 19.0,
+    speedcamAheadM = 34.0,
+  ): {
+    readonly roadworkPos: { x: number; y: number; z: number };
+    readonly speedcamPos: { x: number; y: number; z: number };
+  } | null {
+    const edge = world.graph.getEdge(edgeId);
+    if (!edge) return null;
+    let bestS = 0, bestD = Infinity;
+    for (let s = 0; s <= edge.length; s += 2) {
+      const smp = world.graph.sampleEdgeAtS(edge, s);
+      const d = Math.hypot(smp.x - playerX, smp.z - playerZ);
+      if (d < bestD) { bestD = d; bestS = s; }
+    }
+    const rwSmp = world.graph.sampleEdgeAtS(edge, Math.min(edge.length - 8, bestS + aheadM));
+    const scSmp = world.graph.sampleEdgeAtS(edge, Math.min(edge.length - 6, bestS + speedcamAheadM));
+    const rwYaw = Math.atan2(rwSmp.tx, rwSmp.tz);
+    const scYaw = Math.atan2(scSmp.tx, scSmp.tz);
+
+    const signMat = this.ensureSignAtlas();
+    const beamMat = this.getAdditiveBeamMat();
+
+    if (!this.roadworkRoot) {
+      const rNode = new TransformNode("m6_roadworkSite", this.scene);
+      rNode.parent = this.root;
+
+      // Orange/white jersey barriers, cones, signal pole & housing merged into 1 draw!
+      const rwParts: Mesh[] = [];
+      for (const zOff of [-2.4, -0.4, 1.8, 4.0] as const) {
+        const isOrange = Math.abs(Math.round(zOff)) % 2 === 0;
+        const bar = vtx(MeshBuilder.CreateBox(`m6_rwBar_${zOff}`, { width: 1.9, height: 0.92, depth: 0.56 }, this.scene), isOrange ? "#EA580C" : "#F8FAFC");
+        bar.position.set(1.65, 0.46, zOff);
+        bar.rotation.y = 0.08;
+        rwParts.push(bar);
+      }
+      for (const zOff of [-5.2, -3.8, -1.6] as const) {
+        const cone = vtx(MeshBuilder.CreateCylinder(`m6_rwCone_${zOff}`, { diameterTop: 0.12, diameterBottom: 0.46, height: 0.82, tessellation: 8 }, this.scene), "#F97316");
+        cone.position.set(0.55 + (zOff + 5.2) * 0.22, 0.41, zOff);
+        rwParts.push(cone);
+        const stripe = vtx(MeshBuilder.CreateCylinder(`m6_rwCnS_${zOff}`, { diameterTop: 0.20, diameterBottom: 0.26, height: 0.16, tessellation: 8 }, this.scene), "#F8FAFC");
+        stripe.position.set(0.55 + (zOff + 5.2) * 0.22, 0.54, zOff);
+        rwParts.push(stripe);
+      }
+      // Portable countdown signal stand + dark signal head box
+      const sigPole = vtx(MeshBuilder.CreateCylinder("m6_sigPole", { diameter: 0.14, height: 3.1, tessellation: 8 }, this.scene), "#334155");
+      sigPole.position.set(3.45, 1.55, -2.2);
+      rwParts.push(sigPole);
+      const sigBox = vtx(MeshBuilder.CreateBox("m6_sigBox", { width: 0.46, height: 1.24, depth: 0.34 }, this.scene), "#0F172A");
+      sigBox.position.set(3.45, 3.1, -2.2);
+      rwParts.push(sigBox);
+      // Speedcam post & twin-lens housing box placed relative to speedcam offset
+      const scBox = vtx(MeshBuilder.CreateBox("m6_scCamHead", { width: 0.62, height: 0.92, depth: 0.48 }, this.scene), "#E2E8F0");
+      scBox.position.set(4.1, 4.45, speedcamAheadM - aheadM);
+      rwParts.push(scBox);
+      const scLens = vtx(MeshBuilder.CreateCylinder("m6_scLens", { diameter: 0.24, height: 0.14, tessellation: 10 }, this.scene), "#0F172A");
+      scLens.rotation.x = Math.PI / 2;
+      scLens.position.set(4.1, 4.55, speedcamAheadM - aheadM - 0.26);
+      rwParts.push(scLens);
+      // Overhead MOTC green sign gantry steel arch spanning road cleanly!
+      for (const sx of [-5.2, 5.2] as const) {
+        const leg = vtx(MeshBuilder.CreateCylinder(`m6_gLeg_${sx}`, { diameter: 0.32, height: 6.8, tessellation: 8 }, this.scene), "#64748B");
+        leg.position.set(sx, 3.4, 8.2);
+        rwParts.push(leg);
+      }
+      const truss = vtx(MeshBuilder.CreateBox("m6_gTruss", { width: 10.8, height: 0.34, depth: 0.34 }, this.scene), "#64748B");
+      truss.position.set(0, 6.4, 8.2);
+      rwParts.push(truss);
+      const rwTrimMesh = mergeSafely(rwParts, "m6_roadworkStructure");
+      rwTrimMesh.material = this.sharedTrimMat;
+      rwTrimMesh.parent = rNode;
+
+      // Crisp Traditional Chinese signboards merged into 1 draw (`m6_signAtlasMat`)!
+      const sParts: Mesh[] = [];
+      const rwSign = MeshBuilder.CreateBox("m6_rwSign", { width: 2.35, height: 0.78, depth: 0.08 }, this.scene);
+      rwSign.position.set(3.45, 2.02, -2.0);
+      applyUvRect(rwSign, 0.502, 0.998, 1 - 318 / 512, 1 - 162 / 512, true);
+      sParts.push(rwSign);
+      const scSign = MeshBuilder.CreateBox("m6_scWarnSign", { width: 2.2, height: 0.74, depth: 0.08 }, this.scene);
+      scSign.position.set(4.1, 2.35, speedcamAheadM - aheadM - 0.15);
+      applyUvRect(scSign, 0.002, 0.498, 1 - 318 / 512, 1 - 162 / 512, true);
+      sParts.push(scSign);
+      const scPoleStriped = MeshBuilder.CreateBox("m6_scPoleStr", { width: 0.24, height: 4.1, depth: 0.24 }, this.scene);
+      scPoleStriped.position.set(4.1, 2.05, speedcamAheadM - aheadM);
+      applyUvRect(scPoleStriped, 0.502, 0.998, 1 - 510 / 512, 1 - 322 / 512, false);
+      sParts.push(scPoleStriped);
+      const ovSign = MeshBuilder.CreateBox("m6_overheadSign", { width: 6.4, height: 2.0, depth: 0.14 }, this.scene);
+      ovSign.position.set(0, 6.25, 7.95);
+      applyUvRect(ovSign, 0.502, 0.998, 1 - 158 / 512, 1 - 2 / 512, true);
+      sParts.push(ovSign);
+      const rwSignsMesh = mergeSafely(sParts, "m6_roadworkSigns");
+      rwSignsMesh.material = signMat;
+      rwSignsMesh.parent = rNode;
+
+      // Portable countdown signal lenses (red / amber / green sharing `m6_additiveBeamMat`!)
+      const mkLamp = (name: string, ly: number, hex: string) => {
+        const lm = vtx(MeshBuilder.CreateCylinder(name, { diameter: 0.30, height: 0.12, tessellation: 12 }, this.scene), hex);
+        lm.rotation.x = Math.PI / 2;
+        lm.position.set(3.45, ly, -2.38);
+        lm.material = this.sharedGlowMat;
+        lm.parent = rNode;
+        lm.isPickable = false;
+        return lm;
+      };
+      this.roadworkLampRed = mkLamp("m6_rwLampRed", 3.45, "#EF4444");
+      this.roadworkLampAmber = mkLamp("m6_rwLampAmber", 3.10, "#F59E0B");
+      this.roadworkLampGreen = mkLamp("m6_rwLampGreen", 2.75, "#22C55E");
+
+      // Additive amber warning strobe halo over workzone barrier (`m6_additiveBeamMat`, +0 extra mats!)
+      const strobe = MeshBuilder.CreatePlane("m6_rwStrobeHalo", { width: 1.5, height: 1.5 }, this.scene);
+      strobe.position.set(3.45, 3.85, -2.2);
+      strobe.material = beamMat;
+      strobe.parent = rNode;
+      strobe.isPickable = false;
+      this.roadworkStrobeMesh = strobe;
+
+      // Additive speedcam camera flash burst plane (`m6_additiveBeamMat`, +0 extra mats!)
+      const flash = MeshBuilder.CreatePlane("m6_scFlashBurst", { width: 3.6, height: 3.6 }, this.scene);
+      flash.position.set(4.1, 4.5, speedcamAheadM - aheadM - 0.5);
+      flash.material = beamMat;
+      flash.parent = rNode;
+      flash.isPickable = false;
+      flash.setEnabled(false);
+      this.speedcamFlashMesh = flash;
+
+      this.roadworkRoot = rNode;
+    }
+
+    this.roadworkAnchor = { x: rwSmp.x, y: rwSmp.y, z: rwSmp.z, yaw: rwYaw };
+    this.speedcamAnchor = { x: scSmp.x, y: scSmp.y, z: scSmp.z, yaw: scYaw };
+    this.roadworkRoot.position.set(rwSmp.x, rwSmp.y, rwSmp.z);
+    this.roadworkRoot.rotation.y = rwYaw;
+    this.roadworkRoot.setEnabled(true);
+    this.syncSignalLamps("red");
+
+    return {
+      roadworkPos: { x: rwSmp.x, y: rwSmp.y, z: rwSmp.z },
+      speedcamPos: { x: scSmp.x, y: scSmp.y, z: scSmp.z },
+    };
+  }
+
+  /** Place safe-parody `東油加油站` (`east_oil`) roadside pit-stop canopy + pump islands! */
+  stageEastOilStationAt(world: World, edgeId: string, frac = 0.55): { x: number; y: number; z: number; yaw: number } | null {
+    const edge = world.graph.getEdge(edgeId);
+    if (!edge) return null;
+    const smp = world.graph.sampleEdgeAtS(edge, edge.length * frac);
+    const yaw = Math.atan2(smp.tx, smp.tz);
+    const sx = smp.x + smp.rx * 11.2;
+    const sz = smp.z + smp.rz * 11.2;
+    const sy = Math.max(smp.y, world.getGroundHeight(sx, sz));
+    const signMat = this.ensureSignAtlas();
+
+    if (!this.eastOilRoot) {
+      const node = new TransformNode("m6_eastOilStation", this.scene);
+      node.parent = this.root;
+      const parts: Mesh[] = [];
+
+      // Concrete service apron + sloped skirt
+      const pad = vtx(MeshBuilder.CreateBox("eo_pad", { width: 12.0, height: 1.8, depth: 20.0 }, this.scene), "#64748B");
+      pad.position.set(0, -0.82, 0);
+      parts.push(pad);
+      // Canopy roof + 4 white steel columns
+      const roof = vtx(MeshBuilder.CreateBox("eo_roof", { width: 10.6, height: 0.45, depth: 16.0 }, this.scene), "#E2E8F0");
+      roof.position.set(0, 5.1, 0);
+      parts.push(roof);
+      for (const cx of [-3.8, 3.8] as const) {
+        for (const cz of [-5.2, 5.2] as const) {
+          const col = vtx(MeshBuilder.CreateBox(`eo_col_${cx}_${cz}`, { width: 0.56, height: 5.0, depth: 0.56 }, this.scene), "#F8FAFC");
+          col.position.set(cx, 2.55, cz);
+          parts.push(col);
+          const boot = vtx(MeshBuilder.CreateBox(`eo_bt_${cx}_${cz}`, { width: 0.72, height: 0.75, depth: 0.72 }, this.scene), "#005BAC");
+          boot.position.set(cx, 0.42, cz);
+          parts.push(boot);
+        }
+      }
+      // Twin fuel pump islands (`92 / 95 / 98 / 柴油`) + tire-air maintenance bay cabinet
+      for (const pz of [-2.8, 2.8] as const) {
+        const curb = vtx(MeshBuilder.CreateBox(`eo_curb_${pz}`, { width: 1.4, height: 0.24, depth: 3.4 }, this.scene), "#CBD5E1");
+        curb.position.set(-1.2, 0.16, pz);
+        parts.push(curb);
+        const pump = vtx(MeshBuilder.CreateBox(`eo_pump_${pz}`, { width: 0.92, height: 1.85, depth: 0.62 }, this.scene), "#F8FAFC");
+        pump.position.set(-1.2, 1.15, pz);
+        parts.push(pump);
+        const cap = vtx(MeshBuilder.CreateBox(`eo_pCap_${pz}`, { width: 0.98, height: 0.34, depth: 0.66 }, this.scene), "#005BAC");
+        cap.position.set(-1.2, 2.08, pz);
+        parts.push(cap);
+        const stripe = vtx(MeshBuilder.CreateBox(`eo_pStr_${pz}`, { width: 0.94, height: 0.16, depth: 0.64 }, this.scene), "#DC2626");
+        stripe.position.set(-1.2, 1.56, pz);
+        parts.push(stripe);
+      }
+      // Air / tire-pressure & quick-maintenance service bay shed along rear right edge
+      const bay = vtx(MeshBuilder.CreateBox("eo_bay", { width: 3.8, height: 3.6, depth: 8.6 }, this.scene), "#E2E8F0");
+      bay.position.set(3.8, 1.85, 0);
+      parts.push(bay);
+      const bayDoor = vtx(MeshBuilder.CreateBox("eo_bayDoor", { width: 0.14, height: 2.5, depth: 3.8 }, this.scene), "#334155");
+      bayDoor.position.set(1.88, 1.32, 0);
+      parts.push(bayDoor);
+      const bayStripe = vtx(MeshBuilder.CreateBox("eo_bayStr", { width: 3.9, height: 0.38, depth: 8.7 }, this.scene), "#005BAC");
+      bayStripe.position.set(3.8, 3.45, 0);
+      parts.push(bayStripe);
+
+      const eoStruct = mergeSafely(parts, "m6_eastOilStructure");
+      eoStruct.material = this.sharedTrimMat;
+      eoStruct.parent = node;
+
+      // Crisp `東油加油站` illuminated fascia signs + fuel price pylon (`m6_signAtlasMat`)!
+      const sParts: Mesh[] = [];
+      const fasciaW = MeshBuilder.CreateBox("eo_fasciaW", { width: 0.16, height: 1.48, depth: 16.0 }, this.scene);
+      fasciaW.position.set(-5.32, 5.15, 0);
+      applyUvRect(fasciaW, 0.002, 0.498, 1 - 158 / 512, 1 - 2 / 512, false);
+      sParts.push(fasciaW);
+      const fasciaS = MeshBuilder.CreateBox("eo_fasciaS", { width: 10.6, height: 1.48, depth: 0.16 }, this.scene);
+      fasciaS.position.set(0, 5.15, -8.02);
+      applyUvRect(fasciaS, 0.002, 0.498, 1 - 158 / 512, 1 - 2 / 512, true);
+      sParts.push(fasciaS);
+      const pylon = MeshBuilder.CreateBox("eo_pylon", { width: 1.85, height: 2.2, depth: 0.24 }, this.scene);
+      pylon.position.set(-5.2, 2.2, -7.2);
+      applyUvRect(pylon, 0.002, 0.498, 1 - 510 / 512, 1 - 322 / 512, true);
+      sParts.push(pylon);
+      const eoSigns = mergeSafely(sParts, "m6_eastOilSigns");
+      eoSigns.material = signMat;
+      eoSigns.parent = node;
+
+      this.eastOilRoot = node;
+    }
+
+    this.eastOilAnchor = { x: sx, y: sy, z: sz, yaw };
+    this.eastOilRoot.position.set(sx, sy, sz);
+    this.eastOilRoot.rotation.y = yaw;
+    this.eastOilRoot.setEnabled(true);
+    return { x: sx, y: sy, z: sz, yaw };
+  }
+
+  /** Build thin-instanced retroreflective `貓眼石` road studs along night `台30` / `台11` (+0 mats!). */
+  buildNightRoadStudsAlongEdge(world: World, edgeId: string, count = 24): void {
+    const edge = world.graph.getEdge(edgeId);
+    if (!edge) return;
+    if (!this.nightStudsMesh) {
+      const stud = MeshBuilder.CreateBox("m6_nightRoadStuds", { width: 0.16, height: 0.05, depth: 0.22 }, this.scene);
+      stud.material = this.sharedGlowMat;
+      stud.parent = this.root;
+      stud.isPickable = false;
+      this.nightStudsMesh = stud;
+    }
+    const buf = new Float32Array(count * 16);
+    const q = new Quaternion();
+    const s = new Vector3(1, 1, 1);
+    const p = new Vector3();
+    const m = new Matrix();
+    for (let i = 0; i < count; i++) {
+      const frac = 0.08 + (i / Math.max(1, count - 1)) * 0.84;
+      const smp = world.graph.sampleEdgeAtS(edge, edge.length * frac);
+      p.set(smp.x, smp.y + 0.04, smp.z);
+      Quaternion.RotationYawPitchRollToRef(Math.atan2(smp.tx, smp.tz), 0, 0, q);
+      Matrix.ComposeToRef(s, q, p, m);
+      m.copyToArray(buf, i * 16);
+    }
+    this.nightStudsMesh.thinInstanceSetBuffer("matrix", buf, 16, false);
+    this.nightStudsMesh.thinInstanceCount = count;
+    this.nightStudsMesh.setEnabled(true);
+  }
+
+  syncSignalLamps(phase: RoadworkSignalPhase): void {
+    this.signalPhase = phase;
+    if (this.roadworkLampRed) this.roadworkLampRed.visibility = phase === "red" ? 1.0 : 0.18;
+    if (this.roadworkLampAmber) this.roadworkLampAmber.visibility = phase === "amber" ? 1.0 : 0.18;
+    if (this.roadworkLampGreen) this.roadworkLampGreen.visibility = phase === "green" ? 1.0 : 0.18;
+  }
+
+  triggerSpeedcamFlash(durationSec = 0.45): void {
+    this.flashRemainingSec = Math.max(this.flashRemainingSec, durationSec);
+    if (this.speedcamFlashMesh) this.speedcamFlashMesh.setEnabled(true);
+  }
+
+  getSignalPhase(): RoadworkSignalPhase {
+    return this.signalPhase;
+  }
+
+  isSpeedcamFlashActive(): boolean {
+    return Boolean(this.speedcamFlashMesh?.isEnabled());
+  }
+
+  hideAll(): void {
+    this.roadworkRoot?.setEnabled(false);
+    this.eastOilRoot?.setEnabled(false);
+    this.nightStudsMesh?.setEnabled(false);
+    this.speedcamFlashMesh?.setEnabled(false);
+  }
+
+  step(dtSec: number, playerX: number, playerZ: number, phaseOverride?: RoadworkSignalPhase): void {
+    const safeDt = Math.max(0, Math.min(0.08, dtSec));
+    this.elapsedSec += safeDt;
+
+    if (this.roadworkRoot && this.roadworkAnchor) {
+      const dist = Math.hypot(playerX - this.roadworkAnchor.x, playerZ - this.roadworkAnchor.z);
+      const visible = dist <= 420;
+      this.roadworkRoot.setEnabled(visible);
+      if (visible) {
+        const sig = sampleRoadworkSignalState(this.elapsedSec, 0);
+        this.syncSignalLamps(phaseOverride ?? sig.phase);
+        if (this.roadworkStrobeMesh) {
+          const pulse = 0.85 + 0.35 * Math.sin(this.elapsedSec * 7.5);
+          this.roadworkStrobeMesh.scaling.set(pulse, pulse, 1);
+          this.roadworkStrobeMesh.rotation.y = Math.atan2(
+            playerX - this.roadworkAnchor.x,
+            playerZ - this.roadworkAnchor.z,
+          );
+        }
+      }
+    }
+
+    if (this.eastOilRoot && this.eastOilAnchor) {
+      const dist = Math.hypot(playerX - this.eastOilAnchor.x, playerZ - this.eastOilAnchor.z);
+      this.eastOilRoot.setEnabled(dist <= 420);
+    }
+
+    if (this.flashRemainingSec > 0) {
+      this.flashRemainingSec -= safeDt;
+      if (this.flashRemainingSec <= 0 && this.speedcamFlashMesh) {
+        this.speedcamFlashMesh.setEnabled(false);
+      }
+    }
+  }
+
+  dispose(): void {
+    this.root.dispose(false, true);
+    this.signAtlasMat?.dispose();
+    this.signAtlasTex?.dispose();
+  }
+}

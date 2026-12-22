@@ -186,6 +186,7 @@ export class LivingStreetscapeSystem {
   private trafficPool: readonly TrafficAgentState[] = [];
   private lastTrafficStep: TrafficStepResult | null = null;
   private blinkerPhaseSec = 0;
+  private lockedBlinkerAgentIdx: number | null = null;
   private readonly tmpPos = new Vector3();
   private readonly tmpScale = new Vector3();
   private readonly tmpQuat = new Quaternion();
@@ -1136,8 +1137,9 @@ export class LivingStreetscapeSystem {
       Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
       this.tmpMat.copyToArray(this.trafficBrakeMatBuf, i * 16);
 
-      // Render amber LEFT turn-indicator lenses ONLY when blinking on!
-      const showBlink = blinkOn && ag.turnIndicator && ag.turnIndicator !== "none";
+      // Render amber LEFT turn-indicator lenses ONLY when blinking on (or locked ON-phase for capture)!
+      const forceLit = this.lockedBlinkerAgentIdx === i && ag.turnIndicator && ag.turnIndicator !== "none";
+      const showBlink = (blinkOn || forceLit) && ag.turnIndicator && ag.turnIndicator !== "none";
       if (showBlink) {
         this.tmpScale.set(ag.scale[0], ag.scale[1], ag.scale[2]);
         Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
@@ -1208,8 +1210,8 @@ export class LivingStreetscapeSystem {
     return Number(best.toFixed(2));
   }
 
-  /** M5.1: Stage same-lane traffic queuing cleanly behind a stopped/curb-parking player for IDM-lite showcase. */
-  stageTrafficBehindStoppedPlayer(edgeId: string, playerX: number, playerZ: number, behindDistM = 11.5): {
+  /** M5.1/M6.1: Stage same-lane traffic queuing cleanly behind a stopped/curb-parking player for IDM-lite showcase. */
+  stageTrafficBehindStoppedPlayer(edgeId: string, playerX: number, playerZ: number, behindDistM = 11.5, lockBlinkerOn = false): {
     readonly clearanceM: number;
     readonly turnIndicator: string;
     readonly yieldReason: string;
@@ -1228,6 +1230,7 @@ export class LivingStreetscapeSystem {
     ag.s = targetS;
     ag.turnIndicator = "left";
     ag.yieldReason = "player_ahead_or_curb_park";
+    this.lockedBlinkerAgentIdx = lockBlinkerOn ? agIdx : null;
     this.blinkerPhaseSec = 0;
     this.stepTraffic(0, { x: playerX, z: playerZ, speedMps: 0, curbParking: true, hazardOn: true });
     // Force explicit visible amber blinker on staged yielding agent (even when dt=0)

@@ -134,6 +134,10 @@ export interface CourierHudSnapshot {
     readonly storageKey: string;
     readonly autoSaved: boolean;
   } | null;
+  readonly cargoIntegrityPct?: number | null;
+  readonly b2cExceptionLabelZh?: string | null;
+  readonly speedcamBannerZh?: string | null;
+  readonly roadworkBannerZh?: string | null;
 }
 
 export interface CourierHudCallbacks {
@@ -345,7 +349,15 @@ export class CourierHud {
 
     // 2. Top-Center Priority Banner (Detour > Tunnel > Roll-Cage > Crosswind > Parking)
     if (!modalOpen) {
-      if (s.detourBannerZh) {
+      if (s.speedcamBannerZh) {
+        this.parkingBannerEl.style.display = "block";
+        this.parkingBannerEl.style.background = "rgba(180,83,9,0.96)";
+        this.parkingBannerEl.textContent = s.speedcamBannerZh;
+      } else if (s.roadworkBannerZh) {
+        this.parkingBannerEl.style.display = "block";
+        this.parkingBannerEl.style.background = "rgba(194,65,12,0.95)";
+        this.parkingBannerEl.textContent = s.roadworkBannerZh;
+      } else if (s.detourBannerZh) {
         this.parkingBannerEl.style.display = "block";
         this.parkingBannerEl.style.background = "rgba(194,65,12,0.95)";
         this.parkingBannerEl.textContent = s.detourBannerZh;
@@ -481,8 +493,12 @@ export class CourierHud {
         : "";
 
     const workflowHtml =
-      s.careerWorkflowCardZh && !modalOpen
-        ? `<div style="margin-top:5px;padding:5px 7px;border-radius:6px;background:rgba(14,116,144,0.26);border:1px solid rgba(56,189,248,0.58);font-size:10.5px;color:#e0f2fe;font-weight:600;">${s.careerWorkflowCardZh}</div>`
+      (s.careerWorkflowCardZh || s.b2cExceptionLabelZh) && !modalOpen
+        ? `<div style="margin-top:5px;padding:5px 7px;border-radius:6px;background:rgba(14,116,144,0.26);border:1px solid rgba(56,189,248,0.58);font-size:10.5px;color:#e0f2fe;font-weight:600;">${s.b2cExceptionLabelZh ?? s.careerWorkflowCardZh}</div>`
+        : "";
+    const integrityHtml =
+      typeof s.cargoIntegrityPct === "number" && !modalOpen
+        ? `<div style="margin-top:4px;padding:3px 7px;border-radius:6px;background:rgba(16,185,129,0.18);border:1px solid rgba(52,211,153,0.48);font-size:10.5px;color:#a7f3d0;font-weight:700;display:flex;justify-content:space-between;"><span>貨物完整度</span><span>${Math.round(s.cargoIntegrityPct)}% ${s.cargoIntegrityPct >= 95 ? "無損 ✓" : s.cargoIntegrityPct >= 90 ? "完好 ✓" : "注意減速"}</span></div>`
         : "";
 
     const glyphHtml =
@@ -542,6 +558,7 @@ export class CourierHud {
         <button data-chud-act="pda" style="cursor:pointer;padding:4px 8px;border:none;border-radius:5px;background:#334155;color:#fff;font-size:11px;">PDA</button>
       </div>
       ${overflowHtml}
+      ${integrityHtml}
       ${workflowHtml}
       ${codHtml}
       ${glyphHtml}
