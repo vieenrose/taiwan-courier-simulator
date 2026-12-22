@@ -306,6 +306,7 @@ function paintCabClusterTile(
   gearLabel = "D3",
   speedKmh = 52,
   fuelPct = 100,
+  reeferTempText: string | null = null,
 ): void {
   ctx.save();
   ctx.fillStyle = "#0B1218";
@@ -346,6 +347,16 @@ function paintCabClusterTile(
   ctx.fillStyle = "#CBD5E1";
   ctx.font = "bold 12px monospace";
   ctx.fillText(`FUEL ${Math.max(0, Math.min(100, Math.round(fuelPct)))}%`, 256, 148);
+  if (reeferTempText) {
+    ctx.fillStyle = "#082F49";
+    ctx.fillRect(108, 214, 296, 26);
+    ctx.strokeStyle = "#38BDF8";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(108, 214, 296, 26);
+    ctx.fillStyle = "#7DD3FC";
+    ctx.font = "bold 13px sans-serif";
+    ctx.fillText(reeferTempText, 256, 231);
+  }
   ctx.restore();
 }
 
@@ -900,6 +911,7 @@ export class M4CockpitLandmarkAtlas {
   private lastClusterSpeedInt = 52;
   private lastClusterGear = "D3";
   private lastClusterFuelPct = 78;
+  private lastClusterReeferText: string | null = null;
   private lastGpsKey = "";
   private lastGpsEtaSeconds = 0;
 
@@ -939,8 +951,14 @@ export class M4CockpitLandmarkAtlas {
     this.texture.update(true);
   }
 
-  /** M5.1/M5.2/M8.0: Dynamically repaint 1P cab cluster ODO, gear, fuel % & dial needles when changed. */
-  updateCabCluster(odoKm: number, gearLabel: string, speedKmh: number, fuelPct = 100): void {
+  /** M5.1/M5.2/M8.0/M8.2: Dynamically repaint 1P cab cluster ODO, gear, fuel %, dial needles & dual-zone temps. */
+  updateCabCluster(
+    odoKm: number,
+    gearLabel: string,
+    speedKmh: number,
+    fuelPct = 100,
+    reeferTempText: string | null = null,
+  ): void {
     const odoInt = Math.max(0, Math.round(odoKm));
     const spdInt = Math.max(0, Math.min(120, Math.round(speedKmh)));
     const fuelInt = Math.max(0, Math.min(100, Math.round(fuelPct)));
@@ -948,15 +966,21 @@ export class M4CockpitLandmarkAtlas {
       odoInt === this.lastOdoInt &&
       spdInt === this.lastClusterSpeedInt &&
       gearLabel === this.lastClusterGear &&
-      fuelInt === this.lastClusterFuelPct
+      fuelInt === this.lastClusterFuelPct &&
+      reeferTempText === this.lastClusterReeferText
     ) return;
     this.lastOdoInt = odoInt;
     this.lastClusterSpeedInt = spdInt;
     this.lastClusterGear = gearLabel;
     this.lastClusterFuelPct = fuelInt;
+    this.lastClusterReeferText = reeferTempText;
     const ctx = this.texture.getContext() as CanvasRenderingContext2D;
-    paintCabClusterTile(ctx, odoInt, gearLabel, spdInt, fuelInt);
+    paintCabClusterTile(ctx, odoInt, gearLabel, spdInt, fuelInt, reeferTempText);
     this.texture.update(true);
+  }
+
+  getLastClusterReeferText(): string | null {
+    return this.lastClusterReeferText;
   }
 
   getLastClusterFuelPct(): number {

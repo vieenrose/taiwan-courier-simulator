@@ -126,6 +126,57 @@ import {
 import { M5CareerLobbyUi } from "./m5CareerLobbyUi.ts";
 import { M6WorldCraftSystem } from "./m6WorldCraft.ts";
 import { M7MountainCrossingsCraft } from "./m7MountainCrossingsCraft.ts";
+import { M8ColdChainNightshiftCraft } from "./m8ColdChainNightshiftCraft.ts";
+import {
+  computeAmbientTempC,
+  createInitialDualZoneThermalState,
+  stepDualZoneThermal,
+} from "./m8/m8DualZoneThermalSim.ts";
+import {
+  applyDongyouShorePrecool,
+  computeReeferParasiticLoad,
+  quoteDongyouPrecoolService,
+} from "./m8/m8CompressorFuelAndGradeLoad.ts";
+import {
+  createInitialDoorIngressState,
+  stepDoorOpenIngress,
+} from "./m8/m8DoorIngressAndUnloadTimer.ts";
+import {
+  accumulateStopExcursionSample,
+  applyColdChainShiftToCareerV2,
+  computeColdChainSettlementLedger,
+  computeColdChainSlaOutcome,
+  createStopExcursionIntegral,
+  deserializeCareerV2 as deserializeM8CareerV2,
+  migrateCareerV1ToV2 as migrateM8CareerV1ToV2,
+  serializeCareerV2 as serializeM8CareerV2,
+} from "./m8/m8ExcursionLedgerAndSla.ts";
+import {
+  auditNightShiftCatalogSafety,
+  getNightShiftWaveById,
+  listNightShiftWaves,
+} from "./m8/m8NightShiftCatalog.ts";
+import {
+  buildM8UnifiedHudSnapshot,
+  computeNightTunnelEyeAdaptation,
+  computeNocturnalLuminanceSchedule,
+  evaluateHeadlightBeamCompliance,
+  formatDualZoneHudTempText,
+} from "./m8/m8NightVisibilityAndHudContract.ts";
+import type {
+  ColdChainSettlementLedger,
+  ColdChainSlaOutcome,
+  CourierCareerV1LegacyRecord,
+  CourierCareerV2Record,
+  DoorIngressState,
+  DrivetrainGear,
+  DualZoneThermalState,
+  HeadlightBeamMode,
+  NightWaveId,
+  ReeferMode,
+  ReeferParasiticLoadResult,
+  StopExcursionIntegral,
+} from "./m8/m8Types.ts";
 import {
   MOUNTAIN_AMBIENT_TEMP_C,
   YUCHANG_TUNNEL_BORE_LENGTH_M,
@@ -350,6 +401,30 @@ export class CourierManager {
   // M6.1/M6.2 Roadside events, fragile cargo integrity, v2 persistence, workshop, controls & cab suspension nod
   m6WorldCraft: M6WorldCraftSystem | null = null;
   m7Craft: M7MountainCrossingsCraft | null = null;
+  m8Craft: M8ColdChainNightshiftCraft | null = null;
+  // M8.2 Live Cold-Chain & Night-Shift State
+  m8ThermalState: DualZoneThermalState = createInitialDualZoneThermalState();
+  m8DoorIngress: DoorIngressState = createInitialDoorIngressState({ pvcStripCurtainFitted: true });
+  m8LastParasiticLoad: ReeferParasiticLoadResult = computeReeferParasiticLoad("eco_auto", 22, 900, 0, 0);
+  m8ExcursionStop: StopExcursionIntegral = createStopExcursionIntegral("STOP-M8-ACTIVE", -18.0, 3.5);
+  m8CompressorFuelLiters = 0;
+  m8UsedDongyouPrecool = false;
+  m8ActiveWaveId: NightWaveId | null = null;
+  m8RequestedBeam: HeadlightBeamMode = "low_beam";
+  m8StreetLitZone = false;
+  m8OncomingDistM: number | null = null;
+  m8LastClockMin = 1080;
+  m8ElevationM = 12;
+  m8ColdChainHudEnabled = false;
+  m8CareerV2: CourierCareerV2Record = migrateM8CareerV1ToV2({
+    schemaVersion: 1,
+    driverId: "DRV-EAST-001",
+    balanceNtd: 15000,
+    completedShifts: 0,
+    averageRating: 4.8,
+    unlockedVehicleTiers: ["TIER_0_SCOOTER_125", "TIER_1_COMPACT_VAN", "TIER_2A_BOX_3T5", "TIER_2B_REEFER_DUAL"],
+    mountainCrossingsCompleted: 1,
+  });
   tunnelCompliance: TunnelComplianceState = createInitialTunnelComplianceState();
   brakeTempC: number = MOUNTAIN_AMBIENT_TEMP_C;
   engineBrakeGear: EngineBrakeGearState = "D";
@@ -734,6 +809,10 @@ export class CourierManager {
         this.activateM7Mission(missionId);
         this.dismissLobby();
       },
+      onLaunchM8Wave: (waveId) => {
+        this.activateM8NightWave(waveId, this.lobbyUi.getM8PrecoolEnabled());
+        this.dismissLobby();
+      },
     });
 
     if (this.careerLoadStatus === "recovered_corrupt") {
@@ -801,6 +880,127 @@ export class CourierManager {
     );
     this.m7Craft.ensureBuilt(this.world);
     return this.m7Craft;
+  }
+
+  private ensureM8Craft(): M8ColdChainNightshiftCraft | null {
+    if (this.m8Craft) return this.m8Craft;
+    const cv = this.truck.compactVan;
+    const m6c = this.ensureM6WorldCraft();
+    const m4w = this.ensureM4World();
+    if (!cv?.materials[1] || !m6c || !m4w) return null;
+    this.m8Craft = new M8ColdChainNightshiftCraft(
+      this.scene,
+      cv.materials[1],
+      this.stopKits.sharedGlowMat,
+      () => m6c.getSignAtlasMat(),
+      () => m4w.ensureAdditiveBeamMat(),
+    );
+    this.m8Craft.ensureVehicleColdChainOverlays(this.truck.tractorRoot);
+    return this.m8Craft;
+  }
+
+  activateM8NightWave(waveId: NightWaveId, withPrecool = true) {
+    const wave = getNightShiftWaveById(waveId);
+    this.m8ActiveWaveId = waveId;
+    this.missionTitleZh = wave.titleZhTw;
+    this.setFleetTier("TIER_2B_REEFER_DUAL");
+    this.m8ColdChainHudEnabled = true;
+    this.m8ThermalState = createInitialDualZoneThermalState({
+      reeferMode: "eco_auto",
+    });
+    this.m8DoorIngress = createInitialDoorIngressState({ pvcStripCurtainFitted: wave.pvcCurtainRecommended });
+    this.m8ExcursionStop = createStopExcursionIntegral(wave.stops[0]?.stopId ?? waveId, -18.0, 3.5);
+    this.m8CompressorFuelLiters = 0;
+    this.m8UsedDongyouPrecool = withPrecool;
+    if (withPrecool) {
+      this.m8ThermalState = applyDongyouShorePrecool(this.m8ThermalState);
+    }
+    this.m8LastClockMin = wave.dispatchClockMin;
+    this.m8ElevationM = wave.stops[0]?.elevationM ?? 10;
+    this.customHudStops = wave.stops.map((s) => ({
+      stopId: s.stopId,
+      townZh: s.publicLandmarkZhTw,
+      nameZh: s.consigneeParodyNameZhTw,
+    }));
+    this.activeStopIndex = 0;
+    this.completedStopIds = [];
+    this.ensureM8Craft();
+    this.mountainCorridorLabelZh = wave.traversesYuchangTunnel ? "台30線 玉長公路" : "台11/台11甲 夜間冷鏈";
+    this.mountainTelemetryActive = true;
+    this.renderHud();
+    return wave;
+  }
+
+  private getM8ReeferDisplayText(): string | null {
+    if (!this.m8ColdChainHudEnabled && this.activeFleetTier !== "TIER_2B_REEFER_DUAL") return null;
+    return formatDualZoneHudTempText(this.m8ThermalState.frozen.coreTempC, this.m8ThermalState.chilled.coreTempC);
+  }
+
+  private showM8ColdChainSettlement(opts: {
+    waveId: NightWaveId;
+    deliveredOnTime?: boolean;
+    stopsOverride?: readonly StopExcursionIntegral[];
+    compressorFuelLiters?: number;
+    usedDongyouPrecool?: boolean;
+  }): { outcome: ColdChainSlaOutcome; ledger: ColdChainSettlementLedger; careerV2: CourierCareerV2Record } {
+    const wave = getNightShiftWaveById(opts.waveId);
+    const stops = opts.stopsOverride ?? [this.m8ExcursionStop];
+    const outcome = computeColdChainSlaOutcome({
+      stops,
+      baseFreightNtd: wave.baseFreightNtd,
+      deliveredOnTime: opts.deliveredOnTime ?? true,
+      compressorFuelLiters: opts.compressorFuelLiters ?? Math.max(0.8, this.m8CompressorFuelLiters),
+      usedDongyouPrecool: opts.usedDongyouPrecool ?? this.m8UsedDongyouPrecool,
+    });
+    const ledger = computeColdChainSettlementLedger(outcome);
+    this.m8CareerV2 = applyColdChainShiftToCareerV2(this.m8CareerV2, outcome, ledger);
+    const storage = this.getSafeLocalStorage();
+    if (storage) {
+      try {
+        storage.setItem("tts.courier.career.v2.m8", serializeM8CareerV2(this.m8CareerV2));
+      } catch { /* ignore */ }
+    }
+    const fmt = (n: number) => `NT$ ${Math.round(n).toLocaleString("zh-TW")}`;
+    const lines: { readonly labelZh: string; readonly valueZh: string; readonly color?: string }[] = [
+      { labelZh: "基本夜間趟次運費", valueZh: fmt(ledger.lineAmountsByLabel["基本夜間趟次運費"]) },
+      { labelZh: "夜間冷鏈準點加成", valueZh: `+ ${fmt(ledger.lineAmountsByLabel["夜間冷鏈準點加成"])}`, color: "#15803d" },
+      { labelZh: "冷鏈壓縮機油資提列", valueZh: `- ${fmt(ledger.lineAmountsByLabel["冷鏈壓縮機油資提列"])}`, color: "#b83227" },
+    ];
+    if (ledger.lineAmountsByLabel["東油加油站預冷插電費"] > 0) {
+      lines.push({ labelZh: "東油加油站預冷插電費", valueZh: `- ${fmt(ledger.lineAmountsByLabel["東油加油站預冷插電費"])}`, color: "#b83227" });
+    }
+    if (ledger.lineAmountsByLabel["失溫折價扣款"] > 0) {
+      lines.push({ labelZh: "失溫折價扣款", valueZh: `- ${fmt(ledger.lineAmountsByLabel["失溫折價扣款"])}`, color: "#b83227" });
+    }
+    if (ledger.lineAmountsByLabel["貨損退貨理賠"] > 0) {
+      lines.push({ labelZh: "貨損退貨理賠", valueZh: `- ${fmt(ledger.lineAmountsByLabel["貨損退貨理賠"])}`, color: "#b83227" });
+    }
+    lines.push(
+      { labelZh: "失溫積分 (冷凍/冷藏)", valueZh: `${outcome.totalFrozenDegMin.toFixed(1)} / ${outcome.totalChilledDegMin.toFixed(1)} °C·min`, color: outcome.cleanColdChain ? "#15803d" : "#b45309" },
+      { labelZh: "雙溫品質判定", valueZh: outcome.cleanColdChain ? "全程達標 ✓" : outcome.hadSpoilage ? "貨損退貨 (封頂 4.10★)" : "失溫警戒 (封頂 4.40★)", color: outcome.cleanColdChain ? "#15803d" : "#b83227" },
+      { labelZh: "複式帳務差異", valueZh: `NT$ ${ledger.discrepancy} ✓`, color: "#0f766e" },
+    );
+    const grossInflow = ledger.lineAmountsByLabel["基本夜間趟次運費"] + ledger.lineAmountsByLabel["夜間冷鏈準點加成"];
+    const totalDed =
+      ledger.lineAmountsByLabel["冷鏈壓縮機油資提列"] +
+      ledger.lineAmountsByLabel["東油加油站預冷插電費"] +
+      ledger.lineAmountsByLabel["失溫折價扣款"] +
+      ledger.lineAmountsByLabel["貨損退貨理賠"];
+    this.settlementOverride = {
+      titleZh: "夜間冷鏈雙溫結算單",
+      subtitleZh: `${wave.titleZhTw} · ${wave.shiftSpanLabel} · ${wave.operatorBrand}`,
+      starsAvg: outcome.finalStarRating,
+      lines,
+      netPayoutNtd: ledger.netDriverSettlementNtd,
+      doubleEntry: {
+        grossNtd: grossInflow,
+        totalDeductionsNtd: totalDed,
+        netNtd: ledger.netDriverSettlementNtd,
+        discrepancyNtd: ledger.discrepancy,
+      },
+    };
+    this.renderHud();
+    return { outcome, ledger, careerV2: this.m8CareerV2 };
   }
 
   activateM7Mission(missionId: MountainCrossingMissionId) {
@@ -1671,6 +1871,65 @@ export class CourierManager {
           },
           dtStep,
         );
+        // M8.2 Live Dual-Zone Thermal, Door Ingress, Compressor Load & PVC Overlay sync
+        const spdKmh = Math.abs(this.truck.speed) * 3.6;
+        const ambC = computeAmbientTempC(this.m8LastClockMin, this.m8ElevationM, this.tunnelCompliance.inTunnelBore);
+        this.m8DoorIngress = stepDoorOpenIngress(
+          {
+            ...this.m8DoorIngress,
+            rearDoorOpen: rearOpen,
+            sideDoorOpen: sideOpen,
+            vehicleSpeedKmh: spdKmh,
+          },
+          ambC,
+          78,
+          dtStep,
+        );
+        this.m8LastParasiticLoad = computeReeferParasiticLoad(
+          this.m8ThermalState.reeferMode,
+          ambC,
+          spdKmh > 1 ? 1950 : 750,
+          spdKmh,
+          Math.max(0, this.mountainGradePct),
+        );
+        this.m8CompressorFuelLiters += (this.m8LastParasiticLoad.extraFuelLph * dtStep) / 3600;
+        this.m8ThermalState = stepDualZoneThermal(
+          this.m8ThermalState,
+          {
+            ambientTempC: ambC,
+            doorIngressFrozenWatts: this.m8DoorIngress.frozenIngressWatts,
+            doorIngressChilledWatts: this.m8DoorIngress.chilledIngressWatts,
+            doorHumidityPct: 78,
+            condenserAirflowFactor: this.m8LastParasiticLoad.condenserAirflowFactor,
+          },
+          dtStep,
+        );
+        this.m8ExcursionStop = accumulateStopExcursionSample(
+          this.m8ExcursionStop,
+          this.m8ThermalState.frozen.coreTempC,
+          this.m8ThermalState.chilled.coreTempC,
+          this.m8ThermalState.frozen.stage,
+          this.m8ThermalState.chilled.stage,
+          dtStep,
+        );
+        this.m6WorldCraft?.updateReeferLedDecal(
+          this.m8ThermalState.frozen.coreTempC,
+          this.m8ThermalState.chilled.coreTempC,
+          this.m8ThermalState.frozen.stage !== "nominal" || this.m8ThermalState.chilled.stage !== "nominal" || this.m8DoorIngress.latchForgotOpenAlarm,
+        );
+        this.m8Craft?.syncVehicleOverlays({
+          isT2bReefer: true,
+          rearDoorOpen: rearOpen,
+          sideDoorOpen: sideOpen,
+          pvcCurtainFitted: this.m8DoorIngress.pvcStripCurtainFitted,
+        });
+      } else {
+        this.m8Craft?.syncVehicleOverlays({
+          isT2bReefer: false,
+          rearDoorOpen: false,
+          sideDoorOpen: false,
+          pvcCurtainFitted: false,
+        });
       }
     }
 
@@ -2006,6 +2265,9 @@ export class CourierManager {
     if (this.m7Craft) {
       this.m7Craft.step(this.truck.x, this.truck.z);
     }
+    if (this.m8Craft) {
+      this.m8Craft.step(this.truck.x, this.truck.z, this.tunnelCompliance.inTunnelBore);
+    }
     this.syncWaypointGuide();
 
     this.hudThrottleAccum += safeDt;
@@ -2127,11 +2389,13 @@ export class CourierManager {
     const gearLabel = gs.gearLabel;
     const activeFuelPct = this.getActiveFuelPct();
     const isPitStop = this.isAtEastOilPitStop();
+    const reeferTempText = this.getM8ReeferDisplayText();
     this.m4Cockpit?.atlas.updateCabCluster(
       this.careerSavePayload.odometerKm,
       gs.gearCode,
       speedKmh,
       activeFuelPct,
+      reeferTempText,
     );
 
     const blk = this.truck.physics.blinker;
@@ -2230,6 +2494,35 @@ export class CourierManager {
                 ? `玉長隧道 · ${this.tunnelCompliance.badgeState}`
                 : null,
           }
+        : null,
+      coldChainPill: this.m8ColdChainHudEnabled
+        ? (() => {
+            const anyOpen = this.m8DoorIngress.rearDoorOpen || this.m8DoorIngress.sideDoorOpen;
+            const worst =
+              this.m8ThermalState.frozen.stage === "spoiled" || this.m8ThermalState.chilled.stage === "spoiled"
+                ? "spoiled"
+                : this.m8ThermalState.frozen.stage === "critical" || this.m8ThermalState.chilled.stage === "critical"
+                  ? "critical"
+                  : this.m8ThermalState.frozen.stage === "warn" || this.m8ThermalState.chilled.stage === "warn"
+                    ? "warn"
+                    : "nominal";
+            return {
+              dualZoneTempText: formatDualZoneHudTempText(
+                this.m8ThermalState.frozen.coreTempC,
+                this.m8ThermalState.chilled.coreTempC,
+              ),
+              reeferMode: this.m8ThermalState.reeferMode,
+              worstStage: worst,
+              compressorFuelText: `+${this.m8LastParasiticLoad.extraFuelLph.toFixed(2)} L/h`,
+              doorOpenSec: this.m8DoorIngress.continuousOpenSec,
+              timerBand: this.m8DoorIngress.timerBand,
+              anyDoorOpen: anyOpen,
+              doorAlarmActive: this.m8DoorIngress.latchForgotOpenAlarm,
+              pvcCurtainFitted: this.m8DoorIngress.pvcStripCurtainFitted,
+              chilledTempC: this.m8ThermalState.chilled.coreTempC,
+              frozenTempC: this.m8ThermalState.frozen.coreTempC,
+            };
+          })()
         : null,
       careerContractBoard: this.careerContractBoardVisible
         ? (() => {
@@ -3363,6 +3656,162 @@ export class CourierManager {
           evaluateMountainMissionCompletion(missionId, input),
         setLobbyPlannerTab: () => this.lobbyUi.setActiveTab("planner"),
         getActiveMissionId: () => this.activeM7MissionId,
+      },
+      m8: {
+        listWaves: () => listNightShiftWaves(),
+        auditCatalog: () => auditNightShiftCatalogSafety(),
+        setLobbyNightShiftTab: () => this.lobbyUi.setActiveTab("nightshift"),
+        activateWave: (waveId: NightWaveId, withPrecool = true) => this.activateM8NightWave(waveId, withPrecool),
+        setColdChainHudVisible: (v: boolean) => {
+          this.m8ColdChainHudEnabled = v;
+          this.renderHud();
+        },
+        ensureCraft: () => this.ensureM8Craft()?.getAnchors() ?? null,
+        stageChenggongAuction: (edgeId?: string, frac?: number) => this.ensureM8Craft()?.stageChenggongAuctionAt(this.world, edgeId, frac) ?? null,
+        stageDongdamenColdDrop: (edgeId?: string, frac?: number) => this.ensureM8Craft()?.stageDongdamenColdDropAt(this.world, edgeId, frac) ?? null,
+        stageEastOilPrecool: (anchor: { x: number; y: number; z: number; yaw: number }) => this.ensureM8Craft()?.stageEastOilPrecoolAt(anchor) ?? null,
+        setCraftForceVisible: (v: boolean) => this.ensureM8Craft()?.setForceVisible(v),
+        hideCraft: () => this.m8Craft?.hideAll(),
+        syncOverlays: (opts: { isT2bReefer: boolean; rearDoorOpen: boolean; sideDoorOpen: boolean; pvcCurtainFitted: boolean }) => {
+          this.ensureM8Craft()?.syncVehicleOverlays(opts);
+        },
+        computeAmbient: (clockMin: number, elevM: number, inBore: boolean) => computeAmbientTempC(clockMin, elevM, inBore),
+        setClockAndElevation: (clockMin: number, elevM: number) => {
+          this.m8LastClockMin = clockMin;
+          this.m8ElevationM = elevM;
+        },
+        setReeferMode: (mode: ReeferMode) => {
+          this.m8ThermalState = { ...this.m8ThermalState, reeferMode: mode };
+          this.m8LastParasiticLoad = computeReeferParasiticLoad(mode, computeAmbientTempC(this.m8LastClockMin, this.m8ElevationM, this.tunnelCompliance.inTunnelBore), 1800, Math.abs(this.truck.speed) * 3.6, Math.max(0, this.mountainGradePct));
+          this.renderHud();
+          return this.m8ThermalState;
+        },
+        resetThermal: (opts?: { frozenC?: number; chilledC?: number; mode?: ReeferMode }) => {
+          this.m8ThermalState = createInitialDualZoneThermalState({
+            frozenAirTempC: opts?.frozenC,
+            frozenCoreTempC: opts?.frozenC,
+            chilledAirTempC: opts?.chilledC,
+            chilledCoreTempC: opts?.chilledC,
+            reeferMode: opts?.mode ?? "eco_auto",
+          });
+          this.m8DoorIngress = createInitialDoorIngressState({ pvcStripCurtainFitted: true });
+          this.m8ExcursionStop = createStopExcursionIntegral("STOP-M8-ACTIVE", this.m8ThermalState.frozen.coreTempC, this.m8ThermalState.chilled.coreTempC);
+          this.m6WorldCraft?.updateReeferLedDecal(this.m8ThermalState.frozen.coreTempC, this.m8ThermalState.chilled.coreTempC, false);
+          this.renderHud();
+          return this.m8ThermalState;
+        },
+        stepThermal: (ambientC: number, dtSec: number, doorFrozenW = 0, doorChilledW = 0) => {
+          this.m8ThermalState = stepDualZoneThermal(this.m8ThermalState, { ambientTempC: ambientC, doorIngressFrozenWatts: doorFrozenW, doorIngressChilledWatts: doorChilledW }, dtSec);
+          this.m8ExcursionStop = accumulateStopExcursionSample(this.m8ExcursionStop, this.m8ThermalState.frozen.coreTempC, this.m8ThermalState.chilled.coreTempC, this.m8ThermalState.frozen.stage, this.m8ThermalState.chilled.stage, dtSec);
+          this.m6WorldCraft?.updateReeferLedDecal(this.m8ThermalState.frozen.coreTempC, this.m8ThermalState.chilled.coreTempC, this.m8ThermalState.frozen.stage !== "nominal" || this.m8ThermalState.chilled.stage !== "nominal");
+          this.renderHud();
+          return this.m8ThermalState;
+        },
+        computeParasiticLoad: (mode: ReeferMode, ambientC: number, rpm: number, speedKmh: number, gradePct = 0) => {
+          const r = computeReeferParasiticLoad(mode, ambientC, rpm, speedKmh, gradePct);
+          this.m8LastParasiticLoad = r;
+          this.renderHud();
+          return r;
+        },
+        quotePrecool: () => quoteDongyouPrecoolService(this.m8ThermalState.frozen.coreTempC, this.m8ThermalState.chilled.coreTempC),
+        applyPrecool: () => {
+          this.m8ThermalState = applyDongyouShorePrecool(this.m8ThermalState);
+          this.m8UsedDongyouPrecool = true;
+          this.m6WorldCraft?.updateReeferLedDecal(this.m8ThermalState.frozen.coreTempC, this.m8ThermalState.chilled.coreTempC, false);
+          this.renderHud();
+          return this.m8ThermalState;
+        },
+        setDoorState: (opts: { rearOpen: boolean; sideOpen?: boolean; pvcFitted?: boolean; speedKmh?: number; openSec?: number }) => {
+          this.m8DoorIngress = createInitialDoorIngressState({
+            rearDoorOpen: opts.rearOpen,
+            sideDoorOpen: Boolean(opts.sideOpen),
+            pvcStripCurtainFitted: opts.pvcFitted ?? true,
+            vehicleSpeedKmh: opts.speedKmh ?? Math.abs(this.truck.speed) * 3.6,
+            continuousOpenSec: opts.openSec ?? 0,
+          });
+          this.ensureM8Craft()?.syncVehicleOverlays({
+            isT2bReefer: this.activeFleetTier === "TIER_2B_REEFER_DUAL",
+            rearDoorOpen: opts.rearOpen,
+            sideDoorOpen: Boolean(opts.sideOpen),
+            pvcCurtainFitted: opts.pvcFitted ?? true,
+          });
+          this.renderHud();
+          return this.m8DoorIngress;
+        },
+        stepDoorIngress: (ambientC: number, humidityPct: number, dtSec: number) => {
+          this.m8DoorIngress = stepDoorOpenIngress(this.m8DoorIngress, ambientC, humidityPct, dtSec);
+          this.m8ThermalState = stepDualZoneThermal(this.m8ThermalState, {
+            ambientTempC: ambientC,
+            doorIngressFrozenWatts: this.m8DoorIngress.frozenIngressWatts,
+            doorIngressChilledWatts: this.m8DoorIngress.chilledIngressWatts,
+            doorHumidityPct: humidityPct,
+          }, dtSec);
+          this.m6WorldCraft?.updateReeferLedDecal(this.m8ThermalState.frozen.coreTempC, this.m8ThermalState.chilled.coreTempC, this.m8DoorIngress.timerBand !== "green" || this.m8DoorIngress.latchForgotOpenAlarm);
+          this.renderHud();
+          return { door: this.m8DoorIngress, thermal: this.m8ThermalState };
+        },
+        getThermalState: () => this.m8ThermalState,
+        getDoorState: () => this.m8DoorIngress,
+        getUnifiedHudSnapshot: (opts?: { gear?: DrivetrainGear; inPitStop?: boolean; requestedBeam?: HeadlightBeamMode; oncomingDistM?: number | null; streetLit?: boolean; boreIntoM?: number; boreExitM?: number | null }) => {
+          const gs = this.getCanonicalGearState();
+          const gearMap: Record<number, DrivetrainGear> = { [-1]: "R", 0: "P", 1: "1", 2: "2", 3: "3", 4: "D", 5: "D" };
+          return buildM8UnifiedHudSnapshot(
+            {
+              gear: opts?.gear ?? gearMap[gs.gearNumber] ?? "D",
+              speedKmh: gs.speedKmh,
+              engineRpm: gs.isParked ? 750 : 2100,
+              fuelPct: this.getActiveFuelPct(),
+              gradePct: this.mountainGradePct,
+              inPitStop: opts?.inPitStop ?? this.isAtEastOilPitStop(),
+              clockMin: this.m8LastClockMin,
+              requestedBeam: opts?.requestedBeam ?? this.m8RequestedBeam,
+              oncomingTrafficDistM: opts?.oncomingDistM ?? this.m8OncomingDistM,
+              streetLitUrbanZone: opts?.streetLit ?? this.m8StreetLitZone,
+            },
+            {
+              mode: this.m8ThermalState.reeferMode,
+              frozenAirTempC: this.m8ThermalState.frozen.airTempC,
+              frozenCoreTempC: this.m8ThermalState.frozen.coreTempC,
+              chilledAirTempC: this.m8ThermalState.chilled.airTempC,
+              chilledCoreTempC: this.m8ThermalState.chilled.coreTempC,
+              frozenStage: this.m8ThermalState.frozen.stage,
+              chilledStage: this.m8ThermalState.chilled.stage,
+              doorAlarmActive: this.m8DoorIngress.latchForgotOpenAlarm,
+              extraFuelLph: this.m8LastParasiticLoad.extraFuelLph,
+            },
+            {
+              inTunnelBore: this.tunnelCompliance.inTunnelBore,
+              tunnelNameZhTw: "玉長隧道",
+              heading: "eastbound",
+              boreLengthM: YUCHANG_TUNNEL_BORE_LENGTH_M,
+              distanceIntoBoreM: opts?.boreIntoM ?? this.tunnelCompliance.distanceInsideBoreM,
+              distanceSinceExitM: opts?.boreExitM ?? null,
+            },
+            {
+              activeWaveId: this.m8ActiveWaveId ?? "yuchang_night_crossing",
+              nextStopNameZhTw: "玉里鎮公有市場",
+              remainingRouteMeters: 1420,
+            },
+          );
+        },
+        computeNocturnalLum: (clockMin: number) => computeNocturnalLuminanceSchedule(clockMin),
+        computeNightEyeAdaptation: (inBore: boolean, boreLenM: number, intoM: number, exitM: number | null) =>
+          computeNightTunnelEyeAdaptation({ inTunnelBore: inBore, boreLengthM: boreLenM, distanceIntoBoreM: intoM, distanceSinceExitM: exitM }),
+        evalBeamCompliance: (beam: HeadlightBeamMode, inBore: boolean, oncomingM: number | null, streetLit: boolean) =>
+          evaluateHeadlightBeamCompliance(beam, inBore, oncomingM, streetLit),
+        showSettlement: (opts: { waveId: NightWaveId; deliveredOnTime?: boolean; stopsOverride?: readonly StopExcursionIntegral[]; compressorFuelLiters?: number; usedDongyouPrecool?: boolean }) =>
+          this.showM8ColdChainSettlement(opts),
+        evalExcursionSla: (stops: readonly StopExcursionIntegral[], baseFreightNtd: number, onTime: boolean, fuelL: number, usedPrecool: boolean) => {
+          const outcome = computeColdChainSlaOutcome({ stops, baseFreightNtd, deliveredOnTime: onTime, compressorFuelLiters: fuelL, usedDongyouPrecool: usedPrecool });
+          return { outcome, ledger: computeColdChainSettlementLedger(outcome) };
+        },
+        migrateLegacyV1: (v1: CourierCareerV1LegacyRecord) => migrateM8CareerV1ToV2(v1),
+        roundTripCareerV2: (rec: CourierCareerV2Record) => {
+          const json = serializeM8CareerV2(rec);
+          return { json, parsed: deserializeM8CareerV2(json) };
+        },
+        getCareerV2: () => this.m8CareerV2,
+        getCabClusterReeferText: () => this.m4Cockpit?.atlas.getLastClusterReeferText() ?? null,
       },
       m4: {
         setPerspective: (mode: CameraPerspectiveMode) => this.setPerspectiveMode(mode),

@@ -152,6 +152,19 @@ export interface CourierHudSnapshot {
     readonly fuelPct: number;
     readonly tunnelBadgeZh?: string | null;
   } | null;
+  readonly coldChainPill?: {
+    readonly dualZoneTempText: string;
+    readonly reeferMode: "eco_auto" | "continuous_max" | "defrost" | "standby_off";
+    readonly worstStage: "nominal" | "warn" | "critical" | "spoiled";
+    readonly compressorFuelText: string;
+    readonly doorOpenSec: number;
+    readonly timerBand: "green" | "amber" | "critical";
+    readonly anyDoorOpen: boolean;
+    readonly doorAlarmActive: boolean;
+    readonly pvcCurtainFitted: boolean;
+    readonly chilledTempC: number;
+    readonly frozenTempC: number;
+  } | null;
 }
 
 export interface CourierHudCallbacks {
@@ -183,6 +196,7 @@ export class CourierHud {
   private readonly parkingBannerEl: HTMLDivElement;
   private readonly navPillEl: HTMLDivElement;
   private readonly mountainPillEl: HTMLDivElement;
+  private readonly coldChainPillEl: HTMLDivElement;
   private readonly drivingPillEl: HTMLDivElement;
   private readonly promptEl: HTMLDivElement;
   private readonly pdaEl: HTMLDivElement;
@@ -234,6 +248,15 @@ export class CourierHud {
       "border:1.5px solid rgba(251,191,36,0.58);color:#f8fafc;font-size:11.5px;font-weight:700;" +
       "box-shadow:0 4px 16px rgba(0,0,0,0.40);white-space:nowrap;z-index:43;";
     this.root.appendChild(this.mountainPillEl);
+
+    this.coldChainPillEl = document.createElement("div");
+    this.coldChainPillEl.id = "courierColdChainPill";
+    this.coldChainPillEl.style.cssText =
+      "position:fixed;top:126px;left:50%;transform:translateX(-50%);display:none;align-items:center;gap:10px;" +
+      "padding:4px 14px;border-radius:999px;background:rgba(6,24,42,0.92);backdrop-filter:blur(8px);" +
+      "border:1.5px solid rgba(56,189,248,0.65);color:#e0f2fe;font-size:11.5px;font-weight:700;" +
+      "box-shadow:0 4px 16px rgba(0,0,0,0.44);white-space:nowrap;z-index:43;";
+    this.root.appendChild(this.coldChainPillEl);
 
     this.drivingPillEl = document.createElement("div");
     this.drivingPillEl.id = "courierDrivingPill";
@@ -475,6 +498,53 @@ export class CourierHud {
       this.mountainPillEl.innerHTML = `<span style="color:#fde68a;">${mt.corridorLabelZh}</span><span>坡度 ${gradeText}</span><span style="color:${tColor};">煞車溫度 ${Math.round(mt.brakeTempC)}°C（${alertLabel}）</span>${engBadge}<span>油量 ${fuelInt}%</span>${tunnelPart}`;
     } else {
       this.mountainPillEl.style.display = "none";
+    }
+
+    // 2d. M8.2 Compact Cold-Chain Dual-Zone Pill (#courierColdChainPill)
+    const cc = s.coldChainPill;
+    if (!modalOpen && cc) {
+      const topY =
+        this.mountainPillEl.style.display !== "none"
+          ? (parseFloat(this.mountainPillEl.style.top) || 92) + 32
+          : this.navPillEl.style.display !== "none"
+            ? (parseFloat(this.navPillEl.style.top) || 56) + 32
+            : this.parkingBannerEl.style.display !== "none"
+              ? 56
+              : 14;
+      const borderCol =
+        cc.worstStage === "spoiled" || cc.doorAlarmActive || cc.timerBand === "critical"
+          ? "rgba(248,113,113,0.92)"
+          : cc.worstStage === "critical" || cc.worstStage === "warn" || cc.timerBand === "amber"
+            ? "rgba(251,191,36,0.88)"
+            : "rgba(56,189,248,0.68)";
+      const modeZh =
+        cc.reeferMode === "continuous_max"
+          ? "全速強冷"
+          : cc.reeferMode === "defrost"
+            ? "自動除霜"
+            : cc.reeferMode === "standby_off"
+              ? "待機關閉"
+              : "節能恆溫";
+      const cSign = cc.chilledTempC >= 0 ? "+" : "";
+      const doorPart = cc.anyDoorOpen
+        ? `<span style="background:${cc.timerBand === "critical" ? "#991b1b" : cc.timerBand === "amber" ? "#b45309" : "#065f46"};color:#fef3c7;padding:1px 7px;border-radius:4px;font-size:10.5px;">開門失溫倒數 ${Math.round(cc.doorOpenSec)}s · 冷藏 ${cSign}${cc.chilledTempC.toFixed(1)}°C ↑</span>`
+        : cc.pvcCurtainFitted
+          ? `<span style="color:#a7f3d0;font-size:10.5px;">PVC 門簾 ✓</span>`
+          : "";
+      const alarmPart = cc.doorAlarmActive
+        ? `<span style="background:#dc2626;color:#fff;padding:1px 6px;border-radius:4px;font-size:10.5px;">⚠ 未關門行駛</span>`
+        : "";
+      this.coldChainPillEl.style.top = `${topY}px`;
+      this.coldChainPillEl.style.borderColor = borderCol;
+      this.coldChainPillEl.style.display = "flex";
+      this.coldChainPillEl.dataset.worstStage = cc.worstStage;
+      this.coldChainPillEl.dataset.timerBand = cc.timerBand;
+      this.coldChainPillEl.dataset.doorOpenSec = String(Math.round(cc.doorOpenSec));
+      this.coldChainPillEl.dataset.frozenC = cc.frozenTempC.toFixed(1);
+      this.coldChainPillEl.dataset.chilledC = cc.chilledTempC.toFixed(1);
+      this.coldChainPillEl.innerHTML = `<span style="color:#7dd3fc;">❄ ${cc.dualZoneTempText}</span><span style="background:#0c4a6e;color:#bae6fd;padding:1px 6px;border-radius:4px;font-size:10.5px;">${modeZh}</span><span style="color:#fde68a;font-size:10.5px;">${cc.compressorFuelText}</span>${doorPart}${alarmPart}`;
+    } else {
+      this.coldChainPillEl.style.display = "none";
     }
 
     // 3. Compact Bottom-Center Driving Mini-HUD Pill (governed by M7 `resolveCockpitHudVisibility`)

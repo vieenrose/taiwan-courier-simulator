@@ -41,6 +41,9 @@ import {
   type MountainCrossingMissionId,
 } from "./m7/index.ts";
 
+import { listNightShiftWaves } from "./m8/m8NightShiftCatalog.ts";
+import type { NightWaveId } from "./m8/m8Types.ts";
+
 export interface M5LobbyCallbacks {
   readonly onLaunchSelection: (sel: ShiftLobbySelection) => void;
   readonly onDismissLobby: () => void;
@@ -56,6 +59,8 @@ export interface M5LobbyCallbacks {
   readonly onUpdateControls?: (partial: Partial<ControlsCalibrationSettings>) => void;
   readonly onLaunchDiscoveryLandmark?: (landmarkId: DiscoveryLandmarkId) => void;
   readonly onLaunchM7Mission?: (missionId: MountainCrossingMissionId) => void;
+  readonly onLaunchM8Wave?: (waveId: NightWaveId) => void;
+  readonly onToggleM8Precool?: () => void;
 }
 
 const NT_FMT = new Intl.NumberFormat("zh-TW");
@@ -77,7 +82,8 @@ export class M5CareerLobbyUi {
 
   private lobbyVisible = false;
   private drawerOpen = false;
-  private activeTab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" = "hubs";
+  private activeTab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" = "hubs";
+  private m8PrecoolEnabled = true;
   private readonly callbacks: M5LobbyCallbacks;
   private lastPayload: CareerSavePayloadV1 | null = null;
   private lastPayloadV2: CareerSavePayloadV2 | null = null;
@@ -153,7 +159,7 @@ export class M5CareerLobbyUi {
       if (act === "continue") {
         this.callbacks.onLaunchSelection({ mode: "continue" });
       } else if (act === "tab") {
-        const t = target.dataset.tab as "hubs" | "landmarks" | "controls" | "workshop" | "planner" | undefined;
+        const t = target.dataset.tab as "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | undefined;
         if (t) {
           this.activeTab = t;
           this.render();
@@ -161,6 +167,13 @@ export class M5CareerLobbyUi {
       } else if (act === "m7mission") {
         const mid = target.dataset.mission as MountainCrossingMissionId | undefined;
         if (mid) this.callbacks.onLaunchM7Mission?.(mid);
+      } else if (act === "m8wave") {
+        const wid = target.dataset.wave as NightWaveId | undefined;
+        if (wid) this.callbacks.onLaunchM8Wave?.(wid);
+      } else if (act === "m8precool") {
+        this.m8PrecoolEnabled = !this.m8PrecoolEnabled;
+        this.callbacks.onToggleM8Precool?.();
+        this.render();
       } else if (act === "hub") {
         const depotId = target.dataset.depot as EastTaiwanDepotId | undefined;
         if (depotId) {
@@ -285,9 +298,13 @@ export class M5CareerLobbyUi {
     this.noticeEl.style.display = "none";
   }
 
-  setActiveTab(tab: "hubs" | "landmarks" | "controls" | "workshop" | "planner"): void {
+  setActiveTab(tab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift"): void {
     this.activeTab = tab;
     this.render();
+  }
+
+  getM8PrecoolEnabled(): boolean {
+    return this.m8PrecoolEnabled;
   }
 
   update(
@@ -339,7 +356,7 @@ export class M5CareerLobbyUi {
     if (this.lobbyVisible && p) {
       const camPrompt = formatCameraTogglePrompt(this.lastProfile);
       const unlockedStr = p.unlockedVehicleTiers.map((t) => TIER_BADGE_ZH[t]).join(" · ");
-      const tabBtn = (id: "hubs" | "landmarks" | "controls" | "workshop" | "planner", label: string) =>
+      const tabBtn = (id: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift", label: string) =>
         `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;padding:6px 10px;border-radius:8px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:11px;font-weight:700;">${label}</button>`;
 
       let bodyHtml = "";
@@ -468,6 +485,31 @@ export class M5CareerLobbyUi {
               .join("")}
           </div>
         `;
+      } else if (this.activeTab === "nightshift") {
+        const waves = listNightShiftWaves();
+        bodyHtml = `
+          <div style="margin-bottom:8px;padding:7px 11px;border-radius:9px;background:rgba(8,47,73,0.45);border:1px solid rgba(56,189,248,0.52);display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:11px;color:#e0f2fe;">
+            <div><b style="color:#7dd3fc;">❄ 東台灣夜間冷鏈班次（17:30–02:30）：</b>T2B 雙溫廂車（冷凍 -18.0°C / 冷藏 +3.5°C）· 附 PVC 門簾減緩開門失溫 0.48×</div>
+            <button data-m5-act="m8precool" type="button" style="cursor:pointer;white-space:nowrap;padding:4px 9px;border-radius:6px;border:1px solid ${this.m8PrecoolEnabled ? "#38bdf8" : "rgba(148,163,184,0.4)"};background:${this.m8PrecoolEnabled ? "rgba(2,132,199,0.55)" : "rgba(30,41,59,0.65)"};color:#f8fafc;font-size:10.5px;font-weight:700;">東油岸電預冷 NT$ 180：${this.m8PrecoolEnabled ? "已預約 ✓" : "未選用"}</button>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
+            ${waves
+              .map(
+                (w) => `<button data-m5-act="m8wave" data-wave="${w.waveId}" type="button" style="text-align:left;cursor:pointer;padding:9px 11px;border-radius:10px;border:1px solid rgba(56,189,248,0.42);background:rgba(12,32,52,0.72);color:#f8fafc;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:3px;">
+                    <b style="font-size:12px;color:#7dd3fc;">${w.titleZhTw}</b>
+                    <span style="background:#0f766e;color:#ecfdf5;padding:1px 6px;border-radius:4px;font-size:9.5px;white-space:nowrap;">${w.shiftSpanLabel}</span>
+                  </div>
+                  <div style="font-size:10px;color:#cbd5e1;line-height:1.35;margin-bottom:4px;">${w.corridorSummaryZhTw}</div>
+                  <div style="display:flex;justify-content:space-between;font-size:10px;color:#6fe6bc;">
+                    <span>${w.operatorBrand} · T2B 雙溫 · ${w.distanceKm} km · 坡度 ${w.peakGradePct}%</span>
+                    <b>NT$ ${fmtNtd(w.baseFreightNtd)} (+${fmtNtd(w.onTimeColdBonusNtd)})</b>
+                  </div>
+                </button>`,
+              )
+              .join("")}
+          </div>
+        `;
       } else {
         const ctrl = normalizeControlsSettings(this.lastPayloadV2?.controlsSettings);
         const profBtn = (id: GamepadProfileId, label: string, prompt: string) =>
@@ -513,6 +555,7 @@ export class M5CareerLobbyUi {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               ${tabBtn("hubs", "7 座營業所班次")}
+              ${tabBtn("nightshift", "夜間冷鏈班次")}
               ${tabBtn("planner", "跨山路線規劃")}
               ${tabBtn("landmarks", "自由巡航地標導覽")}
               ${tabBtn("controls", "控制與手把校準")}
