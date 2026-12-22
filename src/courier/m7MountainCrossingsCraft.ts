@@ -22,6 +22,7 @@ import {
   Vector3,
 } from "@babylonjs/core";
 import type { World } from "../world";
+import { M6_SIGN_ATLAS_HEIGHT } from "./m6WorldCraft.ts";
 
 function vtx(mesh: Mesh, hex: string): Mesh {
   const c = Color3.FromHexString(hex);
@@ -86,15 +87,15 @@ function applyUvRect(
   return mesh;
 }
 
-// Shared `1024×1024` MOTC atlas coordinates (bottom half painted in `m6WorldCraft.ts`, +0 mats!)
+// Shared `1024×1536` MOTC atlas coordinates (painted in `m6WorldCraft.ts`, +0 mats!)
 const M7_UV = {
-  yuchangPortal: [0.002, 0.998, 1 - 670 / 1024, 1 - 514 / 1024] as const,
-  steepGrade9Pct: [0.002, 0.498, 1 - 830 / 1024, 1 - 674 / 1024] as const,
-  curveSlow35: [0.502, 0.998, 1 - 830 / 1024, 1 - 674 / 1024] as const,
-  fengbinGantry: [0.002, 0.498, 1 - 1022 / 1024, 1 - 834 / 1024] as const,
-  chevronRedWhite: [0.502, 0.748, 1 - 1022 / 1024, 1 - 834 / 1024] as const,
-  ta11aMilestone10k: [0.752, 0.998, 1 - 926 / 1024, 1 - 834 / 1024] as const,
-  yuchangBore1200m: [0.752, 0.998, 1 - 1022 / 1024, 1 - 930 / 1024] as const,
+  yuchangPortal: [0.002, 0.998, 1 - 670 / M6_SIGN_ATLAS_HEIGHT, 1 - 514 / M6_SIGN_ATLAS_HEIGHT] as const,
+  steepGrade9Pct: [0.002, 0.498, 1 - 830 / M6_SIGN_ATLAS_HEIGHT, 1 - 674 / M6_SIGN_ATLAS_HEIGHT] as const,
+  curveSlow35: [0.502, 0.998, 1 - 830 / M6_SIGN_ATLAS_HEIGHT, 1 - 674 / M6_SIGN_ATLAS_HEIGHT] as const,
+  fengbinGantry: [0.002, 0.498, 1 - 1022 / M6_SIGN_ATLAS_HEIGHT, 1 - 834 / M6_SIGN_ATLAS_HEIGHT] as const,
+  chevronRedWhite: [0.502, 0.748, 1 - 1022 / M6_SIGN_ATLAS_HEIGHT, 1 - 834 / M6_SIGN_ATLAS_HEIGHT] as const,
+  ta11aMilestone10k: [0.752, 0.998, 1 - 926 / M6_SIGN_ATLAS_HEIGHT, 1 - 834 / M6_SIGN_ATLAS_HEIGHT] as const,
+  yuchangBore1200m: [0.752, 0.998, 1 - 1022 / M6_SIGN_ATLAS_HEIGHT, 1 - 930 / M6_SIGN_ATLAS_HEIGHT] as const,
 };
 
 interface CulledAnchor {

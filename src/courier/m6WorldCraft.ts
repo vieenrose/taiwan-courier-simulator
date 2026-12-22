@@ -87,9 +87,60 @@ function applyUvRect(
   return mesh;
 }
 
+export const M6_SIGN_ATLAS_HEIGHT = 1536;
+
+export const M8_SIGN_UV = {
+  dongdamenBanner: [0.002, 0.498, 1 - 1182 / M6_SIGN_ATLAS_HEIGHT, 1 - 1026 / M6_SIGN_ATLAS_HEIGHT] as const,
+  chenggongAuction: [0.502, 0.998, 1 - 1182 / M6_SIGN_ATLAS_HEIGHT, 1 - 1026 / M6_SIGN_ATLAS_HEIGHT] as const,
+  freshColdZone: [0.002, 0.498, 1 - 1342 / M6_SIGN_ATLAS_HEIGHT, 1 - 1186 / M6_SIGN_ATLAS_HEIGHT] as const,
+  reeferTempLed: [0.502, 0.998, 1 - 1342 / M6_SIGN_ATLAS_HEIGHT, 1 - 1186 / M6_SIGN_ATLAS_HEIGHT] as const,
+  pvcStripCurtain: [0.002, 0.498, 1 - 1534 / M6_SIGN_ATLAS_HEIGHT, 1 - 1346 / M6_SIGN_ATLAS_HEIGHT] as const,
+  eastOilPrecool: [0.502, 0.998, 1 - 1534 / M6_SIGN_ATLAS_HEIGHT, 1 - 1346 / M6_SIGN_ATLAS_HEIGHT] as const,
+} as const;
+
+function paintM8ReeferLedTile(
+  ctx: CanvasRenderingContext2D,
+  frozenTempC: number,
+  chilledTempC: number,
+  alarmActive = false,
+): void {
+  ctx.save();
+  ctx.translate(512, 1184);
+  ctx.fillStyle = "#06101B";
+  ctx.fillRect(0, 0, 512, 160);
+  ctx.strokeStyle = alarmActive ? "#EF4444" : "#38BDF8";
+  ctx.lineWidth = 8;
+  ctx.strokeRect(6, 6, 500, 148);
+  ctx.fillStyle = "#0F172A";
+  ctx.fillRect(14, 14, 484, 34);
+  ctx.fillStyle = alarmActive ? "#FCA5A5" : "#7DD3FC";
+  ctx.font = "bold 20px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(alarmActive ? "⚠ 雙溫冷鏈失溫警戒 · 請速關門" : "T2B 雙溫冷鏈即時箱溫 · LIVE", 256, 32);
+  ctx.fillStyle = "#334155";
+  ctx.fillRect(254, 58, 4, 86);
+  // Frozen zone left
+  ctx.fillStyle = "#93C5FD";
+  ctx.font = "bold 18px sans-serif";
+  ctx.fillText("冷凍室 (FROZEN)", 132, 74);
+  ctx.fillStyle = frozenTempC > -15.5 ? "#F87171" : "#38BDF8";
+  ctx.font = "bold 38px monospace";
+  ctx.fillText(`${frozenTempC.toFixed(1)}°C`, 132, 118);
+  // Chilled zone right
+  ctx.fillStyle = "#86EFAC";
+  ctx.font = "bold 18px sans-serif";
+  ctx.fillText("冷藏室 (CHILLED)", 380, 74);
+  const cSign = chilledTempC >= 0 ? "+" : "";
+  ctx.fillStyle = chilledTempC > 6.2 || chilledTempC < 0.5 ? "#FBBF24" : "#4ADE80";
+  ctx.font = "bold 38px monospace";
+  ctx.fillText(`${cSign}${chilledTempC.toFixed(1)}°C`, 380, 118);
+  ctx.restore();
+}
+
 function paintM6SignAtlas(tex: DynamicTexture): void {
   const ctx = tex.getContext() as CanvasRenderingContext2D;
-  const W = 1024, H = 1024;
+  const W = 1024, H = M6_SIGN_ATLAS_HEIGHT;
   ctx.fillStyle = "#0F172A";
   ctx.fillRect(0, 0, W, H);
 
@@ -431,6 +482,136 @@ function paintM6SignAtlas(tex: DynamicTexture): void {
     ctx.restore();
   }
 
+  // -------------------------------------------------------------------------
+  // M8.1 Nocturnal Cold-Chain Banners, LED Decal & PVC Curtains (y = 1024..1536, +0 mats!)
+  // -------------------------------------------------------------------------
+  // Tile 12 [0..512, 1024..1184]: `東大門夜市冷鏈卸貨區`
+  {
+    ctx.save();
+    ctx.translate(0, 1024);
+    ctx.fillStyle = "#2E1019";
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.strokeStyle = "#F59E0B";
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, 496, 144);
+    for (const lx of [42, 470] as const) {
+      ctx.fillStyle = "#DC2626";
+      ctx.beginPath();
+      ctx.arc(lx, 56, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#FDE68A";
+      ctx.beginPath();
+      ctx.arc(lx, 56, 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#FEF3C7";
+    ctx.font = "bold 36px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("東大門夜市冷鏈卸貨區", 256, 58);
+    ctx.fillStyle = "#F59E0B";
+    ctx.fillRect(36, 98, 440, 38);
+    ctx.fillStyle = "#1E1B18";
+    ctx.font = "bold 22px sans-serif";
+    ctx.fillText("生鮮 / 冰品夜間補給 · 限停 45 秒綠燈", 256, 118);
+    ctx.restore();
+  }
+
+  // Tile 13 [512..1024, 1024..1184]: `成功漁港晚市拍賣場`
+  {
+    ctx.save();
+    ctx.translate(512, 1024);
+    ctx.fillStyle = "#0A2540";
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.strokeStyle = "#38BDF8";
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, 496, 144);
+    ctx.fillStyle = "#F8FAFC";
+    ctx.font = "bold 38px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("成功漁港晚市拍賣場", 256, 58);
+    ctx.fillStyle = "#0284C7";
+    ctx.fillRect(36, 98, 440, 38);
+    ctx.fillStyle = "#E0F2FE";
+    ctx.font = "bold 22px sans-serif";
+    ctx.fillText("現流旗魚 / 急凍鬼頭刀 · 雙溫冷鏈月台", 256, 118);
+    ctx.restore();
+  }
+
+  // Tile 14 [0..512, 1184..1344]: `生鮮冷凍專區`
+  {
+    ctx.save();
+    ctx.translate(0, 1184);
+    ctx.fillStyle = "#0C4A6E";
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.strokeStyle = "#7DD3FC";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 496, 144);
+    ctx.fillStyle = "#E0F2FE";
+    ctx.font = "bold 44px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("❄ 生鮮冷凍專區", 256, 62);
+    ctx.fillStyle = "#BAE6FD";
+    ctx.font = "bold 24px monospace";
+    ctx.fillText("-18.0°C FROZEN  |  +3.5°C CHILLED", 256, 116);
+    ctx.restore();
+  }
+
+  // Tile 15 [512..1024, 1184..1344]: Dynamic T2B rear-box dual-zone LED temp decal
+  paintM8ReeferLedTile(ctx, -18.0, 3.5, false);
+
+  // Tile 16 [0..512, 1344..1536]: Frosted translucent PVC strip-curtain slats
+  {
+    ctx.save();
+    ctx.translate(0, 1344);
+    ctx.fillStyle = "#1E293B";
+    ctx.fillRect(0, 0, 512, 192);
+    ctx.fillStyle = "#94A3B8";
+    ctx.fillRect(0, 0, 512, 18);
+    const slats = 10;
+    const sw = 512 / slats;
+    for (let i = 0; i < slats; i++) {
+      const x = i * sw;
+      ctx.fillStyle = i % 2 === 0 ? "#CBD5E1" : "#E0F2FE";
+      ctx.fillRect(x + 3, 18, sw - 6, 174);
+      ctx.fillStyle = "#38BDF8";
+      ctx.fillRect(x + 3, 18, 3, 174);
+      ctx.fillStyle = "#475569";
+      ctx.fillRect(x + sw - 3, 18, 3, 174);
+      ctx.fillStyle = "#334155";
+      ctx.fillRect(x + sw * 0.3, 6, 5, 6);
+      ctx.fillRect(x + sw * 0.65, 6, 5, 6);
+    }
+    ctx.restore();
+  }
+
+  // Tile 17 [512..1024, 1344..1536]: `東油加油站 · 岸電預冷充電格`
+  {
+    ctx.save();
+    ctx.translate(512, 1344);
+    ctx.fillStyle = "#003B73";
+    ctx.fillRect(0, 0, 512, 192);
+    ctx.strokeStyle = "#FACC15";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 496, 176);
+    ctx.fillStyle = "#FACC15";
+    ctx.fillRect(16, 16, 480, 44);
+    ctx.fillStyle = "#003B73";
+    ctx.font = "bold 28px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("東油加油站 · 岸電預冷充電格", 256, 39);
+    ctx.fillStyle = "#4ADE80";
+    ctx.font = "bold 36px monospace";
+    ctx.fillText("7.5 kW  ·  NT$ 180", 256, 102);
+    ctx.fillStyle = "#BAE6FD";
+    ctx.font = "bold 22px sans-serif";
+    ctx.fillText("快速預冷至 冷凍 -18.0°C / 冷藏 +3.5°C", 256, 152);
+    ctx.restore();
+  }
+
   tex.update(true);
 }
 
@@ -473,13 +654,28 @@ export class M6WorldCraftSystem {
     this.root = new TransformNode("m6_worldCraftRoot", scene);
   }
 
+  private lastReeferLedKey = "-18.0|3.5|0";
+
   getSignAtlasMat(): StandardMaterial {
     return this.ensureSignAtlas();
   }
 
+  /** M8.1: Dynamically repaint the T2B rear-box dual-zone LED temperature decal inside `m6_signAtlasTex` (+0 mats!). */
+  updateReeferLedDecal(frozenTempC: number, chilledTempC: number, alarmActive = false): void {
+    if (!this.signAtlasTex) return;
+    const f = Math.round(frozenTempC * 10) / 10;
+    const c = Math.round(chilledTempC * 10) / 10;
+    const key = `${f.toFixed(1)}|${c.toFixed(1)}|${alarmActive ? 1 : 0}`;
+    if (key === this.lastReeferLedKey) return;
+    this.lastReeferLedKey = key;
+    const ctx = this.signAtlasTex.getContext() as CanvasRenderingContext2D;
+    paintM8ReeferLedTile(ctx, f, c, alarmActive);
+    this.signAtlasTex.update(true);
+  }
+
   private ensureSignAtlas(): StandardMaterial {
     if (this.signAtlasMat) return this.signAtlasMat;
-    const tex = new DynamicTexture("m6_signAtlasTex", { width: 1024, height: 1024 }, this.scene, true);
+    const tex = new DynamicTexture("m6_signAtlasTex", { width: 1024, height: M6_SIGN_ATLAS_HEIGHT }, this.scene, true);
     tex.hasAlpha = false;
     tex.anisotropicFilteringLevel = 8;
     paintM6SignAtlas(tex);
@@ -587,19 +783,19 @@ export class M6WorldCraftSystem {
       const sParts: Mesh[] = [];
       const rwSign = MeshBuilder.CreateBox("m6_rwSign", { width: 2.35, height: 0.78, depth: 0.08 }, this.scene);
       rwSign.position.set(2.85, 2.02, -2.45);
-      applyUvRect(rwSign, 0.502, 0.998, 1 - 318 / 1024, 1 - 162 / 1024, true);
+      applyUvRect(rwSign, 0.502, 0.998, 1 - 318 / M6_SIGN_ATLAS_HEIGHT, 1 - 162 / M6_SIGN_ATLAS_HEIGHT, true);
       sParts.push(rwSign);
       const scSign = MeshBuilder.CreateBox("m6_scWarnSign", { width: 2.2, height: 0.74, depth: 0.08 }, this.scene);
       scSign.position.set(4.85, 2.45, -22.28);
-      applyUvRect(scSign, 0.002, 0.498, 1 - 318 / 1024, 1 - 162 / 1024, true);
+      applyUvRect(scSign, 0.002, 0.498, 1 - 318 / M6_SIGN_ATLAS_HEIGHT, 1 - 162 / M6_SIGN_ATLAS_HEIGHT, true);
       sParts.push(scSign);
       const scPoleStriped = MeshBuilder.CreateBox("m6_scPoleStr", { width: 0.24, height: 4.1, depth: 0.24 }, this.scene);
       scPoleStriped.position.set(5.05, 2.05, speedcamAheadM - aheadM);
-      applyUvRect(scPoleStriped, 0.502, 0.998, 1 - 510 / 1024, 1 - 322 / 1024, false);
+      applyUvRect(scPoleStriped, 0.502, 0.998, 1 - 510 / M6_SIGN_ATLAS_HEIGHT, 1 - 322 / M6_SIGN_ATLAS_HEIGHT, false);
       sParts.push(scPoleStriped);
       const ovSign = MeshBuilder.CreateBox("m6_overheadSign", { width: 6.4, height: 2.0, depth: 0.14 }, this.scene);
       ovSign.position.set(0, 6.25, 7.95);
-      applyUvRect(ovSign, 0.502, 0.998, 1 - 158 / 1024, 1 - 2 / 1024, true);
+      applyUvRect(ovSign, 0.502, 0.998, 1 - 158 / M6_SIGN_ATLAS_HEIGHT, 1 - 2 / M6_SIGN_ATLAS_HEIGHT, true);
       sParts.push(ovSign);
       const rwSignsMesh = mergeSafely(sParts, "m6_roadworkSigns");
       rwSignsMesh.material = signMat;
@@ -778,7 +974,7 @@ export class M6WorldCraftSystem {
         const uvs = fasciaW.getVerticesData("uv");
         if (pos && norm && uvs) {
           const out = new Float32Array(uvs.length);
-          const u0 = 0.002, u1 = 0.498, vBot = 1 - 158 / 1024, vTop = 1 - 2 / 1024;
+          const u0 = 0.002, u1 = 0.498, vBot = 1 - 158 / M6_SIGN_ATLAS_HEIGHT, vTop = 1 - 2 / M6_SIGN_ATLAS_HEIGHT;
           for (let i = 0; i < pos.length / 3; i++) {
             const nx = norm[i * 3]!;
             const py = pos[i * 3 + 1]!;
@@ -800,12 +996,12 @@ export class M6WorldCraftSystem {
       sParts.push(fasciaW);
       const fasciaS = MeshBuilder.CreateBox("eo_fasciaS", { width: 11.6, height: 1.48, depth: 0.16 }, this.scene);
       fasciaS.position.set(0, 5.15, -8.52);
-      applyUvRect(fasciaS, 0.002, 0.498, 1 - 158 / 1024, 1 - 2 / 1024, true);
+      applyUvRect(fasciaS, 0.002, 0.498, 1 - 158 / M6_SIGN_ATLAS_HEIGHT, 1 - 2 / M6_SIGN_ATLAS_HEIGHT, true);
       sParts.push(fasciaS);
       // Aspect-matched horizontal price pylon (2.67:1 ratio matching Tile 5 512x192 -> ZERO squishing!)
       const pylon = MeshBuilder.CreateBox("eo_pylon", { width: 3.2, height: 1.2, depth: 0.22 }, this.scene);
       pylon.position.set(-1.4, 2.3, -8.8);
-      applyUvRect(pylon, 0.002, 0.498, 1 - 510 / 1024, 1 - 322 / 1024, true);
+      applyUvRect(pylon, 0.002, 0.498, 1 - 510 / M6_SIGN_ATLAS_HEIGHT, 1 - 322 / M6_SIGN_ATLAS_HEIGHT, true);
       sParts.push(pylon);
       const eoSigns = mergeSafely(sParts, "m6_eastOilSigns");
       eoSigns.material = signMat;
