@@ -1054,6 +1054,9 @@ export class LivingStreetscapeSystem {
     this.trafficPool = brainRes.agents;
     this.lastTrafficStep = brainRes;
 
+    let anyAgentNear = false;
+    let anyHeadlampVis = false;
+    let anyBlinkerVis = false;
     for (let i = 0; i < this.trafficAgents.length; i++) {
       const ag = this.trafficAgents[i]!;
       const brainAg = brainRes.agents[i];
@@ -1124,9 +1127,15 @@ export class LivingStreetscapeSystem {
         this.tmpPos.set(px, smp.y - 4.0, pz);
         Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
       } else if (brainAg && !brainAg.highBeamActive && playerCtx?.isNight) {
+        anyHeadlampVis = true;
         // High-beam dipping within 60 m at night slightly narrows headlamp bloom scale!
         this.tmpScale.set(ag.scale[0] * 0.86, ag.scale[1] * 0.72, ag.scale[2]);
         Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
+      } else {
+        anyHeadlampVis = true;
+      }
+      if (!playerCtx || Math.hypot(px - playerCtx.x, pz - playerCtx.z) <= 260) {
+        anyAgentNear = true;
       }
       this.tmpMat.copyToArray(this.trafficLampMatBuf, i * 16);
 
@@ -1141,6 +1150,7 @@ export class LivingStreetscapeSystem {
       const forceLit = this.lockedBlinkerAgentIdx === i && ag.turnIndicator && ag.turnIndicator !== "none";
       const showBlink = (blinkOn || forceLit) && ag.turnIndicator && ag.turnIndicator !== "none";
       if (showBlink) {
+        anyBlinkerVis = true;
         this.tmpScale.set(ag.scale[0], ag.scale[1], ag.scale[2]);
         Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
       } else {
@@ -1150,6 +1160,12 @@ export class LivingStreetscapeSystem {
       }
       this.tmpMat.copyToArray(this.trafficBlinkerMatBuf, i * 16);
     }
+    const forceNear = this.lockedBlinkerAgentIdx !== null && this.lockedBlinkerAgentIdx >= 0;
+    const near = anyAgentNear || forceNear;
+    this.ambientTrafficMesh.setEnabled(near);
+    this.ambientTrafficBrakeMesh.setEnabled(near);
+    this.ambientTrafficLampsMesh.setEnabled(near && anyHeadlampVis);
+    this.ambientTrafficBlinkersMesh.setEnabled(near && (anyBlinkerVis || forceNear));
     this.ambientTrafficMesh.thinInstanceBufferUpdated("matrix");
     this.ambientTrafficLampsMesh.thinInstanceBufferUpdated("matrix");
     this.ambientTrafficBlinkersMesh.thinInstanceBufferUpdated("matrix");

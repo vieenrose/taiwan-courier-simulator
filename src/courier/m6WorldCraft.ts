@@ -87,7 +87,7 @@ function applyUvRect(
   return mesh;
 }
 
-export const M6_SIGN_ATLAS_HEIGHT = 1536;
+export const M6_SIGN_ATLAS_HEIGHT = 2048;
 
 export const M8_SIGN_UV = {
   dongdamenBanner: [0.002, 0.498, 1 - 1182 / M6_SIGN_ATLAS_HEIGHT, 1 - 1026 / M6_SIGN_ATLAS_HEIGHT] as const,
@@ -96,6 +96,15 @@ export const M8_SIGN_UV = {
   reeferTempLed: [0.502, 0.998, 1 - 1342 / M6_SIGN_ATLAS_HEIGHT, 1 - 1186 / M6_SIGN_ATLAS_HEIGHT] as const,
   pvcStripCurtain: [0.002, 0.498, 1 - 1534 / M6_SIGN_ATLAS_HEIGHT, 1 - 1346 / M6_SIGN_ATLAS_HEIGHT] as const,
   eastOilPrecool: [0.502, 0.998, 1 - 1534 / M6_SIGN_ATLAS_HEIGHT, 1 - 1346 / M6_SIGN_ATLAS_HEIGHT] as const,
+} as const;
+
+export const M9_SIGN_UV = {
+  rockfallDetourBoard: [0.002, 0.498, 1 - 1706 / M6_SIGN_ATLAS_HEIGHT, 1 - 1538 / M6_SIGN_ATLAS_HEIGHT] as const,
+  strongCrosswindWarn: [0.502, 0.998, 1 - 1706 / M6_SIGN_ATLAS_HEIGHT, 1 - 1538 / M6_SIGN_ATLAS_HEIGHT] as const,
+  singleLaneControl: [0.002, 0.498, 1 - 1878 / M6_SIGN_ATLAS_HEIGHT, 1 - 1710 / M6_SIGN_ATLAS_HEIGHT] as const,
+  yuliShelterBanner: [0.502, 0.998, 1 - 1878 / M6_SIGN_ATLAS_HEIGHT, 1 - 1710 / M6_SIGN_ATLAS_HEIGHT] as const,
+  barricadeChevron: [0.002, 0.498, 1 - 2046 / M6_SIGN_ATLAS_HEIGHT, 1 - 1882 / M6_SIGN_ATLAS_HEIGHT] as const,
+  windSockStripe: [0.502, 0.998, 1 - 2046 / M6_SIGN_ATLAS_HEIGHT, 1 - 1882 / M6_SIGN_ATLAS_HEIGHT] as const,
 } as const;
 
 function paintM8ReeferLedTile(
@@ -609,6 +618,138 @@ function paintM6SignAtlas(tex: DynamicTexture): void {
     ctx.fillStyle = "#BAE6FD";
     ctx.font = "bold 22px sans-serif";
     ctx.fillText("快速預冷至 冷凍 -18.0°C / 冷藏 +3.5°C", 256, 152);
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // M9.1 MOTC Typhoon Dispatch Signage & Chevron Tiles (y = 1536..2048, +0 mats!)
+  // =========================================================================
+
+  // Tile 18 [0..512, 1536..1708]: `預警性封閉 · 前方落石請改道台30線`
+  {
+    ctx.save();
+    ctx.translate(0, 1536);
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(0, 0, 512, 172);
+    ctx.strokeStyle = "#F59E0B";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 496, 156);
+    ctx.fillStyle = "#B91C1C";
+    ctx.fillRect(16, 16, 480, 46);
+    ctx.fillStyle = "#FEF08A";
+    ctx.font = "bold 28px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("⚠ 預警性封閉 · MOTC 公路總局管制", 256, 40);
+    ctx.fillStyle = "#FBBF24";
+    ctx.font = "bold 34px sans-serif";
+    ctx.fillText("前方落石請改道台30線", 256, 98);
+    ctx.fillStyle = "#E2E8F0";
+    ctx.font = "bold 20px monospace";
+    ctx.fillText("台11甲封閉 · 改行 台9 / 玉長隧道", 256, 140);
+    ctx.restore();
+  }
+
+  // Tile 19 [512..1024, 1536..1708]: `強風路段 · 注意側風`
+  {
+    ctx.save();
+    ctx.translate(512, 1536);
+    ctx.fillStyle = "#D97706";
+    ctx.fillRect(0, 0, 512, 172);
+    ctx.strokeStyle = "#111827";
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, 496, 156);
+    ctx.fillStyle = "#111827";
+    ctx.font = "bold 44px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("強風路段 · 注意側風", 256, 68);
+    ctx.fillStyle = "#FEF3C7";
+    ctx.fillRect(28, 108, 456, 42);
+    ctx.fillStyle = "#7C2D12";
+    ctx.font = "bold 24px sans-serif";
+    ctx.fillText("強陣風 ≥ 8級 · 降速握緊方向盤", 256, 130);
+    ctx.restore();
+  }
+
+  // Tile 20 [0..512, 1708..1880]: `單線雙向管制`
+  {
+    ctx.save();
+    ctx.translate(0, 1708);
+    ctx.fillStyle = "#0F172A";
+    ctx.fillRect(0, 0, 512, 172);
+    ctx.strokeStyle = "#FB923C";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 496, 156);
+    ctx.fillStyle = "#EA580C";
+    ctx.fillRect(16, 16, 480, 44);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 26px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("颱風浪襲搶修 · 臨時號誌", 256, 39);
+    ctx.fillStyle = "#FDE047";
+    ctx.font = "bold 44px sans-serif";
+    ctx.fillText("單線雙向管制", 256, 102);
+    ctx.fillStyle = "#94A3B8";
+    ctx.font = "bold 19px sans-serif";
+    ctx.fillText("依綠燈通行 · 禁超車 · 注意水漂", 256, 144);
+    ctx.restore();
+  }
+
+  // Tile 21 [512..1024, 1708..1880]: `玉里防災收容所 · 物資卸貨區`
+  {
+    ctx.save();
+    ctx.translate(512, 1708);
+    ctx.fillStyle = "#064E3B";
+    ctx.fillRect(0, 0, 512, 172);
+    ctx.strokeStyle = "#6EE7B7";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 496, 156);
+    ctx.fillStyle = "#ECFDF5";
+    ctx.font = "bold 36px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("玉里防災收容所", 256, 58);
+    ctx.fillStyle = "#FDE68A";
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText("緊急救災物資 · 卸貨區", 256, 106);
+    ctx.fillStyle = "#A7F3D0";
+    ctx.font = "bold 18px sans-serif";
+    ctx.fillText("乾糧 / 飲水 / 冷鏈醫療專配優先", 256, 144);
+    ctx.restore();
+  }
+
+  // Tile 22 [0..512, 1880..2048]: Orange/White MOTC Barricade Chevron Stripes
+  {
+    ctx.save();
+    ctx.translate(0, 1880);
+    ctx.fillStyle = "#EA580C";
+    ctx.fillRect(0, 0, 512, 168);
+    ctx.fillStyle = "#F8FAFC";
+    for (let x = -180; x < 640; x += 96) {
+      ctx.beginPath();
+      ctx.moveTo(x, 168);
+      ctx.lineTo(x + 48, 168);
+      ctx.lineTo(x + 112, 0);
+      ctx.lineTo(x + 64, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = "#1E293B";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, 506, 162);
+    ctx.restore();
+  }
+
+  // Tile 23 [512..1024, 1880..2048]: Red/White Aviation Windsock Cone Stripes
+  {
+    ctx.save();
+    ctx.translate(512, 1880);
+    for (let i = 0; i < 6; i++) {
+      ctx.fillStyle = i % 2 === 0 ? "#DC2626" : "#F8FAFC";
+      ctx.fillRect(i * (512 / 6), 0, Math.ceil(512 / 6), 168);
+    }
     ctx.restore();
   }
 

@@ -9,7 +9,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "tsx --test tests/*.test.ts && node --experimental-strip-types --test test/courierM1.test.mjs test/courierM2.test.mjs test/courierM3Career.test.mjs test/courierM4Immersion.test.mjs test/courierM5Rc.test.mjs test/courierM6Final.test.mjs test/courierM7MountainCrossings.test.mjs test/courierM8ColdChainNightshift.test.mjs"
+    "test": "tsx --test tests/*.test.ts && node --experimental-strip-types --test test/courierM1.test.mjs test/courierM2.test.mjs test/courierM3Career.test.mjs test/courierM4Immersion.test.mjs test/courierM5Rc.test.mjs test/courierM6Final.test.mjs test/courierM7MountainCrossings.test.mjs test/courierM8ColdChainNightshift.test.mjs test/courierM9TyphoonDispatch.test.mjs"
   },
   "dependencies": {
     "@babylonjs/core": "^7.0.0",
