@@ -515,16 +515,41 @@ export class M6WorldCraftSystem {
 
       // Crisp `東油加油站` illuminated fascia signs + fuel price pylon (`m6_signAtlasMat`)!
       const sParts: Mesh[] = [];
+      // Map X-facing left/right canopy fascia horizontally upright along (z, y)!
       const fasciaW = MeshBuilder.CreateBox("eo_fasciaW", { width: 0.16, height: 1.48, depth: 16.0 }, this.scene);
       fasciaW.position.set(-5.32, 5.15, 0);
-      applyUvRect(fasciaW, 0.002, 0.498, 1 - 158 / 512, 1 - 2 / 512, false);
+      {
+        const pos = fasciaW.getVerticesData("position");
+        const norm = fasciaW.getVerticesData("normal");
+        const uvs = fasciaW.getVerticesData("uv");
+        if (pos && norm && uvs) {
+          const out = new Float32Array(uvs.length);
+          const u0 = 0.002, u1 = 0.498, vBot = 1 - 158 / 512, vTop = 1 - 2 / 512;
+          for (let i = 0; i < pos.length / 3; i++) {
+            const nx = norm[i * 3]!;
+            const py = pos[i * 3 + 1]!;
+            const pz = pos[i * 3 + 2]!;
+            if (Math.abs(nx) > 0.7) {
+              const unRaw = Math.max(0, Math.min(1, (pz + 8.0) / 16.0));
+              const un = nx < 0 ? 1 - unRaw : unRaw;
+              const vn = Math.max(0, Math.min(1, (py + 0.74) / 1.48));
+              out[i * 2] = u0 + un * (u1 - u0);
+              out[i * 2 + 1] = vBot + vn * (vTop - vBot);
+            } else {
+              out[i * 2] = u0 + 0.02;
+              out[i * 2 + 1] = vBot + 0.02;
+            }
+          }
+          fasciaW.setVerticesData("uv", out);
+        }
+      }
       sParts.push(fasciaW);
       const fasciaS = MeshBuilder.CreateBox("eo_fasciaS", { width: 10.6, height: 1.48, depth: 0.16 }, this.scene);
       fasciaS.position.set(0, 5.15, -8.02);
       applyUvRect(fasciaS, 0.002, 0.498, 1 - 158 / 512, 1 - 2 / 512, true);
       sParts.push(fasciaS);
       const pylon = MeshBuilder.CreateBox("eo_pylon", { width: 1.85, height: 2.2, depth: 0.24 }, this.scene);
-      pylon.position.set(-5.2, 2.2, -7.2);
+      pylon.position.set(-4.2, 2.2, -7.2);
       applyUvRect(pylon, 0.002, 0.498, 1 - 510 / 512, 1 - 322 / 512, true);
       sParts.push(pylon);
       const eoSigns = mergeSafely(sParts, "m6_eastOilSigns");

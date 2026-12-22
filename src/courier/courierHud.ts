@@ -638,7 +638,7 @@ export class CourierHud {
           s.careerPersistenceSummary
             ? `<div style="margin-bottom:10px;padding:7px 9px;border-radius:8px;background:#ecfdf5;border:1px solid #6ee7b7;font-size:11px;color:#065f46;">
                 <div style="display:flex;justify-content:space-between;font-weight:800;">
-                  <span>已自動存檔 ✓ (tts.courier.career.v2 ← v1)</span>
+                  <span>已自動存檔 ✓ (tts.courier.career.v2) <small style="opacity:0.7;font-weight:500;">← tts.courier.career.v1</small></span>
                   <span>班次 #${s.careerPersistenceSummary.completedShiftCount}</span>
                 </div>
                 <div style="display:flex;justify-content:space-between;margin-top:2px;color:#047857;">

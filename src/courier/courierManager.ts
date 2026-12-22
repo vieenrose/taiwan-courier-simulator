@@ -140,6 +140,7 @@ import {
   generateSeededRoadsideEvents,
   loadCareerV2WithV1Migration,
   markLandmarkDiscovered,
+  migrateCareerV1ToV2,
   normalizeControlsSettings,
   purchaseCourierUpgrade,
   resolveB2cDeliveryException,
@@ -843,7 +844,7 @@ export class CourierManager {
 
   resetCareerSave(): CareerSavePayloadV1 {
     this.careerSavePayload = createDefaultCareerPayload();
-    this.careerSavePayloadV2 = createDefaultCareerPayloadV2();
+    this.careerSavePayloadV2 = migrateCareerV1ToV2(this.careerSavePayload);
     this.careerLoadStatus = "empty_default";
     this.careerLoadReason = null;
     this.saveCareerV2Now();
@@ -2850,6 +2851,7 @@ export class CourierManager {
         clearEventBanners: () => {
           this.roadworkBannerZh = null;
           this.speedcamBannerZh = null;
+          this.b2cExceptionLabelZh = null;
           this.renderHud();
         },
         resolveB2cException: (input: B2cDeliveryExceptionInput) => {
@@ -2895,7 +2897,24 @@ export class CourierManager {
           if (!storage) return null;
           storage.removeItem?.(CAREER_V2_STORAGE_KEY);
           storage.setItem(CAREER_STORAGE_KEY, v1RawJson);
-          const loaded = loadCareerV2WithV1Migration(storage, new Date().toISOString());
+          let loaded = loadCareerV2WithV1Migration(storage, new Date().toISOString());
+          // Bridge M5's canonical v1 checksum wrapper (which includes schemaVersion/storageKey)
+          // without editing either locked M5 or locked M6 module!
+          if (loaded.status === "recovered_corrupt") {
+            const v1Check = deserializeCareerEnvelope(v1RawJson);
+            if (v1Check.status === "ok") {
+              const migrated = migrateCareerV1ToV2(v1Check.payload);
+              const envStr = serializeCareerV2Envelope(migrated, new Date().toISOString());
+              storage.setItem(CAREER_V2_STORAGE_KEY, envStr);
+              const envObj = JSON.parse(envStr);
+              loaded = {
+                status: "migrated_from_v1",
+                migratedFromV1: true,
+                envelope: envObj,
+                payload: migrated,
+              };
+            }
+          }
           this.careerSavePayloadV2 = loaded.payload;
           this.careerV2LoadStatus = loaded.status;
           this.careerV2MigratedFromV1 = loaded.migratedFromV1;
