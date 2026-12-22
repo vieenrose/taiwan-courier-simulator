@@ -89,7 +89,7 @@ function applyUvRect(
 
 function paintM6SignAtlas(tex: DynamicTexture): void {
   const ctx = tex.getContext() as CanvasRenderingContext2D;
-  const W = 1024, H = 512;
+  const W = 1024, H = 1024;
   ctx.fillStyle = "#0F172A";
   ctx.fillRect(0, 0, W, H);
 
@@ -252,6 +252,185 @@ function paintM6SignAtlas(tex: DynamicTexture): void {
     ctx.restore();
   }
 
+  // -------------------------------------------------------------------------
+  // M7.1 East-Taiwan Mountain Crossings Tiles (y = 512..1024, +0 new materials!)
+  // -------------------------------------------------------------------------
+  // Tile 7 [0..1024, 512..672]: `玉長隧道 · 長度 2660 公尺 · 限速 50 · 請開頭燈 · 禁變換車道`
+  {
+    ctx.save();
+    ctx.translate(0, 512);
+    ctx.fillStyle = "#0B5D3B";
+    ctx.fillRect(0, 0, 1024, 160);
+    ctx.strokeStyle = "#F8FAFC";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 1008, 144);
+    ctx.fillStyle = "#F8FAFC";
+    ctx.font = "bold 44px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("玉長隧道  長度 2660 公尺  限速 50", 512, 54);
+    ctx.fillStyle = "#FACC15";
+    ctx.fillRect(28, 96, 968, 44);
+    ctx.fillStyle = "#111827";
+    ctx.font = "bold 30px sans-serif";
+    ctx.fillText("請開頭燈  ·  禁變換車道  ·  保持安全距離 50 公尺", 512, 119);
+    ctx.restore();
+  }
+
+  // Tile 8 [0..512, 672..832]: `險降坡 9% · 請用低速檔`
+  {
+    ctx.save();
+    ctx.translate(0, 672);
+    ctx.fillStyle = "#FACC15";
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.strokeStyle = "#111827";
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, 496, 144);
+    ctx.fillStyle = "#B91C1C";
+    ctx.font = "bold 44px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("⚠ 險降坡 9%", 256, 56);
+    ctx.fillStyle = "#111827";
+    ctx.font = "bold 34px sans-serif";
+    ctx.fillText("請用低速檔 (L / D2)", 256, 116);
+    ctx.restore();
+  }
+
+  // Tile 9 [512..1024, 672..832]: `彎道減速 35 km/h`
+  {
+    ctx.save();
+    ctx.translate(512, 672);
+    ctx.fillStyle = "#EA580C";
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.strokeStyle = "#FFFFFF";
+    ctx.lineWidth = 9;
+    ctx.strokeRect(8, 8, 496, 144);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 42px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("彎道減速 35 km/h", 256, 56);
+    ctx.fillStyle = "#FEF3C7";
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText("台11甲 連續髮夾彎注意", 256, 116);
+    ctx.restore();
+  }
+
+  // Tile 10 [0..512, 832..1024]: `豐濱` loop-closure gantry (`← 光復 台11甲 | ↑ 花蓮 台11 | ↓ 成功 台11`)
+  {
+    ctx.save();
+    ctx.translate(0, 832);
+    ctx.fillStyle = "#0B5D3B";
+    ctx.fillRect(0, 0, 512, 192);
+    ctx.strokeStyle = "#F8FAFC";
+    ctx.lineWidth = 7;
+    ctx.strokeRect(6, 6, 500, 180);
+    ctx.fillStyle = "#F8FAFC";
+    ctx.fillRect(174, 18, 3, 156);
+    ctx.fillRect(340, 18, 3, 156);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    // Left column: ← 光復 台11甲
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText("← 光復", 90, 58);
+    ctx.fillStyle = "#DC2626";
+    ctx.fillRect(32, 92, 116, 46);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 26px sans-serif";
+    ctx.fillText("台11甲", 90, 116);
+    ctx.fillStyle = "#CBD5E1";
+    ctx.font = "bold 16px sans-serif";
+    ctx.fillText("光豐公路 19.2K", 90, 158);
+    // Center column: ↑ 花蓮 台11
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText("↑ 花蓮", 257, 58);
+    ctx.fillStyle = "#0A4A9C";
+    ctx.fillRect(204, 92, 106, 46);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 26px sans-serif";
+    ctx.fillText("台11", 257, 116);
+    ctx.fillStyle = "#CBD5E1";
+    ctx.font = "bold 16px sans-serif";
+    ctx.fillText("北上海岸線", 257, 158);
+    // Right column: ↓ 成功 台11
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText("↓ 成功", 424, 58);
+    ctx.fillStyle = "#0A4A9C";
+    ctx.fillRect(371, 92, 106, 46);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 26px sans-serif";
+    ctx.fillText("台11", 424, 116);
+    ctx.fillStyle = "#CBD5E1";
+    ctx.font = "bold 16px sans-serif";
+    ctx.fillText("南下漁港線", 424, 158);
+    ctx.restore();
+  }
+
+  // Tile 11a [512..768, 832..1024]: Red/White MOTC Hairpin Curve Chevron
+  {
+    ctx.save();
+    ctx.translate(512, 832);
+    ctx.fillStyle = "#DC2626";
+    ctx.fillRect(0, 0, 256, 192);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.beginPath();
+    ctx.moveTo(44, 0);
+    ctx.lineTo(132, 0);
+    ctx.lineTo(222, 96);
+    ctx.lineTo(132, 192);
+    ctx.lineTo(44, 192);
+    ctx.lineTo(134, 96);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Tile 11b-top [768..1024, 832..928]: `台11甲 10K` Milestone Plaque
+  {
+    ctx.save();
+    ctx.translate(768, 832);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, 256, 96);
+    ctx.fillStyle = "#DC2626";
+    ctx.fillRect(0, 0, 256, 34);
+    ctx.strokeStyle = "#0B5D3B";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, 250, 90);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 22px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("省道 台11甲", 128, 19);
+    ctx.fillStyle = "#0F172A";
+    ctx.font = "bold 36px monospace";
+    ctx.fillText("10 K", 128, 66);
+    ctx.restore();
+  }
+
+  // Tile 11b-bot [768..1024, 928..1024]: `玉長隧道 1200m` Bore Marker
+  {
+    ctx.save();
+    ctx.translate(768, 928);
+    ctx.fillStyle = "#0B5D3B";
+    ctx.fillRect(0, 0, 256, 96);
+    ctx.strokeStyle = "#F8FAFC";
+    ctx.lineWidth = 5;
+    ctx.strokeRect(3, 3, 250, 90);
+    ctx.fillStyle = "#FACC15";
+    ctx.font = "bold 20px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("玉長隧道 SOS", 128, 28);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 34px monospace";
+    ctx.fillText("1200 m", 128, 68);
+    ctx.restore();
+  }
+
   tex.update(true);
 }
 
@@ -294,9 +473,13 @@ export class M6WorldCraftSystem {
     this.root = new TransformNode("m6_worldCraftRoot", scene);
   }
 
+  getSignAtlasMat(): StandardMaterial {
+    return this.ensureSignAtlas();
+  }
+
   private ensureSignAtlas(): StandardMaterial {
     if (this.signAtlasMat) return this.signAtlasMat;
-    const tex = new DynamicTexture("m6_signAtlasTex", { width: 1024, height: 512 }, this.scene, true);
+    const tex = new DynamicTexture("m6_signAtlasTex", { width: 1024, height: 1024 }, this.scene, true);
     tex.hasAlpha = false;
     tex.anisotropicFilteringLevel = 8;
     paintM6SignAtlas(tex);
@@ -404,19 +587,19 @@ export class M6WorldCraftSystem {
       const sParts: Mesh[] = [];
       const rwSign = MeshBuilder.CreateBox("m6_rwSign", { width: 2.35, height: 0.78, depth: 0.08 }, this.scene);
       rwSign.position.set(2.85, 2.02, -2.45);
-      applyUvRect(rwSign, 0.502, 0.998, 1 - 318 / 512, 1 - 162 / 512, true);
+      applyUvRect(rwSign, 0.502, 0.998, 1 - 318 / 1024, 1 - 162 / 1024, true);
       sParts.push(rwSign);
       const scSign = MeshBuilder.CreateBox("m6_scWarnSign", { width: 2.2, height: 0.74, depth: 0.08 }, this.scene);
       scSign.position.set(4.85, 2.45, -22.28);
-      applyUvRect(scSign, 0.002, 0.498, 1 - 318 / 512, 1 - 162 / 512, true);
+      applyUvRect(scSign, 0.002, 0.498, 1 - 318 / 1024, 1 - 162 / 1024, true);
       sParts.push(scSign);
       const scPoleStriped = MeshBuilder.CreateBox("m6_scPoleStr", { width: 0.24, height: 4.1, depth: 0.24 }, this.scene);
       scPoleStriped.position.set(5.05, 2.05, speedcamAheadM - aheadM);
-      applyUvRect(scPoleStriped, 0.502, 0.998, 1 - 510 / 512, 1 - 322 / 512, false);
+      applyUvRect(scPoleStriped, 0.502, 0.998, 1 - 510 / 1024, 1 - 322 / 1024, false);
       sParts.push(scPoleStriped);
       const ovSign = MeshBuilder.CreateBox("m6_overheadSign", { width: 6.4, height: 2.0, depth: 0.14 }, this.scene);
       ovSign.position.set(0, 6.25, 7.95);
-      applyUvRect(ovSign, 0.502, 0.998, 1 - 158 / 512, 1 - 2 / 512, true);
+      applyUvRect(ovSign, 0.502, 0.998, 1 - 158 / 1024, 1 - 2 / 1024, true);
       sParts.push(ovSign);
       const rwSignsMesh = mergeSafely(sParts, "m6_roadworkSigns");
       rwSignsMesh.material = signMat;
@@ -562,7 +745,7 @@ export class M6WorldCraftSystem {
         const uvs = fasciaW.getVerticesData("uv");
         if (pos && norm && uvs) {
           const out = new Float32Array(uvs.length);
-          const u0 = 0.002, u1 = 0.498, vBot = 1 - 158 / 512, vTop = 1 - 2 / 512;
+          const u0 = 0.002, u1 = 0.498, vBot = 1 - 158 / 1024, vTop = 1 - 2 / 1024;
           for (let i = 0; i < pos.length / 3; i++) {
             const nx = norm[i * 3]!;
             const py = pos[i * 3 + 1]!;
@@ -584,12 +767,12 @@ export class M6WorldCraftSystem {
       sParts.push(fasciaW);
       const fasciaS = MeshBuilder.CreateBox("eo_fasciaS", { width: 11.6, height: 1.48, depth: 0.16 }, this.scene);
       fasciaS.position.set(0, 5.15, -8.52);
-      applyUvRect(fasciaS, 0.002, 0.498, 1 - 158 / 512, 1 - 2 / 512, true);
+      applyUvRect(fasciaS, 0.002, 0.498, 1 - 158 / 1024, 1 - 2 / 1024, true);
       sParts.push(fasciaS);
       // Aspect-matched horizontal price pylon (2.67:1 ratio matching Tile 5 512x192 -> ZERO squishing!)
       const pylon = MeshBuilder.CreateBox("eo_pylon", { width: 3.2, height: 1.2, depth: 0.22 }, this.scene);
       pylon.position.set(-1.4, 2.3, -8.8);
-      applyUvRect(pylon, 0.002, 0.498, 1 - 510 / 512, 1 - 322 / 512, true);
+      applyUvRect(pylon, 0.002, 0.498, 1 - 510 / 1024, 1 - 322 / 1024, true);
       sParts.push(pylon);
       const eoSigns = mergeSafely(sParts, "m6_eastOilSigns");
       eoSigns.material = signMat;

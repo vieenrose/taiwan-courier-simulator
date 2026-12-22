@@ -1,0 +1,510 @@
+/**
+ * M7.1 East-Taiwan Mountain Crossings 3D World Craft (`台30線 玉長公路` + `台11甲 光豐公路`).
+ *
+ * Strictly **+0 new materials** across all of M7:
+ *  - Reuses `sharedTrimMat` (vertex-colored concrete, steel, guardrails, SOS alcoves, stripes)
+ *  - Reuses `sharedGlowMat` (warm sodium-amber tunnel luminaires, hazard beacons)
+ *  - Reuses `M6WorldCraftSystem.getSignAtlasMat()` (single shared `1024×1024` MOTC sign atlas!)
+ *  - Reuses `getAdditiveBeamMat()` lazily for subtle mountain mist ribbons on `台11甲` only
+ *
+ * Strict 420 m distance culling per corridor structure so M1–M6 scenes incur 0 extra draws.
+ */
+
+import {
+  Color3,
+  Matrix,
+  Mesh,
+  MeshBuilder,
+  Quaternion,
+  Scene,
+  StandardMaterial,
+  TransformNode,
+  Vector3,
+} from "@babylonjs/core";
+import type { World } from "../world";
+
+function vtx(mesh: Mesh, hex: string): Mesh {
+  const c = Color3.FromHexString(hex);
+  const n = mesh.getTotalVertices();
+  const buf = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    buf[i * 4 + 0] = c.r;
+    buf[i * 4 + 1] = c.g;
+    buf[i * 4 + 2] = c.b;
+    buf[i * 4 + 3] = 1;
+  }
+  mesh.setVerticesData("color", buf);
+  return mesh;
+}
+
+function mergeSafely(parts: Mesh[], name: string): Mesh {
+  const valid = parts.filter((p) => p.getTotalVertices() > 0);
+  const m = Mesh.MergeMeshes(valid, true, true, undefined, false, false);
+  if (!m) throw new Error(`m7MountainCrossingsCraft: failed to merge ${name}`);
+  m.name = name;
+  m.receiveShadows = true;
+  m.isPickable = false;
+  return m;
+}
+
+function applyUvRect(
+  mesh: Mesh,
+  u0: number,
+  u1: number,
+  vBot: number,
+  vTop: number,
+  frontOnlyZ = true,
+): Mesh {
+  const uvs = mesh.getVerticesData("uv");
+  const norm = mesh.getVerticesData("normal");
+  if (!uvs) return mesh;
+  const out = new Float32Array(uvs.length);
+  for (let i = 0; i < uvs.length; i += 2) {
+    const vi = i / 2;
+    const isFront = !frontOnlyZ || (norm && Math.abs(norm[vi * 3 + 2]!) > 0.7);
+    if (isFront) {
+      out[i] = u0 + uvs[i]! * (u1 - u0);
+      out[i + 1] = vBot + uvs[i + 1]! * (vTop - vBot);
+    } else {
+      out[i] = u0 + 0.01;
+      out[i + 1] = vBot + 0.01;
+    }
+  }
+  mesh.setVerticesData("uv", out);
+  return mesh;
+}
+
+// Shared `1024×1024` MOTC atlas coordinates (bottom half painted in `m6WorldCraft.ts`, +0 mats!)
+const M7_UV = {
+  yuchangPortal: [0.002, 0.998, 1 - 670 / 1024, 1 - 514 / 1024] as const,
+  steepGrade9Pct: [0.002, 0.498, 1 - 830 / 1024, 1 - 674 / 1024] as const,
+  curveSlow35: [0.502, 0.998, 1 - 830 / 1024, 1 - 674 / 1024] as const,
+  fengbinGantry: [0.002, 0.498, 1 - 1022 / 1024, 1 - 834 / 1024] as const,
+  chevronRedWhite: [0.502, 0.748, 1 - 1022 / 1024, 1 - 834 / 1024] as const,
+  ta11aMilestone10k: [0.752, 0.998, 1 - 926 / 1024, 1 - 834 / 1024] as const,
+  yuchangBore1200m: [0.752, 0.998, 1 - 1022 / 1024, 1 - 930 / 1024] as const,
+};
+
+interface CulledAnchor {
+  readonly node: TransformNode;
+  readonly x: number;
+  readonly z: number;
+}
+
+export class M7MountainCrossingsCraft {
+  readonly scene: Scene;
+  readonly root: TransformNode;
+  private readonly sharedTrimMat: StandardMaterial;
+  private readonly sharedGlowMat: StandardMaterial;
+  private readonly getSignAtlasMat: () => StandardMaterial;
+
+  private built = false;
+  private anchors: CulledAnchor[] = [];
+  private westPortalRoot: TransformNode | null = null;
+  private eastPortalRoot: TransformNode | null = null;
+  private boreInteriorRoot: TransformNode | null = null;
+  private ta11aHairpinRoot: TransformNode | null = null;
+  private fengbinJunctionRoot: TransformNode | null = null;
+  private forceVisible = false;
+
+  constructor(
+    scene: Scene,
+    sharedTrimMat: StandardMaterial,
+    sharedGlowMat: StandardMaterial,
+    getSignAtlasMat: () => StandardMaterial,
+  ) {
+    this.scene = scene;
+    this.sharedTrimMat = sharedTrimMat;
+    this.sharedGlowMat = sharedGlowMat;
+    this.getSignAtlasMat = getSignAtlasMat;
+    this.root = new TransformNode("m7_mountainCrossingsRoot", scene);
+  }
+
+  ensureBuilt(world: World): void {
+    if (this.built) return;
+    this.built = true;
+    const signMat = this.getSignAtlasMat();
+
+    this.buildYuchangTunnelCraft(world, signMat);
+    this.buildTa11aGuangfengCraft(world, signMat);
+    this.buildFengbinJunctionGantry(world, signMat);
+  }
+
+  private buildYuchangTunnelCraft(world: World, signMat: StandardMaterial): void {
+    const tunnelEdge = world.graph.getEdge("e_ta30_yuchang_tunnel");
+    if (!tunnelEdge) return;
+
+    const westSmp = world.graph.sampleEdgeAtS(tunnelEdge, 4);
+    const eastSmp = world.graph.sampleEdgeAtS(tunnelEdge, Math.max(8, tunnelEdge.length - 4));
+    const westYaw = Math.atan2(westSmp.tx, westSmp.tz);
+    const eastYaw = Math.atan2(-eastSmp.tx, -eastSmp.tz);
+
+    // 1. West Portal Gantry (`安通/玉里 台9`, ~215 m canonical) + 150 m pre-portal `請開頭燈` sign
+    const wNode = this.createPortalNode("m7_yuchangWestPortal", westSmp.x, westSmp.y, westSmp.z, westYaw, signMat, true);
+    wNode.parent = this.root;
+    this.westPortalRoot = wNode;
+    this.anchors.push({ node: wNode, x: westSmp.x, z: westSmp.z });
+
+    // 2. East Portal Gantry (`寧浦/長濱 台11`, ~180 m canonical) + `險降坡 9% · 請用低速檔` sign
+    const eNode = this.createPortalNode("m7_yuchangEastPortal", eastSmp.x, eastSmp.y, eastSmp.z, eastYaw, signMat, false);
+    eNode.parent = this.root;
+    this.eastPortalRoot = eNode;
+    this.anchors.push({ node: eNode, x: eastSmp.x, z: eastSmp.z });
+
+    // 3. Arched Bore Interior Lining Ribs, Warm Sodium-Amber Luminaires, SOS Alcoves & `1200m` Bore Markers
+    const bNode = new TransformNode("m7_yuchangBoreInterior", this.scene);
+    bNode.parent = this.root;
+    const midSmp = world.graph.sampleEdgeAtS(tunnelEdge, tunnelEdge.length * 0.5);
+    const trimParts: Mesh[] = [];
+    const signParts: Mesh[] = [];
+    const lampMatrices: number[] = [];
+    const q = new Quaternion();
+    const s = new Vector3(1, 1, 1);
+    const p = new Vector3();
+    const m = new Matrix();
+
+    const stepM = 36;
+    for (let dist = 16; dist <= tunnelEdge.length - 16; dist += stepM) {
+      const smp = world.graph.sampleEdgeAtS(tunnelEdge, dist);
+      const yaw = Math.atan2(smp.tx, smp.tz);
+      // Warm sodium-amber overhead luminaire matrix (single thin-instanced draw!)
+      p.set(smp.x, smp.y + 5.72, smp.z);
+      Quaternion.RotationYawPitchRollToRef(yaw, 0, 0, q);
+      Matrix.ComposeToRef(s, q, p, m);
+      lampMatrices.push(...m.asArray());
+
+      // Concrete arched lining ribs flanking road cleanly outside truck clearance (x = ±5.35 m)
+      for (const side of [-1, 1] as const) {
+        const rib = vtx(
+          MeshBuilder.CreateBox(`m7_bRib_${dist}_${side}`, { width: 0.42, height: 5.5, depth: 0.55 }, this.scene),
+          "#94A3B8",
+        );
+        rib.position.set(smp.x + smp.rx * side * 5.35, smp.y + 2.75, smp.z + smp.rz * side * 5.35);
+        rib.rotation.y = yaw;
+        trimParts.push(rib);
+      }
+
+      // Double-solid-yellow centerline segment (no lane change enforcement visual!)
+      for (const off of [-0.14, 0.14] as const) {
+        const line = vtx(
+          MeshBuilder.CreateBox(`m7_bYl_${dist}_${off}`, { width: 0.12, height: 0.03, depth: 22.0 }, this.scene),
+          "#FACC15",
+        );
+        line.position.set(smp.x + smp.rx * off, smp.y + 0.03, smp.z + smp.rz * off);
+        line.rotation.y = yaw;
+        trimParts.push(line);
+      }
+
+      // SOS Emergency Alcoves + `1200m` bore marker plaques every ~140 m
+      if (Math.round(dist) % 144 === 16 || Math.abs(dist - tunnelEdge.length * 0.5) < 20) {
+        const alcove = vtx(
+          MeshBuilder.CreateBox(`m7_sos_${dist}`, { width: 0.55, height: 2.3, depth: 3.4 }, this.scene),
+          "#F97316",
+        );
+        alcove.position.set(smp.x + smp.rx * 5.05, smp.y + 1.15, smp.z + smp.rz * 5.05);
+        alcove.rotation.y = yaw;
+        trimParts.push(alcove);
+
+        const plaque = MeshBuilder.CreateBox(`m7_bPlq_${dist}`, { width: 1.9, height: 0.72, depth: 0.08 }, this.scene);
+        plaque.position.set(smp.x - smp.rx * 4.95, smp.y + 3.0, smp.z - smp.rz * 4.95);
+        plaque.rotation.y = yaw + Math.PI * 0.5;
+        applyUvRect(plaque, ...M7_UV.yuchangBore1200m, true);
+        signParts.push(plaque);
+      }
+    }
+
+    if (trimParts.length > 0) {
+      const boreTrim = mergeSafely(trimParts, "m7_yuchangBoreTrim");
+      boreTrim.material = this.sharedTrimMat;
+      boreTrim.parent = bNode;
+    }
+    if (signParts.length > 0) {
+      const boreSigns = mergeSafely(signParts, "m7_yuchangBoreSigns");
+      boreSigns.material = signMat;
+      boreSigns.parent = bNode;
+    }
+    if (lampMatrices.length > 0) {
+      const lamp = MeshBuilder.CreateBox("m7_yuchangLuminaires", { width: 1.45, height: 0.14, depth: 0.42 }, this.scene);
+      lamp.material = this.sharedGlowMat;
+      lamp.isPickable = false;
+      lamp.parent = bNode;
+      lamp.thinInstanceSetBuffer("matrix", new Float32Array(lampMatrices), 16, false);
+      lamp.thinInstanceCount = lampMatrices.length / 16;
+    }
+
+    bNode.setEnabled(false);
+    this.boreInteriorRoot = bNode;
+    this.anchors.push({ node: bNode, x: midSmp.x, z: midSmp.z });
+  }
+
+  private createPortalNode(
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    signMat: StandardMaterial,
+    isWest: boolean,
+  ): TransformNode {
+    const node = new TransformNode(name, this.scene);
+    node.position.set(x, y, z);
+    node.rotation.y = yaw;
+
+    const trimParts: Mesh[] = [];
+    const signParts: Mesh[] = [];
+
+    // Tall steel portal gantry frame clear of lane width (legs at ±6.2 m, truss at y = 6.75 m)
+    for (const sx of [-6.2, 6.2] as const) {
+      const leg = vtx(
+        MeshBuilder.CreateBox(`${name}_leg_${sx}`, { width: 0.48, height: 7.4, depth: 0.48 }, this.scene),
+        "#475569",
+      );
+      leg.position.set(sx, 3.7, -4.5);
+      trimParts.push(leg);
+    }
+    const truss = vtx(
+      MeshBuilder.CreateBox(`${name}_truss`, { width: 13.0, height: 0.44, depth: 0.44 }, this.scene),
+      "#475569",
+    );
+    truss.position.set(0, 6.85, -4.5);
+    trimParts.push(truss);
+
+    // Subtle shoulder barrier wing curbs framing the portal apron
+    for (const sx of [-5.8, 5.8] as const) {
+      const wing = vtx(
+        MeshBuilder.CreateBox(`${name}_wing_${sx}`, { width: 0.65, height: 1.4, depth: 12.0 }, this.scene),
+        "#CBD5E1",
+      );
+      wing.position.set(sx, 0.7, -9.5);
+      trimParts.push(wing);
+    }
+
+    // Overhead MOTC Tunnel Name / Rules Gantry Fascia (facing approaching drivers at -Z!)
+    const fascia = MeshBuilder.CreateBox(`${name}_fascia`, { width: 10.6, height: 1.85, depth: 0.16 }, this.scene);
+    fascia.position.set(0, 6.55, -4.78);
+    applyUvRect(fascia, ...M7_UV.yuchangPortal, true);
+    signParts.push(fascia);
+
+    // Roadside compliance warning plaque (150 m approach zone indicator on West / `險降坡 9%` on East)
+    const sidePost = vtx(
+      MeshBuilder.CreateCylinder(`${name}_wPost`, { diameter: 0.14, height: 3.1, tessellation: 8 }, this.scene),
+      "#475569",
+    );
+    sidePost.position.set(5.15, 1.55, -18.5);
+    trimParts.push(sidePost);
+
+    const warnPlaque = MeshBuilder.CreateBox(`${name}_warn`, { width: 2.8, height: 0.92, depth: 0.08 }, this.scene);
+    warnPlaque.position.set(5.15, 2.75, -18.6);
+    const warnUv: readonly [number, number, number, number] = isWest
+      ? M7_UV.yuchangPortal
+      : M7_UV.steepGrade9Pct;
+    applyUvRect(warnPlaque, warnUv[0], warnUv[1], warnUv[2], warnUv[3], true);
+    signParts.push(warnPlaque);
+
+    // SOS emergency cabinet beacon on portal entrance shoulder
+    const sosBox = vtx(
+      MeshBuilder.CreateBox(`${name}_sos`, { width: 0.52, height: 1.9, depth: 0.44 }, this.scene),
+      "#F97316",
+    );
+    sosBox.position.set(-5.35, 0.95, -8.5);
+    trimParts.push(sosBox);
+
+    // Warm sodium-amber overhead portal beacon strip (shares `sharedGlowMat`, +0 mats!)
+    const beacon = MeshBuilder.CreateBox(`${name}_glow`, { width: 7.4, height: 0.18, depth: 0.22 }, this.scene);
+    beacon.position.set(0, 5.45, -4.5);
+    beacon.material = this.sharedGlowMat;
+    beacon.isPickable = false;
+    beacon.parent = node;
+
+    const gTrim = mergeSafely(trimParts, `${name}_trim`);
+    gTrim.material = this.sharedTrimMat;
+    gTrim.parent = node;
+
+    const gSign = mergeSafely(signParts, `${name}_signs`);
+    gSign.material = signMat;
+    gSign.parent = node;
+
+    node.setEnabled(false);
+    return node;
+  }
+
+  private buildTa11aGuangfengCraft(world: World, signMat: StandardMaterial): void {
+    const edge = world.graph.getEdge("e_ta11a_east_descent");
+    if (!edge) return;
+
+    const hNode = new TransformNode("m7_ta11aHairpinPass", this.scene);
+    hNode.parent = this.root;
+    const focusSmp = world.graph.sampleEdgeAtS(edge, edge.length * 0.42);
+    const trimParts: Mesh[] = [];
+    const signParts: Mesh[] = [];
+    const chevMatrices: number[] = [];
+    const q = new Quaternion();
+    const s = new Vector3(1, 1, 1);
+    const p = new Vector3();
+    const m = new Matrix();
+
+    // Place red/white MOTC curve chevrons along the descent hairpins (single thin-instanced draw!)
+    for (let frac = 0.12; frac <= 0.88; frac += 0.032) {
+      const smp = world.graph.sampleEdgeAtS(edge, edge.length * frac);
+      const yaw = Math.atan2(smp.tx, smp.tz);
+      p.set(smp.x - smp.rx * 4.95, smp.y + 1.15, smp.z - smp.rz * 4.95);
+      Quaternion.RotationYawPitchRollToRef(yaw + Math.PI, 0, 0, q);
+      Matrix.ComposeToRef(s, q, p, m);
+      chevMatrices.push(...m.asArray());
+    }
+
+    // Hero signage cluster near `frac = 0.42`: `險降坡 9%`, `彎道減速 35 km/h`, `台11甲 10K`, guardrail bay
+    const signsToPlace: readonly [number, number, readonly [number, number, number, number], number, number][] = [
+      [0.39, 4.95, M7_UV.steepGrade9Pct, 2.7, 0.92],
+      [0.415, -4.95, M7_UV.curveSlow35, 2.7, 0.92],
+      [0.435, 4.85, M7_UV.ta11aMilestone10k, 1.35, 0.56],
+    ];
+    for (const [frac, lat, uv, w, h] of signsToPlace) {
+      const smp = world.graph.sampleEdgeAtS(edge, edge.length * frac);
+      const yaw = Math.atan2(smp.tx, smp.tz);
+      const sx = smp.x + smp.rx * lat;
+      const sz = smp.z + smp.rz * lat;
+      const post = vtx(
+        MeshBuilder.CreateCylinder(`m7_t11aPost_${frac}`, { diameter: 0.13, height: 2.9, tessellation: 8 }, this.scene),
+        "#475569",
+      );
+      post.position.set(sx, smp.y + 1.45, sz);
+      trimParts.push(post);
+
+      const board = MeshBuilder.CreateBox(`m7_t11aSign_${frac}`, { width: w, height: h, depth: 0.08 }, this.scene);
+      board.position.set(sx - smp.tx * 0.08, smp.y + 2.55, sz - smp.tz * 0.08);
+      board.rotation.y = yaw;
+      applyUvRect(board, ...uv, true);
+      signParts.push(board);
+    }
+
+    // Steel hairpin turnout guardrail bay on the outer coastal overlook
+    for (let i = -3; i <= 3; i++) {
+      const smp = world.graph.sampleEdgeAtS(edge, edge.length * 0.42 + i * 5.0);
+      const yaw = Math.atan2(smp.tx, smp.tz);
+      const rail = vtx(
+        MeshBuilder.CreateBox(`m7_gr_${i}`, { width: 0.24, height: 0.72, depth: 4.8 }, this.scene),
+        "#CBD5E1",
+      );
+      rail.position.set(smp.x + smp.rx * 4.55, smp.y + 0.56, smp.z + smp.rz * 4.55);
+      rail.rotation.y = yaw;
+      trimParts.push(rail);
+    }
+
+    if (trimParts.length > 0) {
+      const tMesh = mergeSafely(trimParts, "m7_ta11aHairpinTrim");
+      tMesh.material = this.sharedTrimMat;
+      tMesh.parent = hNode;
+    }
+    if (signParts.length > 0) {
+      const sMesh = mergeSafely(signParts, "m7_ta11aHairpinSigns");
+      sMesh.material = signMat;
+      sMesh.parent = hNode;
+    }
+    if (chevMatrices.length > 0) {
+      const chev = MeshBuilder.CreateBox("m7_ta11aChevrons", { width: 0.92, height: 0.68, depth: 0.08 }, this.scene);
+      applyUvRect(chev, ...M7_UV.chevronRedWhite, true);
+      chev.material = signMat;
+      chev.isPickable = false;
+      chev.parent = hNode;
+      chev.thinInstanceSetBuffer("matrix", new Float32Array(chevMatrices), 16, false);
+      chev.thinInstanceCount = chevMatrices.length / 16;
+    }
+
+    hNode.setEnabled(false);
+    this.ta11aHairpinRoot = hNode;
+    this.anchors.push({ node: hNode, x: focusSmp.x, z: focusSmp.z });
+  }
+
+  private buildFengbinJunctionGantry(world: World, signMat: StandardMaterial): void {
+    const edge = world.graph.getEdge("e_ta11a_east_descent");
+    if (!edge) return;
+    const endSmp = world.graph.sampleEdgeAtS(edge, Math.max(8, edge.length - 18));
+    const yaw = Math.atan2(endSmp.tx, endSmp.tz);
+
+    const fNode = new TransformNode("m7_fengbinLoopClosureGantry", this.scene);
+    fNode.parent = this.root;
+    fNode.position.set(endSmp.x, endSmp.y, endSmp.z);
+    fNode.rotation.y = yaw;
+
+    const trimParts: Mesh[] = [];
+    for (const sx of [-5.8, 5.8] as const) {
+      const leg = vtx(
+        MeshBuilder.CreateCylinder(`m7_fbLeg_${sx}`, { diameter: 0.34, height: 6.9, tessellation: 8 }, this.scene),
+        "#64748B",
+      );
+      leg.position.set(sx, 3.45, 0);
+      trimParts.push(leg);
+    }
+    const truss = vtx(
+      MeshBuilder.CreateBox("m7_fbTruss", { width: 12.0, height: 0.38, depth: 0.38 }, this.scene),
+      "#64748B",
+    );
+    truss.position.set(0, 6.45, 0);
+    trimParts.push(truss);
+    const fTrim = mergeSafely(trimParts, "m7_fengbinGantryTrim");
+    fTrim.material = this.sharedTrimMat;
+    fTrim.parent = fNode;
+
+    // Green MOTC directional board: `← 光復 台11甲 | ↑ 花蓮 台11 | ↓ 成功 台11`
+    const board = MeshBuilder.CreateBox("m7_fengbinBoard", { width: 7.4, height: 2.35, depth: 0.14 }, this.scene);
+    board.position.set(0, 6.25, -0.26);
+    applyUvRect(board, ...M7_UV.fengbinGantry, true);
+    board.material = signMat;
+    board.isPickable = false;
+    board.parent = fNode;
+
+    fNode.setEnabled(false);
+    this.fengbinJunctionRoot = fNode;
+    this.anchors.push({ node: fNode, x: endSmp.x, z: endSmp.z });
+  }
+
+  setForceVisible(visible: boolean): void {
+    this.forceVisible = visible;
+    for (const a of this.anchors) {
+      a.node.setEnabled(visible);
+    }
+  }
+
+  hideAll(): void {
+    this.forceVisible = false;
+    for (const a of this.anchors) {
+      a.node.setEnabled(false);
+    }
+  }
+
+  step(playerX: number, playerZ: number): void {
+    if (!this.built) return;
+    for (const a of this.anchors) {
+      if (this.forceVisible) {
+        a.node.setEnabled(true);
+        continue;
+      }
+      const dist = Math.hypot(playerX - a.x, playerZ - a.z);
+      // Interior bore stays visible longer (within 1,600 m of midpoint), portals & pass cull at 420 m
+      const cullM = a.node === this.boreInteriorRoot ? 1100 : 420;
+      a.node.setEnabled(dist <= cullM);
+    }
+  }
+
+  getAnchorPositions(): {
+    readonly westPortal: { x: number; y: number; z: number } | null;
+    readonly eastPortal: { x: number; y: number; z: number } | null;
+    readonly ta11aHairpin: { x: number; y: number; z: number } | null;
+    readonly fengbinJunction: { x: number; y: number; z: number } | null;
+  } {
+    const posOf = (n: TransformNode | null) =>
+      n ? { x: n.position.x, y: n.position.y, z: n.position.z } : null;
+    const hAnchor = this.anchors.find((a) => a.node === this.ta11aHairpinRoot);
+    return {
+      westPortal: posOf(this.westPortalRoot),
+      eastPortal: posOf(this.eastPortalRoot),
+      ta11aHairpin: hAnchor ? { x: hAnchor.x, y: 0, z: hAnchor.z } : null,
+      fengbinJunction: posOf(this.fengbinJunctionRoot),
+    };
+  }
+
+  dispose(): void {
+    this.root.dispose(false, true);
+  }
+}

@@ -125,6 +125,18 @@ import {
 } from "./m5/index.ts";
 import { M5CareerLobbyUi } from "./m5CareerLobbyUi.ts";
 import { M6WorldCraftSystem } from "./m6WorldCraft.ts";
+import { M7MountainCrossingsCraft } from "./m7MountainCrossingsCraft.ts";
+import {
+  computePortalEyeAdaptationLuminance,
+  createInitialTunnelComplianceState,
+  getMountainCrossingProfile,
+  getYuchangTunnelComplianceRule,
+  sampleCorridorElevationAndGrade,
+  stepTunnelCompliance,
+  type CrossingDirection,
+  type MountainCrossingCorridorId,
+  type TunnelComplianceState,
+} from "./m7/index.ts";
 import {
   CAREER_V2_STORAGE_KEY,
   ROADWORK_BANNER_LABEL,
@@ -323,6 +335,8 @@ export class CourierManager {
 
   // M6.1/M6.2 Roadside events, fragile cargo integrity, v2 persistence, workshop, controls & cab suspension nod
   m6WorldCraft: M6WorldCraftSystem | null = null;
+  m7Craft: M7MountainCrossingsCraft | null = null;
+  tunnelCompliance: TunnelComplianceState = createInitialTunnelComplianceState();
   cargoIntegrityPct: number | null = null;
   b2cExceptionLabelZh: string | null = null;
   speedcamBannerZh: string | null = null;
@@ -647,6 +661,24 @@ export class CourierManager {
       () => m4w.ensureAdditiveBeamMat(),
     );
     return this.m6WorldCraft;
+  }
+
+  private ensureM7Craft(): M7MountainCrossingsCraft | null {
+    if (this.m7Craft) {
+      this.m7Craft.ensureBuilt(this.world);
+      return this.m7Craft;
+    }
+    const cv = this.truck.compactVan;
+    const m6c = this.ensureM6WorldCraft();
+    if (!cv?.materials[1] || !m6c) return null;
+    this.m7Craft = new M7MountainCrossingsCraft(
+      this.scene,
+      cv.materials[1],
+      this.stopKits.sharedGlowMat,
+      () => m6c.getSignAtlasMat(),
+    );
+    this.m7Craft.ensureBuilt(this.world);
+    return this.m7Craft;
   }
 
   private getMirrorSkyHorizonRgb(): { readonly r: number; readonly g: number; readonly b: number } | undefined {
@@ -1802,6 +1834,9 @@ export class CourierManager {
     }
     if (this.m6WorldCraft) {
       this.m6WorldCraft.step(safeDt, this.truck.x, this.truck.z, this.roadworkPhaseOverride);
+    }
+    if (this.m7Craft) {
+      this.m7Craft.step(this.truck.x, this.truck.z);
     }
     this.syncWaypointGuide();
 
@@ -2976,6 +3011,56 @@ export class CourierManager {
         playSpeedcamChime: () => { this.audio.playSpeedcamWarnChime(); return this.audio.getStatus(); },
         playPitstopChime: () => { this.audio.playPitstopServiceChime(); return this.audio.getStatus(); },
         resetSpeedcamFines: () => { this.lastSpeedcamFineNtd = 0; },
+      },
+      m7: {
+        ensureCraft: () => {
+          const c7 = this.ensureM7Craft();
+          return c7?.getAnchorPositions() ?? null;
+        },
+        setCraftForceVisible: (v: boolean) => {
+          this.ensureM7Craft()?.setForceVisible(v);
+        },
+        hideCraft: () => {
+          this.m7Craft?.hideAll();
+        },
+        getCorridorProfile: (id: MountainCrossingCorridorId) => getMountainCrossingProfile(id),
+        sampleElevationAndGrade: (id: MountainCrossingCorridorId, distM: number, dir: CrossingDirection = "VALLEY_TO_COAST") =>
+          sampleCorridorElevationAndGrade(id, distM, dir),
+        getTunnelRule: () => getYuchangTunnelComplianceRule(),
+        computeEyeAdaptation: (signedDistM: number, boreLenM?: number, daylight?: number) =>
+          computePortalEyeAdaptationLuminance(signedDistM, boreLenM, daylight),
+        stepTunnelCompliance: (opts: {
+          signedDistM: number;
+          speedKmh: number;
+          headlightsOn: boolean;
+          laneChangeExecuted?: boolean;
+          followingDistanceM?: number | null;
+          daylightFactor?: number;
+        }) => {
+          this.tunnelCompliance = stepTunnelCompliance(this.tunnelCompliance, {
+            signedDistanceFromEntryPortalM: opts.signedDistM,
+            speedKmh: opts.speedKmh,
+            headlightsOn: opts.headlightsOn,
+            laneChangeExecuted: Boolean(opts.laneChangeExecuted),
+            followingDistanceM: opts.followingDistanceM ?? null,
+            timestampMs: Date.now(),
+            exteriorDaylightFactor: opts.daylightFactor ?? 1.0,
+          });
+          if (this.tunnelCompliance.inPrePortalZone || this.tunnelCompliance.inTunnelBore) {
+            this.tunnelBannerZh = `玉長隧道 2,660m · 限速50 · ${this.tunnelCompliance.badgeState}`;
+          } else {
+            this.tunnelBannerZh = null;
+          }
+          this.renderHud();
+          return this.tunnelCompliance;
+        },
+        resetTunnelCompliance: () => {
+          this.tunnelCompliance = createInitialTunnelComplianceState();
+          this.tunnelBannerZh = null;
+          this.renderHud();
+          return this.tunnelCompliance;
+        },
+        getTunnelComplianceState: () => this.tunnelCompliance,
       },
       m4: {
         setPerspective: (mode: CameraPerspectiveMode) => this.setPerspectiveMode(mode),
