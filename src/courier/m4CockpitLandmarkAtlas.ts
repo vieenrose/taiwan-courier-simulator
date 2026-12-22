@@ -348,14 +348,17 @@ function paintCabClusterTile(
   ctx.font = "bold 12px monospace";
   ctx.fillText(`FUEL ${Math.max(0, Math.min(100, Math.round(fuelPct)))}%`, 256, 148);
   if (reeferTempText) {
+    // M8.4: Render compact dual-zone temp pill cleanly ABOVE `HEADLIGHT · ODO` and steering wheel rim (>110 px clear!)
     ctx.fillStyle = "#082F49";
-    ctx.fillRect(108, 214, 296, 26);
+    ctx.fillRect(136, 10, 240, 20);
     ctx.strokeStyle = "#38BDF8";
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(108, 214, 296, 26);
+    ctx.strokeRect(136, 10, 240, 20);
     ctx.fillStyle = "#7DD3FC";
-    ctx.font = "bold 13px sans-serif";
-    ctx.fillText(reeferTempText, 256, 231);
+    ctx.font = "bold 11.5px sans-serif";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "center";
+    ctx.fillText(reeferTempText, 256, 20);
   }
   ctx.restore();
 }

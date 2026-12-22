@@ -215,7 +215,9 @@ export class M8ColdChainNightshiftCraft {
       lamp.isPickable = false;
       lamp.parent = node;
 
-      this.buildGlowApron("m8_auctionGlowApron", 8.6, 12.5, node);
+      this.buildGlowApron("m8_auctionGlowApron", 9.6, 14.0, node);
+      const apron2 = this.buildGlowApron("m8_auctionGlowApronWarm", 6.8, 10.2, node);
+      apron2.position.y = 0.08;
 
       this.chenggongAnchor = { node, x: sx, y: sy, z: sz, yaw };
     }
@@ -275,7 +277,7 @@ export class M8ColdChainNightshiftCraft {
       sMesh.material = signMat;
       sMesh.parent = node;
 
-      // Perimeter safety bollards (ThinInstanced = 1 draw!)
+      // Perimeter safety bollards (ThinInstanced = 1 draw!) — clear of road-facing wheel/door apron bay!
       const bollardProto = vtx(MeshBuilder.CreateCylinder("m8_dongdamenBollards", { diameter: 0.22, height: 0.92, tessellation: 8 }, this.scene), "#FACC15");
       bollardProto.material = this.sharedTrimMat;
       bollardProto.isPickable = false;
@@ -285,16 +287,18 @@ export class M8ColdChainNightshiftCraft {
       const s = new Vector3(1, 1, 1);
       const p = new Vector3();
       const m = new Matrix();
-      for (let i = 0; i < 10; i++) {
-        const side = i < 5 ? -4.5 : 4.5;
-        const zOff = -7.2 + (i % 5) * 3.6;
+      const bollardCoords: readonly [number, number][] = [
+        [-4.95, -7.8], [-4.95, -5.2], [-4.95, 5.2], [-4.95, 7.8],
+        [4.55, -7.8], [4.55, -4.4], [4.55, -0.8], [4.55, 2.8], [4.55, 6.2], [4.55, 8.2],
+      ];
+      for (const [side, zOff] of bollardCoords) {
         p.set(side, 0.52, zOff);
         Quaternion.RotationYawPitchRollToRef(0, 0, 0, q);
         Matrix.ComposeToRef(s, q, p, m);
         bMats.push(...m.asArray());
       }
       bollardProto.thinInstanceSetBuffer("matrix", new Float32Array(bMats), 16, false);
-      bollardProto.thinInstanceCount = 10;
+      bollardProto.thinInstanceCount = bollardCoords.length;
 
       // Warm night-market lantern string clusters mounted on dark perimeter rail (ThinInstanced = 1 draw, 0 dynamic lights!)
       const sideRail = vtx(MeshBuilder.CreateBox("m8_ddSideRail", { width: 0.12, height: 0.12, depth: 11.4 }, this.scene), "#451A03");
@@ -331,6 +335,26 @@ export class M8ColdChainNightshiftCraft {
     this.dongdamenAnchor.node.position.set(sx, sy, sz);
     this.dongdamenAnchor.node.rotation.set(0, yaw, 0);
     this.dongdamenAnchor.node.setEnabled(true);
+    // M8.4: Suppress any grass/scrub thin-instances poking through the Dongdamen concrete apron (+0 mats!)
+    const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+    for (const mName of ["grassTuftMaster", "roadsideScrubMaster"] as const) {
+      const gm = this.scene.getMeshByName(mName) as (Mesh & { _thinInstanceDataStorage?: { matrixData?: Float32Array } }) | null;
+      const buf = gm?._thinInstanceDataStorage?.matrixData;
+      if (!gm || !buf || typeof gm.thinInstanceSetBuffer !== "function") continue;
+      let dirty = false;
+      const arr = new Float32Array(buf);
+      for (let i = 0; i + 15 < arr.length; i += 16) {
+        const dx = arr[i + 12]! - sx;
+        const dz = arr[i + 14]! - sz;
+        const lx = dx * cosY - dz * sinY;
+        const lz = dx * sinY + dz * cosY;
+        if (Math.abs(lx) < 6.2 && Math.abs(lz) < 10.8) {
+          arr[i + 13] = sy - 8.0;
+          dirty = true;
+        }
+      }
+      if (dirty) gm.thinInstanceSetBuffer("matrix", arr, 16, false);
+    }
     return this.dongdamenAnchor;
   }
 
@@ -440,11 +464,11 @@ export class M8ColdChainNightshiftCraft {
     }
   }
 
-  /** Strict 260 m distance culling + hard-disable inside `玉長` 1P tunnel bore! */
-  step(playerX: number, playerZ: number, inTunnelBore: boolean): void {
+  /** Strict 260 m distance culling + hard-disable inside `玉長` 1P tunnel bore or when M8 is inactive! */
+  step(playerX: number, playerZ: number, inTunnelBore: boolean, nightshiftActive = true): void {
     for (const a of [this.chenggongAnchor, this.dongdamenAnchor, this.precoolAnchor]) {
       if (!a) continue;
-      if (inTunnelBore) {
+      if (!nightshiftActive || inTunnelBore) {
         a.node.setEnabled(false);
         continue;
       }

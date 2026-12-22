@@ -410,6 +410,7 @@ export class CourierManager {
   m8CompressorFuelLiters = 0;
   m8UsedDongyouPrecool = false;
   m8ActiveWaveId: NightWaveId | null = null;
+  m8ShorePowerActive = false;
   m8RequestedBeam: HeadlightBeamMode = "low_beam";
   m8StreetLitZone = false;
   m8OncomingDistM: number | null = null;
@@ -2272,8 +2273,9 @@ export class CourierManager {
       this.m7Craft.step(this.truck.x, this.truck.z);
     }
     if (this.m8Craft) {
-      this.m8Craft.step(this.truck.x, this.truck.z, this.tunnelCompliance.inTunnelBore);
+      this.m8Craft.step(this.truck.x, this.truck.z, this.tunnelCompliance.inTunnelBore, this.m8ColdChainHudEnabled);
     }
+    this.livingStreetscape?.setExteriorCulledForBore(this.tunnelCompliance.inTunnelBore);
     this.syncWaypointGuide();
 
     this.hudThrottleAccum += safeDt;
@@ -2437,8 +2439,8 @@ export class CourierManager {
       coldBoxTempC: this.truck.cargoBay.coldBox.internalTempC,
       hasInsulatedColdTote: false,
       activeFleetTier: this.activeFleetTier,
-      reeferFrozenTempC: this.reeferState.frozen.tempC,
-      reeferChilledTempC: this.reeferState.chilled.tempC,
+      reeferFrozenTempC: this.m8ColdChainHudEnabled ? this.m8ThermalState.frozen.coreTempC : this.reeferState.frozen.tempC,
+      reeferChilledTempC: this.m8ColdChainHudEnabled ? this.m8ThermalState.chilled.coreTempC : this.reeferState.chilled.tempC,
       tailLiftStateLabelZh: this.tailLiftStatus.state,
       throttleLockedByTailLift: this.truck.throttleLockedByTailLift,
       rollCageHazardZh: this.rollCageHazardZh,
@@ -2486,13 +2488,13 @@ export class CourierManager {
       mountainTelemetry: this.mountainTelemetryActive
         ? {
             corridorLabelZh: this.mountainCorridorLabelZh,
-            gradePct: isPitStop && gs.isParked ? 0.0 : this.mountainGradePct,
+            gradePct: (isPitStop || this.onFoot.isOnFoot() || this.m8ActiveWaveId !== null) && gs.isParked ? 0.0 : this.mountainGradePct,
             brakeTempC: this.brakeTempC,
             engineBrakeGear: this.engineBrakeGear,
             gearLabel: gs.gearCode,
             gearNumber: gs.gearNumber,
             isParked: gs.isParked,
-            isPitStop,
+            isPitStop: isPitStop || (this.onFoot.isOnFoot() && gs.isParked),
             thermalAlertLevel: this.lastMountainGradeStep?.thermalAlertLevel ?? "NOMINAL",
             fuelPct: activeFuelPct,
             tunnelBadgeZh:
@@ -2504,6 +2506,7 @@ export class CourierManager {
       coldChainPill: this.m8ColdChainHudEnabled
         ? (() => {
             const anyOpen = this.m8DoorIngress.rearDoorOpen || this.m8DoorIngress.sideDoorOpen;
+            const shoreActive = isPitStop && gs.isParked && this.m8ShorePowerActive;
             const worst =
               this.m8ThermalState.frozen.stage === "spoiled" || this.m8ThermalState.chilled.stage === "spoiled"
                 ? "spoiled"
@@ -2519,7 +2522,7 @@ export class CourierManager {
               ),
               reeferMode: this.m8ThermalState.reeferMode,
               worstStage: worst,
-              compressorFuelText: `+${this.m8LastParasiticLoad.extraFuelLph.toFixed(2)} L/h`,
+              compressorFuelText: shoreActive ? "岸電供電 0.00 L/h" : `+${this.m8LastParasiticLoad.extraFuelLph.toFixed(2)} L/h`,
               doorOpenSec: this.m8DoorIngress.continuousOpenSec,
               timerBand: this.m8DoorIngress.timerBand,
               anyDoorOpen: anyOpen,
@@ -3723,9 +3726,26 @@ export class CourierManager {
         applyPrecool: () => {
           this.m8ThermalState = applyDongyouShorePrecool(this.m8ThermalState);
           this.m8UsedDongyouPrecool = true;
+          this.m8ShorePowerActive = true;
           this.m6WorldCraft?.updateReeferLedDecal(this.m8ThermalState.frozen.coreTempC, this.m8ThermalState.chilled.coreTempC, false);
+          this.lobbyUi.showNotice("東油加油站岸電預冷完成：冷凍 -18.0°C / 冷藏 +3.5°C（實付 NT$ 180）");
           this.renderHud();
           return this.m8ThermalState;
+        },
+        setShorePowerActive: (v: boolean) => {
+          this.m8ShorePowerActive = v;
+          this.renderHud();
+        },
+        stageOnFootUnloading: (x: number, y: number, z: number, yawRad: number, withTrolley = true) => {
+          this.onFoot.forceOnFootAt({ x, y, z }, yawRad, "third_person");
+          this.onFoot.pushingTrolley = withTrolley;
+          this.onFoot.syncVisualPose();
+          this.renderHud();
+          return { onFoot: this.onFoot.isOnFoot(), phase: this.onFoot.state.phase };
+        },
+        forceInCabAt: (x: number, y: number, z: number, yawRad: number) => {
+          this.onFoot.forceInCab({ x, y, z }, yawRad);
+          this.renderHud();
         },
         setDoorState: (opts: { rearOpen: boolean; sideOpen?: boolean; pvcFitted?: boolean; speedKmh?: number; openSec?: number }) => {
           const sideOpen = Boolean(opts.sideOpen);

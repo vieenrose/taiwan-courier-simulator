@@ -4855,6 +4855,46 @@ export class ChunkStreamer {
     }
     const chunkTag = `terrainChunk_${Math.floor(x / CHUNK_SIZE_M)}_${Math.floor(z / CHUNK_SIZE_M)}`;
     if (active.mesh.name !== chunkTag) active.mesh.name = chunkTag;
+    // M8.4: Depress terrain vertices poking through curved `e_ta11a_east_descent` oncoming lane asphalt
+    // (runs once per near-tier mesh, +0 mats, zero edits to locked terrainField/roadPrismBuilder!).
+    if (!active.mesh.metadata?.m84Ta11aDepressed) {
+      active.mesh.metadata = { ...(active.mesh.metadata ?? {}), m84Ta11aDepressed: true };
+      const ta11aEdge = this.map.graph.getEdge("e_ta11a_east_descent");
+      const pos = active.mesh.getVerticesData(VertexBuffer.PositionKind);
+      if (ta11aEdge && pos) {
+        const ox = active.mesh.position.x;
+        const oz = active.mesh.position.z;
+        const clearLat = ta11aEdge.asphaltHalfWidth + ta11aEdge.shoulderWidth + 3.5;
+        let touched = false;
+        for (let v = 0; v < pos.length / 3; v++) {
+          const vx = pos[v * 3]! + ox;
+          const vy = pos[v * 3 + 1]!;
+          const vz = pos[v * 3 + 2]! + oz;
+          let bestS = null as (typeof ta11aEdge.samples)[number] | null;
+          let bestD2 = 289; // 17 m search radius
+          for (let si = 0; si < ta11aEdge.samples.length; si++) {
+            const smp = ta11aEdge.samples[si]!;
+            const dx = vx - smp.x;
+            const dz = vz - smp.z;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              bestS = smp;
+            }
+          }
+          if (!bestS) continue;
+          const lat = Math.abs((vx - bestS.x) * bestS.rx + (vz - bestS.z) * bestS.rz);
+          if (lat < clearLat && vy > bestS.y - 2.4) {
+            pos[v * 3 + 1] = bestS.y - 2.4;
+            touched = true;
+          }
+        }
+        if (touched) {
+          active.mesh.updateVerticesData(VertexBuffer.PositionKind, pos);
+          active.mesh.refreshBoundingInfo();
+        }
+      }
+    }
     if (!this.dtmTiers.far.mesh.isEnabled()) this.dtmTiers.far.mesh.setEnabled(true);
     for (const m of this.dtmTiers.mid) if (!m.mesh.isDisposed() && !m.mesh.isEnabled()) m.mesh.setEnabled(true);
   }

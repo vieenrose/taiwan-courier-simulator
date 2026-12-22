@@ -560,10 +560,13 @@ export class CourierHud {
       const leftLit = (s.leftBlinkOn || s.hazardFlashersOn) && s.blinkerFlashOn;
       const rightLit = (s.rightBlinkOn || s.hazardFlashersOn) && s.blinkerFlashOn;
       const hazLit = s.hazardFlashersOn;
-      // M3.0: Hide cold-chain temperature pill on non-reefer dry tiers unless carrying an insulated cold-tote (`保冷袋`)!
+      // M3.0/M8.4: Bind driving-pill dual-zone badges directly to the same live canonical temps as #courierColdChainPill!
+      const fTemp = s.coldChainPill ? s.coldChainPill.frozenTempC : s.reeferFrozenTempC;
+      const cTemp = s.coldChainPill ? s.coldChainPill.chilledTempC : s.reeferChilledTempC;
+      const cSign = cTemp >= 0 ? "+" : "";
       const thermalPill = isReefer
-        ? `<span data-cold-chain-pill="reefer" style="padding:2px 7px;border-radius:6px;background:rgba(14,165,233,0.22);border:1px solid rgba(56,189,248,0.55);color:#bae6fd;font-size:11px;font-weight:700;">冷凍 ${s.reeferFrozenTempC.toFixed(1)}°C</span>
-           <span data-cold-chain-pill="reefer" style="padding:2px 7px;border-radius:6px;background:rgba(16,185,129,0.20);border:1px solid rgba(52,211,153,0.55);color:#a7f3d0;font-size:11px;font-weight:700;">冷藏 +${s.reeferChilledTempC.toFixed(1)}°C</span>`
+        ? `<span data-cold-chain-pill="reefer" data-frozen-c="${fTemp.toFixed(1)}" style="padding:2px 7px;border-radius:6px;background:rgba(14,165,233,0.22);border:1px solid rgba(56,189,248,0.55);color:#bae6fd;font-size:11px;font-weight:700;">冷凍 ${fTemp.toFixed(1)}°C</span>
+           <span data-cold-chain-pill="reefer" data-chilled-c="${cTemp.toFixed(1)}" style="padding:2px 7px;border-radius:6px;background:rgba(16,185,129,0.20);border:1px solid rgba(52,211,153,0.55);color:#a7f3d0;font-size:11px;font-weight:700;">冷藏 ${cSign}${cTemp.toFixed(1)}°C</span>`
         : showColdTote
           ? `<span data-cold-chain-pill="tote" style="padding:2px 7px;border-radius:6px;background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.45);color:#bae6fd;font-size:11px;font-weight:700;">保冷袋 ${s.coldBoxTempC.toFixed(1)}°C</span>`
           : "";
@@ -672,7 +675,7 @@ export class CourierHud {
     this.pdaEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
         <b style="color:#78e8c3;">📱 宅配 PDA 終端</b>
-        <span style="font-size:10.5px;color:#c9d6dc;">${s.phase === "in_cab" ? "駕駛座" : "徒步中"} · 體力 ${Math.round(s.staminaPct)}%</span>
+        <span style="font-size:10.5px;color:#c9d6dc;">${s.phase === "in_cab" ? "駕駛座" : "步行配送中"} · 體力 ${Math.round(s.staminaPct)}%</span>
       </div>
       <div style="display:flex;gap:3px;margin-bottom:5px;">${tierButtons}</div>
       <div style="font-size:11px;color:#e5ecef;margin-bottom:4px;display:flex;justify-content:space-between;">

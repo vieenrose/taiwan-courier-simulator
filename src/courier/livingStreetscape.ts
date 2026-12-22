@@ -1279,6 +1279,18 @@ export class LivingStreetscapeSystem {
     return Number.isFinite(minD) ? Number(minD.toFixed(2)) : 999;
   }
 
+  setExteriorCulledForBore(inBore: boolean): void {
+    const show = !inBore;
+    this.parkedScootersBodyMesh.setEnabled(show);
+    this.parkedScootersTrimMesh.setEnabled(show);
+    this.pedShirtsMesh.setEnabled(show);
+    this.pedDetailsMesh.setEnabled(show);
+    this.handoffPropMesh.setEnabled(show);
+    this.contactAoMesh.setEnabled(show);
+    this.fleetBayBodyMesh.setEnabled(show);
+    this.fleetBayTrimMesh.setEnabled(show);
+  }
+
   syncTunnelBeam(visible: boolean, x: number, y: number, z: number, yaw: number): void {
     this.tunnelBeamPool.setEnabled(visible);
     if (!visible) return;

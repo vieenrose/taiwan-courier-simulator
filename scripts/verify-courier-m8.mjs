@@ -542,25 +542,28 @@ try {
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     c.m8.activateWave('chenggong_sashimi_evening', true);
+    c.m8.setShorePowerActive(false);
     c.m8.setClockAndElevation(1060, 6);
-    c.m8.setReeferMode('eco_auto');
+    c.m8.setReeferMode('continuous_max');
+    c.m8.computeParasiticLoad('continuous_max', 24.0, 1450, 0, 0);
     c.m8.setDoorState({ rearOpen: true, sideOpen: false, pvcFitted: true, speedKmh: 0, openSec: 18 });
     c.m8.stepDoorIngress(24.0, 82, 2);
     c.m4.setPerspective('chase_3p');
     t.setWeatherState('clear', true); t.setWetness(0);
     t.setTimeOfDay(17.65);
     c.m4.setClockAndWeather(1060, 'clear', false);
-    const anc = c.m8.stageChenggongAuction('e_ta11_changbin_chenggong', 0.72);
-    const lx = anc.x - Math.cos(anc.yaw) * 2.6, lz = anc.z + Math.sin(anc.yaw) * 2.6;
-    t.truck.physics.setPose(lx, lz, anc.yaw, () => anc.y + 0.08, true);
-    t.truck.x = lx; t.truck.y = anc.y + 0.08; t.truck.z = lz; t.truck.yaw = anc.yaw;
-    t.truck.speed = 0; t.truck.physics.speed = 0;
-    t.truck.tractorRoot.position.set(lx, anc.y + 0.08, lz);
+    // M8.4: Stage at frac=0.732 (clear of p16Prism_drainWeathered at 0.752), zero pitch/roll & camera swung cleanly past roadside pole!
+    const anc = c.m8.stageChenggongAuction('e_ta11_changbin_chenggong', 0.732);
+    const lx = anc.x - Math.cos(anc.yaw) * 0.4, lz = anc.z + Math.sin(anc.yaw) * 0.4;
+    t.truck.physics.setPose(lx, lz, anc.yaw, () => anc.y + 0.09, true);
+    t.truck.x = lx; t.truck.y = anc.y + 0.09; t.truck.z = lz; t.truck.yaw = anc.yaw;
+    t.truck.speed = 0; t.truck.physics.speed = 0; t.truck.physics.pitch = 0; t.truck.physics.roll = 0;
+    t.truck.tractorRoot.position.set(lx, anc.y + 0.09, lz);
     t.truck.tractorRoot.rotation.set(0, anc.yaw, 0);
     t.truck.physics.lightsOn = true; t.truck.updateLightsAndSignals(0);
     c.m8.syncOverlays({ isT2bReefer: true, rearDoorOpen: true, sideDoorOpen: false, pvcCurtainFitted: true });
     c.m5.recomputeNav(undefined, undefined, true);
-    t.setCamOverride(anc.x - Math.cos(anc.yaw) * 11.5 - Math.sin(anc.yaw) * 11.0, anc.y + 3.8, anc.z + Math.sin(anc.yaw) * 11.5 - Math.cos(anc.yaw) * 11.0, anc.x + Math.sin(anc.yaw) * 1.5, anc.y + 2.3, anc.z + Math.cos(anc.yaw) * 1.5, 0.90);
+    t.setCamOverride(anc.x + Math.cos(anc.yaw) * 1.4 - Math.sin(anc.yaw) * 12.2, anc.y + 3.6, anc.z - Math.sin(anc.yaw) * 1.4 - Math.cos(anc.yaw) * 12.2, anc.x + Math.sin(anc.yaw) * 1.6, anc.y + 2.3, anc.z + Math.cos(anc.yaw) * 1.6, 0.90);
   })()`);
   await shot("m8-chenggong-harbor-dusk-sashimi-reefer-loading.jpg", 850);
   const s2Aud = await ev(`(() => ({
@@ -572,7 +575,7 @@ try {
   }))()`);
   check("G9 成功漁港 auction banner & ThinInstanced fish totes present", s2Aud.hasBanner && s2Aud.hasTotes);
   check("G5 T2B translucent PVC strip curtain visible when rear door open", s2Aud.hasPvc === true);
-  check("G2 #courierColdChainPill displays dual-zone temps & open countdown", s2Aud.ccTxt.includes('冷凍') && s2Aud.ccTxt.includes('冷藏') && s2Aud.ccTxt.includes('開門失溫倒數'));
+  check("G2 #courierColdChainPill displays dual-zone temps, 全速強冷 & open countdown", s2Aud.ccTxt.includes('冷凍') && s2Aud.ccTxt.includes('全速強冷') && s2Aud.ccTxt.includes('開門失溫倒數'), s2Aud.ccTxt);
 
   // -------------------------------------------------------------------------
   // STILL 3: m8-ta30-yuchang-night-bore-1p-reefer-cockpit.jpg
@@ -607,7 +610,41 @@ try {
     const navTxt = document.getElementById('courierNavPill')?.textContent ?? '';
     const cp = c.m4.cockpitAudits();
     const mtData = c.m7.getMountainTelemetry();
-    const m8Hidden = !window.__tts.truck.tractorRoot.getScene().getTransformNodeByName('m8_chenggongAuctionApron')?.isEnabled();
+    const sc = window.__tts.truck.tractorRoot.getScene();
+    const m8Hidden = !sc.getTransformNodeByName('m8_chenggongAuctionApron')?.isEnabled();
+    // M8.4: Verify 1P cluster dual-zone temp readout sits >=10 px above the steering wheel rim in screen space
+    let reeferClearPx = -1;
+    const cam = sc.activeCamera;
+    const cabRoot = sc.getTransformNodeByName('m4_cab1pRoot');
+    const sw = sc.getMeshByName('m4_steeringWheel');
+    const eng = sc.getEngine();
+    if (cam && cabRoot && sw && eng) {
+      const cw = eng.getRenderWidth(), ch = eng.getRenderHeight();
+      const vp = { x: 0, y: 0, width: cw, height: ch };
+      const wm = cabRoot.getWorldMatrix();
+      const swMat = sw.getWorldMatrix();
+      const vMat = cam.getViewMatrix();
+      const pMat = cam.getProjectionMatrix();
+      const transform = (x, y, z, mat) => {
+        const m = mat.m;
+        return { x: x * m[0] + y * m[4] + z * m[8] + m[12], y: x * m[1] + y * m[5] + z * m[9] + m[13], z: x * m[2] + y * m[6] + z * m[10] + m[14] };
+      };
+      const projY = (wPos) => {
+        const tv = transform(wPos.x, wPos.y, wPos.z, vMat);
+        const tp = transform(tv.x, tv.y, tv.z, pMat);
+        const tw = wPos.x * (vMat.m[0]*pMat.m[3] + vMat.m[1]*pMat.m[7] + vMat.m[2]*pMat.m[11]) +
+                   wPos.y * (vMat.m[4]*pMat.m[3] + vMat.m[5]*pMat.m[7] + vMat.m[6]*pMat.m[11]) +
+                   wPos.z * (vMat.m[8]*pMat.m[3] + vMat.m[9]*pMat.m[7] + vMat.m[10]*pMat.m[11]) +
+                   (vMat.m[12]*pMat.m[3] + vMat.m[13]*pMat.m[7] + vMat.m[14]*pMat.m[11] + vMat.m[15]*pMat.m[15]);
+        return ((1 - tp.y / (tw || 1)) * 0.5) * ch;
+      };
+      // Bottom of reefer pill: y=30/256 from top of 0.19m tall cluster centered at (0, -0.120, 0.49)
+      const pillBotLocalY = -0.120 + (0.5 - 30 / 256) * 0.19;
+      const pillBotW = transform(0, pillBotLocalY, 0.475, wm);
+      // Top outer edge of steering wheel torus (diameter 0.34 + tube 0.034 -> r_outer = 0.187)
+      const swTopW = transform(0, 0.187, 0, swMat);
+      reeferClearPx = Math.round(projY(swTopW) - projY(pillBotW));
+    }
     return {
       drivingPillHiddenIn1p: !pillEl || getComputedStyle(pillEl).display === 'none',
       cp,
@@ -619,6 +656,7 @@ try {
       ccTxt: ccEl?.textContent ?? '',
       cabReeferTxt: c.m8.getCabClusterReeferText() ?? '',
       m8CulledInBore: m8Hidden,
+      reeferClearPx,
     };
   })()`);
   check("G2 drivingPillHiddenIn1p === true", s3Aud.drivingPillHiddenIn1p === true);
@@ -627,6 +665,7 @@ try {
   check("G2 Still 3 fuel sync exact (78% === 78%)", s3Aud.mtFuelPct === 78 && s3Aud.cabFuelPct === 78, `pill=${s3Aud.mtFuelPct}% mfd=${s3Aud.cabFuelPct}%`);
   check("G2 Still 3 gear sync exact between pill & 1P MFD", s3Aud.mtGear === s3Aud.cabGear, `pill=${s3Aud.mtGear} mfd=${s3Aud.cabGear}`);
   check("G2 1P cockpit cab cluster displays synced dual-zone cold-chain temp", s3Aud.cabReeferTxt.includes('冷凍') && s3Aud.cabReeferTxt.includes('冷藏'), s3Aud.cabReeferTxt);
+  check("M8.4 Still 3 1P cockpit dual-zone temp readout clears steering wheel rim (>=10px)", s3Aud.reeferClearPx >= 10, `clearPx=${s3Aud.reeferClearPx}`);
   check("G1 M8 exterior sites hard-culled inside 玉長 1P tunnel bore", s3Aud.m8CulledInBore === true);
 
   // -------------------------------------------------------------------------
@@ -636,6 +675,7 @@ try {
     const t = window.__tts; const c = t.courier;
     c.m7.resetTunnelCompliance();
     c.m8.activateWave('hualien_harbor_dongdamen', true);
+    c.m8.setShorePowerActive(false);
     c.m8.setClockAndElevation(1285, 16);
     c.m8.resetThermal({ frozenC: -16.8, chilledC: 5.4, mode: 'eco_auto' });
     c.m8.setDoorState({ rearOpen: true, sideOpen: true, pvcFitted: true, speedKmh: 0, openSec: 50 });
@@ -644,27 +684,46 @@ try {
     t.setTimeOfDay(21.4);
     c.m4.setClockAndWeather(1285, 'clear', false);
     const anc = c.m8.stageDongdamenColdDrop('e_conn_north_hualien', 0.56);
-    const lx = anc.x - Math.cos(anc.yaw) * 2.5, lz = anc.z + Math.sin(anc.yaw) * 2.5;
+    const lx = anc.x - Math.cos(anc.yaw) * 1.9, lz = anc.z + Math.sin(anc.yaw) * 1.9;
     t.truck.physics.setPose(lx, lz, anc.yaw, () => anc.y + 0.08, true);
     t.truck.x = lx; t.truck.y = anc.y + 0.08; t.truck.z = lz; t.truck.yaw = anc.yaw;
     t.truck.speed = 0; t.truck.physics.speed = 0;
     t.truck.tractorRoot.position.set(lx, anc.y + 0.08, lz);
     t.truck.tractorRoot.rotation.set(0, anc.yaw, 0);
     t.truck.physics.lightsOn = true; t.truck.updateLightsAndSignals(0);
+    // M8.4: Stage actual ON-FOOT courier standing beside open rear T2B door with hand truck!
+    const px = lx - Math.sin(anc.yaw) * 4.4 + Math.cos(anc.yaw) * 0.4;
+    const pz = lz - Math.cos(anc.yaw) * 4.4 - Math.sin(anc.yaw) * 0.4;
+    window.__m8s4OnFoot = c.m8.stageOnFootUnloading(px, anc.y + 0.08, pz, anc.yaw, true);
     c.m8.syncOverlays({ isT2bReefer: true, rearDoorOpen: true, sideDoorOpen: true, pvcCurtainFitted: true });
     c.m5.recomputeNav(undefined, undefined, true);
-    t.setCamOverride(anc.x - Math.cos(anc.yaw) * 10.5 - Math.sin(anc.yaw) * 12.0, anc.y + 3.6, anc.z + Math.sin(anc.yaw) * 10.5 - Math.cos(anc.yaw) * 12.0, anc.x + Math.sin(anc.yaw) * 1.8, anc.y + 2.3, anc.z + Math.cos(anc.yaw) * 1.8, 0.90);
+    t.setCamOverride(anc.x - Math.cos(anc.yaw) * 10.5 - Math.sin(anc.yaw) * 12.0, anc.y + 3.6, anc.z + Math.sin(anc.yaw) * 10.5 - Math.cos(anc.yaw) * 12.0, anc.x + Math.sin(anc.yaw) * 0.8, anc.y + 2.0, anc.z + Math.cos(anc.yaw) * 0.8, 0.90);
   })()`);
   await shot("m8-dongdamen-nightmarket-door-ingress-timer-onfoot.jpg", 850);
-  const s4Aud = await ev(`(() => ({
-    hasBanner: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m8_dongdamenSigns'),
-    hasLanterns: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m8_dongdamenLanterns'),
-    hasBollards: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m8_dongdamenBollards'),
-    timerBand: document.getElementById('courierColdChainPill')?.dataset.timerBand ?? '',
-    ccTxt: document.getElementById('courierColdChainPill')?.textContent ?? '',
-  }))()`);
+  const s4Aud = await ev(`(() => {
+    const cc = document.getElementById('courierColdChainPill');
+    const dp = document.getElementById('courierDrivingPill');
+    const mt = document.getElementById('courierMountainTelemetry');
+    const pdaTxt = document.getElementById('courierPdaHud')?.textContent ?? '';
+    return {
+      hasBanner: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m8_dongdamenSigns'),
+      hasLanterns: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m8_dongdamenLanterns'),
+      hasBollards: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m8_dongdamenBollards'),
+      timerBand: cc?.dataset.timerBand ?? '',
+      ccTxt: cc?.textContent ?? '',
+      ccF: cc?.dataset.frozenC ?? '',
+      ccC: cc?.dataset.chilledC ?? '',
+      dpF: dp?.querySelector('[data-frozen-c]')?.getAttribute('data-frozen-c') ?? '',
+      dpC: dp?.querySelector('[data-chilled-c]')?.getAttribute('data-chilled-c') ?? '',
+      onFoot: !!window.__m8s4OnFoot?.onFoot,
+      pdaTxt,
+      gradePct: mt?.dataset.gradePct ?? '',
+    };
+  })()`);
   check("G9 東大門夜市 banner, lanterns & bollards present", s4Aud.hasBanner && s4Aud.hasLanterns && s4Aud.hasBollards);
   check("G5 Unload countdown shows amber band at 52s+", s4Aud.timerBand === 'amber' && s4Aud.ccTxt.includes('開門失溫倒數'), s4Aud.ccTxt);
+  check("M8.4 Still 4 actual on-foot state (PDA 步行配送中, not 駕駛座, 0.0% parked grade)", s4Aud.onFoot === true && s4Aud.pdaTxt.includes('步行配送中') && !s4Aud.pdaTxt.includes('駕駛座') && s4Aud.gradePct === '0.0', JSON.stringify({ onFoot: s4Aud.onFoot, grade: s4Aud.gradePct }));
+  check("M8.4 #courierDrivingPill temps match #courierColdChainPill on Still 4", s4Aud.dpF === s4Aud.ccF && s4Aud.dpC === s4Aud.ccC, `dp=${s4Aud.dpF}/${s4Aud.dpC} cc=${s4Aud.ccF}/${s4Aud.ccC}`);
 
   // -------------------------------------------------------------------------
   // STILL 5: m8-ta11a-guangfeng-midnight-descent-compressor-load.jpg
@@ -672,11 +731,18 @@ try {
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     c.m8.hideCraft();
+    c.m8.forceInCabAt(t.truck.x, t.truck.y, t.truck.z, t.truck.yaw);
     c.m8.activateWave('tai11a_midnight_dairy_loop', true);
+    c.m8.setShorePowerActive(false);
     c.m8.setClockAndElevation(1425, 190);
     c.m8.resetThermal({ frozenC: -17.9, chilledC: 3.6, mode: 'continuous_max' });
     c.m8.setDoorState({ rearOpen: false, sideOpen: false, pvcFitted: true, speedKmh: 34, openSec: 0 });
     c.m8.computeParasiticLoad('continuous_max', 21.0, 2400, 34, 8.8);
+    c.m7.resetGradePhysics();
+    for (let i = 0; i < 38; i++) {
+      c.m7.stepGradePhysics({ corridorLabelZh: '台11甲 午夜冷鏈', signedGradePct: -8.8, speedKmh: 72, dtSeconds: 2.0, serviceBrakePedal01: 0.92, gearState: 'D', cargoLoadRatio01: 1.0, reeferActive: true });
+    }
+    c.m7.setEngineBrakeGear('D2');
     c.m4.setPerspective('chase_3p');
     t.setTimeOfDay(23.75);
     c.m4.setClockAndWeather(1425, 'clear', false);
@@ -689,7 +755,21 @@ try {
     t.setCamOverride(tr.x - fx * 12.0 - rx * 3.2, tr.y + 4.3, tr.z - fz * 12.0 - rz * 3.2, tr.x + fx * 18.0, tr.y + 2.1, tr.z + fz * 18.0, 0.94);
   })()`);
   await shot("m8-ta11a-guangfeng-midnight-descent-compressor-load.jpg", 850);
-  check("G4 Midnight Ta11a pill displays 全速強冷 & active L/h load", (await ev(`(() => { const s = document.getElementById('courierColdChainPill')?.textContent ?? ''; return s.includes('全速強冷') && s.includes('L/h'); })()`)) === true);
+  const s5Aud = await ev(`(() => {
+    const cc = document.getElementById('courierColdChainPill');
+    const dp = document.getElementById('courierDrivingPill');
+    const mt = document.getElementById('courierMountainTelemetry');
+    return {
+      ccTxt: cc?.textContent ?? '',
+      mtTxt: mt?.textContent ?? '',
+      ccF: cc?.dataset.frozenC ?? '',
+      ccC: cc?.dataset.chilledC ?? '',
+      dpF: dp?.querySelector('[data-frozen-c]')?.getAttribute('data-frozen-c') ?? '',
+      dpC: dp?.querySelector('[data-chilled-c]')?.getAttribute('data-chilled-c') ?? '',
+    };
+  })()`);
+  check("G4 Midnight Ta11a pill displays 全速強冷 & active L/h load + downhill brake warning temp", s5Aud.ccTxt.includes('全速強冷') && s5Aud.ccTxt.includes('L/h') && s5Aud.mtTxt.includes('高溫注意'), s5Aud.mtTxt);
+  check("M8.4 #courierDrivingPill temps match #courierColdChainPill on Still 5", s5Aud.dpF === s5Aud.ccF && s5Aud.dpC === s5Aud.ccC, `dp=${s5Aud.dpF}/${s5Aud.dpC} cc=${s5Aud.ccF}/${s5Aud.ccC}`);
 
   // -------------------------------------------------------------------------
   // STILL 6: m8-fengbin-night-junction-illuminated-gantry.jpg
@@ -711,7 +791,19 @@ try {
     t.setCamOverride(tr.x - fx * 13.5 - rx * 1.8, tr.y + 4.2, tr.z - fz * 13.5 - rz * 1.8, fb.x, fb.y + 4.2, fb.z, 0.94);
   })()`);
   await shot("m8-fengbin-night-junction-illuminated-gantry.jpg", 750);
-  check("G9 Fengbin night gantry remains mounted & visible", (await ev(`!!window.__tts.truck.tractorRoot.getScene().getMeshByName('m7_fengbinBoard')`)) === true);
+  const s6Aud = await ev(`(() => {
+    const cc = document.getElementById('courierColdChainPill');
+    const dp = document.getElementById('courierDrivingPill');
+    return {
+      hasGantry: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m7_fengbinBoard'),
+      ccF: cc?.dataset.frozenC ?? '',
+      ccC: cc?.dataset.chilledC ?? '',
+      dpF: dp?.querySelector('[data-frozen-c]')?.getAttribute('data-frozen-c') ?? '',
+      dpC: dp?.querySelector('[data-chilled-c]')?.getAttribute('data-chilled-c') ?? '',
+    };
+  })()`);
+  check("G9 Fengbin night gantry remains mounted & visible", s6Aud.hasGantry === true);
+  check("M8.4 #courierDrivingPill temps match #courierColdChainPill on Still 6", s6Aud.dpF === s6Aud.ccF && s6Aud.dpC === s6Aud.ccC, `dp=${s6Aud.dpF}/${s6Aud.dpC} cc=${s6Aud.ccF}/${s6Aud.ccC}`);
 
   // -------------------------------------------------------------------------
   // STILL 7: m8-east-oil-night-pitstop-precool-recharge.jpg
@@ -720,6 +812,7 @@ try {
     const t = window.__tts; const c = t.courier;
     c.m7.hideCraft();
     c.m8.hideCraft();
+    c.m7.resetGradePhysics();
     c.setFleetTier('TIER_2B_REEFER_DUAL');
     c.m8.setColdChainHudVisible(true);
     c.m8.resetThermal({ frozenC: -14.2, chilledC: 6.4, mode: 'eco_auto' });
@@ -755,6 +848,7 @@ try {
     return {
       gradePct: mt?.dataset.gradePct ?? '',
       mtTxt: mt?.textContent ?? '',
+      ccTxt: cc?.textContent ?? '',
       frozenC: cc?.dataset.frozenC ?? '',
       chilledC: cc?.dataset.chilledC ?? '',
       hasPrecoolSign: !!window.__tts.truck.tractorRoot.getScene().getMeshByName('m8_eastOilPrecoolSign'),
@@ -762,6 +856,7 @@ try {
   })()`);
   check("G2 Pit-stop Still 7 reports 0.0% grade & P/N 駐車待命", s7Aud.gradePct === '0.0' && s7Aud.mtTxt.includes('P/N 駐車待命'));
   check("G4 東油加油站 shore-power pre-cool sign present & temps reset (-18.0/+3.5)", s7Aud.hasPrecoolSign && s7Aud.frozenC === '-18.0' && s7Aud.chilledC === '3.5', `${s7Aud.frozenC}/${s7Aud.chilledC}`);
+  check("M8.4 Still 7 shore-power displays 0.00 L/h (no +1.15 L/h diesel burn)", s7Aud.ccTxt.includes('岸電供電 0.00 L/h') && !s7Aud.ccTxt.includes('+1.15 L/h'), s7Aud.ccTxt);
 
   // -------------------------------------------------------------------------
   // STILL 8: m8-coldchain-settlement-excursion-double-entry-ledger.jpg
