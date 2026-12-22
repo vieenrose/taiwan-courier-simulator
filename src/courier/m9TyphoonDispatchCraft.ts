@@ -154,38 +154,35 @@ export class M9TyphoonDispatchCraft {
     const ctx = tex.getContext() as CanvasRenderingContext2D;
     ctx.clearRect(0, 0, 256, 256);
 
-    // Paint crisp slanted driving typhoon rain streaks on transparent background
-    // (no thick opaque bottom white band so camera-wrapped rain cylinder never washes out the scene!)
+    // M9.4: Sleek, fine slanted driving rain streaks on transparent background (+0 mats!)
     ctx.clearRect(0, 0, 256, 256);
     const baseGrad = ctx.createLinearGradient(0, 256, 0, 0);
-    baseGrad.addColorStop(0.0, "rgba(210, 228, 244, 0.14)");
-    baseGrad.addColorStop(0.35, "rgba(200, 220, 238, 0.05)");
+    baseGrad.addColorStop(0.0, "rgba(210, 228, 244, 0.06)");
+    baseGrad.addColorStop(0.40, "rgba(200, 220, 238, 0.02)");
     baseGrad.addColorStop(1.0, "rgba(180, 206, 228, 0.0)");
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, 256, 256);
 
-    // Slanted typhoon rain streaks (seeded deterministic loop)
     ctx.lineCap = "round";
-    for (let i = 0; i < 72; i++) {
+    for (let i = 0; i < 84; i++) {
       const sx = ((i * 47 + 13) % 256);
       const sy = ((i * 83 + 29) % 256);
-      const len = 24 + (i % 5) * 10;
-      const alpha = 0.20 + (i % 4) * 0.08;
+      const len = 20 + (i % 5) * 8;
+      const alpha = 0.14 + (i % 4) * 0.05;
       ctx.strokeStyle = `rgba(226, 242, 255, ${alpha.toFixed(2)})`;
-      ctx.lineWidth = i % 3 === 0 ? 1.8 : 1.0;
+      ctx.lineWidth = i % 4 === 0 ? 1.25 : 0.75;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
-      ctx.lineTo(sx - len * 0.34, sy + len);
+      ctx.lineTo(sx - len * 0.30, sy + len);
       ctx.stroke();
     }
 
-    // Very subtle low coastal mist puffs (never solid opaque white!)
-    for (let i = 0; i < 8; i++) {
-      const cx = (i * 34 + 12) % 256;
-      const cy = 236 + (i % 2) * 8;
-      const r = 14 + (i % 3) * 6;
+    for (let i = 0; i < 6; i++) {
+      const cx = (i * 44 + 16) % 256;
+      const cy = 238 + (i % 2) * 8;
+      const r = 12 + (i % 3) * 5;
       const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
-      g.addColorStop(0.0, "rgba(232, 244, 255, 0.20)");
+      g.addColorStop(0.0, "rgba(232, 244, 255, 0.11)");
       g.addColorStop(1.0, "rgba(220, 238, 252, 0.0)");
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -203,7 +200,7 @@ export class M9TyphoonDispatchCraft {
     mat.diffuseColor = Color3.White();
     mat.emissiveColor = new Color3(0.76, 0.86, 0.94);
     mat.specularColor = Color3.Black();
-    mat.alpha = 0.44;
+    mat.alpha = 0.30;
     mat.alphaMode = Engine.ALPHA_COMBINE;
     mat.disableLighting = true;
     mat.disableDepthWrite = true;
@@ -256,27 +253,35 @@ export class M9TyphoonDispatchCraft {
   }
 
   /** Build animated aviation-style red/white striped wind-sock pole (+0 mats!). */
-  stagePortalWindSockAt(world: World, edgeId: string, frac: number, latOffset: number, label: string): M9SiteAnchor | null {
+  stagePortalWindSockAt(
+    world: World,
+    edgeId: string,
+    frac: number,
+    latOffset: number,
+    label: string,
+    poleHeightM = 6.4,
+  ): M9SiteAnchor | null {
     const a = this.sampleRoadAnchor(world, edgeId, frac, latOffset);
     if (!a) return null;
     const existing = this.windSocks.find((w) => w.label === label);
     if (existing) {
       existing.node.position.set(a.x, a.y, a.z);
       existing.node.rotation.set(0, a.yaw, 0);
+      existing.sockPivot.position.set(0, Math.max(2.2, poleHeightM - 0.15), 0);
       existing.node.setEnabled(true);
       return { node: existing.node, x: a.x, y: a.y, z: a.z, yaw: a.yaw };
     }
 
     const node = new TransformNode(`m9_windSock_${label}`, this.scene);
     node.parent = this.root;
-    const pole = vtx(MeshBuilder.CreateCylinder(`m9_wsPole_${label}`, { diameter: 0.14, height: 6.4, tessellation: 8 }, this.scene), "#CBD5E1");
-    pole.position.set(0, 3.2, 0);
+    const pole = vtx(MeshBuilder.CreateCylinder(`m9_wsPole_${label}`, { diameter: 0.14, height: poleHeightM, tessellation: 8 }, this.scene), "#CBD5E1");
+    pole.position.set(0, poleHeightM * 0.5, 0);
     pole.material = getWorldSolidVertexMat(this.scene, false);
     pole.isPickable = false;
     pole.parent = node;
 
     const sockPivot = new TransformNode(`m9_wsPivot_${label}`, this.scene);
-    sockPivot.position.set(0, 6.25, 0);
+    sockPivot.position.set(0, Math.max(2.2, poleHeightM - 0.15), 0);
     sockPivot.parent = node;
 
     const sock = MeshBuilder.CreateCylinder(`m9_wsCone_${label}`, {
@@ -581,9 +586,30 @@ export class M9TyphoonDispatchCraft {
       banner.isPickable = false;
       banner.parent = node;
 
-      // ThinInstanced stacked emergency ration crates (1 draw!)
-      const crateProto = vtx(MeshBuilder.CreateBox("m9_shelterRationCrates", { width: 1.05, height: 0.65, depth: 0.85 }, this.scene), "#D97706");
-      crateProto.material = getWorldSolidVertexMat(this.scene, false);
+      // ThinInstanced stacked emergency ration crates with directional per-face cardboard shading
+      // baked into vertex colors so boxes stay crisp & 3D beneath the dusk canopy (+0 mats, 0 lights!)
+      const crateProto = MeshBuilder.CreateBox("m9_shelterRationCrates", { width: 1.05, height: 0.65, depth: 0.85 }, this.scene);
+      {
+        const nData = crateProto.getVerticesData("normal");
+        const vCount = crateProto.getTotalVertices();
+        const cTop = Color3.FromHexString("#E5AD5C");
+        const cSide = Color3.FromHexString("#BC7E34");
+        const cFront = Color3.FromHexString("#9A5E22");
+        const buf = new Float32Array(vCount * 4);
+        for (let vi = 0; vi < vCount; vi++) {
+          const ny = nData ? nData[vi * 3 + 1]! : 0;
+          const nx = nData ? nData[vi * 3]! : 0;
+          const col = ny > 0.5 ? cTop : Math.abs(nx) > 0.5 ? cSide : cFront;
+          buf[vi * 4 + 0] = col.r;
+          buf[vi * 4 + 1] = col.g;
+          buf[vi * 4 + 2] = col.b;
+          buf[vi * 4 + 3] = 1;
+        }
+        crateProto.setVerticesData("color", buf);
+        crateProto.useVertexColors = true;
+        crateProto.hasVertexAlpha = false;
+      }
+      crateProto.material = getSharedVertexColorPropMat(this.scene);
       crateProto.isPickable = false;
       crateProto.parent = node;
       const cMats: number[] = [];
@@ -682,6 +708,30 @@ export class M9TyphoonDispatchCraft {
     this.harborEvacAnchor.node.position.set(a.x, a.y, a.z);
     this.harborEvacAnchor.node.rotation.set(0, a.yaw, 0);
     this.harborEvacAnchor.node.setEnabled(true);
+    // M9.4: Suppress grass/scrub thin-instances poking through the concrete vaccine-evac loading apron (+0 mats!)
+    const cosY = Math.cos(a.yaw), sinY = Math.sin(a.yaw);
+    for (const gmRaw of this.scene.meshes) {
+      if (!/grassTuft|roadsideScrub/i.test(gmRaw.name)) continue;
+      const gm = gmRaw as Mesh & { _thinInstanceDataStorage?: { matrixData?: Float32Array } };
+      const buf = gm._thinInstanceDataStorage?.matrixData;
+      if (!buf || typeof gm.thinInstanceSetBuffer !== "function") continue;
+      let dirty = false;
+      const arr = new Float32Array(buf);
+      for (let i = 0; i + 15 < arr.length; i += 16) {
+        const dx = arr[i + 12]! - a.x;
+        const dz = arr[i + 14]! - a.z;
+        const lx = dx * cosY - dz * sinY;
+        const lz = dx * sinY + dz * cosY;
+        if (Math.abs(lx) < 7.8 && Math.abs(lz) < 12.6) {
+          arr[i + 13] = a.y - 12.0;
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        gm.thinInstanceSetBuffer("matrix", arr, 16, false);
+        gm.thinInstanceBufferUpdated?.("matrix");
+      }
+    }
     return this.harborEvacAnchor;
   }
 

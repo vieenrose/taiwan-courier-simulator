@@ -469,7 +469,11 @@ export class CourierManager {
   m9PortalDistM = 200;
   m9BridgeZone: CoastalBridgeZone = "none";
   m9SubmergedApronMm = 0;
+  m9TireWear01 = 0.3;
+  m9TirePressureKpa = 280;
   m9ActiveWaveId: string | null = null;
+  m9GateCountdownSec: number | null = null;
+  m9GateSlaGraceSec: number | null = null;
   m9LastReceipt: HazardSettlementReceipt | null = null;
   m9CareerV3: CareerProfilePayloadV3 = {
     driverId: "DRV-EAST-TW-01",
@@ -999,6 +1003,30 @@ export class CourierManager {
     this.m9TyphoonActive = true;
     this.m9ActiveWaveId = wave.waveId;
     this.m9ElapsedSec = elapsedSec;
+    this.m9GateCountdownSec = null;
+    this.m9GateSlaGraceSec = null;
+    // M9.4: Sync active M9 Typhoon Relief wave title & stops into top-left manifest (never stale 晨間掃街路線!)
+    this.missionTitleZh = wave.titleZh;
+    const NODE_LABEL_ZH: Readonly<Record<string, [string, string]>> = {
+      hualien_port: ["花蓮港", "花蓮港海事防颱碼頭"],
+      yanliao_t11: ["鹽寮", "台11線 鹽寮觀測點"],
+      jiqi_t11: ["磯崎", "台11線 磯崎管制站"],
+      fengbin_t11: ["豐濱", "豐濱收容所補給點"],
+      shitiping_t11: ["石梯坪", "石梯坪海線管制點"],
+      changbin_t11: ["長濱", "長濱台11／台30交匯口"],
+      chenggong_port: ["成功漁港", "成功漁港衛生所／防颱碼頭"],
+      shoufeng_t9: ["壽豐", "台9線 壽豐救災集運站"],
+      guangfu_t9: ["光復", "光復防颱物資轉運站"],
+      ruisui_t9: ["瑞穗", "瑞穗台9線中繼點"],
+      yuli_market: ["玉里", "玉里防災收容所／公有市場"],
+      chishang_t9: ["池上", "池上米糧戰備倉庫"],
+    };
+    this.customHudStops = wave.defaultWaypoints.map((nid, idx) => {
+      const [townZh, nameZh] = NODE_LABEL_ZH[nid] ?? [nid, nid];
+      return { stopId: `m9_${wave.waveId}_${idx}`, townZh, nameZh };
+    });
+    this.completedStopIds = [];
+    this.activeStopIndex = 0;
     this.m9Weather = sampleTyphoonWeather(this.m9Seed, this.m9ElapsedSec);
     this.m9ClosureGraph = evaluateCorridorClosureGraph(this.m9Weather, this.m9ManualOverrides);
     this.m9DetourPlan = planRockfallDetour(
@@ -1116,6 +1144,10 @@ export class CourierManager {
     const activeStops = this.customHudStops ?? this.stops;
     this.completedStopIds = activeStops.map((s) => s.stopId);
     const fmt = (n: number) => Math.round(n).toLocaleString("zh-TW");
+    const prevBaseWallet = this.careerSavePayload.walletNtd;
+    const prevBaseShifts = this.careerSavePayload.completedShiftCount;
+    const nextWalletNtd = prevBaseWallet + receipt.netDriverPayoutTwd;
+    const nextShiftCount = prevBaseShifts + 1;
     this.settlementOverride = {
       titleZh: "颱風救災結算單（不可抗力覆核）",
       subtitleZh: `${wave.titleZh} · ${wave.sponsorBrand} · ${this.m9Weather.gustBeaufort}級陣風`,
@@ -1136,6 +1168,9 @@ export class CourierManager {
         discrepancyNtd: receipt.discrepancy,
       },
       footerSchemaLabel: `已自動存檔 ✓ (tts.courier.career.v3) <small style="opacity:0.7;font-weight:500;">← tts.courier.career.v2 · FNV-1a</small>`,
+      footerShiftCount: nextShiftCount,
+      footerWalletNtd: nextWalletNtd,
+      footerUnlockedCount: this.careerSavePayload.unlockedVehicleTiers.length,
     };
     this.renderHud();
     return receipt;
@@ -2551,9 +2586,10 @@ export class CourierManager {
         state: this.m9WetState,
         dtSec: safeDt,
         rainRateMmPerHr: this.m9Weather.rainRateMmPerHr,
-        drainageEfficiency01: 0.58,
+        drainageEfficiency01: 0.55,
         speedKmh: speedKmhNow,
-        tireWear01: 0.25,
+        tireWear01: this.m9TireWear01,
+        tirePressureKpa: this.m9TirePressureKpa,
         submergedApronDepthMm: this.m9SubmergedApronMm,
         brakePedal01: this.truck.physics.drivetrain.handbrakeEngaged ? 1 : 0,
         downhillGradePct: Math.max(0, -this.mountainGradePct),
@@ -2885,6 +2921,8 @@ export class CourierManager {
               waterFilmDepthMm: this.m9WetOut?.effectiveWaterDepthMm ?? 0,
               detourBannerZh,
               t0Locked: this.m9Weather.gustBeaufort > 7,
+              gateCountdownSec: this.m9GateCountdownSec,
+              slaGraceSec: this.m9GateSlaGraceSec,
             };
           })()
         : null,
@@ -4248,11 +4286,13 @@ export class CourierManager {
           this.renderHud();
           return this.m9DetourPlan;
         },
-        setPortalAndBridgeContext: (opts: { portalZone?: PortalShearZone; distPastPortalM?: number; bridgeZone?: CoastalBridgeZone; submergedApronMm?: number; speedKmh?: number }) => {
+        setPortalAndBridgeContext: (opts: { portalZone?: PortalShearZone; distPastPortalM?: number; bridgeZone?: CoastalBridgeZone; submergedApronMm?: number; speedKmh?: number; tireWear01?: number; tirePressureKpa?: number }) => {
           if (opts.portalZone !== undefined) this.m9PortalZone = opts.portalZone;
           if (opts.distPastPortalM !== undefined) this.m9PortalDistM = opts.distPastPortalM;
           if (opts.bridgeZone !== undefined) this.m9BridgeZone = opts.bridgeZone;
           if (opts.submergedApronMm !== undefined) this.m9SubmergedApronMm = opts.submergedApronMm;
+          if (opts.tireWear01 !== undefined) this.m9TireWear01 = opts.tireWear01;
+          if (opts.tirePressureKpa !== undefined) this.m9TirePressureKpa = opts.tirePressureKpa;
           this.m9CrosswindOut = stepCrosswindFromWeather(this.m9Weather, {
             vehicleClass: this.fleetTierToM9Class(),
             cargoFillRatio: 0.85,
@@ -4269,12 +4309,24 @@ export class CourierManager {
             rainRateMmPerHr: this.m9Weather.rainRateMmPerHr,
             drainageEfficiency01: 0.55,
             speedKmh: opts.speedKmh ?? Math.max(0, Math.abs(this.truck.speed) * 3.6),
-            tireWear01: 0.3,
+            tireWear01: this.m9TireWear01,
+            tirePressureKpa: this.m9TirePressureKpa,
             submergedApronDepthMm: this.m9SubmergedApronMm,
           });
           this.m9WetState = this.m9WetOut.nextState;
           this.renderHud();
           return { crosswind: this.m9CrosswindOut, wet: this.m9WetOut };
+        },
+        setSingleLaneCountdown: (countdownSec: number | null, slaGraceSec: number | null = null) => {
+          this.m9GateCountdownSec = countdownSec;
+          this.m9GateSlaGraceSec = slaGraceSec;
+          this.renderHud();
+        },
+        setAmbientTrafficVisible: (vis: boolean) => {
+          this.livingStreetscape?.ambientTrafficMesh.setEnabled(vis);
+          this.livingStreetscape?.ambientTrafficLampsMesh.setEnabled(vis);
+          this.livingStreetscape?.ambientTrafficBlinkersMesh.setEnabled(vis);
+          this.livingStreetscape?.ambientTrafficBrakeMesh.setEnabled(vis);
         },
         computePortalShear: (zone: PortalShearZone, distM: number) => computePortalShearProfile(zone, distM),
         evalReliefEligibility: (waveId: string, vClass: CourierVehicleClass, beaufortOrWeather?: TyphoonWeatherSnapshot | { windSpeedMs: number }) =>
@@ -4299,8 +4351,8 @@ export class CourierManager {
           craft?.ensureStormRainCurtain();
           return craft?.stageCoastalWaveSprayAt(this.world, edgeId, frac) ?? null;
         },
-        stageWindSock: (edgeId: string, frac: number, latOffset: number, label: string) =>
-          this.ensureM9Craft()?.stagePortalWindSockAt(this.world, edgeId, frac, latOffset, label) ?? null,
+        stageWindSock: (edgeId: string, frac: number, latOffset: number, label: string, poleHeightM?: number) =>
+          this.ensureM9Craft()?.stagePortalWindSockAt(this.world, edgeId, frac, latOffset, label, poleHeightM) ?? null,
         stageYuliShelter: (edgeId?: string, frac?: number) => {
           const craft = this.ensureM9Craft();
           craft?.ensureStormRainCurtain();

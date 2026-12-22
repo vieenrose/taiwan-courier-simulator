@@ -40,6 +40,9 @@ export interface CourierHudSettlementOverride {
     readonly discrepancyNtd: number;
   };
   readonly footerSchemaLabel?: string;
+  readonly footerShiftCount?: number;
+  readonly footerWalletNtd?: number;
+  readonly footerUnlockedCount?: number;
 }
 
 export interface CourierHudSnapshot {
@@ -179,6 +182,8 @@ export interface CourierHudSnapshot {
     readonly waterFilmDepthMm: number;
     readonly detourBannerZh: string | null;
     readonly t0Locked: boolean;
+    readonly gateCountdownSec?: number | null;
+    readonly slaGraceSec?: number | null;
   } | null;
 }
 
@@ -277,10 +282,10 @@ export class CourierHud {
     this.typhoonPillEl = document.createElement("div");
     this.typhoonPillEl.id = "courierTyphoonPill";
     this.typhoonPillEl.style.cssText =
-      "position:fixed;top:158px;left:50%;transform:translateX(-50%);display:none;align-items:center;gap:9px;" +
-      "padding:4px 14px;border-radius:999px;background:rgba(36,14,14,0.93);backdrop-filter:blur(8px);" +
-      "border:1.5px solid rgba(251,146,60,0.78);color:#ffedd5;font-size:11.5px;font-weight:700;" +
-      "box-shadow:0 4px 18px rgba(0,0,0,0.52);white-space:nowrap;z-index:43;";
+      "position:fixed;top:92px;left:50%;transform:translateX(-50%);display:none;align-items:center;gap:9px;" +
+      "padding:4px 13px;border-radius:999px;background:rgba(36,14,14,0.92);backdrop-filter:blur(8px);" +
+      "border:1.5px solid rgba(251,146,60,0.78);color:#ffedd5;font-size:11px;font-weight:700;" +
+      "box-shadow:0 4px 16px rgba(0,0,0,0.48);white-space:nowrap;z-index:43;";
     this.root.appendChild(this.typhoonPillEl);
 
     this.drivingPillEl = document.createElement("div");
@@ -587,15 +592,30 @@ export class CourierHud {
       const detourBadge = tp.detourBannerZh
         ? `<span style="background:#b91c1c;color:#fef08a;padding:1px 6px;border-radius:4px;font-size:10.5px;">${tp.detourBannerZh}</span>`
         : "";
+      const gatePart =
+        typeof tp.gateCountdownSec === "number"
+          ? `<span style="background:#9a3412;color:#fef3c7;padding:1px 6px;border-radius:4px;font-size:10.5px;">放行倒數 ${Math.max(0, Math.round(tp.gateCountdownSec))}s${typeof tp.slaGraceSec === "number" && tp.slaGraceSec > 0 ? ` · +${Math.round(tp.slaGraceSec)}s SLA 寬限` : ""}</span>`
+          : "";
+      // Dock strictly ~8px below the lowest visible top HUD pill so center windshield stays 100% clear!
+      const anchorTop =
+        this.coldChainPillEl.style.display !== "none"
+          ? (parseFloat(this.coldChainPillEl.style.top) || 88) + (this.coldChainPillEl.offsetHeight || 28) + 8
+          : this.mountainPillEl.style.display !== "none"
+            ? (parseFloat(this.mountainPillEl.style.top) || 56) + (this.mountainPillEl.offsetHeight || 26) + 8
+            : this.navPillEl.style.display !== "none"
+              ? (parseFloat(this.navPillEl.style.top) || 14) + (this.navPillEl.offsetHeight || 28) + 8
+              : this.parkingBannerEl.style.display !== "none"
+                ? 56
+                : 14;
       this.typhoonPillEl.style.display = "flex";
-      this.typhoonPillEl.style.top = s.coldChainPill ? "158px" : s.mountainTelemetry ? "126px" : "92px";
+      this.typhoonPillEl.style.top = `${Math.round(anchorTop)}px`;
       this.typhoonPillEl.style.borderColor = tp.gustBeaufort >= 10 || tp.hydroplaneActive ? "#ef4444" : "rgba(251,146,60,0.78)";
       this.typhoonPillEl.dataset.beaufort = String(tp.gustBeaufort);
       this.typhoonPillEl.dataset.rainMmHr = tp.rainRateMmPerHr.toFixed(1);
       this.typhoonPillEl.dataset.lateralMu = tp.lateralMu.toFixed(3);
       this.typhoonPillEl.dataset.hydroplane = String(tp.hydroplaneActive);
       this.typhoonPillEl.dataset.t0Locked = String(tp.t0Locked);
-      this.typhoonPillEl.innerHTML = `<span style="color:#fb923c;">🌀 ${tp.alertLabelZh} · ${tp.phaseLabelZh}</span><span style="color:${windColor};">${tp.gustBeaufort}級陣風 ${tp.gustWindMs.toFixed(1)} m/s</span><span style="color:#bae6fd;font-size:10.5px;">${tp.rainRateMmPerHr.toFixed(0)} mm/h</span>${shearBadge}${hydroBadge}${detourBadge}`;
+      this.typhoonPillEl.innerHTML = `<span style="color:#fb923c;">🌀 ${tp.alertLabelZh} · ${tp.phaseLabelZh}</span><span style="color:${windColor};">${tp.gustBeaufort}級陣風 ${tp.gustWindMs.toFixed(1)} m/s</span><span style="color:#bae6fd;font-size:10.5px;">${tp.rainRateMmPerHr.toFixed(0)} mm/h</span>${shearBadge}${hydroBadge}${detourBadge}${gatePart}`;
     } else {
       this.typhoonPillEl.style.display = "none";
     }
@@ -838,16 +858,21 @@ export class CourierHud {
         </div>
         ${
           s.careerPersistenceSummary
-            ? `<div style="margin-bottom:10px;padding:7px 9px;border-radius:8px;background:#ecfdf5;border:1px solid #6ee7b7;font-size:11px;color:#065f46;">
+            ? (() => {
+                const shiftN = ov.footerShiftCount ?? s.careerPersistenceSummary.completedShiftCount;
+                const walletN = ov.footerWalletNtd ?? s.careerPersistenceSummary.walletNtd;
+                const unlockedN = ov.footerUnlockedCount ?? s.careerPersistenceSummary.unlockedCount;
+                return `<div style="margin-bottom:10px;padding:7px 9px;border-radius:8px;background:#ecfdf5;border:1px solid #6ee7b7;font-size:11px;color:#065f46;">
                 <div style="display:flex;justify-content:space-between;font-weight:800;">
                   <span>${ov.footerSchemaLabel ?? '已自動存檔 ✓ (tts.courier.career.v2) <small style="opacity:0.7;font-weight:500;">← tts.courier.career.v1</small>'}</span>
-                  <span>班次 #${s.careerPersistenceSummary.completedShiftCount}</span>
+                  <span>班次 #${shiftN}</span>
                 </div>
                 <div style="display:flex;justify-content:space-between;margin-top:2px;color:#047857;">
                   <span>累計里程 ${s.careerPersistenceSummary.odometerKm.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km</span>
-                  <span>累計錢包 NT$ ${fmtNtd(s.careerPersistenceSummary.walletNtd)} · 車型 ${s.careerPersistenceSummary.unlockedCount}/4</span>
+                  <span>累計錢包 NT$ ${fmtNtd(walletN)} · 車型 ${unlockedN}/4</span>
                 </div>
-              </div>`
+              </div>`;
+              })()
             : ""
         }
         <button data-chud-act="closeSettle" style="width:100%;cursor:pointer;padding:9px;border:none;border-radius:8px;background:#1F6E58;color:#fff;font-size:14px;font-weight:700;">確認簽核並返回路線</button>

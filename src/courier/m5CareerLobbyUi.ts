@@ -381,7 +381,7 @@ export class M5CareerLobbyUi {
       const camPrompt = formatCameraTogglePrompt(this.lastProfile);
       const unlockedStr = p.unlockedVehicleTiers.map((t) => TIER_BADGE_ZH[t]).join(" · ");
       const tabBtn = (id: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon", label: string) =>
-        `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;padding:6px 10px;border-radius:8px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:11px;font-weight:700;">${label}</button>`;
+        `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;white-space:nowrap;padding:5px 8px;border-radius:7px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:10.5px;font-weight:700;">${label}</button>`;
 
       let bodyHtml = "";
       if (this.activeTab === "hubs") {
@@ -610,7 +610,7 @@ export class M5CareerLobbyUi {
         : "";
 
       this.lobbyEl.innerHTML = `
-        <div style="width:min(860px,94vw);background:rgba(12,22,28,0.94);border:2px solid rgba(74,211,164,0.65);border-radius:18px;padding:20px 24px;box-shadow:0 24px 64px rgba(0,0,0,0.62);">
+        <div style="width:min(960px,95vw);background:rgba(12,22,28,0.94);border:2px solid rgba(74,211,164,0.65);border-radius:18px;padding:18px 22px;box-shadow:0 24px 64px rgba(0,0,0,0.62);">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;border-bottom:1px solid rgba(255,255,255,0.14);padding-bottom:14px;margin-bottom:14px;">
             <div>
               <div style="font-size:11px;letter-spacing:1.2px;color:#6fe6bc;font-weight:700;">TAIWAN COURIER SIMULATOR · 東台灣花東越嶺 ${APP_VERSION_LABEL}</div>
@@ -625,7 +625,7 @@ export class M5CareerLobbyUi {
           </div>
           ${noticeBanner}
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <div style="display:flex;gap:5px;flex-wrap:nowrap;overflow:hidden;">
               ${tabBtn("hubs", "7 座營業所班次")}
               ${tabBtn("typhoon", "颱風救災特派")}
               ${tabBtn("nightshift", "夜間冷鏈班次")}
@@ -634,12 +634,12 @@ export class M5CareerLobbyUi {
               ${tabBtn("controls", "控制與手把校準")}
               ${tabBtn("workshop", "保養與裝備升級")}
             </div>
-            <button data-m5-act="continue" type="button" style="cursor:pointer;padding:9px 20px;border:none;border-radius:10px;background:#10b981;color:#052e22;font-size:13.5px;font-weight:800;box-shadow:0 4px 16px rgba(16,185,129,0.4);">繼續職涯 / 開始班次 →</button>
+            <button data-m5-act="continue" type="button" style="cursor:pointer;white-space:nowrap;flex-shrink:0;padding:8px 16px;border:none;border-radius:10px;background:#10b981;color:#052e22;font-size:12.5px;font-weight:800;box-shadow:0 4px 16px rgba(16,185,129,0.4);">繼續職涯 / 開始班次 →</button>
           </div>
           ${bodyHtml}
           <div style="margin-top:12px;padding-top:9px;border-top:1px solid rgba(255,255,255,0.10);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:10.5px;color:#94a3b8;">
             <span style="color:#cbd5e1;">DualSense: <b style="color:#6fe6bc;">✕確認 ○返回 R3 1P/3P</b> ｜ Xbox: <b style="color:#6fe6bc;">A確認 B返回 RS 1P/3P</b> ｜ 鍵盤: <b style="color:#6fe6bc;">Enter / V 1P/3P</b></span>
-            <span>${CAREER_V2_STORAGE_KEY} · FNV-1a</span>
+            <span>tts.courier.career.v3 · FNV-1a</span>
           </div>
         </div>
       `;

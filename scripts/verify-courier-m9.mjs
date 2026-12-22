@@ -175,7 +175,7 @@ try {
     writeFileSync(join(SHOTS, name), Buffer.from(r.data, "base64"));
     shotMetrics.push({ shot: name, draws: fsStats.draws, mats: fsStats.mats });
     console.log(`captured ${name} -> draws=${fsStats.draws}, mats=${fsStats.mats}`);
-    check(`G1 Shot budget ${name} (draws<255, mats<=75)`, fsStats.draws < 255 && fsStats.mats <= 75, `${fsStats.draws}d/${fsStats.mats}m`);
+    check(`G1 Shot budget ${name} (draws<255, mats<=71)`, fsStats.draws < 255 && fsStats.mats <= 71, `${fsStats.draws}d/${fsStats.mats}m`);
   }
 
   // -------------------------------------------------------------------------
@@ -206,18 +206,27 @@ try {
     const waveButtons = el?.querySelectorAll('[data-m5-act="m9wave"]').length ?? 0;
     const hasNoTrademarks = !/(7-Eleven|FamilyMart|CPC|中油|黑貓|宅配通|新竹物流|統一速達|大榮)/i.test(txt);
     const cat = window.__tts.courier.m9.getFleetCatalogSummary();
+    const tabEls = [...(el?.querySelectorAll('[data-m5-act="tab"]') ?? [])];
+    const tabTops = tabEls.map(b => Math.round(b.getBoundingClientRect().top));
+    const singleRowTabs = tabEls.length === 7 && Math.max(...tabTops) - Math.min(...tabTops) <= 4;
+    const ctaEl = el?.querySelector('[data-m5-act="continue"]');
+    const ctaSingleLine = !!ctaEl && ctaEl.getBoundingClientRect().height <= 44;
     return {
       visible: window.__tts.courier.m5.getLobbyVisible(),
       hasVersion: txt.includes('v1.2-dev'),
       hasTab: txt.includes('颱風救災特派'),
       hasAlert: txt.includes('海上陸上颱風警報'),
       hasT0Lockout: !!lockBadge && txt.includes('T0 機車風力 > 7級安全鎖定'),
+      hasV3Footer: txt.includes('tts.courier.career.v3'),
+      singleRowTabs,
+      ctaSingleLine,
       waveButtons,
       hasNoTrademarks,
       cat,
     };
   })()`);
   check("G7 Cold-start lobby shows 颱風救災特派 tab", lobbyCheck.visible && lobbyCheck.hasTab);
+  check("M9.4 Lobby keeps all 7 tabs on 1 horizontal row + single-line CTA + v3 footer", lobbyCheck.singleRowTabs && lobbyCheck.ctaSingleLine && lobbyCheck.hasV3Footer, JSON.stringify({ row: lobbyCheck.singleRowTabs, cta: lobbyCheck.ctaSingleLine, v3: lobbyCheck.hasV3Footer }));
   check("G1 Lobby displays v1.2-dev version kicker", lobbyCheck.hasVersion === true);
   check("G2 Lobby shows 海上陸上颱風警報 alert header", lobbyCheck.hasAlert === true);
   check("G7 Lobby displays explicit T0 機車風力 > 7級安全鎖定 badge", lobbyCheck.hasT0Lockout === true);
@@ -548,15 +557,23 @@ try {
     t.setCamOverride(anc.x - fx * 17.5 - rx * 3.8, anc.y + 4.4, anc.z - fz * 17.5 - rz * 3.8, anc.x + fx * 2.0, anc.y + 2.2, anc.z + fz * 2.0, 0.92);
   })()`);
   await shot("m9-ta11a-rockfall-barricade-motc-detour-reroute.jpg", 850);
-  const s2Aud = await ev(`(() => ({
-    hasBoulders: !!window.__tts.scene.getMeshByName('m9_rockfallBoulders'),
-    hasBarriers: !!window.__tts.scene.getMeshByName('m9_rockfallJerseyBarriers'),
-    hasBoard: !!window.__tts.scene.getMeshByName('m9_rockfallDetourBoard'),
-    tpTxt: document.getElementById('courierTyphoonPill')?.textContent ?? '',
-    detourStatus: window.__tts.courier.m9.getState().detourPlan?.status ?? '',
-  }))()`);
+  const s2Aud = await ev(`(() => {
+    const tpEl = document.getElementById('courierTyphoonPill');
+    const manTxt = document.getElementById('courierManifest')?.textContent ?? '';
+    const botPct = tpEl ? (tpEl.getBoundingClientRect().bottom / window.innerHeight) * 100 : 100;
+    return {
+      hasBoulders: !!window.__tts.scene.getMeshByName('m9_rockfallBoulders'),
+      hasBarriers: !!window.__tts.scene.getMeshByName('m9_rockfallJerseyBarriers'),
+      hasBoard: !!window.__tts.scene.getMeshByName('m9_rockfallDetourBoard'),
+      tpTxt: tpEl?.textContent ?? '',
+      botPct: Number(botPct.toFixed(1)),
+      manOk: !manTxt.includes('晨間掃街路線') && manTxt.includes('光復至豐濱'),
+      detourStatus: window.__tts.courier.m9.getState().detourPlan?.status ?? '',
+    };
+  })()`);
   check("G4 台11甲 rockfall boulders, Jersey barriers & detour board mounted", s2Aud.hasBoulders && s2Aud.hasBarriers && s2Aud.hasBoard);
   check("G4 #courierTyphoonPill displays 預警性封閉 · 改道台30線", s2Aud.tpTxt.includes('改道台30線') && s2Aud.detourStatus !== 'on_route', s2Aud.tpTxt);
+  check("M9.4 Still 2 active relief manifest (no 晨間掃街路線) & top-docked pill <=28% viewport", s2Aud.manOk && s2Aud.botPct <= 28, `bot=${s2Aud.botPct}%`);
 
   // -------------------------------------------------------------------------
   // STILL 3: m9-ta30-yuchang-east-portal-crosswind-shear-1p-cockpit.jpg
@@ -573,7 +590,7 @@ try {
     t.teleportToEdge('e_ta30_east_descent', 0.04, 1);
     t.debugSetSim({ speedKmh: 52, handbrake: false, fatigue: 0, dmg: 0 });
     t.truck.physics.lightsOn = true; t.truck.updateLightsAndSignals(0);
-    c.m9.stageWindSock('e_ta30_east_descent', 0.055, 5.4, 'yuchang_east');
+    c.m9.stageWindSock('e_ta30_east_descent', 0.056, 3.6, 'yuchang_east', 3.4);
     c.m9.stepCraft(0.2);
     t.clearCamOverride();
   })()`);
@@ -581,17 +598,23 @@ try {
   const s3Aud = await ev(`(() => {
     const cp = window.__tts.courier.m4.cockpitAudits();
     const st = window.__tts.courier.m9.getState();
-    const tpTxt = document.getElementById('courierTyphoonPill')?.textContent ?? '';
+    const tpEl = document.getElementById('courierTyphoonPill');
+    const tpTxt = tpEl?.textContent ?? '';
+    const botPct = tpEl ? (tpEl.getBoundingClientRect().bottom / window.innerHeight) * 100 : 100;
+    const manTxt = document.getElementById('courierManifest')?.textContent ?? '';
     return {
       cp,
       spike: !!st.crosswind?.portalShearSpikeActive,
       forceN: Math.abs(st.crosswind?.lateralForceN ?? 0),
       tpTxt,
+      botPct: Number(botPct.toFixed(1)),
+      manOk: !manTxt.includes('晨間掃街路線') && manTxt.includes('玉里至成功'),
       hasSock: !!window.__tts.scene.getMeshByName('m9_wsCone_yuchang_east'),
     };
   })()`);
   check("G1 cockpitMirrorRttActiveDraws <= 8/16 on M9 1P storm cockpit", s3Aud.cp.cockpitMirrorRttActiveDraws > 0 && s3Aud.cp.cockpitMirrorRttActiveDraws <= 8, `got=${s3Aud.cp.cockpitMirrorRttActiveDraws}`);
   check("G5 玉長隧道東口 1P shear spike active with wind-sock & HUD alert", s3Aud.spike && s3Aud.forceN > 1000 && s3Aud.hasSock && s3Aud.tpTxt.includes('強側風剪切'), `${Math.round(s3Aud.forceN)}N`);
+  check("M9.4 Still 3 active relief manifest (no 晨間掃街路線) & top-docked pill <=28% viewport", s3Aud.manOk && s3Aud.botPct <= 28, `bot=${s3Aud.botPct}%`);
 
   // -------------------------------------------------------------------------
   // STILL 4: m9-chenggong-bridge-wave-overtopping-hydroplane.jpg
@@ -600,35 +623,39 @@ try {
     const t = window.__tts; const c = t.courier;
     c.m9.hideCraft();
     c.m9.activateWave('M9-RELIEF-02', 2050);
-    c.m9.setPortalAndBridgeContext({ bridgeZone: 'chenggong_coastal_bridge', portalZone: 'none', submergedApronMm: 26, speedKmh: 102 });
+    c.m9.setPortalAndBridgeContext({ bridgeZone: 'chenggong_coastal_bridge', portalZone: 'none', submergedApronMm: 60, speedKmh: 66, tireWear01: 0.85, tirePressureKpa: 220 });
     c.m4.setPerspective('chase_3p');
     t.setTimeOfDay(16.75);
     c.m4.setClockAndWeather(1005, 'monsoon_rain', false);
-    const anc = c.m9.stageWaveSpray('e_ta11_changbin_chenggong', 0.62);
-    c.m9.stageWindSock('e_ta11_changbin_chenggong', 0.60, -5.0, 'chenggong_bridge');
+    const anc = c.m9.stageWaveSpray('e_ta11_changbin_chenggong', 0.605);
+    c.m9.stageWindSock('e_ta11_changbin_chenggong', 0.59, -5.0, 'chenggong_bridge', 5.2);
     const fx = Math.sin(anc.yaw), fz = Math.cos(anc.yaw), rx = Math.cos(anc.yaw), rz = -Math.sin(anc.yaw);
     t.truck.physics.setPose(anc.x - fx * 3.0, anc.z - fz * 3.0, anc.yaw, () => anc.y + 0.08, true);
     t.truck.x = anc.x - fx * 3.0; t.truck.y = anc.y + 0.08; t.truck.z = anc.z - fz * 3.0; t.truck.yaw = anc.yaw;
-    t.truck.speed = 102 / 3.6; t.truck.physics.speed = 102 / 3.6;
+    t.truck.speed = 66 / 3.6; t.truck.physics.speed = 66 / 3.6;
     t.truck.tractorRoot.position.set(t.truck.x, anc.y + 0.08, t.truck.z);
     t.truck.tractorRoot.rotation.set(0, anc.yaw, 0);
     t.truck.physics.lightsOn = true; t.truck.updateLightsAndSignals(0);
     c.m9.stepCraft(0.2);
-    t.setCamOverride(anc.x - fx * 14.5 - rx * 1.4, anc.y + 3.6, anc.z - fz * 14.5 - rz * 1.4, anc.x + fx * 3.0 - rx * 1.2, anc.y + 2.2, anc.z + fz * 3.0 - rz * 1.2, 0.96);
+    t.setCamOverride(anc.x - fx * 15.0 + rx * 0.4, anc.y + 4.4, anc.z - fz * 15.0 + rz * 0.4, anc.x + fx * 4.5 - rx * 1.4, anc.y + 2.2, anc.z + fz * 4.5 - rz * 1.4, 0.96);
   })()`);
   await shot("m9-chenggong-bridge-wave-overtopping-hydroplane.jpg", 850);
   const s4Aud = await ev(`(() => {
     const tp = document.getElementById('courierTyphoonPill');
+    const dpTxt = document.getElementById('courierDrivingPill')?.textContent ?? '';
+    const spM = dpTxt.match(/(\\d+)\\s*km\\/h/);
     return {
       hasSpray: !!window.__tts.scene.getMeshByName('m9_coastalWaveSpraySheets'),
       hasWarn: !!window.__tts.scene.getMeshByName('m9_bridgeCrosswindSign'),
       hydro: tp?.dataset.hydroplane === 'true',
       mu: Number(tp?.dataset.lateralMu ?? 1),
+      speedKmh: spM ? Number(spM[1]) : 999,
       txt: tp?.textContent ?? '',
     };
   })()`);
   check("G6 成功 coastal bridge wave-spray sheets & crosswind sign mounted", s4Aud.hasSpray && s4Aud.hasWarn);
   check("G6 #courierTyphoonPill triggers 水漂注意 & drops μ < 0.30", s4Aud.hydro && s4Aud.mu < 0.30 && s4Aud.txt.includes('水漂注意'), `mu=${s4Aud.mu}`);
+  check("M9.4 Still 4 bridge speed <= 75 km/h with 水漂注意 active", s4Aud.speedKmh <= 75 && s4Aud.hydro, `speed=${s4Aud.speedKmh}km/h`);
 
   // -------------------------------------------------------------------------
   // STILL 5: m9-ta11-single-lane-alternating-control-gate.jpg
@@ -638,11 +665,13 @@ try {
     c.m9.hideCraft();
     c.m9.activateWave('M9-RELIEF-05', 900);
     c.m9.setDetourOverride({}, undefined);
+    c.m9.setSingleLaneCountdown(18, 240);
+    c.m9.setAmbientTrafficVisible(false);
     c.m9.setPortalAndBridgeContext({ bridgeZone: 'none', portalZone: 'none', submergedApronMm: 6, speedKmh: 28 });
     c.m4.setPerspective('chase_3p');
     t.setTimeOfDay(16.4);
     c.m4.setClockAndWeather(984, 'monsoon_rain', false);
-    const anc = c.m9.stageSingleLaneGate('e_ta11_yanliao_fengbin', 0.42, 'forward_green');
+    const anc = c.m9.stageSingleLaneGate('e_ta11_yanliao_fengbin', 0.48, 'forward_green');
     const fx = Math.sin(anc.yaw), fz = Math.cos(anc.yaw), rx = Math.cos(anc.yaw), rz = -Math.sin(anc.yaw);
     t.truck.physics.setPose(anc.x - fx * 8.5 + rx * 1.4, anc.z - fz * 8.5 + rz * 1.4, anc.yaw, () => anc.y + 0.08, true);
     t.truck.x = anc.x - fx * 8.5 + rx * 1.4; t.truck.y = anc.y + 0.08; t.truck.z = anc.z - fz * 8.5 + rz * 1.4; t.truck.yaw = anc.yaw;
@@ -659,8 +688,11 @@ try {
     hasBarriers: !!window.__tts.scene.getMeshByName('m9_singleLaneBarriers'),
     greenOn: !!window.__tts.scene.getMeshByName('m9_slGreen')?.isEnabled(),
     phase: window.__tts.courier.m9.craftAudit()?.singleLanePhase ?? '',
+    tpTxt: document.getElementById('courierTyphoonPill')?.textContent ?? '',
+    manTxt: document.getElementById('courierManifest')?.textContent ?? '',
   }))()`);
   check("G3 台11 single-lane alternating gate & forward_green signal mounted", s5Aud.hasBoard && s5Aud.hasBarriers && s5Aud.greenOn && s5Aud.phase === 'forward_green');
+  check("M9.4 Still 5 displays alternating-gate countdown (放行倒數) & SLA grace", s5Aud.tpTxt.includes('放行倒數 18s') && s5Aud.tpTxt.includes('+240s SLA 寬限') && !s5Aud.manTxt.includes('晨間掃街路線'), s5Aud.tpTxt);
 
   // -------------------------------------------------------------------------
   // STILL 6: m9-hualien-harbor-prelandfall-coldchain-vaccine-evac.jpg
@@ -677,6 +709,8 @@ try {
     t.setTimeOfDay(17.1);
     c.m4.setClockAndWeather(1026, 'monsoon_rain', false);
     const anc = c.m9.stageHarborEvac('e_conn_north_hualien', 0.62);
+    t.world.ensureLoadedAround(anc.x, anc.z);
+    c.m9.stageHarborEvac('e_conn_north_hualien', 0.62);
     c.m9.stageWindSock('e_conn_north_hualien', 0.63, 14.5, 'hualien_harbor');
     const fx = Math.sin(anc.yaw), fz = Math.cos(anc.yaw), rx = Math.cos(anc.yaw), rz = -Math.sin(anc.yaw);
     t.truck.physics.setPose(anc.x - rx * 1.1, anc.z - rz * 1.1, anc.yaw, () => anc.y + 0.08, true);
@@ -690,13 +724,21 @@ try {
     t.setCamOverride(anc.x - fx * 13.5 - rx * 5.2, anc.y + 3.8, anc.z - fz * 13.5 - rz * 5.2, anc.x + fx * 1.2 + rx * 0.8, anc.y + 2.2, anc.z + fz * 1.2 + rz * 0.8, 0.90);
   })()`);
   await shot("m9-hualien-harbor-prelandfall-coldchain-vaccine-evac.jpg", 850);
-  const s6Aud = await ev(`(() => ({
-    hasSign: !!window.__tts.scene.getMeshByName('m9_harborCrosswindSign'),
-    hasBarriers: !!window.__tts.scene.getMeshByName('m9_harborEvacBarriers'),
-    hasColdPill: getComputedStyle(document.getElementById('courierColdChainPill')).display !== 'none',
-    hasTyphoonPill: getComputedStyle(document.getElementById('courierTyphoonPill')).display !== 'none',
-  }))()`);
+  const s6Aud = await ev(`(() => {
+    const tpEl = document.getElementById('courierTyphoonPill');
+    const manTxt = document.getElementById('courierManifest')?.textContent ?? '';
+    const botPct = tpEl ? (tpEl.getBoundingClientRect().bottom / window.innerHeight) * 100 : 100;
+    return {
+      hasSign: !!window.__tts.scene.getMeshByName('m9_harborCrosswindSign'),
+      hasBarriers: !!window.__tts.scene.getMeshByName('m9_harborEvacBarriers'),
+      hasColdPill: getComputedStyle(document.getElementById('courierColdChainPill')).display !== 'none',
+      hasTyphoonPill: getComputedStyle(tpEl).display !== 'none',
+      botPct: Number(botPct.toFixed(1)),
+      manOk: !manTxt.includes('晨間掃街路線') && manTxt.includes('花蓮港'),
+    };
+  })()`);
   check("G7 花蓮港 cold-chain vaccine evac zone + dual cold/typhoon HUD pills active", s6Aud.hasSign && s6Aud.hasBarriers && s6Aud.hasColdPill && s6Aud.hasTyphoonPill);
+  check("M9.4 Still 6 active vaccine relief manifest & top-docked pill <=28% viewport", s6Aud.manOk && s6Aud.botPct <= 28, `bot=${s6Aud.botPct}%`);
 
   // -------------------------------------------------------------------------
   // STILL 7: m9-yuli-shelter-onfoot-emergency-ration-handoff.jpg
@@ -724,13 +766,21 @@ try {
     t.setCamOverride(anc.x - fx * 12.2 - rx * 4.5, anc.y + 3.6, anc.z - fz * 12.2 - rz * 4.5, anc.x + fx * 1.0 + rx * 0.6, anc.y + 2.0, anc.z + fz * 1.0 + rz * 0.6, 0.90);
   })()`);
   await shot("m9-yuli-shelter-onfoot-emergency-ration-handoff.jpg", 850);
-  const s7Aud = await ev(`(() => ({
-    hasBanner: !!window.__tts.scene.getMeshByName('m9_yuliShelterBanner'),
-    hasCrates: !!window.__tts.scene.getMeshByName('m9_shelterRationCrates'),
-    onFoot: !!window.__m9s7OnFoot?.onFoot,
-    pdaTxt: document.getElementById('courierPdaHud')?.textContent ?? '',
-  }))()`);
+  const s7Aud = await ev(`(() => {
+    const tpEl = document.getElementById('courierTyphoonPill');
+    const manTxt = document.getElementById('courierManifest')?.textContent ?? '';
+    const botPct = tpEl ? (tpEl.getBoundingClientRect().bottom / window.innerHeight) * 100 : 100;
+    return {
+      hasBanner: !!window.__tts.scene.getMeshByName('m9_yuliShelterBanner'),
+      hasCrates: !!window.__tts.scene.getMeshByName('m9_shelterRationCrates'),
+      onFoot: !!window.__m9s7OnFoot?.onFoot,
+      pdaTxt: document.getElementById('courierPdaHud')?.textContent ?? '',
+      botPct: Number(botPct.toFixed(1)),
+      manOk: !manTxt.includes('晨間掃街路線') && manTxt.includes('玉里'),
+    };
+  })()`);
   check("G7 玉里防災收容所 banner, ration crates & actual on-foot handoff active", s7Aud.hasBanner && s7Aud.hasCrates && s7Aud.onFoot && s7Aud.pdaTxt.includes('步行配送中'));
+  check("M9.4 Still 7 active shelter manifest & top-docked pill <=28% viewport", s7Aud.manOk && s7Aud.botPct <= 28, `bot=${s7Aud.botPct}%`);
 
   // -------------------------------------------------------------------------
   // STILL 8: m9-typhoon-hazard-settlement-force-majeure-v3-ledger.jpg
@@ -740,6 +790,8 @@ try {
     c.m9.hideCraft();
     c.m8.forceInCabAt?.(0, 0, 0, 0);
     c.m9.setTyphoonActive(true, 2050);
+    c.m9.setSingleLaneCountdown(null, null);
+    c.m5.resetCareerSave();
     const receipt = c.m9.showSettlement({
       waveId: 'M9-RELIEF-03',
       detourExtraKm: 28.4,
@@ -756,6 +808,7 @@ try {
       hasDamage: txt.includes('強風／豪雨貨損扣款'),
       hasWaiver: txt.includes('不可抗力 SLA 豁免'),
       hasV3: txt.includes('tts.courier.career.v3'),
+      footerSynced: txt.includes('班次 #1') && txt.includes('NT$ 19,305'),
       discZero: Number(el?.dataset.discrepancyNtd ?? -1) === 0,
       scrim: c.m3Audits().modalScrimCoversManifestAndPda,
       contra: c.hasHudStateContradiction(),
@@ -764,6 +817,7 @@ try {
   await shot("m9-typhoon-hazard-settlement-force-majeure-v3-ledger.jpg", 850);
   check("G8 Settlement displays all M9 zh-TW double-entry lines", modalOk.hasHazard && modalOk.hasSubsidy && modalOk.hasDamage && modalOk.hasWaiver);
   check("G8 Settlement displays tts.courier.career.v3 footer", modalOk.hasV3 === true);
+  check("M9.4 Still 8 footer truthfully shows 班次 #1 & 累計錢包 NT$ 19,305", modalOk.footerSynced === true);
   check("G8 Settlement double-entry discrepancy === 0", modalOk.discZero && modalOk.receipt.discrepancy === 0);
   check("G1 modalScrimCoversManifestAndPda === true & no contradiction", modalOk.scrim === true && modalOk.contra === false, `scrim=${modalOk.scrim} contra=${modalOk.contra}`);
 
@@ -803,7 +857,7 @@ try {
   const peakDraws = Math.max(...shotMetrics.map((m) => m.draws));
   const maxMats = Math.max(...shotMetrics.map((m) => m.mats));
   check("G1 peakDraws < 255", peakDraws < 255, `peak=${peakDraws}d`);
-  check("G1 maxSceneMaterials <= 75 (strict cap <= 76, hard < 79)", maxMats <= 75, `max=${maxMats}m`);
+  check("G1 maxSceneMaterials <= 71 (M9.4 +0 mats cap)", maxMats <= 71, `max=${maxMats}m`);
 
   writeFileSync("/tmp/courier-m9-capture-metrics.json", JSON.stringify({ shotMetrics, peakDraws, maxMats, protectedSha256MatchCount, pageErrors, http404s }, null, 2));
   console.log(`\nSUMMARY: ${results.length - failed}/${results.length} passed, ${failed} failed`);
