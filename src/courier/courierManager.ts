@@ -707,18 +707,28 @@ export class CourierManager {
 
   activateM7Mission(missionId: MountainCrossingMissionId) {
     const spec = getMountainCrossingMissionSpec(missionId);
+    const DEPOT_ZH: Readonly<Record<string, string>> = {
+      HUALIEN_MEILUN: "花蓮美崙營業所",
+      JIAN_ZHONGZHENG: "吉安中正營業所",
+      GUANGFU_SUGAR: "光復糖廠營業所",
+      RUISUI_STATION: "瑞穗站前營業所",
+      YULI_ZHONGSHAN: "玉里中山營業所",
+      CHISHANG_FUXING: "池上復興營業所",
+      CHENGGONG_HARBOR: "成功漁港營業所",
+    };
+    const labelOf = (id: string) => DEPOT_ZH[id] ?? id;
     this.activeM7MissionId = missionId;
     this.missionTitleZh = spec.titleZh;
     this.setFleetTier(spec.recommendedVehicleTier);
     this.ensureM7Craft();
     this.customHudStops = [
-      { stopId: `${missionId}-O`, townZh: "起點", nameZh: `${spec.originDepotId}` },
+      { stopId: `${missionId}-O`, townZh: "起點", nameZh: labelOf(spec.originDepotId) },
       ...spec.intermediateDepotIds.map((d, i) => ({
         stopId: `${missionId}-M${i + 1}`,
         townZh: "越嶺",
-        nameZh: d,
+        nameZh: labelOf(d),
       })),
-      { stopId: `${missionId}-D`, townZh: "終點", nameZh: `${spec.destinationDepotId}` },
+      { stopId: `${missionId}-D`, townZh: "終點", nameZh: labelOf(spec.destinationDepotId) },
     ];
     this.activeStopIndex = 0;
     this.completedStopIds = [];

@@ -53,18 +53,30 @@ function applyUvRect(
   u1: number,
   vBot: number,
   vTop: number,
+  width: number,
+  height: number,
   frontOnlyZ = true,
 ): Mesh {
+  const pos = mesh.getVerticesData("position");
   const uvs = mesh.getVerticesData("uv");
   const norm = mesh.getVerticesData("normal");
-  if (!uvs) return mesh;
+  if (!pos || !uvs) return mesh;
   const out = new Float32Array(uvs.length);
+  const hw = Math.max(0.001, width * 0.5);
+  const hh = Math.max(0.001, height * 0.5);
   for (let i = 0; i < uvs.length; i += 2) {
     const vi = i / 2;
-    const isFront = !frontOnlyZ || (norm && Math.abs(norm[vi * 3 + 2]!) > 0.7);
+    const nz = norm ? norm[vi * 3 + 2]! : 0;
+    const isFront = !frontOnlyZ || Math.abs(nz) > 0.7;
     if (isFront) {
-      out[i] = u0 + uvs[i]! * (u1 - u0);
-      out[i + 1] = vBot + uvs[i + 1]! * (vTop - vBot);
+      const px = pos[vi * 3]!;
+      const py = pos[vi * 3 + 1]!;
+      const vn = Math.max(0, Math.min(1, (py + hh) / (hh * 2)));
+      // LH upright left-to-right on BOTH -Z and +Z faces (prevents upside-down Babylon CreateBox +Z winding!)
+      const unRaw = Math.max(0, Math.min(1, (px + hw) / (hw * 2)));
+      const un = nz > 0 ? 1 - unRaw : unRaw;
+      out[i] = u0 + un * (u1 - u0);
+      out[i + 1] = vBot + vn * (vTop - vBot);
     } else {
       out[i] = u0 + 0.01;
       out[i + 1] = vBot + 0.01;
@@ -208,7 +220,7 @@ export class M7MountainCrossingsCraft {
         const plaque = MeshBuilder.CreateBox(`m7_bPlq_${dist}`, { width: 1.9, height: 0.72, depth: 0.08 }, this.scene);
         plaque.position.set(smp.x - smp.rx * 4.95, smp.y + 3.0, smp.z - smp.rz * 4.95);
         plaque.rotation.y = yaw + Math.PI * 0.5;
-        applyUvRect(plaque, ...M7_UV.yuchangBore1200m, true);
+        applyUvRect(plaque, ...M7_UV.yuchangBore1200m, 1.9, 0.72, true);
         signParts.push(plaque);
       }
     }
@@ -253,20 +265,20 @@ export class M7MountainCrossingsCraft {
     const trimParts: Mesh[] = [];
     const signParts: Mesh[] = [];
 
-    // Tall steel portal gantry frame clear of lane width (legs at ±6.2 m, truss at y = 6.75 m)
-    for (const sx of [-6.2, 6.2] as const) {
+    // Tall steel portal gantry frame cleanly AHEAD of WP16 arch (`z = -16.5`, truss at y = 7.15 m!)
+    for (const sx of [-6.4, 6.4] as const) {
       const leg = vtx(
-        MeshBuilder.CreateBox(`${name}_leg_${sx}`, { width: 0.48, height: 7.4, depth: 0.48 }, this.scene),
+        MeshBuilder.CreateBox(`${name}_leg_${sx}`, { width: 0.48, height: 7.7, depth: 0.48 }, this.scene),
         "#475569",
       );
-      leg.position.set(sx, 3.7, -4.5);
+      leg.position.set(sx, 3.85, -16.5);
       trimParts.push(leg);
     }
     const truss = vtx(
-      MeshBuilder.CreateBox(`${name}_truss`, { width: 13.0, height: 0.44, depth: 0.44 }, this.scene),
+      MeshBuilder.CreateBox(`${name}_truss`, { width: 13.4, height: 0.44, depth: 0.44 }, this.scene),
       "#475569",
     );
-    truss.position.set(0, 6.85, -4.5);
+    truss.position.set(0, 7.25, -16.5);
     trimParts.push(truss);
 
     // Subtle shoulder barrier wing curbs framing the portal apron
@@ -281,24 +293,24 @@ export class M7MountainCrossingsCraft {
 
     // Overhead MOTC Tunnel Name / Rules Gantry Fascia (facing approaching drivers at -Z!)
     const fascia = MeshBuilder.CreateBox(`${name}_fascia`, { width: 10.6, height: 1.85, depth: 0.16 }, this.scene);
-    fascia.position.set(0, 6.55, -4.78);
-    applyUvRect(fascia, ...M7_UV.yuchangPortal, true);
+    fascia.position.set(0, 6.95, -16.78);
+    applyUvRect(fascia, ...M7_UV.yuchangPortal, 10.6, 1.85, true);
     signParts.push(fascia);
 
-    // Roadside compliance warning plaque (150 m approach zone indicator on West / `險降坡 9%` on East)
+    // Roadside compliance warning plaque on outer embankment shoulder (`x = 5.65`, clear of road apron!)
     const sidePost = vtx(
       MeshBuilder.CreateCylinder(`${name}_wPost`, { diameter: 0.14, height: 3.1, tessellation: 8 }, this.scene),
       "#475569",
     );
-    sidePost.position.set(5.15, 1.55, -18.5);
+    sidePost.position.set(5.65, 1.55, -20.5);
     trimParts.push(sidePost);
 
     const warnPlaque = MeshBuilder.CreateBox(`${name}_warn`, { width: 2.8, height: 0.92, depth: 0.08 }, this.scene);
-    warnPlaque.position.set(5.15, 2.75, -18.6);
+    warnPlaque.position.set(5.65, 2.75, -20.6);
     const warnUv: readonly [number, number, number, number] = isWest
       ? M7_UV.yuchangPortal
       : M7_UV.steepGrade9Pct;
-    applyUvRect(warnPlaque, warnUv[0], warnUv[1], warnUv[2], warnUv[3], true);
+    applyUvRect(warnPlaque, warnUv[0], warnUv[1], warnUv[2], warnUv[3], 2.8, 0.92, true);
     signParts.push(warnPlaque);
 
     // SOS emergency cabinet beacon on portal entrance shoulder
@@ -311,7 +323,7 @@ export class M7MountainCrossingsCraft {
 
     // Warm sodium-amber overhead portal beacon strip (shares `sharedGlowMat`, +0 mats!)
     const beacon = MeshBuilder.CreateBox(`${name}_glow`, { width: 7.4, height: 0.18, depth: 0.22 }, this.scene);
-    beacon.position.set(0, 5.45, -4.5);
+    beacon.position.set(0, 5.82, -16.5);
     beacon.material = this.sharedGlowMat;
     beacon.isPickable = false;
     beacon.parent = node;
@@ -374,7 +386,7 @@ export class M7MountainCrossingsCraft {
       const board = MeshBuilder.CreateBox(`m7_t11aSign_${frac}`, { width: w, height: h, depth: 0.08 }, this.scene);
       board.position.set(sx - smp.tx * 0.08, smp.y + 2.55, sz - smp.tz * 0.08);
       board.rotation.y = yaw;
-      applyUvRect(board, ...uv, true);
+      applyUvRect(board, ...uv, w, h, true);
       signParts.push(board);
     }
 
@@ -403,7 +415,7 @@ export class M7MountainCrossingsCraft {
     }
     if (chevMatrices.length > 0) {
       const chev = MeshBuilder.CreateBox("m7_ta11aChevrons", { width: 0.92, height: 0.68, depth: 0.08 }, this.scene);
-      applyUvRect(chev, ...M7_UV.chevronRedWhite, true);
+      applyUvRect(chev, ...M7_UV.chevronRedWhite, 0.92, 0.68, true);
       chev.material = signMat;
       chev.isPickable = false;
       chev.parent = hNode;
@@ -417,9 +429,13 @@ export class M7MountainCrossingsCraft {
   }
 
   private buildFengbinJunctionGantry(world: World, signMat: StandardMaterial): void {
-    const edge = world.graph.getEdge("e_ta11a_east_descent");
+    // Stage on straight open coastal approach leaving 豐濱 (`e_ta11_fengbin_shitiping`) clear of hairpin cliff cuts!
+    const edge =
+      world.graph.getEdge("e_ta11_fengbin_shitiping") ??
+      world.graph.getEdge("e_ta11a_east_descent");
     if (!edge) return;
-    const endSmp = world.graph.sampleEdgeAtS(edge, Math.max(8, edge.length - 18));
+    const isCoastal = edge.id === "e_ta11_fengbin_shitiping";
+    const endSmp = world.graph.sampleEdgeAtS(edge, isCoastal ? Math.min(34, edge.length * 0.2) : Math.max(8, edge.length - 18));
     const yaw = Math.atan2(endSmp.tx, endSmp.tz);
 
     const fNode = new TransformNode("m7_fengbinLoopClosureGantry", this.scene);
@@ -449,7 +465,7 @@ export class M7MountainCrossingsCraft {
     // Green MOTC directional board: `← 光復 台11甲 | ↑ 花蓮 台11 | ↓ 成功 台11`
     const board = MeshBuilder.CreateBox("m7_fengbinBoard", { width: 7.4, height: 2.35, depth: 0.14 }, this.scene);
     board.position.set(0, 6.25, -0.26);
-    applyUvRect(board, ...M7_UV.fengbinGantry, true);
+    applyUvRect(board, ...M7_UV.fengbinGantry, 7.4, 2.35, true);
     board.material = signMat;
     board.isPickable = false;
     board.parent = fNode;
