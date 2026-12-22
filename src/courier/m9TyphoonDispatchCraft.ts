@@ -154,37 +154,38 @@ export class M9TyphoonDispatchCraft {
     const ctx = tex.getContext() as CanvasRenderingContext2D;
     ctx.clearRect(0, 0, 256, 256);
 
-    // Paint layered translucent sea-foam wave spray + diagonal driving typhoon rain streaks
+    // Paint crisp slanted driving typhoon rain streaks on transparent background
+    // (no thick opaque bottom white band so camera-wrapped rain cylinder never washes out the scene!)
+    ctx.clearRect(0, 0, 256, 256);
     const baseGrad = ctx.createLinearGradient(0, 256, 0, 0);
-    baseGrad.addColorStop(0.0, "rgba(218, 236, 248, 0.56)");
-    baseGrad.addColorStop(0.32, "rgba(202, 224, 240, 0.28)");
-    baseGrad.addColorStop(0.70, "rgba(186, 212, 232, 0.10)");
+    baseGrad.addColorStop(0.0, "rgba(210, 228, 244, 0.14)");
+    baseGrad.addColorStop(0.35, "rgba(200, 220, 238, 0.05)");
     baseGrad.addColorStop(1.0, "rgba(180, 206, 228, 0.0)");
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, 256, 256);
 
     // Slanted typhoon rain streaks (seeded deterministic loop)
     ctx.lineCap = "round";
-    for (let i = 0; i < 64; i++) {
+    for (let i = 0; i < 72; i++) {
       const sx = ((i * 47 + 13) % 256);
       const sy = ((i * 83 + 29) % 256);
-      const len = 30 + (i % 5) * 14;
-      const alpha = 0.22 + (i % 4) * 0.10;
+      const len = 24 + (i % 5) * 10;
+      const alpha = 0.20 + (i % 4) * 0.08;
       ctx.strokeStyle = `rgba(226, 242, 255, ${alpha.toFixed(2)})`;
-      ctx.lineWidth = i % 3 === 0 ? 2.4 : 1.4;
+      ctx.lineWidth = i % 3 === 0 ? 1.8 : 1.0;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
-      ctx.lineTo(sx - len * 0.36, sy + len);
+      ctx.lineTo(sx - len * 0.34, sy + len);
       ctx.stroke();
     }
 
-    // Soft sea-foam billows near bottom edge
-    for (let i = 0; i < 14; i++) {
-      const cx = (i * 22 + 8) % 256;
-      const cy = 224 + (i % 3) * 10;
-      const r = 18 + (i % 4) * 8;
+    // Very subtle low coastal mist puffs (never solid opaque white!)
+    for (let i = 0; i < 8; i++) {
+      const cx = (i * 34 + 12) % 256;
+      const cy = 236 + (i % 2) * 8;
+      const r = 14 + (i % 3) * 6;
       const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
-      g.addColorStop(0.0, "rgba(244, 250, 255, 0.65)");
+      g.addColorStop(0.0, "rgba(232, 244, 255, 0.20)");
       g.addColorStop(1.0, "rgba(220, 238, 252, 0.0)");
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -202,7 +203,7 @@ export class M9TyphoonDispatchCraft {
     mat.diffuseColor = Color3.White();
     mat.emissiveColor = new Color3(0.76, 0.86, 0.94);
     mat.specularColor = Color3.Black();
-    mat.alpha = 0.68;
+    mat.alpha = 0.44;
     mat.alphaMode = Engine.ALPHA_COMBINE;
     mat.disableLighting = true;
     mat.disableDepthWrite = true;
@@ -525,16 +526,16 @@ export class M9TyphoonDispatchCraft {
       sprayMesh.material = wMat;
       sprayMesh.parent = node;
 
-      // Crosswind sign right at the bridge approach (+0 mats!)
+      // Crosswind sign right at the bridge approach (pole tucked cleanly behind sign face, +0 mats!)
       const sign = MeshBuilder.CreateBox("m9_bridgeCrosswindSign", { width: 3.8, height: 1.32, depth: 0.10 }, this.scene);
-      sign.position.set(-4.1, 2.65, -7.2);
+      sign.position.set(-4.8, 2.55, -2.5);
       applyUvRect(sign, ...M9_SIGN_UV.strongCrosswindWarn, true);
       sign.material = this.getSignAtlasMat();
       sign.isPickable = false;
       sign.parent = node;
 
-      const pole = vtx(MeshBuilder.CreateCylinder("m9_bcwPole", { diameter: 0.14, height: 2.65, tessellation: 8 }, this.scene), "#334155");
-      pole.position.set(-4.1, 1.32, -7.2);
+      const pole = vtx(MeshBuilder.CreateCylinder("m9_bcwPole", { diameter: 0.14, height: 2.55, tessellation: 8 }, this.scene), "#334155");
+      pole.position.set(-4.8, 1.25, -2.36);
       pole.material = this.sharedTrimMat;
       pole.isPickable = false;
       pole.parent = node;
@@ -689,9 +690,9 @@ export class M9TyphoonDispatchCraft {
     if (this.stormRainCurtain) return;
     const mat = this.ensureWeatherSheetMat();
     const cyl = MeshBuilder.CreateCylinder("m9_typhoonRainCurtain", {
-      diameterTop: 18,
-      diameterBottom: 22,
-      height: 16,
+      diameterTop: 32,
+      diameterBottom: 36,
+      height: 18,
       tessellation: 14,
       cap: Mesh.NO_CAP,
       sideOrientation: Mesh.DOUBLESIDE,

@@ -1113,6 +1113,8 @@ export class CourierManager {
       /* ignore storage errors */
     }
 
+    const activeStops = this.customHudStops ?? this.stops;
+    this.completedStopIds = activeStops.map((s) => s.stopId);
     const fmt = (n: number) => Math.round(n).toLocaleString("zh-TW");
     this.settlementOverride = {
       titleZh: "颱風救災結算單（不可抗力覆核）",

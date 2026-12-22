@@ -541,7 +541,7 @@ export class M5CareerLobbyUi {
         const t0Locked = !t0Elig.eligible;
         const pctGauge = Math.min(100, Math.round((w.gustBeaufort / 14) * 100));
         const keyEdges = cg.edges.filter((e) =>
-          ["ta11a_guangfu_fengbin", "ta11_yanliao_jiqi", "ta11_changbin_chenggong", "ta30_yuli_changbin", "ta9_guangfu_ruisui"].includes(e.spec.id),
+          ["t11a_guangfu_fengbin", "t11_yanliao_jiqi", "t11_changbin_chenggong", "t30_yuli_changbin", "t9_guangfu_ruisui"].includes(e.spec.id),
         );
         const chipColor = (st: string) =>
           st === "closed_rockfall" || st === "closed_wave_overtopping" || st === "closed_landslide"
