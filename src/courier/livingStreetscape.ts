@@ -26,6 +26,14 @@ import {
 import type { World } from "../world";
 import { getContactBlobMaterial } from "../textures";
 import { M3WorldAtlas } from "./m3WorldAtlas.ts";
+import { M4CockpitLandmarkAtlas } from "./m4CockpitLandmarkAtlas.ts";
+import {
+  createTrafficPool,
+  stepTrafficBrain,
+  type TrafficAgentState,
+  type TrafficIntersectionControl,
+  type TrafficStepResult,
+} from "./m5/index.ts";
 
 export interface ParkedScooterSpec {
   readonly x: number;
@@ -39,10 +47,14 @@ export interface SplineTrafficAgent {
   readonly edgeId: string;
   s: number;
   readonly dir: 1 | -1;
-  readonly speedMps: number;
+  speedMps: number;
   readonly laneOffsetM: number;
   readonly colorHex: string;
   readonly scale: readonly [number, number, number];
+  turnIndicator?: "none" | "left" | "right" | "hazard";
+  yieldReason?: string;
+  highBeamActive?: boolean;
+  clearanceAheadM?: number;
 }
 
 export interface PedestrianSpec {
@@ -135,6 +147,7 @@ export class LivingStreetscapeSystem {
   readonly parkedScootersTrimMesh: Mesh;
   readonly ambientTrafficMesh: Mesh;
   readonly ambientTrafficLampsMesh: Mesh;
+  readonly ambientTrafficBlinkersMesh: Mesh;
   readonly pedShirtsMesh: Mesh;
   readonly pedDetailsMesh: Mesh;
   readonly tunnelBeamPool: Mesh;
@@ -167,6 +180,10 @@ export class LivingStreetscapeSystem {
   private readonly trafficMatBuf: Float32Array;
   private readonly trafficColBuf: Float32Array;
   private readonly trafficLampMatBuf: Float32Array;
+  private readonly trafficBlinkerMatBuf: Float32Array;
+  private trafficPool: readonly TrafficAgentState[] = [];
+  private lastTrafficStep: TrafficStepResult | null = null;
+  private blinkerPhaseSec = 0;
   private readonly tmpPos = new Vector3();
   private readonly tmpScale = new Vector3();
   private readonly tmpQuat = new Quaternion();
@@ -407,22 +424,53 @@ export class LivingStreetscapeSystem {
     this.ambientTrafficLampsMesh.isPickable = false;
     this.ambientTrafficLampsMesh.alwaysSelectAsActiveMesh = true;
 
+    // M5.1: Thin-instanced amber turn-indicator lenses (reusing m4_cockpit_landmark_atlas #ffb347 -> +0 mats, +1 draw!)
+    const m4Atlas = M4CockpitLandmarkAtlas.forScene(scene);
+    const blParts: Mesh[] = [];
+    for (const bx of [-0.68, 0.68] as const) {
+      for (const bz of [2.09, -2.09] as const) {
+        const bl = MeshBuilder.CreateBox(`ls_bl_${bx}_${bz}`, { width: 0.22, height: 0.14, depth: 0.09 }, scene);
+        bl.position.set(bx, 0.66, bz);
+        bl.bakeCurrentTransformIntoVertices();
+        m4Atlas.applyUv(bl, "paddy_golden_waves");
+        blParts.push(bl);
+      }
+    }
+    this.ambientTrafficBlinkersMesh = mergeSafely(blParts, "m5_ambientTrafficBlinkers");
+    this.ambientTrafficBlinkersMesh.material = m4Atlas.material;
+    this.ambientTrafficBlinkersMesh.parent = this.root;
+    this.ambientTrafficBlinkersMesh.isPickable = false;
+    this.ambientTrafficBlinkersMesh.alwaysSelectAsActiveMesh = true;
+
+    // M5.1: Upgraded 9-vehicle East-Taiwan lane-aware traffic pool (<= 10 cap, IDM-lite headway!)
     this.trafficAgents.push(
-      // M4.0: Both TA11 agents strictly in the OPPOSITE (left) oncoming lane ahead of player (`u=0.45`)!
+      // TA11 coastal opposing lane cadence + same-lane follower
       { edgeId: "e_ta11_yanliao_fengbin", s: 392, dir: -1, speedMps: 9.0, laneOffsetM: -2.05, colorHex: "#E2E8F0", scale: [1.0, 1.0, 1.0] },
       { edgeId: "e_ta11_yanliao_fengbin", s: 545, dir: -1, speedMps: 12.5, laneOffsetM: -2.05, colorHex: "#2563EB", scale: [0.95, 0.92, 0.98] },
-      // Corridor traffic near 光復 & CVS street
+      { edgeId: "e_ta11_yanliao_fengbin", s: 260, dir: 1, speedMps: 11.2, laneOffsetM: 2.05, colorHex: "#94A3B8", scale: [0.96, 0.96, 0.98] },
+      // Corridor traffic near 光復 & CVS street (junction turning / yielding!)
       { edgeId: "e_ta9_guangfu_ruisui", s: 120, dir: 1, speedMps: 11.5, laneOffsetM: 2.05, colorHex: "#F59E0B", scale: [0.98, 1.05, 1.0] },
+      { edgeId: "e_ta9_guangfu_ruisui", s: 78, dir: 1, speedMps: 11.0, laneOffsetM: 2.05, colorHex: "#10B981", scale: [0.94, 0.94, 0.94] },
       { edgeId: "e_guangfu_cross_w", s: 55, dir: -1, speedMps: 6.2, laneOffsetM: -1.95, colorHex: "#38BDF8", scale: [0.92, 0.92, 0.92] },
-      // Corridor traffic near 玉里
+      // Corridor traffic near 玉里 / 池上
       { edgeId: "e_ta9_yuli_chishang", s: 180, dir: -1, speedMps: 12.0, laneOffsetM: -2.05, colorHex: "#CBD5E1", scale: [1.0, 1.12, 1.04] },
+      { edgeId: "e_ta9_yuli_chishang", s: 235, dir: 1, speedMps: 11.6, laneOffsetM: 2.05, colorHex: "#0EA5E9", scale: [0.95, 0.98, 0.98] },
       // TA30 oncoming vehicle far ahead near tunnel
       { edgeId: "e_ta30_west_climb", s: 280, dir: -1, speedMps: 10.5, laneOffsetM: -2.05, colorHex: "#DC2626", scale: [0.94, 0.92, 0.94] },
     );
+    this.trafficPool = createTrafficPool({
+      corridorLengthM: 1200,
+      southboundCount: 5,
+      northboundCount: 4,
+      corridorHighway: "台11線",
+      coastalOpposingSpacingM: 26,
+      desiredSpeedKmh: 52,
+    });
 
     this.trafficMatBuf = new Float32Array(this.trafficAgents.length * 16);
     this.trafficColBuf = new Float32Array(this.trafficAgents.length * 4);
     this.trafficLampMatBuf = new Float32Array(this.trafficAgents.length * 16);
+    this.trafficBlinkerMatBuf = new Float32Array(this.trafficAgents.length * 16);
     this.trafficAgents.forEach((ag, i) => {
       this.agentWorldXZ.push({ x: 0, z: 0 });
       const c = Color3.FromHexString(ag.colorHex);
@@ -436,6 +484,8 @@ export class LivingStreetscapeSystem {
     this.ambientTrafficMesh.thinInstanceCount = this.trafficAgents.length;
     this.ambientTrafficLampsMesh.thinInstanceSetBuffer("matrix", this.trafficLampMatBuf, 16, false);
     this.ambientTrafficLampsMesh.thinInstanceCount = this.trafficAgents.length;
+    this.ambientTrafficBlinkersMesh.thinInstanceSetBuffer("matrix", this.trafficBlinkerMatBuf, 16, false);
+    this.ambientTrafficBlinkersMesh.thinInstanceCount = this.trafficAgents.length;
     this.stepTraffic(0);
 
     // -----------------------------------------------------------------------
@@ -871,13 +921,74 @@ export class LivingStreetscapeSystem {
     void sharedGlowMat;
   }
 
-  stepTraffic(dt: number): void {
+  stepTraffic(
+    dt: number,
+    playerCtx?: {
+      readonly x: number;
+      readonly z: number;
+      readonly speedMps: number;
+      readonly isNight?: boolean;
+      readonly curbParking?: boolean;
+      readonly hazardOn?: boolean;
+      readonly intersections?: readonly TrafficIntersectionControl[];
+    },
+  ): void {
     const safeDt = Math.max(0, Math.min(0.08, dt));
+    this.blinkerPhaseSec += safeDt;
+    const blinkOn = Math.floor(this.blinkerPhaseSec * 2.2) % 2 === 0;
+
+    // Step pure M5 IDM-lite traffic brain (headway >= 4.5m, turn signals, night high-beam dip <= 60m)
+    const pEdge = this.world.graph.getEdge("e_ta9_guangfu_ruisui") ?? this.world.graph.getEdge("e_ta11_yanliao_fengbin");
+    const brainRes = stepTrafficBrain(this.trafficPool, {
+      dtSeconds: safeDt,
+      corridorLengthM: 1200,
+      isNight: Boolean(playerCtx?.isNight),
+      playerSplineS: playerCtx?.curbParking ? 420 : 120,
+      playerSpeedMps: playerCtx?.speedMps ?? 0,
+      playerLaneDirection: "southbound",
+      playerCurbParking: Boolean(playerCtx?.curbParking),
+      playerHazardLights: Boolean(playerCtx?.hazardOn),
+      intersections: playerCtx?.intersections ?? [
+        { splineS: 440, stopLineRadiusM: 14, signalPhase: "amber", crosswalkOccupied: false, turnIntent: "right" },
+        { splineS: 780, stopLineRadiusM: 14, signalPhase: "green", crosswalkOccupied: false, turnIntent: "left" },
+      ],
+    });
+    this.trafficPool = brainRes.agents;
+    this.lastTrafficStep = brainRes;
+
     for (let i = 0; i < this.trafficAgents.length; i++) {
       const ag = this.trafficAgents[i]!;
+      const brainAg = brainRes.agents[i];
+      if (brainAg) {
+        ag.turnIndicator = brainAg.turnIndicator;
+        ag.yieldReason = brainAg.yieldReason;
+        ag.highBeamActive = brainAg.highBeamActive;
+        ag.clearanceAheadM = brainAg.clearanceAheadM;
+      }
       const edge = this.world.graph.getEdge(ag.edgeId);
       if (!edge) continue;
-      ag.s += ag.dir * ag.speedMps * safeDt;
+
+      // Apply live IDM-lite spacing & stopped-player headway yield directly on spline agents!
+      let targetSpeed = ag.speedMps;
+      if (playerCtx) {
+        const smpNow = this.world.graph.sampleEdgeAtS(edge, ag.s);
+        const ax = smpNow.x + smpNow.rx * ag.laneOffsetM;
+        const az = smpNow.z + smpNow.rz * ag.laneOffsetM;
+        const dPlayer = Math.hypot(playerCtx.x - ax, playerCtx.z - az);
+        if (ag.dir === 1 && dPlayer < 24.0) {
+          const aheadSmp = this.world.graph.sampleEdgeAtS(edge, Math.min(edge.length, ag.s + 3.0));
+          const toPx = playerCtx.x - ax, toPz = playerCtx.z - az;
+          const dot = toPx * (aheadSmp.tx * ag.dir) + toPz * (aheadSmp.tz * ag.dir);
+          if (dot > 0 && dPlayer < 10.5) {
+            targetSpeed = 0;
+            ag.turnIndicator = playerCtx.curbParking ? "left" : "hazard";
+            ag.yieldReason = "player_ahead_or_curb_park";
+          } else if (dot > 0 && dPlayer < 22.0) {
+            targetSpeed = Math.min(targetSpeed, Math.max(0, playerCtx.speedMps));
+          }
+        }
+      }
+      ag.s += ag.dir * targetSpeed * safeDt;
       if (ag.s > edge.length - 12) ag.s = 12;
       if (ag.s < 12) ag.s = edge.length - 12;
       const smp = this.world.graph.sampleEdgeAtS(edge, ag.s);
@@ -891,10 +1002,30 @@ export class LivingStreetscapeSystem {
       Quaternion.RotationYawPitchRollToRef(yaw, 0, 0, this.tmpQuat);
       Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
       this.tmpMat.copyToArray(this.trafficMatBuf, i * 16);
+
+      // High-beam dipping within 60 m at night slightly narrows headlamp bloom scale!
+      if (brainAg && !brainAg.highBeamActive && playerCtx?.isNight) {
+        this.tmpScale.set(ag.scale[0] * 0.86, ag.scale[1] * 0.72, ag.scale[2]);
+        Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
+      }
       this.tmpMat.copyToArray(this.trafficLampMatBuf, i * 16);
+
+      // Render amber turn-indicator lenses ONLY when blinking on!
+      const showBlink = blinkOn && ag.turnIndicator && ag.turnIndicator !== "none";
+      if (showBlink) {
+        this.tmpScale.set(ag.scale[0], ag.scale[1], ag.scale[2]);
+        Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
+      } else {
+        this.tmpScale.set(0.0001, 0.0001, 0.0001);
+        this.tmpPos.set(px, smp.y - 4.0, pz);
+        Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
+      }
+      this.tmpMat.copyToArray(this.trafficBlinkerMatBuf, i * 16);
     }
     this.ambientTrafficMesh.thinInstanceBufferUpdated("matrix");
     this.ambientTrafficLampsMesh.thinInstanceBufferUpdated("matrix");
+    this.ambientTrafficBlinkersMesh.thinInstanceBufferUpdated("matrix");
+    void pEdge;
 
     // Gently stroll CVS entrance customer across the glazed walkway (0 extra draws/mats)
     if (this.cvsWalker && safeDt > 0) {
@@ -948,6 +1079,65 @@ export class LivingStreetscapeSystem {
       }
     }
     return Number(best.toFixed(2));
+  }
+
+  /** M5.1: Stage same-lane traffic queuing cleanly behind a stopped/curb-parking player for IDM-lite showcase. */
+  stageTrafficBehindStoppedPlayer(edgeId: string, playerX: number, playerZ: number, behindDistM = 11.5): {
+    readonly clearanceM: number;
+    readonly turnIndicator: string;
+    readonly yieldReason: string;
+  } {
+    const edge = this.world.graph.getEdge(edgeId);
+    const agIdx = this.trafficAgents.findIndex((a) => a.edgeId === edgeId && a.dir === 1);
+    if (!edge || agIdx < 0) return { clearanceM: 999, turnIndicator: "none", yieldReason: "none" };
+    let bestS = 0, bestD = Infinity;
+    for (let s = 0; s <= edge.length; s += 2) {
+      const smp = this.world.graph.sampleEdgeAtS(edge, s);
+      const d = Math.hypot(smp.x - playerX, smp.z - playerZ);
+      if (d < bestD) { bestD = d; bestS = s; }
+    }
+    const targetS = Math.max(14, Math.min(edge.length - 14, bestS - behindDistM));
+    const ag = this.trafficAgents[agIdx]!;
+    ag.s = targetS;
+    ag.turnIndicator = "left";
+    ag.yieldReason = "player_ahead_or_curb_park";
+    this.blinkerPhaseSec = 0;
+    this.stepTraffic(0, { x: playerX, z: playerZ, speedMps: 0, curbParking: true, hazardOn: true });
+    // Force explicit visible amber blinker on staged yielding agent (even when dt=0)
+    const smp = this.world.graph.sampleEdgeAtS(edge, ag.s);
+    const px = smp.x + smp.rx * ag.laneOffsetM;
+    const pz = smp.z + smp.rz * ag.laneOffsetM;
+    const yaw = Math.atan2(smp.tx * ag.dir, smp.tz * ag.dir);
+    this.tmpPos.set(px, smp.y, pz);
+    this.tmpScale.set(ag.scale[0], ag.scale[1], ag.scale[2]);
+    Quaternion.RotationYawPitchRollToRef(yaw, 0, 0, this.tmpQuat);
+    Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
+    this.tmpMat.copyToArray(this.trafficBlinkerMatBuf, agIdx * 16);
+    this.ambientTrafficBlinkersMesh.thinInstanceBufferUpdated("matrix");
+    const clr = Number(Math.hypot(px - playerX, pz - playerZ).toFixed(2));
+    return { clearanceM: clr, turnIndicator: ag.turnIndicator, yieldReason: ag.yieldReason };
+  }
+
+  getTrafficBrainAudit(): {
+    readonly poolSize: number;
+    readonly minClearanceM: number;
+    readonly collisionCount: number;
+    readonly opposingMeanSpacingM: number;
+    readonly dippedHighBeamCount: number;
+    readonly yieldingAgentCount: number;
+    readonly turnSignalActiveCount: number;
+  } {
+    const r = this.lastTrafficStep;
+    const tsCount = this.trafficAgents.filter((a) => a.turnIndicator && a.turnIndicator !== "none").length;
+    return {
+      poolSize: this.trafficAgents.length,
+      minClearanceM: r?.minClearanceM ?? 999,
+      collisionCount: r?.collisionCount ?? 0,
+      opposingMeanSpacingM: r?.opposingMeanSpacingM ?? 0,
+      dippedHighBeamCount: r?.dippedHighBeamCount ?? 0,
+      yieldingAgentCount: r?.yieldingAgentCount ?? 0,
+      turnSignalActiveCount: tsCount,
+    };
   }
 
   minTrafficClearanceM(playerX: number, playerZ: number): number {

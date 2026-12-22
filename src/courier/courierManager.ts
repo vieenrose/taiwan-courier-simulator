@@ -12,6 +12,7 @@
  *   `馬太鞍` flood-barrier props, and `calculateFleetShiftSettlement`.
  */
 
+import { Mesh, MeshBuilder, StandardMaterial } from "@babylonjs/core";
 import type { Scene } from "@babylonjs/core";
 import type { World } from "../world";
 import type { Truck } from "../truck";
@@ -95,6 +96,13 @@ import {
   type WeatherKind,
   type WiperSpeedMode,
 } from "./m4/index.ts";
+import {
+  buildEastTaiwanNavGraph,
+  computeNavigationGuidance,
+  type NavGuidanceFrame,
+  type NavOffRouteState,
+  type NavRouteGraph,
+} from "./m5/index.ts";
 import {
   ALL_EAST_TAIWAN_DEPOT_IDS,
   DRIVER_RANK_TITLES_ZHTW,
@@ -231,6 +239,16 @@ export class CourierManager {
   private hudThrottleAccum = 0;
   private reeferAccum = 0;
   private scanPulseActive = false;
+
+  // M5.1 Live Navigation Graph & Grounded Waypoint Chevron Guide (+1 mat -> max 77m, <= +2 draws!)
+  readonly navGraph: NavRouteGraph = buildEastTaiwanNavGraph();
+  lastNavGuidance: NavGuidanceFrame | null = null;
+  private navOffRouteState: NavOffRouteState = { isOffRoute: false, lateralDeviationM: 0, recalculationCount: 0 };
+  private waypointGuideMat: StandardMaterial | null = null;
+  private waypointChevronMesh: Mesh | null = null;
+  private waypointRingMesh: Mesh | null = null;
+  private navAccum = 0;
+  private navPulseSec = 0;
   private static readonly NT_FMT = new Intl.NumberFormat("zh-TW");
 
   constructor(scene: Scene, world: World, truck: Truck, havokEnabled: boolean) {
@@ -1145,10 +1163,18 @@ export class CourierManager {
       }
     }
 
-    // 6f. M3.2 Living streetscape: spline-following AI traffic + warm tunnel headlight pool!
+    // 6f. M3.2/M5.1 Living streetscape: 9-vehicle lane-aware IDM-lite traffic AI + warm tunnel headlight pool!
     const ls = this.ensureLivingStreetscape();
     if (ls) {
-      ls.stepTraffic(safeDt);
+      const m4wNow = this.m4World;
+      ls.stepTraffic(safeDt, {
+        x: this.truck.x,
+        z: this.truck.z,
+        speedMps: Math.abs(this.truck.speed),
+        isNight: (m4wNow?.lastSample.emissiveAutoFactor ?? 0) >= 0.5,
+        curbParking: Math.abs(this.truck.speed) < 0.8 && this.lastParkingAlerts.length > 0,
+        hazardOn: this.truck.physics.blinker === "hazard",
+      });
       ls.syncTunnelBeam(
         this.tunnelBannerZh !== null && this.truck.physics.lightsOn,
         this.truck.x,
@@ -1163,6 +1189,35 @@ export class CourierManager {
         node.setEnabled(Math.hypot(dx, dz) <= 120);
       }
     }
+
+    // 6g. M5.1 Live Turn-by-Turn Navigation & 1P Moving-Map GPS Canvas + Grounded Waypoint Chevron Guide!
+    this.navPulseSec += safeDt;
+    this.navAccum += safeDt;
+    if (this.navAccum >= 0.10 || this.lastNavGuidance === null) {
+      this.navAccum = 0;
+      const activeSt = this.stops[this.activeStopIndex];
+      const stopIds: string[] = [];
+      if (this.activeMissionIdM2 === "M2_TA30_YUCHANG_COLDCHAIN") {
+        stopIds.push("yuchang_west_portal", "yuchang_east_portal", "chenggong_harbor");
+      } else if (this.activeMissionIdM2 === "M2_TA11_COASTAL_WAVE") {
+        stopIds.push("hualien_meilun", "fengbin_coastal", "chenggong_harbor");
+      } else if (activeSt) {
+        stopIds.push(activeSt.stopId);
+      } else {
+        stopIds.push("yuli_zhongshan");
+      }
+      const g = computeNavigationGuidance(
+        this.navGraph,
+        stopIds,
+        { x: this.truck.x, z: this.truck.z },
+        speedKmhAudio,
+        this.navOffRouteState,
+      );
+      this.lastNavGuidance = g;
+      this.navOffRouteState = g.offRouteState;
+      this.m4Cockpit?.atlas.updateLiveGpsMiniMap(g);
+    }
+    this.syncWaypointGuide();
 
     this.hudThrottleAccum += safeDt;
     if (this.hudThrottleAccum >= 0.12) {
@@ -1343,6 +1398,18 @@ export class CourierManager {
       gamepadGlyphs: this.showGamepadGlyphsHud || this.gamepadBridge.isConnected() ? this.gamepadBridge.getGlyphs() : null,
       cameraPerspectiveLabel: this.perspectiveMode === "cockpit_1p" ? "1P" : "3P",
       wiperModeLabel: this.wiperMode,
+      navGuidance: this.lastNavGuidance
+        ? {
+            highwayZh: this.lastNavGuidance.activeHighway,
+            nextManeuverDistanceM: this.lastNavGuidance.nextManeuverDistanceM,
+            distanceRemainingM: this.lastNavGuidance.distanceRemainingM,
+            instructionZh: this.lastNavGuidance.instructionZh,
+            etaSeconds: this.lastNavGuidance.etaSeconds,
+            isOffRoute: this.lastNavGuidance.isOffRoute,
+            lateralDeviationM: this.lastNavGuidance.lateralDeviationM,
+            tunnelRuleBannerZh: this.lastNavGuidance.tunnelRuleBannerZh,
+          }
+        : null,
       careerContractBoard: this.careerContractBoardVisible
         ? (() => {
             const dep = EAST_TAIWAN_DEPOTS[this.careerDepotPreviewId];
@@ -1377,6 +1444,66 @@ export class CourierManager {
           })()
         : null,
     });
+  }
+
+  private ensureWaypointGuide(): void {
+    if (this.waypointChevronMesh && this.waypointRingMesh) return;
+    // Reuse sharedGlowMat (+0 new materials so M2's strict <=74m budget stays intact!).
+    const mat = this.stopKits.sharedGlowMat;
+    this.waypointGuideMat = mat;
+
+    // Crisp V-shaped chevron guide arrow (merged from 2 angled strips, 1 draw!)
+    const barL = MeshBuilder.CreateBox("m5_chevL", { width: 0.34, height: 0.04, depth: 1.55 }, this.scene);
+    barL.position.set(-0.48, 0, 0);
+    barL.rotation.y = 0.62;
+    const barR = MeshBuilder.CreateBox("m5_chevR", { width: 0.34, height: 0.04, depth: 1.55 }, this.scene);
+    barR.position.set(0.48, 0, 0);
+    barR.rotation.y = -0.62;
+    const chevron = Mesh.MergeMeshes([barL, barR], true, true, undefined, false, false)!;
+    chevron.name = "m5_waypointChevron";
+    chevron.material = mat;
+    chevron.isPickable = false;
+    chevron.setEnabled(false);
+    this.waypointChevronMesh = chevron;
+
+    const ring = MeshBuilder.CreateTorus("m5_waypointRing", { diameter: 3.4, thickness: 0.14, tessellation: 24 }, this.scene);
+    ring.material = mat;
+    ring.isPickable = false;
+    ring.setEnabled(false);
+    this.waypointRingMesh = ring;
+  }
+
+  private syncWaypointGuide(): void {
+    const activeSt = this.stops[this.activeStopIndex];
+    const modalOpen = this.settlement !== null || this.settlementOverride !== null;
+    if (!activeSt || modalOpen || this.activeLandmarkDeck !== null) {
+      this.waypointChevronMesh?.setEnabled(false);
+      this.waypointRingMesh?.setEnabled(false);
+      return;
+    }
+    const dist = Math.hypot(activeSt.position.x - this.truck.x, activeSt.position.z - this.truck.z);
+    if (dist > 280 || dist < 1.5) {
+      this.waypointChevronMesh?.setEnabled(false);
+      this.waypointRingMesh?.setEnabled(false);
+      return;
+    }
+    this.ensureWaypointGuide();
+    const bob = Math.sin(this.navPulseSec * 3.2) * 0.04;
+    if (this.waypointRingMesh) {
+      this.waypointRingMesh.setEnabled(true);
+      this.waypointRingMesh.position.set(activeSt.position.x, activeSt.position.y + 0.08 + bob * 0.5, activeSt.position.z);
+    }
+    if (this.waypointChevronMesh) {
+      const ang = Math.atan2(activeSt.position.x - this.truck.x, activeSt.position.z - this.truck.z);
+      const ahead = Math.min(dist * 0.5, 10.5);
+      this.waypointChevronMesh.setEnabled(true);
+      this.waypointChevronMesh.position.set(
+        this.truck.x + Math.sin(ang) * ahead,
+        this.truck.y + 0.10 + bob,
+        this.truck.z + Math.cos(ang) * ahead,
+      );
+      this.waypointChevronMesh.rotation.y = ang;
+    }
   }
 
   private ensureMataanBarrier(): MataanBarrierProp | null {
@@ -1880,6 +2007,29 @@ export class CourierManager {
         },
         stageOncomingHero: (edgeId: string, aheadM = 26.0) =>
           this.ensureLivingStreetscape()?.stageOncomingHero(edgeId, this.truck.x, this.truck.z, aheadM) ?? -1,
+      },
+      // M5.1 Live Navigation & Traffic AI debug helpers
+      m5: {
+        getNavGuidance: () => this.lastNavGuidance,
+        recomputeNav: (stopIds?: readonly string[]) => {
+          const ids = stopIds ?? [this.stops[this.activeStopIndex]?.stopId ?? "yuli_zhongshan"];
+          const g = computeNavigationGuidance(
+            this.navGraph,
+            ids,
+            { x: this.truck.x, z: this.truck.z },
+            Math.abs(this.truck.speed) * 3.6,
+            this.navOffRouteState,
+          );
+          this.lastNavGuidance = g;
+          this.navOffRouteState = g.offRouteState;
+          this.m4Cockpit?.atlas.updateLiveGpsMiniMap(g);
+          this.renderHud();
+          return g;
+        },
+        stageTrafficBehindStoppedPlayer: (edgeId: string, behindDistM = 11.5) =>
+          this.ensureLivingStreetscape()?.stageTrafficBehindStoppedPlayer(edgeId, this.truck.x, this.truck.z, behindDistM) ?? null,
+        getTrafficBrainAudit: () => this.ensureLivingStreetscape()?.getTrafficBrainAudit() ?? null,
+        waypointGuideVisible: () => Boolean(this.waypointChevronMesh?.isEnabled() || this.waypointRingMesh?.isEnabled()),
       },
       m4: {
         setPerspective: (mode: CameraPerspectiveMode) => this.setPerspectiveMode(mode),

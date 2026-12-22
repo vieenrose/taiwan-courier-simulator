@@ -211,11 +211,11 @@ export class M4CockpitRig {
     cabShell.parent = this.cab1pRoot;
     cabShell.isPickable = false;
 
-    // Articulated LHD steering wheel (14.5:1 ratio, clamped ±420°; M5.0: lowered cleanly below D3/52!)
+    // Articulated LHD steering wheel (14.5:1 ratio, clamped ±420°; M5.1: nudged +0.028m so green/gold 山貓 emblem peeks cleanly above speed pill while preserving full D3 clearance!)
     this.steeringWheelPivot = new TransformNode("m4_steeringWheelPivot", scene);
     this.steeringWheelPivot.parent = this.cab1pRoot;
-    this.steeringWheelPivot.position.set(0.0, -0.356, 0.42);
-    this.steeringWheelPivot.rotation.x = -0.44;
+    this.steeringWheelPivot.position.set(0.0, -0.328, 0.42);
+    this.steeringWheelPivot.rotation.x = -0.45;
     const swParts: Mesh[] = [];
     const rim = MeshBuilder.CreateTorus("m4_swRim", { diameter: 0.34, thickness: 0.034, tessellation: 24 }, scene);
     rim.rotation.x = Math.PI / 2;

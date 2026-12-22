@@ -714,20 +714,23 @@ export class M4WorldImmersionSystem {
       ridge.rotation.y = ang + Math.PI * 0.5;
       hzParts.push(ridge);
     }
-    // Smooth continuous low distant tree-line hedge band wrapping the far paddy edge (zero chunky hexagons!)
-    for (let i = 0; i < 48; i++) {
-      const ang = (i / 48) * Math.PI * 2;
+    // M5.1: Soft organic dark-green/olive tree-cluster silhouettes wrapping the far paddy perimeter (no flat brown rectangles!)
+    for (let i = 0; i < 42; i++) {
+      const ang = (i / 42) * Math.PI * 2;
       // Keep the distant farm lane centerline open near +Z (ang ~ PI/2)
       if (Math.abs(Math.sin(ang) - 1) < 0.025 && Math.cos(ang) > -0.1 && Math.cos(ang) < 0.1) continue;
-      const dist = 96 + ((i * 19) % 18);
-      const th = 2.8 + ((i * 5) % 3);
-      const hedge = vtx(
-        MeshBuilder.CreateBox(`cs_hzHedge_${i}`, { width: 16.5, height: th, depth: 5.5 }, this.scene),
-        i % 3 === 0 ? "#4D5F3A" : i % 3 === 1 ? "#58663D" : "#455434",
+      const dist = 94 + ((i * 19) % 18);
+      const rad = 5.2 + ((i * 7) % 4) * 1.1;
+      const th = 3.2 + ((i * 5) % 3) * 0.9;
+      const olivePalette = ["#445A36", "#4E653B", "#3B502F", "#566B41"];
+      const clump = vtx(
+        MeshBuilder.CreateIcoSphere(`cs_hzClump_${i}`, { radius: rad, subdivisions: 2 }, this.scene),
+        olivePalette[i % olivePalette.length]!,
       );
-      hedge.position.set(Math.cos(ang) * dist, th * 0.32 - 0.2, Math.sin(ang) * dist);
-      hedge.rotation.y = ang + Math.PI * 0.5;
-      hzParts.push(hedge);
+      clump.scaling.set(1.38, th / (rad * 2), 0.92);
+      clump.position.set(Math.cos(ang) * dist, th * 0.24 - 0.15, Math.sin(ang) * dist);
+      clump.rotation.y = ang + 0.3;
+      hzParts.push(clump);
     }
     // Subtle distant rural utility poles receding alongside the farm lane into valley haze
     for (let pz = 38; pz <= 118; pz += 26) {

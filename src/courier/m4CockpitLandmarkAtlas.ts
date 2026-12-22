@@ -15,6 +15,7 @@ import {
   Scene,
   StandardMaterial,
 } from "@babylonjs/core";
+import type { NavGuidanceFrame } from "./m5/index.ts";
 
 export type M4AtlasRegionId =
   | "cab_cluster_gauges"
@@ -299,49 +300,188 @@ function paintConcreteSlabTile(
   ctx.restore();
 }
 
+function paintCabClusterTile(
+  ctx: CanvasRenderingContext2D,
+  odoKm = 14286,
+  gearLabel = "D3",
+  speedKmh = 52,
+): void {
+  ctx.save();
+  ctx.fillStyle = "#0B1218";
+  ctx.fillRect(0, 0, 512, 256);
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 8;
+  ctx.strokeRect(6, 6, 500, 244);
+
+  // Top blinker & headlight indicator row cleanly spaced with zero glyph overlap
+  ctx.fillStyle = "#22C55E";
+  ctx.font = "bold 24px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("◀", 112, 46);
+  ctx.fillText("▶", 400, 46);
+  ctx.fillStyle = "#38BDF8";
+  ctx.font = "bold 15px sans-serif";
+  ctx.fillText(`HEADLIGHT · ODO ${Math.max(0, Math.round(odoKm))}`, 256, 44);
+
+  const clampedSpd = Math.max(0, Math.min(120, speedKmh));
+  const spdDeg = 135 + (clampedSpd / 120) * 270;
+  const rpmNorm = Math.min(1, 0.14 + (clampedSpd / 110) * 0.72);
+  const rpmDeg = 135 + rpmNorm * 240;
+
+  paintDial(ctx, 130, 152, 84, "120", "km/h", spdDeg, "#38BDF8");
+  paintDial(ctx, 382, 152, 84, "6000", "RPM", rpmDeg, "#F97316");
+
+  ctx.fillStyle = "#111C28";
+  ctx.fillRect(218, 86, 76, 110);
+  ctx.strokeStyle = "#38BDF8";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(218, 86, 76, 110);
+  ctx.fillStyle = "#6FE6BC";
+  ctx.font = "bold 26px monospace";
+  ctx.fillText(gearLabel, 256, 122);
+  ctx.fillStyle = "#F8FAFC";
+  ctx.font = "bold 16px monospace";
+  ctx.fillText(`${Math.round(clampedSpd)}`, 256, 150);
+  ctx.fillStyle = "#94A3B8";
+  ctx.font = "bold 12px monospace";
+  ctx.fillText("FUEL 78%", 256, 180);
+  ctx.restore();
+}
+
+function paintLiveGpsTile(
+  ctx: CanvasRenderingContext2D,
+  guidance: NavGuidanceFrame | null,
+): void {
+  ctx.save();
+  ctx.translate(768, 256);
+  ctx.fillStyle = "#0F1E2E";
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Header bar
+  ctx.fillStyle = guidance?.isOffRoute ? "#451A03" : "#0B1622";
+  ctx.fillRect(0, 0, 256, 36);
+  ctx.fillStyle = guidance?.isOffRoute ? "#FCD34D" : "#F8FAFC";
+  ctx.font = "bold 16px sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText("花東配送 GPS", 12, 24);
+  if (guidance) {
+    const distTxt = guidance.nextManeuverDistanceM >= 1000
+      ? `${(guidance.nextManeuverDistanceM / 1000).toFixed(1)}km`
+      : `${Math.round(guidance.nextManeuverDistanceM)}m`;
+    ctx.fillStyle = guidance.tunnelRuleActive ? "#38BDF8" : guidance.isOffRoute ? "#FBBF24" : "#6FE6BC";
+    ctx.font = "bold 13px monospace";
+    ctx.textAlign = "right";
+    ctx.fillText(guidance.isOffRoute ? `偏離 ${Math.round(guidance.lateralDeviationM)}m` : distTxt, 244, 23);
+    ctx.textAlign = "left";
+  }
+
+  // Shortened schematic route viewport [y: 36..204] (strictly ABOVE #09131E legend footer!)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 36, 256, 168);
+  ctx.clip();
+  ctx.fillStyle = "#164E63";
+  ctx.fillRect(156, 36, 100, 168);
+  ctx.fillStyle = "#1E3A2F";
+  ctx.fillRect(0, 36, 156, 168);
+
+  // Base East-Taiwan highway corridor skeleton (`台9`, `台11`, `台30`)
+  ctx.strokeStyle = "#38BDF8";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(148, 42);
+  ctx.lineTo(140, 198);
+  ctx.stroke();
+  ctx.strokeStyle = "#FACC15";
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(64, 42);
+  ctx.lineTo(72, 198);
+  ctx.stroke();
+  ctx.strokeStyle = "#FB923C";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(68, 122);
+  ctx.lineTo(144, 144);
+  ctx.stroke();
+
+  if (guidance && guidance.minimapPolyline.length >= 2) {
+    // Active highlighted route polyline mapped strictly into y=[42..196]
+    const mapX = (nx: number) => 20 + Math.max(0, Math.min(1, nx)) * 216;
+    const mapY = (ny: number) => 44 + Math.max(0, Math.min(0.80, ny) / 0.80) * 150;
+    ctx.strokeStyle = guidance.isOffRoute ? "#F97316" : "#34D399";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    guidance.minimapPolyline.forEach((pt, idx) => {
+      const px = mapX(pt.x);
+      const py = mapY(pt.y);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+
+    // Upcoming destination stop pin
+    const lastPt = guidance.minimapPolyline[guidance.minimapPolyline.length - 1]!;
+    ctx.fillStyle = "#EF4444";
+    ctx.beginPath();
+    ctx.arc(mapX(lastPt.x), mapY(lastPt.y), 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#FFFFFF";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Live moving player directional triangle
+    const plx = mapX(guidance.minimapPlayerPoint.x);
+    const ply = mapY(guidance.minimapPlayerPoint.y);
+    ctx.fillStyle = "#22C55E";
+    ctx.beginPath();
+    ctx.moveTo(plx, ply - 10);
+    ctx.lineTo(plx + 9, ply + 7);
+    ctx.lineTo(plx - 9, ply + 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#ECFDF5";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = "#22C55E";
+    ctx.beginPath();
+    ctx.moveTo(142, 110);
+    ctx.lineTo(156, 134);
+    ctx.lineTo(128, 134);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Crisp dark legend footer bar separated cleanly from route lines
+  ctx.fillStyle = "#09131E";
+  ctx.fillRect(0, 206, 256, 50);
+  ctx.fillStyle = guidance?.tunnelRuleActive ? "#38BDF8" : "rgba(111,230,188,0.35)";
+  ctx.fillRect(0, 206, 256, 2);
+  ctx.font = "bold 13px monospace";
+  ctx.fillStyle = "#6FE6BC";
+  ctx.textAlign = "left";
+  ctx.fillText("台9 / 台11 / 台30", 12, 236);
+  if (guidance) {
+    ctx.fillStyle = "#CBD5E1";
+    ctx.font = "bold 11px monospace";
+    ctx.textAlign = "right";
+    const mins = Math.floor(guidance.etaSeconds / 60);
+    const secs = Math.floor(guidance.etaSeconds % 60);
+    ctx.fillText(`ETA ${mins}:${String(secs).padStart(2, "0")}`, 244, 235);
+    ctx.textAlign = "left";
+  }
+  ctx.restore();
+}
+
 function paintM4Atlas(tex: DynamicTexture): void {
   const ctx = tex.getContext() as CanvasRenderingContext2D;
   ctx.fillStyle = "#1E293B";
   ctx.fillRect(0, 0, TEX_W, TEX_H);
 
   // 1. LHD Cab Instrument Cluster [0..512, 0..256]
-  {
-    ctx.save();
-    ctx.fillStyle = "#0B1218";
-    ctx.fillRect(0, 0, 512, 256);
-    ctx.strokeStyle = "#334155";
-    ctx.lineWidth = 8;
-    ctx.strokeRect(6, 6, 500, 244);
-
-    // Top blinker & headlight indicator row cleanly spaced with zero glyph overlap
-    ctx.fillStyle = "#22C55E";
-    ctx.font = "bold 24px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("◀", 112, 46);
-    ctx.fillText("▶", 400, 46);
-    ctx.fillStyle = "#38BDF8";
-    ctx.font = "bold 15px sans-serif";
-    ctx.fillText("HEADLIGHT · ODO 14286", 256, 44);
-
-    paintDial(ctx, 130, 152, 84, "120", "km/h", 242, "#38BDF8");
-    paintDial(ctx, 382, 152, 84, "6000", "RPM", 205, "#F97316");
-
-    ctx.fillStyle = "#111C28";
-    ctx.fillRect(218, 86, 76, 110);
-    ctx.strokeStyle = "#38BDF8";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(218, 86, 76, 110);
-    ctx.fillStyle = "#6FE6BC";
-    ctx.font = "bold 26px monospace";
-    ctx.fillText("D3", 256, 122);
-    ctx.fillStyle = "#F8FAFC";
-    ctx.font = "bold 16px monospace";
-    ctx.fillText("52", 256, 150);
-    ctx.fillStyle = "#94A3B8";
-    ctx.font = "bold 12px monospace";
-    ctx.fillText("FUEL 78%", 256, 180);
-    ctx.restore();
-  }
+  paintCabClusterTile(ctx, 14286, "D3", 52);
 
   // 2. Steering Hub Emblem [512..768, 0..256]
   {
@@ -474,63 +614,8 @@ function paintM4Atlas(tex: DynamicTexture): void {
     ctx.restore();
   }
 
-  // 7. GPS Mini-Map (M5.0: clipped route viewport shortened so yellow 台9 never touches legend!) [768..1024, 256..512]
-  {
-    ctx.save();
-    ctx.translate(768, 256);
-    ctx.fillStyle = "#0F1E2E";
-    ctx.fillRect(0, 0, 256, 256);
-    // Header bar
-    ctx.fillStyle = "#0B1622";
-    ctx.fillRect(0, 0, 256, 36);
-    ctx.fillStyle = "#F8FAFC";
-    ctx.font = "bold 18px sans-serif";
-    ctx.fillText("花東配送 GPS", 14, 24);
-    // Shortened schematic route viewport [y: 36..206] (-34 px clearance above footer text!)
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 36, 256, 170);
-    ctx.clip();
-    ctx.fillStyle = "#164E63";
-    ctx.fillRect(156, 36, 100, 170);
-    ctx.fillStyle = "#1E3A2F";
-    ctx.fillRect(0, 36, 156, 170);
-    ctx.strokeStyle = "#38BDF8";
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.moveTo(148, 42);
-    ctx.lineTo(140, 200);
-    ctx.stroke();
-    ctx.strokeStyle = "#FACC15";
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.moveTo(64, 42);
-    ctx.lineTo(72, 200);
-    ctx.stroke();
-    ctx.strokeStyle = "#FB923C";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(68, 122);
-    ctx.lineTo(144, 144);
-    ctx.stroke();
-    ctx.fillStyle = "#22C55E";
-    ctx.beginPath();
-    ctx.moveTo(142, 110);
-    ctx.lineTo(156, 134);
-    ctx.lineTo(128, 134);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-    // Crisp dark legend footer bar separated cleanly from route lines
-    ctx.fillStyle = "#09131E";
-    ctx.fillRect(0, 206, 256, 50);
-    ctx.fillStyle = "rgba(111,230,188,0.35)";
-    ctx.fillRect(0, 206, 256, 2);
-    ctx.font = "bold 14px monospace";
-    ctx.fillStyle = "#6FE6BC";
-    ctx.fillText("台9 / 台11 / 台30", 14, 236);
-    ctx.restore();
-  }
+  // 7. GPS Mini-Map (M5.1: live moving-map route canvas strictly clipped above #09131E legend footer!) [768..1024, 256..512]
+  paintLiveGpsTile(ctx, null);
 
   // 8. Legacy Harbor Crane Red Truss (now solid steel red w/ subtle gusset panel seams) [0..512, 384..512]
   ctx.fillStyle = "#B92B27";
@@ -808,6 +893,10 @@ export class M4CockpitLandmarkAtlas {
   readonly texture: DynamicTexture;
   readonly material: StandardMaterial;
   private lastScooterSpeedInt = 0;
+  private lastOdoInt = 14286;
+  private lastClusterSpeedInt = 52;
+  private lastClusterGear = "D3";
+  private lastGpsKey = "";
 
   constructor(scene: Scene) {
     this.texture = new DynamicTexture("m4_cockpit_landmark_atlas_tex", { width: TEX_W, height: TEX_H }, scene, true);
@@ -842,6 +931,31 @@ export class M4CockpitLandmarkAtlas {
     this.lastScooterSpeedInt = rounded;
     const ctx = this.texture.getContext() as CanvasRenderingContext2D;
     paintScooterSpeedoTile(ctx, rounded);
+    this.texture.update(true);
+  }
+
+  /** M5.1/M5.2: Dynamically repaint 1P cab cluster ODO, gear & dial needles when changed. */
+  updateCabCluster(odoKm: number, gearLabel: string, speedKmh: number): void {
+    const odoInt = Math.max(0, Math.round(odoKm));
+    const spdInt = Math.max(0, Math.min(120, Math.round(speedKmh)));
+    if (odoInt === this.lastOdoInt && spdInt === this.lastClusterSpeedInt && gearLabel === this.lastClusterGear) return;
+    this.lastOdoInt = odoInt;
+    this.lastClusterSpeedInt = spdInt;
+    this.lastClusterGear = gearLabel;
+    const ctx = this.texture.getContext() as CanvasRenderingContext2D;
+    paintCabClusterTile(ctx, odoInt, gearLabel, spdInt);
+    this.texture.update(true);
+  }
+
+  /** M5.1: Dynamically repaint live 1P `花東配送 GPS` moving-map sub-rect clipped above footer legend. */
+  updateLiveGpsMiniMap(guidance: NavGuidanceFrame | null): void {
+    const key = guidance
+      ? `${Math.round(guidance.nextManeuverDistanceM / 5)}|${Math.round(guidance.minimapPlayerPoint.x * 100)}|${Math.round(guidance.minimapPlayerPoint.y * 100)}|${guidance.isOffRoute ? 1 : 0}|${guidance.tunnelRuleActive ? 1 : 0}|${guidance.nextWaypointId}`
+      : "idle";
+    if (key === this.lastGpsKey) return;
+    this.lastGpsKey = key;
+    const ctx = this.texture.getContext() as CanvasRenderingContext2D;
+    paintLiveGpsTile(ctx, guidance);
     this.texture.update(true);
   }
 

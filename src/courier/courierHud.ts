@@ -110,6 +110,16 @@ export interface CourierHudSnapshot {
   } | null;
   readonly cameraPerspectiveLabel?: "1P" | "3P";
   readonly wiperModeLabel?: string;
+  readonly navGuidance?: {
+    readonly highwayZh: string;
+    readonly nextManeuverDistanceM: number;
+    readonly distanceRemainingM: number;
+    readonly instructionZh: string;
+    readonly etaSeconds: number;
+    readonly isOffRoute: boolean;
+    readonly lateralDeviationM: number;
+    readonly tunnelRuleBannerZh: string | null;
+  } | null;
 }
 
 export interface CourierHudCallbacks {
@@ -139,6 +149,7 @@ export class CourierHud {
   private readonly root: HTMLDivElement;
   private readonly manifestEl: HTMLDivElement;
   private readonly parkingBannerEl: HTMLDivElement;
+  private readonly navPillEl: HTMLDivElement;
   private readonly drivingPillEl: HTMLDivElement;
   private readonly promptEl: HTMLDivElement;
   private readonly pdaEl: HTMLDivElement;
@@ -172,6 +183,15 @@ export class CourierHud {
       "padding:8px 18px;border-radius:999px;font-weight:700;font-size:13.5px;letter-spacing:0.3px;" +
       "box-shadow:0 6px 20px rgba(0,0,0,0.45);border:2px solid rgba(255,255,255,0.35);white-space:nowrap;";
     this.root.appendChild(this.parkingBannerEl);
+
+    this.navPillEl = document.createElement("div");
+    this.navPillEl.id = "courierNavPill";
+    this.navPillEl.style.cssText =
+      "position:fixed;top:56px;left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;" +
+      "padding:5px 14px;border-radius:999px;background:rgba(12,24,34,0.88);backdrop-filter:blur(8px);" +
+      "border:1.5px solid rgba(74,211,164,0.52);color:#e2e8f0;font-size:12px;font-weight:600;" +
+      "box-shadow:0 4px 16px rgba(0,0,0,0.38);white-space:nowrap;z-index:43;";
+    this.root.appendChild(this.navPillEl);
 
     this.drivingPillEl = document.createElement("div");
     this.drivingPillEl.id = "courierDrivingPill";
@@ -347,6 +367,31 @@ export class CourierHud {
       }
     } else {
       this.parkingBannerEl.style.display = "none";
+    }
+
+    // 2b. M5.1 Compact Turn-by-Turn Nav Pill (only shown while driving/navigating & no modal open!)
+    const ng = s.navGuidance;
+    if (!modalOpen && ng && s.phase === "in_cab") {
+      const distStr = ng.nextManeuverDistanceM >= 1000
+        ? `${(ng.nextManeuverDistanceM / 1000).toFixed(1)} km`
+        : `${Math.round(ng.nextManeuverDistanceM)} m`;
+      const etaM = Math.floor(ng.etaSeconds / 60);
+      const etaS = Math.floor(ng.etaSeconds % 60);
+      const bannerVisible = this.parkingBannerEl.style.display !== "none";
+      this.navPillEl.style.top = bannerVisible ? "58px" : "14px";
+      this.navPillEl.style.display = "flex";
+      this.navPillEl.style.borderColor = ng.isOffRoute
+        ? "rgba(251,146,60,0.85)"
+        : ng.tunnelRuleBannerZh
+          ? "rgba(56,189,248,0.82)"
+          : "rgba(74,211,164,0.52)";
+      const badge = ng.isOffRoute
+        ? `<span style="background:#c2410c;color:#fff;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:800;">偏離 ${Math.round(ng.lateralDeviationM)}m · 重算中</span>`
+        : `<span style="background:#0f766e;color:#ecfdf5;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:800;">${ng.highwayZh}</span>`;
+      const extra = ng.tunnelRuleBannerZh ? `<span style="color:#7dd3fc;font-size:11px;">｜${ng.tunnelRuleBannerZh}</span>` : "";
+      this.navPillEl.innerHTML = `${badge}<b style="color:#6fe6bc;font-variant-numeric:tabular-nums;">${distStr}</b><span>${ng.instructionZh}</span><span style="color:#94a3b8;font-size:11px;font-variant-numeric:tabular-nums;">ETA ${etaM}:${String(etaS).padStart(2, "0")}</span>${extra}`;
+    } else {
+      this.navPillEl.style.display = "none";
     }
 
     // 3. Compact Bottom-Center Driving Mini-HUD Pill (shows dual-zone reefer telemetry & safety locks!)
