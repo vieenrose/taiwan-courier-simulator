@@ -327,19 +327,19 @@ function paintM4Atlas(tex: DynamicTexture): void {
     paintDial(ctx, 382, 152, 84, "6000", "RPM", 205, "#F97316");
 
     ctx.fillStyle = "#111C28";
-    ctx.fillRect(218, 96, 76, 114);
+    ctx.fillRect(218, 86, 76, 110);
     ctx.strokeStyle = "#38BDF8";
     ctx.lineWidth = 2;
-    ctx.strokeRect(218, 96, 76, 114);
+    ctx.strokeRect(218, 86, 76, 110);
     ctx.fillStyle = "#6FE6BC";
     ctx.font = "bold 26px monospace";
-    ctx.fillText("D3", 256, 132);
+    ctx.fillText("D3", 256, 122);
     ctx.fillStyle = "#F8FAFC";
     ctx.font = "bold 16px monospace";
-    ctx.fillText("52", 256, 162);
+    ctx.fillText("52", 256, 150);
     ctx.fillStyle = "#94A3B8";
     ctx.font = "bold 12px monospace";
-    ctx.fillText("FUEL 78%", 256, 192);
+    ctx.fillText("FUEL 78%", 256, 180);
     ctx.restore();
   }
 
@@ -380,75 +380,155 @@ function paintM4Atlas(tex: DynamicTexture): void {
   ctx.fillStyle = "#3B4450";
   ctx.fillRect(0, 304, 256, 18);
 
-  // 5. Cab dash grain [256..512, 256..384]
-  ctx.fillStyle = "#2A323B";
-  ctx.fillRect(256, 256, 256, 128);
-  for (let i = 0; i < 320; i++) {
-    ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.035)" : "rgba(0,0,0,0.08)";
-    ctx.fillRect(256 + ((i * 37) % 254), 256 + ((i * 53) % 126), 4, 2);
+  // 5. Cab dash grain (M5.0: fine multi-tone leatherette micro-grain + subtle bevel highlight) [256..512, 256..384]
+  {
+    ctx.fillStyle = "#2A323B";
+    ctx.fillRect(256, 256, 256, 128);
+    let gs = 19013;
+    const gr = () => {
+      gs = (gs * 1664525 + 1013904223) >>> 0;
+      return gs / 0xffffffff;
+    };
+    for (let i = 0; i < 950; i++) {
+      const gx = 256 + gr() * 253;
+      const gy = 256 + gr() * 125;
+      const gw = 1.5 + gr() * 2.5;
+      const gh = 1.0 + gr() * 1.5;
+      ctx.fillStyle =
+        i % 3 === 0
+          ? "rgba(226,232,240,0.055)"
+          : i % 3 === 1
+            ? "rgba(15,23,42,0.10)"
+            : "rgba(100,116,139,0.05)";
+      ctx.fillRect(gx, gy, gw, gh);
+    }
+    ctx.fillStyle = "#434F5C";
+    ctx.fillRect(256, 256, 256, 7);
+    ctx.fillStyle = "rgba(15,23,42,0.28)";
+    ctx.fillRect(256, 376, 256, 8);
   }
-  ctx.fillStyle = "#3B4652";
-  ctx.fillRect(256, 256, 256, 10);
 
-  // 6. Mirror housing + reflective sky-silver glass [512..768, 256..384]
+  // 6. Mirror housing + reflective sky/horizon/building banding glass [512..768, 256..384]
   {
     ctx.save();
     ctx.translate(512, 256);
     ctx.fillStyle = "#1C242C";
     ctx.fillRect(0, 0, 256, 128);
-    const mg = ctx.createLinearGradient(0, 0, 256, 128);
-    mg.addColorStop(0, "#CBE4F6");
-    mg.addColorStop(0.55, "#8AB4D0");
-    mg.addColorStop(1, "#4E6F88");
-    ctx.fillStyle = mg;
-    ctx.fillRect(14, 14, 228, 100);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(14, 14, 228, 100);
+    ctx.clip();
+    // Upper sky reflection gradient
+    const skyG = ctx.createLinearGradient(0, 14, 0, 74);
+    skyG.addColorStop(0, "#B7D6EE");
+    skyG.addColorStop(0.65, "#DDEBF5");
+    skyG.addColorStop(1, "#9AB6CC");
+    ctx.fillStyle = skyG;
+    ctx.fillRect(14, 14, 228, 56);
+    // Subtle distant coastal mountain & town building silhouettes along horizon
+    ctx.fillStyle = "#6E8596";
+    ctx.beginPath();
+    ctx.moveTo(14, 70);
+    ctx.lineTo(48, 56);
+    ctx.lineTo(94, 62);
+    ctx.lineTo(138, 50);
+    ctx.lineTo(188, 60);
+    ctx.lineTo(242, 54);
+    ctx.lineTo(242, 74);
+    ctx.lineTo(14, 74);
+    ctx.closePath();
+    ctx.fill();
+    // Low shophouse roofline blocks
+    ctx.fillStyle = "#526575";
+    ctx.fillRect(28, 58, 26, 16);
+    ctx.fillRect(62, 52, 20, 22);
+    ctx.fillRect(156, 56, 28, 18);
+    ctx.fillRect(194, 50, 24, 24);
+    // Lower road & curb reflection band
+    const rdG = ctx.createLinearGradient(0, 70, 0, 114);
+    rdG.addColorStop(0, "#5C6B78");
+    rdG.addColorStop(1, "#37444F");
+    ctx.fillStyle = rdG;
+    ctx.fillRect(14, 70, 228, 44);
+    // Faint converging road shoulder streak + diagonal glass sheen
+    ctx.strokeStyle = "rgba(226,232,240,0.34)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(120, 70);
+    ctx.lineTo(74, 114);
+    ctx.moveTo(192, 70);
+    ctx.lineTo(222, 114);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.16)";
+    ctx.beginPath();
+    ctx.moveTo(42, 14);
+    ctx.lineTo(86, 14);
+    ctx.lineTo(38, 114);
+    ctx.lineTo(14, 114);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
     ctx.strokeStyle = "#CBD5E1";
     ctx.lineWidth = 6;
     ctx.strokeRect(10, 10, 236, 108);
     ctx.restore();
   }
 
-  // 7. GPS Mini-Map [768..1024, 256..512]
+  // 7. GPS Mini-Map (M5.0: clipped route viewport shortened so yellow 台9 never touches legend!) [768..1024, 256..512]
   {
     ctx.save();
     ctx.translate(768, 256);
     ctx.fillStyle = "#0F1E2E";
     ctx.fillRect(0, 0, 256, 256);
+    // Header bar
+    ctx.fillStyle = "#0B1622";
+    ctx.fillRect(0, 0, 256, 36);
+    ctx.fillStyle = "#F8FAFC";
+    ctx.font = "bold 18px sans-serif";
+    ctx.fillText("花東配送 GPS", 14, 24);
+    // Shortened schematic route viewport [y: 36..206] (-34 px clearance above footer text!)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 36, 256, 170);
+    ctx.clip();
     ctx.fillStyle = "#164E63";
-    ctx.fillRect(156, 0, 100, 256);
+    ctx.fillRect(156, 36, 100, 170);
     ctx.fillStyle = "#1E3A2F";
-    ctx.fillRect(0, 0, 156, 256);
+    ctx.fillRect(0, 36, 156, 170);
     ctx.strokeStyle = "#38BDF8";
     ctx.lineWidth = 7;
     ctx.beginPath();
-    ctx.moveTo(148, 20);
-    ctx.lineTo(140, 240);
+    ctx.moveTo(148, 42);
+    ctx.lineTo(140, 200);
     ctx.stroke();
     ctx.strokeStyle = "#FACC15";
     ctx.lineWidth = 7;
     ctx.beginPath();
-    ctx.moveTo(64, 20);
-    ctx.lineTo(72, 240);
+    ctx.moveTo(64, 42);
+    ctx.lineTo(72, 200);
     ctx.stroke();
     ctx.strokeStyle = "#FB923C";
     ctx.lineWidth = 5;
     ctx.beginPath();
-    ctx.moveTo(68, 130);
-    ctx.lineTo(144, 152);
+    ctx.moveTo(68, 122);
+    ctx.lineTo(144, 144);
     ctx.stroke();
     ctx.fillStyle = "#22C55E";
     ctx.beginPath();
-    ctx.moveTo(142, 118);
-    ctx.lineTo(156, 142);
-    ctx.lineTo(128, 142);
+    ctx.moveTo(142, 110);
+    ctx.lineTo(156, 134);
+    ctx.lineTo(128, 134);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = "#F8FAFC";
-    ctx.font = "bold 18px sans-serif";
-    ctx.fillText("花東配送 GPS", 14, 28);
+    ctx.restore();
+    // Crisp dark legend footer bar separated cleanly from route lines
+    ctx.fillStyle = "#09131E";
+    ctx.fillRect(0, 206, 256, 50);
+    ctx.fillStyle = "rgba(111,230,188,0.35)";
+    ctx.fillRect(0, 206, 256, 2);
     ctx.font = "bold 14px monospace";
     ctx.fillStyle = "#6FE6BC";
-    ctx.fillText("台9 / 台11 / 台30", 14, 240);
+    ctx.fillText("台9 / 台11 / 台30", 14, 236);
     ctx.restore();
   }
 
@@ -491,9 +571,17 @@ function paintM4Atlas(tex: DynamicTexture): void {
     ctx.restore();
   }
 
-  // 13. Legacy Paddy tile [256..512, 768..1024]
-  ctx.fillStyle = "#9BA644";
+  // 13. Unused legacy paddy slot -> M5.0 warm sodium-amber streetlamp bulb swatch (`#ffb347`) [256..512, 768..1024]
+  ctx.fillStyle = "#FFB347";
   ctx.fillRect(256, 768, 256, 256);
+  {
+    const bg = ctx.createRadialGradient(384, 896, 12, 384, 896, 120);
+    bg.addColorStop(0, "#FFE4A3");
+    bg.addColorStop(0.55, "#FFB347");
+    bg.addColorStop(1, "#E88B28");
+    ctx.fillStyle = bg;
+    ctx.fillRect(256, 768, 256, 256);
+  }
 
   // 14. 池上奉茶樹 Pastoral Sign [512..768, 768..1024]
   {
@@ -542,8 +630,51 @@ function paintM4Atlas(tex: DynamicTexture): void {
     ctx.restore();
   }
 
-  // 16. M4.4 Weathered Concrete Harbor Apron w/ Yellow Safety Edge [1024..1536, 0..512]
+  // 16. M4.4/M5.0 Weathered Concrete Harbor Apron w/ Safety Edge, Unloading-Bay Stripes & Wet Puddles [1024..1536, 0..512]
   paintConcreteSlabTile(ctx, 1024, 0, 512, 512, "#959FA8", true, false);
+  {
+    ctx.save();
+    ctx.translate(1024, 0);
+    // Subtle wet-concrete rainwater/ice-melt puddles reflecting cool coastal sky
+    const puddles: readonly [number, number, number, number][] = [
+      [148, 178, 72, 34],
+      [356, 290, 92, 42],
+      [252, 396, 68, 26],
+      [410, 128, 56, 28],
+    ];
+    for (const [px, py, rx, ry] of puddles) {
+      const pg = ctx.createRadialGradient(px, py, 6, px, py, rx);
+      pg.addColorStop(0, "rgba(38,56,74,0.34)");
+      pg.addColorStop(0.65, "rgba(56,82,104,0.22)");
+      pg.addColorStop(1, "rgba(56,82,104,0)");
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.scale(1, ry / rx);
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      // Subtle specular sky glint inside puddle
+      ctx.fillStyle = "rgba(214,234,248,0.16)";
+      ctx.beginPath();
+      ctx.arc(-rx * 0.2, -rx * 0.16, rx * 0.36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    // Painted white unloading-bay stripes framing apron zone
+    ctx.strokeStyle = "rgba(241,245,249,0.78)";
+    ctx.lineWidth = 7;
+    ctx.strokeRect(112, 138, 176, 148);
+    ctx.setLineDash([18, 14]);
+    ctx.strokeRect(306, 152, 154, 184);
+    ctx.setLineDash([]);
+    // White bay tick bars along apron
+    ctx.fillStyle = "rgba(241,245,249,0.68)";
+    for (let bx = 132; bx < 280; bx += 32) {
+      ctx.fillRect(bx, 138, 12, 18);
+    }
+    ctx.restore();
+  }
 
   // 17. M4.4 Realistic Terraced Golden-Green Rice Paddies w/ Dirt Bunds (`田埂`) [1536..2048, 0..512]
   {

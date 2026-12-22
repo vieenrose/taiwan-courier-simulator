@@ -113,17 +113,12 @@ function drawLockerBank(
       const y = r * ch;
 
       if (openSlotLabel && label === openSlotLabel) {
-        // M4.0: Do NOT paint a duplicate closed door for the currently open cubby!
-        ctx.fillStyle = "#E2E8F0";
+        // M5.0: Leave recessed cavity blank for the real in-place 3D open M19 cubby! (NO flat [已開門] duplicate!)
+        ctx.fillStyle = "#CBD5E1";
         ctx.fillRect(x + 3, y + 3, cw - 6, ch - 6);
-        ctx.strokeStyle = "#94A3B8";
+        ctx.strokeStyle = "#64748B";
         ctx.lineWidth = 4;
         ctx.strokeRect(x + 3, y + 3, cw - 6, ch - 6);
-        ctx.fillStyle = "#64748B";
-        ctx.font = "bold 18px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("已開門", x + cw * 0.5, y + ch * 0.5);
         continue;
       }
 
@@ -207,21 +202,21 @@ function paintM3WorldAtlas(tex: DynamicTexture): void {
     ctx.restore();
   }
 
-  // 2. Active Locker Door Label `M19` [0..256, 192..256] (aspect-compensated for 0.62x0.42 door!)
+  // 2. Active Locker Door Label `M19` [0..256, 192..256] (M5.0: matching blue `#0284C7` M-bank tag!)
   {
     ctx.save();
     ctx.translate(0, 192);
-    ctx.fillStyle = "#FAF7F0";
+    ctx.fillStyle = "#F7F4EE";
     ctx.fillRect(0, 0, 256, 64);
-    ctx.strokeStyle = "#F06423";
+    ctx.strokeStyle = "#0284C7";
     ctx.lineWidth = 6;
     ctx.strokeRect(3, 3, 250, 58);
-    ctx.fillStyle = "#F06423";
+    ctx.fillStyle = "#0284C7";
     ctx.fillRect(14, 10, 178, 44);
     ctx.save();
     ctx.translate(103, 33);
-    // Canvas strip is 4:1 while door mesh is 1.48:1 -> scale X by 2.4x so glyphs read 1:1 natural!
-    ctx.scale(2.4, 1.0);
+    // Canvas strip is 4:1 while door mesh is ~1.15:1 -> scale X naturally so glyphs stay crisp!
+    ctx.scale(2.0, 1.0);
     ctx.fillStyle = "#FFFFFF";
     ctx.font = "bold 30px monospace";
     ctx.textAlign = "center";

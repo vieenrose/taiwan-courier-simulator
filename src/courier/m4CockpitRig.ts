@@ -112,47 +112,86 @@ export class M4CockpitRig {
     this.atlas.applyUv(dash, "cab_dash_grain");
     cabParts.push(dash);
 
-    // Upper instrument binnacle hood over gauge dials (raised +3 cm so HEADLIGHT · ODO 14286 reads 100% unclipped!)
+    // Upper instrument binnacle hood over gauge dials (raised cleanly so HEADLIGHT · ODO 14286 reads 100% unclipped!)
     const hood = MeshBuilder.CreateBox("m4_hood", { width: 0.56, height: 0.042, depth: 0.15 }, scene);
-    hood.position.set(0.0, -0.022, 0.55);
+    hood.position.set(0.0, 0.004, 0.55);
     this.atlas.applyUv(hood, "cab_dash_grain");
     cabParts.push(hood);
+    // M5.0: 1-segment chamfer bevel strips & rubber trim framing the binnacle hood
+    const hoodFrontBevel = MeshBuilder.CreateBox("m4_hoodBevelF", { width: 0.56, height: 0.022, depth: 0.026 }, scene);
+    hoodFrontBevel.position.set(0.0, -0.010, 0.478);
+    hoodFrontBevel.rotation.x = 0.68;
+    this.atlas.applyUv(hoodFrontBevel, "wiper_trim");
+    cabParts.push(hoodFrontBevel);
+    for (const sx of [-1, 1] as const) {
+      const sideBevel = MeshBuilder.CreateBox(`m4_hoodBevelS_${sx}`, { width: 0.028, height: 0.085, depth: 0.15 }, scene);
+      sideBevel.position.set(sx * 0.282, -0.030, 0.55);
+      sideBevel.rotation.z = sx * -0.45;
+      this.atlas.applyUv(sideBevel, "cab_dash_grain");
+      cabParts.push(sideBevel);
+      const sideCheek = MeshBuilder.CreateBox(`m4_hoodCheek_${sx}`, { width: 0.022, height: 0.16, depth: 0.12 }, scene);
+      sideCheek.position.set(sx * 0.252, -0.124, 0.535);
+      this.atlas.applyUv(sideCheek, "wiper_trim");
+      cabParts.push(sideCheek);
+    }
 
-    // Backlit LHD instrument cluster (`km/h`, `RPM`, `D3`, signals) — proud of dash & clearly below hood!
+    // Backlit LHD instrument cluster (`km/h`, `RPM`, `D3`, signals) — raised cleanly above steering wheel rim!
     const cluster = MeshBuilder.CreateBox("m4_cluster", { width: 0.46, height: 0.19, depth: 0.03 }, scene);
-    cluster.position.set(0.0, -0.168, 0.49);
+    cluster.position.set(0.0, -0.130, 0.49);
     cluster.rotation.x = 0.05;
     this.atlas.applyUvFrontZ(cluster, "cab_cluster_gauges", 0.46, 0.19);
     cabParts.push(cluster);
 
     // Mini East-Taiwan GPS navigation screen on center console — proud of dash!
     const gps = MeshBuilder.CreateBox("m4_gps", { width: 0.28, height: 0.19, depth: 0.03 }, scene);
-    gps.position.set(0.45, -0.162, 0.495);
+    gps.position.set(0.45, -0.152, 0.495);
     gps.rotation.x = 0.05;
     gps.rotation.y = -0.18;
     this.atlas.applyUvFrontZ(gps, "gps_mini_map", 0.28, 0.19);
     cabParts.push(gps);
 
-    // Left & right raked A-pillars framing the windshield
-    const pillarL = MeshBuilder.CreateBox("m4_aPilL", { width: 0.095, height: 0.88, depth: 0.11 }, scene);
-    pillarL.position.set(-0.46, 0.14, 0.68);
-    pillarL.rotation.x = -0.34;
-    pillarL.rotation.z = -0.09;
+    // M5.0: Tucked inner A-pillar trim strictly inside exterior `cv_aPillar` (ZERO protruding black triangle!)
+    const pillarL = MeshBuilder.CreateBox("m4_aPilL", { width: 0.044, height: 0.68, depth: 0.042 }, scene);
+    pillarL.position.set(-0.34, 0.03, 0.72);
+    pillarL.rotation.x = -0.55;
+    pillarL.rotation.z = -0.06;
     this.atlas.applyUv(pillarL, "cab_dash_grain");
     cabParts.push(pillarL);
+    // Dark rubber windshield gasket + 1-segment inner chamfer along left A-pillar
+    const gasketL = MeshBuilder.CreateBox("m4_gasketL", { width: 0.018, height: 0.66, depth: 0.020 }, scene);
+    gasketL.position.set(-0.312, 0.03, 0.725);
+    gasketL.rotation.x = -0.55;
+    gasketL.rotation.z = -0.06;
+    this.atlas.applyUv(gasketL, "wiper_trim");
+    cabParts.push(gasketL);
 
-    const pillarR = MeshBuilder.CreateBox("m4_aPilR", { width: 0.095, height: 0.88, depth: 0.11 }, scene);
-    pillarR.position.set(1.16, 0.14, 0.68);
-    pillarR.rotation.x = -0.34;
-    pillarR.rotation.z = 0.09;
+    const pillarR = MeshBuilder.CreateBox("m4_aPilR", { width: 0.044, height: 0.68, depth: 0.042 }, scene);
+    pillarR.position.set(1.10, 0.03, 0.72);
+    pillarR.rotation.x = -0.55;
+    pillarR.rotation.z = 0.06;
     this.atlas.applyUv(pillarR, "cab_dash_grain");
     cabParts.push(pillarR);
+    const gasketR = MeshBuilder.CreateBox("m4_gasketR", { width: 0.018, height: 0.66, depth: 0.020 }, scene);
+    gasketR.position.set(1.072, 0.03, 0.725);
+    gasketR.rotation.x = -0.55;
+    gasketR.rotation.z = 0.06;
+    this.atlas.applyUv(gasketR, "wiper_trim");
+    cabParts.push(gasketR);
 
-    // Upper windshield sun-visor header strip
-    const header = MeshBuilder.CreateBox("m4_header", { width: 1.76, height: 0.14, depth: 0.20 }, scene);
-    header.position.set(0.35, 0.48, 0.54);
+    // Upper windshield sun-visor header strip + rubber top gasket trim (strictly inside outer cab width!)
+    const header = MeshBuilder.CreateBox("m4_header", { width: 1.44, height: 0.08, depth: 0.12 }, scene);
+    header.position.set(0.38, 0.365, 0.66);
     this.atlas.applyUv(header, "cab_dash_grain");
     cabParts.push(header);
+    const gasketTop = MeshBuilder.CreateBox("m4_gasketTop", { width: 1.38, height: 0.020, depth: 0.022 }, scene);
+    gasketTop.position.set(0.38, 0.322, 0.71);
+    this.atlas.applyUv(gasketTop, "wiper_trim");
+    cabParts.push(gasketTop);
+    const dashLip = MeshBuilder.CreateBox("m4_dashLip", { width: 1.70, height: 0.022, depth: 0.032 }, scene);
+    dashLip.position.set(0.32, -0.182, 0.525);
+    dashLip.rotation.x = 0.58;
+    this.atlas.applyUv(dashLip, "wiper_trim");
+    cabParts.push(dashLip);
 
     // Left outer wing-mirror housing shell framing the live RTT glass
     const mirShell = MeshBuilder.CreateBox("m4_mirShell", { width: 0.28, height: 0.16, depth: 0.05 }, scene);
@@ -172,11 +211,11 @@ export class M4CockpitRig {
     cabShell.parent = this.cab1pRoot;
     cabShell.isPickable = false;
 
-    // Articulated LHD steering wheel (14.5:1 ratio, clamped ±420°)
+    // Articulated LHD steering wheel (14.5:1 ratio, clamped ±420°; M5.0: lowered cleanly below D3/52!)
     this.steeringWheelPivot = new TransformNode("m4_steeringWheelPivot", scene);
     this.steeringWheelPivot.parent = this.cab1pRoot;
-    this.steeringWheelPivot.position.set(0.0, -0.25, 0.42);
-    this.steeringWheelPivot.rotation.x = -0.38;
+    this.steeringWheelPivot.position.set(0.0, -0.356, 0.42);
+    this.steeringWheelPivot.rotation.x = -0.44;
     const swParts: Mesh[] = [];
     const rim = MeshBuilder.CreateTorus("m4_swRim", { diameter: 0.34, thickness: 0.034, tessellation: 24 }, scene);
     rim.rotation.x = Math.PI / 2;
@@ -336,10 +375,45 @@ export class M4CockpitRig {
     this.scooterHandlePivot.position.set(0.0, -0.34, 0.56);
 
     const scParts: Mesh[] = [];
-    const scCowl = MeshBuilder.CreateBox("m4_scCowl", { width: 0.42, height: 0.18, depth: 0.18 }, scene);
+    // M5.0: Tapered/chamfered LCD central fairing shroud (+24 tris inside existing T0 mesh, 0 extra draws!)
+    const scCowl = MeshBuilder.CreateBox("m4_scCowl", { width: 0.40, height: 0.17, depth: 0.17 }, scene);
+    {
+      const pos = scCowl.getVerticesData("position");
+      if (pos) {
+        for (let i = 0; i < pos.length; i += 3) {
+          const x = pos[i]!;
+          const y = pos[i + 1]!;
+          const z = pos[i + 2]!;
+          // Taper upper crown narrower and rake top slightly toward rider for sleek scooter fairing
+          if (y > 0) {
+            pos[i] = x * 0.78;
+            pos[i + 2] = z * 0.86;
+          }
+          if (z > 0) {
+            pos[i] = pos[i]! * 0.84;
+          }
+        }
+        scCowl.setVerticesData("position", pos);
+        scCowl.createNormals(false);
+      }
+    }
     scCowl.position.set(0, 0.0, 0.04);
     this.atlas.applyUv(scCowl, "cab_dash_grain");
     scParts.push(scCowl);
+    // Chamfered brow visor lip & sculpted side winglet cheeks framing the LCD screen
+    const scVisor = MeshBuilder.CreateBox("m4_scVisor", { width: 0.28, height: 0.022, depth: 0.09 }, scene);
+    scVisor.position.set(0, 0.092, 0.015);
+    scVisor.rotation.x = 0.34;
+    this.atlas.applyUv(scVisor, "wiper_trim");
+    scParts.push(scVisor);
+    for (const sx of [-1, 1] as const) {
+      const cheek = MeshBuilder.CreateBox(`m4_scCheek_${sx}`, { width: 0.055, height: 0.13, depth: 0.12 }, scene);
+      cheek.position.set(sx * 0.19, -0.01, 0.02);
+      cheek.rotation.z = sx * 0.34;
+      cheek.rotation.y = sx * -0.22;
+      this.atlas.applyUv(cheek, "cab_dash_grain");
+      scParts.push(cheek);
+    }
     const scLcd = MeshBuilder.CreateBox("m4_scLcd", { width: 0.26, height: 0.15, depth: 0.03 }, scene);
     scLcd.position.set(0, 0.03, -0.045);
     scLcd.rotation.x = 0.36;

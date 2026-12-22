@@ -1387,6 +1387,43 @@ export class CourierManager {
     return this.mataanBarrier;
   }
 
+  /** M5.0: Sync top-left manifest header & active stop rows cleanly to a landmark or CVS showcase zone. */
+  syncManifestToZone(zoneId: LandmarkZoneId | "cvs_guangfu"): void {
+    if (zoneId === "chishang_paddies") {
+      this.missionTitleZh = "台9 縱谷池上稻浪農產專線";
+      this.customHudStops = [
+        { stopId: "LM-CS-01", townZh: "池上", nameZh: "池上稻浪・奉茶樹農產集貨點" },
+        { stopId: "LM-CS-02", townZh: "池上", nameZh: "池上復興農會穀倉營業所" },
+        { stopId: "LM-CS-03", townZh: "關山", nameZh: "關山台9線米倉轉運站" },
+      ];
+      this.activeStopIndex = 0;
+    } else if (zoneId === "chenggong_harbor") {
+      this.missionTitleZh = "台11 成功漁港鮮魚冷鏈專線";
+      this.customHudStops = [
+        { stopId: "LM-CG-01", townZh: "成功", nameZh: "成功漁港鏢旗魚拍賣低溫場 (-18°C)" },
+        { stopId: "LM-CG-02", townZh: "成功", nameZh: "成功台11線水產冷鏈營業所" },
+        { stopId: "LM-CG-03", townZh: "東河", nameZh: "東河橋北端冷藏便利通" },
+      ];
+      this.activeStopIndex = 0;
+    } else if (zoneId === "hualien_port") {
+      this.missionTitleZh = "花蓮港碼頭貨櫃聯運調度";
+      this.customHudStops = [
+        { stopId: "LM-HP-01", townZh: "花蓮", nameZh: "花蓮港貨櫃碼頭・紅燈塔" },
+        { stopId: "LM-HP-02", townZh: "花蓮", nameZh: "美崙海鷗航運 GULL 調度站" },
+        { stopId: "LM-HP-03", townZh: "花蓮", nameZh: "花蓮山貓聯合營業所" },
+      ];
+      this.activeStopIndex = 0;
+    } else if (zoneId === "cvs_guangfu") {
+      this.customHudStops = null;
+      this.missionTitleZh = "晨間掃街路線";
+      const cvsIdx = this.stops.findIndex((s) => s.archetype === "cvs");
+      if (cvsIdx >= 0) {
+        this.activeStopIndex = cvsIdx;
+      }
+    }
+    this.renderHud();
+  }
+
   activateMissionM2(missionId: EastTaiwanMissionIdM2, seed = 20261222): EastTaiwanMissionPlanM2 {
     const plan = generateEastTaiwanMissionM2(missionId, seed);
     this.activeMissionIdM2 = missionId;
@@ -1918,6 +1955,17 @@ export class CourierManager {
           this.ensureM4World()?.setClockAndWeather(clockMinutes, weatherKind, inTunnel) ?? null,
         getDiurnalSample: () => this.ensureM4World()?.lastSample ?? null,
         diurnalNightEmissiveActive: () => (this.ensureM4World()?.lastSample.emissiveAutoFactor ?? 0) >= 0.9,
+        getHualienBeaconStatus: () => this.ensureM4World()?.getHualienBeaconStatus() ?? { visible: false, flareEnabled: false, emissiveAutoFactor: 0, activeAtDusk: false },
+        syncManifestToZone: (zoneId: LandmarkZoneId | "cvs_guangfu") => this.syncManifestToZone(zoneId),
+        getManifestSummary: () => {
+          const rows = this.customHudStops ?? this.stops;
+          return {
+            missionTitleZh: this.missionTitleZh,
+            activeStopIndex: this.activeStopIndex,
+            activeStop: rows[this.activeStopIndex] ?? null,
+            rowsCount: rows.length,
+          };
+        },
         setHandoffStage: (stage: HandoffStage) => {
           this.handoffStage = stage;
         },
@@ -1980,6 +2028,7 @@ export class CourierManager {
           this.truck.yaw = yawRad;
           this.truck.tractorRoot.position.set(lx, ly + 0.12, lz);
           this.truck.tractorRoot.rotation.set(0, yawRad, 0);
+          this.syncManifestToZone(id);
           return { center: spec.centerXZ, truck: { x: lx, y: ly, z: lz }, spec };
         },
         getNpcInteractions: () => this.ensureM4World()?.lastNpcStates ?? [],
@@ -2183,8 +2232,9 @@ export class CourierManager {
           if (lum < foliageMinLitLuma) foliageMinLitLuma = lum;
         }
         if (foliageMinLitLuma === 1) foliageMinLitLuma = 0;
-        // 8. M4.0: Literal open cubby door label matches live PDA toast & zero duplicate closed M19
+        // 8. M4.0/M5.0: Literal open cubby door label matches live PDA toast & zero duplicate closed M19
         let openLockerDoorLabelMatchesToast = false;
+        let singleInPlaceLockerM19SlotCount = 0;
         const pdaToast = `${this.overflowPromptZh ?? ""} ${document.getElementById("courierPdaHud")?.textContent ?? ""}`;
         const toastMatch = pdaToast.match(/M\d{2}/);
         const toastLabel = toastMatch ? toastMatch[0] : "M19";
@@ -2195,6 +2245,8 @@ export class CourierManager {
           if (openLbl === toastLabel && !closedLbls.includes(toastLabel)) {
             openLockerDoorLabelMatchesToast = true;
           }
+          const inPlaceCnt = Number(v.root.metadata?.singleInPlaceLockerM19SlotCount ?? 0);
+          singleInPlaceLockerM19SlotCount += inPlaceCnt;
         }
         // 9. M4.0: CVS visible parked scooters & entrance pedestrian in active camera frustum
         const ls = this.ensureLivingStreetscape();
@@ -2240,6 +2292,7 @@ export class CourierManager {
           pedestrianFigureCount: ls?.pedestrians.length ?? 0,
           ambientTrafficMinPlayerClearanceM: ls?.minTrafficClearanceM(this.truck.x, this.truck.z) ?? 999,
           openLockerDoorLabelMatchesToast,
+          singleInPlaceLockerM19SlotCount,
           cvsVisibleScooterAndPedestrianInFrustum,
           oncomingTrafficHeroDistanceM,
         };

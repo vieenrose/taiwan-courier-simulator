@@ -170,6 +170,10 @@ export class M4WorldImmersionSystem {
   private chishangTractorMesh: Mesh | null = null;
   private chishangTractorBase = { x: 0, y: 0, z: 0 };
   private tractorPhase = 0;
+  private hualienBeaconMesh: Mesh | null = null;
+  private hualienBeaconFlareMesh: Mesh | null = null;
+  private baseFoliageAlbedo: Color3 | null = null;
+  private baseBillboardAlbedo: Color3 | null = null;
 
   clockMinutes = 615;
   weatherKind: WeatherKind = "clear";
@@ -264,15 +268,17 @@ export class M4WorldImmersionSystem {
         const head = vtx(MeshBuilder.CreateBox(`pl_hd_${side}`, { width: 0.85, height: 0.24, depth: 0.42 }, scene), "#334155");
         head.position.set(lx - portalAnchor.rx * side * 1.9, ly + 7.02, lz - portalAnchor.rz * side * 1.9);
         poleParts.push(head);
-        const bulb = MeshBuilder.CreateSphere(`pl_bulb_${side}`, { diameter: 0.62, segments: 8 }, scene);
-        bulb.position.set(lx - portalAnchor.rx * side * 1.9, ly + 6.82, lz - portalAnchor.rz * side * 1.9);
+        const bulb = MeshBuilder.CreateSphere(`pl_bulb_${side}`, { diameter: 0.90, segments: 10 }, scene);
+        bulb.position.set(lx - portalAnchor.rx * side * 1.9, ly + 6.76, lz - portalAnchor.rz * side * 1.9);
+        this.atlas.applyUv(bulb, "paddy_golden_waves"); // M5.0 warm sodium-amber #ffb347 bulb swatch!
         bulbParts.push(bulb);
       }
       const polesMesh = mergeSafely(poleParts, "m4_portalLampPoles");
       polesMesh.material = sharedTrimMat;
       polesMesh.parent = pNode;
       const bulbsMesh = mergeSafely(bulbParts, "m4_portalLampBulbs");
-      bulbsMesh.material = sharedGlowMat;
+      // M5.0: Warm sodium-amber (#ffb347) emissive swatch via m4_cockpit_landmark_atlas (+0 new mats!)
+      bulbsMesh.material = this.atlas.material;
       bulbsMesh.parent = pNode;
       pNode.setEnabled(false);
       this.portalLampRoot = pNode;
@@ -318,10 +324,42 @@ export class M4WorldImmersionSystem {
       bol.position.set(bx, 1.15, 26.8);
       yardParts.push(bol);
     }
+    // M5.0: Painted yellow gantry crane-rail tracks + dark steel wheel bogie blocks beneath all 4 A-frame legs (+0 mats!)
+    for (const rz of [6.6, 17.4] as const) {
+      const railStripe = vtx(MeshBuilder.CreateBox(`hp_crRailYel_${rz}`, { width: 84, height: 0.05, depth: 0.92 }, this.scene), "#EAB308");
+      railStripe.position.set(0, 0.62, rz);
+      yardParts.push(railStripe);
+      const railSteel = vtx(MeshBuilder.CreateBox(`hp_crRailSt_${rz}`, { width: 84, height: 0.16, depth: 0.24 }, this.scene), "#334155");
+      railSteel.position.set(0, 0.70, rz);
+      yardParts.push(railSteel);
+    }
+    for (const bx of [-13.5, -2.5] as const) {
+      for (const bz of [6.6, 17.4] as const) {
+        const bogie = vtx(MeshBuilder.CreateBox(`hp_bogie_${bx}_${bz}`, { width: 4.2, height: 0.78, depth: 1.48 }, this.scene), "#1E293B");
+        bogie.position.set(bx, 1.10, bz);
+        yardParts.push(bogie);
+        const bogieTrim = vtx(MeshBuilder.CreateBox(`hp_bogieT_${bx}_${bz}`, { width: 4.35, height: 0.16, depth: 1.54 }, this.scene), "#FACC15");
+        bogieTrim.position.set(bx, 1.46, bz);
+        yardParts.push(bogieTrim);
+        for (const wx of [-1.4, -0.5, 0.5, 1.4] as const) {
+          const wh = vtx(MeshBuilder.CreateCylinder(`hp_bw_${bx}_${bz}_${wx}`, { diameter: 0.56, height: 0.36, tessellation: 10 }, this.scene), "#475569");
+          wh.rotation.x = Math.PI / 2;
+          wh.position.set(bx + wx, 0.88, bz);
+          yardParts.push(wh);
+        }
+      }
+    }
     // Concrete breakwater jetty extending to the lighthouse!
     const jetty = vtx(MeshBuilder.CreateBox("hp_jetty", { width: 12, height: 2.8, depth: 28 }, this.scene), "#64748B");
     jetty.position.set(34, -0.2, 24);
     yardParts.push(jetty);
+    // Slender vertical mullions framing the exposed upper lantern room glass
+    for (let mi = 0; mi < 4; mi++) {
+      const ang = mi * Math.PI * 0.5 + Math.PI * 0.25;
+      const mull = vtx(MeshBuilder.CreateCylinder(`hp_lhMull_${mi}`, { diameter: 0.16, height: 2.35, tessellation: 6 }, this.scene), "#1E293B");
+      mull.position.set(34 + Math.cos(ang) * 1.45, 18.25, 24 + Math.sin(ang) * 1.45);
+      yardParts.push(mull);
+    }
     // Crane white machinery house, operator cab & hanging spreader cables (no peppermint stripes!)
     const machHouse = vtx(MeshBuilder.CreateBox("hp_machHouse", { width: 5.4, height: 3.4, depth: 9.2 }, this.scene), "#E2E8F0");
     machHouse.position.set(-8, 22.8, 12.0);
@@ -426,17 +464,17 @@ export class M4WorldImmersionSystem {
       crParts.push(oc);
     }
 
-    // Iconic red/white 花蓮港紅燈塔 breakwater lighthouse on jetty!
-    const lhTower = MeshBuilder.CreateCylinder("hp_lighthouse", { diameterTop: 2.9, diameterBottom: 5.0, height: 18.0, tessellation: 16 }, this.scene);
-    lhTower.position.set(34.0, 10.1, 24.0);
+    // Iconic red/white 花蓮港紅燈塔 breakwater lighthouse on jetty (M5.0: open exposed lantern room!)
+    const lhTower = MeshBuilder.CreateCylinder("hp_lighthouse", { diameterTop: 2.95, diameterBottom: 5.0, height: 15.8, tessellation: 16 }, this.scene);
+    lhTower.position.set(34.0, 9.0, 24.0);
     this.atlas.applyUv(lhTower, "lighthouse_stripe");
     crParts.push(lhTower);
-    const lhGallery = MeshBuilder.CreateCylinder("hp_lhGal", { diameter: 4.0, height: 0.45, tessellation: 16 }, this.scene);
-    lhGallery.position.set(34.0, 18.2, 24.0);
+    const lhGallery = MeshBuilder.CreateCylinder("hp_lhGal", { diameter: 4.15, height: 0.45, tessellation: 16 }, this.scene);
+    lhGallery.position.set(34.0, 17.05, 24.0);
     this.atlas.applyUv(lhGallery, "wiper_trim");
     crParts.push(lhGallery);
-    const lhCap = MeshBuilder.CreateCylinder("hp_lhCap", { diameterTop: 0.4, diameterBottom: 3.4, height: 2.2, tessellation: 14 }, this.scene);
-    lhCap.position.set(34.0, 20.6, 24.0);
+    const lhCap = MeshBuilder.CreateCylinder("hp_lhCap", { diameterTop: 0.4, diameterBottom: 3.55, height: 2.2, tessellation: 14 }, this.scene);
+    lhCap.position.set(34.0, 20.45, 24.0);
     this.atlas.applyUv(lhCap, "crane_steel_red");
     crParts.push(lhCap);
 
@@ -444,11 +482,24 @@ export class M4WorldImmersionSystem {
     craneLh.material = this.atlas.material;
     craneLh.parent = node;
 
-    // Draw 5: Glowing lighthouse lantern room beacon against dusk horizon!
-    const beacon = MeshBuilder.CreateSphere("hp_lhBeacon", { diameter: 2.8, segments: 12 }, this.scene);
-    beacon.position.set(34.0, 19.3, 24.0);
+    // Draw 5: Unoccluded glowing warm-white lantern glass room + crisp concentric Fresnel lens rings!
+    const beacon = MeshBuilder.CreateCylinder("hp_lhBeacon", { diameter: 2.75, height: 2.25, tessellation: 16 }, this.scene);
+    beacon.position.set(34.0, 18.25, 24.0);
     beacon.material = glowMat;
     beacon.parent = node;
+    this.hualienBeaconMesh = beacon;
+
+    // Clean concentric glowing Fresnel lens collar wrapping the lantern glass (no opaque propeller bars!)
+    const ringA = MeshBuilder.CreateTorus("hp_lhRingA", { diameter: 3.12, thickness: 0.24, tessellation: 18 }, this.scene);
+    ringA.position.set(34.0, 18.25, 24.0);
+    const ringB = MeshBuilder.CreateTorus("hp_lhRingB", { diameter: 2.98, thickness: 0.16, tessellation: 18 }, this.scene);
+    ringB.position.set(34.0, 18.78, 24.0);
+    const flareHalo = mergeSafely([ringA, ringB], "hp_lhBeaconFlare");
+    flareHalo.material = glowMat;
+    flareHalo.parent = node;
+    flareHalo.isPickable = false;
+    flareHalo.setEnabled(false);
+    this.hualienBeaconFlareMesh = flareHalo;
 
     node.setEnabled(false);
     this.landmarkRoots.set("hualien_port", node);
@@ -477,14 +528,14 @@ export class M4WorldImmersionSystem {
     farmLane.position.set(0, 0.17, 0);
     farmLane.rotation.y = Math.PI * 0.5;
     this.atlas.applyUv(farmLane, "rural_farm_lane");
-    // Swap dimensions so rotated box stays 5.8 wide in X and 92 long in Z while white shoulder lines run along Z!
+    // Swap dimensions so rotated box stays 5.8 wide in X and extends far along Z into valley fog!
     groundParts.push(
       (() => {
         farmLane.dispose();
-        const lane = MeshBuilder.CreateBox("cs_farmLane2", { width: 92, height: 0.34, depth: 5.8 }, this.scene);
+        const lane = MeshBuilder.CreateBox("cs_farmLane2", { width: 230, height: 0.34, depth: 5.8 }, this.scene);
         this.atlas.applyUv(lane, "rural_farm_lane");
         lane.rotation.y = Math.PI * 0.5;
-        lane.position.set(0, 0.17, 0);
+        lane.position.set(0, 0.17, 68);
         return lane;
       })(),
     );
@@ -629,6 +680,67 @@ export class M4WorldImmersionSystem {
     this.chishangTractorBase = { x: 1.4, y: 0.34, z: 6.5 };
     tractor.position.set(1.4, 0.34, 6.5);
     this.chishangTractorMesh = tractor;
+
+    // Draw 4 (M5.0): 360° East Rift Valley Horizon Skirt, Mountain Ridge Ring (`中央山脈` + `海岸山脈`),
+    // Distant Tree-Line & Utility-Pole Silhouette Band (+1 draw, +0 mats!)
+    const hzParts: Mesh[] = [];
+    // Broad golden-green valley floor transition ring closing the 420m tabletop edge 360°
+    const valleyRing = vtx(
+      MeshBuilder.CreateCylinder("cs_valleySkirt", { diameterTop: 340, diameterBottom: 380, height: 3.4, tessellation: 32 }, this.scene),
+      "#7E8B4B",
+    );
+    valleyRing.position.set(0, -1.78, 0);
+    hzParts.push(valleyRing);
+    // 360° broad overlapping East-Taiwan mountain ridge curtains (`中央山脈` & `海岸山脈`, NO spiky cones!)
+    const segCount = 32;
+    for (let i = 0; i < segCount; i++) {
+      const ang = (i / segCount) * Math.PI * 2;
+      const dist = 178 + ((i * 29) % 28);
+      const px = Math.cos(ang) * dist;
+      const pz = Math.sin(ang) * dist;
+      const isCentralRange = Math.cos(ang) < 0;
+      const baseH = isCentralRange ? 26 : 19;
+      const h = baseH + Math.abs(Math.sin(i * 1.15 + 0.4)) * (isCentralRange ? 18 : 12);
+      const spanW = 86 + ((i * 17) % 24);
+      const hex = isCentralRange
+        ? i % 2 === 0 ? "#677270" : "#5F6C72"
+        : i % 2 === 0 ? "#6C7A68" : "#627366";
+      const ridge = vtx(
+        MeshBuilder.CreateCylinder(`cs_rdg_${i}`, { diameterTop: spanW * 0.42, diameterBottom: spanW * 1.65, height: h, tessellation: 7 }, this.scene),
+        hex,
+      );
+      ridge.scaling.set(1.35, 1.0, 0.72);
+      ridge.position.set(px, h * 0.34 - 4.0, pz);
+      ridge.rotation.y = ang + Math.PI * 0.5;
+      hzParts.push(ridge);
+    }
+    // Smooth continuous low distant tree-line hedge band wrapping the far paddy edge (zero chunky hexagons!)
+    for (let i = 0; i < 48; i++) {
+      const ang = (i / 48) * Math.PI * 2;
+      // Keep the distant farm lane centerline open near +Z (ang ~ PI/2)
+      if (Math.abs(Math.sin(ang) - 1) < 0.025 && Math.cos(ang) > -0.1 && Math.cos(ang) < 0.1) continue;
+      const dist = 96 + ((i * 19) % 18);
+      const th = 2.8 + ((i * 5) % 3);
+      const hedge = vtx(
+        MeshBuilder.CreateBox(`cs_hzHedge_${i}`, { width: 16.5, height: th, depth: 5.5 }, this.scene),
+        i % 3 === 0 ? "#4D5F3A" : i % 3 === 1 ? "#58663D" : "#455434",
+      );
+      hedge.position.set(Math.cos(ang) * dist, th * 0.32 - 0.2, Math.sin(ang) * dist);
+      hedge.rotation.y = ang + Math.PI * 0.5;
+      hzParts.push(hedge);
+    }
+    // Subtle distant rural utility poles receding alongside the farm lane into valley haze
+    for (let pz = 38; pz <= 118; pz += 26) {
+      const up = vtx(MeshBuilder.CreateCylinder(`cs_hzPole_${pz}`, { diameter: 0.22, height: 6.8, tessellation: 6 }, this.scene), "#4C4740");
+      up.position.set(4.8, 3.2, pz);
+      hzParts.push(up);
+      const arm = vtx(MeshBuilder.CreateBox(`cs_hzArm_${pz}`, { width: 1.5, height: 0.14, depth: 0.14 }, this.scene), "#4C4740");
+      arm.position.set(4.8, 6.2, pz);
+      hzParts.push(arm);
+    }
+    const horizonMesh = mergeSafely(hzParts, "cs_horizonMountains");
+    horizonMesh.material = trimMat;
+    horizonMesh.parent = node;
 
     node.setEnabled(false);
     this.landmarkRoots.set("chishang_paddies", node);
@@ -789,6 +901,37 @@ export class M4WorldImmersionSystem {
     glowBar.material = glowMat;
     glowBar.parent = node;
 
+    // Draw 6 (M5.0): 8 thin-instanced cyan/white insulated seafood fish bins breaking up right foreground pier (+1 draw, +0 mats!)
+    const binParts: Mesh[] = [];
+    const binBody = vtx(MeshBuilder.CreateBox("cg_fBinB", { width: 1.38, height: 0.88, depth: 1.04 }, this.scene), "#2EA8D8");
+    binBody.position.set(0, 0.44, 0);
+    binParts.push(binBody);
+    const binLid = vtx(MeshBuilder.CreateBox("cg_fBinL", { width: 1.44, height: 0.14, depth: 1.10 }, this.scene), "#EBF5FA");
+    binLid.position.set(0, 0.94, 0);
+    binParts.push(binLid);
+    const binSkid = vtx(MeshBuilder.CreateBox("cg_fBinS", { width: 1.28, height: 0.10, depth: 0.94 }, this.scene), "#1E293B");
+    binSkid.position.set(0, 0.05, 0);
+    binParts.push(binSkid);
+    const fishBinMaster = mergeSafely(binParts, "cg_fishBinsExtra");
+    fishBinMaster.material = trimMat;
+    fishBinMaster.parent = node;
+    const binPlacements: readonly [number, number, number, number][] = [
+      [13.8, 0.60, -8.5, 0.08],
+      [15.6, 0.60, -8.4, -0.04],
+      [17.4, 0.60, -8.6, 0.12],
+      [14.7, 1.61, -8.45, 0.03],
+      [12.4, 0.60, -2.5, 0.18],
+      [14.2, 0.60, -2.1, -0.10],
+      [18.8, 0.60, 1.2, 0.05],
+      [20.6, 0.60, 1.3, -0.08],
+    ];
+    const binBuf = new Float32Array(binPlacements.length * 16);
+    binPlacements.forEach(([bx, by, bz, ry], i) => {
+      Matrix.RotationY(ry).multiply(Matrix.Translation(bx, by, bz)).copyToArray(binBuf, i * 16);
+    });
+    fishBinMaster.thinInstanceSetBuffer("matrix", binBuf, 16, false);
+    fishBinMaster.thinInstanceCount = binPlacements.length;
+
     node.setEnabled(false);
     this.landmarkRoots.set("chenggong_harbor", node);
   }
@@ -813,10 +956,11 @@ export class M4WorldImmersionSystem {
       this.scene.fogDensity = Math.min(0.0028, s.fogDensityExp2);
       this.scene.fogColor.set(0.086, 0.133, 0.220);
     } else if (s.phase === "golden_hour") {
-      this.scene.clearColor = new Color4(0.56, 0.44, 0.48, 1); // misty golden-violet
+      // M5.0: Smooth warm golden-hour valley mist dissolving farm lane & apron perimeter seamlessly
+      this.scene.clearColor = new Color4(0.68, 0.56, 0.46, 1);
       this.scene.fogMode = Scene.FOGMODE_EXP2;
-      this.scene.fogDensity = Math.max(0.0024, s.fogDensityExp2);
-      this.scene.fogColor.set(0.58, 0.44, 0.46);
+      this.scene.fogDensity = 0.0072;
+      this.scene.fogColor.set(0.70, 0.57, 0.46);
     } else {
       this.scene.clearColor = new Color4(s.skyHorizonRgb.r, s.skyHorizonRgb.g, s.skyHorizonRgb.b, 1);
       this.scene.fogMode = Scene.FOGMODE_EXP2;
@@ -871,6 +1015,40 @@ export class M4WorldImmersionSystem {
         Math.min(1.35, baseG * (emBoost > 0.2 ? mult * 0.94 : mult)),
         Math.min(1.35, baseB * (emBoost > 0.2 ? mult * 0.80 : mult)),
       );
+    }
+
+    // M5.0: Explicitly light up 花蓮港紅燈塔 beacon lantern glass + flare when dusk/night emissive active
+    const beaconActive = emBoost >= 0.5 || s.phase === "dusk" || s.phase === "night";
+    if (this.hualienBeaconMesh) {
+      this.hualienBeaconMesh.setEnabled(true);
+      this.hualienBeaconMesh.visibility = beaconActive ? 1.0 : 0.72;
+    }
+    if (this.hualienBeaconFlareMesh) {
+      this.hualienBeaconFlareMesh.setEnabled(beaconActive);
+    }
+
+    // M5.0: Gently cool/tone down overly bright lime-green coastal shrubs at dusk (keeping foliageMinLitLuma >= 0.06!)
+    const folMat = this.scene.getMaterialByName("eastTaiwanFoliagePbrMat") as { albedoColor?: Color3; environmentIntensity?: number } | null;
+    if (folMat?.albedoColor) {
+      if (!this.baseFoliageAlbedo) this.baseFoliageAlbedo = folMat.albedoColor.clone();
+      if (s.phase === "dusk") {
+        folMat.albedoColor.set(0.28, 0.30, 0.27);
+        if (typeof folMat.environmentIntensity === "number") folMat.environmentIntensity = 0.14;
+      } else {
+        folMat.albedoColor.copyFrom(this.baseFoliageAlbedo);
+        if (typeof folMat.environmentIntensity === "number") folMat.environmentIntensity = 0.56;
+      }
+    }
+    const bbMat = this.scene.getMaterialByName("eastTaiwanBillboardPbrMat") as { albedoColor?: Color3; environmentIntensity?: number } | null;
+    if (bbMat?.albedoColor) {
+      if (!this.baseBillboardAlbedo) this.baseBillboardAlbedo = bbMat.albedoColor.clone();
+      if (s.phase === "dusk") {
+        bbMat.albedoColor.set(0.32, 0.34, 0.31);
+        if (typeof bbMat.environmentIntensity === "number") bbMat.environmentIntensity = 0.14;
+      } else {
+        bbMat.albedoColor.copyFrom(this.baseBillboardAlbedo);
+        if (typeof bbMat.environmentIntensity === "number") bbMat.environmentIntensity = 0.56;
+      }
     }
 
     return s;
@@ -975,6 +1153,18 @@ export class M4WorldImmersionSystem {
     }
 
     return { proximity: prox, npcStates };
+  }
+
+  getHualienBeaconStatus(): { readonly visible: boolean; readonly flareEnabled: boolean; readonly emissiveAutoFactor: number; readonly activeAtDusk: boolean } {
+    const emBoost = this.lastSample.emissiveAutoFactor;
+    const vis = Boolean(this.hualienBeaconMesh?.isEnabled() && (this.hualienBeaconMesh?.isVisible ?? false));
+    const flare = Boolean(this.hualienBeaconFlareMesh?.isEnabled());
+    return {
+      visible: vis,
+      flareEnabled: flare,
+      emissiveAutoFactor: emBoost,
+      activeAtDusk: vis && flare && emBoost >= 0.5,
+    };
   }
 
   dispose(): void {

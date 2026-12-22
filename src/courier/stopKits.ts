@@ -32,7 +32,7 @@ import {
 } from "@babylonjs/core";
 import { getContactBlobMaterial } from "../textures";
 import type { CurbZoneType } from "./curbParkingJudge.ts";
-import { M3WorldAtlas } from "./m3WorldAtlas.ts";
+import { M3WorldAtlas, M3_ATLAS_RECTS } from "./m3WorldAtlas.ts";
 import { getParodyBrandById, type ParodyBrandId, type StopArchetype, type Vec3 } from "./parcelSystem.ts";
 
 export interface CourierStopVisualSet {
@@ -1151,6 +1151,8 @@ export class ModularCourierStopKits {
       // Bank L (L01–L08 orange return bank) + Bank A (A01–A08) + Bank B (B01–B08) + Bank M (M13–M20)
       const bankD = 0.62;
       const bankZ = 1.68;
+      const frontZ = bankZ - bankD * 0.5; // 1.37
+      let cubW = 0.62, cubH = 0.42, cubD = 0.45, cx = -0.22, cy = 1.20;
       if (isIbox) {
         const returnBank = MeshBuilder.CreateBox("sl_retBank", { width: 1.45, height: 2.10, depth: bankD }, this.scene);
         returnBank.position.set(-2.45, 1.17, bankZ);
@@ -1166,35 +1168,89 @@ export class ModularCourierStopKits {
         bkRight.position.set(0.97, 1.17, bankZ);
         applyCraftTileFrontZ(bkRight, "locker_jade", 1.76, 2.10);
         parts.push(bkRight);
+
+        // Top header & bottom base around center cubby on e郵櫃
+        const bkTop = MeshBuilder.CreateBox("sl_bkTop", { width: 0.62, height: 0.81, depth: bankD }, this.scene);
+        bkTop.position.set(-0.22, 1.815, bankZ);
+        applyCraftTileFrontZ(bkTop, "locker_jade", 0.62, 0.81);
+        parts.push(bkTop);
+        const bkBot = MeshBuilder.CreateBox("sl_bkBot", { width: 0.62, height: 0.87, depth: bankD }, this.scene);
+        bkBot.position.set(-0.22, 0.555, bankZ);
+        applyCraftTileFrontZ(bkBot, "locker_jade", 0.62, 0.87);
+        parts.push(bkBot);
       } else {
-        // Bank L (L01–L08 orange return bank)
+        // M5.0: Flush 4-bank contiguous layout with ZERO grey breakout column!
+        // The real 3D recessed open M19 cubby lives strictly IN-PLACE at Bank M bottom-left (r=3, c=0).
         const bankL = MeshBuilder.CreateBox("sl_bank_L", { width: 1.45, height: 2.10, depth: bankD }, this.scene);
-        bankL.position.set(-2.45, 1.17, bankZ);
+        bankL.position.set(-2.125, 1.17, bankZ);
         this.m3Atlas.applyUvFrontZ(bankL, "locker_L", 1.45, 2.10);
         m3Parts.push(bankL);
 
-        // Bank A (A01–A08 cream column immediately left of center overflow column)
         const bankA = MeshBuilder.CreateBox("sl_bank_A", { width: 1.16, height: 2.10, depth: bankD }, this.scene);
-        bankA.position.set(-1.11, 1.17, bankZ);
+        bankA.position.set(-0.82, 1.17, bankZ);
         this.m3Atlas.applyUvFrontZ(bankA, "locker_A", 1.16, 2.10);
         m3Parts.push(bankA);
 
-        // Bank M (M13–M20 center overflow column flanks + Bank B B01–B08 right column)
-        const bankMRight = MeshBuilder.CreateBox("sl_bank_M", { width: 0.88, height: 2.10, depth: bankD }, this.scene);
-        bankMRight.position.set(0.53, 1.17, bankZ);
-        this.m3Atlas.applyUvFrontZ(bankMRight, "locker_M", 0.88, 2.10);
-        m3Parts.push(bankMRight);
+        // Bank M (x: -0.24..+0.92, w=1.16, y: 0.12..2.22, h=2.10) sliced cleanly around M19 notch!
+        const mW = 1.16, mH = 2.10, mCellW = mW * 0.5, mCellH = mH * 0.25;
+        const mRect = M3_ATLAS_RECTS.locker_M;
+        const mMidU = (mRect.u0 + mRect.u1) * 0.5;
+        const mBotTopV = mRect.vBot + (mRect.vTop - mRect.vBot) * 0.25;
+        const mapSubRect = (mesh: Mesh, w: number, h: number, u0: number, u1: number, vBot: number, vTop: number) => {
+          const pos = mesh.getVerticesData("position");
+          const norm = mesh.getVerticesData("normal");
+          const uvs = mesh.getVerticesData("uv");
+          if (!pos || !norm || !uvs) return;
+          const out = new Float32Array(uvs.length);
+          for (let i = 0; i < pos.length / 3; i++) {
+            if (norm[i * 3 + 2]! < -0.7) {
+              const un = Math.max(0, Math.min(1, (pos[i * 3]! + w * 0.5) / w));
+              const vn = Math.max(0, Math.min(1, (pos[i * 3 + 1]! + h * 0.5) / h));
+              out[i * 2] = u0 + un * (u1 - u0);
+              out[i * 2 + 1] = vBot + vn * (vTop - vBot);
+            } else {
+              out[i * 2] = (u0 + u1) * 0.5;
+              out[i * 2 + 1] = (vBot + vTop) * 0.5;
+            }
+          }
+          mesh.setVerticesData("uv", out);
+        };
+        // Upper 3 rows (M13..M18)
+        const mTopH = mH - mCellH;
+        const bankMTop = MeshBuilder.CreateBox("sl_bank_M_top", { width: mW, height: mTopH, depth: bankD }, this.scene);
+        bankMTop.position.set(0.34, 0.12 + mCellH + mTopH * 0.5, bankZ);
+        mapSubRect(bankMTop, mW, mTopH, mRect.u0, mRect.u1, mBotTopV, mRect.vTop);
+        m3Parts.push(bankMTop);
+        // Bottom-right cell (M20)
+        const bankM20 = MeshBuilder.CreateBox("sl_bank_M20", { width: mCellW, height: mCellH, depth: bankD }, this.scene);
+        bankM20.position.set(-0.24 + mCellW * 1.5, 0.12 + mCellH * 0.5, bankZ);
+        mapSubRect(bankM20, mCellW, mCellH, mMidU, mRect.u1, mRect.vBot, mBotTopV);
+        m3Parts.push(bankM20);
+        // Rear cabinet backing strictly behind the recessed M19 cavity
+        const mBackD = bankD - cubD;
+        const bankMBack = MeshBuilder.CreateBox("sl_bank_M_back", { width: mCellW, height: mCellH, depth: mBackD }, this.scene);
+        bankMBack.position.set(-0.24 + mCellW * 0.5, 0.12 + mCellH * 0.5, frontZ + cubD + mBackD * 0.5);
+        mapSubRect(bankMBack, mCellW, mCellH, mRect.u0, mMidU, mRect.vBot, mBotTopV);
+        m3Parts.push(bankMBack);
 
-        const bankB = MeshBuilder.CreateBox("sl_bank_B", { width: 0.88, height: 2.10, depth: bankD }, this.scene);
-        bankB.position.set(1.41, 1.17, bankZ);
-        this.m3Atlas.applyUvFrontZ(bankB, "locker_B", 0.88, 2.10);
+        // Bank B (B01–B08 right column)
+        const bankB = MeshBuilder.CreateBox("sl_bank_B", { width: 1.00, height: 2.10, depth: bankD }, this.scene);
+        bankB.position.set(1.42, 1.17, bankZ);
+        this.m3Atlas.applyUvFrontZ(bankB, "locker_B", 1.00, 2.10);
         m3Parts.push(bankB);
+
+        // Unify M19 3D recessed cubby dimensions & position directly into M19 slot!
+        cubW = mCellW;
+        cubH = mCellH;
+        cx = -0.24 + mCellW * 0.5; // +0.05
+        cy = 0.12 + mCellH * 0.5;  // +0.3825
 
         root.metadata = {
           ...(root.metadata ?? {}),
           lockerBankLabels: ["L01-L08", "A01-A08", "M13-M20", "B01-B08"],
           activeCubbyLabel: "M19",
           openLockerDoorLabel: "M19",
+          singleInPlaceLockerM19SlotCount: 1,
           closedLockerLabels: [
             "L01", "L02", "L03", "L04", "L05", "L06", "L07", "L08",
             "A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08",
@@ -1204,20 +1260,8 @@ export class ModularCourierStopKits {
           duplicateLockerSlotLabels: 0,
         };
       }
-      // Top header above cubby: clean uniform panel (ZERO duplicate M13..M20 mini-grids!)
-      const bkTop = MeshBuilder.CreateBox("sl_bkTop", { width: 0.62, height: 0.81, depth: bankD }, this.scene);
-      bkTop.position.set(-0.22, 1.815, bankZ);
-      applyCraftTileFrontZ(bkTop, isIbox ? "locker_jade" : "door_flange", 0.62, 0.81);
-      parts.push(bkTop);
-      // Bottom base below cubby: clean uniform panel
-      const bkBot = MeshBuilder.CreateBox("sl_bkBot", { width: 0.62, height: 0.87, depth: bankD }, this.scene);
-      bkBot.position.set(-0.22, 0.555, bankZ);
-      applyCraftTileFrontZ(bkBot, isIbox ? "locker_jade" : "door_flange", 0.62, 0.87);
-      parts.push(bkBot);
 
       // REAL 5-Sided 45 cm Recessed 3D Sheet-Metal Cubby Cavity (`cubby_lit`, warm grey luma ~0.76!)
-      const cubW = 0.62, cubH = 0.42, cubD = 0.45, cx = -0.22, cy = 1.20;
-      const frontZ = bankZ - bankD * 0.5; // 1.37
       const midZ = frontZ + cubD * 0.5;   // 1.595
       const cubBot = MeshBuilder.CreateBox("sl_cubBot", { width: cubW, height: 0.02, depth: cubD }, this.scene);
       cubBot.position.set(cx, cy - cubH * 0.5 + 0.01, midZ);
@@ -1254,11 +1298,11 @@ export class ModularCourierStopKits {
       applyCraftTileFrontZ(kiosk, "kiosk_front", 0.72, 1.78);
       parts.push(kiosk);
 
-      // Outward-opening hinged locker door (`-1.32 rad` `< -1.10 rad`, 15 mm flange thickness!)
-      // M3.0: labeled `M19` matching live PDA overflow prompt `S -> M 格 M19`!
+      // Outward-opening hinged locker door (`-1.18 rad` `< -1.10 rad`, 15 mm flange thickness!)
+      // M5.0: anchored RIGHT ON the right edge of the in-place cubby (`cx + cubW * 0.5`)!
       lockerDoorPivot = new TransformNode("sl_activeDoorPivot", this.scene);
       lockerDoorPivot.parent = root;
-      lockerDoorPivot.position.set(0.09, cy, frontZ - 0.008);
+      lockerDoorPivot.position.set(cx + cubW * 0.5, cy, frontZ - 0.008);
       activeLockerDoorMesh = MeshBuilder.CreateBox(
         "sl_activeDoor",
         { width: cubW, height: cubH, depth: 0.015 },

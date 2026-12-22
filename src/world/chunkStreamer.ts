@@ -4928,13 +4928,14 @@ export class ChunkStreamer {
         triCount += b.triangleCount;
         vertCount += b.vertexCount;
       }
-      // M3.0: Clear overlapping culvert slab vertices across e_ta30_west_climb carriageway
-      // so the double-yellow centerline renders cleanly without z-fighting/overlap
+      // M3.0/M5.0: Flush overlapping culvert/bridge deck slab vertices across e_ta30_west_climb
+      // carriageway (both civilConcrete & shotcreteDrain) strictly down below road crown so
+      // continuous double-yellow centerlines stay uninterrupted across the joint
       // (zero edits to protected roadPrismBuilder.ts!).
-      if (material === "civilConcrete") {
+      if (material === "civilConcrete" || material === "shotcreteDrain") {
         const ta30Edge = this.map.graph.getEdge("e_ta30_west_climb");
         if (ta30Edge) {
-          const halfW = ta30Edge.asphaltHalfWidth + 0.85;
+          const halfClearW = ta30Edge.asphaltHalfWidth + ta30Edge.shoulderWidth + 0.55;
           for (let v = 0; v < totalV; v++) {
             const vx = positions[v * 3]!;
             const vy = positions[v * 3 + 1]!;
@@ -4943,10 +4944,10 @@ export class ChunkStreamer {
               const smp = ta30Edge.samples[si]!;
               const dx = vx - smp.x;
               const dz = vz - smp.z;
-              if (dx * dx + dz * dz < 256) {
+              if (dx * dx + dz * dz < 484) {
                 const lat = Math.abs(dx * smp.rx + dz * smp.rz);
-                if (lat < halfW && Math.abs(vy - smp.y) < 0.85) {
-                  positions[v * 3 + 1] = Math.min(vy, smp.y - 0.18);
+                if (lat < halfClearW && vy > smp.y - 0.14 && vy < smp.y + 1.65) {
+                  positions[v * 3 + 1] = smp.y - 0.28;
                   break;
                 }
               }

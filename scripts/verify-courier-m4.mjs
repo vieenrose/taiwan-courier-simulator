@@ -338,6 +338,7 @@ try {
   })()`);
   await shot("m4-chishang-golden-hour-paddies-landmark.jpg", 950);
   const csStat = await ev(`window.__tts.courier.m4.getLandmarkStatus()`);
+  const csMan = await ev(`window.__tts.courier.m4.getManifestSummary()`);
   check("chishang_paddies active within 420m", csStat.activeNodes.includes('chishang_paddies'), csStat.activeNodes.join(","));
 
   // 4) m4-chenggong-harbor-reefer-fish-auction.jpg — Hero T2B Reefer backed to cold-chain dock + billfish boats
@@ -356,6 +357,7 @@ try {
   })()`);
   await shot("m4-chenggong-harbor-reefer-fish-auction.jpg", 950);
   const cgStat = await ev(`window.__tts.courier.m4.getLandmarkStatus()`);
+  const cgMan = await ev(`window.__tts.courier.m4.getManifestSummary()`);
   check("chenggong_harbor active within 420m", cgStat.activeNodes.includes('chenggong_harbor'), cgStat.activeNodes.join(","));
 
   // 5) m4-hualien-port-dusk-dispatch-gantry.jpg — Solid-red A-frame gantry crane, T2A on lane & red lighthouse (18:05)
@@ -376,7 +378,15 @@ try {
   })()`);
   await shot("m4-hualien-port-dusk-dispatch-gantry.jpg", 950);
   const hpStat = await ev(`window.__tts.courier.m4.getLandmarkStatus()`);
+  const hpMan = await ev(`window.__tts.courier.m4.getManifestSummary()`);
+  const hpBeacon = await ev(`window.__tts.courier.m4.getHualienBeaconStatus()`);
   check("hualien_port active within 420m", hpStat.activeNodes.includes('hualien_port'), hpStat.activeNodes.join(","));
+  check("hualienLighthouseBeaconEmissiveAtDusk === true", hpBeacon.activeAtDusk === true, JSON.stringify(hpBeacon));
+  const landmarkManifestOk =
+    csMan.missionTitleZh.includes("池上稻浪") &&
+    cgMan.missionTitleZh.includes("成功漁港") &&
+    hpMan.missionTitleZh.includes("花蓮港碼頭");
+  check("landmarkPreviewManifestMatchesZone === true", landmarkManifestOk, `${csMan.missionTitleZh} | ${cgMan.missionTitleZh} | ${hpMan.missionTitleZh}`);
 
   // 6) m4-night-ta30-yuchang-headlights-cockpit-or-chase.jpg — Moonlight 台30 玉長隧道 approach w/ clean lane beams & portal lamps
   await ev(`(() => {
@@ -417,6 +427,7 @@ try {
     c.activateMissionM2('M2_TA30_YUCHANG_COLDCHAIN', 20261222);
     c.setFleetTier('TIER_2B_REEFER_DUAL');
     c.teleportToStop(4);
+    c.m4.syncManifestToZone('cvs_guangfu');
     c.setDoor('rear_tailgate', 0.85);
     c.setTailLiftImmediate('LOWERED_GROUND');
     c.deployRollCages(2, true);
@@ -434,8 +445,15 @@ try {
   const npcInfo = await ev(`(() => {
     const c = window.__tts.courier;
     const list = c.m4.getNpcInteractions();
-    return { count: list.length, cvsDoor: c.m4.getCvsDoorAperture() };
+    const pdaText = document.getElementById("courierPdaHud")?.textContent ?? "";
+    const psGlyphOk = pdaText.includes("R3 1P/3P");
+    c.m4.forceGamepadProfile('xbox_standard');
+    const xbText = document.getElementById("courierPdaHud")?.textContent ?? "";
+    const xbGlyphOk = xbText.includes("RS 1P/3P");
+    c.m4.forceGamepadProfile('dualsense');
+    return { count: list.length, cvsDoor: c.m4.getCvsDoorAperture(), psGlyphOk, xbGlyphOk };
   })()`);
+  check("hudGamepadCameraPromptFormatted (R3 1P/3P & RS 1P/3P)", npcInfo.psGlyphOk && npcInfo.xbGlyphOk, `ps=${npcInfo.psGlyphOk}, xb=${npcInfo.xbGlyphOk}`);
   check("cvsVisibleScooterAndPedestrianInFrustum >= 2", cvsAudit.cvsVisibleScooterAndPedestrianInFrustum >= 2, `got=${cvsAudit.cvsVisibleScooterAndPedestrianInFrustum}`);
   check("NPC micro-interaction states active", npcInfo.count >= 6, `count=${npcInfo.count}`);
   check("CVS sliding door aperture > 0 near walker/courier", npcInfo.cvsDoor > 0, `aperture=${npcInfo.cvsDoor}`);
@@ -461,14 +479,15 @@ try {
     c.setParodyBrand('jupi_mall');
     c.forceOnFootAt({ x: st.position.x + wfx * 1.2, y: st.position.y, z: st.position.z + wfz * 1.2 }, vy + Math.PI, 'first_person');
     t.setCamOverride(
-      st.position.x + wfx * 2.6, st.position.y + 1.50, st.position.z + wfz * 2.6,
-      st.position.x - wfx * 1.5, st.position.y + 1.28, st.position.z - wfz * 1.5,
+      st.position.x + wfx * 2.9, st.position.y + 1.25, st.position.z + wfz * 2.9,
+      st.position.x - wfx * 1.5, st.position.y + 0.98, st.position.z - wfz * 1.5,
       0.98,
     );
   })()`);
   await shot("m4-locker-m19-exact-sync-and-level-settlement.jpg", 950);
   const m19Aud = await ev(`window.__tts.courier.m3Audits()`);
   check("openLockerDoorLabelMatchesToast === true (M19)", m19Aud.openLockerDoorLabelMatchesToast === true);
+  check("singleInPlaceLockerM19SlotCount === 1", m19Aud.singleInPlaceLockerM19SlotCount === 1, `got=${m19Aud.singleInPlaceLockerM19SlotCount}`);
   check("duplicateLockerSlotLabels === 0", m19Aud.duplicateLockerSlotLabels === 0);
   check("inactiveRoadsidePlinthsVisibleOnHighway === 0", m19Aud.inactiveRoadsidePlinthsVisibleOnHighway === 0);
   check("unmappedBlankSignboardMeshes === 0", m19Aud.unmappedBlankSignboardMeshes === 0);

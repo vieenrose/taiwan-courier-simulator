@@ -434,7 +434,7 @@ export class CourierHud {
             <span><b>${s.gamepadGlyphs.doorsLift}</b>尾門</span>
             <span><b>${s.gamepadGlyphs.enterExit}</b>上下車</span>
             <span><b>${s.gamepadGlyphs.brake}/${s.gamepadGlyphs.throttle}</b>煞/油</span>
-            <span><b>${s.gamepadGlyphs.toggleCamera}</b>1P/3P</span>
+            <span><b>${s.gamepadGlyphs.profileId === "xbox_standard" || s.gamepadGlyphs.profileId === "generic" ? "RS" : s.gamepadGlyphs.toggleCamera}</b> 1P/3P</span>
           </div>`
         : "";
 
