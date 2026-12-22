@@ -12,7 +12,7 @@
  *   `馬太鞍` flood-barrier props, and `calculateFleetShiftSettlement`.
  */
 
-import { Mesh, MeshBuilder, StandardMaterial } from "@babylonjs/core";
+import { Mesh, MeshBuilder, StandardMaterial, Vector3 } from "@babylonjs/core";
 import type { Scene } from "@babylonjs/core";
 import type { World } from "../world";
 import type { Truck } from "../truck";
@@ -127,6 +127,57 @@ import { M5CareerLobbyUi } from "./m5CareerLobbyUi.ts";
 import { M6WorldCraftSystem } from "./m6WorldCraft.ts";
 import { M7MountainCrossingsCraft } from "./m7MountainCrossingsCraft.ts";
 import { M8ColdChainNightshiftCraft } from "./m8ColdChainNightshiftCraft.ts";
+import { M9TyphoonDispatchCraft } from "./m9TyphoonDispatchCraft.ts";
+import {
+  sampleTyphoonTimelineSeries,
+  sampleTyphoonWeather,
+  type TyphoonWeatherSnapshot,
+} from "./m9/typhoonWeatherTimeline.ts";
+import {
+  evaluateCorridorClosureGraph,
+  verifyTransverseReachability,
+  type AlternatingSignalPhase,
+  type CorridorGraphSnapshot,
+  type ManualCorridorOverrides,
+} from "./m9/corridorClosureGraph.ts";
+import {
+  planRockfallDetour,
+  solvePassableShortestPath,
+  type ActiveRouteRequest,
+  type DetourPlanResult,
+} from "./m9/rockfallDetourPlanner.ts";
+import {
+  computePortalShearProfile,
+  stepCrosswindFromWeather,
+  type CoastalBridgeZone,
+  type CourierVehicleClass,
+  type CrosswindImpulseOutput,
+  type PortalShearZone,
+} from "./m9/crosswindImpulseModel.ts";
+import {
+  createInitialWetTractionState,
+  stepWetHydroplaneTraction,
+  type WetTractionState,
+  type WetTractionStepOutput,
+} from "./m9/wetHydroplaneTraction.ts";
+import {
+  EMERGENCY_RELIEF_WAVES,
+  evaluateReliefEligibility,
+  getFleetCatalogSummary,
+  getReliefWaveById,
+  quoteReliefDispatchPay,
+} from "./m9/emergencyReliefDispatch.ts";
+import {
+  CAREER_SCHEMA_V3,
+  deserializeCareerSave,
+  migrateCareerV2ToV3,
+  serializeCareerV2,
+  serializeCareerV3,
+  settleTyphoonHazardShift,
+  type CareerProfilePayloadV2,
+  type CareerProfilePayloadV3,
+  type HazardSettlementReceipt,
+} from "./m9/typhoonHazardLedger.ts";
 import {
   computeAmbientTempC,
   createInitialDualZoneThermalState,
@@ -402,6 +453,38 @@ export class CourierManager {
   m6WorldCraft: M6WorldCraftSystem | null = null;
   m7Craft: M7MountainCrossingsCraft | null = null;
   m8Craft: M8ColdChainNightshiftCraft | null = null;
+  m9Craft: M9TyphoonDispatchCraft | null = null;
+  // M9.2 Live Typhoon Dispatch State (hard-disabled unless typhoon mode is active)
+  m9TyphoonActive = false;
+  m9Seed = 20261222;
+  m9ElapsedSec = 980;
+  m9ManualOverrides: ManualCorridorOverrides = {};
+  m9Weather: TyphoonWeatherSnapshot = sampleTyphoonWeather(20261222, 980);
+  m9ClosureGraph: CorridorGraphSnapshot = evaluateCorridorClosureGraph(this.m9Weather);
+  m9DetourPlan: DetourPlanResult | null = null;
+  m9CrosswindOut: CrosswindImpulseOutput | null = null;
+  m9WetState: WetTractionState = createInitialWetTractionState();
+  m9WetOut: WetTractionStepOutput | null = null;
+  m9PortalZone: PortalShearZone = "none";
+  m9PortalDistM = 200;
+  m9BridgeZone: CoastalBridgeZone = "none";
+  m9SubmergedApronMm = 0;
+  m9ActiveWaveId: string | null = null;
+  m9LastReceipt: HazardSettlementReceipt | null = null;
+  m9CareerV3: CareerProfilePayloadV3 = {
+    driverId: "DRV-EAST-TW-01",
+    balanceTwd: 17150,
+    completedShifts: 1,
+    reputationScore: 480,
+    unlockedVehicles: ["T0", "T1", "T2A", "T2B"],
+    coldChainStats: { completedNightShifts: 1, shorePowerPrecoolCount: 1, zeroExcursionStreak: 1 },
+    customTags: { region: "east_taiwan" },
+    typhoonShiftsCompleted: 0,
+    cumulativeHazardAllowanceTwd: 0,
+    cumulativeMotcSubsidyTwd: 0,
+    forceMajeureWaiverCount: 0,
+    typhoonLedgerHistory: [],
+  };
   // M8.2 Live Cold-Chain & Night-Shift State
   m8ThermalState: DualZoneThermalState = createInitialDualZoneThermalState();
   m8DoorIngress: DoorIngressState = createInitialDoorIngressState({ pvcStripCurtainFitted: true });
@@ -815,6 +898,10 @@ export class CourierManager {
         this.activateM8NightWave(waveId, this.lobbyUi.getM8PrecoolEnabled());
         this.dismissLobby();
       },
+      onLaunchM9Wave: (waveId) => {
+        this.activateM9TyphoonWave(waveId);
+        this.dismissLobby();
+      },
     });
 
     if (this.careerLoadStatus === "recovered_corrupt") {
@@ -882,6 +969,174 @@ export class CourierManager {
     );
     this.m7Craft.ensureBuilt(this.world);
     return this.m7Craft;
+  }
+
+  private ensureM9Craft(): M9TyphoonDispatchCraft | null {
+    if (this.m9Craft) return this.m9Craft;
+    const cv = this.truck.compactVan;
+    const m6c = this.ensureM6WorldCraft();
+    if (!cv?.materials[1] || !m6c) return null;
+    this.m9Craft = new M9TyphoonDispatchCraft(
+      this.scene,
+      cv.materials[1],
+      () => m6c.getSignAtlasMat(),
+    );
+    return this.m9Craft;
+  }
+
+  private fleetTierToM9Class(): CourierVehicleClass {
+    switch (this.activeFleetTier) {
+      case "TIER_0_SCOOTER_125": return "T0";
+      case "TIER_2A_BOX_3T5": return "T2A";
+      case "TIER_2B_REEFER_DUAL": return "T2B";
+      default: return "T1";
+    }
+  }
+
+  private activateM9TyphoonWave(waveId: string, elapsedSec = 980): void {
+    const wave = getReliefWaveById(waveId);
+    if (!wave) return;
+    this.m9TyphoonActive = true;
+    this.m9ActiveWaveId = wave.waveId;
+    this.m9ElapsedSec = elapsedSec;
+    this.m9Weather = sampleTyphoonWeather(this.m9Seed, this.m9ElapsedSec);
+    this.m9ClosureGraph = evaluateCorridorClosureGraph(this.m9Weather, this.m9ManualOverrides);
+    this.m9DetourPlan = planRockfallDetour(
+      {
+        routeId: wave.waveId,
+        waypoints: [...wave.defaultWaypoints],
+        currentWaypointIndex: 0,
+        originalEtaSec: Math.round(wave.nominalDistanceKm * 65),
+        originalSlaDeadlineSec: Math.round(wave.nominalDistanceKm * 65) + 900,
+        currentElapsedSec: this.m9ElapsedSec,
+      },
+      this.m9ClosureGraph,
+    );
+    this.m9WetState = createInitialWetTractionState({
+      waterFilmDepthMm: this.m9SubmergedApronMm > 0 ? this.m9SubmergedApronMm : 4.2,
+      brakeRotorTempC: this.brakeTempC,
+      rotorWetness01: 0.72,
+    });
+    this.m9WetOut = stepWetHydroplaneTraction({
+      state: this.m9WetState,
+      dtSec: 0.5,
+      rainRateMmPerHr: this.m9Weather.rainRateMmPerHr,
+      drainageEfficiency01: 0.58,
+      speedKmh: Math.max(0, Math.abs(this.truck.speed) * 3.6),
+      tireWear01: 0.25,
+      submergedApronDepthMm: this.m9SubmergedApronMm,
+    });
+    this.m9WetState = this.m9WetOut.nextState;
+    this.m9CrosswindOut = stepCrosswindFromWeather(this.m9Weather, {
+      vehicleClass: this.fleetTierToM9Class(),
+      cargoFillRatio: 0.85,
+      vehicleSpeedKmh: Math.max(0, Math.abs(this.truck.speed) * 3.6),
+      vehicleHeadingDeg: (this.truck.yaw * 180) / Math.PI,
+      dtSec: 0.25,
+      bridgeZone: this.m9BridgeZone,
+      portalZone: this.m9PortalZone,
+      distancePastPortalM: this.m9PortalDistM,
+    });
+    if (wave.requiresColdChain) {
+      this.setFleetTier("TIER_2B_REEFER_DUAL");
+      this.m8ColdChainHudEnabled = true;
+    } else if (this.activeFleetTier === "TIER_0_SCOOTER_125" && this.m9Weather.gustBeaufort > 7) {
+      this.setFleetTier("TIER_1_COMPACT_VAN");
+    }
+    this.ensureM9Craft();
+    this.lobbyUi.setM9TyphoonContext(this.m9Seed, this.m9ElapsedSec);
+    this.renderHud();
+  }
+
+  private showM9TyphoonSettlement(opts: {
+    waveId?: string;
+    detourExtraKm?: number;
+    windRainDamageRatio01?: number;
+    rawLateMinutes?: number;
+    forceMajeureActive?: boolean;
+  } = {}): HazardSettlementReceipt {
+    const wave = getReliefWaveById(opts.waveId ?? this.m9ActiveWaveId ?? "M9-RELIEF-03") ?? EMERGENCY_RELIEF_WAVES[0]!;
+    const vClass = this.fleetTierToM9Class();
+    const quote = quoteReliefDispatchPay({
+      waveId: wave.waveId,
+      vehicleClass: vClass === "T0" ? "T1" : vClass,
+      beaufort: this.m9Weather.gustBeaufort,
+      detourExtraKm: opts.detourExtraKm ?? (this.m9DetourPlan?.detourDistanceDeltaKm ?? 0),
+    });
+    const receipt = settleTyphoonHazardShift({
+      shiftId: wave.waveId,
+      baseFreightTwd: quote.basePayTwd,
+      typhoonHazardAllowanceTwd: quote.typhoonHazardAllowanceTwd,
+      detourDistanceKm: opts.detourExtraKm ?? (this.m9DetourPlan?.detourDistanceDeltaKm ?? 0),
+      cargoValueTwd: wave.requiresColdChain ? 24000 : 12000,
+      windRainDamageRatio01: opts.windRainDamageRatio01 ?? 0,
+      rawLateMinutes: opts.rawLateMinutes ?? 18,
+      forceMajeureActive: opts.forceMajeureActive ?? (this.m9DetourPlan?.status !== "on_route" || this.m9Weather.gustBeaufort >= 8),
+    });
+    this.m9LastReceipt = receipt;
+
+    // Migrate v2 -> v3 losslessly and persist FNV-1a envelope into localStorage!
+    const v2Base: CareerProfilePayloadV2 = {
+      driverId: this.m9CareerV3.driverId,
+      balanceTwd: this.m9CareerV3.balanceTwd,
+      completedShifts: this.m9CareerV3.completedShifts,
+      reputationScore: this.m9CareerV3.reputationScore,
+      unlockedVehicles: [...this.m9CareerV3.unlockedVehicles],
+      coldChainStats: { ...this.m9CareerV3.coldChainStats },
+      customTags: { ...this.m9CareerV3.customTags },
+    };
+    const v2Env = JSON.parse(serializeCareerV2(v2Base));
+    const migrated = migrateCareerV2ToV3(v2Env);
+    this.m9CareerV3 = {
+      ...migrated.payload,
+      balanceTwd: migrated.payload.balanceTwd + receipt.netDriverPayoutTwd,
+      completedShifts: migrated.payload.completedShifts + 1,
+      typhoonShiftsCompleted: migrated.payload.typhoonShiftsCompleted + 1,
+      cumulativeHazardAllowanceTwd: migrated.payload.cumulativeHazardAllowanceTwd + receipt.hazardAllowanceTwd,
+      cumulativeMotcSubsidyTwd: migrated.payload.cumulativeMotcSubsidyTwd + receipt.motcDetourSubsidyTwd,
+      forceMajeureWaiverCount: migrated.payload.forceMajeureWaiverCount + (receipt.forceMajeureSlaWaiverTwd > 0 ? 1 : 0),
+      typhoonLedgerHistory: [
+        ...migrated.payload.typhoonLedgerHistory,
+        {
+          shiftId: receipt.shiftId,
+          netDriverPayoutTwd: receipt.netDriverPayoutTwd,
+          hazardAllowanceTwd: receipt.hazardAllowanceTwd,
+          motcDetourSubsidyTwd: receipt.motcDetourSubsidyTwd,
+          cargoDamageDeductionTwd: receipt.cargoDamageDeductionTwd,
+          forceMajeureSlaWaiverTwd: receipt.forceMajeureSlaWaiverTwd,
+        },
+      ],
+    };
+    try {
+      localStorage.setItem(CAREER_SCHEMA_V3, serializeCareerV3(this.m9CareerV3, "tts.courier.career.v2"));
+    } catch {
+      /* ignore storage errors */
+    }
+
+    const fmt = (n: number) => Math.round(n).toLocaleString("zh-TW");
+    this.settlementOverride = {
+      titleZh: "颱風救災結算單（不可抗力覆核）",
+      subtitleZh: `${wave.titleZh} · ${wave.sponsorBrand} · ${this.m9Weather.gustBeaufort}級陣風`,
+      starsAvg: receipt.cargoDamageDeductionTwd > 0 ? 4.35 : 4.92,
+      netPayoutNtd: receipt.netDriverPayoutTwd,
+      lines: [
+        { labelZh: "救災基本運費", valueZh: `NT$ ${fmt(receipt.baseFreightTwd)}` },
+        { labelZh: "颱風天災出勤津貼", valueZh: `+ NT$ ${fmt(receipt.hazardAllowanceTwd)}`, color: "#1b7a57" },
+        { labelZh: "MOTC 改道里程補貼", valueZh: `+ NT$ ${fmt(receipt.motcDetourSubsidyTwd)}`, color: "#0284c7" },
+        { labelZh: "強風／豪雨貨損扣款", valueZh: receipt.cargoDamageDeductionTwd > 0 ? `- NT$ ${fmt(receipt.cargoDamageDeductionTwd)}` : "NT$ 0 ✓", color: receipt.cargoDamageDeductionTwd > 0 ? "#b83227" : "#1b7a57" },
+        { labelZh: "不可抗力 SLA 豁免", valueZh: receipt.forceMajeureSlaWaiverTwd > 0 ? `豁免 NT$ ${fmt(receipt.forceMajeureSlaWaiverTwd)}` : "無遲到", color: "#0f766e" },
+        { labelZh: "複式帳務差異", valueZh: `NT$ ${receipt.discrepancy} ✓`, color: "#1b7a57" },
+      ],
+      doubleEntry: {
+        grossNtd: receipt.totalCreditsTwd,
+        totalDeductionsNtd: receipt.cargoDamageDeductionTwd + receipt.effectiveSlaPenaltyTwd,
+        netNtd: receipt.netDriverPayoutTwd,
+        discrepancyNtd: receipt.discrepancy,
+      },
+      footerSchemaLabel: `已自動存檔 ✓ (tts.courier.career.v3) <small style="opacity:0.7;font-weight:500;">← tts.courier.career.v2 · FNV-1a</small>`,
+    };
+    this.renderHud();
+    return receipt;
   }
 
   private ensureM8Craft(): M8ColdChainNightshiftCraft | null {
@@ -2276,6 +2531,71 @@ export class CourierManager {
     if (this.m8Craft) {
       this.m8Craft.step(this.truck.x, this.truck.z, this.tunnelCompliance.inTunnelBore, this.m8ColdChainHudEnabled);
     }
+    if (this.m9TyphoonActive) {
+      const speedKmhNow = Math.max(0, Math.abs(this.truck.speed) * 3.6);
+      this.m9Weather = sampleTyphoonWeather(this.m9Seed, this.m9ElapsedSec);
+      this.m9ClosureGraph = evaluateCorridorClosureGraph(this.m9Weather, this.m9ManualOverrides);
+      this.m9CrosswindOut = stepCrosswindFromWeather(this.m9Weather, {
+        vehicleClass: this.fleetTierToM9Class(),
+        cargoFillRatio: 0.85,
+        vehicleSpeedKmh: speedKmhNow,
+        vehicleHeadingDeg: (this.truck.yaw * 180) / Math.PI,
+        dtSec: safeDt,
+        bridgeZone: this.m9BridgeZone,
+        portalZone: this.m9PortalZone,
+        distancePastPortalM: this.m9PortalDistM,
+      });
+      this.m9WetOut = stepWetHydroplaneTraction({
+        state: this.m9WetState,
+        dtSec: safeDt,
+        rainRateMmPerHr: this.m9Weather.rainRateMmPerHr,
+        drainageEfficiency01: 0.58,
+        speedKmh: speedKmhNow,
+        tireWear01: 0.25,
+        submergedApronDepthMm: this.m9SubmergedApronMm,
+        brakePedal01: this.truck.physics.drivetrain.handbrakeEngaged ? 1 : 0,
+        downhillGradePct: Math.max(0, -this.mountainGradePct),
+        vehicleMassKg: this.m9CrosswindOut.totalMassKg,
+      });
+      this.m9WetState = this.m9WetOut.nextState;
+      // Apply Havok lateral crosswind impulse + kinematic sway when moving outside the tunnel bore!
+      if (!this.tunnelCompliance.inTunnelBore && speedKmhNow > 4 && Math.abs(this.m9CrosswindOut.lateralImpulseNs) > 1) {
+        const rx = Math.cos(this.truck.yaw);
+        const rz = -Math.sin(this.truck.yaw);
+        const physAny = this.truck.physics as unknown as {
+          body?: { applyImpulse?: (f: unknown, p: unknown) => void };
+        };
+        if (physAny.body && typeof physAny.body.applyImpulse === "function") {
+          const impVec = new Vector3(
+            rx * this.m9CrosswindOut.lateralImpulseNs * 0.25,
+            0,
+            rz * this.m9CrosswindOut.lateralImpulseNs * 0.25,
+          );
+          physAny.body.applyImpulse(impVec, this.truck.tractorRoot.position);
+        } else {
+          // Kinematic lateral drift & subtle steering counter-torque feedback
+          const driftM = Math.max(-0.04, Math.min(0.04, this.m9CrosswindOut.lateralAccelMs2 * safeDt * 0.22));
+          this.truck.x += rx * driftM;
+          this.truck.z += rz * driftM;
+          const yawDrift = Math.max(-0.008, Math.min(0.008, (this.m9CrosswindOut.yawTorqueNm / 120000) * safeDt));
+          this.truck.yaw += yawDrift;
+        }
+      }
+      if (this.m9Craft) {
+        this.m9Craft.step(safeDt, this.truck.x, this.truck.y, this.truck.z, {
+          typhoonActive: true,
+          inTunnelBore: this.tunnelCompliance.inTunnelBore,
+          windSpeedMs: this.m9Weather.gustWindMs,
+          windDirRad: (this.m9Weather.windDirectionDeg * Math.PI) / 180,
+          rainRateMmPerHr: this.m9Weather.rainRateMmPerHr,
+        });
+      }
+    } else if (this.m9Craft) {
+      this.m9Craft.step(safeDt, this.truck.x, this.truck.y, this.truck.z, {
+        typhoonActive: false,
+        inTunnelBore: this.tunnelCompliance.inTunnelBore,
+      });
+    }
     this.livingStreetscape?.setExteriorCulledForBore(this.tunnelCompliance.inTunnelBore);
     this.syncWaypointGuide();
 
@@ -2531,6 +2851,38 @@ export class CourierManager {
               pvcCurtainFitted: this.m8DoorIngress.pvcStripCurtainFitted,
               chilledTempC: this.m8ThermalState.chilled.coreTempC,
               frozenTempC: this.m8ThermalState.frozen.coreTempC,
+            };
+          })()
+        : null,
+      typhoonPill: this.m9TyphoonActive
+        ? (() => {
+            const phaseZh =
+              this.m9Weather.phase === "outer_rainband"
+                ? "外圍環流"
+                : this.m9Weather.phase === "landfall_warning"
+                  ? "陸上警報"
+                  : this.m9Weather.phase === "peak_squall"
+                    ? "眼牆強陣風"
+                    : "過後轉弱";
+            const detourBannerZh =
+              this.m9DetourPlan && this.m9DetourPlan.status !== "on_route"
+                ? "預警性封閉 · 改道台30線"
+                : this.m9ClosureGraph.edges.some((e) => e.status === "single_lane_alternating")
+                  ? "單線雙向管制"
+                  : null;
+            return {
+              alertLabelZh: "海上陸上颱風警報",
+              phaseLabelZh: phaseZh,
+              gustBeaufort: this.m9Weather.gustBeaufort,
+              gustWindMs: this.m9Weather.gustWindMs,
+              rainRateMmPerHr: this.m9Weather.rainRateMmPerHr,
+              crosswindForceN: this.m9CrosswindOut?.lateralForceN ?? 0,
+              portalShearSpike: Boolean(this.m9CrosswindOut?.portalShearSpikeActive),
+              hydroplaneActive: Boolean(this.m9WetOut?.isHydroplaning),
+              lateralMu: this.m9WetOut?.lateralMu ?? 0.88,
+              waterFilmDepthMm: this.m9WetOut?.effectiveWaterDepthMm ?? 0,
+              detourBannerZh,
+              t0Locked: this.m9Weather.gustBeaufort > 7,
             };
           })()
         : null,
@@ -3856,6 +4208,140 @@ export class CourierManager {
         getCareerV2: () => this.m8CareerV2,
         getCabClusterReeferText: () => this.m4Cockpit?.atlas.getLastClusterReeferText() ?? null,
       },
+      m9: {
+        setLobbyTyphoonTab: (seed = 20261222, elapsedSec = 980) => {
+          this.m9Seed = seed;
+          this.m9ElapsedSec = elapsedSec;
+          this.m9Weather = sampleTyphoonWeather(seed, elapsedSec);
+          this.m9ClosureGraph = evaluateCorridorClosureGraph(this.m9Weather, this.m9ManualOverrides);
+          this.lobbyUi.setM9TyphoonContext(seed, elapsedSec);
+          this.lobbyUi.setActiveTab("typhoon");
+        },
+        activateWave: (waveId: string, elapsedSec = 980) => {
+          this.activateM9TyphoonWave(waveId, elapsedSec);
+          return this.m9DetourPlan;
+        },
+        setTyphoonActive: (active: boolean, elapsedSec?: number) => {
+          this.m9TyphoonActive = active;
+          if (typeof elapsedSec === "number") this.m9ElapsedSec = elapsedSec;
+          this.m9Weather = sampleTyphoonWeather(this.m9Seed, this.m9ElapsedSec);
+          this.m9ClosureGraph = evaluateCorridorClosureGraph(this.m9Weather, this.m9ManualOverrides);
+          if (!active) this.m9Craft?.hideAll();
+          this.renderHud();
+        },
+        sampleWeather: (seed: number, elapsedSec: number) => sampleTyphoonWeather(seed, elapsedSec),
+        sampleTimeline: (seed: number, durSec: number, stepSec: number) => sampleTyphoonTimelineSeries(seed, durSec, stepSec),
+        evalClosures: (weather?: TyphoonWeatherSnapshot, overrides?: ManualCorridorOverrides) =>
+          evaluateCorridorClosureGraph(weather ?? this.m9Weather, overrides ?? this.m9ManualOverrides),
+        verifyTransverseReachability: (edges?: CorridorGraphSnapshot["edges"]) =>
+          verifyTransverseReachability(edges ?? this.m9ClosureGraph.edges),
+        planDetour: (req: ActiveRouteRequest, graph?: CorridorGraphSnapshot) =>
+          planRockfallDetour(req, graph ?? this.m9ClosureGraph),
+        solveShortestPath: (start: Parameters<typeof solvePassableShortestPath>[1], goal: Parameters<typeof solvePassableShortestPath>[2]) =>
+          solvePassableShortestPath(this.m9ClosureGraph, start, goal),
+        setDetourOverride: (overrides: ManualCorridorOverrides, req?: ActiveRouteRequest) => {
+          this.m9ManualOverrides = overrides;
+          this.m9ClosureGraph = evaluateCorridorClosureGraph(this.m9Weather, overrides);
+          if (req) this.m9DetourPlan = planRockfallDetour(req, this.m9ClosureGraph);
+          this.renderHud();
+          return this.m9DetourPlan;
+        },
+        setPortalAndBridgeContext: (opts: { portalZone?: PortalShearZone; distPastPortalM?: number; bridgeZone?: CoastalBridgeZone; submergedApronMm?: number; speedKmh?: number }) => {
+          if (opts.portalZone !== undefined) this.m9PortalZone = opts.portalZone;
+          if (opts.distPastPortalM !== undefined) this.m9PortalDistM = opts.distPastPortalM;
+          if (opts.bridgeZone !== undefined) this.m9BridgeZone = opts.bridgeZone;
+          if (opts.submergedApronMm !== undefined) this.m9SubmergedApronMm = opts.submergedApronMm;
+          this.m9CrosswindOut = stepCrosswindFromWeather(this.m9Weather, {
+            vehicleClass: this.fleetTierToM9Class(),
+            cargoFillRatio: 0.85,
+            vehicleSpeedKmh: opts.speedKmh ?? Math.max(0, Math.abs(this.truck.speed) * 3.6),
+            vehicleHeadingDeg: (this.truck.yaw * 180) / Math.PI,
+            dtSec: 0.25,
+            bridgeZone: this.m9BridgeZone,
+            portalZone: this.m9PortalZone,
+            distancePastPortalM: this.m9PortalDistM,
+          });
+          this.m9WetOut = stepWetHydroplaneTraction({
+            state: this.m9WetState,
+            dtSec: 1.0,
+            rainRateMmPerHr: this.m9Weather.rainRateMmPerHr,
+            drainageEfficiency01: 0.55,
+            speedKmh: opts.speedKmh ?? Math.max(0, Math.abs(this.truck.speed) * 3.6),
+            tireWear01: 0.3,
+            submergedApronDepthMm: this.m9SubmergedApronMm,
+          });
+          this.m9WetState = this.m9WetOut.nextState;
+          this.renderHud();
+          return { crosswind: this.m9CrosswindOut, wet: this.m9WetOut };
+        },
+        computePortalShear: (zone: PortalShearZone, distM: number) => computePortalShearProfile(zone, distM),
+        evalReliefEligibility: (waveId: string, vClass: CourierVehicleClass, beaufortOrWeather?: TyphoonWeatherSnapshot | { windSpeedMs: number }) =>
+          evaluateReliefEligibility(waveId, vClass, beaufortOrWeather ?? this.m9Weather),
+        getFleetCatalogSummary: () => getFleetCatalogSummary(),
+        listWaves: () => EMERGENCY_RELIEF_WAVES,
+        quotePay: (waveId: string, vClass: CourierVehicleClass, beaufort: Parameters<typeof quoteReliefDispatchPay>[0]["beaufort"], detourExtraKm = 0) =>
+          quoteReliefDispatchPay({ waveId, vehicleClass: vClass, beaufort, detourExtraKm }),
+        ensureCraft: () => this.ensureM9Craft(),
+        stageTa11aRockfall: (edgeId?: string, frac?: number) => {
+          const craft = this.ensureM9Craft();
+          craft?.ensureStormRainCurtain();
+          return craft?.stageTa11aRockfallGateAt(this.world, edgeId, frac) ?? null;
+        },
+        stageSingleLaneGate: (edgeId?: string, frac?: number, phase?: AlternatingSignalPhase) => {
+          const craft = this.ensureM9Craft();
+          craft?.ensureStormRainCurtain();
+          return craft?.stageTa11SingleLaneGateAt(this.world, edgeId, frac, phase) ?? null;
+        },
+        stageWaveSpray: (edgeId?: string, frac?: number) => {
+          const craft = this.ensureM9Craft();
+          craft?.ensureStormRainCurtain();
+          return craft?.stageCoastalWaveSprayAt(this.world, edgeId, frac) ?? null;
+        },
+        stageWindSock: (edgeId: string, frac: number, latOffset: number, label: string) =>
+          this.ensureM9Craft()?.stagePortalWindSockAt(this.world, edgeId, frac, latOffset, label) ?? null,
+        stageYuliShelter: (edgeId?: string, frac?: number) => {
+          const craft = this.ensureM9Craft();
+          craft?.ensureStormRainCurtain();
+          return craft?.stageYuliShelterDropAt(this.world, edgeId, frac) ?? null;
+        },
+        stageHarborEvac: (edgeId?: string, frac?: number) => {
+          const craft = this.ensureM9Craft();
+          craft?.ensureStormRainCurtain();
+          return craft?.stageHualienHarborEvacAt(this.world, edgeId, frac) ?? null;
+        },
+        stepCraft: (dt: number) => {
+          this.m9Craft?.step(dt, this.truck.x, this.truck.y, this.truck.z, {
+            typhoonActive: this.m9TyphoonActive,
+            inTunnelBore: this.tunnelCompliance.inTunnelBore,
+            windSpeedMs: this.m9Weather.gustWindMs,
+            windDirRad: (this.m9Weather.windDirectionDeg * Math.PI) / 180,
+            rainRateMmPerHr: this.m9Weather.rainRateMmPerHr,
+          });
+        },
+        setCraftForceVisible: (v: boolean) => this.m9Craft?.setForceVisible(v),
+        hideCraft: () => this.m9Craft?.hideAll(),
+        craftAudit: () => this.m9Craft?.getAudit() ?? null,
+        showSettlement: (opts?: { waveId?: string; detourExtraKm?: number; windRainDamageRatio01?: number; rawLateMinutes?: number; forceMajeureActive?: boolean }) =>
+          this.showM9TyphoonSettlement(opts),
+        migrateV2ToV3: (v2Payload: CareerProfilePayloadV2) =>
+          migrateCareerV2ToV3(JSON.parse(serializeCareerV2(v2Payload))),
+        roundTripV3: (v3Payload: CareerProfilePayloadV3) => {
+          const json = serializeCareerV3(v3Payload, "tts.courier.career.v2");
+          return { json, res: deserializeCareerSave(json) };
+        },
+        deserializeSave: (raw: unknown) => deserializeCareerSave(raw),
+        getCareerV3: () => this.m9CareerV3,
+        getState: () => ({
+          active: this.m9TyphoonActive,
+          waveId: this.m9ActiveWaveId,
+          weather: this.m9Weather,
+          closureGraph: this.m9ClosureGraph,
+          detourPlan: this.m9DetourPlan,
+          crosswind: this.m9CrosswindOut,
+          wet: this.m9WetOut,
+          receipt: this.m9LastReceipt,
+        }),
+      },
       m4: {
         setPerspective: (mode: CameraPerspectiveMode) => this.setPerspectiveMode(mode),
         getPerspective: () => this.perspectiveMode,
@@ -4316,6 +4802,8 @@ export class CourierManager {
   }
 
   dispose(): void {
+    this.m9Craft?.dispose();
+    this.m8Craft?.dispose();
     this.m6WorldCraft?.dispose();
     this.m4World?.dispose();
     this.m4Cockpit?.dispose();

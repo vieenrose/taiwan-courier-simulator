@@ -39,6 +39,7 @@ export interface CourierHudSettlementOverride {
     readonly netNtd: number;
     readonly discrepancyNtd: number;
   };
+  readonly footerSchemaLabel?: string;
 }
 
 export interface CourierHudSnapshot {
@@ -165,6 +166,20 @@ export interface CourierHudSnapshot {
     readonly chilledTempC: number;
     readonly frozenTempC: number;
   } | null;
+  readonly typhoonPill?: {
+    readonly alertLabelZh: string;
+    readonly phaseLabelZh: string;
+    readonly gustBeaufort: number;
+    readonly gustWindMs: number;
+    readonly rainRateMmPerHr: number;
+    readonly crosswindForceN: number;
+    readonly portalShearSpike: boolean;
+    readonly hydroplaneActive: boolean;
+    readonly lateralMu: number;
+    readonly waterFilmDepthMm: number;
+    readonly detourBannerZh: string | null;
+    readonly t0Locked: boolean;
+  } | null;
 }
 
 export interface CourierHudCallbacks {
@@ -197,6 +212,7 @@ export class CourierHud {
   private readonly navPillEl: HTMLDivElement;
   private readonly mountainPillEl: HTMLDivElement;
   private readonly coldChainPillEl: HTMLDivElement;
+  private readonly typhoonPillEl: HTMLDivElement;
   private readonly drivingPillEl: HTMLDivElement;
   private readonly promptEl: HTMLDivElement;
   private readonly pdaEl: HTMLDivElement;
@@ -257,6 +273,15 @@ export class CourierHud {
       "border:1.5px solid rgba(56,189,248,0.65);color:#e0f2fe;font-size:11.5px;font-weight:700;" +
       "box-shadow:0 4px 16px rgba(0,0,0,0.44);white-space:nowrap;z-index:43;";
     this.root.appendChild(this.coldChainPillEl);
+
+    this.typhoonPillEl = document.createElement("div");
+    this.typhoonPillEl.id = "courierTyphoonPill";
+    this.typhoonPillEl.style.cssText =
+      "position:fixed;top:158px;left:50%;transform:translateX(-50%);display:none;align-items:center;gap:9px;" +
+      "padding:4px 14px;border-radius:999px;background:rgba(36,14,14,0.93);backdrop-filter:blur(8px);" +
+      "border:1.5px solid rgba(251,146,60,0.78);color:#ffedd5;font-size:11.5px;font-weight:700;" +
+      "box-shadow:0 4px 18px rgba(0,0,0,0.52);white-space:nowrap;z-index:43;";
+    this.root.appendChild(this.typhoonPillEl);
 
     this.drivingPillEl = document.createElement("div");
     this.drivingPillEl.id = "courierDrivingPill";
@@ -547,6 +572,34 @@ export class CourierHud {
       this.coldChainPillEl.style.display = "none";
     }
 
+    // 2d. M9 Typhoon Dispatch Unified Hazard Pill (#courierTyphoonPill)
+    if (!modalOpen && s.typhoonPill) {
+      const tp = s.typhoonPill;
+      const windColor = tp.gustBeaufort >= 10 ? "#fca5a5" : tp.gustBeaufort >= 8 ? "#fdba74" : "#fde68a";
+      const hydroBadge = tp.hydroplaneActive
+        ? `<span style="background:#991b1b;color:#fee2e2;padding:1px 6px;border-radius:4px;font-size:10.5px;">水漂注意 μ=${tp.lateralMu.toFixed(2)}</span>`
+        : `<span style="color:#93c5fd;font-size:10.5px;">水膜 ${tp.waterFilmDepthMm.toFixed(1)}mm · μ=${tp.lateralMu.toFixed(2)}</span>`;
+      const shearBadge = tp.portalShearSpike
+        ? `<span style="background:#c2410c;color:#ffedd5;padding:1px 6px;border-radius:4px;font-size:10.5px;">強側風剪切 ${Math.round(Math.abs(tp.crosswindForceN))}N</span>`
+        : Math.abs(tp.crosswindForceN) > 400
+          ? `<span style="color:#fdba74;font-size:10.5px;">側風 ${Math.round(Math.abs(tp.crosswindForceN))}N</span>`
+          : "";
+      const detourBadge = tp.detourBannerZh
+        ? `<span style="background:#b91c1c;color:#fef08a;padding:1px 6px;border-radius:4px;font-size:10.5px;">${tp.detourBannerZh}</span>`
+        : "";
+      this.typhoonPillEl.style.display = "flex";
+      this.typhoonPillEl.style.top = s.coldChainPill ? "158px" : s.mountainTelemetry ? "126px" : "92px";
+      this.typhoonPillEl.style.borderColor = tp.gustBeaufort >= 10 || tp.hydroplaneActive ? "#ef4444" : "rgba(251,146,60,0.78)";
+      this.typhoonPillEl.dataset.beaufort = String(tp.gustBeaufort);
+      this.typhoonPillEl.dataset.rainMmHr = tp.rainRateMmPerHr.toFixed(1);
+      this.typhoonPillEl.dataset.lateralMu = tp.lateralMu.toFixed(3);
+      this.typhoonPillEl.dataset.hydroplane = String(tp.hydroplaneActive);
+      this.typhoonPillEl.dataset.t0Locked = String(tp.t0Locked);
+      this.typhoonPillEl.innerHTML = `<span style="color:#fb923c;">🌀 ${tp.alertLabelZh} · ${tp.phaseLabelZh}</span><span style="color:${windColor};">${tp.gustBeaufort}級陣風 ${tp.gustWindMs.toFixed(1)} m/s</span><span style="color:#bae6fd;font-size:10.5px;">${tp.rainRateMmPerHr.toFixed(0)} mm/h</span>${shearBadge}${hydroBadge}${detourBadge}`;
+    } else {
+      this.typhoonPillEl.style.display = "none";
+    }
+
     // 3. Compact Bottom-Center Driving Mini-HUD Pill (governed by M7 `resolveCockpitHudVisibility`)
     const hudPolicy = resolveCockpitHudVisibility({
       cameraMode: s.cameraPerspectiveLabel === "1P" ? "cockpit_1p" : "chase_3p",
@@ -787,7 +840,7 @@ export class CourierHud {
           s.careerPersistenceSummary
             ? `<div style="margin-bottom:10px;padding:7px 9px;border-radius:8px;background:#ecfdf5;border:1px solid #6ee7b7;font-size:11px;color:#065f46;">
                 <div style="display:flex;justify-content:space-between;font-weight:800;">
-                  <span>已自動存檔 ✓ (tts.courier.career.v2) <small style="opacity:0.7;font-weight:500;">← tts.courier.career.v1</small></span>
+                  <span>${ov.footerSchemaLabel ?? '已自動存檔 ✓ (tts.courier.career.v2) <small style="opacity:0.7;font-weight:500;">← tts.courier.career.v1</small>'}</span>
                   <span>班次 #${s.careerPersistenceSummary.completedShiftCount}</span>
                 </div>
                 <div style="display:flex;justify-content:space-between;margin-top:2px;color:#047857;">

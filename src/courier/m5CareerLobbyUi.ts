@@ -43,6 +43,16 @@ import {
 
 import { listNightShiftWaves } from "./m8/m8NightShiftCatalog.ts";
 import type { NightWaveId } from "./m8/m8Types.ts";
+import {
+  EMERGENCY_RELIEF_WAVES,
+  evaluateReliefEligibility,
+  quoteReliefDispatchPay,
+} from "./m9/emergencyReliefDispatch.ts";
+import {
+  CORRIDOR_CONTROL_LABELS_ZH,
+  evaluateCorridorClosureGraph,
+} from "./m9/corridorClosureGraph.ts";
+import { sampleTyphoonWeather } from "./m9/typhoonWeatherTimeline.ts";
 
 export interface M5LobbyCallbacks {
   readonly onLaunchSelection: (sel: ShiftLobbySelection) => void;
@@ -61,6 +71,7 @@ export interface M5LobbyCallbacks {
   readonly onLaunchM7Mission?: (missionId: MountainCrossingMissionId) => void;
   readonly onLaunchM8Wave?: (waveId: NightWaveId) => void;
   readonly onToggleM8Precool?: () => void;
+  readonly onLaunchM9Wave?: (waveId: string) => void;
 }
 
 export const APP_VERSION_LABEL = "v1.2-dev";
@@ -84,7 +95,9 @@ export class M5CareerLobbyUi {
 
   private lobbyVisible = false;
   private drawerOpen = false;
-  private activeTab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" = "hubs";
+  private activeTab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon" = "hubs";
+  private m9TyphoonSeed = 20261222;
+  private m9TyphoonElapsedSec = 980;
   private m8PrecoolEnabled = true;
   private readonly callbacks: M5LobbyCallbacks;
   private lastPayload: CareerSavePayloadV1 | null = null;
@@ -161,7 +174,7 @@ export class M5CareerLobbyUi {
       if (act === "continue") {
         this.callbacks.onLaunchSelection({ mode: "continue" });
       } else if (act === "tab") {
-        const t = target.dataset.tab as "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | undefined;
+        const t = target.dataset.tab as "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon" | undefined;
         if (t) {
           this.activeTab = t;
           this.render();
@@ -172,6 +185,9 @@ export class M5CareerLobbyUi {
       } else if (act === "m8wave") {
         const wid = target.dataset.wave as NightWaveId | undefined;
         if (wid) this.callbacks.onLaunchM8Wave?.(wid);
+      } else if (act === "m9wave") {
+        const wid = target.dataset.wave;
+        if (wid) this.callbacks.onLaunchM9Wave?.(wid);
       } else if (act === "m8precool") {
         this.m8PrecoolEnabled = !this.m8PrecoolEnabled;
         this.callbacks.onToggleM8Precool?.();
@@ -300,9 +316,15 @@ export class M5CareerLobbyUi {
     this.noticeEl.style.display = "none";
   }
 
-  setActiveTab(tab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift"): void {
+  setActiveTab(tab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon"): void {
     this.activeTab = tab;
     this.render();
+  }
+
+  setM9TyphoonContext(seed: number, elapsedSec: number): void {
+    this.m9TyphoonSeed = seed;
+    this.m9TyphoonElapsedSec = elapsedSec;
+    if (this.lobbyVisible) this.render();
   }
 
   getM8PrecoolEnabled(): boolean {
@@ -358,7 +380,7 @@ export class M5CareerLobbyUi {
     if (this.lobbyVisible && p) {
       const camPrompt = formatCameraTogglePrompt(this.lastProfile);
       const unlockedStr = p.unlockedVehicleTiers.map((t) => TIER_BADGE_ZH[t]).join(" · ");
-      const tabBtn = (id: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift", label: string) =>
+      const tabBtn = (id: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon", label: string) =>
         `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;padding:6px 10px;border-radius:8px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:11px;font-weight:700;">${label}</button>`;
 
       let bodyHtml = "";
@@ -512,6 +534,54 @@ export class M5CareerLobbyUi {
               .join("")}
           </div>
         `;
+      } else if (this.activeTab === "typhoon") {
+        const w = sampleTyphoonWeather(this.m9TyphoonSeed, this.m9TyphoonElapsedSec);
+        const cg = evaluateCorridorClosureGraph(w);
+        const t0Elig = evaluateReliefEligibility("M9-RELIEF-03", "T0", w);
+        const t0Locked = !t0Elig.eligible;
+        const pctGauge = Math.min(100, Math.round((w.gustBeaufort / 14) * 100));
+        const keyEdges = cg.edges.filter((e) =>
+          ["ta11a_guangfu_fengbin", "ta11_yanliao_jiqi", "ta11_changbin_chenggong", "ta30_yuli_changbin", "ta9_guangfu_ruisui"].includes(e.spec.id),
+        );
+        const chipColor = (st: string) =>
+          st === "closed_rockfall" || st === "closed_wave_overtopping" || st === "closed_landslide"
+            ? "background:rgba(185,28,28,0.55);border-color:#f87171;color:#fee2e2;"
+            : st === "single_lane_alternating"
+              ? "background:rgba(194,65,12,0.52);border-color:#fb923c;color:#ffedd5;"
+              : "background:rgba(15,118,110,0.45);border-color:#34d399;color:#d1fae5;";
+        bodyHtml = `
+          <div style="margin-bottom:7px;padding:7px 11px;border-radius:9px;background:rgba(69,10,10,0.58);border:1px solid rgba(251,146,60,0.62);font-size:11px;color:#ffedd5;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;">
+              <div><b style="color:#fb923c;">🌀 海上陸上颱風警報</b> · 蒲福風級 <b style="color:#fef08a;">${w.gustBeaufort} 級</b>（陣風 ${w.gustWindMs.toFixed(1)} m/s · 降雨 ${w.rainRateMmPerHr.toFixed(0)} mm/h · 氣壓 ${w.pressureHpa.toFixed(0)} hPa）</div>
+              <span data-t0-lockout="${String(t0Locked)}" style="padding:2px 8px;border-radius:99px;font-size:10.5px;font-weight:800;background:${t0Locked ? "#b91c1c" : "#0f766e"};color:${t0Locked ? "#fef08a" : "#d1fae5"};">${t0Locked ? "T0 機車風力 > 7級安全鎖定" : "T0 機車可出勤"}</span>
+            </div>
+            <div style="height:6px;border-radius:99px;background:rgba(255,255,255,0.12);overflow:hidden;margin-bottom:5px;">
+              <div style="height:100%;width:${pctGauge}%;background:linear-gradient(90deg,#f59e0b,#ef4444);"></div>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;font-size:9.5px;">
+              ${keyEdges.map((e) => `<span style="padding:1px 6px;border-radius:5px;border:1px solid;${chipColor(e.status)}">${e.spec.highway} ${CORRIDOR_CONTROL_LABELS_ZH[e.status]}</span>`).join("")}
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;max-height:228px;overflow-y:auto;">
+            ${EMERGENCY_RELIEF_WAVES.map((rw) => {
+              const q = quoteReliefDispatchPay({ waveId: rw.waveId, vehicleClass: rw.allowedVehicleClasses.includes("T2B") ? "T2B" : rw.allowedVehicleClasses[0] ?? "T1", beaufort: w.gustBeaufort, detourExtraKm: 0 });
+              const eligT0 = evaluateReliefEligibility(rw.waveId, "T0", w);
+              const lockTag = !eligT0.eligible && rw.allowedVehicleClasses.includes("T0")
+                ? `<span style="color:#fca5a5;font-size:9px;">🔒 T0鎖定</span>`
+                : `<span style="color:#a7f3d0;font-size:9px;">${rw.allowedVehicleClasses.join("/")}</span>`;
+              return `<button data-m5-act="m9wave" data-wave="${rw.waveId}" type="button" style="text-align:left;cursor:pointer;padding:6px 9px;border-radius:8px;border:1px solid rgba(251,146,60,0.42);background:rgba(28,16,18,0.80);color:#f8fafc;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:5px;">
+                  <b style="font-size:11px;color:#fdba74;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${rw.titleZh}</b>
+                  ${lockTag}
+                </div>
+                <div style="display:flex;justify-content:space-between;font-size:9.5px;color:#cbd5e1;margin-top:2px;">
+                  <span>${rw.sponsorBrand} · ${rw.originHubZh}→${rw.destinationHubZh} · ${rw.nominalDistanceKm} km</span>
+                  <b style="color:#6fe6bc;">NT$ ${fmtNtd(q.totalQuotedPayTwd)}</b>
+                </div>
+              </button>`;
+            }).join("")}
+          </div>
+        `;
       } else {
         const ctrl = normalizeControlsSettings(this.lastPayloadV2?.controlsSettings);
         const profBtn = (id: GamepadProfileId, label: string, prompt: string) =>
@@ -557,6 +627,7 @@ export class M5CareerLobbyUi {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               ${tabBtn("hubs", "7 座營業所班次")}
+              ${tabBtn("typhoon", "颱風救災特派")}
               ${tabBtn("nightshift", "夜間冷鏈班次")}
               ${tabBtn("planner", "跨山路線規劃")}
               ${tabBtn("landmarks", "自由巡航地標導覽")}
