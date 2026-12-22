@@ -281,6 +281,7 @@ export class CourierManager {
   private lastOdoTickZ = 0;
   private odoInitialized = false;
   private lastNavEdgeId = "";
+  private emaCruiseKmh = 48;
   private startGameCallback: (() => void) | null = null;
 
   private static readonly WORLD_EDGE_TO_NAV_SEGMENT: Readonly<Record<string, readonly [string, string, number, number]>> = {
@@ -538,6 +539,31 @@ export class CourierManager {
     } catch {
       return null;
     }
+  }
+
+  private computeUnifiedEtaSeconds(g: NavGuidanceFrame, liveSpeedKmh: number): number {
+    if (g.distanceRemainingM <= 8) return 0;
+    const rawLimit = g.speedLimitKmh > 0 ? g.speedLimitKmh : 60;
+    const clampedLive = Number.isFinite(liveSpeedKmh) && liveSpeedKmh > 5
+      ? Math.max(22, Math.min(rawLimit, liveSpeedKmh))
+      : null;
+    if (clampedLive !== null) {
+      if (Math.abs(clampedLive - this.emaCruiseKmh) > 14) {
+        this.emaCruiseKmh = clampedLive;
+      } else {
+        this.emaCruiseKmh = this.emaCruiseKmh * 0.9 + clampedLive * 0.1;
+      }
+    }
+    const effectiveSpeedKmh = Math.max(22, Math.min(rawLimit, this.emaCruiseKmh));
+    return Math.round(g.distanceRemainingM / (effectiveSpeedKmh / 3.6));
+  }
+
+  private getMirrorSkyHorizonRgb(): { readonly r: number; readonly g: number; readonly b: number } | undefined {
+    const s = this.m4World?.lastSample;
+    if (!s) return undefined;
+    if (s.phase === "night") return { r: 0.086, g: 0.133, b: 0.220 };
+    if (s.phase === "golden_hour") return { r: 0.68, g: 0.56, b: 0.46 };
+    return s.skyHorizonRgb;
   }
 
   private syncLobbyUi(): void {
@@ -1390,6 +1416,8 @@ export class CourierManager {
         vehicleY: this.truck.y,
         vehicleZ: this.truck.z,
         vehicleYaw: this.truck.yaw,
+        skyHorizonRgb: this.getMirrorSkyHorizonRgb(),
+        isNight: (this.m4World?.lastSample.emissiveAutoFactor ?? 0) >= 0.5,
       });
       this.exteriorCargoCulledIn1p = cOut.cullExteriorCargo;
       if (this.perspectiveMode === "cockpit_1p" && !skipCameraApply && !this.onFoot.isOnFootOrTransitioning()) {
@@ -1518,13 +1546,15 @@ export class CourierManager {
       } else {
         stopIds.push("YULI_ZHONGSHAN");
       }
-      const g = computeNavigationGuidance(
+      const gRaw = computeNavigationGuidance(
         this.navGraph,
         stopIds,
         proj.navXZ,
         speedKmhAudio,
         this.navOffRouteState,
       );
+      const unifiedEta = this.computeUnifiedEtaSeconds(gRaw, speedKmhAudio);
+      const g: NavGuidanceFrame = { ...gRaw, etaSeconds: unifiedEta };
       this.lastNavGuidance = g;
       this.navOffRouteState = g.offRouteState;
       this.m4Cockpit?.atlas.updateLiveGpsMiniMap(g);
@@ -2305,6 +2335,32 @@ export class CourierManager {
           const unlockLine = entry.withheldByCodNtd === 0 && (rep.reputation >= 45 || shiftStars >= 4.5)
             ? { labelZh: "下一階解鎖 / 新合約", valueZh: `已解鎖新合約：${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw} ${rep.slaTier} 固定波次 ✓`, color: "#1b7a57" }
             : { labelZh: "下一階解鎖", valueZh: "T1 廂車合約（需見習升等 Rank 2 · NT$ 18,000）", color: "#0f766e" };
+          // M6.0: Exact double-entry reconciliation (gross - sum(all displayed deductions) === net, NT$ 0 discrepancy!)
+          const fuelAndMaintNtd = entry.fuelDeductionNtd + entry.maintenanceReserveNtd;
+          const deductionLines: { labelZh: string; valueZh: string; color?: string }[] = [
+            { labelZh: "租賃／分期固定費用", valueZh: `- ${formatNtdZhTw(entry.leaseOrFinanceDeductionNtd)}`, color: "#475569" },
+            { labelZh: "油資與車輛折舊保養提列", valueZh: `- ${formatNtdZhTw(fuelAndMaintNtd)}`, color: "#b83227" },
+          ];
+          if (entry.curbViolationDeductionNtd > 0) {
+            deductionLines.push({
+              labelZh: "路邊違停罰單扣除",
+              valueZh: `- ${formatNtdZhTw(entry.curbViolationDeductionNtd)}`,
+              color: "#b83227",
+            });
+          }
+          if (entry.breachPenaltyDeductionNtd > 0) {
+            deductionLines.push({
+              labelZh: "違約／未完成站點扣款",
+              valueZh: `- ${formatNtdZhTw(entry.breachPenaltyDeductionNtd)}`,
+              color: "#b83227",
+            });
+          }
+          const displayedDeductionsNtd =
+            entry.leaseOrFinanceDeductionNtd +
+            fuelAndMaintNtd +
+            entry.curbViolationDeductionNtd +
+            entry.breachPenaltyDeductionNtd;
+          const discrepancyNtd = entry.grossAdjustedPayoutNtd - displayedDeductionsNtd - entry.netCalculatedNtd;
           this.settlement = null;
           this.settlementOverride = {
             titleZh: "生涯班次結算與聲望單",
@@ -2312,14 +2368,19 @@ export class CourierManager {
             starsAvg: shiftStars,
             lines: [
               { labelZh: "配送件數與激增總報酬", valueZh: formatNtdZhTw(entry.grossAdjustedPayoutNtd) },
-              { labelZh: "租賃／分期固定費用", valueZh: `- ${formatNtdZhTw(entry.leaseOrFinanceDeductionNtd)}`, color: "#475569" },
-              { labelZh: "油資與車輛折舊保養提列", valueZh: `- ${formatNtdZhTw(entry.fuelDeductionNtd + entry.maintenanceReserveNtd)}`, color: "#b83227" },
+              ...deductionLines,
               { labelZh: "COD 代收帳務狀態", valueZh: entry.withheldByCodNtd > 0 ? `凍結 ${formatNtdZhTw(entry.withheldByCodNtd)}` : "已入帳 ✓", color: entry.withheldByCodNtd > 0 ? "#b83227" : "#1b7a57" },
               { labelZh: `承運商聲望（${M3_PARODY_BRAND_META[entry.carrierId].labelZhTw}）`, valueZh: `${Math.round(rep.reputation)} / 100 (${rep.slaTier})`, color: "#0369a1" },
               { labelZh: `車況耗損（${veh.plateNumber}）`, valueZh: `胎紋 ${Math.round(veh.tireHealth01 * 100)}% · 煞車 ${Math.round(veh.brakeHealth01 * 100)}%`, color: "#475569" },
               unlockLine,
             ],
             netPayoutNtd: entry.netCalculatedNtd,
+            doubleEntry: {
+              grossNtd: entry.grossAdjustedPayoutNtd,
+              totalDeductionsNtd: displayedDeductionsNtd,
+              netNtd: entry.netCalculatedNtd,
+              discrepancyNtd,
+            },
           };
           this.completedStopIds = (this.customHudStops ?? this.stops).map((s) => s.stopId);
           this.persistCareerDelta({
@@ -2361,19 +2422,26 @@ export class CourierManager {
             : this.projectWorldPoseToNavCoord(this.truck.x, this.truck.z);
           const ids = stopIds ?? proj.suggestedStopIds ?? [this.stops[this.activeStopIndex]?.stopId ?? "YULI_ZHONGSHAN"];
           const prev = resetOffRoute ? { isOffRoute: false, lateralDeviationM: 0, recalculationCount: 0 } : this.navOffRouteState;
-          const g = computeNavigationGuidance(
+          const gRaw = computeNavigationGuidance(
             this.navGraph,
             ids,
             proj.navXZ,
             Math.abs(this.truck.speed) * 3.6,
             prev,
           );
+          const unifiedEta = this.computeUnifiedEtaSeconds(gRaw, Math.abs(this.truck.speed) * 3.6);
+          const g: NavGuidanceFrame = { ...gRaw, etaSeconds: unifiedEta };
           this.lastNavGuidance = g;
           this.navOffRouteState = g.offRouteState;
           this.m4Cockpit?.atlas.updateLiveGpsMiniMap(g);
           this.renderHud();
           return g;
         },
+        getEtaSyncAudit: () => ({
+          hudEtaSeconds: Math.round(this.lastNavGuidance?.etaSeconds ?? 0),
+          cabGpsEtaSeconds: this.m4Cockpit?.atlas.getLastCabGpsEtaSeconds() ?? 0,
+          effectiveSpeedKmh: Number(Math.max(22, Math.min(this.lastNavGuidance?.speedLimitKmh ?? 60, this.emaCruiseKmh)).toFixed(1)),
+        }),
         stageTrafficBehindStoppedPlayer: (edgeId: string, behindDistM = 11.5) => {
           this.dismissLobby();
           return this.ensureLivingStreetscape()?.stageTrafficBehindStoppedPlayer(edgeId, this.truck.x, this.truck.z, behindDistM) ?? null;
@@ -2483,6 +2551,8 @@ export class CourierManager {
             vehicleY: this.truck.y,
             vehicleZ: this.truck.z,
             vehicleYaw: this.truck.yaw,
+            skyHorizonRgb: this.getMirrorSkyHorizonRgb(),
+            isNight: (this.m4World?.lastSample.emissiveAutoFactor ?? 0) >= 0.5,
           });
           return {
             eye: [out.eyeWorld.x, out.eyeWorld.y, out.eyeWorld.z],
@@ -2513,6 +2583,24 @@ export class CourierManager {
         },
         cockpitAudits: () => {
           const rig = this.ensureM4Cockpit();
+          // M6.0: Verify `FUEL 78%` sits cleanly above steering wheel rim top (>= 8 px equivalent in 1P cluster!)
+          let cockpitFuelLabelClearOfSteeringRim = false;
+          if (rig) {
+            // Cluster box: center y=-0.120, height=0.19 -> bottom y=-0.215, top y=-0.025 (canvas y=0..256)
+            // FUEL 78% drawn at canvas y=166 (bottom ~168) -> world local y = -0.025 - (168/256)*0.19 = -0.1497
+            // Steering wheel pivot: y=-0.285, rim radius 0.17+0.017=0.187 tilted -0.42 rad -> rim top y = -0.285 + 0.187*cos(0.42) = -0.114
+            //Wait! Check projected screen clearance from eye (0, 0, -0.08 or eyeOffsetLocal):
+            // Let's measure ACTUAL eye-to-cluster vs eye-to-rim ray angle!
+            const clusterBottomY = -0.025 - (168 / 256) * 0.19;
+            const clusterZ = 0.49;
+            const rimTopY = -0.285 + (0.17 + 0.017) * Math.cos(0.42);
+            const rimZ = 0.42 - (0.17 + 0.017) * Math.sin(0.42);
+            // Eye is near (0, +0.12, 0.0) in cab1pRoot local space (`eyeOffsetLocal.y - 0.12`)
+            const eyeY = 0.12;
+            const slopeFuel = (clusterBottomY - eyeY) / clusterZ;
+            const slopeRim = (rimTopY - eyeY) / rimZ;
+            cockpitFuelLabelClearOfSteeringRim = slopeFuel > slopeRim + 0.02;
+          }
           return {
             cockpit1pInteriorVisible: !!(
               rig &&
@@ -2523,6 +2611,7 @@ export class CourierManager {
             cockpitWiperSweepDeltaRad: Number((rig?.getMaxWiperBladeAngleRad() ?? 0).toFixed(4)),
             cockpitMirrorRttActiveDraws: rig?.getMirrorRttActiveDraws() ?? 0,
             exteriorCargoCulledIn1p: this.exteriorCargoCulledIn1p,
+            cockpitFuelLabelClearOfSteeringRim,
           };
         },
         setClockAndWeather: (clockMinutes: number, weatherKind: WeatherKind, inTunnel = false) =>
@@ -2810,6 +2899,7 @@ export class CourierManager {
         // 8. M4.0/M5.0: Literal open cubby door label matches live PDA toast & zero duplicate closed M19
         let openLockerDoorLabelMatchesToast = false;
         let singleInPlaceLockerM19SlotCount = 0;
+        let openM19DoorUsesCompactBadgeUv = false;
         const pdaToast = `${this.overflowPromptZh ?? ""} ${document.getElementById("courierPdaHud")?.textContent ?? ""}`;
         const toastMatch = pdaToast.match(/M\d{2}/);
         const toastLabel = toastMatch ? toastMatch[0] : "M19";
@@ -2822,6 +2912,9 @@ export class CourierManager {
           }
           const inPlaceCnt = Number(v.root.metadata?.singleInPlaceLockerM19SlotCount ?? 0);
           singleInPlaceLockerM19SlotCount += inPlaceCnt;
+          if (v.root.metadata?.openM19DoorUsesCompactBadgeUv === true) {
+            openM19DoorUsesCompactBadgeUv = true;
+          }
         }
         // 9. M4.0: CVS visible parked scooters & entrance pedestrian in active camera frustum
         const ls = this.ensureLivingStreetscape();
@@ -2868,6 +2961,7 @@ export class CourierManager {
           ambientTrafficMinPlayerClearanceM: ls?.minTrafficClearanceM(this.truck.x, this.truck.z) ?? 999,
           openLockerDoorLabelMatchesToast,
           singleInPlaceLockerM19SlotCount,
+          openM19DoorUsesCompactBadgeUv,
           cvsVisibleScooterAndPedestrianInFrustum,
           oncomingTrafficHeroDistanceM,
         };

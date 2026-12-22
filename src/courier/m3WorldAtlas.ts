@@ -202,29 +202,35 @@ function paintM3WorldAtlas(tex: DynamicTexture): void {
     ctx.restore();
   }
 
-  // 2. Active Locker Door Label `M19` [0..256, 192..256] (M5.0: matching blue `#0284C7` M-bank tag!)
+  // 2. Active Locker Door Label `M19` [0..256, 192..256]
+  //    M6.0: Match closed neighbors M13–M18/M20 with neutral powder-coated steel door &
+  //    compact top-left blue badge (`~38% × 22%`) + small right pull handle!
   {
     ctx.save();
     ctx.translate(0, 192);
     ctx.fillStyle = "#F7F4EE";
     ctx.fillRect(0, 0, 256, 64);
-    ctx.strokeStyle = "#0284C7";
-    ctx.lineWidth = 6;
-    ctx.strokeRect(3, 3, 250, 58);
+    ctx.strokeStyle = "#D4CEC2";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, 252, 60);
+    // Compact top-left `#0284C7` blue badge (`~38%` width × `22%` height)
     ctx.fillStyle = "#0284C7";
-    ctx.fillRect(14, 10, 178, 44);
+    ctx.fillRect(22, 6, 98, 14);
     ctx.save();
-    ctx.translate(103, 33);
-    // Canvas strip is 4:1 while door mesh is ~1.15:1 -> scale X naturally so glyphs stay crisp!
-    ctx.scale(2.0, 1.0);
+    ctx.translate(71, 13.5);
+    // Compensate for 4:1 atlas strip mapped to tall portrait locker door (0.29 × 0.525)
+    ctx.scale(2.8, 1.0);
     ctx.fillStyle = "#FFFFFF";
-    ctx.font = "bold 30px monospace";
+    ctx.font = "bold 11px monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText("M19", 0, 0);
     ctx.restore();
-    ctx.fillStyle = "#475569";
-    ctx.fillRect(216, 14, 18, 36);
+    // Subtle recessed door pull handle / lock cylinder on right edge (matches neighbors)
+    ctx.fillStyle = "#64748B";
+    ctx.fillRect(222, 24, 14, 16);
+    ctx.fillStyle = "#E2E8F0";
+    ctx.fillRect(226, 27, 6, 7);
     ctx.restore();
   }
 
@@ -509,27 +515,29 @@ export class M3WorldAtlas {
     return mesh;
   }
 
-  /** Map BOTH front (-Z) and back (+Z) faces upright to `regionId` (for swung-open locker doors). */
+  /** Map outer (-Z) face upright to `regionId`, and inner (+Z) / edges to neutral powder-coated steel. */
   applyUvBothZ(mesh: Mesh, regionId: M3AtlasRegionId, w: number, h: number): Mesh {
     const r = M3_ATLAS_RECTS[regionId];
     const pos = mesh.getVerticesData("position");
     const norm = mesh.getVerticesData("normal");
     const uvs = mesh.getVerticesData("uv");
     if (!pos || !norm || !uvs) return this.applyUv(mesh, regionId);
+    // Neutral light powder-coated steel patch on lower-middle of `locker_door_M19` (away from blue badge)
+    const neutralU = r.u0 + (r.u1 - r.u0) * 0.55;
+    const neutralV = r.vBot + (r.vTop - r.vBot) * 0.35;
     const out = new Float32Array(uvs.length);
     for (let i = 0; i < pos.length / 3; i++) {
       const nz = norm[i * 3 + 2]!;
-      if (Math.abs(nz) > 0.7) {
+      if (nz < -0.7) {
         const px = pos[i * 3]!;
         const py = pos[i * 3 + 1]!;
-        const unRaw = Math.max(0, Math.min(1, (px + w * 0.5) / w));
-        const un = nz > 0 ? 1 - unRaw : unRaw;
+        const un = Math.max(0, Math.min(1, (px + w * 0.5) / w));
         const vn = Math.max(0, Math.min(1, (py + h * 0.5) / h));
         out[i * 2] = r.u0 + un * (r.u1 - r.u0);
         out[i * 2 + 1] = r.vBot + vn * (r.vTop - r.vBot);
       } else {
-        out[i * 2] = (r.u0 + r.u1) * 0.5;
-        out[i * 2 + 1] = (r.vBot + r.vTop) * 0.5;
+        out[i * 2] = neutralU;
+        out[i * 2 + 1] = neutralV;
       }
     }
     mesh.setVerticesData("uv", out);

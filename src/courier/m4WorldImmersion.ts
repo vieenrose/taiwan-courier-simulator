@@ -36,7 +36,7 @@ import {
   StandardMaterial,
   TransformNode,
 } from "@babylonjs/core";
-import { M4CockpitLandmarkAtlas } from "./m4CockpitLandmarkAtlas.ts";
+import { M4CockpitLandmarkAtlas, M4_ATLAS_RECTS } from "./m4CockpitLandmarkAtlas.ts";
 import {
   EAST_TAIWAN_M4_LANDMARKS,
   advanceShiftClock,
@@ -382,9 +382,50 @@ export class M4WorldImmersionSystem {
     yardMesh.material = trimMat;
     yardMesh.parent = node;
 
+    // M6.0: Map horizontal (0°) container decal strictly along long Z-facing side walls;
+    // keep short X-facing end walls & roof on clean corrugated steel (no rotated 90° vertical text!).
+    const applyContainerUv = (mesh: Mesh, regionId: "container_side_blue" | "container_side_orange", w: number, h: number, d: number) => {
+      const r = M4_ATLAS_RECTS[regionId];
+      const pos = mesh.getVerticesData("position");
+      const norm = mesh.getVerticesData("normal");
+      const uvs = mesh.getVerticesData("uv");
+      if (!pos || !norm || !uvs) {
+        this.atlas.applyUv(mesh, regionId);
+        return;
+      }
+      const out = new Float32Array(uvs.length);
+      const uSpan = r.u1 - r.u0;
+      const vSpan = r.vTop - r.vBot;
+      for (let i = 0; i < pos.length / 3; i++) {
+        const px = pos[i * 3]!;
+        const py = pos[i * 3 + 1]!;
+        const pz = pos[i * 3 + 2]!;
+        const nx = norm[i * 3]!;
+        const nz = norm[i * 3 + 2]!;
+        const vn = Math.max(0, Math.min(1, (py + h * 0.5) / h));
+        if (Math.abs(nz) > 0.7) {
+          // Long flank: upright horizontal 0° decal!
+          const unRaw = Math.max(0, Math.min(1, (px + w * 0.5) / w));
+          const un = nz > 0 ? 1 - unRaw : unRaw;
+          out[i * 2] = r.u0 + un * uSpan;
+          out[i * 2 + 1] = r.vBot + vn * vSpan;
+        } else if (Math.abs(nx) > 0.7) {
+          // Short end wall: clean corrugated left strip (no vertical rotated lettering!)
+          const en = Math.max(0, Math.min(1, (pz + d * 0.5) / d));
+          out[i * 2] = r.u0 + (0.04 + en * 0.10) * uSpan;
+          out[i * 2 + 1] = r.vBot + vn * vSpan;
+        } else {
+          // Roof / underside: corrugated top steel band
+          out[i * 2] = r.u0 + 0.08 * uSpan;
+          out[i * 2 + 1] = r.vBot + 0.88 * vSpan;
+        }
+      }
+      mesh.setVerticesData("uv", out);
+    };
+
     // Draw 3: Thin-instanced ocean-teal containers (`海鷗航運 GULL`), neatly 2-high away from central lane
     const contBlue = MeshBuilder.CreateBox("hp_contBlue", { width: 6.1, height: 2.6, depth: 2.45 }, this.scene);
-    this.atlas.applyUv(contBlue, "container_side_blue");
+    applyContainerUv(contBlue, "container_side_blue", 6.1, 2.6, 2.45);
     contBlue.material = this.atlas.material;
     contBlue.parent = node;
     const bCoords: readonly [number, number, number][] = [
@@ -460,7 +501,7 @@ export class M4WorldImmersionSystem {
     for (const [ox, oy, oz] of [[-14.5, 1.9, -15.5], [-14.5, 4.5, -15.5], [14, 1.9, -11.5]] as const) {
       const oc = MeshBuilder.CreateBox(`hp_cO_${ox}_${oy}_${oz}`, { width: 6.1, height: 2.6, depth: 2.45 }, this.scene);
       oc.position.set(ox, oy, oz);
-      this.atlas.applyUv(oc, "container_side_orange");
+      applyContainerUv(oc, "container_side_orange", 6.1, 2.6, 2.45);
       crParts.push(oc);
     }
 

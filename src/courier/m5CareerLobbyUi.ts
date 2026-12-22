@@ -58,6 +58,7 @@ export class M5CareerLobbyUi {
   private lastOnboarding: OnboardingState | null = null;
   private lastProfile: GamepadProfileId = "generic";
   private corruptNoticeText: string | null = null;
+  private readonly hiddenLegacyOverlays = new Map<HTMLElement, string>();
 
   constructor(callbacks: M5LobbyCallbacks) {
     this.callbacks = callbacks;
@@ -237,10 +238,33 @@ export class M5CareerLobbyUi {
     this.render(modalOpen);
   }
 
+  private syncLegacyOverlayVisibility(): void {
+    const selectors = ["#startScreen", "#start-overlay", "#titleScreen", "#splash"];
+    if (this.lobbyVisible) {
+      for (const sel of selectors) {
+        const el = document.querySelector(sel) as HTMLElement | null;
+        if (!el) continue;
+        if (!this.hiddenLegacyOverlays.has(el)) {
+          this.hiddenLegacyOverlays.set(el, el.style.display);
+        }
+        el.style.display = "none";
+      }
+      return;
+    }
+    const hudStarted = Boolean(document.querySelector("#hud")?.classList.contains("started"));
+    if (!hudStarted) {
+      for (const [el, prevDisplay] of this.hiddenLegacyOverlays.entries()) {
+        el.style.display = prevDisplay;
+      }
+    }
+    this.hiddenLegacyOverlays.clear();
+  }
+
   render(modalOpen = false): void {
     const p = this.lastPayload;
     const ob = this.lastOnboarding;
 
+    this.syncLegacyOverlayVisibility();
     this.lobbyEl.style.display = this.lobbyVisible ? "flex" : "none";
     this.drawerBtnEl.style.display = !this.lobbyVisible && !modalOpen ? "block" : "none";
     this.drawerEl.style.display = !this.lobbyVisible && this.drawerOpen && !modalOpen ? "block" : "none";
@@ -380,6 +404,10 @@ export class M5CareerLobbyUi {
   }
 
   dispose(): void {
+    for (const [el, prevDisplay] of this.hiddenLegacyOverlays.entries()) {
+      el.style.display = prevDisplay;
+    }
+    this.hiddenLegacyOverlays.clear();
     this.lobbyEl.remove();
     this.drawerBtnEl.remove();
     this.drawerEl.remove();

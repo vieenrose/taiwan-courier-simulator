@@ -32,6 +32,12 @@ export interface CourierHudSettlementOverride {
   readonly starsAvg: number;
   readonly lines: readonly { readonly labelZh: string; readonly valueZh: string; readonly color?: string }[];
   readonly netPayoutNtd: number;
+  readonly doubleEntry?: {
+    readonly grossNtd: number;
+    readonly totalDeductionsNtd: number;
+    readonly netNtd: number;
+    readonly discrepancyNtd: number;
+  };
 }
 
 export interface CourierHudSnapshot {
@@ -586,6 +592,17 @@ export class CourierHud {
             `<span>${l.labelZh}</span><b style="color:${l.color ?? "#1f2a2e"};">${l.valueZh}</b>`,
         )
         .join("");
+      if (ov.doubleEntry) {
+        this.settlementEl.dataset.grossNtd = String(ov.doubleEntry.grossNtd);
+        this.settlementEl.dataset.deductionsNtd = String(ov.doubleEntry.totalDeductionsNtd);
+        this.settlementEl.dataset.netNtd = String(ov.doubleEntry.netNtd);
+        this.settlementEl.dataset.discrepancyNtd = String(ov.doubleEntry.discrepancyNtd);
+      } else {
+        delete this.settlementEl.dataset.grossNtd;
+        delete this.settlementEl.dataset.deductionsNtd;
+        delete this.settlementEl.dataset.netNtd;
+        delete this.settlementEl.dataset.discrepancyNtd;
+      }
       this.settlementEl.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #1F6E58;padding-bottom:8px;margin-bottom:10px;">
           <div>
@@ -628,6 +645,10 @@ export class CourierHud {
           : 4.5;
       const stars = "★".repeat(Math.max(1, Math.min(5, Math.round(avgStars))));
       const scamRefused = Math.max(0, s.stops.length > 0 ? 1 : 0);
+      delete this.settlementEl.dataset.grossNtd;
+      delete this.settlementEl.dataset.deductionsNtd;
+      delete this.settlementEl.dataset.netNtd;
+      delete this.settlementEl.dataset.discrepancyNtd;
       this.settlementEl.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #1F6E58;padding-bottom:8px;margin-bottom:10px;">
           <div>

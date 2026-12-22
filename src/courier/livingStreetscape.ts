@@ -411,17 +411,33 @@ export class LivingStreetscapeSystem {
     cRearDiff.position.set(0, 0.37, -2.09);
     cRearDiff.bakeCurrentTransformIntoVertices();
     carParts.push(cRearDiff);
-    // Crisp white Taiwan license plates front & rear (`BKD-5128` silhouette band, clear of bumper/diffuser)
+    // M6.0: Crisp license plate ink + dark frame border on untinted/tinted car body;
+    // the bright white plate backing (`>= 0.50` emissive/ambient floor) lives on
+    // `m5_ambientTrafficBrakeLights` (untinted `m4Atlas.material`) so white plates stay
+    // crisp & legible in trunk self-shadow and against pearl-white or dark sedans!
     for (const pz of [2.16, -2.16] as const) {
       const sign = pz > 0 ? 1 : -1;
-      const plate = vtx(MeshBuilder.CreateBox(`ls_cPl_${pz}`, { width: 0.46, height: 0.17, depth: 0.03 }, scene), "#F8FAFC");
-      plate.position.set(0, 0.56, pz);
-      plate.bakeCurrentTransformIntoVertices();
-      carParts.push(plate);
-      const plateInk = vtx(MeshBuilder.CreateBox(`ls_cPlI_${pz}`, { width: 0.34, height: 0.055, depth: 0.032 }, scene), "#1E293B");
-      plateInk.position.set(0, 0.56, pz + sign * 0.006);
-      plateInk.bakeCurrentTransformIntoVertices();
-      carParts.push(plateInk);
+      if (pz > 0) {
+        const plate = vtx(MeshBuilder.CreateBox(`ls_cPl_${pz}`, { width: 0.46, height: 0.17, depth: 0.03 }, scene), "#F8FAFC");
+        plate.position.set(0, 0.56, pz);
+        plate.bakeCurrentTransformIntoVertices();
+        carParts.push(plate);
+      } else {
+        // Subtle dark plate frame border behind untinted white rear plate
+        const plateFrame = vtx(MeshBuilder.CreateBox(`ls_cPlF_${pz}`, { width: 0.50, height: 0.21, depth: 0.022 }, scene), "#334155");
+        plateFrame.position.set(0, 0.56, pz + 0.008);
+        plateFrame.bakeCurrentTransformIntoVertices();
+        carParts.push(plateFrame);
+      }
+      // Crisp thin segmented plate glyph dashes (`BKD-5128` silhouette) leaving wide white margin!
+      const inkLeft = vtx(MeshBuilder.CreateBox(`ls_cPlIL_${pz}`, { width: 0.13, height: 0.044, depth: 0.032 }, scene), "#1E293B");
+      inkLeft.position.set(-0.095, 0.56, pz + sign * 0.010);
+      inkLeft.bakeCurrentTransformIntoVertices();
+      carParts.push(inkLeft);
+      const inkRight = vtx(MeshBuilder.CreateBox(`ls_cPlIR_${pz}`, { width: 0.15, height: 0.044, depth: 0.032 }, scene), "#1E293B");
+      inkRight.position.set(0.085, 0.56, pz + sign * 0.010);
+      inkRight.bakeCurrentTransformIntoVertices();
+      carParts.push(inkRight);
     }
     // 4 wing mirrors + 4 recessed dark wheel arches + tires + bright silver alloy rims!
     for (const sx of [-0.79, 0.79] as const) {
@@ -494,6 +510,25 @@ export class LivingStreetscapeSystem {
       br.bakeCurrentTransformIntoVertices();
       m4Atlas.applyUv(br, "crane_steel_red");
       brParts.push(br);
+    }
+    // M6.0: Untinted white rear Taiwan license plate (`>= 0.50` emissive/ambient floor via
+    // `m4Atlas.material` lighthouse_stripe pure-white swatch -> +0 draws, +0 mats!)
+    {
+      const rPlate = MeshBuilder.CreateBox("ls_cRearPlateLit", { width: 0.46, height: 0.17, depth: 0.030 }, scene);
+      rPlate.position.set(0, 0.56, -2.160);
+      rPlate.bakeCurrentTransformIntoVertices();
+      const rpUvs = rPlate.getVerticesData("uv");
+      if (rpUvs) {
+        const out = new Float32Array(rpUvs.length);
+        const u0 = 20 / 2048, u1 = 92 / 2048;
+        const vBot = 1 - 888 / 1024, vTop = 1 - 840 / 1024;
+        for (let k = 0; k < rpUvs.length; k += 2) {
+          out[k] = u0 + rpUvs[k]! * (u1 - u0);
+          out[k + 1] = vBot + rpUvs[k + 1]! * (vTop - vBot);
+        }
+        rPlate.setVerticesData("uv", out);
+      }
+      brParts.push(rPlate);
     }
     this.ambientTrafficBrakeMesh = mergeSafely(brParts, "m5_ambientTrafficBrakeLights");
     this.ambientTrafficBrakeMesh.material = m4Atlas.material;
@@ -1065,8 +1100,30 @@ export class LivingStreetscapeSystem {
       Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
       this.tmpMat.copyToArray(this.trafficMatBuf, i * 16);
 
-      // High-beam dipping within 60 m at night slightly narrows headlamp bloom scale!
-      if (brainAg && !brainAg.highBeamActive && playerCtx?.isNight) {
+      // M6.0: Gate/attenuate AI headlamp flare sprites when parent vehicle center lies outside
+      // camera frustum (eliminates stray edge/bottom-right daytime glare orbs!).
+      const cam = this.root.getScene().activeCamera;
+      let headlampVisible = true;
+      if (cam) {
+        const viewProj = cam.getTransformationMatrix();
+        const centerV = new Vector3(px, smp.y + 0.85, pz);
+        const ndc = Vector3.TransformCoordinates(centerV, viewProj);
+        const inFront = ndc.z >= -1 && ndc.z <= 1;
+        const inBounds = Math.abs(ndc.x) <= 0.96 && Math.abs(ndc.y) <= 0.96;
+        if (!inFront || !inBounds) {
+          headlampVisible = false;
+        }
+        // In daytime, hide headlamp flare sprites on same-direction receding traffic behind/near camera
+        if (!playerCtx?.isNight && ag.dir === 1 && Vector3.Distance(cam.position, centerV) < 28) {
+          headlampVisible = false;
+        }
+      }
+      if (!headlampVisible) {
+        this.tmpScale.set(0.0001, 0.0001, 0.0001);
+        this.tmpPos.set(px, smp.y - 4.0, pz);
+        Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
+      } else if (brainAg && !brainAg.highBeamActive && playerCtx?.isNight) {
+        // High-beam dipping within 60 m at night slightly narrows headlamp bloom scale!
         this.tmpScale.set(ag.scale[0] * 0.86, ag.scale[1] * 0.72, ag.scale[2]);
         Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
       }

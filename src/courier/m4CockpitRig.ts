@@ -83,6 +83,10 @@ export class M4CockpitRig {
   readonly mirrorMat: StandardMaterial;
   readonly mirrorQuadMesh: Mesh;
   readonly mirrorProxyRoot: TransformNode;
+  private readonly mirrorSkyMesh: Mesh;
+  private lastMirrorSkyR = -1;
+  private lastMirrorSkyG = -1;
+  private lastMirrorSkyB = -1;
   private readonly mirrorProxyMeshes: Mesh[] = [];
 
   private wiperState: WiperWetnessState = createInitialWiperState();
@@ -205,6 +209,47 @@ export class M4CockpitRig {
     this.atlas.applyUv(mirArm, "wiper_trim");
     cabParts.push(mirArm);
 
+    // M6.0: Bake vertex colors on all merged cab parts (white for dials/GPS, subtle AO + sun-visor contours on headliner!)
+    const paintCabVerts = (mesh: Mesh, fn: (x: number, y: number, z: number) => [number, number, number]) => {
+      const pos = mesh.getVerticesData("position");
+      if (!pos) return;
+      const n = pos.length / 3;
+      const cols = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) {
+        const [r, g, b] = fn(pos[i * 3]!, pos[i * 3 + 1]!, pos[i * 3 + 2]!);
+        cols[i * 4 + 0] = r;
+        cols[i * 4 + 1] = g;
+        cols[i * 4 + 2] = b;
+        cols[i * 4 + 3] = 1;
+      }
+      mesh.setVerticesData("color", cols);
+    };
+    for (const part of cabParts) {
+      if (part.name === "m4_header") {
+        // Subtle top-edge AO gradient + twin recessed sun-visor contour bands across the headliner
+        paintCabVerts(part, (x, y, z) => {
+          const topAo = y > 0 ? 0.56 : 0.88;
+          const frontAo = z > 0 ? 0.82 : 1.0;
+          const edgeAo = Math.abs(x) > 0.58 ? 0.78 : 1.0;
+          // Recessed sun-visor contour zones (left driver visor & right passenger visor)
+          const inLeftVisor = x > -0.58 && x < -0.14;
+          const inRightVisor = x > 0.14 && x < 0.58;
+          const visorShade = (inLeftVisor || inRightVisor) && y <= 0.01 ? 0.74 : 1.0;
+          const v = Math.max(0.38, Math.min(0.95, topAo * frontAo * edgeAo * visorShade));
+          return [v, v * 0.985, v * 0.95];
+        });
+      } else if (part.name === "m4_aPilL" || part.name === "m4_aPilR") {
+        // Gentle top-to-bottom AO blending A-pillars into headliner edge
+        paintCabVerts(part, (_x, y) => {
+          const t = Math.max(0, Math.min(1, (y + 0.34) / 0.68));
+          const v = 0.92 - t * 0.32;
+          return [v, v * 0.985, v * 0.96];
+        });
+      } else {
+        paintCabVerts(part, () => [1, 1, 1]);
+      }
+    }
+
     const cabShell = Mesh.MergeMeshes(cabParts, true, true, undefined, false, false)!;
     cabShell.name = "m4_cab1pShell";
     cabShell.material = this.atlas.material;
@@ -324,7 +369,7 @@ export class M4CockpitRig {
     makeProxy("mrp_vanStripe", pxStripe, "#0F766E");
     const pxSky = MeshBuilder.CreateBox("mrp_skyBackdrop", { width: 90.0, height: 42.0, depth: 1.0 }, scene);
     pxSky.position.set(0, 14.0, -78.0);
-    makeProxy("mrp_skyBackdrop", pxSky, "#7FA9C8");
+    this.mirrorSkyMesh = makeProxy("mrp_skyBackdrop", pxSky, "#7FA9C8");
     const pxCar = MeshBuilder.CreateBox("mrp_trailingCar", { width: 1.7, height: 1.2, depth: 3.8 }, scene);
     pxCar.position.set(0.0, 0.7, -18.0);
     makeProxy("mrp_trailingCar", pxCar, "#E2E8F0");
@@ -608,12 +653,28 @@ export class M4CockpitRig {
           this.mirrorProxyRoot.position.set(input.vehicleX, input.vehicleY, input.vehicleZ);
           this.mirrorProxyRoot.rotation.y = input.vehicleYaw;
           if (input.skyHorizonRgb) {
-            this.mirrorRtt.clearColor.set(
-              input.skyHorizonRgb.r,
-              input.skyHorizonRgb.g,
-              input.skyHorizonRgb.b,
-              1,
-            );
+            const sr = Math.max(0, Math.min(1, input.skyHorizonRgb.r));
+            const sg = Math.max(0, Math.min(1, input.skyHorizonRgb.g));
+            const sb = Math.max(0, Math.min(1, input.skyHorizonRgb.b));
+            this.mirrorRtt.clearColor.set(sr, sg, sb, 1);
+            if (
+              Math.abs(sr - this.lastMirrorSkyR) +
+                Math.abs(sg - this.lastMirrorSkyG) +
+                Math.abs(sb - this.lastMirrorSkyB) > 0.015
+            ) {
+              this.lastMirrorSkyR = sr;
+              this.lastMirrorSkyG = sg;
+              this.lastMirrorSkyB = sb;
+              const n = this.mirrorSkyMesh.getTotalVertices();
+              const cols = new Float32Array(n * 4);
+              for (let i = 0; i < n; i++) {
+                cols[i * 4 + 0] = sr;
+                cols[i * 4 + 1] = sg;
+                cols[i * 4 + 2] = sb;
+                cols[i * 4 + 3] = 1;
+              }
+              this.mirrorSkyMesh.setVerticesData("color", cols);
+            }
           }
           const fx = Math.sin(input.vehicleYaw), fz = Math.cos(input.vehicleYaw);
           const rx = Math.cos(input.vehicleYaw), rz = -Math.sin(input.vehicleYaw);

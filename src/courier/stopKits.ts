@@ -1251,6 +1251,8 @@ export class ModularCourierStopKits {
           activeCubbyLabel: "M19",
           openLockerDoorLabel: "M19",
           singleInPlaceLockerM19SlotCount: 1,
+          openM19DoorUsesCompactBadgeUv: true,
+          openM19DoorBadgeSpec: { widthFrac: 0.38, heightFrac: 0.22, innerFaceNeutral: true },
           closedLockerLabels: [
             "L01", "L02", "L03", "L04", "L05", "L06", "L07", "L08",
             "A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08",

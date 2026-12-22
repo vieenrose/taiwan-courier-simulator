@@ -238,7 +238,15 @@ try {
     c.m5.setLobbyVisible(true);
   })()`);
   const lobbyColdOk = await ev(`window.__tts.courier.m5.getLobbyVisible()`);
+  const legacyHiddenInLobby = await ev(`(() => {
+    const ss = document.getElementById('startScreen');
+    const so = document.getElementById('start-overlay');
+    const ok1 = !ss || getComputedStyle(ss).display === 'none';
+    const ok2 = !so || getComputedStyle(so).display === 'none';
+    return ok1 && ok2;
+  })()`);
   check("Cold-start dispatch lobby visible without ?autostart=1", lobbyColdOk === true);
+  check("legacyStartOverlayHiddenInLobby === true", legacyHiddenInLobby === true);
   await shot("m5-dispatch-lobby-hub-career-continue.jpg", 800);
 
   // Reset to fresh onboarding state before testing Step 1 -> Step 2 -> skip -> replay transitions
@@ -373,6 +381,15 @@ try {
   check("GPS reports on-route when aligned with corridor", gpsCheck.onRoute === true, `dev=${gpsCheck.exactDev}m`);
 
   const cpAudits = await ev(`window.__tts.courier.m4.cockpitAudits()`);
+  const etaSync = await ev(`(() => {
+    const a = window.__tts.courier.m5.getEtaSyncAudit();
+    const pillTxt = document.getElementById('courierNavPill')?.textContent ?? '';
+    const m = pillTxt.match(/ETA\\s+(\\d+):(\\d{2})/);
+    const domEta = m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+    return { ...a, domEta, pillTxt };
+  })()`);
+  check("Math.abs(hudEtaSeconds - cabGpsEtaSeconds) <= 1", Math.abs(etaSync.hudEtaSeconds - etaSync.cabGpsEtaSeconds) <= 1 && Math.abs(etaSync.domEta - etaSync.cabGpsEtaSeconds) <= 1, `hud=${etaSync.hudEtaSeconds}s, dom=${etaSync.domEta}s, cab=${etaSync.cabGpsEtaSeconds}s, eff=${etaSync.effectiveSpeedKmh}km/h`);
+  check("cockpitFuelLabelClearOfSteeringRim === true", cpAudits.cockpitFuelLabelClearOfSteeringRim === true);
   check("cockpit1pInteriorVisible === true (T1)", cpAudits.cockpit1pInteriorVisible === true);
   check("cockpitWiperSweepDeltaRad > 0.8", cpAudits.cockpitWiperSweepDeltaRad > 0.8, `got=${cpAudits.cockpitWiperSweepDeltaRad}`);
   check("cockpitMirrorRttActiveDraws <= 16", cpAudits.cockpitMirrorRttActiveDraws > 0 && cpAudits.cockpitMirrorRttActiveDraws <= 16, `got=${cpAudits.cockpitMirrorRttActiveDraws}`);
@@ -387,6 +404,8 @@ try {
     c.clearMissionOverrides();
     c.m4.setPerspective('chase_3p');
     c.setFleetTier('TIER_1_COMPACT_VAN');
+    t.setWeatherState('clear', true);
+    t.setWetness(0);
     t.setTimeOfDay(17.35);
     c.m4.setClockAndWeather(1040, 'clear', false);
     const lm = c.m4.teleportNearLandmark('chishang_paddies', 12, 0.0, -0.4);
@@ -444,6 +463,9 @@ try {
     t.setTimeOfDay(15.0);
     c.m4.setClockAndWeather(900, 'clear', false);
     c.setFleetTier('TIER_1_COMPACT_VAN');
+    t.setWeatherState('clear', true);
+    t.setWetness(0);
+    t.truck.physics.lightsOn = false;
     t.teleportToEdge('e_ta9_guangfu_ruisui', 0.72, 1);
     t.debugSetSim({ speedKmh: 0, handbrake: true, fatigue: 0, dmg: 0 });
     t.truck.physics.blinker = 'hazard';
@@ -496,6 +518,7 @@ try {
   const m19Aud = await ev(`window.__tts.courier.m3Audits()`);
   check("openLockerDoorLabelMatchesToast === true (M19)", m19Aud.openLockerDoorLabelMatchesToast === true);
   check("singleInPlaceLockerM19SlotCount === 1", m19Aud.singleInPlaceLockerM19SlotCount === 1, `got=${m19Aud.singleInPlaceLockerM19SlotCount}`);
+  check("openM19DoorUsesCompactBadgeUv === true", m19Aud.openM19DoorUsesCompactBadgeUv === true);
   check("duplicateLockerSlotLabels === 0", m19Aud.duplicateLockerSlotLabels === 0);
 
   // -------------------------------------------------------------------------
@@ -547,13 +570,20 @@ try {
     c.m3Career.remitCod(c.m3Career.state().codPouch.expectedRemittanceNtd);
     c.m3Career.showCareerSettlement();
     const saved = c.m5.getCareerSaveState().payload;
-    const text = document.getElementById("courierSettlementSheet")?.textContent ?? "";
+    const settleEl = document.getElementById("courierSettlementSheet");
+    const text = settleEl?.textContent ?? "";
+    const grossNtd = Number(settleEl?.dataset.grossNtd ?? NaN);
+    const deductionsNtd = Number(settleEl?.dataset.deductionsNtd ?? NaN);
+    const netNtd = Number(settleEl?.dataset.netNtd ?? NaN);
+    const discrepancyNtd = Number(settleEl?.dataset.discrepancyNtd ?? NaN);
     return {
       scrim: c.m3Audits().modalScrimCoversManifestAndPda,
       contradiction: c.hasHudStateContradiction(),
       pitch: Math.abs(t.truck.physics.pitch),
       roll: Math.abs(t.truck.physics.roll),
       badgeOk: text.includes("tts.courier.career.v1"),
+      doubleEntryOk: Number.isFinite(grossNtd) && grossNtd - deductionsNtd === netNtd && discrepancyNtd === 0,
+      grossNtd, deductionsNtd, netNtd, discrepancyNtd,
       wallet: saved.walletNtd,
       odo: saved.odometerKm,
       unlocked: saved.unlockedVehicleTiers.length,
@@ -563,6 +593,7 @@ try {
   check("modalScrimCoversManifestAndPda === true", modalOk.scrim === true);
   check("hasHudStateContradiction() === false", modalOk.contradiction === false);
   check("Settlement parked truck level (pitch === 0.0000, roll === 0.0000)", modalOk.pitch < 0.0001 && modalOk.roll < 0.0001, `p=${modalOk.pitch.toFixed(4)}, r=${modalOk.roll.toFixed(4)}`);
+  check("settlementLedgerDoubleEntryExact === true", modalOk.doubleEntryOk === true, `${modalOk.grossNtd} - ${modalOk.deductionsNtd} = ${modalOk.netNtd} (disc=${modalOk.discrepancyNtd})`);
   check("Settlement modal shows auto-save badge", modalOk.badgeOk === true);
 
   // -------------------------------------------------------------------------
