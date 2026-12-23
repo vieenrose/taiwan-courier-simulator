@@ -636,6 +636,20 @@ export class World implements IWorldMap {
         kmMesh.name = "glbKmPostMerged";
         kmMesh.material = vertexMat;
         kmMesh.useVertexColors = true;
+        // WP20.5d-2: Weather/tone down bright pale-cream roadside km-post concrete so it sits naturally in mist/rain.
+        const kc = kmMesh.getVerticesData(VertexBuffer.ColorKind);
+        if (kc) {
+          const kp = kmMesh.getVerticesData(VertexBuffer.PositionKind);
+          const stride = kc.length / kmMesh.getTotalVertices();
+          for (let i = 0; i < kmMesh.getTotalVertices(); i++) {
+            const ly = kp ? kp[i * 3 + 1]! : 1.0;
+            const grime = 0.78 + 0.22 * Math.max(0, Math.min(1, ly / 1.4));
+            kc[i * stride] = kc[i * stride]! * 0.64 * grime;
+            kc[i * stride + 1] = kc[i * stride + 1]! * 0.65 * grime;
+            kc[i * stride + 2] = kc[i * stride + 2]! * 0.63 * grime;
+          }
+          kmMesh.setVerticesData(VertexBuffer.ColorKind, kc);
+        }
       }
       for (const orphanMatName of ["KmPostConcrete", "KmPostWhiteEnamel", "KmPostHighwayBlueShield", "KmPostSafetyReflector"]) {
         const orphan = this.scene.getMaterialByName(orphanMatName);

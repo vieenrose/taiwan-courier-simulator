@@ -599,28 +599,44 @@ export class V20Wp3AssetsManager {
         registerShadowCasterV2(this.scene, wall);
       }
 
-      // WP20.5d: Shaded backdrop hill with gullies replacing the smooth convex bare dome on the right horizon
-      // (edges sunk under the rendered terrain), carrying a continuous ridge treeline + mid-slope foliage clusters.
+      // WP20.5d-2: Shaded backdrop hill with gullies replacing the smooth convex bare dome on the right horizon
+      // (edges sunk under terrain, planar world-space UVs zero contour rings, deep olive subtropical shading),
+      // carrying a dense continuous ridge treeline + mid-slope foliage clusters (+0m, +0d).
       {
-        const L = 190, D = 96;
+        const L = 196, D = 104;
         const hill = MeshBuilder.CreateGround("wp5d_lineupBackdropHill", { width: L, height: D, subdivisions: 56 }, this.scene);
-        const cx = -98, cz = -78, ang = Math.atan2(0.65, -0.76);
+        const cx = -90, cz = -70, ang = Math.atan2(0.65, -0.76);
         const toL = (sAl: number, tAc: number) => [cx + sAl * Math.sin(ang) + tAc * Math.sin(ang + Math.PI / 2), cz + sAl * Math.cos(ang) + tAc * Math.cos(ang + Math.PI / 2)] as const;
-        const crest = (sAl: number) => 27 + 6 * Math.sin(sAl * 0.041 + 1.3) + 3.5 * Math.sin(sAl * 0.11 + 0.2) + 1.6 * Math.sin(sAl * 0.27);
+        const crest = (sAl: number) => 28 + 6 * Math.sin(sAl * 0.041 + 1.3) + 3.5 * Math.sin(sAl * 0.11 + 0.2) + 1.6 * Math.sin(sAl * 0.27);
+        const hillHeight = (sAl: number, tAc: number) => {
+          const [lx, lz] = toL(sAl, tAc);
+          const g = gr(lx, lz) - 4.5;
+          const prof = Math.max(0, (Math.exp(-Math.pow(tAc / 24, 2)) - 0.10) / 0.90);
+          const gully = 1 - 0.12 * Math.pow(Math.abs(Math.sin(sAl * 0.14 + tAc * 0.06)), 3) * Math.min(1, Math.abs(tAc) / 7);
+          const edgeT = Math.min(1, Math.max(0, (L * 0.5 - Math.abs(sAl)) / 26));
+          return { lx, lz, y: Math.max(g, g + (crest(sAl) * gully - g) * prof * edgeT), gully, prof };
+        };
         const hp = hill.getVerticesData("position")!;
+        const huv = new Float32Array((hp.length / 3) * 2);
         const hc = new Float32Array((hp.length / 3) * 4);
         for (let i = 0; i < hp.length; i += 3) {
           const sAl = hp[i]!, tAc = hp[i + 2]!;
-          const [lx, lz] = toL(sAl, tAc);
-          const g = gr(lx, lz) - 3.0;
-          const prof = Math.max(0, (Math.exp(-Math.pow(tAc / 22, 2)) - 0.12) / 0.88);
-          const gully = 1 - 0.12 * Math.pow(Math.abs(Math.sin(sAl * 0.14 + tAc * 0.06)), 3) * Math.min(1, Math.abs(tAc) / 7);
-          const edgeT = Math.min(1, Math.max(0, (L * 0.5 - Math.abs(sAl)) / 26));
-          hp[i] = lx; hp[i + 1] = Math.max(g, g + (crest(sAl) * gully - g) * prof * edgeT); hp[i + 2] = lz;
-          const k = 0.76 + 0.24 * gully + 0.05 * Math.sin(sAl * 0.37 + tAc * 0.29);
-          hc[(i / 3) * 4] = 0.80 * k; hc[(i / 3) * 4 + 1] = 0.93 * k; hc[(i / 3) * 4 + 2] = 0.76 * k; hc[(i / 3) * 4 + 3] = 1;
+          const { lx, lz, y, gully, prof } = hillHeight(sAl, tAc);
+          hp[i] = lx; hp[i + 1] = y; hp[i + 2] = lz;
+          // Clean seamless planar world-space UVs (zero concentric box-projection seams!)
+          huv[(i / 3) * 2] = lx / 14.0;
+          huv[(i / 3) * 2 + 1] = lz / 14.0;
+          // Rich shaded subtropical mountain olive-green (linear) matching the distant terrain hillside,
+          // with natural darkening along gullies and lower wall-base skirt.
+          const slopeAO = 0.68 + 0.32 * Math.min(1, prof * 1.4);
+          const k = (0.72 + 0.28 * gully + 0.06 * Math.sin(sAl * 0.37 + tAc * 0.29)) * slopeAO;
+          hc[(i / 3) * 4] = 0.30 * k;
+          hc[(i / 3) * 4 + 1] = 0.42 * k;
+          hc[(i / 3) * 4 + 2] = 0.26 * k;
+          hc[(i / 3) * 4 + 3] = 1;
         }
         hill.setVerticesData("position", hp);
+        hill.setVerticesData("uv", huv);
         hill.setVerticesData("color", hc);
         // `toL` has determinant -1 in (x,z), inverting CreateGround triangle winding — flip indices
         // so normals and front-face culling point outward (+Y) instead of rendering the back slope.
@@ -633,30 +649,28 @@ export class V20Wp3AssetsManager {
         }
         hill.setIndices(hf);
         hill.createNormals(false);
-        applyWorldBoxUv(hill, 22.0);
         hill.material = pbr.get("pbrV2_grassSlope");
         hill.receiveShadows = true;
         hill.isPickable = false;
         hill.parent = root;
         hill.refreshBoundingInfo();
-        for (let sAl = -80; sAl <= 80; sAl += 7.5) {
+        // Dense crest + 2 staggered mid-slope/foot rows of banyans & palms (+0m, +0d) so the right hillside
+        // reads as a lush forested East-Taiwan slope matching the left jungle.
+        for (let sAl = -84; sAl <= 84; sAl += 7.0) {
           const tA = Math.sin(sAl * 0.9) * 3;
-          const [lx, lz] = toL(sAl, tA);
-          const g = gr(lx, lz) - 3.0;
-          const prof = Math.max(0, (Math.exp(-Math.pow(tA / 22, 2)) - 0.12) / 0.88);
-          const edgeT = Math.min(1, Math.max(0, (L * 0.5 - Math.abs(sAl)) / 26));
-          const ty = Math.max(g, g + (crest(sAl) - g) * prof * edgeT) - 1.2;
+          const a = hillHeight(sAl, tA);
           const i = lineupHillTrees.length;
-          lineupHillTrees.push({ position: [lx, ty, lz], rotationY: i * 2.1, scaling: [1.25 + (i % 3) * 0.18, 1.1 + (i % 4) * 0.15, 1.25 + (i % 2) * 0.2] });
-          // mid-slope cluster on the camera-facing flank
-          const tB = 11 + (i % 3) * 3;
-          const [mx, mz] = toL(sAl + 3.7, tB);
-          const gm = gr(mx, mz) - 3.0;
-          const pm = Math.max(0, (Math.exp(-Math.pow(tB / 22, 2)) - 0.12) / 0.88);
-          const em = Math.min(1, Math.max(0, (L * 0.5 - Math.abs(sAl + 3.7)) / 26));
-          const my = Math.max(gm, gm + (crest(sAl + 3.7) - gm) * pm * em) - 0.9;
-          if (i % 2 === 0) lineupHillTrees.push({ position: [mx, my, mz], rotationY: i * 1.3 + 0.5, scaling: [1.05, 0.95 + (i % 3) * 0.1, 1.05] });
-          else lineupHillPalms.push({ position: [mx, my, mz], rotationY: i * 0.9, scaling: [1.2, 1.2, 1.2] });
+          lineupHillTrees.push({ position: [a.lx, a.y - 1.3, a.lz], rotationY: i * 2.1, scaling: [1.35 + (i % 3) * 0.20, 1.2 + (i % 4) * 0.16, 1.35 + (i % 2) * 0.22] });
+          // upper-mid slope canopy row (camera-facing flank)
+          const tB = -10 - (i % 3) * 3.5;
+          const b = hillHeight(sAl + 3.2, tB);
+          if (i % 3 !== 2) lineupHillTrees.push({ position: [b.lx, b.y - 1.3, b.lz], rotationY: i * 1.3 + 0.5, scaling: [1.30 + (i % 2) * 0.18, 1.15 + (i % 3) * 0.12, 1.30 + (i % 2) * 0.18] });
+          else lineupHillPalms.push({ position: [b.lx, b.y - 1.0, b.lz], rotationY: i * 0.9, scaling: [1.35, 1.35, 1.35] });
+          // lower-mid slope canopy row right behind the concrete retaining wall coping
+          const tC = -21 - ((i + 1) % 3) * 2.5;
+          const c = hillHeight(sAl + 1.5, tC);
+          if (i % 2 === 0) lineupHillTrees.push({ position: [c.lx, c.y - 1.4, c.lz], rotationY: i * 2.7 + 1.1, scaling: [1.22 + (i % 3) * 0.15, 1.05 + (i % 2) * 0.18, 1.22 + (i % 3) * 0.15] });
+          else lineupHillPalms.push({ position: [c.lx, c.y - 1.0, c.lz], rotationY: i * 1.7, scaling: [1.25, 1.25, 1.25] });
         }
         this.lineupHillTrees = lineupHillTrees;
         this.lineupHillPalms = lineupHillPalms;

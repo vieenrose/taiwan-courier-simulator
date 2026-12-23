@@ -454,7 +454,7 @@ function createDistantBillboardMaterial(scene: Scene): Material {
       mat.albedoColor = new Color3(0.78, 0.86, 0.72); // keep rich forest-green chroma on shaded ridges
       mat.emissiveColor = new Color3(0.045, 0.082, 0.038); // warm hemispheric sky-ground bounce
       mat.environmentIntensity = 0.35;
-      mat.fogEnabled = false; // distant forest stays green instead of pale fog blobs
+      mat.fogEnabled = true; // harmonize distant canopy crowns with aerial-perspective mist
       return mat;
     }
     const mat = new StandardMaterial("eastTaiwanBillboardStdMat", scene);
@@ -462,7 +462,7 @@ function createDistantBillboardMaterial(scene: Scene): Material {
     mat.useAlphaFromDiffuseTexture = true;
     mat.diffuseColor = new Color3(0.78, 0.86, 0.72);
     mat.emissiveColor = new Color3(0.045, 0.082, 0.038);
-    mat.fogEnabled = false;
+    mat.fogEnabled = true;
     mat.alphaCutOff = 0.40;
     mat.backFaceCulling = false;
     mat.specularColor = new Color3(0.04, 0.05, 0.04);
@@ -952,13 +952,14 @@ function buildDistantBillboardMaster(scene: Scene, mat: Material): Mesh {
   const b = new FoliageGeoBuilder();
   // Use 2 crossed vertical quads mapped to the 2x2 billboard atlas (defaulting to lush broadleaf quadrant;
   // slight organic height bias so distant mountain ridges read as dense overlapping jungle!)
+  // Seat crossed billboard cards low enough to touch the hillside (no floating crown gap above bare slopes!)
   const uv = uvRect(6, 6, 250, 250, 512, 512);
-  const center = new Vector3(0, 3.8, 0);
-  const crownC = new Vector3(0, 4.2, 0);
-  b.addFoliageCard(center, new Vector3(1, 0, 0), new Vector3(0, 1, 0), 3.6, 4.2, uv, crownC);
-  b.addFoliageCard(center, new Vector3(0, 0, 1), new Vector3(0, 1, 0), 3.6, 4.2, uv, crownC);
+  const center = new Vector3(0, 2.35, 0);
+  const crownC = new Vector3(0, 3.4, 0);
+  b.addFoliageCard(center, new Vector3(1, 0, 0), new Vector3(0, 1, 0), 3.8, 5.1, uv, crownC);
+  b.addFoliageCard(center, new Vector3(0, 0, 1), new Vector3(0, 1, 0), 3.8, 5.1, uv, crownC);
   // Subtle angled crown cap so hillside viewing from above looks full!
-  b.addFoliageCard(new Vector3(0, 5.2, 0), new Vector3(0.7, 0.25, 0.65).normalize(), new Vector3(-0.65, 0.25, 0.7).normalize(), 3.4, 3.4, uv, crownC);
+  b.addFoliageCard(new Vector3(0, 4.2, 0), new Vector3(0.7, 0.25, 0.65).normalize(), new Vector3(-0.65, 0.25, 0.7).normalize(), 3.6, 3.6, uv, crownC);
   return b.toMesh(scene, "foliageLod2_billboards", mat, false);
 }
 

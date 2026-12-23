@@ -452,20 +452,24 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
                                  smoothstep(1.2, 4.5, slopeDeg) * smoothstep(18.0, 60.0, yH) * 0.95);
           float canopyPatch = ttsNoise2(wXZ * 0.022 + vec2(4.7, -9.1));
           // WP16.1c: dual-tone foliage albedo breakup at 16/48/140 m wavelengths,
-          // +/-22% around mean linear luminance <= 0.12 (deep subtropical forest).
+          // WP20.5d-2: preserve +/-22% contract and layer ridge gully relief for misty coastal massifs.
           float canopyN16 = ttsNoise2(wXZ * (1.0 / 16.0) + vec2(4.1, -2.7));
           float canopyN48 = ttsNoise2(wXZ * (1.0 / 48.0) + vec2(-5.3, 6.1));
           float canopyN140 = ttsNoise2(wXZ * (1.0 / 140.0) + vec2(8.7, 1.9));
-          float canopyBlend = canopyN16 * 0.54 + canopyN48 * 0.30 + canopyN140 * 0.16;
+          float canopyBlend = canopyN16 * 0.50 + canopyN48 * 0.32 + canopyN140 * 0.18;
           float canopyMod = clamp(1.0 + (canopyBlend - 0.5) * 0.88, 0.78, 1.22); // +/-22% local contrast
-          vec3 foliageCool = vec3(0.036, 0.088, 0.048);
-          vec3 foliageWarm = vec3(0.082, 0.118, 0.042);
-          vec3 dualCanopy = mix(foliageCool, foliageWarm, smoothstep(0.28, 0.72, canopyN48 * 0.55 + canopyN140 * 0.45));
-          dualCanopy *= canopyMod;
+          float canopyGully = smoothstep(0.20, 0.80, ttsNoise2(vec2(wXZ.x * 0.024 + wXZ.y * 0.018, wXZ.y * 0.042)));
+          vec3 foliageCool = vec3(0.030, 0.078, 0.042);
+          vec3 foliageWarm = vec3(0.092, 0.128, 0.046);
+          vec3 dualCanopy = mix(foliageCool, foliageWarm, smoothstep(0.26, 0.74, canopyN48 * 0.55 + canopyN140 * 0.45));
+          dualCanopy *= canopyMod * (0.76 + 0.36 * canopyGully);
           float dualCanopyLum = dot(dualCanopy, vec3(0.2126, 0.7152, 0.0722));
           if (dualCanopyLum > 0.13) dualCanopy *= 0.13 / dualCanopyLum;
-          vec3 deepJungle = mix(vec3(0.026, 0.060, 0.026), vec3(0.052, 0.098, 0.038), canopyPatch);
-          colGrass = mix(colGrass, mix(deepJungle * (0.88 + 0.22 * macroHi), dualCanopy * 1.12, 0.82), hillCanopy);
+          vec3 deepJungle = mix(vec3(0.026, 0.060, 0.026), vec3(0.060, 0.108, 0.042), canopyPatch);
+          colGrass = mix(colGrass, mix(deepJungle * (0.86 + 0.28 * macroHi), dualCanopy * 1.16, 0.84), hillCanopy);
+          // Subtle wet mossy grass/gravel variation on close roadside verges (eliminates flat brown slab)
+          float vergePatch = ttsNoise2(wXZ * 0.22 + vec2(-2.9, 6.4));
+          colGrass = mix(colGrass, mix(colGrass * vec3(0.84, 0.96, 0.78), colGrass * vec3(1.18, 1.14, 1.04), vergePatch), ttsNearG * 0.28);
           float canopyLum = dot(colGrass, vec3(0.2126, 0.7152, 0.0722));
           float maxCanopyLum = mix(0.13, 0.135, hillCanopy);
           if (canopyLum > maxCanopyLum && hillCanopy > 0.03) {
