@@ -838,7 +838,9 @@ export class CourierManager {
     this.truck.setCargoBayState(bay);
 
     if (typeof world.chunkStreamer.setCourierApronKeepouts === "function") {
-      const m10Keepouts = new M10TaitungCorridorCraft(scene).getKeepoutZones(world);
+      const tmpKeep = new M10TaitungCorridorCraft(scene);
+      const m10Keepouts = tmpKeep.getKeepoutZones(world);
+      tmpKeep.dispose();
       world.chunkStreamer.setCourierApronKeepouts([
         ...this.stops.map((st) => ({ x: st.position.x, z: st.position.z, r: 15.0 })),
         ...m10Keepouts,
@@ -1081,6 +1083,8 @@ export class CourierManager {
   private ensureM10Craft(): M10TaitungCorridorCraft | null {
     if (this.m10Craft) return this.m10Craft;
     this.m10Craft = new M10TaitungCorridorCraft(this.scene);
+    this.m10Craft.setTruckRoot(this.truck.tractorRoot);
+    this.m10Craft.setShorePowerConnected(this.m10ShorePowerConnected);
     this.m10Craft.ensureAllZones(this.world);
     return this.m10Craft;
   }
@@ -1105,6 +1109,7 @@ export class CourierManager {
     this.m10Active = true;
     this.m10WaveId = waveId;
     this.m10ShorePowerConnected = waveId === "m10-fugang-island-ferry-coldchain";
+    this.m10Craft?.setShorePowerConnected(this.m10ShorePowerConnected);
     this.m10DbaSamples = [];
     this.missionTitleZh = wave.titleZh;
     this.customHudStops = wave.stops.map((st, idx) => {
@@ -4822,9 +4827,23 @@ export class CourierManager {
           this.world.chunkStreamer.refreshKeepoutFoliage?.(x, z);
         },
         craftAudit: () => this.m10Craft?.getAudit() ?? null,
+        v20Audit: () => this.m10Craft?.getV20Audit() ?? null,
         waitForLockerGlb: (ms = 15000) => this.ensureM10Craft()?.waitForLockerGlb(ms) ?? Promise.resolve(false),
+        waitForArchGlbs: (ms = 20000) => this.ensureM10Craft()?.waitForArchGlbs(ms) ?? Promise.resolve({ loaded: [], pending: [], failed: [] }),
+        stageQilouRow: (edgeId = "e_conn_north_hualien", frac = 0.33) => {
+          const craft = this.ensureM10Craft();
+          const row = craft?.stageQilouStreetRow(this.world, edgeId, frac) ?? null;
+          if (row && typeof this.world.chunkStreamer.refreshKeepoutFoliage === "function") {
+            this.world.chunkStreamer.refreshKeepoutFoliage(row.x, row.z);
+          }
+          return row;
+        },
+        releaseQilouRow: () => {
+          this.m10Craft?.releaseQilouStreetRow();
+        },
         setShorePower: (connected: boolean) => {
           this.m10ShorePowerConnected = connected;
+          this.m10Craft?.setShorePowerConnected(connected);
           if (connected) this.m10Audio.triggerCue("shore_power_plug");
           this.renderHud();
         },

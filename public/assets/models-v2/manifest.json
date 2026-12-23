@@ -1,0 +1,439 @@
+{
+  "version": "2.0.0-dev",
+  "generator": "scripts/build-v20-arch-glbs.mjs",
+  "sharedMaterialPool": [
+    "pbrV2_concreteWall",
+    "pbrV2_corrugatedRoof",
+    "pbrV2_buildingFacade",
+    "pbrV2_weatheredSteel",
+    "pbrV2_concretePier",
+    "pbrV2_asphaltApron",
+    "pbrV2_grassSlope",
+    "pbrV2_rockCliff",
+    "pbrV2_gravelShoulder",
+    "pbrV2_glassRefl",
+    "pbrV2_vertexPaint",
+    "pbrV2_vertexMetal",
+    "pbrV2_vertexEmissive"
+  ],
+  "assets": [
+    {
+      "name": "carrier_depot_bay",
+      "file": "assets/models-v2/carrier_depot_bay.glb",
+      "bytes": 373704,
+      "tris": 3726,
+      "verts": 5742,
+      "materials": [
+        "pbrV2_concreteWall",
+        "pbrV2_corrugatedRoof",
+        "pbrV2_vertexMetal",
+        "pbrV2_vertexPaint"
+      ],
+      "primitives": [
+        {
+          "material": "pbrV2_concreteWall",
+          "tag": "",
+          "verts": 920,
+          "tris": 568
+        },
+        {
+          "material": "pbrV2_corrugatedRoof",
+          "tag": "",
+          "verts": 548,
+          "tris": 544
+        },
+        {
+          "material": "pbrV2_vertexMetal",
+          "tag": "",
+          "verts": 2584,
+          "tris": 1494
+        },
+        {
+          "material": "pbrV2_vertexPaint",
+          "tag": "",
+          "verts": 1498,
+          "tris": 1032
+        },
+        {
+          "material": "pbrV2_vertexPaint",
+          "tag": "tint",
+          "verts": 192,
+          "tris": 88
+        }
+      ],
+      "attributes": [
+        "POSITION",
+        "NORMAL",
+        "TANGENT",
+        "TEXCOORD_0",
+        "COLOR_0"
+      ]
+    },
+    {
+      "name": "taiwan_shophouse_qilou",
+      "file": "assets/models-v2/taiwan_shophouse_qilou.glb",
+      "bytes": 330976,
+      "tris": 2938,
+      "verts": 5044,
+      "materials": [
+        "pbrV2_buildingFacade",
+        "pbrV2_concretePier",
+        "pbrV2_concreteWall",
+        "pbrV2_glassRefl",
+        "pbrV2_vertexEmissive",
+        "pbrV2_vertexMetal",
+        "pbrV2_vertexPaint"
+      ],
+      "primitives": [
+        {
+          "material": "pbrV2_buildingFacade",
+          "tag": "tint",
+          "verts": 136,
+          "tris": 72
+        },
+        {
+          "material": "pbrV2_concretePier",
+          "tag": "",
+          "verts": 60,
+          "tris": 30
+        },
+        {
+          "material": "pbrV2_concreteWall",
+          "tag": "",
+          "verts": 1706,
+          "tris": 866
+        },
+        {
+          "material": "pbrV2_glassRefl",
+          "tag": "",
+          "verts": 12,
+          "tris": 6
+        },
+        {
+          "material": "pbrV2_vertexEmissive",
+          "tag": "",
+          "verts": 48,
+          "tris": 24
+        },
+        {
+          "material": "pbrV2_vertexMetal",
+          "tag": "",
+          "verts": 2214,
+          "tris": 1266
+        },
+        {
+          "material": "pbrV2_vertexPaint",
+          "tag": "",
+          "verts": 676,
+          "tris": 586
+        },
+        {
+          "material": "pbrV2_vertexPaint",
+          "tag": "tint2",
+          "verts": 192,
+          "tris": 88
+        }
+      ],
+      "attributes": [
+        "POSITION",
+        "NORMAL",
+        "TANGENT",
+        "TEXCOORD_0",
+        "COLOR_0"
+      ]
+    },
+    {
+      "name": "fugang_island_ferry",
+      "file": "assets/models-v2/fugang_island_ferry.glb",
+      "bytes": 516860,
+      "tris": 5389,
+      "verts": 7979,
+      "materials": [
+        "pbrV2_glassRefl",
+        "pbrV2_vertexEmissive",
+        "pbrV2_vertexMetal",
+        "pbrV2_vertexPaint"
+      ],
+      "primitives": [
+        {
+          "material": "pbrV2_glassRefl",
+          "tag": "",
+          "verts": 234,
+          "tris": 212
+        },
+        {
+          "material": "pbrV2_vertexEmissive",
+          "tag": "",
+          "verts": 72,
+          "tris": 36
+        },
+        {
+          "material": "pbrV2_vertexMetal",
+          "tag": "",
+          "verts": 3937,
+          "tris": 2382
+        },
+        {
+          "material": "pbrV2_vertexPaint",
+          "tag": "",
+          "verts": 3736,
+          "tris": 2759
+        }
+      ],
+      "attributes": [
+        "POSITION",
+        "NORMAL",
+        "TANGENT",
+        "TEXCOORD_0",
+        "COLOR_0"
+      ]
+    },
+    {
+      "name": "fugang_coldchain_pier",
+      "file": "assets/models-v2/fugang_coldchain_pier.glb",
+      "bytes": 406480,
+      "tris": 3650,
+      "verts": 6249,
+      "materials": [
+        "pbrV2_concreteWall",
+        "pbrV2_corrugatedRoof",
+        "pbrV2_glassRefl",
+        "pbrV2_vertexEmissive",
+        "pbrV2_vertexMetal",
+        "pbrV2_vertexPaint",
+        "pbrV2_weatheredSteel"
+      ],
+      "primitives": [
+        {
+          "material": "pbrV2_concreteWall",
+          "tag": "",
+          "verts": 348,
+          "tris": 162
+        },
+        {
+          "material": "pbrV2_corrugatedRoof",
+          "tag": "",
+          "verts": 40,
+          "tris": 22
+        },
+        {
+          "material": "pbrV2_glassRefl",
+          "tag": "",
+          "verts": 96,
+          "tris": 48
+        },
+        {
+          "material": "pbrV2_vertexEmissive",
+          "tag": "",
+          "verts": 162,
+          "tris": 112
+        },
+        {
+          "material": "pbrV2_vertexMetal",
+          "tag": "",
+          "verts": 2780,
+          "tris": 1644
+        },
+        {
+          "material": "pbrV2_vertexPaint",
+          "tag": "",
+          "verts": 1797,
+          "tris": 858
+        },
+        {
+          "material": "pbrV2_weatheredSteel",
+          "tag": "",
+          "verts": 1026,
+          "tris": 804
+        }
+      ],
+      "attributes": [
+        "POSITION",
+        "NORMAL",
+        "TANGENT",
+        "TEXCOORD_0",
+        "COLOR_0"
+      ]
+    },
+    {
+      "name": "taitung_carp_hill_rail",
+      "file": "assets/models-v2/taitung_carp_hill_rail.glb",
+      "bytes": 649548,
+      "tris": 7410,
+      "verts": 9880,
+      "materials": [
+        "pbrV2_concretePier",
+        "pbrV2_concreteWall",
+        "pbrV2_corrugatedRoof",
+        "pbrV2_grassSlope",
+        "pbrV2_gravelShoulder",
+        "pbrV2_rockCliff",
+        "pbrV2_vertexEmissive",
+        "pbrV2_vertexMetal",
+        "pbrV2_vertexPaint"
+      ],
+      "primitives": [
+        {
+          "material": "pbrV2_concretePier",
+          "tag": "",
+          "verts": 96,
+          "tris": 44
+        },
+        {
+          "material": "pbrV2_concreteWall",
+          "tag": "",
+          "verts": 362,
+          "tris": 212
+        },
+        {
+          "material": "pbrV2_corrugatedRoof",
+          "tag": "",
+          "verts": 16,
+          "tris": 8
+        },
+        {
+          "material": "pbrV2_grassSlope",
+          "tag": "",
+          "verts": 1338,
+          "tris": 2187
+        },
+        {
+          "material": "pbrV2_gravelShoulder",
+          "tag": "",
+          "verts": 60,
+          "tris": 30
+        },
+        {
+          "material": "pbrV2_rockCliff",
+          "tag": "",
+          "verts": 1014,
+          "tris": 1213
+        },
+        {
+          "material": "pbrV2_vertexEmissive",
+          "tag": "",
+          "verts": 236,
+          "tris": 160
+        },
+        {
+          "material": "pbrV2_vertexMetal",
+          "tag": "",
+          "verts": 3298,
+          "tris": 1676
+        },
+        {
+          "material": "pbrV2_vertexPaint",
+          "tag": "",
+          "verts": 3460,
+          "tris": 1880
+        }
+      ],
+      "attributes": [
+        "POSITION",
+        "NORMAL",
+        "TANGENT",
+        "TEXCOORD_0",
+        "COLOR_0"
+      ]
+    },
+    {
+      "name": "guanshan_granary_compound",
+      "file": "assets/models-v2/guanshan_granary_compound.glb",
+      "bytes": 400208,
+      "tris": 4592,
+      "verts": 6095,
+      "materials": [
+        "pbrV2_concretePier",
+        "pbrV2_concreteWall",
+        "pbrV2_corrugatedRoof",
+        "pbrV2_vertexMetal",
+        "pbrV2_vertexPaint"
+      ],
+      "primitives": [
+        {
+          "material": "pbrV2_concretePier",
+          "tag": "",
+          "verts": 60,
+          "tris": 30
+        },
+        {
+          "material": "pbrV2_concreteWall",
+          "tag": "",
+          "verts": 584,
+          "tris": 410
+        },
+        {
+          "material": "pbrV2_corrugatedRoof",
+          "tag": "",
+          "verts": 8,
+          "tris": 4
+        },
+        {
+          "material": "pbrV2_vertexMetal",
+          "tag": "",
+          "verts": 730,
+          "tris": 440
+        },
+        {
+          "material": "pbrV2_vertexPaint",
+          "tag": "",
+          "verts": 4713,
+          "tris": 3708
+        }
+      ],
+      "attributes": [
+        "POSITION",
+        "NORMAL",
+        "TANGENT",
+        "TEXCOORD_0",
+        "COLOR_0"
+      ]
+    },
+    {
+      "name": "jupi_locker_bank",
+      "file": "assets/models-v2/jupi_locker_bank.glb",
+      "bytes": 945260,
+      "tris": 7980,
+      "verts": 14860,
+      "materials": [
+        "pbrV2_corrugatedRoof",
+        "pbrV2_vertexEmissive",
+        "pbrV2_vertexMetal",
+        "pbrV2_vertexPaint"
+      ],
+      "primitives": [
+        {
+          "material": "pbrV2_corrugatedRoof",
+          "tag": "",
+          "verts": 868,
+          "tris": 576
+        },
+        {
+          "material": "pbrV2_vertexEmissive",
+          "tag": "",
+          "verts": 1344,
+          "tris": 616
+        },
+        {
+          "material": "pbrV2_vertexMetal",
+          "tag": "",
+          "verts": 7024,
+          "tris": 3732
+        },
+        {
+          "material": "pbrV2_vertexPaint",
+          "tag": "",
+          "verts": 5624,
+          "tris": 3056
+        }
+      ],
+      "attributes": [
+        "POSITION",
+        "NORMAL",
+        "TANGENT",
+        "TEXCOORD_0",
+        "COLOR_0"
+      ]
+    }
+  ]
+}

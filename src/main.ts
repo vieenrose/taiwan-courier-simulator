@@ -86,7 +86,9 @@ async function init(): Promise<void> {
     console.error("[TTS] GLB asset load failed:", err);
   }
   // Phase 14 gate: drop orphaned GLB materials after the merged container/atlas swaps.
-  pruneUnusedMaterials(scene);
+  // WP20.2: keep the shared pbrV2_* singleton pool registered (WP20.1 pruned it here, which
+  // under-reported material telemetry while the detached singletons kept rendering).
+  pruneUnusedMaterials(scene, new Set(pbrLibV2.allocatedMaterials()));
 
   // Instantiate working 3D RenderTargetTexture (RTT) external & F2 virtual HUD mirrors
   const mirrorSystem = new MirrorSystem(scene, truck, world, cameraRig.camera);

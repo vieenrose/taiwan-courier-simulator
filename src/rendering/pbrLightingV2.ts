@@ -218,8 +218,8 @@ export function initPbrLightingV2(
       activeGen.shadowMaxZ = 160;
       activeGen.autoCalcDepthBounds = false;
       activeGen.depthClamp = false;
-      activeGen.bias = 0.00055;
-      activeGen.normalBias = 0.025;
+      activeGen.bias = 0.00065;
+      activeGen.normalBias = 0.018;
       activeGen.usePercentageCloserFiltering = true;
       activeGen.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
       activeGen.darkness = 0.06; // Babylon darkness=0 means full sun occlusion (hemi+IBL fills shadow naturally!)
@@ -405,7 +405,8 @@ function ensureContactAoMaterial(scene: Scene): StandardMaterial {
   mat.specularColor = Color3.Black();
   mat.disableLighting = true;
   mat.alpha = 0.85;
-  mat.zOffset = -2;
+  mat.zOffset = -4;
+  mat.zOffsetUnits = -4;
   mat.backFaceCulling = true;
 
   rec.contactAoTex = tex;
@@ -436,7 +437,7 @@ export function placeContactAoQuadV2(
   const rec = getOrCreateRecord(scene);
   const existing = scene.getMeshByName(opts.name);
   if (existing instanceof Mesh) {
-    existing.position.set(opts.x, opts.y + 0.008, opts.z);
+    existing.position.set(opts.x, opts.y + 0.014, opts.z);
     existing.rotation.set(0, opts.rotY ?? 0, 0);
     return existing;
   }
@@ -448,7 +449,7 @@ export function placeContactAoQuadV2(
   );
   quad.material = ensureContactAoMaterial(scene);
   if (opts.parent) quad.parent = opts.parent;
-  quad.position.set(opts.x, opts.y + 0.008, opts.z);
+  quad.position.set(opts.x, opts.y + 0.014, opts.z);
   quad.rotation.set(0, opts.rotY ?? 0, 0);
   quad.isPickable = false;
   quad.receiveShadows = false;

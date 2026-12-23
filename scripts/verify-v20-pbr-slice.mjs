@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 /**
- * WP20.1 — PBR v2 + Shadow + SSAO2 + Blender GLB Verification Suite
- * (`scripts/verify-v20-pbr-slice.mjs`).
+ * WP20.2 — Beveled Taiwan Architecture GLB Kit, Shared PBR Singleton Rebinding,
+ * Dynamic Fresnel Harbor Water & 7-Still Verification Suite (`scripts/verify-v20-pbr-slice.mjs`).
  *
  * Serves `dist/` locally on a subpath (`--base ./` verification), launches headless Chromium
- * at 2560×1440, verifies all WP20.1 rendering/asset/budget gates, and captures 6 stills:
+ * at 2560×1440 (1280×720 @ dpr=2), verifies all WP20.2 rendering/asset/budget gates, and
+ * captures all 7 stills:
  *   1. docs/screenshots/v20-taitung-4carrier-pbr.jpg
  *   2. docs/screenshots/v20-chuanguang-locker-glb.jpg
  *   3. docs/screenshots/v20-fugang-harbor-pbr.jpg
  *   4. docs/screenshots/v20-guanshan-granary-pbr.jpg
- *   5. docs/screenshots/v20-ta30-1p-cockpit-pbr.jpg
- *   6. docs/screenshots/v20-closeup-shadow-material-macro.jpg
+ *   5. docs/screenshots/v20-hualien-qilou-shophouse.jpg
+ *   6. docs/screenshots/v20-ta30-1p-cockpit-pbr.jpg
+ *   7. docs/screenshots/v20-closeup-shadow-material-macro.jpg
  *
  * Usage: npx vite build --base ./ && timeout -k 10 360 node scripts/verify-v20-pbr-slice.mjs
  */
@@ -40,6 +42,16 @@ const SHOTS = resolve(ROOT, "docs/screenshots");
 mkdirSync(SHOTS, { recursive: true });
 
 const PKG_JSON = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
+const REQUIRED_GLBS = [
+  "jupi_locker_bank.glb",
+  "carrier_depot_bay.glb",
+  "taiwan_shophouse_qilou.glb",
+  "fugang_island_ferry.glb",
+  "fugang_coldchain_pier.glb",
+  "taitung_carp_hill_rail.glb",
+  "guanshan_granary_compound.glb",
+];
+
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -87,7 +99,6 @@ function dirSizeBytes(dir) {
 // Static & Integrity Checks (75/75 hashes, README/LICENSE, asset sizes)
 // ---------------------------------------------------------------------------
 const PROTECTED_HASHES = {};
-// Exact authoritative load order matching scripts/verify-courier-m10.mjs (m8 first, m7/m9 override typo in m8, then m10).
 for (const fname of ["verify-courier-m8.mjs", "verify-courier-m7.mjs", "verify-courier-m9.mjs", "verify-courier-m10.mjs"]) {
   const src = readFileSync(resolve(ROOT, "scripts", fname), "utf8");
   for (const m of src.matchAll(/"(src\/[^"]+)":\s*"([0-9a-f]{64})"/g)) {
@@ -107,12 +118,25 @@ check("G0 README.md and LICENSE completely untouched", readmeLicDiff.length === 
 check("G0 package.json version === 2.0.0-dev", PKG_JSON.version === "2.0.0-dev", PKG_JSON.version);
 
 const pbrV2Bytes = dirSizeBytes(resolve(ROOT, "public/assets/pbr-v2"));
-const lockerGlbPath = resolve(ROOT, "public/assets/models-v2/jupi_locker_bank.glb");
-const lockerGlbBytes = existsSync(lockerGlbPath) ? statSync(lockerGlbPath).size : 0;
+const modelsV2Bytes = dirSizeBytes(resolve(ROOT, "public/assets/models-v2"));
+const decodersBytes = dirSizeBytes(resolve(ROOT, "public/assets/decoders"));
+const newV2Bytes = pbrV2Bytes + modelsV2Bytes + decodersBytes;
 const totalAssetsBytes = dirSizeBytes(resolve(ROOT, "public/assets"));
-check("G0 public/assets/pbr-v2/ <= 12 MB", pbrV2Bytes > 0 && pbrV2Bytes <= 12 * 1024 * 1024, `${(pbrV2Bytes / 1048576).toFixed(2)} MB`);
-check("G0 jupi_locker_bank.glb exists and <= 1.5 MB", lockerGlbBytes > 0 && lockerGlbBytes <= 1.5 * 1024 * 1024, `${(lockerGlbBytes / 1024).toFixed(1)} KB`);
-console.log(`INFO: total public/assets/ size = ${(totalAssetsBytes / 1048576).toFixed(2)} MB (pre-existing legacy pbr+models + new v2 sets)`);
+check(
+  "G0 new public/assets/{pbr-v2,models-v2,decoders} <= 14 MB",
+  newV2Bytes > 0 && newV2Bytes <= 14 * 1024 * 1024,
+  `${(newV2Bytes / 1048576).toFixed(2)} MB (pbr=${(pbrV2Bytes / 1048576).toFixed(2)} models=${(modelsV2Bytes / 1048576).toFixed(2)} dec=${(decodersBytes / 1024).toFixed(1)}KB)`,
+);
+check(
+  "G0 local meshopt_decoder.js exists",
+  existsSync(resolve(ROOT, "public/assets/decoders/meshopt_decoder.js")),
+);
+for (const g of REQUIRED_GLBS) {
+  const p = resolve(ROOT, "public/assets/models-v2", g);
+  const sz = existsSync(p) ? statSync(p).size : 0;
+  check(`G0 GLB present: ${g}`, sz > 0 && sz <= 1.5 * 1024 * 1024, `${(sz / 1024).toFixed(1)} KB`);
+}
+console.log(`INFO: total public/assets/ size = ${(totalAssetsBytes / 1048576).toFixed(2)} MB`);
 
 // ---------------------------------------------------------------------------
 // Local Static Server
@@ -235,7 +259,7 @@ try {
     writeFileSync(join(SHOTS, name), Buffer.from(r.data, "base64"));
     shotMetrics.push({ shot: name, draws: fsStats.draws, mats: fsStats.mats });
     console.log(`captured ${name} -> draws=${fsStats.draws}, mats=${fsStats.mats}`);
-    check(`Budget ${name} (draws<=450 hard, mats<=110 hard)`, fsStats.draws < 450 && fsStats.mats < 110, `${fsStats.draws}d/${fsStats.mats}m`);
+    check(`Budget ${name} (draws<450 hard, mats<=95 hard)`, fsStats.draws < 450 && fsStats.mats <= 95, `${fsStats.draws}d/${fsStats.mats}m`);
   }
 
   // Boot game directly at High tier with ?autostart=1
@@ -243,9 +267,12 @@ try {
   await waitFor("!!(window.__tts && window.__tts.courier && window.__tts.courier.m10 && window.__tts.state().started)", 120000, "autostart boot");
   await sleep(900);
 
-  // Wait for PBR v2 textures & stage Taitung zone so jupi_locker_bank.glb loads!
   const pbrReady = await ev(`window.__tts.waitPbrV2Ready(20000)`);
-  check("G1 >= 8 pbrV2_* materials loaded albedo+normal+ORM (isReady)", pbrReady.readyTexturedCount >= 8 && pbrReady.failedIds.length === 0, `${pbrReady.readyTexturedCount}/${pbrReady.texturedMaterialCount} ready, failed=[${pbrReady.failedIds.join(",")}]`);
+  check(
+    "G1 >= 8 pbrV2_* materials loaded albedo+normal+ORM (isReady)",
+    pbrReady.readyTexturedCount >= 8 && pbrReady.failedIds.length === 0,
+    `${pbrReady.readyTexturedCount}/${pbrReady.texturedMaterialCount} ready, failed=[${pbrReady.failedIds.join(",")}]`,
+  );
 
   await ev(`(() => {
     const st = document.createElement('style');
@@ -259,7 +286,6 @@ try {
     window.__tts.setWetness(0.05);
   })()`);
 
-  // Check lobby dynamic version badge = v2.0-dev
   const verLabelOk = await ev(`(() => {
     window.__tts.courier.m5.setLobbyVisible(true);
     const txt = document.getElementById('courierDispatchLobby')?.textContent ?? '';
@@ -288,20 +314,25 @@ try {
     t.truck.speed = 0; t.truck.physics.speed = 0;
     t.truck.tractorRoot.position.set(vx, vy, vz);
     t.truck.tractorRoot.rotation.set(0, anc.yaw, 0);
-    t.setCamOverride(anc.x - fx * 20.5 - rx * 1.2, anc.y + 6.8, anc.z - fz * 20.5 - rz * 1.2, anc.x + fx * 6.5 - rx * 0.4, anc.y + 3.2, anc.z + fz * 6.5 - rz * 0.4, 0.90);
+    // Wide unclipped view of 4 steel-truss depots + TRA Rail Village canopy + Carp Hill + apron curb + 透天厝 backdrop
+    t.setCamOverride(anc.x - fx * 26.5 - rx * 0.5, anc.y + 8.4, anc.z - fz * 26.5 - rz * 0.5, anc.x + fx * 5.0 - rx * 0.4, anc.y + 3.4, anc.z + fz * 5.0 - rz * 0.4, 0.96);
   })()`);
   const lockerLoaded = await ev(`window.__tts.courier.m10.waitForLockerGlb(20000)`);
-  const glbAud = await ev(`window.__tts.glbV2Audit()`);
-  const jupiInst = glbAud.instances.find((i) => i.path.includes("jupi_locker_bank.glb"));
-  check("G2 jupi_locker_bank.glb loaded live (meshCount>0, vertexCount>=500, receiveShadows)", lockerLoaded && jupiInst && jupiInst.meshCount > 0 && jupiInst.vertexCount >= 500 && jupiInst.receiveShadowCount > 0, jupiInst ? `${jupiInst.meshCount}m/${jupiInst.vertexCount}v/${jupiInst.receiveShadowCount}rcv` : "MISSING");
+  const archWait1 = await ev(`window.__tts.courier.m10.waitForArchGlbs(25000)`);
+  console.log("INFO archWait1:", JSON.stringify(archWait1));
+  check("G2 Zero failed architectural GLBs", archWait1.failed.length === 0 && archWait1.pending.length === 0, JSON.stringify(archWait1));
 
   const lightAud = await ev(`window.__tts.lightingV2Audit()`);
   check("G1 scene.environmentTexture non-null & ready", lightAud.envTextureReady === true, `envInt=${lightAud.environmentIntensity}`);
-  check("G1 active shadow generator (CSM or fallback) with >= 15 casters", (lightAud.activeShadowGeneratorKind === "CascadedShadowGenerator" || lightAud.activeShadowGeneratorKind === "ShadowGenerator") && lightAud.shadowCasterCount >= 15, `${lightAud.activeShadowGeneratorKind} map=${lightAud.shadowMapSize} cascades=${lightAud.numCascades} casters=${lightAud.shadowCasterCount}`);
+  check(
+    "G1 active shadow generator (CSM or fallback) with >= 15 casters",
+    (lightAud.activeShadowGeneratorKind === "CascadedShadowGenerator" || lightAud.activeShadowGeneratorKind === "ShadowGenerator") && lightAud.shadowCasterCount >= 15,
+    `${lightAud.activeShadowGeneratorKind} map=${lightAud.shadowMapSize} cascades=${lightAud.numCascades} casters=${lightAud.shadowCasterCount}`,
+  );
   check("G1 ACES tone mapping active", lightAud.toneMappingEnabled === true);
   console.log("INFO lightingV2Audit:", JSON.stringify(lightAud));
 
-  await shot("v20-taitung-4carrier-pbr.jpg", 1200);
+  await shot("v20-taitung-4carrier-pbr.jpg", 1300);
 
   // -------------------------------------------------------------------------
   // STILL 2: v20-chuanguang-locker-glb.jpg
@@ -323,23 +354,31 @@ try {
     const lz = anc.z - rz * 10.6 - fz * 5.2;
     c.m4.setPerspective('chase_3p');
     c.m8.stageOnFootUnloading(lx, vy, lz, anc.yaw + Math.PI, true);
-    // 3/4 establishing shot showing beveled GLB locker cubbies, canopy, bollards, scooter & courier!
     t.setCamOverride(anc.x - rx * 8.6 + fx * 1.6, anc.y + 2.8, anc.z - rz * 8.6 + fz * 1.6, anc.x - rx * 12.6 - fx * 8.4, anc.y + 2.0, anc.z - rz * 12.6 - fz * 8.4, 0.88);
   })()`);
   await shot("v20-chuanguang-locker-glb.jpg", 1100);
 
   // -------------------------------------------------------------------------
-  // STILL 6 (taken right here while at Chuanguang locker!): v20-closeup-shadow-material-macro.jpg
+  // STILL 7 (taken right here while at Chuanguang locker!): v20-closeup-shadow-material-macro.jpg
+  // Re-framed cleanly from the front-right clear of the T0 scooter so beveled cubbies,
+  // bolted yellow/black bollards, concrete expansion joints & cast shadows shine!
   // -------------------------------------------------------------------------
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     const anc = c.m10.stageZone('taitung_city_south_hub');
     const fx = Math.sin(anc.yaw), fz = Math.cos(anc.yaw), rx = Math.cos(anc.yaw), rz = -Math.sin(anc.yaw);
-    // Move courier slightly right so the macro shot showcases beveled open door + parcel + kiosk + bollards + cast shadows!
-    const lx2 = anc.x - rx * 9.3 - fx * 5.8;
-    const lz2 = anc.z - rz * 9.3 - fz * 5.8;
-    c.m8.stageOnFootUnloading(lx2, anc.y + 0.16, lz2, anc.yaw + Math.PI * 0.85, true);
-    t.setCamOverride(anc.x - rx * 14.8 - fx * 4.4, anc.y + 1.55, anc.z - rz * 14.8 - fz * 4.4, anc.x - rx * 13.0 - fx * 8.8, anc.y + 1.25, anc.z - rz * 13.0 - fz * 8.8, 0.78);
+    // Tuck scooter cleanly back to left side, courier further right
+    const sx = anc.x - rx * 16.5 - fx * 5.0;
+    const sz = anc.z - rz * 16.5 - fz * 5.0;
+    const vy = anc.y + 0.16;
+    t.truck.physics.setPose(sx, sz, anc.yaw + Math.PI * 0.5, () => vy, true);
+    t.truck.x = sx; t.truck.y = vy; t.truck.z = sz; t.truck.yaw = anc.yaw + Math.PI * 0.5;
+    t.truck.tractorRoot.position.set(sx, vy, sz);
+    t.truck.tractorRoot.rotation.set(0, anc.yaw + Math.PI * 0.5, 0);
+    const lx2 = anc.x - rx * 8.8 - fx * 5.8;
+    const lz2 = anc.z - rz * 8.8 - fz * 5.8;
+    c.m8.stageOnFootUnloading(lx2, vy, lz2, anc.yaw + Math.PI * 0.85, true);
+    t.setCamOverride(anc.x - rx * 11.4 - fx * 4.5, anc.y + 1.65, anc.z - rz * 11.4 - fz * 4.5, anc.x - rx * 13.0 - fx * 9.0, anc.y + 1.25, anc.z - rz * 13.0 - fz * 9.0, 0.72);
   })()`);
   await shot("v20-closeup-shadow-material-macro.jpg", 1000);
 
@@ -357,19 +396,48 @@ try {
     c.m4.setClockAndWeather(684, 'clear', false);
     const anc = c.m10.stageZone('fugang_harbor');
     const fx = Math.sin(anc.yaw), fz = Math.cos(anc.yaw), rx = Math.cos(anc.yaw), rz = -Math.sin(anc.yaw);
-    const vx = anc.x - rx * 4.2 - fx * 3.0, vz = anc.z - rz * 4.2 - fz * 3.0;
+    const vx = anc.x - rx * 4.6 - fx * 2.2, vz = anc.z - rz * 4.6 - fz * 2.2;
     const vy = anc.y + 0.16;
     t.truck.physics.setPose(vx, vz, anc.yaw, () => vy, true);
     t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = anc.yaw;
     t.truck.tractorRoot.position.set(vx, vy, vz);
     t.truck.tractorRoot.rotation.set(0, anc.yaw, 0);
-    // Clear view from harbor-side showing pier slabs, shelter, shore power, T2B reefer & painted marine ferry!
-    t.setCamOverride(anc.x - fx * 19.5 - rx * 1.5, anc.y + 5.8, anc.z - fz * 19.5 - rz * 1.5, anc.x - rx * 5.8 + fx * 1.5, anc.y + 2.8, anc.z - rz * 5.8 + fz * 1.5, 0.96);
+    t.setCamOverride(anc.x - fx * 20.5 - rx * 3.2, anc.y + 6.4, anc.z - fz * 20.5 - rz * 3.2, anc.x - rx * 5.2 + fx * 1.5, anc.y + 2.8, anc.z - rz * 5.2 + fz * 1.5, 0.96);
   })()`);
-  await shot("v20-fugang-harbor-pbr.jpg", 1100);
+  const waterBefore = await ev(`window.__tts.courier.m10.v20Audit()?.water`);
+  await ev(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))`);
+  const waterAfter = await ev(`window.__tts.courier.m10.v20Audit()?.water`);
+  console.log("INFO waterBefore:", JSON.stringify(waterBefore), "waterAfter:", JSON.stringify(waterAfter));
+  check(
+    "G2 Dynamic Fresnel PBR harbor water active & scrolling",
+    Boolean(waterBefore?.dualNormal && waterAfter?.enabled && (waterAfter.scrollA[0] !== waterBefore.scrollA[0] || waterAfter.scrollB[0] !== waterBefore.scrollB[0])),
+    waterAfter ? `ior=${waterAfter.clearCoatIor} A=${waterAfter.scrollA} B=${waterAfter.scrollB}` : "MISSING",
+  );
+  // Check meshes near Fugang pier to catch any unexpected stray trucks/walls
+  const fugangNearby = await ev(`(() => {
+    const c = window.__tts.courier; const anc = c.m10.stageZone('fugang_harbor');
+    const sc = window.__tts.scene;
+    if (!sc) return [];
+    const hits = [];
+    for (const m of sc.meshes) {
+      if (!m.isEnabled(true) || !m.isVisible) continue;
+      const b = m.getBoundingInfo?.()?.boundingBox;
+      if (!b) continue;
+      const ctr = b.centerWorld;
+      const dx = ctr.x - anc.x, dz = ctr.z - anc.z;
+      if (dx * dx + dz * dz < 35 * 35 && !m.name.startsWith('m10_') && !m.name.startsWith('terrainChunk') && !m.name.startsWith('grass') && !m.name.startsWith('foliage') && !m.name.startsWith('road') && !m.name.startsWith('tree') && !m.name.startsWith('contactShadow')) {
+        const ext = b.extendSizeWorld;
+        if (ext.y > 0.6) hits.push({ name: m.name, d: Math.round(Math.hypot(dx, dz)), y: Number(ctr.y.toFixed(1)), size: [Number((ext.x*2).toFixed(1)), Number((ext.y*2).toFixed(1)), Number((ext.z*2).toFixed(1))] });
+      }
+    }
+    return hits.slice(0, 25);
+  })()`);
+  console.log("INFO fugangNearby:", JSON.stringify(fugangNearby));
+
+  await shot("v20-fugang-harbor-pbr.jpg", 1200);
 
   // -------------------------------------------------------------------------
-  // STILL 4: v20-guanshan-granary-pbr.jpg
+  // STILL 4: v20-guanshan-granary-pbr.jpg + sign unclipped check (minX >= 16px)
   // -------------------------------------------------------------------------
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
@@ -386,15 +454,112 @@ try {
     t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = anc.yaw;
     t.truck.tractorRoot.position.set(vx, vy, vz);
     t.truck.tractorRoot.rotation.set(0, anc.yaw, 0);
-    t.setCamOverride(anc.x - fx * 21.0 + rx * 2.5, anc.y + 5.8, anc.z - fz * 21.0 + rz * 2.5, anc.x - rx * 2.0, anc.y + 2.8, anc.z - rz * 2.0, 0.90);
+    // Framed wider & shifted slightly left so GUANSHAN GRANARY sign is 100% unclipped inside Still 4!
+    t.setCamOverride(anc.x - fx * 25.0 - rx * 1.0, anc.y + 6.4, anc.z - fz * 25.0 - rz * 1.0, anc.x - rx * 3.8, anc.y + 2.8, anc.z - rz * 3.8, 0.92);
   })()`);
+  await sleep(700);
+  const gsSignScreen = await ev(`(() => {
+    const sc = window.__tts.scene;
+    if (!sc) return null;
+    const sign = sc.getMeshByName('m10_gs_signGranary');
+    if (!sign) return null;
+    sign.computeWorldMatrix(true);
+    const b = sign.getBoundingInfo().boundingBox;
+    const cam = sc.activeCamera;
+    const eng = sc.getEngine();
+    const w = eng.getRenderWidth() / (window.devicePixelRatio || 1);
+    const h = eng.getRenderHeight() / (window.devicePixelRatio || 1);
+    const vm = cam.getViewMatrix();
+    const pm = cam.getProjectionMatrix();
+    const tMat = vm.multiply(pm);
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const c of b.vectorsWorld) {
+      const p = c.clone();
+      const x = p.x * tMat.m[0] + p.y * tMat.m[4] + p.z * tMat.m[8] + tMat.m[12];
+      const y = p.x * tMat.m[1] + p.y * tMat.m[5] + p.z * tMat.m[9] + tMat.m[13];
+      const ww = p.x * tMat.m[3] + p.y * tMat.m[7] + p.z * tMat.m[11] + tMat.m[15];
+      if (ww <= 0) continue;
+      const sx = ((x / ww) * 0.5 + 0.5) * w;
+      const sy = (0.5 - (y / ww) * 0.5) * h;
+      minX = Math.min(minX, sx); maxX = Math.max(maxX, sx);
+      minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
+    }
+    return { minX: Math.round(minX), maxX: Math.round(maxX), minY: Math.round(minY), maxY: Math.round(maxY), vw: Math.round(w), vh: Math.round(h) };
+  })()`);
+  // Clean check without temporary diagnostic spam
+  console.log("INFO gsSignScreen:", JSON.stringify(gsSignScreen));
+  check(
+    "G2 GUANSHAN GRANARY sign unclipped (minX >= 16px)",
+    Boolean(gsSignScreen && gsSignScreen.minX >= 16 && gsSignScreen.maxX <= gsSignScreen.vw - 16),
+    gsSignScreen ? `minX=${gsSignScreen.minX} maxX=${gsSignScreen.maxX} vw=${gsSignScreen.vw}` : "NO_SIGN_MESH",
+  );
   await shot("v20-guanshan-granary-pbr.jpg", 1100);
 
   // -------------------------------------------------------------------------
-  // STILL 5: v20-ta30-1p-cockpit-pbr.jpg
+  // STILL 5: v20-hualien-qilou-shophouse.jpg (multi-bay taiwan_shophouse_qilou.glb row!)
   // -------------------------------------------------------------------------
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
+    c.m10.hideAllZones();
+    c.m4.setPerspective('chase_3p');
+    t.setTimeOfDay(10.2);
+    c.m4.setClockAndWeather(612, 'clear', false);
+    const row = c.m10.stageQilouRow('e_conn_north_hualien', 0.33);
+    if (row) {
+      const fx = Math.sin(row.yaw), fz = Math.cos(row.yaw), rx = Math.cos(row.yaw), rz = -Math.sin(row.yaw);
+      // Park van softly along curb across the street facing the row
+      const vx = row.x - rx * 4.5 - fx * 6.0, vz = row.z - rz * 4.5 - fz * 6.0;
+      const vy = row.y + 0.08;
+      t.truck.physics.setPose(vx, vz, row.yaw, () => vy, true);
+      t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = row.yaw;
+      t.truck.tractorRoot.position.set(vx, vy, vz);
+      t.truck.tractorRoot.rotation.set(0, row.yaw, 0);
+      // Oblique street-level view highlighting 騎樓 colonnade shadows, ceramic tile facade normals, extruded 鐵窗 cages & rooftop 水塔
+      t.setCamOverride(
+        row.x - rx * 14.5 - fx * 16.5, row.y + 4.4, row.z - rz * 14.5 - fz * 16.5,
+        row.x + rx * 2.5 + fx * 3.0, row.y + 5.6, row.z + rz * 2.5 + fz * 3.0,
+        0.92,
+      );
+    }
+  })()`);
+  await ev(`window.__tts.courier.m10.waitForArchGlbs(25000)`);
+  await shot("v20-hualien-qilou-shophouse.jpg", 1200);
+
+  // -------------------------------------------------------------------------
+  // Audit ALL 7 GLBs loaded live + shared PBR singleton rebinding + local decoder
+  // -------------------------------------------------------------------------
+  const glbAud = await ev(`window.__tts.glbV2Audit()`);
+  const v20Aud = await ev(`window.__tts.courier.m10.v20Audit()`);
+  console.log("INFO glbV2Audit summary:", JSON.stringify({
+    loadedAssetCount: glbAud.loadedAssetCount,
+    liveInstanceCount: glbAud.liveInstanceCount,
+    reboundPrimitiveCount: glbAud.reboundPrimitiveCount,
+    disposedPlaceholderCount: glbAud.disposedPlaceholderCount,
+    unboundPlaceholderNames: glbAud.unboundPlaceholderNames,
+    glbMaterialNames: glbAud.glbMaterialNames,
+    decoderUrls: glbAud.decoderUrls,
+  }));
+  for (const g of REQUIRED_GLBS) {
+    const inst = glbAud.instances.find((i) => i.path.includes(g));
+    check(
+      `G2 ${g} loaded live (meshCount>0, receiveShadows, TANGENT, COLOR_0)`,
+      Boolean(inst && inst.meshCount > 0 && inst.receiveShadowCount > 0 && inst.hasTangents && inst.hasColors),
+      inst ? `${inst.meshCount}m/${inst.vertexCount}v/${inst.instanceCount}inst/${inst.receiveShadowCount}rcv mats=${inst.materials.length}` : "MISSING",
+    );
+  }
+  check("G2 Shared PBR rebinding zero unbound placeholders", glbAud.unboundPlaceholderNames.length === 0, glbAud.unboundPlaceholderNames.join(","));
+  check(
+    "G2 Local Meshopt decoder configured (0 CDN)",
+    Boolean(glbAud.decoderUrls?.meshopt && !/cdn\.babylonjs\.com/i.test(glbAud.decoderUrls.meshopt)),
+    String(glbAud.decoderUrls?.meshopt),
+  );
+
+  // -------------------------------------------------------------------------
+  // STILL 6: v20-ta30-1p-cockpit-pbr.jpg
+  // -------------------------------------------------------------------------
+  await ev(`(() => {
+    const t = window.__tts; const c = t.courier;
+    c.m10.releaseQilouRow();
     c.m10.hideAllZones();
     c.m4.setPerspective('cockpit_1p');
     c.m4.setWiperMode('off');
@@ -415,7 +580,7 @@ try {
   const peakDraws = Math.max(...shotMetrics.map((m) => m.draws));
   const maxMats = Math.max(...shotMetrics.map((m) => m.mats));
   check("G1 Target peakDraws <= 380 (hard < 450)", peakDraws <= 380, `peak=${peakDraws}d`);
-  check("G1 Target maxMaterials <= 95 (hard < 110)", maxMats <= 95, `max=${maxMats}m`);
+  check("G1 Target maxMaterials <= 88 (hard <= 95)", maxMats <= 88, `max=${maxMats}m`);
   check("G1 Zero pageErrors / console errors", pageErrors.length === 0, pageErrors.slice(0, 3).join("; "));
   check("G1 Zero HTTP 404s", http404s.length === 0, http404s.slice(0, 3).join("; "));
   check("G1 Zero runtime CDN / external network fetches", externalRequests.length === 0, externalRequests.slice(0, 3).join("; "));
@@ -424,11 +589,19 @@ try {
     version: PKG_JSON.version,
     protectedSha256MatchCount: hashMatch,
     pbrV2MB: Number((pbrV2Bytes / 1048576).toFixed(2)),
-    lockerGlbKB: Number((lockerGlbBytes / 1024).toFixed(1)),
+    modelsV2MB: Number((modelsV2Bytes / 1048576).toFixed(2)),
+    decodersKB: Number((decodersBytes / 1024).toFixed(1)),
+    newV2MB: Number((newV2Bytes / 1048576).toFixed(2)),
     totalPublicAssetsMB: Number((totalAssetsBytes / 1048576).toFixed(2)),
     pbrReady,
     lightAud,
-    jupiInst,
+    glbAud,
+    v20Aud,
+    waterBefore,
+    waterAfter,
+    gsSignScreen,
+    fugangNearby,
+    rttDraws: cp.cockpitMirrorRttActiveDraws,
     shotMetrics,
     peakDraws,
     maxMats,
@@ -441,7 +614,7 @@ try {
   };
   writeFileSync("/tmp/v20-pbr-slice-metrics.json", JSON.stringify(summary, null, 2));
   console.log(`\nSUMMARY: ${results.length - failed}/${results.length} passed, ${failed} failed`);
-  console.log(`PEAK BUDGETS: peak=${peakDraws}d (target <=380, hard <450) / max=${maxMats}m (target <=95, hard <110)`);
+  console.log(`PEAK BUDGETS: peak=${peakDraws}d (target <=380, hard <450) / max=${maxMats}m (target <=88, hard <=95)`);
   process.exitCode = failed > 0 ? 1 : 0;
 } finally {
   try { ws?.close(); } catch { /* ignore */ }

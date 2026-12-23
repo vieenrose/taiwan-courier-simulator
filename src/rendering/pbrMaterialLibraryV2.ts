@@ -32,7 +32,17 @@ export type PbrV2MaterialId =
   | "pbrV2_gravelShoulder"
   | "pbrV2_foliageAlpha"
   | "pbrV2_vehicleClearcoat"
-  | "pbrV2_glassRefl";
+  | "pbrV2_glassRefl"
+  | "pbrV2_vertexPaint"
+  | "pbrV2_vertexMetal"
+  | "pbrV2_vertexEmissive";
+
+/** WP20.2 shared `COLOR_0` vertex-tinted singletons (lazy: allocated on first glTF rebind). */
+export const PBR_V2_VERTEX_IDS: readonly PbrV2MaterialId[] = [
+  "pbrV2_vertexPaint",
+  "pbrV2_vertexMetal",
+  "pbrV2_vertexEmissive",
+];
 
 export interface PbrV2SetSpec {
   readonly id: PbrV2MaterialId;
@@ -47,6 +57,10 @@ export interface PbrV2SetSpec {
   readonly roughness?: number;
   readonly clearcoat?: boolean;
   readonly glass?: boolean;
+  /** WP20.2: untextured COLOR_0-driven singleton (`paint` | `metal` | `emissive`). */
+  readonly vertexKind?: "paint" | "metal" | "emissive";
+  /** Lazily created (not part of `ensureAll()` eager pool). */
+  readonly lazy?: boolean;
 }
 
 const PBR_V2_SPECS: readonly PbrV2SetSpec[] = [
@@ -130,6 +144,7 @@ const PBR_V2_SPECS: readonly PbrV2SetSpec[] = [
     bumpLevel: 0.55,
     alphaCutout: true,
     envIntensity: 0.72,
+    lazy: true,
   },
   {
     id: "pbrV2_vehicleClearcoat",
@@ -142,6 +157,7 @@ const PBR_V2_SPECS: readonly PbrV2SetSpec[] = [
     roughness: 0.26,
     clearcoat: true,
     envIntensity: 1.15,
+    lazy: true,
   },
   {
     id: "pbrV2_glassRefl",
@@ -154,6 +170,39 @@ const PBR_V2_SPECS: readonly PbrV2SetSpec[] = [
     roughness: 0.07,
     glass: true,
     envIntensity: 1.35,
+  },
+  {
+    id: "pbrV2_vertexPaint",
+    baseName: null,
+    uScale: 1,
+    vScale: 1,
+    bumpLevel: 0,
+    metallic: 0.0,
+    roughness: 0.52,
+    vertexKind: "paint",
+    envIntensity: 0.9,
+    lazy: true,
+  },
+  {
+    id: "pbrV2_vertexMetal",
+    baseName: null,
+    uScale: 1,
+    vScale: 1,
+    bumpLevel: 0,
+    metallic: 0.78,
+    roughness: 0.36,
+    vertexKind: "metal",
+    envIntensity: 1.0,
+    lazy: true,
+  },
+  {
+    id: "pbrV2_vertexEmissive",
+    baseName: null,
+    uScale: 1,
+    vScale: 1,
+    bumpLevel: 0,
+    vertexKind: "emissive",
+    lazy: true,
   },
 ];
 
@@ -192,13 +241,13 @@ export function applyWorldBoxUv(mesh: Mesh, metersPerTile: number): Mesh {
       u = px * inv;
       v = pz * inv;
     } else if (nx >= nz) {
-      // Left / right vertical wall
+      // Left / right vertical wall (v = -y: glTF/`invertY = false` top-left UV origin keeps textures upright)
       u = pz * inv;
-      v = py * inv;
+      v = -py * inv;
     } else {
       // Front / back vertical wall
       u = px * inv;
-      v = py * inv;
+      v = -py * inv;
     }
     out[i * 2 + 0] = u;
     out[i * 2 + 1] = v;
@@ -248,18 +297,38 @@ export class PbrMaterialLibraryV2 {
     return lib;
   }
 
-  /** Eagerly allocate all 12 `pbrV2_*` PBRMaterials and kick off WebP texture loads. */
+  /** Eagerly allocate the 12 textured/clearcoat/glass `pbrV2_*` PBRMaterials and kick off WebP loads. */
   ensureAll(): void {
     if (this.initialized) return;
     this.initialized = true;
     for (const spec of PBR_V2_SPECS) {
+      if (spec.lazy) continue;
       this.createMaterial(spec);
     }
   }
 
+  /** True if `name` is one of the shared singleton ids (glTF placeholder rebinding). */
+  static isSharedId(name: string): name is PbrV2MaterialId {
+    return PBR_V2_SPECS.some((s) => s.id === name);
+  }
+
+  /** All currently allocated singleton materials (pass as `keep` set to prune passes). */
+  allocatedMaterials(): PBRMaterial[] {
+    return [...this.materials.values()];
+  }
+
+  /** Count of distinct singleton materials currently allocated (telemetry). */
+  get allocatedCount(): number {
+    return this.materials.size;
+  }
+
   get(id: PbrV2MaterialId): PBRMaterial {
     const existing = this.materials.get(id);
-    if (existing) return existing;
+    if (existing) {
+      // Keep singleton telemetry honest: re-register if an earlier prune pass detached it.
+      if (this.scene.materials.indexOf(existing) < 0) this.scene.addMaterial(existing);
+      return existing;
+    }
     const spec = PBR_V2_SPECS.find((s) => s.id === id);
     if (!spec) throw new Error(`Unknown PBR v2 material id: ${id}`);
     return this.createMaterial(spec);
@@ -280,11 +349,13 @@ export class PbrMaterialLibraryV2 {
 
   private loadTex(relPath: string, isSrgb: boolean, uScale: number, vScale: number, label: string): Texture {
     const url = resolveAssetUrl(relPath);
+    // WP20.2: `invertY = false` (glTF top-left UV origin) for ALL shared sets so procedural
+    // meshes (applyWorldBoxUv, v = -y) and rebound `.glb` assets sample identically.
     const tex = new Texture(
       url,
       this.scene,
       false,
-      true,
+      false,
       Texture.TRILINEAR_SAMPLINGMODE,
       undefined,
       () => {
@@ -342,9 +413,11 @@ export class PbrMaterialLibraryV2 {
       mat.albedoTexture = albedo;
       mat.bumpTexture = normal;
       mat.bumpTexture.level = spec.bumpLevel;
-      // OpenGL +Y tangent normals generated by build-pbr-v2-textures.mjs
+      // OpenGL +Y tangent normals generated by build-pbr-v2-textures.mjs. With `invertY = false`
+      // image-up is -dP/dv, so the derivative cotangent frame (meshes without TANGENT) flips Y.
+      // glTF meshes ship explicit TANGENT w = sign(cross(N,T)·(-dP/dv)) and match exactly.
       mat.invertNormalMapX = false;
-      mat.invertNormalMapY = false;
+      mat.invertNormalMapY = true;
 
       // CRITICAL: Babylon multiplies metallicTexture B & G by `metallic` & `roughness`.
       // Keeping both at 1.0 preserves the exact calibrated values packed in *_orm.webp!
@@ -352,6 +425,7 @@ export class PbrMaterialLibraryV2 {
       mat.useAmbientOcclusionFromMetallicTextureRed = true;
       mat.useRoughnessFromMetallicTextureGreen = true;
       mat.useMetallnessFromMetallicTextureBlue = true;
+      mat.useRoughnessFromMetallicTextureAlpha = false;
       mat.metallic = 1.0;
       mat.roughness = 1.0;
       mat.ambientTextureStrength = 0.85;
@@ -375,6 +449,18 @@ export class PbrMaterialLibraryV2 {
       mat.clearCoat.roughness = 0.14;
       mat.clearCoat.indexOfRefraction = 1.5;
       mat.backFaceCulling = true;
+    } else if (spec.vertexKind) {
+      // Untextured COLOR_0-driven singleton: vertex colours carry tint × baked self-AO.
+      mat.albedoColor = Color3.White();
+      mat.backFaceCulling = true;
+      if (spec.vertexKind === "emissive") {
+        mat.unlit = true;
+        mat.disableLighting = true;
+        mat.environmentIntensity = 0;
+      } else {
+        mat.metallic = spec.metallic ?? 0;
+        mat.roughness = spec.roughness ?? 0.5;
+      }
     } else if (spec.glass) {
       mat.metallic = spec.metallic ?? 0.08;
       mat.roughness = spec.roughness ?? 0.07;

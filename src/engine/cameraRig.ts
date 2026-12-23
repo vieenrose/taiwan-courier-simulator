@@ -121,8 +121,8 @@ export class CameraRig {
   constructor(scene: Scene, name = "camera") {
     this.camera = new FreeCamera(name, new Vector3(0, 30, 40), scene);
     this.camera.fov = EXTERIOR_FOV_RAD;
-    this.camera.minZ = 0.14;
-    this.camera.maxZ = 5200;
+    this.camera.minZ = 0.15;
+    this.camera.maxZ = 1400;
     this.camera.inputs.clear();
   }
 
@@ -169,10 +169,10 @@ export class CameraRig {
       this.camera.minZ = 0.12;
     } else if (this.mode === "leanout") {
       this.camera.fov = 0.96;
-      this.camera.minZ = 0.18;
+      this.camera.minZ = 0.15;
     } else {
       this.camera.fov = EXTERIOR_FOV_RAD;
-      this.camera.minZ = 0.25;
+      this.camera.minZ = 0.15;
     }
   }
 

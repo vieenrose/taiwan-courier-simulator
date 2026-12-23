@@ -424,18 +424,19 @@ export function buildCompactVanVisual(
   trimMat.specularPower = 56;
   trimMat.ambientColor = new Color3(0.32, 0.32, 0.34);
 
-  // Reflective automotive glass showing dark cab interior + crisp sky-horizon Fresnel!
+  // WP20.2: Brighter clear automotive glass (alpha <= 0.10) with subtle sky Fresnel sheen
+  // so 1P mountain highway exterior reads crisp and well-exposed through the windshield!
   const glassMat = new StandardMaterial("compactVan_glassMat", scene);
-  glassMat.diffuseColor = new Color3(0.08, 0.14, 0.22);
-  glassMat.specularColor = new Color3(1.0, 1.0, 1.0);
+  glassMat.diffuseColor = new Color3(0.45, 0.62, 0.78);
+  glassMat.specularColor = new Color3(0.95, 0.98, 1.0);
   glassMat.specularPower = 192;
-  glassMat.alpha = 0.56;
-  glassMat.emissiveColor = new Color3(0.10, 0.17, 0.26);
+  glassMat.alpha = 0.09;
+  glassMat.emissiveColor = new Color3(0.18, 0.28, 0.38);
   glassMat.emissiveFresnelParameters = new FresnelParameters();
-  glassMat.emissiveFresnelParameters.bias = 0.32;
-  glassMat.emissiveFresnelParameters.power = 2.0;
-  glassMat.emissiveFresnelParameters.leftColor = new Color3(0.70, 0.84, 0.98);
-  glassMat.emissiveFresnelParameters.rightColor = new Color3(0.04, 0.08, 0.14);
+  glassMat.emissiveFresnelParameters.bias = 0.24;
+  glassMat.emissiveFresnelParameters.power = 2.6;
+  glassMat.emissiveFresnelParameters.leftColor = new Color3(0.82, 0.92, 1.0);
+  glassMat.emissiveFresnelParameters.rightColor = new Color3(0.06, 0.10, 0.16);
   glassMat.backFaceCulling = false;
 
   const lampMat = new StandardMaterial("compactVan_lampMat", scene);
