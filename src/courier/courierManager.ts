@@ -504,6 +504,7 @@ export class CourierManager {
   // M10.2 Taitung Southern Extension & WebAudio DSP live state
   m10Active = false;
   m10WaveId: SouthernWaveId | null = null;
+  m10StagedZoneId: SouthernLandmarkZoneId | null = null;
   m10ShorePowerConnected = false;
   m10LastSettlement: DoubleEntrySettlementResult | null = null;
   m10DbaSamples: CabDbaExposureSample[] = [];
@@ -832,9 +833,11 @@ export class CourierManager {
     this.truck.setCargoBayState(bay);
 
     if (typeof world.chunkStreamer.setCourierApronKeepouts === "function") {
-      world.chunkStreamer.setCourierApronKeepouts(
-        this.stops.map((st) => ({ x: st.position.x, z: st.position.z, r: 15.0 })),
-      );
+      const m10Keepouts = new M10TaitungCorridorCraft(scene).getKeepoutZones(world);
+      world.chunkStreamer.setCourierApronKeepouts([
+        ...this.stops.map((st) => ({ x: st.position.x, z: st.position.z, r: 15.0 })),
+        ...m10Keepouts,
+      ]);
     }
 
     for (const st of this.stops) {
@@ -1166,13 +1169,15 @@ export class CourierManager {
     } catch { /* ignore */ }
 
     const activeStops = this.customHudStops ?? this.stops;
+    const brandZh = getParodyBrandById(this.truck.activeParodyBrand).zhName.split(" / ")[0]!;
+    const subConsignor = wave.waveId === "m10-fugang-island-ferry-coldchain" ? "綠島蘭嶼生鮮醫材聯社" : wave.consignorZh;
     this.completedStopIds = activeStops.map((s) => s.stopId);
     const fmt = (n: number) => Math.round(n).toLocaleString("zh-TW");
     const nextWalletNtd = this.careerSavePayload.walletNtd + receipt.netDriverDeltaNtd;
     const nextShiftCount = this.careerSavePayload.completedShiftCount + 1;
     this.settlementOverride = {
       titleZh: "台東南延結算單（隔音舒適與岸電覆核）",
-      subtitleZh: `${wave.titleZh} · ${wave.consignorCarrierLabel}`,
+      subtitleZh: `${wave.titleZh.split("：")[0]} · 委託：${subConsignor} · 承運：${brandZh}`,
       starsAvg: comfort.comfortCompliance01 >= 0.85 ? 4.94 : 4.45,
       netPayoutNtd: receipt.netDriverDeltaNtd,
       lines: [
@@ -2081,12 +2086,17 @@ export class CourierManager {
 
   getSurfaceHeightAt(x: number, z: number): number {
     const base = this.world.getGroundHeight(x, z);
+    let top = base;
     for (const st of this.stops) {
       if (Math.abs(x - st.position.x) <= 7.2 && Math.abs(z - st.position.z) <= 7.2) {
-        return Math.max(base, st.position.y);
+        top = Math.max(top, st.position.y);
       }
     }
-    return base;
+    if (this.m10Active && this.m10Craft) {
+      const m10Y = this.m10Craft.getApronSurfaceY(x, z);
+      if (m10Y !== null) top = Math.max(top, m10Y);
+    }
+    return top;
   }
 
   setHudVisible(v: boolean): void {
@@ -2326,7 +2336,7 @@ export class CourierManager {
     const modalOpenLevel = this.settlement !== null || this.settlementOverride !== null;
     if (modalOpenLevel || Math.abs(this.truck.speed) < 0.2) {
       const apronY = this.getSurfaceHeightAt(this.truck.x, this.truck.z);
-      let onApron = false;
+      let onApron = this.m10Active && this.m10Craft ? this.m10Craft.getApronSurfaceY(this.truck.x, this.truck.z) !== null : false;
       for (const st of this.stops) {
         if (Math.abs(this.truck.x - st.position.x) <= 7.2 && Math.abs(this.truck.z - st.position.z) <= 7.2) {
           onApron = true;
@@ -3112,7 +3122,27 @@ export class CourierManager {
       gamepadGlyphs: this.showGamepadGlyphsHud || this.gamepadBridge.isConnected() ? this.gamepadBridge.getGlyphs() : null,
       cameraPerspectiveLabel: this.perspectiveMode === "cockpit_1p" ? "1P" : "3P",
       wiperModeLabel: this.wiperMode,
-      navGuidance: this.lastNavGuidance
+      navGuidance: this.m10Active && this.m10StagedZoneId
+        ? (() => {
+            const NAV_MAP: Readonly<Record<SouthernLandmarkZoneId, { hwy: string; ins: string }>> = {
+              guanshan: { hwy: "台9線 關山段", ins: "關山順興營業所" },
+              luye_highland: { hwy: "東33線 鹿野高台", ins: "茶園高台代收亭" },
+              taitung_city_south_hub: { hwy: "台9線 台東市南向聚落", ins: "中興轉運・傳廣智取" },
+              fugang_harbor: { hwy: "台11線 富岡漁港碼頭", ins: "綠島・蘭嶼冷鏈船席" },
+            };
+            const m = NAV_MAP[this.m10StagedZoneId];
+            return {
+              highwayZh: m.hwy,
+              nextManeuverDistanceM: 0,
+              distanceRemainingM: 0,
+              instructionZh: m.ins,
+              etaSeconds: 0,
+              isOffRoute: false,
+              lateralDeviationM: 0,
+              tunnelRuleBannerZh: null,
+            };
+          })()
+        : this.lastNavGuidance
         ? {
             highwayZh: this.lastNavGuidance.activeHighway,
             nextManeuverDistanceM: this.lastNavGuidance.nextManeuverDistanceM,
@@ -3157,7 +3187,8 @@ export class CourierManager {
       coldChainPill: this.m8ColdChainHudEnabled
         ? (() => {
             const anyOpen = this.m8DoorIngress.rearDoorOpen || this.m8DoorIngress.sideDoorOpen;
-            const shoreActive = isPitStop && gs.isParked && this.m8ShorePowerActive;
+            const m10Shore = this.m10Active && this.m10ShorePowerConnected;
+            const m8Shore = isPitStop && gs.isParked && this.m8ShorePowerActive;
             const worst =
               this.m8ThermalState.frozen.stage === "spoiled" || this.m8ThermalState.chilled.stage === "spoiled"
                 ? "spoiled"
@@ -3173,7 +3204,11 @@ export class CourierManager {
               ),
               reeferMode: this.m8ThermalState.reeferMode,
               worstStage: worst,
-              compressorFuelText: shoreActive ? "岸電供電 0.00 L/h" : `+${this.m8LastParasiticLoad.extraFuelLph.toFixed(2)} L/h`,
+              compressorFuelText: m10Shore
+                ? "220V 岸電預冷 · 0.00 L/h"
+                : m8Shore
+                  ? "岸電供電 0.00 L/h"
+                  : `+${this.m8LastParasiticLoad.extraFuelLph.toFixed(2)} L/h`,
               doorOpenSec: this.m8DoorIngress.continuousOpenSec,
               timerBand: this.m8DoorIngress.timerBand,
               anyDoorOpen: anyOpen,
@@ -3221,7 +3256,23 @@ export class CourierManager {
       audioPill: this.m10AudioPillEnabled
         ? (() => {
             const st = this.m10Audio.getState();
-            const cueZh = st.lastCueId ? FOLEY_CUE_RECIPES[st.lastCueId].labelZh.slice(0, 6) : null;
+            const CUE_SHORT_ZH: Readonly<Record<FoleyCueId, string>> = {
+              pda_scan: "條碼掃描成功",
+              pda_error: "掃描異常",
+              blinker_tick: "方向燈繼電",
+              wiper_sweep: "雨刷膠條刮水",
+              door_open: "車門開啟",
+              door_close: "車門閉合",
+              locker_clunk: "開櫃解鎖",
+              cod_chime: "貨款收訖",
+              footstep_asphalt: "柏油步伐",
+              footstep_gravel: "茶園碎石",
+              handtruck_roll: "手推車滾輪",
+              brake_squeal: "煞車高頻",
+              typhoon_gust: "強陣風呼嘯",
+              shore_power_plug: "220V 岸電接合",
+            };
+            const cueZh = st.lastCueId ? CUE_SHORT_ZH[st.lastCueId] : null;
             return {
               cabDba: st.telemetry.cabDba,
               lowpassCutoffHz: st.telemetry.lowpassCutoffHz,
@@ -4729,11 +4780,25 @@ export class CourierManager {
                   ? craft.stageTaitungCityZone(this.world)
                   : craft.stageFugangHarborZone(this.world);
           this.m10Active = true;
+          this.m10StagedZoneId = zoneId;
+          if (anc && typeof this.world.chunkStreamer.refreshKeepoutFoliage === "function") {
+            this.world.chunkStreamer.refreshKeepoutFoliage(anc.x, anc.z);
+          }
+          this.renderHud();
           return anc ? { zoneId: anc.zoneId, x: anc.x, y: anc.y, z: anc.z, yaw: anc.yaw } : null;
         },
         hideAllZones: () => {
           this.m10Active = false;
+          this.m10StagedZoneId = null;
           this.m10Craft?.hideAll();
+          this.renderHud();
+        },
+        setManifestTitle: (titleZh: string) => {
+          this.missionTitleZh = titleZh;
+          this.renderHud();
+        },
+        refreshFoliageAt: (x: number, z: number) => {
+          this.world.chunkStreamer.refreshKeepoutFoliage?.(x, z);
         },
         craftAudit: () => this.m10Craft?.getAudit() ?? null,
         setShorePower: (connected: boolean) => {

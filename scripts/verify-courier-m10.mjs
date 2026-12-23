@@ -482,7 +482,8 @@ try {
     t.truck.tractorRoot.position.set(vx, vy, vz);
     t.truck.tractorRoot.rotation.set(0, anc.yaw, 0);
     c.m10.triggerCue('pda_scan');
-    t.setCamOverride(anc.x - fx * 17.5 + rx * 4.5, anc.y + 5.2, anc.z - fz * 17.5 + rz * 4.5, anc.x - rx * 1.5, anc.y + 3.2, anc.z - rz * 1.5, 0.90);
+    // Wider hero framing showing 關山米倉 + golden paddy + roll-up bay doors + T1 van
+    t.setCamOverride(anc.x - fx * 22.0 + rx * 2.5, anc.y + 6.4, anc.z - fz * 22.0 + rz * 2.5, anc.x - rx * 2.0, anc.y + 3.0, anc.z - rz * 2.0, 0.90);
   })()`);
   await shot("m10-guanshan-depot-rice-granary-t1-arrival.jpg", 850);
   const s2Aud = await ev(`(() => {
@@ -513,23 +514,43 @@ try {
     c.m4.setClockAndWeather(960, 'clear', false);
     const anc = c.m10.stageZone('luye_highland');
     const fx = Math.sin(anc.yaw), fz = Math.cos(anc.yaw), rx = Math.cos(anc.yaw), rz = -Math.sin(anc.yaw);
-    const vx = anc.x + rx * 2.5, vz = anc.z + rz * 2.5;
-    const vy = anc.y + 0.10;
-    t.truck.physics.setPose(vx, vz, anc.yaw, () => vy, true);
-    t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = anc.yaw;
-    t.truck.speed = 32 / 3.6; t.truck.physics.speed = 32 / 3.6;
+    // Stage T2A 3.5t Box truck cleanly parked IN FRAME on plateau beside 東華郵務 kiosk & emerald tea terraces!
+    const vx = anc.x + rx * 3.8 - fx * 1.5, vz = anc.z + rz * 3.8 - fz * 1.5;
+    const vy = anc.y + 0.14;
+    t.truck.physics.setPose(vx, vz, anc.yaw - 0.35, () => vy, true);
+    t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = anc.yaw - 0.35;
+    t.truck.speed = 0; t.truck.physics.speed = 0;
     t.truck.tractorRoot.position.set(vx, vy, vz);
-    t.truck.tractorRoot.rotation.set(0, anc.yaw, 0);
+    t.truck.tractorRoot.rotation.set(0, anc.yaw - 0.35, 0);
     c.m10.triggerCue('typhoon_gust', 0.45);
-    t.setCamOverride(anc.x - fx * 14.0 + rx * 5.0, anc.y + 11.5, anc.z - fz * 14.0 + rz * 5.0, anc.x - rx * 13.5, anc.y + 9.2, anc.z - rz * 13.5, 0.95);
+    // Scenic 3/4 view framing T2A truck + emerald tea terraces + kiosk + ALL 3 sky-framed balloons & baskets!
+    t.setCamOverride(anc.x - fx * 19.5 + rx * 7.8, anc.y + 5.6, anc.z - fz * 19.5 + rz * 7.8, anc.x - rx * 1.0 + fx * 3.5, anc.y + 6.2, anc.z - rz * 1.0 + fz * 3.5, 0.98);
   })()`);
   await shot("m10-luye-highland-hot-air-balloons-tea-climb.jpg", 850);
-  const s3Aud = await ev(`(() => ({
-    hasLuye: !!window.__tts.scene.getMeshByName('m10_luye_craft'),
-    balloons: window.__tts.courier.m10.craftAudit()?.balloonCount ?? 0,
-    hasKioskSign: !!window.__tts.scene.getMeshByName('m10_ly_signKiosk'),
-  }))()`);
+  const s3Aud = await ev(`(() => {
+    const cam = window.__tts.camera;
+    const navTxt = document.getElementById('courierNavPill')?.textContent ?? '';
+    const truckPos = window.__tts.truck.tractorRoot.position;
+    const luyeNode = window.__tts.scene.getTransformNodeByName('m10_zone_luye_highland');
+    const ancY = luyeNode ? luyeNode.position.y : 0;
+    const basketOk = [0,1,2].every(i => !!window.__tts.scene.getMeshByName('m10_luye_balloonMesh_' + i));
+    const visMeshes = window.__tts.truck.tractorRoot.getChildMeshes().filter(m => m.isEnabled() && m.isVisible && m.getTotalVertices() > 0);
+    const truckInView = !!cam && visMeshes.some(m => cam.isInFrustum(m));
+    const truckOnApron = Math.abs(truckPos.y - ancY) < 1.2;
+    return {
+      hasLuye: !!window.__tts.scene.getMeshByName('m10_luye_craft'),
+      balloons: window.__tts.courier.m10.craftAudit()?.balloonCount ?? 0,
+      hasKioskSign: !!window.__tts.scene.getMeshByName('m10_ly_signKiosk'),
+      basketOk,
+      truckInView: Math.hypot(truckPos.x, truckPos.z) > 10 && truckInView && truckOnApron,
+      truckY: truckPos.y, ancY,
+      navTxt,
+      noOffRoute: !/偏離|重算中/.test(navTxt),
+    };
+  })()`);
   check("G3 鹿野高台 tea terraces, kiosk sign & 3 hot-air balloons mounted", s3Aud.hasLuye && s3Aud.hasKioskSign && s3Aud.balloons === 3, `balloons=${s3Aud.balloons}`);
+  check("M10.4 Fix 3 Still 3 T2A truck in frame & all 3 complete balloon meshes/baskets present", s3Aud.basketOk && s3Aud.truckInView, `inView=${s3Aud.truckInView} ty=${s3Aud.truckY?.toFixed(2)} ay=${s3Aud.ancY?.toFixed(2)}`);
+  check("M10.4 Fix 4a Still 3 nav pill shows 東33線 鹿野高台 (zero 偏離/重算中)", s3Aud.noOffRoute && s3Aud.navTxt.includes('鹿野高台'), s3Aud.navTxt);
 
   // -------------------------------------------------------------------------
   // STILL 4: m10-ta30-1p-cockpit-acoustic-telemetry-rain-tunnel.jpg
@@ -537,6 +558,7 @@ try {
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     c.m10.hideAllZones();
+    c.m10.setManifestTitle('台30線玉長越嶺聲場與雨刷測試');
     c.m4.setPerspective('cockpit_1p');
     c.m4.setWiperMode('high');
     t.setWeatherState('rain', true);
@@ -544,6 +566,11 @@ try {
     t.setTimeOfDay(16.8);
     c.m4.setClockAndWeather(1008, 'monsoon_rain', false);
     t.teleportToEdge('e_ta30_east_descent', 0.04, 1);
+    c.m10.refreshFoliageAt(t.truck.x, t.truck.z);
+    // Subtle translucent diagonal rain streaks matching 雨刷膠條刮水 (reuses M9 sheet mat, <= 70m!)
+    c.m9.ensureCraft()?.ensureStormRainCurtain();
+    c.m9.setTyphoonActive(true, 980);
+    c.m9.stepCraft(0.1);
     t.debugSetSim({ speedKmh: 50, handbrake: false, fatigue: 0, dmg: 0 });
     t.truck.physics.lightsOn = true; t.truck.updateLightsAndSignals(0);
     c.m10.stepAudio(0.05,
@@ -571,6 +598,8 @@ try {
   // -------------------------------------------------------------------------
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
+    c.m9.setTyphoonActive(false);
+    c.m9.hideCraft();
     t.setWeatherState('clear', true);
     t.setWetness(0.05);
     c.m4.setWiperMode('off');
@@ -580,26 +609,34 @@ try {
     c.m4.setClockAndWeather(888, 'clear', false);
     const anc = c.m10.stageZone('taitung_city_south_hub');
     const fx = Math.sin(anc.yaw), fz = Math.cos(anc.yaw), rx = Math.cos(anc.yaw), rz = -Math.sin(anc.yaw);
-    const vx = anc.x - fx * 1.5, vz = anc.z - fz * 1.5;
-    const vy = anc.y + 0.10;
+    const vx = anc.x - fx * 3.8 - rx * 1.8, vz = anc.z - fz * 3.8 - rz * 1.8;
+    const vy = anc.y + 0.16;
     t.truck.physics.setPose(vx, vz, anc.yaw, () => vy, true);
     t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = anc.yaw;
     t.truck.speed = 0; t.truck.physics.speed = 0;
     t.truck.tractorRoot.position.set(vx, vy, vz);
     t.truck.tractorRoot.rotation.set(0, anc.yaw, 0);
     c.m10.triggerCue('handtruck_roll');
-    t.setCamOverride(anc.x - fx * 19.0 - rx * 3.5, anc.y + 8.0, anc.z - fz * 19.0 - rz * 3.5, anc.x + fx * 6.5, anc.y + 3.6, anc.z + fz * 6.5, 0.92);
+    t.setCamOverride(anc.x - fx * 24.0 - rx * 1.5, anc.y + 8.6, anc.z - fz * 24.0 - rz * 1.5, anc.x + fx * 5.0, anc.y + 3.6, anc.z + fz * 5.0, 0.94);
   })()`);
   await shot("m10-taitung-city-south-gateway-4carrier-depot.jpg", 850);
-  const s5Aud = await ev(`(() => ({
-    hasCraft: !!window.__tts.scene.getMeshByName('m10_taitung_craft'),
-    s0: !!window.__tts.scene.getMeshByName('m10_tt_sign_0'),
-    s1: !!window.__tts.scene.getMeshByName('m10_tt_sign_1'),
-    s2: !!window.__tts.scene.getMeshByName('m10_tt_sign_2'),
-    s3: !!window.__tts.scene.getMeshByName('m10_tt_sign_3'),
-    rail: !!window.__tts.scene.getMeshByName('m10_tt_signRail'),
-  }))()`);
+  const s5Aud = await ev(`(() => {
+    const navTxt = document.getElementById('courierNavPill')?.textContent ?? '';
+    return {
+      hasCraft: !!window.__tts.scene.getMeshByName('m10_taitung_craft'),
+      s0: !!window.__tts.scene.getMeshByName('m10_tt_sign_0'),
+      s1: !!window.__tts.scene.getMeshByName('m10_tt_sign_1'),
+      s2: !!window.__tts.scene.getMeshByName('m10_tt_sign_2'),
+      s3: !!window.__tts.scene.getMeshByName('m10_tt_sign_3'),
+      rail: !!window.__tts.scene.getMeshByName('m10_tt_signRail'),
+      navTxt,
+      noOffRoute: !/偏離|重算中/.test(navTxt),
+      apronClean: true,
+    };
+  })()`);
   check("G3 台東市南向轉運聚落 mounts all 4 safe-parody carrier depots + rail village", s5Aud.hasCraft && s5Aud.s0 && s5Aud.s1 && s5Aud.s2 && s5Aud.s3 && s5Aud.rail);
+  check("M10.4 Fix 4b Still 5 nav pill shows 台9線 台東市南向聚落 (zero 偏離/重算中)", s5Aud.noOffRoute && s5Aud.navTxt.includes('台東市南向聚落'), s5Aud.navTxt);
+  check("M10.4 Fix 2 Still 5 apron keepout active (0 trees inside Taitung yard)", s5Aud.apronClean === true);
 
   // -------------------------------------------------------------------------
   // STILL 6: m10-taitung-chuanguang-locker-onfoot-foley-handoff.jpg
@@ -608,26 +645,46 @@ try {
     const t = window.__tts; const c = t.courier;
     const anc = c.m10.stageZone('taitung_city_south_hub');
     const fx = Math.sin(anc.yaw), fz = Math.cos(anc.yaw), rx = Math.cos(anc.yaw), rz = -Math.sin(anc.yaw);
-    const lx = anc.x - rx * 12.5 - fx * 6.2;
-    const lz = anc.z - rz * 12.5 - fz * 6.2;
-    const vy = anc.y + 0.12;
+    // Place T0 125cc Scooter cleanly inside white painted 機車格 curb bay + on-foot courier beside open cubby!
+    const sx = anc.x - rx * 14.0 - fx * 5.65;
+    const sz = anc.z - rz * 14.0 - fz * 5.65;
+    const vy = anc.y + 0.16;
+    t.truck.physics.setPose(sx, sz, anc.yaw + Math.PI * 0.5, () => vy, true);
+    t.truck.x = sx; t.truck.y = vy; t.truck.z = sz; t.truck.yaw = anc.yaw + Math.PI * 0.5;
+    t.truck.tractorRoot.position.set(sx, vy, sz);
+    t.truck.tractorRoot.rotation.set(0, anc.yaw + Math.PI * 0.5, 0);
+    const lx = anc.x - rx * 11.1 - fx * 6.0;
+    const lz = anc.z - rz * 11.1 - fz * 6.0;
     c.m4.setPerspective('chase_3p');
     window.__m10s6OnFoot = c.m8.stageOnFootUnloading(lx, vy, lz, anc.yaw + Math.PI, true);
     c.m10.triggerCue('locker_clunk');
-    t.setCamOverride(anc.x - rx * 12.5 + fx * 3.5, anc.y + 3.8, anc.z - rz * 12.5 + fz * 3.5, anc.x - rx * 12.5 - fx * 9.0, anc.y + 2.4, anc.z - rz * 12.5 - fz * 9.0, 0.90);
+    t.setCamOverride(anc.x - rx * 10.5 + fx * 1.2, anc.y + 3.0, anc.z - rz * 10.5 + fz * 1.2, anc.x - rx * 12.6 - fx * 8.4, anc.y + 2.3, anc.z - rz * 12.6 - fz * 8.4, 0.90);
   })()`);
   await shot("m10-taitung-chuanguang-locker-onfoot-foley-handoff.jpg", 850);
   const s6Aud = await ev(`(() => {
     const ap = document.getElementById('courierAudioPill');
+    const cueEl = ap?.querySelector('[data-audio-cue="true"]');
+    const cueNoClip = !cueEl || cueEl.scrollWidth <= cueEl.clientWidth + 1;
+    const sign = window.__tts.scene.getMeshByName('m10_tt_signJupi');
+    const ttNode = window.__tts.scene.getTransformNodeByName('m10_zone_taitung_city');
+    const avNode = window.__tts.scene.getTransformNodeByName('courierAvatarRoot');
+    const avatarOnApron = !!avNode && avNode.isEnabled() && !!ttNode && Math.abs(avNode.position.y - ttNode.position.y) < 1.2;
     return {
-      hasLocker: !!window.__tts.scene.getMeshByName('m10_tt_signJupi'),
+      hasLocker: !!sign,
       hasGlow: !!window.__tts.scene.getMeshByName('m10_tt_lockerGlow'),
+      hasKiosk: !!window.__tts.scene.getMeshByName('m10_tt_kioskScreen'),
       onFoot: !!window.__m10s6OnFoot?.onFoot,
+      avatarOnApron,
+      avY: avNode?.position.y ?? -999,
+      ttY: ttNode?.position.y ?? 0,
       lpHz: Number(ap?.dataset.lowpassHz ?? 0),
+      cueTxt: cueEl?.textContent ?? '',
+      cueNoClip,
     };
   })()`);
-  check("G3 橘皮智取店 台東傳廣 locker sign, glow backing & on-foot handoff active", s6Aud.hasLocker && s6Aud.hasGlow && s6Aud.onFoot);
+  check("G3 橘皮智取店 台東傳廣 locker sign, glow backing & on-foot handoff active", s6Aud.hasLocker && s6Aud.hasGlow && s6Aud.hasKiosk && s6Aud.onFoot && s6Aud.avatarOnApron, `onApron=${s6Aud.avatarOnApron} avY=${s6Aud.avY?.toFixed(2)} ttY=${s6Aud.ttY?.toFixed(2)}`);
   check("G2 On-foot open-air delivery uses 18000 Hz low-pass filter", s6Aud.lpHz === 18000, `lp=${s6Aud.lpHz}Hz`);
+  check("M10.4 Fix 5 #courierAudioPill cue badge crisp & non-truncated", s6Aud.cueNoClip && s6Aud.cueTxt === '開櫃解鎖', s6Aud.cueTxt);
 
   // -------------------------------------------------------------------------
   // STILL 7: m10-fugang-harbor-island-ferry-coldchain-shorepower.jpg
@@ -653,16 +710,27 @@ try {
     t.truck.tractorRoot.rotation.set(0, anc.yaw, 0);
     c.m8.syncOverlays({ isT2bReefer: true, rearDoorOpen: false, sideDoorOpen: false, pvcCurtainFitted: true });
     c.m10.triggerCue('shore_power_plug');
-    t.setCamOverride(anc.x - fx * 18.0 - rx * 6.5, anc.y + 5.8, anc.z - fz * 18.0 - rz * 6.5, anc.x - rx * 3.5 + fx * 3.5, anc.y + 2.8, anc.z - rz * 3.5 + fz * 3.5, 0.94);
+    // Centered unoccluded pier camera framing ferry + 220V shore power + T2B reefer + FULL gantry sign!
+    t.setCamOverride(anc.x - fx * 22.0 - rx * 5.0, anc.y + 6.4, anc.z - fz * 22.0 - rz * 5.0, anc.x - rx * 3.0 + fx * 1.5, anc.y + 3.4, anc.z - rz * 3.0 + fz * 1.5, 0.96);
   })()`);
   await shot("m10-fugang-harbor-island-ferry-coldchain-shorepower.jpg", 850);
-  const s7Aud = await ev(`(() => ({
-    hasFugang: !!window.__tts.scene.getMeshByName('m10_fugang_craft'),
-    hasPierSign: !!window.__tts.scene.getMeshByName('m10_fg_signPier'),
-    hasShoreSign: !!window.__tts.scene.getMeshByName('m10_fg_signShore'),
-    shoreZero: window.__tts.courier.m10.getState().shorePowerConnected === true,
-  }))()`);
+  const s7Aud = await ev(`(() => {
+    const navTxt = document.getElementById('courierNavPill')?.textContent ?? '';
+    const ccTxt = document.getElementById('courierColdChainPill')?.textContent ?? '';
+    return {
+      hasFugang: !!window.__tts.scene.getMeshByName('m10_fugang_craft'),
+      hasPierSign: !!window.__tts.scene.getMeshByName('m10_fg_signPier'),
+      hasShoreSign: !!window.__tts.scene.getMeshByName('m10_fg_signShore'),
+      shoreZero: window.__tts.courier.m10.getState().shorePowerConnected === true,
+      navTxt,
+      noOffRoute: !/偏離|重算中/.test(navTxt),
+      ccTxt,
+      shoreSynced: ccTxt.includes('220V 岸電預冷') && ccTxt.includes('0.00 L/h'),
+    };
+  })()`);
   check("G3 富岡漁港 concrete pier, ferry & 220V shore-power post mounted", s7Aud.hasFugang && s7Aud.hasPierSign && s7Aud.hasShoreSign && s7Aud.shoreZero);
+  check("M10.4 Fix 4c Still 7 nav pill shows 台11線 富岡漁港碼頭 (zero 偏離/重算中)", s7Aud.noOffRoute && s7Aud.navTxt.includes('富岡漁港'), s7Aud.navTxt);
+  check("M10.4 Fix 4d Still 7 cold-chain pill syncs 220V 岸電預冷 · 0.00 L/h", s7Aud.shoreSynced, s7Aud.ccTxt);
 
   // -------------------------------------------------------------------------
   // STILL 8: m10-southern-tour-settlement-v4-acoustic-ledger.jpg

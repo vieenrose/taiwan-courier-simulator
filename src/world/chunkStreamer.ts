@@ -994,6 +994,25 @@ export class ChunkStreamer {
     this.activeSetDirty = true;
   }
 
+  /** Force an immediate foliage/grass rebuild at (x, z) after keepouts change. */
+  refreshKeepoutFoliage(x: number, z: number): void {
+    const activeFoliage: (readonly FoliageInstance[])[] = [];
+    const activeTufts: (readonly GrassTuftInstance[])[] = [];
+    for (const [, ch] of this.builtChunks) {
+      if (ch.active) {
+        activeFoliage.push(ch.foliageInstances);
+        activeTufts.push(ch.grassTufts);
+      }
+    }
+    this.foliageSystem.rebuildForPosition(
+      x,
+      z,
+      this.filterKeepoutTufts(activeFoliage),
+      true,
+      this.filterKeepoutTufts(activeTufts),
+    );
+  }
+
   private isInsideCourierKeepout(x: number, z: number): boolean {
     for (let i = 0; i < this.courierApronKeepouts.length; i++) {
       const k = this.courierApronKeepouts[i]!;

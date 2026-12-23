@@ -250,7 +250,7 @@ export class CourierHud {
     this.manifestEl = document.createElement("div");
     this.manifestEl.id = "courierManifest";
     this.manifestEl.style.cssText =
-      "position:fixed;top:14px;left:14px;width:274px;max-height:380px;overflow:hidden;" +
+      "position:fixed;top:14px;left:14px;width:332px;max-height:380px;overflow:hidden;" +
       "background:rgba(16,24,28,0.86);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,0.16);" +
       "border-radius:10px;padding:9px 11px;pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,0.35);font-size:12px;";
     this.root.appendChild(this.manifestEl);
@@ -443,7 +443,7 @@ export class CourierHud {
         <span style="background:#1F6E58;padding:1px 6px;border-radius:4px;font-size:10px;white-space:nowrap;">${TIER_SHORT_ZH[s.activeFleetTier]} · ${s.gearLabel}</span>
       </div>
       ${s.manifestCollapsed ? "" : s.consignorLabelZh && s.consignorLabelZh !== s.brandLabelZh
-        ? `<div style="font-size:10.5px;color:#d6e2e6;margin-bottom:1px;">委託：${s.consignorLabelZh} · 承運：${s.brandLabelZh}</div><div style="font-size:10px;color:#b8c6cc;margin-bottom:3px;white-space:nowrap;">${s.activeDepotIdsCount} 站點${tempSuffix}</div>`
+        ? `<div style="font-size:10px;color:#d6e2e6;margin-bottom:1px;white-space:nowrap;">委託：${s.consignorLabelZh} · 承運：${s.brandLabelZh}</div><div style="font-size:10px;color:#b8c6cc;margin-bottom:3px;white-space:nowrap;">${s.activeDepotIdsCount} 站點${tempSuffix}</div>`
         : `<div style="font-size:10.5px;color:#b8c6cc;margin-bottom:3px;">${s.brandLabelZh} · ${s.activeDepotIdsCount} 站點${tempSuffix}</div>`}
       ${stopRows}
     `;
@@ -649,7 +649,7 @@ export class CourierHud {
       const ap = s.audioPill;
       const dbaColor = ap.masterMuted ? "#94a3b8" : ap.cabDba >= 78 ? "#fca5a5" : "#6fe6bc";
       const cuePart = ap.activeCueLabelZh
-        ? `<span style="background:rgba(15,118,110,0.65);color:#d1fae5;padding:1px 6px;border-radius:4px;font-size:9.5px;">${ap.activeCueLabelZh}</span>`
+        ? `<span data-audio-cue="true" style="background:rgba(15,118,110,0.68);color:#d1fae5;padding:1px 7px;border-radius:4px;font-size:9.5px;white-space:nowrap;">${ap.activeCueLabelZh}</span>`
         : "";
       const lpTag = ap.lowpassCutoffHz <= 1600 ? "1350Hz" : ap.lowpassCutoffHz >= 15000 ? "18000Hz" : `${Math.round(ap.lowpassCutoffHz)}Hz`;
       this.audioPillEl.style.display = "flex";
@@ -890,7 +890,7 @@ export class CourierHud {
             <div style="font-size:18px;font-weight:800;color:#1F6E58;">${ov.titleZh}</div>
             <div style="font-size:11px;color:#556368;">${ov.subtitleZh}</div>
           </div>
-          <div style="text-align:right;font-size:18px;color:#d98b16;">${stars}<div style="font-size:11px;color:#445257;">${ov.starsAvg.toFixed(2)} / 5.0</div></div>
+          <div style="text-align:right;font-size:18px;color:#d4a64a;">${stars}<div style="font-size:11px;color:#445257;">${ov.starsAvg.toFixed(2)} / 5.0</div></div>
         </div>
         <div style="display:grid;grid-template-columns:1fr auto;row-gap:5px;font-size:12.5px;margin-bottom:10px;">
           ${rowsHtml}
