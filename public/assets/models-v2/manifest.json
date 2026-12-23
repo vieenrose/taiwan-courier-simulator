@@ -145,9 +145,9 @@
     {
       "name": "fugang_island_ferry",
       "file": "assets/models-v2/fugang_island_ferry.glb",
-      "bytes": 607772,
-      "tris": 6633,
-      "verts": 9370,
+      "bytes": 668012,
+      "tris": 7073,
+      "verts": 10330,
       "materials": [
         "pbrV2_glassRefl",
         "pbrV2_vertexEmissive",
@@ -176,8 +176,8 @@
         {
           "material": "pbrV2_vertexPaint",
           "tag": "",
-          "verts": 4647,
-          "tris": 3783
+          "verts": 5607,
+          "tris": 4223
         }
       ],
       "attributes": [

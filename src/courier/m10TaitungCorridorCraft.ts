@@ -386,8 +386,9 @@ export class M10TaitungCorridorCraft {
       box(this.scene, `${name}_fb`, w + f * 2, f, fd, 0, -h * 0.5 - f * 0.5, 0),
       box(this.scene, `${name}_fl`, f, h, fd, -w * 0.5 - f * 0.5, 0, 0),
       box(this.scene, `${name}_fr`, f, h, fd, w * 0.5 + f * 0.5, 0, 0),
-      box(this.scene, `${name}_brL`, 0.12, 0.12, 0.34, -w * 0.32, 0, 0.20),
-      box(this.scene, `${name}_brR`, 0.12, 0.12, 0.34, w * 0.32, 0, 0.20),
+      // WP20.5c-2: Top-mounted steel frame brackets (ZERO front protrusion occluding `廣` or `橘皮`!)
+      box(this.scene, `${name}_brL`, 0.14, 0.16, 0.22, -w * 0.32, h * 0.5 + f + 0.08, 0),
+      box(this.scene, `${name}_brR`, 0.14, 0.16, 0.22, w * 0.32, h * 0.5 + f + 0.08, 0),
     ];
     mergePbrParts(fParts, `${name}_frame`, this.pbr.get("pbrV2_weatheredSteel"), holder, 1.8, this.scene, true, true);
     return board;
@@ -560,32 +561,45 @@ export class M10TaitungCorridorCraft {
       const solidMat = getWorldSolidVertexMat(this.scene, false);
       const TOP = 0.1;
 
-      // 1. Weathered dark-charcoal asphalt apron (fine grain scale 4.0m!)
-      const apron = box(this.scene, "m10_gs_apron", 28, 0.24, 32, -1.5, -0.02, 0);
+      // 1. Weathered dark-charcoal asphalt apron (pulled right edge inside hillside cut at x1=9.6 so curb shows cleanly!)
+      const apron = box(this.scene, "m10_gs_apron", 25.1, 0.24, 32, -2.95, -0.02, 0);
       mergePbrParts([apron], "m10_guanshan_craft", pbr.get("pbrV2_asphaltApron"), node, 4.0, this.scene, false, true);
 
       // 2. Concrete foundation skirt (retaining plinth)
-      const skirt = box(this.scene, "m10_gs_skirt", 28.5, 2.2, 32.5, -1.5, -1.22, 0);
+      const skirt = box(this.scene, "m10_gs_skirt", 25.6, 2.2, 32.5, -2.95, -1.22, 0);
       mergePbrParts([skirt], "m10_gs_concrete", pbr.get("pbrV2_concretePier"), node, 5.5, this.scene, true, true);
 
-      // 3. WP20.5b: Full visible raised 0.22 m beveled curb ring + wider 5.5 m gravel/olive-grass skirt
-      //    closing Guanshan's right-hand asphalt-to-hillside edge unmistakably!
-      buildCurbRing(this.scene, "m10_gs_curbRing", node, -15.5, 12.5, -16, 16, TOP, { height: 0.22, width: 0.36 });
+      // 3. WP20.5c-2: Raised 0.24 m beveled curb ring + taller 0.36 m east retaining curb closing Guanshan's right-hand boundary!
+      //    Skirt clamps BELOW TOP on the rising right hillside (`maxY: TOP - 0.06`) so ZERO striped grey wedge pokes out!
+      buildCurbRing(this.scene, "m10_gs_curbRing", node, -15.5, 9.6, -16, 16, TOP, { height: 0.24, width: 0.40, sides: { n: true, s: true, w: true, e: false } });
+      buildCurbRing(this.scene, "m10_gs_eastRetainCurb", node, -15.5, 9.6, -16, 16, TOP, { height: 0.42, width: 0.48, sides: { n: false, s: false, w: false, e: true } });
       buildTerrainSkirtRing(
         this.scene,
         "m10_gs_skirtRing",
         node,
         -15.8,
-        12.8,
+        9.9,
         -16.3,
         16.3,
-        TOP + 0.01,
+        TOP - 0.02,
         (lx, lz) => {
           const p = zoneToWorld({ x: a.x, y: baseY, z: a.z, yaw: a.yaw }, lx, lz);
-          return world.getGroundHeight(p.x, p.z) - baseY;
+          const gy = world.getGroundHeight(p.x, p.z) - baseY;
+          return gy > TOP ? TOP - 0.14 : gy;
         },
-        { width: 5.5, maxY: TOP + 0.55 },
+        { width: 2.8, maxY: TOP - 0.06 },
       );
+      // Lush low foreground shrub/fern tufts along Guanshan's lower-right grassy slope (+0m!)
+      this.mountArchThin("m10_gs_slopeTufts", "assets/models-v2/foliage_bamboo_clump.glb", node, [
+        { position: [12.4, 0.2, -13.5], rotationY: 0.5, scaling: [0.62, 0.22, 0.62] },
+        { position: [14.0, 0.6, -10.8], rotationY: 1.8, scaling: [0.70, 0.25, 0.70] },
+        { position: [11.8, 0.1, -8.2],  rotationY: 2.9, scaling: [0.55, 0.20, 0.55] },
+        { position: [15.2, 0.9, -6.5],  rotationY: 4.1, scaling: [0.75, 0.26, 0.75] },
+        { position: [13.0, 0.4, -3.5],  rotationY: 0.9, scaling: [0.65, 0.22, 0.65] },
+        { position: [16.4, 1.3, -1.2],  rotationY: 2.2, scaling: [0.78, 0.28, 0.78] },
+        { position: [11.6, 0.1, 2.2],   rotationY: 3.6, scaling: [0.58, 0.20, 0.58] },
+        { position: [14.6, 0.8, 5.4],   rotationY: 5.0, scaling: [0.72, 0.26, 0.72] },
+      ]);
       this.placeApronWearDecals("m10_gs", node, TOP, [
         { x: 1.5, z: -5.5, w: 4.8, d: 3.4, rotY: 0.25 },
         { x: -3.2, z: -8.6, w: 1.1, d: 0.9, drain: true },
@@ -824,8 +838,21 @@ export class M10TaitungCorridorCraft {
       [-19.4, -14.8, -10.2].forEach((x, i) => qPlace.push({ position: [x, 0.14, -21.0], rotationY: 0, tint: rowTints[i + 4]!, tint2: signTints[i + 4]! }));
       this.mountArchThin("m10_tt_qilouGlb", "assets/models-v2/taiwan_shophouse_qilou.glb", node, qPlace);
 
-      // 6. Organic double-hump Carp Hill + TRA Rail Village canopy (replaces the 14-sided cone & flat tabletop)
+      // 6. Organic double-hump Carp Hill + TRA Rail Village canopy + background ridge treeline silhouettes (+0m!)
       this.mountArch("m10_tt_carpRailGlb", "assets/models-v2/taitung_carp_hill_rail.glb", node, [0, TOP, 0]);
+      this.mountArchThin("m10_tt_ridgeBanyans", "assets/models-v2/foliage_banyan.glb", node, [
+        { position: [21.5, 4.0, 26.0], rotationY: 0.6, scaling: [1.35, 1.30, 1.35] },
+        { position: [26.0, 7.2, 31.0], rotationY: 2.0, scaling: [1.55, 1.50, 1.55] },
+        { position: [30.5, 10.6, 35.0], rotationY: 3.8, scaling: [1.65, 1.55, 1.65] },
+        { position: [14.5, 5.4, 34.0], rotationY: 1.4, scaling: [1.45, 1.38, 1.45] },
+        { position: [5.5, 4.8, 36.0],  rotationY: 4.5, scaling: [1.50, 1.42, 1.50] },
+        { position: [-6.0, 3.6, 34.0], rotationY: 2.8, scaling: [1.40, 1.35, 1.40] },
+      ]);
+      this.mountArchThin("m10_tt_ridgePalms", "assets/models-v2/foliage_coconut_palm.glb", node, [
+        { position: [18.0, 4.8, 29.0], rotationY: 0.9, scaling: [1.25, 1.25, 1.25] },
+        { position: [28.0, 8.8, 33.5], rotationY: 2.7, scaling: [1.35, 1.35, 1.35] },
+        { position: [9.5, 4.6, 35.5],  rotationY: 4.1, scaling: [1.30, 1.30, 1.30] },
+      ]);
 
       // Painted white 機車格 scooter pickup bay box (+0.008 m decal tier)
       this.paintedLines("m10_tt_bayLines", node, TOP, "#F8FAFC", [

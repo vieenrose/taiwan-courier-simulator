@@ -44,7 +44,8 @@ export type PbrV2MaterialId =
   | "pbrV2_foliageBark"
   | "pbrV2_qilouSignAtlas"
   | "pbrV2_qilouInteriorAtlas"
-  | "pbrV2_apronWearDecal";
+  | "pbrV2_apronWearDecal"
+  | "pbrV2_cardboardParcel";
 
 /** WP20.2 shared `COLOR_0` vertex-tinted singletons (lazy: allocated on first glTF rebind). */
 export const PBR_V2_VERTEX_IDS: readonly PbrV2MaterialId[] = [
@@ -69,7 +70,7 @@ export interface PbrV2SetSpec {
   /** WP20.2: untextured COLOR_0-driven singleton (`paint` | `metal` | `emissive`). */
   readonly vertexKind?: "paint" | "metal" | "emissive";
   /** WP20.3 + WP20.5a: procedurally synthesized shared singletons (zero external CDN/fetch). */
-  readonly procKind?: "fleetLivery" | "cockpitLeather" | "windshieldRain" | "courierUniform" | "foliageBark" | "qilouSign" | "qilouInterior" | "apronWear";
+  readonly procKind?: "fleetLivery" | "cockpitLeather" | "windshieldRain" | "courierUniform" | "foliageBark" | "qilouSign" | "qilouInterior" | "apronWear" | "cardboardParcel";
   /** Lazily created (not part of `ensureAll()` eager pool). */
   readonly lazy?: boolean;
 }
@@ -259,10 +260,10 @@ const PBR_V2_SPECS: readonly PbrV2SetSpec[] = [
     uScale: 8,
     vScale: 8,
     bumpLevel: 0.48,
-    metallic: 0.02,
-    roughness: 0.78,
+    metallic: 0.0,
+    roughness: 0.84,
     procKind: "courierUniform",
-    envIntensity: 0.78,
+    envIntensity: 0.56,
     lazy: true,
   },
   {
@@ -312,6 +313,18 @@ const PBR_V2_SPECS: readonly PbrV2SetSpec[] = [
     roughness: 0.78,
     procKind: "apronWear",
     envIntensity: 0.4,
+    lazy: true,
+  },
+  {
+    id: "pbrV2_cardboardParcel",
+    baseName: null,
+    uScale: 1,
+    vScale: 1,
+    bumpLevel: 0.42,
+    metallic: 0.0,
+    roughness: 0.88,
+    procKind: "cardboardParcel",
+    envIntensity: 0.48,
     lazy: true,
   },
 ];
@@ -631,10 +644,10 @@ export class PbrMaterialLibraryV2 {
       mat.bumpTexture.level = spec.bumpLevel;
       mat.backFaceCulling = true;
     } else if (spec.procKind === "courierUniform") {
-      // Woven short-sleeve polo textile micro-normal driven by COLOR_0
+      // Woven short-sleeve polo & cargo trouser textile micro-normal (matte cloth, zero plastic sheen!)
       mat.albedoColor = Color3.White();
-      mat.metallic = 0.02;
-      mat.roughness = 0.78;
+      mat.metallic = 0.0;
+      mat.roughness = 0.84;
       mat.bumpTexture = mkBump("pbrV2_courierUniformNrm", 128, (x, y) => [
         Math.sin(x * Math.PI * 0.5) * 0.16,
         Math.cos(y * Math.PI * 0.5) * 0.16,
@@ -783,65 +796,291 @@ export class PbrMaterialLibraryV2 {
       mat.roughness = 0.42;
       mat.backFaceCulling = true;
     } else if (spec.procKind === "qilouInterior") {
-      // WP20.5a: Warm-lit active Taiwan arcade storefront interiors (6 bays, zero real trademarks!)
+      // WP20.5c-2: Deeply shaded, warm-lit recessed Taiwan street-level shopfront interiors (1024×512)
+      // Dark ceilings/walls, warm radial pendant falloff, wood/stainless counters, shaded shelves &
+      // glass beverage fridges, half-rolled corrugated security shutters, warm floor bounce & Fresnel glass sheen!
       const W = 1024;
-      const H = 256;
+      const H = 512;
       const tex = new DynamicTexture("pbrV2_qilouInteriorAtlasTex", { width: W, height: H }, s, true);
       const ctx = tex.getContext() as CanvasRenderingContext2D;
-      const bays: readonly { wall: string; counter: string; glow: string; accent: string; prop: string }[] = [
-        { wall: "#4B3520", counter: "#9A6B3F", glow: "#FDE68A", accent: "#B91C1C", prop: "便當" },
-        { wall: "#3A2C22", counter: "#6E4B2E", glow: "#FEF3C7", accent: "#1D4ED8", prop: "茶" },
-        { wall: "#333A42", counter: "#5A6572", glow: "#E0F2FE", accent: "#15803D", prop: "五金" },
-        { wall: "#E5ECEA", counter: "#CBD5E1", glow: "#DCFCE7", accent: "#D97706", prop: "藥" },
-        { wall: "#4A3624", counter: "#A37241", glow: "#FEF08A", accent: "#6D28D9", prop: "早" },
-        { wall: "#1F3B47", counter: "#38687A", glow: "#BAE6FD", accent: "#0E7490", prop: "飲" },
+      const bays: readonly {
+        wallTop: string; wallBot: string; counter: string; counterTop: string;
+        lamp: string; shelfBg: string; label: string; kind: "bento" | "tea" | "hw" | "pharm" | "bfast" | "drink";
+      }[] = [
+        { wallTop: "#17120E", wallBot: "#2A1F16", counter: "#5A3B22", counterTop: "#8B6947", lamp: "#FFD285", shelfBg: "#1F1610", label: "便當", kind: "bento" },
+        { wallTop: "#15120F", wallBot: "#261E17", counter: "#432E1E", counterTop: "#73543A", lamp: "#FFE0A3", shelfBg: "#1B1511", label: "茶",   kind: "tea" },
+        { wallTop: "#14181D", wallBot: "#232A32", counter: "#36404A", counterTop: "#5C6874", lamp: "#D8E9FA", shelfBg: "#191E24", label: "五金", kind: "hw" },
+        { wallTop: "#192120", wallBot: "#283634", counter: "#5D6E6B", counterTop: "#9AA9A6", lamp: "#E6F8EE", shelfBg: "#1C2725", label: "藥",   kind: "pharm" },
+        { wallTop: "#18130E", wallBot: "#2E2116", counter: "#644324", counterTop: "#9E7648", lamp: "#FFE299", shelfBg: "#21170F", label: "早",   kind: "bfast" },
+        { wallTop: "#101B20", wallBot: "#1B2E36", counter: "#2B4652", counterTop: "#5A7D8C", lamp: "#CBE8FA", shelfBg: "#132229", label: "飲",   kind: "drink" },
       ];
       const bw = W / 6;
+      let seed = 42421;
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 0xffffffff;
+      };
       bays.forEach((b, i) => {
         const x0 = i * bw;
-        const g = ctx.createLinearGradient(x0, 0, x0, H);
-        g.addColorStop(0, b.glow);
-        g.addColorStop(0.55, b.wall);
-        g.addColorStop(1, "#181512");
-        ctx.fillStyle = g;
+        // 1. Deep shadowed interior back wall & recessed ceiling depth gradient
+        const bg = ctx.createLinearGradient(x0, 0, x0, H);
+        bg.addColorStop(0, "#0A0B0D");
+        bg.addColorStop(0.22, b.wallTop);
+        bg.addColorStop(0.68, b.wallBot);
+        bg.addColorStop(1, "#0E0C0A");
+        ctx.fillStyle = bg;
         ctx.fillRect(x0, 0, bw, H);
-        // Pendant warm ceiling bulbs
-        for (const px of [x0 + bw * 0.28, x0 + bw * 0.72]) {
-          const rg = ctx.createRadialGradient(px, 34, 2, px, 34, 34);
-          rg.addColorStop(0, "rgba(255,250,220,0.98)");
-          rg.addColorStop(1, "rgba(255,220,140,0)");
-          ctx.fillStyle = rg;
-          ctx.fillRect(px - 36, 0, 72, 72);
+
+        // Subtle vertical wall tile / plaster depth streaks
+        for (let sx = 0; sx < bw; sx += 18) {
+          ctx.fillStyle = sx % 36 === 0 ? "rgba(0,0,0,0.12)" : "rgba(255,245,230,0.025)";
+          ctx.fillRect(x0 + sx, 0, 2, H * 0.72);
         }
-        // Rear shelf silhouettes & colorful product blocks
-        ctx.fillStyle = "rgba(25,18,12,0.55)";
-        for (let row = 0; row < 3; row++) {
-          const ry = 80 + row * 28;
-          ctx.fillRect(x0 + 16, ry, bw - 32, 6);
-          for (let k = 0; k < 5; k++) {
-            ctx.fillStyle = k % 2 === 0 ? b.accent : "rgba(245,235,210,0.72)";
-            ctx.fillRect(x0 + 20 + k * 26, ry - 16, 18, 16);
+
+        // 2. Half-rolled corrugated steel security shutter at top doorway (dark metallic ribs + bottom lip!)
+        const shutterH = 74 + (i % 3) * 14;
+        for (let ry = 0; ry < shutterH; ry += 7) {
+          const g = ry % 14 === 0 ? 46 : 32;
+          ctx.fillStyle = `rgb(${g}, ${g + 2}, ${g + 5})`;
+          ctx.fillRect(x0, ry, bw, 6);
+          ctx.fillStyle = "rgba(0,0,0,0.45)";
+          ctx.fillRect(x0, ry + 6, bw, 1);
+        }
+        ctx.fillStyle = "#191D22";
+        ctx.fillRect(x0, shutterH, bw, 9);
+        const dropSh = ctx.createLinearGradient(0, shutterH + 9, 0, shutterH + 46);
+        dropSh.addColorStop(0, "rgba(0,0,0,0.72)");
+        dropSh.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = dropSh;
+        ctx.fillRect(x0, shutterH + 9, bw, 37);
+
+        // 3. Soft recessed wall shelves & shaded blurred merchandise / beverage fridge silhouettes
+        const shelfTop = shutterH + 42;
+        ctx.fillStyle = b.shelfBg;
+        ctx.fillRect(x0 + 12, shelfTop, bw - 24, H * 0.56 - shelfTop);
+        ctx.strokeStyle = "rgba(0,0,0,0.55)";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x0 + 12, shelfTop, bw - 24, H * 0.56 - shelfTop);
+
+        if (b.kind === "drink" || b.kind === "pharm" || b.kind === "bento") {
+          // Cool backlit glass beverage fridge on left half + warm shelf on right
+          const fx = x0 + 16, fw = bw * 0.42, fy = shelfTop + 6, fh = H * 0.56 - shelfTop - 12;
+          const fg = ctx.createLinearGradient(fx, fy, fx, fy + fh);
+          fg.addColorStop(0, b.kind === "bento" ? "rgba(255,232,190,0.28)" : "rgba(186,230,253,0.34)");
+          fg.addColorStop(1, "rgba(15,28,36,0.55)");
+          ctx.fillStyle = fg;
+          ctx.fillRect(fx, fy, fw, fh);
+          for (let row = 0; row < 4; row++) {
+            const ry = fy + 18 + row * (fh / 4.2);
+            ctx.fillStyle = "rgba(20,26,30,0.65)";
+            ctx.fillRect(fx, ry, fw, 3);
+            for (let k = 0; k < 5; k++) {
+              const bh = 12 + rand() * 14;
+              const palette = ["#4A6B5C", "#7C523A", "#3B5978", "#8A6D3B", "#6B4540"];
+              ctx.fillStyle = palette[Math.floor(rand() * palette.length)]!;
+              ctx.globalAlpha = 0.65;
+              ctx.fillRect(fx + 5 + k * ((fw - 10) / 5), ry - bh, 8, bh);
+            }
+            ctx.globalAlpha = 1;
           }
-          ctx.fillStyle = "rgba(25,18,12,0.55)";
+          // Vertical fridge frame mullion
+          ctx.strokeStyle = "rgba(160,180,190,0.25)";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(fx, fy, fw, fh);
         }
-        // Foreground counter + warm lit display fascia
+
+        // Soft ambient shelving rows across rear
+        const sStart = (b.kind === "drink" || b.kind === "pharm" || b.kind === "bento") ? x0 + bw * 0.54 : x0 + 18;
+        const sEnd = x0 + bw - 16;
+        for (let row = 0; row < 3; row++) {
+          const ry = shelfTop + 34 + row * 42;
+          if (ry > H * 0.56) break;
+          ctx.fillStyle = "rgba(10,8,6,0.75)";
+          ctx.fillRect(sStart, ry, sEnd - sStart, 5);
+          for (let xx = sStart + 3; xx < sEnd - 10; xx += 11 + rand() * 6) {
+            const bh = 10 + rand() * 18;
+            const v = Math.floor(55 + rand() * 65);
+            ctx.fillStyle = `rgba(${v + 28}, ${v + 16}, ${v}, 0.62)`;
+            ctx.fillRect(xx, ry - bh, 7 + rand() * 4, bh);
+          }
+        }
+
+        // 4. Warm radial glowing pendant lamps casting realistic cone falloff
+        for (const px of [x0 + bw * 0.30, x0 + bw * 0.70]) {
+          const ly = shutterH + 22;
+          ctx.strokeStyle = "rgba(20,18,16,0.9)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(px, shutterH);
+          ctx.lineTo(px, ly - 5);
+          ctx.stroke();
+          // Lamp shade dome
+          ctx.fillStyle = "#1E1B18";
+          ctx.beginPath();
+          ctx.arc(px, ly, 12, Math.PI, 0);
+          ctx.fill();
+          // Soft warm volumetric light pool
+          const cone = ctx.createRadialGradient(px, ly + 8, 2, px, ly + 115, 118);
+          cone.addColorStop(0, "rgba(255,244,210,0.68)");
+          cone.addColorStop(0.28, b.lamp === "#D8E9FA" || b.lamp === "#CBE8FA" ? "rgba(205,230,250,0.22)" : "rgba(255,208,132,0.26)");
+          cone.addColorStop(1, "rgba(255,190,100,0)");
+          ctx.fillStyle = cone;
+          ctx.fillRect(x0, shutterH, bw, H * 0.75 - shutterH);
+          // Bright bulb core
+          ctx.fillStyle = "#FFF8E1";
+          ctx.beginPath();
+          ctx.arc(px, ly + 3, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 5. Recessed warm wood / brushed-steel service counter + dark lower kickplate
+        const cy = H * 0.62;
         ctx.fillStyle = b.counter;
-        ctx.fillRect(x0 + 8, H * 0.66, bw - 16, H * 0.34);
-        ctx.fillStyle = b.accent;
-        ctx.fillRect(x0 + 8, H * 0.64, bw - 16, 10);
-        ctx.fillStyle = "rgba(255,255,255,0.85)";
-        ctx.font = "bold 24px 'Noto Sans TC',sans-serif";
+        ctx.fillRect(x0 + 8, cy, bw - 16, H - cy);
+        // Subtle vertical timber slats on counter front
+        for (let sx = x0 + 16; sx < x0 + bw - 12; sx += 14) {
+          ctx.fillStyle = "rgba(0,0,0,0.22)";
+          ctx.fillRect(sx, cy + 10, 2, H - cy - 10);
+        }
+        // Highlighted countertop lip
+        const tg = ctx.createLinearGradient(x0, cy - 8, x0, cy + 10);
+        tg.addColorStop(0, b.counterTop);
+        tg.addColorStop(1, b.counter);
+        ctx.fillStyle = tg;
+        ctx.fillRect(x0 + 5, cy - 6, bw - 10, 14);
+        // Dark base kickplate AO
+        ctx.fillStyle = "rgba(0,0,0,0.62)";
+        ctx.fillRect(x0, H - 36, bw, 36);
+        // Soft warm counter reflection sheen
+        const refl = ctx.createLinearGradient(x0, cy + 12, x0, H - 36);
+        refl.addColorStop(0, "rgba(255,220,160,0.14)");
+        refl.addColorStop(0.5, "rgba(255,210,140,0.04)");
+        refl.addColorStop(1, "rgba(0,0,0,0.28)");
+        ctx.fillStyle = refl;
+        ctx.fillRect(x0 + 8, cy + 12, bw - 16, H - cy - 48);
+
+        // Subtle muted warm calligraphy shop placard (zero bright loud MS-Paint blocks!)
+        ctx.fillStyle = "rgba(250,236,204,0.52)";
+        ctx.font = "600 22px 'Noto Sans TC',sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText(b.prop, x0 + bw * 0.5, H * 0.84);
+        ctx.fillText(b.label, x0 + bw * 0.5, cy + 56);
+
+        // 6. Soft diagonal exterior window-glass Fresnel reflection gradient + dark vignette border
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x0, 0, bw, H);
+        ctx.clip();
+        const gl = ctx.createLinearGradient(x0 - 20, 0, x0 + bw + 30, H * 0.85);
+        gl.addColorStop(0, "rgba(210,228,242,0.10)");
+        gl.addColorStop(0.32, "rgba(220,236,248,0.02)");
+        gl.addColorStop(0.46, "rgba(235,244,252,0.11)");
+        gl.addColorStop(0.55, "rgba(220,236,248,0.01)");
+        gl.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = gl;
+        ctx.fillRect(x0, 0, bw, H);
+        ctx.restore();
+
+        // Dark recessed side jamb vignette framing each arcade bay
+        const vl = ctx.createLinearGradient(x0, 0, x0 + 22, 0);
+        vl.addColorStop(0, "rgba(0,0,0,0.72)");
+        vl.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = vl;
+        ctx.fillRect(x0, 0, 22, H);
+        const vr = ctx.createLinearGradient(x0 + bw - 22, 0, x0 + bw, 0);
+        vr.addColorStop(0, "rgba(0,0,0,0)");
+        vr.addColorStop(1, "rgba(0,0,0,0.72)");
+        ctx.fillStyle = vr;
+        ctx.fillRect(x0 + bw - 22, 0, 22, H);
       });
       tex.update(false);
       tex.gammaSpace = true;
       mat.albedoTexture = tex;
       mat.emissiveTexture = tex;
-      mat.emissiveColor = new Color3(0.95, 0.84, 0.62);
-      mat.metallic = 0.02;
-      mat.roughness = 0.55;
+      mat.emissiveColor = new Color3(0.66, 0.56, 0.42);
+      mat.metallic = 0.04;
+      mat.roughness = 0.42;
       mat.backFaceCulling = false;
+    } else if (spec.procKind === "cardboardParcel") {
+      // WP20.5c-2: Corrugated kraft cardboard PBR (fiber grain, packing tape H-strip, white barcode shipping label!)
+      const W = 512, H = 512;
+      const tex = new DynamicTexture("pbrV2_cardboardParcelTex", { width: W, height: H }, s, true);
+      const ctx = tex.getContext() as CanvasRenderingContext2D;
+      ctx.fillStyle = "#B68C5A";
+      ctx.fillRect(0, 0, W, H);
+      let seed = 88131;
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 0xffffffff;
+      };
+      // Corrugated horizontal fluting & organic kraft fiber flecks
+      for (let y = 0; y < H; y += 6) {
+        ctx.fillStyle = y % 12 === 0 ? "rgba(92,62,32,0.10)" : "rgba(235,205,165,0.07)";
+        ctx.fillRect(0, y, W, 3);
+      }
+      for (let i = 0; i < 4200; i++) {
+        const fx = rand() * W, fy = rand() * H;
+        ctx.fillStyle = rand() > 0.5 ? "rgba(74,48,22,0.16)" : "rgba(238,210,168,0.14)";
+        ctx.fillRect(fx, fy, 2 + rand() * 6, 1.2);
+      }
+      // Subtle flap crease & edge darkening AO
+      ctx.strokeStyle = "rgba(62,38,18,0.45)";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(4, 4, W - 8, H - 8);
+      ctx.beginPath();
+      ctx.moveTo(0, H * 0.5);
+      ctx.lineTo(W, H * 0.5);
+      ctx.stroke();
+      // Glossy darker-tan packing tape H-strip across center seam & edges
+      ctx.fillStyle = "rgba(156, 114, 64, 0.78)";
+      ctx.fillRect(0, H * 0.5 - 30, W, 60);
+      ctx.fillStyle = "rgba(255, 240, 215, 0.14)";
+      ctx.fillRect(0, H * 0.5 - 26, W, 10);
+      ctx.fillStyle = "rgba(148, 106, 56, 0.56)";
+      ctx.fillRect(0, 0, 28, H);
+      ctx.fillRect(W - 28, 0, 28, H);
+      // Crisp white parcel barcode shipping label (parody `山貓宅急送`!)
+      const lx = 58, ly = 54, lw = 192, lh = 132;
+      ctx.fillStyle = "#F5F4F0";
+      ctx.fillRect(lx, ly, lw, lh);
+      ctx.strokeStyle = "#2C353D";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(lx + 2, ly + 2, lw - 4, lh - 4);
+      ctx.fillStyle = "#065F46";
+      ctx.fillRect(lx + 4, ly + 4, lw - 8, 28);
+      ctx.fillStyle = "#FACC15";
+      ctx.font = "bold 16px 'Noto Sans TC',sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText("山貓宅急送", lx + 12, ly + 24);
+      ctx.fillStyle = "#1E252B";
+      ctx.font = "bold 12px monospace";
+      ctx.fillText("TTT-204 · B2C", lx + 12, ly + 50);
+      ctx.fillRect(lx + 12, ly + 58, lw - 24, 2);
+      // Crisp barcode stripes
+      let bx = lx + 14;
+      while (bx < lx + lw - 18) {
+        const bw2 = rand() > 0.55 ? 4 : 2;
+        ctx.fillRect(bx, ly + 68, bw2, 42);
+        bx += bw2 + (rand() > 0.5 ? 4 : 2);
+      }
+      ctx.font = "10px monospace";
+      ctx.fillText("8802-4510-2074", lx + 16, ly + 122);
+      // Subtle "fragile / this side up" corner handling icons (dark kraft ink)
+      ctx.fillStyle = "rgba(52,32,16,0.62)";
+      ctx.font = "bold 22px 'Noto Sans TC',sans-serif";
+      ctx.fillText("小心輕放 ↑↑", W - 190, H - 46);
+      tex.update(false);
+      tex.gammaSpace = true;
+      mat.albedoTexture = tex;
+      mat.albedoColor = Color3.White();
+      mat.bumpTexture = mkBump("pbrV2_cardboardParcelNrm", 256, (x, y) => [
+        Math.sin(y * 0.65) * 0.22 + (Math.sin(x * 12.7 + y * 53.3) % 1) * 0.08,
+        Math.cos(y * 0.65) * 0.30,
+        1.0,
+      ]);
+      mat.bumpTexture.level = spec.bumpLevel;
+      mat.metallic = 0.0;
+      mat.roughness = 0.88;
+      mat.backFaceCulling = true;
     } else if (spec.procKind === "apronWear") {
       // WP20.5a: Subtle tire-turn scuffs (left half) + cast-iron storm-drain grate (right half)
       const W = 512;

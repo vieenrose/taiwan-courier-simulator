@@ -445,15 +445,23 @@ export class V20Wp3AssetsManager {
       this.mount("wp3_lineup_t1", "fleet_t1_van.glb", this.lineupRoot, { pos: [-2.6, 0, 0], rot: [0, rot35, 0], cast: true }),
       this.mount("wp3_lineup_t2a", "fleet_t2a_box35t.glb", this.lineupRoot, { pos: [1.3, 0, -0.2], rot: [0, rot35, 0], cast: false }),
       this.mount("wp3_lineup_t2b", "fleet_t2b_reefer35t.glb", this.lineupRoot, { pos: [5.4, 0, -0.2], rot: [0, rot35, 0], cast: false }),
-      // Subtropical foliage framing rear horizon behind guardrail (+0 extra materials!)
+      // Subtropical foliage framing rear horizon behind guardrail + distant hill ridge treeline (+0 extra materials!)
       this.mountThin("wp3_lineup_banyan", "foliage_banyan.glb", this.lineupRoot, [
         { position: [-7.8, -0.8, -7.8], rotationY: 0.4, scaling: [0.95, 0.95, 0.95] },
         { position: [0.8, -0.8, -8.4], rotationY: 2.1, scaling: [1.05, 1.0, 1.05] },
         { position: [8.4, -0.8, -7.8], rotationY: 4.2, scaling: [0.92, 0.92, 0.92] },
+        // Distant ridge silhouettes breaking up smooth bare hill dome on right horizon!
+        { position: [-28.0, 1.8, -38.0], rotationY: 1.1, scaling: [1.65, 1.55, 1.65] },
+        { position: [-18.5, 2.2, -41.0], rotationY: 3.4, scaling: [1.45, 1.40, 1.45] },
+        { position: [-8.0, 3.0, -42.0], rotationY: 2.0, scaling: [1.80, 1.65, 1.80] },
+        { position: [3.5, 3.8, -44.0], rotationY: 4.7, scaling: [1.55, 1.48, 1.55] },
+        { position: [14.0, 3.4, -40.0], rotationY: 0.8, scaling: [1.70, 1.58, 1.70] },
       ], false),
       this.mountThin("wp3_lineup_palm", "foliage_coconut_palm.glb", this.lineupRoot, [
         { position: [-4.0, -0.8, -7.9], rotationY: 1.2 },
         { position: [5.2, -0.8, -8.2], rotationY: 3.1 },
+        { position: [-13.5, 2.6, -40.0], rotationY: 0.6, scaling: [1.4, 1.4, 1.4] },
+        { position: [9.0, 3.2, -42.0], rotationY: 2.4, scaling: [1.35, 1.35, 1.35] },
       ], false),
     ]);
     placeContactAoQuadV2(this.scene, { name: "contactShadow_lineupT0", width: 1.5, depth: 2.3, x: -5.6, y: 0, z: 0.2, parent: this.lineupRoot, rotY: rot35 });

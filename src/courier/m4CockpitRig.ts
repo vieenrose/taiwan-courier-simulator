@@ -421,14 +421,14 @@ export class M4CockpitRig {
     const pxOcean = MeshBuilder.CreateBox("mrp_ocean", { width: 150.0, height: 0.2, depth: 185.0 }, scene);
     pxOcean.position.set(-84.0, -0.35, -90.0);
     makeProxy("mrp_ocean", pxOcean, "#34647B", "#4F8196");
-    // 3. Coastal green hillside (lifted overcast fill so ZERO crushed black!)
+    // 3. Real textured undulating coastal green hillside (`pbrV2_grassSlope` w/ lifted RTT env fill!)
     const pxHills = MeshBuilder.CreateBox("mrp_hills", { width: 64.0, height: 22.0, depth: 185.0 }, scene);
     pxHills.position.set(34.0, 7.5, -90.0);
-    makeProxy("mrp_hills", pxHills, "#365B3C", "#5B845B");
-    // 4. Wet slate highway asphalt lane (`pbrV2_vertexEmissive` so overcast rear view stays crisp & visible!)
+    makeProxy("mrp_hills", pxHills, "#9CB58D", "#C4D6AE", mirrorGrassMat, 14);
+    // 4. Real textured wet slate highway asphalt lane (`pbrV2_asphaltApron` w/ lifted RTT env fill!)
     const pxRoad = MeshBuilder.CreateBox("mrp_road", { width: 11.0, height: 0.14, depth: 185.0 }, scene);
     pxRoad.position.set(-2.6, -0.04, -90.0);
-    makeProxy("mrp_road", pxRoad, "#4A545E", "#5A6570");
+    makeProxy("mrp_road", pxRoad, "#C4CDD6", "#DCE4EC", mirrorAsphaltMat, 12);
     // 5. Crisp amber-yellow center lane stripe
     const pxLine = MeshBuilder.CreateBox("mrp_centerLine", { width: 0.24, height: 0.18, depth: 185.0 }, scene);
     pxLine.position.set(-1.1, 0.01, -90.0);
@@ -436,17 +436,15 @@ export class M4CockpitRig {
     // 6. Textured pale-grey concrete W-beam highway guardrail lining left shoulder
     const pxRail = MeshBuilder.CreateBox("mrp_guardrail", { width: 0.34, height: 0.88, depth: 185.0 }, scene);
     pxRail.position.set(-7.8, 0.56, -90.0);
-    makeProxy("mrp_guardrail", pxRail, "#C2C9D0", "#DFE5EC", mirrorConcreteMat, 14);
-    // 7. Lush coastal tree canopy band along far right ridge (shifted right so road & hill fill mirror!)
+    makeProxy("mrp_guardrail", pxRail, "#C8D0D8", "#E6ECF2", mirrorConcreteMat, 14);
+    // 7. Real textured subtropical coastal canopy band along right ridge
     const pxTrees = MeshBuilder.CreateBox("mrp_treeBand", { width: 12.0, height: 9.0, depth: 185.0 }, scene);
     pxTrees.position.set(8.2, 4.4, -90.0);
-    makeProxy("mrp_treeBand", pxTrees, "#2C5234", "#4D784E");
+    makeProxy("mrp_treeBand", pxTrees, "#749468", "#9BB889", mirrorGrassMat, 10);
     // 8. Trailing passenger sedan behind us
     const pxCar = MeshBuilder.CreateBox("mrp_trailingCar", { width: 1.75, height: 1.25, depth: 3.9 }, scene);
     pxCar.position.set(-3.4, 0.68, -24.0);
     makeProxy("mrp_trailingCar", pxCar, "#687482", "#B4BFC8");
-    void mirrorAsphaltMat;
-    void mirrorGrassMat;
     this.mirrorProxyRoot.setEnabled(false);
 
     this.mirrorCam = new FreeCamera("m4_mirrorRttCam", new Vector3(0, 2, 0), scene);
@@ -467,12 +465,16 @@ export class M4CockpitRig {
     this.mirrorRtt.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
     this.mirrorRtt.renderList = [...this.mirrorProxyMeshes];
     let prevFogEnabled = true;
+    let prevEnvInt = 1.0;
     this.mirrorRtt.onBeforeRenderObservable.add(() => {
       prevFogEnabled = scene.fogEnabled;
+      prevEnvInt = scene.environmentIntensity;
       scene.fogEnabled = false;
+      scene.environmentIntensity = Math.max(prevEnvInt, 2.35);
     });
     this.mirrorRtt.onAfterRenderObservable.add(() => {
       scene.fogEnabled = prevFogEnabled;
+      scene.environmentIntensity = prevEnvInt;
     });
     scene.customRenderTargets.push(this.mirrorRtt);
 

@@ -1599,10 +1599,16 @@ function buildFerry() {
   const zAt = (s) => lerp(Z0, Z1, s);
   const sAt = (z) => (z - Z0) / (Z1 - Z0);
 
-  // Main passenger cabin + window band with 10 recessed rounded-rectangle windows
+  // Main passenger cabin + weathered marine painted-steel panel seam/salt-streak tonal variation + 10 recessed rounded windows
   const cabY0 = 1.57, cabY1 = 3.88, cabZ0 = -7.9, cabZ1 = 4.7, cabHW = 2.7;
-  boxAt(a, VP, -cabHW, cabY0 - 0.1, cabZ0, cabHW, cabY1, cabZ1, { bevel: 0.16, segs: 2, col: PAL.hullWhite, skip: { ny: true } });
-  boxAt(a, VP, -cabHW - 0.12, cabY1 - 0.02, cabZ0 - 0.15, cabHW + 0.12, cabY1 + 0.12, cabZ1 + 0.12, { bevel: 0.035, segs: 1, col: hex("#E9EDEF") });
+  boxAt(a, VP, -cabHW, cabY0 - 0.1, cabZ0, cabHW, cabY1, cabZ1, { bevel: 0.16, segs: 2, col: hex("#C9D1D5"), skip: { ny: true } });
+  boxAt(a, VP, -cabHW - 0.12, cabY1 - 0.02, cabZ0 - 0.15, cabHW + 0.12, cabY1 + 0.12, cabZ1 + 0.12, { bevel: 0.035, segs: 1, col: hex("#CFD6DA") });
+  // Subtle vertical weathered marine steel panel-seam strips & aft bulkhead drip darkening
+  for (let pz = -7.0; pz <= 4.0; pz += 2.2) {
+    for (const sx of [-1, 1]) {
+      boxAt(a, VP, sx * cabHW - 0.015, cabY0 + 0.04, pz - 0.02, sx * cabHW + 0.015, cabY1 - 0.04, pz + 0.02, { bevel: 0.005, segs: 1, col: hex("#B2BCC2") });
+    }
+  }
   const winW = 1.5, winH = 0.72, winYc = 2.86, rr = 0.17;
   const winZs = [-6.45, -3.9, -1.35, 1.2, 3.75];
   const bandY0 = 2.36, bandY1 = 3.36, bandZ0 = -7.55, bandZ1 = 4.45, bandOut = 2.82, reveal = 0.08;
@@ -1611,7 +1617,7 @@ function buildFerry() {
     const W = (zz, yy, d = 0) => [sx * (bandOut - d), yy, zz];
     const F = [sx, 0, 0];
     const g = a.group(15);
-    const band = hex("#F7F9FA");
+    const band = hex("#D4DBDF");
     // strips
     qf(a, VP, W(bandZ0, bandY0), W(bandZ1, bandY0), W(bandZ1, winYc - winH / 2), W(bandZ0, winYc - winH / 2), F, band, g);
     qf(a, VP, W(bandZ0, winYc + winH / 2), W(bandZ1, winYc + winH / 2), W(bandZ1, bandY1), W(bandZ0, bandY1), F, band, g);

@@ -39,13 +39,14 @@ const MATS = {
   pbrV2_vertexPaint:      { base: [1, 1, 1], metal: 0.0, rough: 0.52 },
   pbrV2_vertexMetal:      { base: [1, 1, 1], metal: 0.78, rough: 0.36 },
   pbrV2_vertexEmissive:   { base: [1, 1, 1], metal: 0.0, rough: 0.4, emissive: [1, 1, 1] },
-  pbrV2_vehicleClearcoat: { base: [0.92, 0.94, 0.96], metal: 0.22, rough: 0.24 },
+  pbrV2_vehicleClearcoat: { base: [0.82, 0.84, 0.86], metal: 0.22, rough: 0.26 },
   pbrV2_fleetLiveryAtlas: { base: [1, 1, 1], metal: 0.16, rough: 0.24 },
   pbrV2_glassRefl:        { base: [0.18, 0.28, 0.38], metal: 0.08, rough: 0.07, alpha: 0.42 },
   pbrV2_corrugatedRoof:   { base: [0.76, 0.79, 0.82], metal: 0.65, rough: 0.40 },
   pbrV2_cockpitLeather:   { base: [1, 1, 1], metal: 0.04, rough: 0.62 },
   pbrV2_windshieldRain:   { base: [0.76, 0.86, 0.94], metal: 0.06, rough: 0.08, alpha: 0.08 },
-  pbrV2_courierUniform:   { base: [1, 1, 1], metal: 0.02, rough: 0.78 },
+  pbrV2_courierUniform:   { base: [1, 1, 1], metal: 0.0, rough: 0.84 },
+  pbrV2_cardboardParcel:  { base: [1, 1, 1], metal: 0.0, rough: 0.88 },
   pbrV2_foliageBark:      { base: [1, 1, 1], metal: 0.0, rough: 0.88 },
   pbrV2_foliageAlpha:     { base: [1, 1, 1], metal: 0.0, rough: 0.78, alphaCut: true },
 };
@@ -59,6 +60,7 @@ const GL = "pbrV2_glassRefl";
 const CR = "pbrV2_corrugatedRoof";
 const CL = "pbrV2_cockpitLeather";
 const CU = "pbrV2_courierUniform";
+const CB = "pbrV2_cardboardParcel";
 const FB = "pbrV2_foliageBark";
 const FA = "pbrV2_foliageAlpha";
 
@@ -956,12 +958,17 @@ function addCommercialCab(cab, rowIdx, paintHex) {
   for (let k = -1; k <= 1; k++) {
     addRoundedBox(cab, VM, [0.96, 0.024, 0.03], [0, 0.96 + k * 0.074, 2.762], { radius: 0.006, segs: 1, col: srgb("#8A94A0") });
   }
-  // Recessed clear-lens headlamp housings inside dark smoked bezels + amber corners!
+  // Recessed clear-lens multi-element headlamp housings inside dark smoked bezels + amber corners!
   for (const sx of [-1, 1]) {
-    addRoundedBox(cab, VP, [0.34, 0.21, 0.075], [sx * 0.72, 0.96, 2.715], { radius: 0.028, segs: 2, col: grilleDark });
-    addRoundedBox(cab, VE, [0.20, 0.13, 0.028], [sx * 0.67, 0.96, 2.742], { radius: 0.022, segs: 2, col: srgb("#FFFDF2") });
-    addRoundedBox(cab, VE, [0.088, 0.13, 0.028], [sx * 0.835, 0.96, 2.738], { radius: 0.016, segs: 1, col: srgb("#F59E0B") });
-    addRoundedBox(cab, GL, [0.31, 0.18, 0.022], [sx * 0.72, 0.96, 2.758], { radius: 0.024, segs: 2 });
+    addRoundedBox(cab, VP, [0.36, 0.22, 0.080], [sx * 0.72, 0.96, 2.712], { radius: 0.028, segs: 2, col: grilleDark });
+    // Twin round chrome reflector rings inside smoked bezel
+    addTorus(cab, VM, 0.050, 0.008, 16, 6, { center: [sx * 0.62, 0.955, 2.742], rx: Math.PI / 2, col: srgb("#B8C2CC") });
+    addTorus(cab, VM, 0.036, 0.007, 14, 6, { center: [sx * 0.74, 0.955, 2.742], rx: Math.PI / 2, col: srgb("#B8C2CC") });
+    addRoundedBox(cab, VE, [0.09, 0.085, 0.022], [sx * 0.62, 0.955, 2.744], { radius: 0.02, segs: 1, col: srgb("#FFFDF0") });
+    addRoundedBox(cab, VE, [0.065, 0.065, 0.022], [sx * 0.74, 0.955, 2.744], { radius: 0.016, segs: 1, col: srgb("#F0F6FC") });
+    addRoundedBox(cab, VE, [0.16, 0.018, 0.020], [sx * 0.66, 1.035, 2.746], { radius: 0.006, segs: 1, col: srgb("#E2F2FF") });
+    addRoundedBox(cab, VE, [0.075, 0.14, 0.026], [sx * 0.85, 0.955, 2.738], { radius: 0.014, segs: 1, col: srgb("#F59E0B") });
+    addRoundedBox(cab, GL, [0.33, 0.19, 0.020], [sx * 0.72, 0.96, 2.758], { radius: 0.024, segs: 2 });
     // Flush side windows (tapered inward slightly matching tumblehome!), handles, step & rounded wheel arch flares!
     addRoundedBox(cab, VP, [0.048, 0.60, 0.94], [sx * 0.922, 1.82, 1.78], { radius: 0.018, segs: 2, rz: -sx * 0.08, col: darkTrim });
     addRoundedBox(cab, GL, [0.055, 0.52, 0.86], [sx * 0.928, 1.82, 1.78], { radius: 0.014, segs: 2, rz: -sx * 0.08 });
@@ -982,10 +989,14 @@ function addCommercialCab(cab, rowIdx, paintHex) {
       [sx * 0.980, 1.28, sx > 0 ? 1.16 : 2.38],
     ], [sx, 0, 0], uv.stripe);
   }
-  // Sculpted dark-charcoal beveled front bumper with recessed fog lights & Taiwan parody plate!
-  addRoundedBox(cab, VP, [1.98, 0.30, 0.28], [0, 0.58, 2.74], { radius: 0.055, segs: 2, col: charcoal });
-  for (const sx of [-0.66, 0.66]) {
-    addRoundedBox(cab, VE, [0.15, 0.085, 0.04], [sx, 0.56, 2.865], { radius: 0.016, segs: 1, col: srgb("#FEF3C7") });
+  // Contoured sculpted automotive front bumper: upper step ledge, lower air dam, center intake grille & recessed fog lamps!
+  addRoundedBox(cab, VP, [1.98, 0.22, 0.28], [0, 0.62, 2.74], { radius: 0.055, segs: 3, col: charcoal });
+  addRoundedBox(cab, VP, [1.92, 0.13, 0.24], [0, 0.45, 2.71], { radius: 0.04, segs: 2, col: srgb("#1D232B") });
+  addRoundedBox(cab, VP, [0.84, 0.095, 0.05], [0, 0.46, 2.815], { radius: 0.016, segs: 1, col: srgb("#0F1318") });
+  for (const sx of [-0.70, 0.70]) {
+    addRoundedBox(cab, VP, [0.22, 0.12, 0.06], [sx, 0.56, 2.845], { radius: 0.024, segs: 1, col: srgb("#10141A") });
+    addTorus(cab, VM, 0.042, 0.008, 16, 6, { center: [sx, 0.56, 2.872], rx: Math.PI / 2, col: srgb("#9CA6B2") });
+    addRoundedBox(cab, VE, [0.066, 0.066, 0.02], [sx, 0.56, 2.874], { radius: 0.018, segs: 1, col: srgb("#FEF3C7") });
   }
   addQuadFace(cab, FL, [
     [0.24, 0.49, 2.89], [-0.24, 0.49, 2.89], [-0.24, 0.65, 2.89], [0.24, 0.65, 2.89],
@@ -1000,8 +1011,8 @@ function buildT1Van() {
   const root = new NodeBuilder("fleet_t1_van");
   const body = root.child("van_body");
   const uv = liveryRowUV(0); // 山貓宅急送 / LYNXHOME EXPRESS · KLC-2074
-  const white = srgb("#F4F6F5");
-  const ribWhite = srgb("#E9EDF0");
+  const white = srgb("#D8DDE0"); // <= 0.78 linear (no blown-out white wash under 5600K sun!)
+  const ribWhite = srgb("#CBD2D6");
   const darkTrim = srgb("#1B212A");
   const charcoal = srgb("#262D38");
   const roofEdgeY = 1.90;
@@ -1047,17 +1058,21 @@ function buildT1Van() {
   for (const wx of [-0.36, 0.14]) {
     addRoundedBox(body, VP, [0.40, 0.022, 0.026], [wx + 0.12, 1.28, 1.78], { radius: 0.005, segs: 1, rz: 0.14, col: srgb("#12151A") });
   }
-  // Carrier nose badge & slatted radiator grille + recessed clear-lens headlamps & amber corners
-  addQuadFace(body, FL, [[0.62, 1.01, 2.028], [-0.62, 1.01, 2.028], [-0.62, 1.15, 2.028], [0.62, 1.15, 2.028]], [0, 0, 1], uv.brandTop);
-  addRoundedBox(body, VP, [0.88, 0.22, 0.065], [0, 0.78, 2.005], { radius: 0.022, segs: 1, col: srgb("#12161C") });
+  // Deep recessed slatted radiator grille + multi-element crystal headlamp housings & amber corners (PROUD of nose loft!)
+  addQuadFace(body, FL, [[0.62, 1.01, 2.052], [-0.62, 1.01, 2.052], [-0.62, 1.15, 2.052], [0.62, 1.15, 2.052]], [0, 0, 1], uv.brandTop);
+  addRoundedBox(body, VP, [0.90, 0.24, 0.085], [0, 0.78, 2.028], { radius: 0.024, segs: 1, col: srgb("#0E1217") });
   for (let k = -1; k <= 1; k++) {
-    addRoundedBox(body, VM, [0.82, 0.020, 0.026], [0, 0.78 + k * 0.056, 2.038], { radius: 0.005, segs: 1, col: srgb("#8A94A0") });
+    addRoundedBox(body, VM, [0.84, 0.024, 0.036], [0, 0.78 + k * 0.062, 2.068], { radius: 0.006, segs: 1, col: srgb("#9CA6B2") });
   }
   for (const sx of [-1, 1]) {
-    addRoundedBox(body, VP, [0.32, 0.19, 0.068], [sx * 0.62, 0.80, 1.995], { radius: 0.024, segs: 2, col: srgb("#12161C") });
-    addRoundedBox(body, VE, [0.18, 0.12, 0.026], [sx * 0.58, 0.80, 2.020], { radius: 0.018, segs: 2, col: srgb("#FFFDF2") });
-    addRoundedBox(body, VE, [0.088, 0.12, 0.026], [sx * 0.725, 0.80, 2.016], { radius: 0.014, segs: 1, col: srgb("#F59E0B") });
-    addRoundedBox(body, GL, [0.29, 0.16, 0.020], [sx * 0.62, 0.80, 2.034], { radius: 0.020, segs: 2 });
+    addRoundedBox(body, VP, [0.34, 0.21, 0.088], [sx * 0.62, 0.80, 2.024], { radius: 0.024, segs: 2, col: srgb("#0F141A") });
+    addTorus(body, VM, 0.048, 0.009, 16, 6, { center: [sx * 0.54, 0.795, 2.062], rx: Math.PI / 2, col: srgb("#C8D2DC") });
+    addTorus(body, VM, 0.034, 0.007, 14, 6, { center: [sx * 0.64, 0.795, 2.062], rx: Math.PI / 2, col: srgb("#C8D2DC") });
+    addRoundedBox(body, VE, [0.082, 0.080, 0.024], [sx * 0.54, 0.795, 2.066], { radius: 0.018, segs: 1, col: srgb("#FFFDF0") });
+    addRoundedBox(body, VE, [0.060, 0.060, 0.024], [sx * 0.64, 0.795, 2.066], { radius: 0.014, segs: 1, col: srgb("#EFF6FF") });
+    addRoundedBox(body, VE, [0.16, 0.018, 0.022], [sx * 0.58, 0.875, 2.068], { radius: 0.005, segs: 1, col: srgb("#E2F2FF") });
+    addRoundedBox(body, VE, [0.074, 0.13, 0.028], [sx * 0.735, 0.795, 2.060], { radius: 0.014, segs: 1, col: srgb("#F59E0B") });
+    addRoundedBox(body, GL, [0.31, 0.18, 0.020], [sx * 0.62, 0.80, 2.078], { radius: 0.020, segs: 2 });
     // Wrap-around rear vertical LED taillight clusters (proud clear of tailgate!)
     addRoundedBox(body, VP, [0.14, 0.50, 0.065], [sx * 0.78, 0.90, -2.015], { radius: 0.02, segs: 1, col: darkTrim });
     addRoundedBox(body, VE, [0.10, 0.22, 0.036], [sx * 0.78, 1.00, -2.055], { radius: 0.01, segs: 1, col: srgb("#DC2626") });
@@ -1119,7 +1134,7 @@ function buildT2ABox() {
   const root = new NodeBuilder("fleet_t2a_box35t");
   const cab = root.child("cab_shell");
   const uv = liveryRowUV(2); // 東榮貨運 / DONGRONG FREIGHT · HLN-8821
-  addCommercialCab(cab, 2, "#F3F5F7");
+  addCommercialCab(cab, 2, "#D6DBDE");
 
   // Exposed ladder-frame chassis rails, fuel tank, battery box & side underrun bars
   for (const sx of [-0.46, 0.46]) addRoundedBox(root, VM, [0.10, 0.22, 5.20], [sx, 0.64, -0.20], { radius: 0.015, segs: 1, col: srgb("#2B3038") });
@@ -1184,11 +1199,11 @@ function buildT2BReefer() {
   const cab = root.child("cab_shell");
   const uv = liveryRowUV(0); // 山貓宅急送 / LYNXHOME EXPRESS (emerald + amber + white!)
   const uvCool = liveryRowUV(3); // `-18.0°C / +3.5°C` header strip from row 3!
-  addCommercialCab(cab, 0, "#F6F8FA");
+  addCommercialCab(cab, 0, "#D8DDE0");
 
   // Smooth insulated FRP clearcoat sandwich-panel box + stainless corner caps + crisp side livery!
   const box = root.child("reefer_box");
-  addRoundedBox(box, VC, [2.14, 2.12, 3.74], [0, 1.90, -1.00], { radius: 0.065, segs: 2, col: srgb("#F6FAFC") });
+  addRoundedBox(box, VC, [2.14, 2.12, 3.74], [0, 1.90, -1.00], { radius: 0.065, segs: 2, col: srgb("#D7DDE0") });
   for (const sx of [-1.06, 1.06]) {
     const sgn = Math.sign(sx);
     addRoundedBox(box, VM, [0.07, 2.14, 0.07], [sx, 1.90, 0.85], { radius: 0.025, segs: 2, col: srgb("#CBD5E1") });
@@ -1234,7 +1249,7 @@ function buildT2BReefer() {
   for (const [nm, sx] of [["door_rear_l", -1.02], ["door_rear_r", 1.02]]) {
     const d = root.child(nm, [sx, 1.90, -2.87]);
     const dx = -sx * 0.51;
-    addRoundedBox(d, VC, [1.00, 2.04, 0.11], [dx, 0, 0], { radius: 0.03, segs: 2, col: srgb("#F4F8FB") });
+    addRoundedBox(d, VC, [1.00, 2.04, 0.11], [dx, 0, 0], { radius: 0.03, segs: 2, col: srgb("#D4DADE") });
     addTube(d, VM, [[dx - sx * 0.26, -0.88, -0.075], [dx - sx * 0.26, 0.88, -0.075]], 0.020, 10, { col: srgb("#CBD5E1") });
     // Door latch handle & stainless hinges
     addRoundedBox(d, VM, [0.055, 0.18, 0.04], [dx - sx * 0.20, -0.18, -0.085], { radius: 0.01, segs: 1, col: srgb("#64748B") });
@@ -1410,11 +1425,12 @@ function buildCourierAvatar() {
   // Curved cap visor brim (arched across forehead)
   addRoundedBox(root, CU, [0.165, 0.016, 0.11], [0, 1.652, 0.132], { radius: 0.006, segs: 3, rx: 0.15, col: hivis, ...jw(5) });
 
-  // Contoured arms: polo short-sleeve -> cuff ring -> muscular forearm -> articulated gripping hand (thumb + curved fingers!)
+  // Contoured arms: overlapping cuffed polo short-sleeve -> smooth forearm joint blend -> articulated gripping hand!
   for (const [side, sJ, eJ, hJ] of [[-1, 6, 7, 8], [1, 9, 10, 11]]) {
-    addTube(root, CU, [[side * 0.175, 1.38, 0], [side * 0.212, 1.29, 0.006], [side * 0.228, 1.21, 0.014], [side * 0.232, 1.15, 0.02]], (t) => 0.063 - t * 0.008, 22, { col: polo, ...jw(sJ) });
-    addTorus(root, CU, 0.055, 0.010, 18, 6, { center: [side * 0.232, 1.155, 0.02], col: poloDark, ...jw(sJ) });
-    addTube(root, CU, [[side * 0.232, 1.15, 0.02], [side * 0.230, 1.07, 0.028], [side * 0.226, 0.97, 0.036], [side * 0.222, 0.90, 0.04]], (t) => 0.044 - t * 0.008, 22, { col: skin, ...jw(eJ) });
+    addTube(root, CU, [[side * 0.175, 1.38, 0], [side * 0.212, 1.29, 0.006], [side * 0.228, 1.21, 0.014], [side * 0.233, 1.135, 0.02]], (t) => 0.064 - t * 0.006, 24, { col: polo, ...jw(sJ) });
+    addTorus(root, CU, 0.056, 0.011, 20, 8, { center: [side * 0.233, 1.142, 0.02], col: poloDark, ...jw(sJ) });
+    // Start forearm comfortably tucked inside polo cuff w/ dual-bone blended skinning weights (ZERO elbow ball-joint crack!)
+    addTube(root, CU, [[side * 0.232, 1.18, 0.018], [side * 0.232, 1.12, 0.022], [side * 0.229, 1.04, 0.030], [side * 0.224, 0.94, 0.038], [side * 0.222, 0.895, 0.04]], (t) => 0.047 - t * 0.009, 24, { col: skin, jnt: [eJ, sJ, 0, 0], wgt: [0.78, 0.22, 0, 0] });
     // Articulated palm + curled gripping fingers + opposable thumb wrapping dolly bar at H=0.96 m!
     addRoundedBox(root, CU, [0.056, 0.068, 0.036], [side * 0.222, 0.865, 0.042], { radius: 0.016, segs: 2, col: skin, ...jw(hJ) });
     addRoundedBox(root, CU, [0.022, 0.044, 0.022], [side * 0.194, 0.858, 0.056], { radius: 0.009, segs: 1, rz: side * 0.45, col: skin, ...jw(hJ) });
@@ -1426,15 +1442,15 @@ function buildCourierAvatar() {
       ], 0.0085, 8, { col: skin, ...jw(hJ) });
     }
   }
-  // Natural tapered dark cargo trousers w/ side cargo pockets & rubber-soled work boots grounded flush at y = 0.0!
+  // Natural tapered dark cargo trousers w/ soft knee crease rings, side cargo pockets & rubber-soled work boots at y = 0.0!
   for (const [side, hiJ, knJ, akJ] of [[-1, 12, 13, 14], [1, 15, 16, 17]]) {
-    addTube(root, CU, [[side * 0.118, 0.88, 0], [side * 0.122, 0.74, 0.010], [side * 0.124, 0.60, 0.014], [side * 0.124, 0.48, 0]], (t) => 0.074 - t * 0.015, 24, { col: pants, ...jw(hiJ) });
-    addRoundedBox(root, CU, [0.032, 0.14, 0.105], [side * 0.186, 0.66, 0.012], { radius: 0.010, segs: 2, col: pocket, ...jw(hiJ) });
-    addTube(root, CU, [[side * 0.124, 0.48, 0], [side * 0.124, 0.34, -0.006], [side * 0.124, 0.22, -0.006], [side * 0.124, 0.105, 0]], (t) => 0.059 - t * 0.012, 24, { col: pants, ...jw(knJ) });
+    addTube(root, CU, [[side * 0.116, 0.89, 0], [side * 0.122, 0.76, 0.010], [side * 0.124, 0.62, 0.015], [side * 0.124, 0.46, 0.004]], (t) => 0.080 - t * 0.016 + Math.sin(t * Math.PI * 3) * 0.004, 24, { col: pants, ...jw(hiJ) });
+    addRoundedBox(root, CU, [0.030, 0.135, 0.105], [side * 0.192, 0.66, 0.012], { radius: 0.014, segs: 2, col: pocket, ...jw(hiJ) });
+    addTube(root, CU, [[side * 0.124, 0.50, 0.006], [side * 0.124, 0.36, -0.004], [side * 0.124, 0.23, -0.006], [side * 0.124, 0.102, 0]], (t) => 0.064 - t * 0.012 + Math.sin(t * Math.PI * 2.5) * 0.003, 24, { col: pants, jnt: [knJ, hiJ, 0, 0], wgt: [0.84, 0.16, 0, 0] });
     // Sculpted rubber-soled work boot (upper + ankle cuff + toe cap + lugged sole flush at y = 0.0)
-    addLathe(root, CU, [[0.048, 0.06], [0.054, 0.11]], 18, { center: [side * 0.124, 0, 0], col: boots, ...jw(akJ) });
-    addRoundedBox(root, CU, [0.102, 0.088, 0.242], [side * 0.124, 0.054, 0.052], { radius: 0.030, segs: 3, col: boots, ...jw(akJ) });
-    addRoundedBox(root, CU, [0.108, 0.026, 0.252], [side * 0.124, 0.013, 0.052], { radius: 0.008, segs: 2, col: sole, ...jw(akJ) });
+    addLathe(root, CU, [[0.048, 0.06], [0.056, 0.115]], 20, { center: [side * 0.124, 0, 0], col: boots, ...jw(akJ) });
+    addRoundedBox(root, CU, [0.104, 0.090, 0.244], [side * 0.124, 0.055, 0.052], { radius: 0.034, segs: 3, col: boots, ...jw(akJ) });
+    addRoundedBox(root, CU, [0.110, 0.028, 0.254], [side * 0.124, 0.014, 0.052], { radius: 0.010, segs: 2, col: sole, ...jw(akJ) });
   }
 
   for (const pr of root.prims.values()) recomputeSmoothNormals(pr);
@@ -1510,10 +1526,20 @@ function buildCourierDolly() {
     addTorus(wc, VP, 0.044, 0.0185, 16, 8, { rz: Math.PI / 2, col: rubber });
     addRoundedBox(wc, VM, [0.028, 0.08, 0.04], [0, 0.045, 0], { radius: 0.008, segs: 1, col: alu });
   }
-  // Socketed parcel boxes seated physically on plate
+  // Socketed corrugated kraft cardboard parcel boxes (`pbrV2_cardboardParcel` w/ tape & barcode labels!)
   const slot = root.child("dolly_plate_socket", [0, 0.17, 0.04]);
-  addRoundedBox(slot, VP, [0.36, 0.26, 0.34], [0, 0.13, 0.04], { radius: 0.018, segs: 2, col: srgb("#C4945C") });
-  addRoundedBox(slot, VP, [0.28, 0.18, 0.26], [0.02, 0.35, 0.02], { radius: 0.015, segs: 2, col: srgb("#D4A974") });
+  const addCardboardBox = (w, h, d, cx, cy, cz) => {
+    const hw = w * 0.5, hh = h * 0.5, hd = d * 0.5;
+    const uv = [[0, 1], [1, 1], [1, 0], [0, 0]];
+    addQuadFace(slot, CB, [[cx - hw, cy - hh, cz + hd], [cx + hw, cy - hh, cz + hd], [cx + hw, cy + hh, cz + hd], [cx - hw, cy + hh, cz + hd]], [0, 0, 1], uv);
+    addQuadFace(slot, CB, [[cx + hw, cy - hh, cz - hd], [cx - hw, cy - hh, cz - hd], [cx - hw, cy + hh, cz - hd], [cx + hw, cy + hh, cz - hd]], [0, 0, -1], uv);
+    addQuadFace(slot, CB, [[cx + hw, cy - hh, cz + hd], [cx + hw, cy - hh, cz - hd], [cx + hw, cy + hh, cz - hd], [cx + hw, cy + hh, cz + hd]], [1, 0, 0], uv);
+    addQuadFace(slot, CB, [[cx - hw, cy - hh, cz - hd], [cx - hw, cy - hh, cz + hd], [cx - hw, cy + hh, cz + hd], [cx - hw, cy + hh, cz - hd]], [-1, 0, 0], uv);
+    addQuadFace(slot, CB, [[cx - hw, cy + hh, cz + hd], [cx + hw, cy + hh, cz + hd], [cx + hw, cy + hh, cz - hd], [cx - hw, cy + hh, cz - hd]], [0, 1, 0], uv);
+    addQuadFace(slot, CB, [[cx - hw, cy - hh, cz - hd], [cx + hw, cy - hh, cz - hd], [cx + hw, cy - hh, cz + hd], [cx - hw, cy - hh, cz + hd]], [0, -1, 0], uv);
+  };
+  addCardboardBox(0.36, 0.26, 0.34, 0, 0.13, 0.04);
+  addCardboardBox(0.28, 0.18, 0.26, 0.02, 0.35, 0.02);
   return exportGlb("courier_dolly.glb", root);
 }
 
@@ -1584,8 +1610,8 @@ function buildCockpit1P() {
   addRoundedBox(shell, VP, [0.30, 0.19, 0.068], [-0.58, -0.04, 0.67], { radius: 0.028, segs: 3, ry: 0.26, col: srgb("#353C46") });
   root.child("mirror_rtt_l", [-0.57, -0.04, 0.63]);
 
-  // WP20.5c-1: Steering wheel lifted into lower third framing unoccluded D3/50/FUEL/km/h/RPM inside upper window!
-  const sw = root.child("steering_wheel_pivot", [0.0, -0.212, 0.358], quatFromAxisAngle([1, 0, 0], 0.28));
+  // WP20.5c-2: Steering wheel framing D3/50/FUEL/km/h/RPM AND top HEADLIGHT·ODO cleanly!
+  const sw = root.child("steering_wheel_pivot", [0.0, -0.220, 0.358], quatFromAxisAngle([1, 0, 0], 0.25));
   {
     const wp = sw.prim(CL);
     const R = 0.200, uSegs = 40, vSegs = 14;
@@ -1684,14 +1710,56 @@ function addCurvedLeafCard(node, center, width, height, rx, ry, rz, bend = 0.28)
 
 function buildFoliageBanyan() {
   const root = new NodeBuilder("foliage_banyan");
-  const bark = srgb("#5D4E3C");
-  // Flared buttress trunk + branching limbs + hanging aerial roots
-  addTube(root, FB, [[0, 0, 0], [0.08, 0.9, -0.03], [0.06, 1.8, -0.04], [0.0, 3.0, 0.04], [-0.15, 4.4, 0.12]], (t) => lerp(0.58, 0.22, t), 14, { col: bark });
-  for (let b = 0; b < 7; b++) {
-    const a = (b / 7) * Math.PI * 2;
-    addTube(root, FB, [[0, 2.7, 0], [Math.cos(a) * 1.1, 3.6, Math.sin(a) * 1.1], [Math.cos(a) * 2.1, 4.5, Math.sin(a) * 2.1], [Math.cos(a) * 2.6, 4.9, Math.sin(a) * 2.6]], (t) => lerp(0.22, 0.07, t), 10, { col: bark });
-    addTube(root, FB, [[Math.cos(a) * 0.25, 1.2, Math.sin(a) * 0.25], [Math.cos(a) * 0.58, 0.5, Math.sin(a) * 0.58], [Math.cos(a) * 0.92, 0.0, Math.sin(a) * 0.92]], (t) => lerp(0.18, 0.09, t), 8, { col: bark });
-    addTube(root, FB, [[Math.cos(a + 0.3) * 1.85, 4.3, Math.sin(a + 0.3) * 1.85], [Math.cos(a + 0.3) * 1.88, 2.2, Math.sin(a + 0.3) * 1.88], [Math.cos(a + 0.3) * 1.84, 0.15, Math.sin(a + 0.3) * 1.84]], 0.032, 7, { col: srgb("#6B5B46") });
+  const bark = srgb("#534535");
+  const barkHi = srgb("#665643");
+  const rootCol = srgb("#5E503E");
+  // WP20.5c-2: Organic gnarled/twisted fluted multi-segment buttress trunk (NO rigid straight V-fan sticks!)
+  addTube(root, FB, [
+    [0, -0.1, 0], [0.16, 0.55, -0.08], [-0.08, 1.35, 0.10], [0.10, 2.25, -0.06], [-0.04, 3.15, 0.08], [-0.18, 4.25, 0.14],
+  ], (t) => lerp(0.56, 0.22, t) + Math.sin(t * Math.PI * 3.5) * 0.045, 16, { col: bark });
+  // Fluted swirling buttress roots gripping soil organically
+  for (let r = 0; r < 6; r++) {
+    const a = (r / 6) * Math.PI * 2 + (r % 2) * 0.28;
+    const sw = (r % 2 ? 1 : -1) * 0.26;
+    addTube(root, FB, [
+      [Math.cos(a) * 0.22, 1.45 + (r % 3) * 0.24, Math.sin(a) * 0.22],
+      [Math.cos(a + sw) * 0.50, 0.78, Math.sin(a + sw) * 0.50],
+      [Math.cos(a - sw * 0.4) * 0.88, 0.28, Math.sin(a - sw * 0.4) * 0.88],
+      [Math.cos(a) * 1.18, -0.08, Math.sin(a) * 1.18],
+    ], (t) => lerp(0.20, 0.075, t), 10, { col: barkHi });
+  }
+  // Asymmetric gnarled crooked spreading limbs + secondary forks + draped curved aerial roots
+  const limbSeeds = [
+    { a: 0.2, h: 2.8, reach: 2.5, rise: 1.9, twist: 0.32 },
+    { a: 1.15, h: 3.1, reach: 2.1, rise: 2.2, twist: -0.28 },
+    { a: 2.05, h: 2.6, reach: 2.65, rise: 1.7, twist: 0.24 },
+    { a: 3.15, h: 3.0, reach: 2.3, rise: 2.1, twist: -0.35 },
+    { a: 4.18, h: 2.75, reach: 2.55, rise: 1.85, twist: 0.30 },
+    { a: 5.25, h: 3.25, reach: 1.95, rise: 2.35, twist: -0.22 },
+  ];
+  for (let b = 0; b < limbSeeds.length; b++) {
+    const L = limbSeeds[b];
+    const p0 = [Math.cos(L.a) * 0.14, L.h, Math.sin(L.a) * 0.14];
+    const p1 = [Math.cos(L.a + L.twist) * L.reach * 0.38, L.h + L.rise * 0.32, Math.sin(L.a + L.twist) * L.reach * 0.38];
+    const p2 = [Math.cos(L.a - L.twist * 0.45) * L.reach * 0.72, L.h + L.rise * 0.78, Math.sin(L.a - L.twist * 0.45) * L.reach * 0.72];
+    const p3 = [Math.cos(L.a + L.twist * 0.2) * L.reach, L.h + L.rise, Math.sin(L.a + L.twist * 0.2) * L.reach];
+    addTube(root, FB, [p0, p1, p2, p3], (t) => lerp(0.21, 0.065, t), 11, { col: b % 2 === 0 ? bark : barkHi });
+    // Secondary twisted sub-fork
+    const fa = L.a + (b % 2 === 0 ? 0.55 : -0.55);
+    addTube(root, FB, [
+      p1,
+      [p1[0] + Math.cos(fa) * 0.55, p1[1] + 0.58, p1[2] + Math.sin(fa) * 0.55],
+      [p1[0] + Math.cos(fa - 0.18) * 1.05, p1[1] + 1.15, p1[2] + Math.sin(fa - 0.18) * 1.05],
+    ], (t) => lerp(0.11, 0.045, t), 8, { col: bark });
+    // Gracefully drooping curved aerial roots swaying down organically
+    if (b % 2 === 0 || b === 3) {
+      addTube(root, FB, [
+        [p2[0], p2[1] - 0.05, p2[2]],
+        [p2[0] * 0.92 + Math.sin(b) * 0.14, p2[1] * 0.62, p2[2] * 0.92 - Math.cos(b) * 0.12],
+        [p2[0] * 0.85 - Math.cos(b) * 0.08, p2[1] * 0.28, p2[2] * 0.85 + Math.sin(b) * 0.10],
+        [p2[0] * 0.88, 0.02, p2[2] * 0.88],
+      ], (t) => lerp(0.036, 0.022, t), 7, { col: rootCol });
+    }
   }
   // WP20.5a: 4 nested volumetric hemispherical dome leaf-clusters (36 overlapping curved cards,
   // smooth outward-transferred hemispherical vertex normals -> warm sunlit top, cool shaded underside!)
