@@ -1,46 +1,59 @@
-# Taiwan Courier Simulator (台灣宅配模擬器) — v1.2.0
+# Taiwan Courier Simulator (台灣宅配模擬器) — v1.3.0
 
-> **Status: `v1.2.0` Gold Master — Typhoon Dispatch (Milestone 9)** — Carbon Gate **`PASS (Gold Master, 0 blockers)`** · Visual & Craft **`9.7 / 10`** (new series high) · Engineering & Systems **`9.9 / 10`** (`9.95` raw) · **`68/68`** locked SHA-256 modules · **`723/723`** unit tests · **`120/120`** M9 Typhoon Dispatch E2E · **`108/108`** M8 Cold-Chain & Night-Shift E2E · **`97/97`** M7 Mountain Crossings E2E · peak **`203d / 71m`** (`−6` net materials vs `v1.1.0`, `+1` lazy `m9_typhoonWeatherSheetMat`, `0` new dynamic lights, RTT `8/16`).
+> **Status: `v1.3.0` Gold Master — Procedural WebAudio/Foley & Taitung Southern Extension (Milestone 10)** — Carbon Gate **`PASS (Unconditional Gold Master, 0 blockers)`** · Visual & Craft **`9.8 / 10`** (new series high) · Engineering & Systems **`9.9 / 10`** (`9.95` raw) · **`75/75`** locked SHA-256 modules · **`811/811`** unit tests · **`133/133`** M10 Audio & Taitung E2E · **`124/124`** M9 Typhoon Dispatch E2E · **`108/108`** M8 Cold-Chain & Night-Shift E2E · **`97/97`** M7 Mountain Crossings E2E · peak **`178d / 70m`** (`9` material slots below `< 79m` hard cap, `m10Mat=1`, `m10Light=0`, RTT `8/16`, `0` binary audio files).
 
-An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Complete the **M1–M9 East-Taiwan Courier Trilogy** across Hualien–Taitung corridors on real **MOI 20 m DTM** terrain and **OpenStreetMap** coastline/road geometry: **`v1.0.0`** (M1–M6 Core Loop / 4-Tier Fleet / 1P Immersion) → **`v1.1.0`** (M7–M8 Mountain Crossings & Cold-Chain Night-Shift) → **`v1.2.0`** (M9 Typhoon Dispatch).
+An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Complete the **M1–M10 East-Taiwan Courier Arc** across Hualien–Taitung corridors on real **MOI 20 m DTM** terrain and **OpenStreetMap** coastline/road geometry: **`v1.0.0`** (M1–M6 Core Loop / 4-Tier Fleet / 1P Immersion) → **`v1.1.0`** (M7–M8 Mountain Crossings & Cold-Chain Night-Shift) → **`v1.2.0`** (M9 Typhoon Dispatch) → **`v1.3.0`** (M10 Procedural WebAudio/Foley & Taitung Southern Extension).
 
 Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://github.com/vieenrose/taiwan-courier-simulator)
 
-![玉長隧道東口 crosswind shear 1P cockpit with 3D wind-sock](docs/screenshots/m9-ta30-yuchang-east-portal-crosswind-shear-1p-cockpit.jpg)
+![鹿野高台 hot-air balloons and tea terrace climb](docs/screenshots/m10-luye-highland-hot-air-balloons-tea-climb.jpg)
 
-## Carbon Gate Scorecard (`v1.2.0` Gold Master)
+## Carbon Gate Scorecard (`v1.3.0` Gold Master)
 
-- **Gate Result:** **`PASS (Gold Master, 0 blockers)`**
-- **Visual & Craft:** **`9.7 / 10`** — M1 `6.1` → M2 `7.3` → M3 `8.2` → M4 `8.8` → M5 `9.1` → M6 `9.6` → M7 `9.3` → M8 `9.6` → **M9 `9.7`** (new series high)
+- **Gate Result:** **`PASS (Unconditional Gold Master, 0 blockers)`**
+- **Visual & Craft:** **`9.8 / 10`** — M1 `6.1` → M2 `7.3` → M3 `8.2` → M4 `8.8` → M5 `9.1` → M6 `9.6` → M7 `9.3` → M8 `9.6` → M9 `9.7` → **M10 `9.8`** (new series high)
 - **Engineering & Systems:** **`9.9 / 10`** (`9.95` raw)
 
-## v1.2.0 Showcase — M9 Typhoon Dispatch (`8/8`)
+## v1.3.0 Showcase — M10 Procedural WebAudio/Foley & Taitung Southern Extension (`8/8`)
 
 | | |
 |:---:|:---:|
-| ![Dispatch Lobby typhoon relief planner with T0 lockout](docs/screenshots/m9-dispatch-lobby-typhoon-relief-t0-lockout.jpg) | ![台11甲線光豐公路 rockfall barricade and MOTC detour reroute](docs/screenshots/m9-ta11a-rockfall-barricade-motc-detour-reroute.jpg) |
-| **Typhoon Relief Planner & `T0` Lockout** — `海上陸上颱風警報` Beaufort timeline, corridor closure chips & **`T0 機車風力 > 7級安全鎖定`** | **`台11甲線光豐公路` Rockfall Barricade** — MOTC `預警性封閉` talus/Jersey barriers with live PDA detour onto `台30線玉長公路` |
-| ![玉長隧道東口 crosswind shear 1P cockpit](docs/screenshots/m9-ta30-yuchang-east-portal-crosswind-shear-1p-cockpit.jpg) | ![成功橋 wave overtopping and hydroplaning](docs/screenshots/m9-chenggong-bridge-wave-overtopping-hydroplane.jpg) |
-| **`玉長隧道東口` Crosswind Shear (1P)** — Havok lateral gust (`68,232 N`), 3D wind-sock & coastal crosswind warning | **`成功` Bridge Wave Overtopping** — `μ=0.10` wet hydroplaning traction, sea-spray plumes & Sanxiantai silhouette |
-| ![台11線 single-lane alternating control gate](docs/screenshots/m9-ta11-single-lane-alternating-control-gate.jpg) | ![花蓮港 pre-landfall cold-chain vaccine evacuation](docs/screenshots/m9-hualien-harbor-prelandfall-coldchain-vaccine-evac.jpg) |
-| **`台11線` `單線雙向管制` Gate** — alternating flagman/signal control with **`+240s` SLA grace** | **`花蓮港` Vaccine Evacuation** — pre-landfall cold-chain emergency dispatch before port closure |
-| ![玉里防災收容所 on-foot emergency ration handoff](docs/screenshots/m9-yuli-shelter-onfoot-emergency-ration-handoff.jpg) | ![Typhoon hazard settlement force-majeure v3 ledger](docs/screenshots/m9-typhoon-hazard-settlement-force-majeure-v3-ledger.jpg) |
-| **`玉里防災收容所` Ration Handoff** — on-foot storm unloading under emergency shelter lighting | **Force-Majeure Double-Entry Ledger (`v3`)** — SLA waiver reconciliation (`discrepancy === 0`) saved in **`tts.courier.career.v3`** |
+| ![Dispatch Lobby south extension planner and 7-bus audio mixer](docs/screenshots/m10-dispatch-lobby-south-extension-audio-mixer.jpg) | ![關山 depot and rice granary T1 arrival](docs/screenshots/m10-guanshan-depot-rice-granary-t1-arrival.jpg) |
+| **South Extension & 7-Bus Audio Mixer** — `south_audio` lobby tab, 4 acoustic presets, live `#courierAudioPill` & dynamic **`v1.3.0`** eyebrow | **`關山` Depot & Rice Granary** — `山貓宅急送 關山營業所` & `關山米倉` connecting south from `池上` |
+| ![鹿野高台 hot-air balloons and tea terrace climb](docs/screenshots/m10-luye-highland-hot-air-balloons-tea-climb.jpg) | ![台30線 1P cockpit acoustic telemetry in rain and tunnel](docs/screenshots/m10-ta30-1p-cockpit-acoustic-telemetry-rain-tunnel.jpg) |
+| **`鹿野高台` Climb (`東33`)** — tea terraces and 3 tethered hot-air balloons under `420 m` LOD culling | **`台30線` 1P Acoustic Telemetry** — `1350Hz` cabin occlusion, rain patter, wiper sweep & `玉長隧道` Venturi/reverb |
+| ![台東市 South Gateway 4-carrier depot](docs/screenshots/m10-taitung-city-south-gateway-4carrier-depot.jpg) | ![橘皮智取店 台東傳廣 on-foot foley handoff](docs/screenshots/m10-taitung-chuanguang-locker-onfoot-foley-handoff.jpg) |
+| **`台東市` 4-Carrier South Gateway** — `山貓宅急送` / `竹風快運` / `東榮貨運` / `台灣海鷗通` + `台東鐵道藝術村` | **`橘皮智取店 台東傳廣` On-Foot Handoff** — `18000Hz` unoccluded exterior foley & smart-locker delivery |
+| ![富岡漁港 island ferry cold-chain shore power](docs/screenshots/m10-fugang-harbor-island-ferry-coldchain-shorepower.jpg) | ![Southern tour settlement and v4 acoustic ledger](docs/screenshots/m10-southern-tour-settlement-v4-acoustic-ledger.jpg) |
+| **`富岡漁港 / 伽藍漁港` Cold-Chain Pier** — `綠島・蘭嶼冷鏈碼頭`, moored ferry & `220V 岸電預冷` (`0 kW` reefer isolation) | **Southern Tour Settlement (`v4` Ledger)** — `隔音平順駕駛獎勵`, double-entry reconciliation (`discrepancy === 0`) |
 
-## Retained Trilogy Stills — M8 Cold-Chain & M7 Mountain Crossings
+## Retained Key Stills — M9 Typhoon Dispatch & M8 Cold-Chain / Night-Shift
 
 | | |
 |:---:|:---:|
+| ![Dispatch Lobby typhoon relief planner with T0 lockout](docs/screenshots/m9-dispatch-lobby-typhoon-relief-t0-lockout.jpg) | ![玉長隧道東口 crosswind shear 1P cockpit](docs/screenshots/m9-ta30-yuchang-east-portal-crosswind-shear-1p-cockpit.jpg) |
+| **M9 Typhoon Relief Planner & `T0` Lockout** — `海上陸上颱風警報` timeline & **`T0 機車風力 > 7級安全鎖定`** | **M9 `玉長隧道東口` Crosswind Shear (1P)** — Havok lateral gust (`68,232 N`) & 3D wind-sock |
+| ![成功橋 wave overtopping and hydroplaning](docs/screenshots/m9-chenggong-bridge-wave-overtopping-hydroplane.jpg) | ![台11甲線光豐公路 rockfall barricade and MOTC detour reroute](docs/screenshots/m9-ta11a-rockfall-barricade-motc-detour-reroute.jpg) |
+| **M9 `成功` Bridge Wave Overtopping** — `μ=0.10` wet hydroplaning & sea-spray plumes | **M9 `台11甲線` Rockfall Barricade** — MOTC `預警性封閉` with live PDA detour onto `台30線` |
 | ![成功漁港 dusk sashimi reefer loading](docs/screenshots/m8-chenggong-harbor-dusk-sashimi-reefer-loading.jpg) | ![台30線 玉長隧道 night bore 1P reefer cockpit](docs/screenshots/m8-ta30-yuchang-night-bore-1p-reefer-cockpit.jpg) |
 | **M8 `成功漁港` Dusk Loading** — `T2B` dual-zone `全速強冷` reefer apron under harbor sodium glow | **M8 `玉長隧道` Night Bore (1P)** — dual-zone readout, reverse eye adaptation & bore culling |
 | ![花蓮東大門夜市 on-foot door ingress timer](docs/screenshots/m8-dongdamen-nightmarket-door-ingress-timer-onfoot.jpg) | ![豐濱 night junction illuminated gantry](docs/screenshots/m8-fengbin-night-junction-illuminated-gantry.jpg) |
 | **M8 `東大門夜市` On-Foot Unload** — door-open heat-ingress timer & synced `-16.8 / +5.4°C` | **M8 `豐濱` Night Junction** — illuminated `台11 ↔ 台11甲` overhead gantry |
-| ![台30線 玉長隧道 west portal pre-headlight approach](docs/screenshots/m7-ta30-yuchang-west-portal-preheadlight-approach.jpg) | ![台30線 east portal Pacific descent brake thermal](docs/screenshots/m7-ta30-east-portal-pacific-descent-brake-thermal.jpg) |
-| **M7 `玉長隧道` West Portal** — `50 km/h`, headlight & no-lane-change MOTC enforcement | **M7 East Portal Descent** — daylight exit eye adaptation overlooking the Pacific |
-| ![台11甲 光豐公路 hairpin pass chevrons](docs/screenshots/m7-ta11a-guangfeng-hairpin-pass-chevrons.jpg) | ![台11甲 豐濱 coastal junction loop closure](docs/screenshots/m7-ta11a-fengbin-coastal-junction-loop-closure.jpg) |
-| **M7 `光豐公路` Hairpin Pass** — `19.2 km` switchback corridor with curve chevrons | **M7 `豐濱` Coastal Junction** — `台11 ↔ 台11甲` East-Taiwan loop closure |
 
 ## Key Features
+
+### M10 — Procedural WebAudio/Foley & Taitung Southern Extension (`v1.3.0`)
+- **7-Bus Procedural WebAudio/Foley Engine (`0` binary audio files):**
+  - 4-tier powertrain synthesis: `T0` CVT scooter, `T1` 1.5L van, `T2A`/`T2B` 3.5t turbodiesel with turbo boost & exhaust brake.
+  - Environmental & weather synth: rain patter, phase-synced wiper sweep, crosswind gusts & `玉長隧道` Venturi/reverb, hydroplane hiss, and M8/M10 dual-zone reefer hum with 220V shore-power **`0 kW`** isolation.
+  - 14 `FoleyCueId` recipes capped at **`<= 16` voices**, 3-state low-pass occlusion (**`1350Hz`** 1P / **`4200Hz`** 3P / **`18000Hz`** on-foot), in-lobby 7-bus mixer & 4 presets, and live **`#courierAudioPill`**.
+  - Verified via real **`OfflineAudioContext` PCM** render (**`rms=0.066952`**, **`peak=0.272345`**, **`nanCount=0`**).
+- **Taitung Southern Extension (`420 m` LOD culling, `178d / 70m`):** 4 authentic zones connecting south from **`池上`**:
+  - **`關山`** — **`山貓宅急送 關山營業所`** and **`關山米倉`**.
+  - **`鹿野高台`** — **`東33`** climb, tea terraces, and 3 tethered hot-air balloons.
+  - **`台東市`** — 4-carrier South Gateway (**`山貓宅急送`** / **`竹風快運`** / **`東榮貨運`** / **`台灣海鷗通`**), **`橘皮智取店 台東傳廣`**, and **`台東鐵道藝術村`**.
+  - **`富岡漁港 / 伽藍漁港`** — **`綠島・蘭嶼冷鏈碼頭`**, moored ferry, and **`220V 岸電預冷`**.
+- **Career `v3 → v4` FNV-1a Double-Entry Ledger:** Persists `audioSettings`, `unlockedSouthDepots`, `southernWavesCompleted`, and **`隔音平順駕駛獎勵`** with **`discrepancy === 0`**.
 
 ### M9 — Typhoon Dispatch (`v1.2.0`)
 - **M9.0 GPU Material Reclamation & `v1.1.1` Polish:** Consolidated 7 redundant materials to reclaim `6` net material slots (**`77m → 71m`**, safely below `< 79m` hard cap), reaching peak **`203d / 71m`** with only `+1` lazy `m9_typhoonWeatherSheetMat`, `0` new dynamic lights, and RTT `8/16`, plus 4 `v1.1.1` nocturnal/rendering polish fixes (feathered headlight cutoff, distant coastal treeline & night-market silhouettes, `豐濱` vertical signboard UV aspect, partial brake-rotor cooldown staging).
@@ -66,9 +79,9 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 
 ### Core Foundation (M1–M6, `v1.0.0`)
 - **Light-Duty Fleet & On-Foot Loop (`heavyCoeRigCount === 0`):** `T0` `125cc` scooter, `T1` compact van, `T2A` `3.5t` dry box truck, and `T2B` dual-zone reefer with curb parking, hazards, hydraulic tail-lift/roll-cage handling, PDA scanning, COD cash change, smart lockers, guard lobbies, 2-call absent-recipient redirects, and return pickups.
-- **East-Taiwan World & Safe-Parody Brands:** 7 real East-Taiwan `營業所` depots, **`東油加油站 / EAST OIL`** pit-stop maintenance & 3 fleet upgrades, safe-parody carriers (**`山貓宅急送`**, **`竹風快運`**, **`台灣海鷗通`** — `0` real corporate trademarks), `單線雙向施工號誌管制`, `測速照相` enforcement, 9-car IDM-lite traffic AI, 1P LHD cockpits with 30 Hz wing-mirror RTT, and procedural WebAudio cues.
+- **East-Taiwan World & Safe-Parody Brands:** Real East-Taiwan `營業所` depots, **`東油加油站 / EAST OIL`** pit-stop maintenance & 3 fleet upgrades, safe-parody carriers (**`山貓宅急送`**, **`竹風快運`**, **`東榮貨運`**, **`台灣海鷗通`**, **`橘皮智取店`**, **`東華郵務`** — `0` real corporate trademarks), `單線雙向施工號誌管制`, `測速照相` enforcement, 9-car IDM-lite traffic AI, 1P LHD cockpits with 30 Hz wing-mirror RTT, and procedural WebAudio cues.
 
-## East-Taiwan Courier Trilogy Progression (M1–M9)
+## East-Taiwan Courier Progression (M1–M10)
 
 | Milestone | Release | Focus | Visual / Eng (Carbon) | Status |
 |---|---|---|---|---|
@@ -80,19 +93,22 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 | **M6** | **`v1.0.0`** | Roadwork/speedcam events, `東油加油站` workshop, cab kinematics & ledger | **`9.6 / 9.9`** | Gold Master |
 | **M7** | `v1.1.0` arc | Mountain Crossings (`台30線 玉長隧道`, `台11甲 光豐公路`, 4-tier grade physics) | **`9.3 / 9.8`** | Completed |
 | **M8** | **`v1.1.0`** | Cold-Chain & Night-Shift (`T2B` dual-zone ODE, door ingress, 4 night waves, `v2`) | **`9.6 / 9.9`** | Gold Master |
-| **M9** | **`v1.2.0`** | **Typhoon Dispatch** (material reclamation, `預警性封閉`, crosswind/hydroplane, relief, `v3`) | **`9.7 / 9.9`** (`9.95` raw) | **Gold Master** |
+| **M9** | **`v1.2.0`** | Typhoon Dispatch (material reclamation, `預警性封閉`, crosswind/hydroplane, relief, `v3`) | **`9.7 / 9.9`** (`9.95` raw) | Gold Master |
+| **M10** | **`v1.3.0`** | **Procedural WebAudio/Foley & Taitung Southern Extension** (`7-bus` synth, `關山`/`鹿野高台`/`台東市`/`富岡漁港`, `v4`) | **`9.8 / 9.9`** (`9.95` raw) | **Gold Master** |
 
 ## Integrity & Verification Table
 
 | Check | Result | Details |
 |---|---|---|
-| **Locked SHA-256 Modules** | **`68 / 68` exact** | `47` WP16+M1–M6 + `7` M7 + `7` M8 + `7` M9 |
-| **Unit Test Suite (`npm test`)** | **`723 / 723` PASS** | `192` repo (`tests/*.test.ts`) + `531` courier (`test/courierM1..M9.test.mjs`) |
-| **M9 Typhoon Dispatch E2E** | **`120 / 120` PASS** | `node scripts/verify-courier-m9.mjs` · peak **`203d / 71m`**, `m9MatCount=1`, `m9LightCount=0`, RTT `8/16`, `0` errors/404s |
-| **M8 Cold-Chain & Night-Shift E2E** | **`108 / 108` PASS** | `node scripts/verify-courier-m8.mjs` · `61/61` hashes, `maxMats <= 74` |
-| **M7 Mountain Crossings E2E** | **`97 / 97` PASS** | `node scripts/verify-courier-m7.mjs` · `54/54` hashes |
+| **Locked SHA-256 Modules** | **`75 / 75` exact** | `68` WP16+M1–M9 + `7` M10 |
+| **Unit Test Suite (`npm test`)** | **`811 / 811` PASS** | `192` repo (`tests/*.test.ts`) + `619` courier (`test/courierM1..M10.test.mjs`) |
+| **M10 Audio & Taitung E2E** | **`133 / 133` PASS** | `node scripts/verify-courier-m10.mjs` · peak **`178d / 70m`** (9 material slots below `< 79m` hard cap), `m10Mat=1`, `m10Light=0`, `RTT=8/16`, `0` errors/404s |
+| **OfflineAudioContext PCM Probe** | **PASS** | `rms=0.066952`, `peak=0.272345`, `nanCount=0` (`0` binary audio files) |
+| **M9 Typhoon Dispatch E2E** | **`124 / 124` PASS** | `node scripts/verify-courier-m9.mjs` |
+| **M8 Cold-Chain & Night-Shift E2E** | **`108 / 108` PASS** | `node scripts/verify-courier-m8.mjs` |
+| **M7 Mountain Crossings E2E** | **`97 / 97` PASS** | `node scripts/verify-courier-m7.mjs` |
 | **M6–M1 & Portal Regression Gates** | **All PASS** | `m6 76/76` · `m5 58/58` · `m4 48/48` · `m3 39/39` · `m2 35/35` · `m1 29/29` · `verify-phase16-portal.mjs failures=0` |
-| **Brand & Fleet Safety** | **Verified** | Safe-parody brands only (`山貓宅急送`, `竹風快運`, `台灣海鷗通`, `東油加油站 / EAST OIL`), `heavyCoeRigCount === 0`, `0` real corporate trademarks |
+| **Brand & Fleet Safety** | **Verified** | Safe-parody brands only (`山貓宅急送`, `竹風快運`, `東榮貨運`, `台灣海鷗通`, `橘皮智取店`, `東華郵務`, `東油加油站 / EAST OIL`), `heavyCoeRigCount === 0`, `0` real corporate trademarks |
 
 ## Quick Start
 
@@ -100,12 +116,13 @@ Requires Node.js and a WebGL2-capable browser.
 
 ```bash
 npm install
-npm run dev                        # http://127.0.0.1:5173/ (add ?autostart=1 to bypass lobby)
-npm run build                      # tsc --noEmit && vite build
-npm test                           # 723/723 unit tests (192 repo + 531 courier M1–M9)
-node scripts/verify-courier-m9.mjs # 120/120 live Chromium M9 E2E + 68/68 SHA-256 lock check
-node scripts/verify-courier-m8.mjs # 108/108 live Chromium M8 Cold-Chain & Night-Shift E2E
-node scripts/verify-courier-m7.mjs # 97/97 live Chromium M7 Mountain Crossings E2E
+npm run dev                         # http://127.0.0.1:5173/ (add ?autostart=1 to bypass lobby)
+npm run build                       # tsc --noEmit && vite build
+npm test                            # 811/811 unit tests (192 repo + 619 courier M1–M10)
+node scripts/verify-courier-m10.mjs # 133/133 live Chromium M10 E2E + 75/75 SHA-256 lock check
+node scripts/verify-courier-m9.mjs  # 124/124 live Chromium M9 Typhoon Dispatch E2E
+node scripts/verify-courier-m8.mjs  # 108/108 live Chromium M8 Cold-Chain & Night-Shift E2E
+node scripts/verify-courier-m7.mjs  # 97/97 live Chromium M7 Mountain Crossings E2E
 ```
 
 Build with `--base ./` (`npx vite build --base ./`) before running the headless Chromium E2E harnesses, which serve `dist/` under a subpath. Append **`?autostart=1`** to the URL to skip the cold-start Dispatch Lobby and drop directly into an active shift.
@@ -141,16 +158,17 @@ src/
     m7/      Mountain corridor topology (台30/台11甲), cross-corridor router, 4-tier grade physics & tunnel enforcer
     m8/      Dual-zone thermal ODE, compressor fuel/grade load, door ingress timer, night-shift catalog & excursion ledger
     m9/      Typhoon timeline, corridor closure graph, rockfall detour planner, crosswind/hydroplane physics, relief dispatch & v3 hazard ledger
+    m10/     7-bus procedural WebAudio/Foley synth, Taitung southern topology/landmarks, southern missions & v4 acoustic ledger
   geo/       MOI 20 m DTM loader/sampler, mip pyramid, OSM highway compiler & corridor profile solver
   world/     Terrain tiers, road prisms, cut-and-cover portal, ocean, paddies, traffic, POIs & road graph
   physics/   Havok vehicle physics, drivetrain, suspension & steering curve
   engine/    Render pipeline, materials, weather, wet surfaces & shadows
   ui/        HUD modals, Route Advisor, configurator & overlays
   audio/     Procedural WebAudio engine, ambience & effects
-test/        Courier M1–M9 unit test suites (node --experimental-strip-types --test)
+test/        Courier M1–M10 unit test suites (node --experimental-strip-types --test)
 tests/       Repository unit test suites (tsx --test)
-scripts/     Headless Chromium CDP verification harnesses (verify-courier-m1..m9.mjs)
-docs/        Screenshots (m6-*.jpg, m7-*.jpg, m8-*.jpg, m9-*.jpg showcase stills) and design notes
+scripts/     Headless Chromium CDP verification harnesses (verify-courier-m1..m10.mjs)
+docs/        Screenshots (m6-*.jpg, m7-*.jpg, m8-*.jpg, m9-*.jpg, m10-*.jpg showcase stills) and design notes
 data/        GIS attribution notes (data/ATTRIBUTION.md)
 ```
 
