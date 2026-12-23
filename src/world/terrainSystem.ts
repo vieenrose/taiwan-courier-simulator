@@ -439,6 +439,12 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
 
           // 1) Subtropical broadleaf forest canopy & lowland scrub (high-frequency ~0.30 m/texel world-space PBR grass!)
           vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.072, 0.021, macroMix);
+          // WP20.5d: crisp near-field world-space grass/clover detail octave (2.2 m tile, rotated) faded in only
+          // within ~60 m of the camera so close foreground slopes never magnify into stretched blurry olive.
+          float ttsCamDistG = length(vPositionW - vEyePosition.xyz);
+          float ttsNearG = 1.0 - smoothstep(16.0, 62.0, ttsCamDistG);
+          vec3 ttsGrassNear = texture2D(uGrassSampler, ttsRotate2(wXZ, 0.71) * 0.455 + vec2(0.13, 0.57)).rgb;
+          colGrass = mix(colGrass, ttsGrassNear, ttsNearG * 0.62);
           // WP20.5b: Tone down sunlit chartreuse yellow-green cast -> authentic humid subtropical olive-emerald!
           vec3 bioTint = mix(vec3(0.48, 0.64, 0.45), vec3(0.36, 0.56, 0.36), macroLo);
           colGrass *= bioTint * mix(vec3(0.86, 0.94, 0.84), vec3(0.78, 0.90, 0.85), macroVLo) * (0.78 + 0.26 * macroMd) * 1.04;
@@ -596,6 +602,7 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           if (lowCoastalScrub > 0.004) {
             float bluffHi = ttsNoise2(wXZ * 0.28 + vec2(1.9, -4.3));
             vec3 grassDetail = ttsNoTilePlanar(uGrassSampler, wXZ, 0.095, 0.032, macroMix);
+            grassDetail = mix(grassDetail, ttsGrassNear, ttsNearG * 0.62);
             vec3 scrubLow = mix(vec3(0.145, 0.195, 0.115), vec3(0.205, 0.228, 0.142),
                                 smoothstep(0.24, 0.76, ttsNoise2(wXZ * 0.065 + vec2(-3.7, 5.2))));
             scrubLow = mix(scrubLow, grassDetail * vec3(0.72, 0.88, 0.60), 0.56);

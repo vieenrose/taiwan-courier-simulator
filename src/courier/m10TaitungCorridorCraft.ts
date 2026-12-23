@@ -32,6 +32,7 @@ import {
   type Material,
 } from "@babylonjs/core";
 import type { World } from "../world";
+import { CORRIDOR_GRID } from "../world/terrainField";
 import {
   SOUTHERN_ZONE_LOD_RADIUS_M,
   type SouthernLandmarkZoneId,
@@ -42,6 +43,7 @@ import {
 } from "../engine/meshOptimizer";
 import {
   applyWorldBoxUv,
+  setUniformVertexColor,
   PbrMaterialLibraryV2,
 } from "../rendering/pbrMaterialLibraryV2";
 import {
@@ -56,7 +58,9 @@ import {
 } from "../assets/glbAssetLibrary";
 import { HarborWaterV2 } from "../rendering/harborWaterV2";
 import {
+  buildCurbPolyline,
   buildCurbRing,
+  buildSkirtPolyline,
   buildTerrainSkirtRing,
   getPaintedLineMaterial,
   zoneToWorld,
@@ -272,6 +276,7 @@ export class M10TaitungCorridorCraft {
   private lastCableKey = "";
   private qilouRow: { node: TransformNode; x: number; y: number; z: number; yaw: number } | null = null;
   private qilouRowForced = false;
+  private gsApronEdge: [number, number][] | null = null;
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -572,7 +577,37 @@ export class M10TaitungCorridorCraft {
       // 3. WP20.5c-2: Raised 0.24 m beveled curb ring + taller 0.36 m east retaining curb closing Guanshan's right-hand boundary!
       //    Skirt clamps BELOW TOP on the rising right hillside (`maxY: TOP - 0.06`) so ZERO striped grey wedge pokes out!
       buildCurbRing(this.scene, "m10_gs_curbRing", node, -15.5, 9.6, -16, 16, TOP, { height: 0.24, width: 0.40, sides: { n: true, s: true, w: true, e: false } });
-      buildCurbRing(this.scene, "m10_gs_eastRetainCurb", node, -15.5, 9.6, -16, 16, TOP, { height: 0.42, width: 0.48, sides: { n: false, s: false, w: false, e: true } });
+      // WP20.5d: Terrain-contour-aware east boundary. Sample where the rising hillside first exceeds the apron
+      // top along the right edge; the 0.42 m retaining curb now terminates cleanly (end-capped) at that asphalt
+      // corner, and a continuous mitered 0.22 m beveled curb + compacted gravel/grass skirt follows the exact
+      // hillside contour down the front-right apron edge past the frame bottom (zero razor seam / wedge).
+      // Sample the RENDERED terrain surface (20 m corridor grid + diagonal split, exactly like the chunk mesh)
+      const gsLocalGround = (lx: number, lz: number) => {
+        const p = zoneToWorld({ x: a.x, y: baseY, z: a.z, yaw: a.yaw }, lx, lz);
+        return world.terrainField.sampleGridHeight(p.x, p.z, CORRIDOR_GRID.xMin, CORRIDOR_GRID.zMin, CORRIDOR_GRID.cellM) - baseY;
+      };
+      const contourX = (lz: number) => {
+        for (let lx = 9.6; lx > -2.0; lx -= 0.1) {
+          if (gsLocalGround(lx + 0.45, lz) <= TOP - 0.05) return lx;
+        }
+        return -2.0;
+      };
+      const contour: [number, number][] = [];
+      for (let lz = 16; lz >= -19.0; lz -= 0.75) contour.push([Math.min(9.6, contourX(lz)), lz]);
+      // smooth the contour (3-tap) so the curb reads as a deliberate engineered edge
+      const cSm: [number, number][] = contour.map((c, i) => {
+        const a0 = contour[Math.max(0, i - 1)]!, a2 = contour[Math.min(contour.length - 1, i + 1)]!;
+        return [Math.min(9.6, (a0[0] + c[0] * 2 + a2[0]) / 4), c[1]];
+      });
+      let cornerIdx = cSm.findIndex((c) => c[0] < 9.45);
+      if (cornerIdx < 0) cornerIdx = cSm.length - 1;
+      const cornerZ = cSm[cornerIdx]![1] + 0.75;
+      buildCurbPolyline(this.scene, "m10_gs_eastRetainCurb", node, [[9.6, 16.0], [9.6, cornerZ]], TOP, { height: 0.42, width: 0.48, side: -1, capStart: true, capEnd: true });
+      const apronEdge: [number, number][] = [[9.6, cornerZ], ...cSm.slice(cornerIdx)];
+      buildCurbPolyline(this.scene, "m10_gs_frontRightCurb", node, apronEdge, TOP, { height: 0.21, width: 0.32, side: -1, capStart: true, capEnd: true });
+      buildSkirtPolyline(this.scene, "m10_gs_frontRightSkirt", node, apronEdge, TOP + 0.10, gsLocalGround, { width: 1.8, side: -1, innerOffset: 0.30, rings: 3 });
+      // Retain contour samples for grounded outer-skirt shrub clusters
+      this.gsApronEdge = apronEdge;
       buildTerrainSkirtRing(
         this.scene,
         "m10_gs_skirtRing",
@@ -589,17 +624,37 @@ export class M10TaitungCorridorCraft {
         },
         { width: 2.8, maxY: TOP - 0.06 },
       );
-      // Lush low foreground shrub/fern tufts along Guanshan's lower-right grassy slope (+0m!)
-      this.mountArchThin("m10_gs_slopeTufts", "assets/models-v2/foliage_bamboo_clump.glb", node, [
-        { position: [12.4, 0.2, -13.5], rotationY: 0.5, scaling: [0.62, 0.22, 0.62] },
-        { position: [14.0, 0.6, -10.8], rotationY: 1.8, scaling: [0.70, 0.25, 0.70] },
-        { position: [11.8, 0.1, -8.2],  rotationY: 2.9, scaling: [0.55, 0.20, 0.55] },
-        { position: [15.2, 0.9, -6.5],  rotationY: 4.1, scaling: [0.75, 0.26, 0.75] },
-        { position: [13.0, 0.4, -3.5],  rotationY: 0.9, scaling: [0.65, 0.22, 0.65] },
-        { position: [16.4, 1.3, -1.2],  rotationY: 2.2, scaling: [0.78, 0.28, 0.78] },
-        { position: [11.6, 0.1, 2.2],   rotationY: 3.6, scaling: [0.58, 0.20, 0.58] },
-        { position: [14.6, 0.8, 5.4],   rotationY: 5.0, scaling: [0.72, 0.26, 0.72] },
-      ]);
+      // WP20.5d: 12 grounded 3D shrub/fern clusters strictly OUTSIDE the 2.1 m gravel skirt on the green grass slope
+      {
+        const tufts: ThinPlacement[] = [];
+        const edge = this.gsApronEdge ?? [];
+        const edgeXAtZ = (z: number) => {
+          let best = 9.6;
+          let bestD = Infinity;
+          for (const [ex, ez] of edge) {
+            const d = Math.abs(ez - z);
+            if (d < bestD) { bestD = d; best = ex; }
+          }
+          return best;
+        };
+        for (let k = 0; k < 12; k++) {
+          const idx = Math.min(edge.length - 1, Math.floor(((k + 0.5) / 12) * edge.length));
+          const e = edge[idx] ?? [9.6, 0];
+          const ePrev = edge[Math.max(0, idx - 1)] ?? e;
+          const eNext = edge[Math.min(edge.length - 1, idx + 1)] ?? e;
+          let tx = eNext[0] - ePrev[0], tz = eNext[1] - ePrev[1];
+          const tl = Math.hypot(tx, tz) || 1;
+          tx /= tl; tz /= tl;
+          // side = -1 outward normal: (-tz, +tx) points toward +X / south-east slope
+          const nx = -tz, nz = tx;
+          const outDist = 2.95 + ((k * 37) % 5) * 0.42;
+          const lz = Math.max(-18.2, e[1] + nz * outDist);
+          const lx = Math.max(edgeXAtZ(lz) + 2.85, e[0] + nx * outDist);
+          const gy = gsLocalGround(lx, lz);
+          tufts.push({ position: [lx, gy - 0.05, lz], rotationY: k * 1.37, scaling: [0.46 + (k % 3) * 0.08, 0.28 + (k % 4) * 0.04, 0.46 + (k % 2) * 0.1] });
+        }
+        this.mountArchThin("m10_gs_slopeTufts", "assets/models-v2/foliage_bamboo_clump.glb", node, tufts);
+      }
       this.placeApronWearDecals("m10_gs", node, TOP, [
         { x: 1.5, z: -5.5, w: 4.8, d: 3.4, rotY: 0.25 },
         { x: -3.2, z: -8.6, w: 1.1, d: 0.9, drain: true },
@@ -840,6 +895,27 @@ export class M10TaitungCorridorCraft {
 
       // 6. Organic double-hump Carp Hill + TRA Rail Village canopy + background ridge treeline silhouettes (+0m!)
       this.mountArch("m10_tt_carpRailGlb", "assets/models-v2/taitung_carp_hill_rail.glb", node, [0, TOP, 0]);
+      // WP20.5d: break up the bare smooth convex right-hand hill dome with mid-slope subtropical foliage clusters
+      // and a continuous upper ridge treeline, all grounded on the RENDERED terrain-chunk surface (+0 draws).
+      const ttGround = (lx: number, lz: number) => {
+        const p = zoneToWorld({ x: a.x, y: baseY, z: a.z, yaw: a.yaw }, lx, lz);
+        return world.terrainField.sampleGridHeight(p.x, p.z, CORRIDOR_GRID.xMin, CORRIDOR_GRID.zMin, CORRIDOR_GRID.cellM) - baseY;
+      };
+      const ttHillBanyans: ThinPlacement[] = [];
+      const ttHillPalms: ThinPlacement[] = [];
+      {
+        let k = 0;
+        for (let hx = 25; hx <= 66; hx += 6.5) {
+          for (let hz = -8; hz <= 52; hz += 8.5) {
+            k++;
+            const jx = hx + ((k * 37) % 7) * 0.6 - 1.8, jz = hz + ((k * 53) % 9) * 0.5 - 2.0;
+            if (jx < 27 && jz < 14) continue; // keep the depot apron & rail platform clear
+            const gyv = ttGround(jx, jz);
+            if (k % 4 === 0) ttHillPalms.push({ position: [jx, gyv - 0.25, jz], rotationY: k * 1.7, scaling: [1.15, 1.1 + (k % 3) * 0.12, 1.15] });
+            else ttHillBanyans.push({ position: [jx, gyv - 0.35, jz], rotationY: k * 2.3, scaling: [1.05 + (k % 3) * 0.2, 0.95 + (k % 4) * 0.16, 1.05 + (k % 2) * 0.2] });
+          }
+        }
+      }
       this.mountArchThin("m10_tt_ridgeBanyans", "assets/models-v2/foliage_banyan.glb", node, [
         { position: [21.5, 4.0, 26.0], rotationY: 0.6, scaling: [1.35, 1.30, 1.35] },
         { position: [26.0, 7.2, 31.0], rotationY: 2.0, scaling: [1.55, 1.50, 1.55] },
@@ -847,11 +923,13 @@ export class M10TaitungCorridorCraft {
         { position: [14.5, 5.4, 34.0], rotationY: 1.4, scaling: [1.45, 1.38, 1.45] },
         { position: [5.5, 4.8, 36.0],  rotationY: 4.5, scaling: [1.50, 1.42, 1.50] },
         { position: [-6.0, 3.6, 34.0], rotationY: 2.8, scaling: [1.40, 1.35, 1.40] },
+        ...ttHillBanyans,
       ]);
       this.mountArchThin("m10_tt_ridgePalms", "assets/models-v2/foliage_coconut_palm.glb", node, [
         { position: [18.0, 4.8, 29.0], rotationY: 0.9, scaling: [1.25, 1.25, 1.25] },
         { position: [28.0, 8.8, 33.5], rotationY: 2.7, scaling: [1.35, 1.35, 1.35] },
         { position: [9.5, 4.6, 35.5],  rotationY: 4.1, scaling: [1.30, 1.30, 1.30] },
+        ...ttHillPalms,
       ]);
 
       // Painted white 機車格 scooter pickup bay box (+0.008 m decal tier)
@@ -936,62 +1014,95 @@ export class M10TaitungCorridorCraft {
       const bTop = vtx(MeshBuilder.CreateCylinder("m10_fg_beaconTop", { diameter: 1.78, height: 1.6, tessellation: 12 }, this.scene), "#DC2626");
       bTop.position.set(-88.0, 5.5, 18.0);
       accentParts.push(bTop);
-      // WP20.5c-1: True 4-legged cast-concrete tetrapod clusters stacked along seaward breakwater toe!
-      const addTetrapod = (tx: number, ty: number, tz: number, rotY: number, scale = 1.0) => {
+      // WP20.5d: 4-legged cast-concrete tetrapods relocated OFF the deck and densely clustered (16 overlapping units,
+      // varied yaw/pitch/roll) down the armour-rock rubble slope & waterline toe of the breakwater, with wet
+      // darkened bases where they meet the swell (vertex colours baked by world height, +0m / +0 draws).
+      const addTetrapod = (tx: number, ty: number, tz: number, yaw: number, pitch: number, roll: number, scale = 1.0) => {
         const legDirs = [
           [0, 1, 0],
           [0.9428, -0.3333, 0],
           [-0.4714, -0.3333, 0.8165],
           [-0.4714, -0.3333, -0.8165],
         ];
-        const hub = vtx(MeshBuilder.CreateSphere(`m10_fg_tph_${tx.toFixed(1)}_${tz.toFixed(1)}`, { diameter: 0.78 * scale, segments: 6 }, this.scene), "#969CA0");
+        const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
+        const rot = (d: number[]) => {
+          // roll (Z) -> pitch (X) -> yaw (Y)
+          let x = d[0]! * cr - d[1]! * sr, y = d[0]! * sr + d[1]! * cr, z = d[2]!;
+          const y2 = y * cp - z * sp, z2 = y * sp + z * cp;
+          y = y2; z = z2;
+          return new Vector3(x * cy + z * sy, y, -x * sy + z * cy);
+        };
+        const parts: Mesh[] = [];
+        const hub = MeshBuilder.CreateSphere(`m10_fg_tph_${tx.toFixed(1)}_${tz.toFixed(1)}`, { diameter: 0.80 * scale, segments: 8 }, this.scene);
         hub.position.set(tx, ty, tz);
-        accentParts.push(hub);
+        parts.push(hub);
         legDirs.forEach((d, li) => {
-          const cy = Math.cos(rotY), sy = Math.sin(rotY);
-          const wx = d[0] * cy + d[2] * sy;
-          const wz = -d[0] * sy + d[2] * cy;
-          const leg = vtx(MeshBuilder.CreateCylinder(`m10_fg_tpl_${tx.toFixed(1)}_${tz.toFixed(1)}_${li}`, {
-            diameterTop: 0.34 * scale,
-            diameterBottom: 0.62 * scale,
-            height: 1.48 * scale,
-            tessellation: 7,
-          }, this.scene), "#8C9397");
-          const dir = new Vector3(wx, d[1], wz).normalize();
-          leg.position.set(tx + dir.x * 0.68 * scale, ty + dir.y * 0.68 * scale, tz + dir.z * 0.68 * scale);
+          const dir = rot(d).normalize();
+          const leg = MeshBuilder.CreateCylinder(`m10_fg_tpl_${tx.toFixed(1)}_${tz.toFixed(1)}_${li}`, {
+            diameterTop: 0.36 * scale,
+            diameterBottom: 0.64 * scale,
+            height: 1.50 * scale,
+            tessellation: 10,
+          }, this.scene);
+          leg.position.set(tx + dir.x * 0.70 * scale, ty + dir.y * 0.70 * scale, tz + dir.z * 0.70 * scale);
           const up = Vector3.Up();
           const axis = Vector3.Cross(up, dir);
           const ang = Math.acos(Math.max(-1, Math.min(1, Vector3.Dot(up, dir))));
-          if (axis.lengthSquared() > 1e-6) {
-            leg.rotate(axis.normalize(), ang);
-          } else if (dir.y < 0) {
-            leg.rotation.x = Math.PI;
-          }
-          accentParts.push(leg);
+          if (axis.lengthSquared() > 1e-6) leg.rotate(axis.normalize(), ang);
+          else if (dir.y < 0) leg.rotation.x = Math.PI;
+          parts.push(leg);
         });
+        const shade = 0.92 + ((Math.abs(Math.sin(tx * 3.1 + tz * 1.7)) * 0.16) - 0.08);
+        for (const m of parts) {
+          m.bakeCurrentTransformIntoVertices();
+          const pos = m.getVerticesData("position")!;
+          const n = m.getTotalVertices();
+          const cols = new Float32Array(n * 4);
+          for (let i = 0; i < n; i++) {
+            const y = pos[i * 3 + 1]!;
+            const wet = Math.max(0, Math.min(1, (0.05 - y) / 0.55));
+            const algae = Math.max(0, Math.min(1, (-0.35 - y) / 0.3));
+            cols[i * 4 + 0] = (0.60 - wet * 0.26 - algae * 0.06) * shade;
+            cols[i * 4 + 1] = (0.62 - wet * 0.24) * shade;
+            cols[i * 4 + 2] = (0.62 - wet * 0.25 - algae * 0.04) * shade;
+            cols[i * 4 + 3] = 1;
+          }
+          m.setVerticesData("color", cols);
+          accentParts.push(m);
+        }
       };
-      for (let ti = 0; ti < 12; ti++) {
-        const tz = -34 + ti * 7.4;
-        addTetrapod(-83.6 + (ti % 2) * 1.15, 0.32 + (ti % 3) * 0.14, tz, ti * 0.85, 1.05 + (ti % 2) * 0.15);
-        if (ti % 2 === 0) addTetrapod(-82.1, 0.10, tz + 3.2, ti * 1.3 + 0.4, 0.95);
+      let tpSeed = 4242;
+      const tpRnd = () => ((tpSeed = (tpSeed * 16807) % 2147483647) / 2147483647);
+      // Dense visible cluster (z 24..58): upper row tight to the wall, lower row at the wet waterline toe
+      for (let ti = 0; ti < 16; ti++) {
+        const upper = ti % 2 === 0;
+        const tz = 24 + ti * 2.15 + (tpRnd() - 0.5) * 0.9;
+        const tx = upper ? -84.7 + tpRnd() * 0.5 : -83.2 + tpRnd() * 0.8;
+        const ty = upper ? 0.30 + tpRnd() * 0.25 : -0.52 + tpRnd() * 0.18;
+        addTetrapod(tx, ty, tz, tpRnd() * Math.PI * 2, (tpRnd() - 0.5) * 0.9, (tpRnd() - 0.5) * 0.9, 1.25 + tpRnd() * 0.3);
+      }
+      // Sparser armour units continuing along the rest of the breakwater toe
+      for (let ti = 0; ti < 10; ti++) {
+        const tz = -52 + ti * 7.6 + (tpRnd() - 0.5) * 2;
+        addTetrapod(-83.6 + tpRnd() * 1.2, -0.45 + tpRnd() * 0.5, tz, tpRnd() * 6.28, (tpRnd() - 0.5) * 0.8, (tpRnd() - 0.5) * 0.8, 1.2 + tpRnd() * 0.25);
+      }
+      // Armour-rock rubble mound sloping from the breakwater wall into the sea (shared rock singleton, 1 draw)
+      {
+        const mound = MeshBuilder.CreateBox("m10_fg_rubbleMound", { width: 5.2, height: 0.9, depth: 118.0 }, this.scene);
+        mound.position.set(-83.4, -0.62, 0);
+        mound.rotation.z = -0.24;
+        const rubble = mergePbrParts([mound], "m10_fg_rubble", pbr.get("pbrV2_rockCliff"), node, 3.2, this.scene, false, true);
+        setUniformVertexColor(rubble, "#7E8580");
       }
       mergeParts(accentParts, "m10_fg_accents", solidMat, node, { receiveShadows: true, castShadows: true, scene: this.scene });
 
       // 3. WP20.5c-1: ONE unified ocean Fresnel plane spanning pier edge all the way to horizon (-1200..+1200!)
       //    eliminating the horizontal mid-harbor seam at y≈38%!
-      this.harborWater = HarborWaterV2.forScene(this.scene).createPlane("m10_fg_harborWater", node, -1200, -12.8, -1200, 1200, -0.71);
+      //    WP20.5d: the SAME dual-normal Fresnel plane now also spans the entire inner harbour basin behind the pier
+      //    (x up to +1200) so the legacy flat ocean wedge & its diagonal seam vanish (terrain/pier occlude it on land).
+      this.harborWater = HarborWaterV2.forScene(this.scene).createPlane("m10_fg_harborWater", node, -1200, 1200, -1200, 1200, -0.71);
 
-      // Soft dark waterline AO + frothy white foam collar wrapping around ferry hull (+0m reusing solidMat!)
-      const foamParts: Mesh[] = [];
-      const foamOuter = vtx(MeshBuilder.CreateCylinder("m10_fg_ferryFoamOuter", { diameter: 7.9, height: 0.03, tessellation: 24 }, this.scene), "#CFE1E8");
-      foamOuter.scaling.set(1.0, 1.0, 2.95);
-      foamOuter.position.set(-16.95, -0.692, 1.5);
-      foamParts.push(foamOuter);
-      const foamAo = vtx(MeshBuilder.CreateCylinder("m10_fg_ferryWaterAo", { diameter: 7.1, height: 0.034, tessellation: 24 }, this.scene), "#123442");
-      foamAo.scaling.set(1.0, 1.0, 2.86);
-      foamAo.position.set(-16.95, -0.688, 1.5);
-      foamParts.push(foamAo);
-      mergeParts(foamParts, "m10_fg_ferryFoamCollar", solidMat, node, { receiveShadows: true, castShadows: false });
+      // WP20.5d: hull-hugging waterline foam collar now baked into fugang_island_ferry.glb (exact waterline incl. transom).
 
       // 4. Corrugated cold-storage warehouse, bullnose curb, T-head bollards, NEMA-4X cabinet, gangway
       this.mountArch("m10_fg_coldchainGlb", "assets/models-v2/fugang_coldchain_pier.glb", node, [0, 0, 0]);
@@ -1044,6 +1155,45 @@ export class M10TaitungCorridorCraft {
       node.parent = this.root;
       const plinth = box(this.scene, "m10_qr_plinth", 14.6, 4.0, 29.0, 6.0, -2.0, 0);
       mergePbrParts([plinth], "m10_qr_streetPlinth", this.pbr.get("pbrV2_concretePier"), node, 4.8, this.scene, true, true);
+      // WP20.5d: Engineered concrete curb, shallow gutter channel, expansion-joint apron & 3 recessed storm drain grates
+      // (+0m net new materials — covers the gravel shoulder + flat teal strip between asphalt white line & 騎樓 step).
+      {
+        const gutterParts: Mesh[] = [];
+        // Flat apron lip tying cleanly flush under the beveled curb into the 騎樓 concrete plinth step
+        gutterParts.push(box(this.scene, "m10_qr_gutterFloor", 0.62, 0.14, 34.0, -3.05, 0.015, 0));
+        // Subtle raised road-edge gutter lip right outside the white edge line (clear of T2A tires at lx≈-3.46)
+        gutterParts.push(box(this.scene, "m10_qr_gutterLip", 0.08, 0.14, 34.0, -3.32, 0.025, 0));
+        // Sidewalk apron bridge sealing seamlessly behind the beveled curb to the 騎樓 plinth front
+        gutterParts.push(box(this.scene, "m10_qr_sidewalkApron", 1.32, 0.22, 34.0, -1.82, 0.055, 0));
+        mergePbrParts(gutterParts, "m10_qr_gutterAndApron", this.pbr.get("pbrV2_concretePier"), node, 2.8, this.scene, false, true);
+
+        // Beveled 35 mm chamfered concrete sidewalk curb + expansion joints along the street edge
+        buildCurbPolyline(
+          this.scene,
+          "m10_qr_sidewalkCurb",
+          node,
+          [[-2.74, -17.0], [-2.74, 17.0]],
+          0.085,
+          { height: 0.13, width: 0.28, side: 1, capStart: true, capEnd: true },
+        );
+
+        // 3 recessed cast-iron storm drain grates seated flush along the gutter channel (shared weathered steel, 1 draw)
+        const grateParts: Mesh[] = [];
+        for (const gz of [-9.2, 0.0, 9.2]) {
+          // Dark recessed catch-basin backing
+          grateParts.push(vtx(box(this.scene, `m10_qr_drainBg_${gz}`, 0.34, 0.018, 0.78, -3.04, 0.086, gz), "#15191F"));
+          // Perimeter iron frame
+          grateParts.push(vtx(box(this.scene, `m10_qr_drainFL_${gz}`, 0.04, 0.026, 0.86, -3.21, 0.088, gz), "#363D46"));
+          grateParts.push(vtx(box(this.scene, `m10_qr_drainFR_${gz}`, 0.04, 0.026, 0.86, -2.87, 0.088, gz), "#363D46"));
+          grateParts.push(vtx(box(this.scene, `m10_qr_drainFN_${gz}`, 0.38, 0.026, 0.04, -3.04, 0.088, gz + 0.41), "#363D46"));
+          grateParts.push(vtx(box(this.scene, `m10_qr_drainFS_${gz}`, 0.38, 0.026, 0.04, -3.04, 0.088, gz - 0.41), "#363D46"));
+          // 7 transverse cast-iron grate bars
+          for (let bi = -3; bi <= 3; bi++) {
+            grateParts.push(vtx(box(this.scene, `m10_qr_drainB_${gz}_${bi}`, 0.30, 0.024, 0.032, -3.04, 0.090, gz + bi * 0.105), "#4A525C"));
+          }
+        }
+        mergePbrParts(grateParts, "m10_qr_drainGrates", this.pbr.get("pbrV2_weatheredSteel"), node, 1.2, this.scene, false, true);
+      }
       const tints = ["#FFFFFF", "#E2ECF3", "#F6E2D6", "#E6F0DE", "#FFF1D2", "#EDE7F4"];
       const signs = ["#C81E1E", "#1E5FB4", "#1E8C4A", "#E3A21A", "#7A2E8E", "#0E7C86"];
       const zs = [-11.5, -6.9, -2.3, 2.3, 6.9, 11.5];

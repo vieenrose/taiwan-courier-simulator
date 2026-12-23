@@ -433,18 +433,92 @@ export class M4CockpitRig {
     const pxLine = MeshBuilder.CreateBox("mrp_centerLine", { width: 0.24, height: 0.18, depth: 185.0 }, scene);
     pxLine.position.set(-1.1, 0.01, -90.0);
     makeProxy("mrp_centerLine", pxLine, "#E0B434");
-    // 6. Textured pale-grey concrete W-beam highway guardrail lining left shoulder
-    const pxRail = MeshBuilder.CreateBox("mrp_guardrail", { width: 0.34, height: 0.88, depth: 185.0 }, scene);
-    pxRail.position.set(-7.8, 0.56, -90.0);
-    makeProxy("mrp_guardrail", pxRail, "#C8D0D8", "#E6ECF2", mirrorConcreteMat, 14);
-    // 7. Real textured subtropical coastal canopy band along right ridge
-    const pxTrees = MeshBuilder.CreateBox("mrp_treeBand", { width: 12.0, height: 9.0, depth: 185.0 }, scene);
-    pxTrees.position.set(8.2, 4.4, -90.0);
-    makeProxy("mrp_treeBand", pxTrees, "#749468", "#9BB889", mirrorGrassMat, 10);
-    // 8. Trailing passenger sedan behind us
-    const pxCar = MeshBuilder.CreateBox("mrp_trailingCar", { width: 1.75, height: 1.25, depth: 3.9 }, scene);
-    pxCar.position.set(-3.4, 0.68, -24.0);
-    makeProxy("mrp_trailingCar", pxCar, "#687482", "#B4BFC8");
+    // 6. WP20.5d: Galvanized W-beam guardrail on dark steel posts (every 3 m) over a concrete curb (1 merged draw)
+    {
+      const railParts: Mesh[] = [];
+      const beam = MeshBuilder.CreateBox("mrp_gr_beam", { width: 0.16, height: 0.34, depth: 185.0 }, scene);
+      beam.position.set(-7.65, 0.72, -90.0);
+      railParts.push(beam);
+      const curb = MeshBuilder.CreateBox("mrp_gr_curb", { width: 0.42, height: 0.22, depth: 185.0 }, scene);
+      curb.position.set(-7.75, 0.08, -90.0);
+      railParts.push(curb);
+      for (let pz = -2.0; pz > -120.0; pz -= 3.0) {
+        const post = MeshBuilder.CreateBox("mrp_gr_post", { width: 0.16, height: 0.92, depth: 0.16 }, scene);
+        post.position.set(-7.82, 0.46, pz);
+        railParts.push(post);
+      }
+      const pxRail = Mesh.MergeMeshes(railParts, true, true, undefined, false, false)!;
+      makeProxy("mrp_guardrail", pxRail, "#6C7680", "#B8C2CC", mirrorConcreteMat, 10);
+    }
+    // 7. Real textured subtropical canopy along right ridge with an uneven layered crown silhouette (1 merged draw)
+    {
+      const treeParts: Mesh[] = [];
+      let seedT = 97;
+      const rndT = () => ((seedT = (seedT * 16807) % 2147483647) / 2147483647);
+      for (let tz = 4; tz > -180; tz -= 6.5) {
+        const h = 4.5 + rndT() * 5.5;
+        const clump = MeshBuilder.CreateBox("mrp_tr_clump", { width: 7 + rndT() * 5, height: h, depth: 6.5 + rndT() * 3 }, scene);
+        clump.position.set(7.6 + rndT() * 2.4, h * 0.5 - 0.2, tz);
+        treeParts.push(clump);
+      }
+      const pxTrees = Mesh.MergeMeshes(treeParts, true, true, undefined, false, false)!;
+      makeProxy("mrp_treeBand", pxTrees, "#5E7B55", "#9CB98A", mirrorGrassMat, 10);
+    }
+    // 8. WP20.5d: Shaded trailing sedan silhouette (lit body, dark roof & glass, glowing twin warm headlights)
+    {
+      const carParts: { m: Mesh; col: string; top?: string }[] = [];
+      const body = MeshBuilder.CreateBox("mrp_car_body", { width: 1.80, height: 0.72, depth: 4.3 }, scene);
+      body.position.set(0, 0.58, 0);
+      carParts.push({ m: body, col: "#3D4858", top: "#6A7888" });
+      const cabin = MeshBuilder.CreateBox("mrp_car_cabin", { width: 1.52, height: 0.56, depth: 2.2 }, scene);
+      cabin.position.set(0, 1.22, -0.25);
+      carParts.push({ m: cabin, col: "#333E4C", top: "#485463" });
+      const roof = MeshBuilder.CreateBox("mrp_car_roof", { width: 1.40, height: 0.08, depth: 1.7 }, scene);
+      roof.position.set(0, 1.53, -0.3);
+      carParts.push({ m: roof, col: "#4E5B6B" });
+      for (const sx of [-0.62, 0.62]) {
+        const hl = MeshBuilder.CreateBox("mrp_car_hl", { width: 0.34, height: 0.16, depth: 0.10 }, scene);
+        hl.position.set(sx, 0.72, 2.22);
+        carParts.push({ m: hl, col: "#FFF4C8" });
+        const glow = MeshBuilder.CreateBox("mrp_car_glow", { width: 0.52, height: 0.28, depth: 0.04 }, scene);
+        glow.position.set(sx, 0.72, 2.17);
+        carParts.push({ m: glow, col: "#E8CB78" });
+      }
+      const grille = MeshBuilder.CreateBox("mrp_car_grille", { width: 0.74, height: 0.18, depth: 0.08 }, scene);
+      grille.position.set(0, 0.60, 2.16);
+      carParts.push({ m: grille, col: "#2A313C" });
+      for (const sx of [-0.80, 0.80]) {
+        for (const wz of [-1.35, 1.35]) {
+          const tire = MeshBuilder.CreateBox("mrp_car_tire", { width: 0.24, height: 0.56, depth: 0.62 }, scene);
+          tire.position.set(sx, 0.28, wz);
+          carParts.push({ m: tire, col: "#2D3440" });
+        }
+      }
+      for (const { m, col, top } of carParts) {
+        // PBRMaterial unlit expects LINEAR COLOR_0; converting sRGB->linear prevents pale double-gamma washout!
+        const cB = Color3.FromHexString(col).toLinearSpace();
+        const cT = (top ? Color3.FromHexString(top) : Color3.FromHexString(col)).toLinearSpace();
+        const pos = m.getVerticesData("position")!;
+        const n = m.getTotalVertices();
+        const cols = new Float32Array(n * 4);
+        for (let i = 0; i < n; i++) {
+          const t = pos[i * 3 + 1]! > 0 ? 1 : 0;
+          cols[i * 4 + 0] = cB.r + (cT.r - cB.r) * t;
+          cols[i * 4 + 1] = cB.g + (cT.g - cB.g) * t;
+          cols[i * 4 + 2] = cB.b + (cT.b - cB.b) * t;
+          cols[i * 4 + 3] = 1;
+        }
+        m.setVerticesData("color", cols);
+      }
+      const pxCar = Mesh.MergeMeshes(carParts.map((p) => p.m), true, true, undefined, false, false)!;
+      pxCar.name = "mrp_trailingCar";
+      pxCar.position.set(-3.4, 0.0, -11.5);
+      pxCar.material = mirrorEmisMat;
+      pxCar.parent = this.mirrorProxyRoot;
+      pxCar.layerMask = MIRROR_PROXY_MASK;
+      pxCar.isPickable = false;
+      this.mirrorProxyMeshes.push(pxCar);
+    }
     this.mirrorProxyRoot.setEnabled(false);
 
     this.mirrorCam = new FreeCamera("m4_mirrorRttCam", new Vector3(0, 2, 0), scene);
@@ -455,7 +529,7 @@ export class M4CockpitRig {
 
     this.mirrorRtt = new RenderTargetTexture(
       "m4_leftMirrorRtt",
-      { width: 256, height: 128 },
+      { width: 512, height: 256 },
       scene,
       false,
       true,
@@ -590,49 +664,84 @@ export class M4CockpitRig {
         seed = (seed * 1664525 + 1013904223) >>> 0;
         return seed / 0xffffffff;
       };
-      // WP20.5c-1: High-contrast delicate micro-droplet beaded wet glass vs crystal-clear polar wiper fan arcs!
-      ctx.fillStyle = `rgba(176, 206, 232, ${(0.045 + wetness01 * 0.065).toFixed(3)})`;
+      // WP20.5d: Physically convincing translucent wet-glass beads & fine gravity streaks (NO opaque polka dots):
+      // near-invisible lens bodies (alpha 0.05-0.14), crisp thin specular top crescents + darker refractive lower
+      // crescent rims, organic size spread (fine mist -> beads -> a few large drops) and elongated drip trails.
+      ctx.fillStyle = `rgba(196, 212, 226, ${(0.018 + wetness01 * 0.030).toFixed(3)})`;
       ctx.fillRect(0, 0, W, H);
 
-      // Delicate glistening wind-sheared micro-droplets (subtle refraction crescent + crisp pinpoint glint)
-      const microCount = Math.round(1600 + wetness01 * 1800);
-      for (let i = 0; i < microCount; i++) {
-        const x = rand() * W;
-        const y = rand() * H;
-        const r = 0.75 + Math.pow(rand(), 1.9) * 2.1;
-        // Subtle lower refraction rim
-        ctx.fillStyle = `rgba(16, 34, 54, ${(0.18 + wetness01 * 0.16).toFixed(2)})`;
-        ctx.beginPath();
-        ctx.arc(x, y + r * 0.22, r * 1.04, 0, Math.PI * 2);
-        ctx.fill();
-        // Translucent lens body
-        ctx.fillStyle = `rgba(216, 238, 255, ${(0.20 + wetness01 * 0.22).toFixed(2)})`;
+      const bead = (x: number, y: number, r: number) => {
+        // translucent lens body
+        ctx.fillStyle = `rgba(214, 228, 238, ${(0.05 + Math.min(0.09, r * 0.018)).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
-        // Crisp pinpoint top specular glint
-        ctx.fillStyle = `rgba(255, 255, 255, ${(0.68 + wetness01 * 0.26).toFixed(2)})`;
+        if (r < 0.9) return;
+        // darker refractive lower crescent rim
+        ctx.strokeStyle = `rgba(14, 24, 34, ${(0.20 + Math.min(0.14, r * 0.03)).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.5, r * 0.30);
         ctx.beginPath();
-        ctx.arc(x - r * 0.26, y - r * 0.30, Math.max(0.45, r * 0.34), 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(x, y, r * 0.84, Math.PI * 0.12, Math.PI * 0.88);
+        ctx.stroke();
+        // crisp thin specular top crescent
+        ctx.strokeStyle = `rgba(255, 255, 255, ${(0.62 + Math.min(0.3, r * 0.06)).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.45, r * 0.18);
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.66, Math.PI * 1.15, Math.PI * 1.62);
+        ctx.stroke();
+        if (r > 2.2) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+          ctx.beginPath();
+          ctx.arc(x - r * 0.30, y - r * 0.34, Math.max(0.5, r * 0.16), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      };
+      // 1. Fine mist droplets (sub-pixel to ~1.3 px)
+      const mistCount = Math.round(1400 + wetness01 * 1600);
+      for (let i = 0; i < mistCount; i++) bead(rand() * W, rand() * H, 0.45 + rand() * 0.85);
+      // 2. Medium beads with organic size spread
+      const beadCount = Math.round(380 + wetness01 * 420);
+      for (let i = 0; i < beadCount; i++) {
+        const r = 1.0 + Math.pow(rand(), 2.2) * 3.2;
+        // slightly elliptical gravity-flattened beads
+        const x = rand() * W, y = rand() * H;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(1, 1.08 + rand() * 0.18);
+        bead(0, 0, r);
+        ctx.restore();
       }
-      // Subtle short wind-angled droplets along outer edges (no wispy vertical header streaks!)
-      const rivCount = Math.round(8 + wetness01 * 10);
-      for (let i = 0; i < rivCount; i++) {
-        const sideRight = rand() > 0.45;
-        let rx = sideRight ? W * (0.68 + rand() * 0.30) : W * (0.02 + rand() * 0.24);
-        let ry = H * (0.16 + rand() * 0.40);
-        const steps = 5 + Math.floor(rand() * 7);
-        ctx.strokeStyle = `rgba(225, 245, 255, ${(0.22 + wetness01 * 0.20).toFixed(2)})`;
-        ctx.lineWidth = 0.9 + rand() * 0.7;
+      // 3. A few large heavy drops
+      const bigCount = Math.round(22 + wetness01 * 26);
+      for (let i = 0; i < bigCount; i++) bead(rand() * W, rand() * H, 4.0 + rand() * 2.6);
+      // 4. Fine gravity streaks / drip trails ending in a bead
+      const streakCount = Math.round(34 + wetness01 * 40);
+      for (let i = 0; i < streakCount; i++) {
+        let sx = rand() * W;
+        let sy = rand() * H * 0.82;
+        const len = 14 + rand() * 46;
+        const steps = 8;
+        const drift = (rand() - 0.5) * 6;
+        ctx.strokeStyle = `rgba(200, 218, 232, ${(0.07 + rand() * 0.06).toFixed(3)})`;
+        ctx.lineWidth = 1.2 + rand() * 1.1;
         ctx.beginPath();
-        ctx.moveTo(rx, ry);
+        ctx.moveTo(sx, sy);
+        const pts: [number, number][] = [[sx, sy]];
         for (let s = 0; s < steps; s++) {
-          rx += (sideRight ? 1.5 : -1.5) + (rand() - 0.5) * 1.8;
-          ry += 3.0 + rand() * 4.0;
-          ctx.lineTo(rx, ry);
+          sx += drift / steps + (rand() - 0.5) * 0.8;
+          sy += len / steps;
+          ctx.lineTo(sx, sy);
+          pts.push([sx, sy]);
         }
         ctx.stroke();
+        // hairline specular edge along the trail
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.30)";
+        ctx.lineWidth = 0.5;
+        ctx.beginPath();
+        ctx.moveTo(pts[0]![0] - 0.6, pts[0]![1]);
+        for (const [px, py] of pts) ctx.lineTo(px - 0.6, py);
+        ctx.stroke();
+        bead(sx, sy + 1.5, 1.8 + rand() * 1.6);
       }
 
       // Polar dual-wiper semicircular fan sweep mask (wide overlapping clear arcs — no center cut wall!)
@@ -655,11 +764,18 @@ export class M4CockpitRig {
 
       // Beaded water ridge cleanly outlining the swept semicircular fan arcs!
       ctx.save();
-      ctx.strokeStyle = `rgba(235, 248, 255, ${(0.42 + wetness01 * 0.28).toFixed(2)})`;
-      ctx.lineWidth = 2.8;
+      ctx.strokeStyle = `rgba(225, 240, 250, ${(0.16 + wetness01 * 0.12).toFixed(2)})`;
+      ctx.lineWidth = 3.4;
       for (const pivX of pivs) {
         ctx.beginPath();
-        ctx.ellipse(pivX, pivY, radX + 1.5, radY + 1.5, 0, Math.PI, Math.PI + sweepAng, false);
+        ctx.ellipse(pivX, pivY, radX + 2.0, radY + 2.0, 0, Math.PI, Math.PI + sweepAng, false);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.34 + wetness01 * 0.2).toFixed(2)})`;
+      ctx.lineWidth = 0.8;
+      for (const pivX of pivs) {
+        ctx.beginPath();
+        ctx.ellipse(pivX, pivY, radX + 0.8, radY + 0.8, 0, Math.PI, Math.PI + sweepAng, false);
         ctx.stroke();
       }
       ctx.restore();

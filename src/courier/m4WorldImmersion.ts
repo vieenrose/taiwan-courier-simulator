@@ -1136,6 +1136,19 @@ export class M4WorldImmersionSystem {
       this.scene.fogMode = Scene.FOGMODE_EXP2;
       this.scene.fogDensity = s.fogDensityExp2;
       this.scene.fogColor.set(s.skyHorizonRgb.r, s.skyHorizonRgb.g, s.skyHorizonRgb.b);
+      // WP20.5d: Typhoon / monsoon daylight — lift the crushed charcoal horizon fog (#454A50) to a luminous
+      // misty blue-grey aerial-perspective haze matching the rain-sky dome, and cap EXP2 density so the forward
+      // coastal massif keeps readable rock/forest relief instead of collapsing into a dead-flat #262628 slab.
+      if (this.weatherKind === "monsoon_rain" || this.weatherKind === "light_rain") {
+        const mist = { r: 0.60, g: 0.66, b: 0.72 };
+        const k = this.weatherKind === "monsoon_rain" ? 0.72 : 0.5;
+        const fr = s.skyHorizonRgb.r + (mist.r - s.skyHorizonRgb.r) * k;
+        const fg = s.skyHorizonRgb.g + (mist.g - s.skyHorizonRgb.g) * k;
+        const fb = s.skyHorizonRgb.b + (mist.b - s.skyHorizonRgb.b) * k;
+        this.scene.fogColor.set(fr, fg, fb);
+        this.scene.clearColor = new Color4(fr, fg, fb, 1);
+        this.scene.fogDensity = Math.min(s.fogDensityExp2, 0.0027);
+      }
     }
 
     const hemi = this.scene.lights.find((l): l is HemisphericLight => l instanceof HemisphericLight);
@@ -1146,6 +1159,8 @@ export class M4WorldImmersionSystem {
         hemi.groundColor.set(0.059, 0.102, 0.173); // #0f1a2c ground bounce
       } else {
         hemi.intensity = Math.max(0.24, s.hemisphericDiffuseIntensity * 0.80);
+        // WP20.5d: brighter hemispheric sky fill on terrain under typhoon rain (no ambient crush on the massif)
+        if (this.weatherKind === "monsoon_rain" || this.weatherKind === "light_rain") hemi.intensity = Math.max(hemi.intensity, 0.62);
         hemi.diffuse.set(
           Math.min(1, s.skyZenithRgb.r * 1.3 + 0.16),
           Math.min(1, s.skyZenithRgb.g * 1.25 + 0.16),

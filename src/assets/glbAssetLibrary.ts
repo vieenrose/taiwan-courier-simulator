@@ -160,6 +160,9 @@ export class GlbAssetLibrary {
         continue;
       }
       mesh.material = lib.get(id);
+      // glTF VEC4 COLOR_0 sets hasVertexAlpha=true even when every vertex has alpha=1.0,
+      // which shunts opaque/alpha-test meshes into Babylon's depth-less transparent queue!
+      mesh.hasVertexAlpha = false;
       this.reboundPrimitiveCount++;
     }
     for (const m of [...container.materials]) {
@@ -195,6 +198,8 @@ export class GlbAssetLibrary {
   private prepMesh(ch: AbstractMesh, isPickable: boolean, envInt: number | undefined, maxAniso: number): void {
     ch.isPickable = isPickable;
     ch.checkCollisions = false; // Decoupled from Havok proxy colliders!
+    // Never leave glTF VEC4 COLOR_0 (a=1.0) forcing opaque meshes into the transparent queue.
+    if (ch.hasVertexAlpha) ch.hasVertexAlpha = false;
     if (ch.material instanceof PBRMaterial) {
       // Shared singletons keep their calibrated environmentIntensity (never mutated per asset).
       const isShared = resolveSharedMaterialId(ch.material.name) !== null;

@@ -12,6 +12,7 @@
  *   `馬太鞍` flood-barrier props, and `calculateFleetShiftSettlement`.
  */
 
+import { CORRIDOR_GRID } from "../world/terrainField";
 import { Mesh, MeshBuilder, StandardMaterial, Vector3 } from "@babylonjs/core";
 import type { Scene } from "@babylonjs/core";
 import type { World } from "../world";
@@ -4968,7 +4969,13 @@ export class CourierManager {
           });
         },
         stageLineup: (x: number, y: number, z: number, yaw: number) =>
-          V20Wp3AssetsManager.forScene(this.scene).stageFleetLineup(x, y, z, yaw),
+          V20Wp3AssetsManager.forScene(this.scene).stageFleetLineup(x, y, z, yaw, (lx, lz) => {
+            // WP20.5d: rendered terrain-chunk height in lineup-local frame (for backdrop hill / retaining wall)
+            const c = Math.cos(yaw), s = Math.sin(yaw);
+            const wx = x + lx * c + lz * s;
+            const wz = z - lx * s + lz * c;
+            return this.world.terrainField.sampleGridHeight(wx, wz, CORRIDOR_GRID.xMin, CORRIDOR_GRID.zMin, CORRIDOR_GRID.cellM) - (y + 0.35);
+          }),
         hideLineup: () => V20Wp3AssetsManager.forScene(this.scene).hideFleetLineup(),
         stageFoliage: (x: number, y: number, z: number, yaw: number) =>
           V20Wp3AssetsManager.forScene(this.scene).stageFoliageGrove(x, y, z, yaw, (lx, lz) => {
@@ -4976,6 +4983,12 @@ export class CourierManager {
             const wx = x + lx * c + lz * s;
             const wz = z - lx * s + lz * c;
             return this.world.getGroundHeight(wx, wz) - y;
+          }, (lx, lz) => {
+            // WP20.5d: rendered terrain-chunk surface (20 m corridor grid) for meshes that must hug the visible ground
+            const c = Math.cos(yaw), s = Math.sin(yaw);
+            const wx = x + lx * c + lz * s;
+            const wz = z - lx * s + lz * c;
+            return this.world.terrainField.sampleGridHeight(wx, wz, CORRIDOR_GRID.xMin, CORRIDOR_GRID.zMin, CORRIDOR_GRID.cellM) - y;
           }),
         hideFoliage: () => V20Wp3AssetsManager.forScene(this.scene).hideFoliageGrove(),
         stageTraffic: (x: number, y: number, z: number, yaw: number) =>

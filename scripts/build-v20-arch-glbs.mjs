@@ -1562,6 +1562,80 @@ function buildFerry() {
   for (let i = -2; i <= 2; i++) {
     boxAt(a, VM, i * 1.15 - 0.04, 0.28, Z0 - 0.44, i * 1.15 + 0.04, 1.54, Z0 - 0.34, { bevel: 0.015, segs: 1, col: hex("#6A747C") });
   }
+  // WP20.5d: welded transom plate seams (curved bead following the rounded transom) + scupper rust streaks
+  {
+    const st = sections[0];
+    const zT = (x) => st.zc - (1 - (x / B2) ** 2) * 0.45 - 0.012;
+    for (const y of [0.62, 1.10]) {
+      const hw = st.hb * 0.97;
+      const path = [];
+      for (let i = 0; i <= 16; i++) {
+        const x = -hw + (2 * hw * i) / 16;
+        path.push([x, y, zT(x)]);
+      }
+      tube(a, VP, path, 0.012, 6, { col: hex("#9DA6AC"), caps: true });
+    }
+    for (const x of [-2.6, -1.72, -0.58, 0.58, 1.72, 2.6]) {
+      const z = zT(x) - 0.004;
+      a.at(T(x, 0, z), () => a.at(Ry(Math.PI), () => {
+        a.quad(VP, [-0.03, 0.42, 0], [0.03, 0.42, 0], [0.04, 1.42, 0], [-0.04, 1.42, 0], (l) => {
+          const t = clamp((l[1] - 0.42) / 1.0, 0, 1);
+          return lerp3([0.42, 0.30, 0.22], [0.78, 0.82, 0.83], t);
+        }, a.group(5));
+      }));
+    }
+  }
+  // WP20.5d: frothy white waterline contact-foam collar hugging the exact hull waterline (incl. stern transom)
+  {
+    const wl = [];
+    for (let i = 0; i <= NS; i++) wl.push([sections[i].pts[3][0], sections[i].pts[3][2]]);
+    const ring = [];
+    for (let i = 0; i <= NS; i++) ring.push([wl[i][0], wl[i][1]]);
+    for (let i = NS; i >= 0; i--) ring.push([-wl[i][0], wl[i][1]]);
+    {
+      const hw0 = wl[0][0];
+      for (let k = 1; k < 10; k++) {
+        const x = -hw0 + (2 * hw0 * k) / 10;
+        ring.push([x, sections[0].zc - (1 - (x / B2) ** 2) * 0.45]);
+      }
+      ring.push([wl[0][0], wl[0][1]]);
+    }
+    const n = ring.length;
+    const gF = a.group(10);
+    const fh = (u) => 0.5 + 0.5 * Math.sin(u * 2.7 + Math.sin(u * 0.9) * 2.1);
+    for (let i = 0; i < n - 1; i++) {
+      const p0 = ring[i], p1 = ring[i + 1];
+      const tx = p1[0] - p0[0], tz = p1[1] - p0[1];
+      const tl = Math.hypot(tx, tz) || 1;
+      // outward normal (ring runs stern->bow on +X then bow->stern on -X: CCW from above)
+      const nx = tz / tl, nz = -tx / tl;
+      const w0 = 0.16 + 0.22 * fh(i), w1 = 0.16 + 0.22 * fh(i + 1);
+      const in0 = [p0[0] - nx * 0.04, 0.03, p0[1] - nz * 0.04], in1 = [p1[0] - nx * 0.04, 0.03, p1[1] - nz * 0.04];
+      const out0 = [p0[0] + nx * w0, 0.012, p0[1] + nz * w0], out1 = [p1[0] + nx * w1, 0.012, p1[1] + nz * w1];
+      qf(a, VP, in0, in1, out1, out0, [0, 1, 0], (l) => {
+        const d = Math.hypot(l[0], l[2]);
+        return [0.80, 0.87, 0.89];
+      }, gF, { noAo: true });
+    }
+    // scattered broken froth flecks drifting outward from the hull
+    let seed = 1234567;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+    for (let k = 0; k < 70; k++) {
+      const i = Math.floor(rnd() * (n - 1));
+      const p0 = ring[i], p1 = ring[i + 1];
+      const tx = p1[0] - p0[0], tz = p1[1] - p0[1];
+      const tl = Math.hypot(tx, tz) || 1;
+      const nx = tz / tl, nz = -tx / tl;
+      const f = rnd();
+      const d = 0.22 + Math.pow(rnd(), 2.2) * 0.55;
+      const cx = p0[0] + tx * f + nx * d, cz = p0[1] + tz * f + nz * d;
+      const r = 0.035 + rnd() * 0.06;
+      const ang = Math.atan2(tz, tx) + (rnd() - 0.5) * 0.5;
+      const c = 0.70 + rnd() * 0.12;
+      const P = (aa, rr) => [cx + Math.cos(ang + aa) * rr * 1.6, 0.010, cz + Math.sin(ang + aa) * rr];
+      qf(a, VP, P(0, r * 1.8), P(Math.PI * 0.5, r * 0.6), P(Math.PI, r * 1.8), P(Math.PI * 1.5, r * 0.5), [0, 1, 0], [c * 0.93, c * 0.99, c * 1.0], gF, { noAo: true });
+    }
+  }
   // Bright orange SOLAS lifebuoy rings hung along upper & aft deck railings!
   for (const [lx, ly, lz, ry] of [
     [-2.66, 3.88 + 0.72, -3.5, Math.PI / 2],
@@ -1601,7 +1675,64 @@ function buildFerry() {
 
   // Main passenger cabin + weathered marine painted-steel panel seam/salt-streak tonal variation + 10 recessed rounded windows
   const cabY0 = 1.57, cabY1 = 3.88, cabZ0 = -7.9, cabZ1 = 4.7, cabHW = 2.7;
-  boxAt(a, VP, -cabHW, cabY0 - 0.1, cabZ0, cabHW, cabY1, cabZ1, { bevel: 0.16, segs: 2, col: hex("#C9D1D5"), skip: { ny: true } });
+  // WP20.5d: cabin shell re-skinned with shared textured `pbrV2_concreteWall` tinted marine off-white
+  // (salt-drip streaks + pitting read as weathered painted steel, +0m) with a rounded 0.22 m bevel.
+  const marineWhite = (l, w) => {
+    const streak = 0.5 + 0.5 * Math.sin(w[0] * 7.3 + Math.sin(w[2] * 3.1) * 1.4);
+    const low = clamp((2.4 - w[1]) / 1.0, 0, 1);
+    const k = 0.93 + 0.07 * streak - 0.06 * low;
+    return [0.93 * k, 0.95 * k, 0.96 * k];
+  };
+  boxAt(a, VP, -cabHW, cabY0 - 0.1, cabZ0, cabHW, cabY1, cabZ1, { bevel: 0.22, segs: 2, col: marineWhite, skip: { ny: true } });
+  // WP20.5d: finely tessellated weathered painted-steel skin panels (2 mm proud) on the camera-facing aft bulkhead
+  // and side walls: welded plate seams, salt-drip streaks, deck-splash grime & rust bleed baked per vertex.
+  const hsh = (i) => { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+  const skinCol = (u, y, seed, fixtures) => {
+    // vertical salt streaks: thin random columns fading downward
+    const col = Math.floor(u / 0.09);
+    const st = hsh(col + seed) > 0.72 ? (0.05 + 0.07 * hsh(col * 3 + seed)) : 0;
+    const streak = st * clamp((cabY1 - y) / 1.4, 0, 1);
+    const splash = 0.10 * clamp((cabY0 + 0.45 - y) / 0.45, 0, 1);
+    let rust = 0;
+    for (const [fu, fy] of fixtures) {
+      const du = Math.abs(u - fu);
+      if (du < 0.06 && y < fy && y > fy - 0.8) rust = Math.max(rust, (1 - du / 0.06) * (1 - (fy - y) / 0.8) * 0.35);
+    }
+    const plate = 0.025 * (hsh(Math.floor(u / 1.3) * 7 + Math.floor(y / 1.05) * 13 + seed) - 0.5);
+    const k = 0.94 - streak - splash + plate;
+    return [0.92 * k - rust * 0.25, 0.95 * k - rust * 0.42, 0.96 * k - rust * 0.55];
+  };
+  const skin = (x0, x1, y0, y1, place, seed, fixtures) => {
+    const nu = Math.max(2, Math.ceil((x1 - x0) / 0.09)), nv = Math.max(2, Math.ceil((y1 - y0) / 0.12));
+    const g = a.group(5);
+    for (let i = 0; i < nu; i++) {
+      for (let j = 0; j < nv; j++) {
+        const u0 = x0 + ((x1 - x0) * i) / nu, u1 = x0 + ((x1 - x0) * (i + 1)) / nu;
+        const v0 = y0 + ((y1 - y0) * j) / nv, v1 = y0 + ((y1 - y0) * (j + 1)) / nv;
+        const P = (u, v) => place(u, v);
+        qf(a, VP, P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1), place.facing, (l, w) => skinCol(place.uOf(w), w[1], seed, fixtures), g);
+      }
+    }
+  };
+  {
+    // aft bulkhead (faces -Z): u = x
+    const aft = (u, v) => [u, v, cabZ0 - 0.004];
+    aft.facing = [0, 0, -1];
+    aft.uOf = (w) => w[0];
+    const fx = [[-1.55, 2.58], [1.55, 2.58], [-0.62, 3.5], [0.62, 3.5]];
+    skin(-2.46, -0.64, cabY0 + 0.02, cabY1 - 0.24, aft, 11, fx);
+    skin(0.64, 2.46, cabY0 + 0.02, cabY1 - 0.24, aft, 29, fx);
+    skin(-0.64, 0.64, 3.54, cabY1 - 0.24, aft, 47, fx);
+    // side walls below & above the window band (face +/-X): u = z
+    for (const sx of [1, -1]) {
+      const side = (u, v) => [sx * (cabHW + 0.004), v, u];
+      side.facing = [sx, 0, 0];
+      side.uOf = (w) => w[2];
+      const wfx = [-6.45, -3.9, -1.35, 1.2, 3.75].flatMap((wz) => [[wz - 0.6, 2.36], [wz + 0.6, 2.36]]);
+      skin(cabZ0 + 0.26, cabZ1 - 0.26, cabY0 + 0.02, 2.34, side, sx > 0 ? 61 : 83, wfx);
+      skin(cabZ0 + 0.26, cabZ1 - 0.26, 3.38, cabY1 - 0.24, side, sx > 0 ? 97 : 113, []);
+    }
+  }
   boxAt(a, VP, -cabHW - 0.12, cabY1 - 0.02, cabZ0 - 0.15, cabHW + 0.12, cabY1 + 0.12, cabZ1 + 0.12, { bevel: 0.035, segs: 1, col: hex("#CFD6DA") });
   // Subtle vertical weathered marine steel panel-seam strips & aft bulkhead drip darkening
   for (let pz = -7.0; pz <= 4.0; pz += 2.2) {
@@ -1673,12 +1804,74 @@ function buildFerry() {
     a.at(T(x, 2.86, cabZ1 + 0.005), () => rectZ(a, GL, -0.5, 0.5, -0.32, 0.32, WHITE, a.group(5), { noAo: true }));
     boxAt(a, VM, x - 0.54, 2.5, cabZ1 - 0.02, x + 0.54, 2.54, cabZ1 + 0.03, { col: hex("#4B535B") });
   }
-  boxAt(a, VM, -0.55, cabY0, cabZ0 - 0.04, 0.55, 3.45, cabZ0 + 0.02, { bevel: 0.02, segs: 1, col: hex("#8C969E") });
+  {
+    // WP20.5d: recessed watertight aft door: dark AO frame + coaming, proud dogged leaf w/ edge AO & 6 dog levers
+    const zf = cabZ0 - 0.012;
+    boxAt(a, VP, -0.62, cabY0 + 0.02, zf - 0.03, 0.62, 3.52, zf + 0.02, { bevel: 0.03, segs: 1, col: hex("#20262C") });
+    boxAt(a, VP, -0.52, cabY0 + 0.12, zf - 0.05, 0.52, 3.42, zf - 0.01, { bevel: 0.035, segs: 2, col: (l, w) => {
+      const e = Math.min(0.52 - Math.abs(w[0]), w[1] - (cabY0 + 0.12), 3.42 - w[1]);
+      const k = 0.62 + 0.38 * clamp(e / 0.12, 0, 1);
+      return [0.66 * k, 0.71 * k, 0.74 * k];
+    } });
+    for (const [dx, dy] of [[-0.44, 0.5], [-0.44, 1.2], [-0.44, 1.75], [0.44, 0.5], [0.44, 1.2], [0.44, 1.75]]) {
+      boxAt(a, VM, dx - 0.025, cabY0 + dy - 0.06, zf - 0.09, dx + 0.025, cabY0 + dy + 0.06, zf - 0.05, { bevel: 0.01, segs: 1, col: hex("#5A636C") });
+    }
+    boxAt(a, VM, 0.24, cabY0 + 0.98, zf - 0.10, 0.36, cabY0 + 1.04, zf - 0.05, { bevel: 0.012, segs: 1, col: hex("#AEB6BE") });
+    // Raised sill coaming
+    boxAt(a, VM, -0.64, cabY0 - 0.08, zf - 0.08, 0.64, cabY0 + 0.06, zf + 0.02, { bevel: 0.02, segs: 1, col: hex("#3A4149") });
+    // Two aft portholes w/ chunky dark-gunmetal rims, recessed AO reveal & glass
+    for (const px of [-1.55, 1.55]) {
+      a.at(mmul(T(px, 2.86, cabZ0 - 0.02), Rx(Math.PI / 2)), () => torus(a, VM, 0.29, 0.05, 20, 8, { col: hex("#4B535B") }));
+      a.at(T(px, 2.86, cabZ0 - 0.006), () => a.at(Ry(Math.PI), () => {
+        const g5 = a.group(5);
+        for (let i = 0; i < 20; i++) {
+          const a0 = (i / 20) * Math.PI * 2, a1 = ((i + 1) / 20) * Math.PI * 2;
+          a.tri(GL, [0, 0, 0], [Math.cos(a0) * 0.26, Math.sin(a0) * 0.26, 0], [Math.cos(a1) * 0.26, Math.sin(a1) * 0.26, 0], WHITE, g5, { noAo: true });
+        }
+      }));
+      // Salt / rust drip streak trailing below each porthole
+      a.at(T(px + 0.05, 0, cabZ0 - 0.008), () => a.at(Ry(Math.PI), () => {
+        const gs = a.group(5);
+        a.quad(VP, [-0.035, 1.80, 0], [0.035, 1.80, 0], [0.025, 2.55, 0], [-0.025, 2.55, 0], (l) => {
+          const t = clamp((l[1] - 1.8) / 0.75, 0, 1);
+          return lerp3([0.80, 0.83, 0.84], [0.48, 0.36, 0.27], t * t);
+        }, gs);
+      }));
+    }
+    // Vertical flat-bar stiffeners + horizontal welded plate seam beads across the aft bulkhead
+    for (const sx of [-2.25, -0.95, 0.95, 2.25]) {
+      boxAt(a, VP, sx - 0.035, cabY0 + 0.02, cabZ0 - 0.05, sx + 0.035, cabY1 - 0.06, cabZ0 + 0.01, { bevel: 0.012, segs: 1, col: hex("#C9D1D5") });
+    }
+    for (const sy of [2.12, 3.42]) {
+      for (const [xa, xb] of [[-2.52, -0.64], [0.64, 2.52]]) {
+        tube(a, VP, [[xa, sy, cabZ0 - 0.012], [xb, sy, cabZ0 - 0.012]], 0.011, 6, { col: hex("#A8B1B7"), caps: true });
+      }
+    }
+    // Weld seam beads + salt streaks on the side cabin walls between windows
+    for (const sx of [1, -1]) {
+      tube(a, VP, [[sx * (cabHW + 0.012), 2.02, cabZ0 + 0.3], [sx * (cabHW + 0.012), 2.02, cabZ1 - 0.3]], 0.010, 6, { col: hex("#A8B1B7"), caps: true });
+    }
+  }
 
   // Angled raked wheelhouse bridge + sun visor + glazing
   {
     const prof = [[1.25, cabY1 + 0.1], [4.55, cabY1 + 0.1], [5.05, 5.6], [1.25, 5.78]];
-    a.at(PERM_ZYX, () => extrude(a, VP, prof, -2.0, 2.0, { col: PAL.hullWhite, smooth: 25 }));
+    a.at(PERM_ZYX, () => extrude(a, VP, prof, -2.0, 2.0, { col: marineWhite, smooth: 25 }));
+    // WP20.5d: wheelhouse aft wall detail — 2 rear windows in dark-gunmetal frames, watertight door, seam welds
+    for (const wx of [-1.2, 1.2]) {
+      a.at(T(wx, 4.95, 1.25 - 0.012), () => a.at(Ry(Math.PI), () => rectZ(a, GL, -0.42, 0.42, -0.26, 0.26, WHITE, a.group(5), { noAo: true })));
+      boxAt(a, VM, wx - 0.47, 4.66, 1.21, wx + 0.47, 4.70, 1.25, { bevel: 0.01, segs: 1, col: hex("#4B535B") });
+      boxAt(a, VM, wx - 0.47, 5.20, 1.21, wx + 0.47, 5.24, 1.25, { bevel: 0.01, segs: 1, col: hex("#4B535B") });
+    }
+    boxAt(a, VP, -0.36, cabY1 + 0.14, 1.21, 0.36, cabY1 + 1.52, 1.25, { bevel: 0.03, segs: 1, col: (l, w) => (Math.abs(w[0]) > 0.31 || w[1] > cabY1 + 1.47 ? [0.30, 0.33, 0.36] : [0.62, 0.67, 0.70]) });
+    boxAt(a, VM, 0.20, cabY1 + 0.78, 1.18, 0.30, cabY1 + 0.82, 1.21, { bevel: 0.008, segs: 1, col: hex("#9AA3AC") });
+    // Curved bridge brow / visor overhang wrapping the top of the wheelhouse front
+    for (let k = 0; k < 6; k++) {
+      const t0 = k / 6, t1 = (k + 1) / 6;
+      const ang0 = -Math.PI / 2 + t0 * Math.PI, ang1 = -Math.PI / 2 + t1 * Math.PI;
+      const P = (an, d) => [Math.sin(an) * 2.22, 5.70 - d * 0.10, 4.95 + Math.cos(an) * 0.55 * (1 - d * 0.2)];
+      qf(a, VP, P(ang0, 0), P(ang1, 0), P(ang1, 1), P(ang0, 1), [0, -0.2, 1], hex("#D8DFE3"), a.group(40));
+    }
     const fz = (y) => 4.55 + ((y - (cabY1 + 0.1)) / (5.6 - (cabY1 + 0.1))) * 0.5;
     const ya = 4.55, yb = 5.42;
     const fn = norm([0, -0.5, 5.6 - (cabY1 + 0.1)]);
@@ -2293,7 +2486,28 @@ function buildJupiLocker() {
         bb(doorMat, dw, dh, 0.042, hx - Math.cos(ang) * dw * 0.5, yCursor + dh * 0.5, hz + Math.sin(ang) * dw * 0.5, 0.01, 0, ang, 0);
         bb("Jupi_LedOpen", 0.09, 0.018, 0.02, cx + dw * 0.28, yCursor + dh - 0.045, cabFrontZ + 0.095, 0.004);
       } else {
-        bb(doorMat, dw, dh, 0.042, cx, yCursor + dh * 0.5, cabFrontZ + 0.07, 0.01);
+        // WP20.5d: panel-by-panel powder-coat micro-variation: per-door tone jitter, darkened bevel crevices
+        // and a 2 mm proud pressed inner panel with a soft lighter sheen (reads as stamped steel, +0m)
+        {
+          const [dKey, dCol] = M[doorMat];
+          const jit = 0.955 + ((doorIdx * 37) % 9) * 0.011;
+          const yC = yCursor + dh * 0.5, zC = cabFrontZ + 0.07;
+          const doorCol = (l) => {
+            const e = Math.min(dw * 0.5 - Math.abs(l[0]), dh * 0.5 - Math.abs(l[1]));
+            const crev = 0.80 + 0.20 * clamp(e / 0.012, 0, 1);
+            const grad = 1.0 - 0.035 * (l[1] / Math.max(0.1, dh));
+            const k = jit * crev * grad;
+            return [dCol[0] * k, dCol[1] * k, dCol[2] * k];
+          };
+          a.at(T(cx, yC, zC), () => box(a, dKey, dw, dh, 0.042, { bevel: 0.01, segs: 1, col: doorCol }));
+          const pw = dw - 0.07, ph = dh - 0.07;
+          const panelCol = (l) => {
+            const e = Math.min(pw * 0.5 - Math.abs(l[0]), ph * 0.5 - Math.abs(l[1]));
+            const k = jit * (1.025 + 0.02 * (l[1] / Math.max(0.1, ph))) * (0.9 + 0.1 * clamp(e / 0.01, 0, 1));
+            return [Math.min(1, dCol[0] * k), Math.min(1, dCol[1] * k), Math.min(1, dCol[2] * k)];
+          };
+          a.at(T(cx, yC, zC + 0.022), () => box(a, dKey, pw, ph, 0.004, { bevel: 0.0018, segs: 1, col: panelCol }));
+        }
         bb("Jupi_CharcoalSteel", 0.024, Math.min(0.14, dh * 0.38), 0.028, cx - dw * 0.36, yCursor + dh * 0.5, cabFrontZ + 0.1, 0.005);
         if (doorIdx % 2 === 0) bb("Jupi_LedReady", 0.085, 0.018, 0.018, cx + dw * 0.28, yCursor + dh - 0.045, cabFrontZ + 0.095, 0.004);
       }
@@ -2357,35 +2571,52 @@ function buildTarokoCliff() {
     ao: { dist: 1.4, strength: 0.35, soffit: 0.72 },
     meta: { frontFacing: "+X", usage: "Taroko / Ta30 sharp fractured pale calcitic marble cliff" },
   });
-  // WP20.5c-1: Sharp planar angular fractured marble cleavage facets (smooth=6, NO rounded mossy lumps!)
+  // WP20.5d: Terraced karst marble massif (32 m long, 22x72 grid): capped & rounded crown plateau sloping away
+  // behind the crest (ZERO open back edge / shark-fin spikes), gentle 6 m end tapers burying into the ground,
+  // low-frequency undulating crest line only, stepped rounded cleavage ledges & crags confined to the face.
+  const ZH = 16.0, TAPER = 6.0;
+  const crestH = (z) => 10.6 + 1.25 * Math.sin(z * 0.19 + 0.7) + 0.7 * Math.sin(z * 0.43 + 2.1) + 0.9 * fbm(z * 0.12, 3.3, 29, 2);
+  const cliffH = (x, z) => {
+    const H = crestH(z);
+    let h;
+    if (x < -4.0) {
+      // rounded crown rolling down behind the crest
+      const t = clamp((-4.0 - x) / 2.6, 0, 1);
+      h = H * (1 - 0.06 * t) - 7.5 * Math.pow(t, 2.2) - 0.25 * Math.sin(t * Math.PI);
+    } else {
+      const u = clamp((x + 4.0) / 7.5, 0, 1); // 0 = crest lip, 1 = road toe
+      const lip = 1 - 0.07 * Math.pow(clamp(u / 0.16, 0, 1), 2); // rounded capped crest lip
+      const face = Math.pow(clamp((u - 0.12) / 0.88, 0, 1), 0.78);
+      // soft terraced ledges (smoothstep within each step -> rounded, never knife-edged)
+      const sv = face * 4.2 + fbm(x * 0.2, z * 0.16, 17, 2) * 0.5;
+      const fi = Math.floor(sv), ff = sv - fi;
+      const terr = (fi + smooth01(0.35, 0.95, ff)) / 4.2;
+      const faceAmt = smooth01(0.16, 0.36, u);
+      const crag = (fbm(x * 0.5, z * 0.36, 31, 3) - 0.2) * 0.85 * faceAmt;
+      h = H * lip * (1 - lerp(face, terr, 0.55) * 0.97) + crag + 0.25 * Math.sin(z * 0.9 + u * 3.0) * faceAmt;
+    }
+    const endT = smooth01(0, TAPER, ZH - Math.abs(z));
+    return lerp(-1.4, h, endT);
+  };
   heightGrid(
-    a, -3.5, -9.0, 3.5, 9.0, 14, 24,
-    (x, z) => {
-      const u = (x + 3.5) / 7.0; // 0 = crest, 1 = road toe
-      const drop = Math.pow(u, 0.85) * 11.4;
-      // Sharp stepped quarry cleavage planes + angular block ridges
-      const step = Math.floor(u * 4.5 + fbm(x * 0.18, z * 0.18, 17, 2) * 1.4) * 0.78;
-      const ridge = (Math.abs(((z * 0.24 + u * 1.8) % 2) - 1) - 0.5) * 2.15;
-      const crag = (fbm(x * 0.55, z * 0.42, 31, 3) - 0.35) * 2.1;
-      const sideTaper = smooth01(0, 1.4, 9.0 - Math.abs(z));
-      return -0.6 + (11.8 - drop + step + ridge * 0.65 + crag) * (0.24 + 0.76 * sideTaper);
-    },
-    (p, n) => (n[1] > 0.78 && p[1] > 8.4 ? GS : CW),
+    a, -6.6, -ZH, 3.5, ZH, 26, 72,
+    cliffH,
+    (p, n) => (n[1] > 0.62 && (p[0] < -3.2 || p[1] < 0.6) ? GS : CW),
     (p, n) => {
-      if (n[1] > 0.78 && p[1] > 8.4) {
-        return lerp3(hex("#4B6638"), hex("#6F8A4D"), fbm(p[0] * 0.5, p[2] * 0.4, 81, 2));
+      if (n && n[1] > 0.62 && p[0] < -3.2) {
+        return lerp3(hex("#5E7D44"), hex("#86A35A"), fbm(p[0] * 0.5, p[2] * 0.4, 81, 2) * 0.5 + 0.5);
       }
-      // Pale calcitic Taroko marble grey-white (`#B8BEB8`..`#E2E6E2`) w/ dark diagonal cleavage veins!
+      // Pale calcitic Taroko marble grey-white w/ soft diagonal cleavage veins & ledge AO
       const band = 0.5 + 0.5 * Math.sin(p[1] * 1.45 - p[2] * 0.38 + fbm(p[0] * 0.4, p[2] * 0.3, 43, 2) * 2.2);
       const crevice = smooth01(0.08, 0.35, Math.abs(Math.sin(p[1] * 0.92 + p[2] * 0.25)));
-      const col = lerp3(hex("#BCC2BC"), hex("#E6EAE6"), band * 0.72);
-      const ao = 0.72 + 0.28 * crevice;
+      const col = lerp3(hex("#C4CAC4"), hex("#E8ECE8"), band * 0.72);
+      const ao = 0.80 + 0.20 * crevice;
       return [col[0] * ao, col[1] * ao, col[2] * ao];
     },
-    { smooth: 6, mpt: 3.4 },
+    { smooth: 38, mpt: 3.4 },
   );
   // Vegetated roadside concrete drainage ditch curb strip at base toe
-  boxAt(a, CP, 3.05, -0.5, -8.8, 3.85, 0.25, 8.8, { bevel: 0.04, segs: 1, col: hex("#9EA4A8"), mpt: 3.0 });
+  boxAt(a, CP, 3.05, -0.5, -14.5, 3.85, 0.25, 14.5, { bevel: 0.04, segs: 1, col: hex("#9EA4A8"), mpt: 3.0 });
   return a;
 }
 
