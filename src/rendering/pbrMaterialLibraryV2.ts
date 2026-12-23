@@ -42,7 +42,9 @@ export type PbrV2MaterialId =
   | "pbrV2_windshieldRain"
   | "pbrV2_courierUniform"
   | "pbrV2_foliageBark"
-  | "pbrV2_qilouSignAtlas";
+  | "pbrV2_qilouSignAtlas"
+  | "pbrV2_qilouInteriorAtlas"
+  | "pbrV2_apronWearDecal";
 
 /** WP20.2 shared `COLOR_0` vertex-tinted singletons (lazy: allocated on first glTF rebind). */
 export const PBR_V2_VERTEX_IDS: readonly PbrV2MaterialId[] = [
@@ -66,8 +68,8 @@ export interface PbrV2SetSpec {
   readonly glass?: boolean;
   /** WP20.2: untextured COLOR_0-driven singleton (`paint` | `metal` | `emissive`). */
   readonly vertexKind?: "paint" | "metal" | "emissive";
-  /** WP20.3: procedurally synthesized shared singleton (zero external CDN/fetch). */
-  readonly procKind?: "fleetLivery" | "cockpitLeather" | "windshieldRain" | "courierUniform" | "foliageBark" | "qilouSign";
+  /** WP20.3 + WP20.5a: procedurally synthesized shared singletons (zero external CDN/fetch). */
+  readonly procKind?: "fleetLivery" | "cockpitLeather" | "windshieldRain" | "courierUniform" | "foliageBark" | "qilouSign" | "qilouInterior" | "apronWear";
   /** Lazily created (not part of `ensureAll()` eager pool). */
   readonly lazy?: boolean;
 }
@@ -285,6 +287,31 @@ const PBR_V2_SPECS: readonly PbrV2SetSpec[] = [
     roughness: 0.42,
     procKind: "qilouSign",
     envIntensity: 0.72,
+    lazy: true,
+  },
+  // WP20.5a (+2m exact max under 93m ceiling, leaving +2m free for WP20.5b under 95m cap!)
+  {
+    id: "pbrV2_qilouInteriorAtlas",
+    baseName: null,
+    uScale: 1,
+    vScale: 1,
+    bumpLevel: 0,
+    metallic: 0.02,
+    roughness: 0.55,
+    procKind: "qilouInterior",
+    envIntensity: 0.5,
+    lazy: true,
+  },
+  {
+    id: "pbrV2_apronWearDecal",
+    baseName: null,
+    uScale: 1,
+    vScale: 1,
+    bumpLevel: 0,
+    metallic: 0.08,
+    roughness: 0.78,
+    procKind: "apronWear",
+    envIntensity: 0.4,
     lazy: true,
   },
 ];
@@ -752,6 +779,108 @@ export class PbrMaterialLibraryV2 {
       mat.emissiveColor = new Color3(0.20, 0.20, 0.20);
       mat.metallic = 0.05;
       mat.roughness = 0.42;
+      mat.backFaceCulling = true;
+    } else if (spec.procKind === "qilouInterior") {
+      // WP20.5a: Warm-lit active Taiwan arcade storefront interiors (6 bays, zero real trademarks!)
+      const W = 1024;
+      const H = 256;
+      const tex = new DynamicTexture("pbrV2_qilouInteriorAtlasTex", { width: W, height: H }, s, true);
+      const ctx = tex.getContext() as CanvasRenderingContext2D;
+      const bays: readonly { wall: string; counter: string; glow: string; accent: string; prop: string }[] = [
+        { wall: "#4B3520", counter: "#9A6B3F", glow: "#FDE68A", accent: "#B91C1C", prop: "便當" },
+        { wall: "#3A2C22", counter: "#6E4B2E", glow: "#FEF3C7", accent: "#1D4ED8", prop: "茶" },
+        { wall: "#333A42", counter: "#5A6572", glow: "#E0F2FE", accent: "#15803D", prop: "五金" },
+        { wall: "#E5ECEA", counter: "#CBD5E1", glow: "#DCFCE7", accent: "#D97706", prop: "藥" },
+        { wall: "#4A3624", counter: "#A37241", glow: "#FEF08A", accent: "#6D28D9", prop: "早" },
+        { wall: "#1F3B47", counter: "#38687A", glow: "#BAE6FD", accent: "#0E7490", prop: "飲" },
+      ];
+      const bw = W / 6;
+      bays.forEach((b, i) => {
+        const x0 = i * bw;
+        const g = ctx.createLinearGradient(x0, 0, x0, H);
+        g.addColorStop(0, b.glow);
+        g.addColorStop(0.55, b.wall);
+        g.addColorStop(1, "#181512");
+        ctx.fillStyle = g;
+        ctx.fillRect(x0, 0, bw, H);
+        // Pendant warm ceiling bulbs
+        for (const px of [x0 + bw * 0.28, x0 + bw * 0.72]) {
+          const rg = ctx.createRadialGradient(px, 34, 2, px, 34, 34);
+          rg.addColorStop(0, "rgba(255,250,220,0.98)");
+          rg.addColorStop(1, "rgba(255,220,140,0)");
+          ctx.fillStyle = rg;
+          ctx.fillRect(px - 36, 0, 72, 72);
+        }
+        // Rear shelf silhouettes & colorful product blocks
+        ctx.fillStyle = "rgba(25,18,12,0.55)";
+        for (let row = 0; row < 3; row++) {
+          const ry = 80 + row * 28;
+          ctx.fillRect(x0 + 16, ry, bw - 32, 6);
+          for (let k = 0; k < 5; k++) {
+            ctx.fillStyle = k % 2 === 0 ? b.accent : "rgba(245,235,210,0.72)";
+            ctx.fillRect(x0 + 20 + k * 26, ry - 16, 18, 16);
+          }
+          ctx.fillStyle = "rgba(25,18,12,0.55)";
+        }
+        // Foreground counter + warm lit display fascia
+        ctx.fillStyle = b.counter;
+        ctx.fillRect(x0 + 8, H * 0.66, bw - 16, H * 0.34);
+        ctx.fillStyle = b.accent;
+        ctx.fillRect(x0 + 8, H * 0.64, bw - 16, 10);
+        ctx.fillStyle = "rgba(255,255,255,0.85)";
+        ctx.font = "bold 24px 'Noto Sans TC',sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(b.prop, x0 + bw * 0.5, H * 0.84);
+      });
+      tex.update(false);
+      tex.gammaSpace = true;
+      mat.albedoTexture = tex;
+      mat.emissiveTexture = tex;
+      mat.emissiveColor = new Color3(0.95, 0.84, 0.62);
+      mat.metallic = 0.02;
+      mat.roughness = 0.55;
+      mat.backFaceCulling = false;
+    } else if (spec.procKind === "apronWear") {
+      // WP20.5a: Subtle tire-turn scuffs (left half) + cast-iron storm-drain grate (right half)
+      const W = 512;
+      const H = 256;
+      const tex = new DynamicTexture("pbrV2_apronWearDecalTex", { width: W, height: H }, s, false);
+      tex.hasAlpha = true;
+      const ctx = tex.getContext() as CanvasRenderingContext2D;
+      ctx.clearRect(0, 0, W, H);
+      // Left half: twin curved rubber tire-turn scuff marks + faint oil spot
+      for (const off of [0, 38]) {
+        ctx.strokeStyle = "rgba(18, 20, 24, 0.38)";
+        ctx.lineWidth = 14;
+        ctx.beginPath();
+        ctx.arc(100 + off * 0.2, 260, 175 - off, -Math.PI * 0.92, -Math.PI * 0.14);
+        ctx.stroke();
+      }
+      const oil = ctx.createRadialGradient(135, 130, 8, 135, 130, 52);
+      oil.addColorStop(0, "rgba(16, 18, 20, 0.42)");
+      oil.addColorStop(1, "rgba(16, 18, 20, 0)");
+      ctx.fillStyle = oil;
+      ctx.fillRect(70, 70, 130, 130);
+      // Right half: weathered Taiwan cast-iron storm-drain grate
+      ctx.fillStyle = "#3A4048";
+      ctx.fillRect(300, 56, 168, 144);
+      ctx.fillStyle = "#111418";
+      for (let gx = 0; gx < 6; gx++) {
+        ctx.fillRect(314 + gx * 24, 70, 14, 116);
+      }
+      ctx.strokeStyle = "#646E78";
+      ctx.lineWidth = 6;
+      ctx.strokeRect(303, 59, 162, 138);
+      tex.update(false);
+      tex.gammaSpace = true;
+      mat.albedoTexture = tex;
+      mat.opacityTexture = tex;
+      mat.useAlphaFromAlbedoTexture = true;
+      mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+      mat.metallic = 0.08;
+      mat.roughness = 0.80;
+      mat.zOffset = -3;
+      mat.zOffsetUnits = -3;
       mat.backFaceCulling = true;
     }
   }

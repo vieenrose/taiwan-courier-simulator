@@ -491,21 +491,17 @@ export async function createRenderPipeline(
     sun.direction.copyFrom(curAtmo.sunTravel);
 
     const clearSunInt = IS_LOW
-      ? 0.25 + day * 2.25
-      : 0.18 + day * 5.05;
-    const rainSunMul = Math.max(0.12, 1 - rain * 0.78 - mist * 0.20);
+      ? 0.25 + day * 3.15
+      : 0.20 + day * 6.95; // WP20.5a: ~1.38× 5600K East-Coast daylight lift (rain dims strictly for typhoon Still 4!)
+    const rainSunMul = Math.max(0.12, 1 - rain * 0.84 - mist * 0.22);
     const tunnelSunMul = 1 - tunnelBlend * 0.93; // stark dark-bore contrast inside 玉長隧道!
     const targetSunInt = clearSunInt * rainSunMul * tunnelSunMul;
 
-    // Phase 14 gate: slightly lower sky fill in clear daylight so shadows stay legible
-    // with CSM darkness raised into the 0.12-0.18 band (Phase-5 A/B contrast >2.5).
-    // In overcast rain, lift diffuse sky fill and soften CSM shadow darkness so canopies
-    // never cast razor-sharp pitch-black rectangles onto wet concrete/grass seams.
     const clearHemiInt = IS_LOW
-      ? 0.14 + day * 0.58
-      : 0.025 + day * 0.235;
+      ? 0.14 + day * 0.72
+      : 0.03 + day * 0.31;
     const tunnelHemiMul = 1 - tunnelBlend * 0.60;
-    const targetHemiInt = clearHemiInt * Math.max(0.35, 1 + rain * 0.45 - mist * 0.08) * tunnelHemiMul;
+    const targetHemiInt = clearHemiInt * Math.max(0.35, 1 + rain * 0.35 - mist * 0.08) * tunnelHemiMul;
 
     if (csm) {
       const rainShadowLift = Math.min(0.55, rain * 0.50 + mist * 0.16);
@@ -524,18 +520,18 @@ export async function createRenderPipeline(
       if (USE_ENV) scene.environmentIntensity += (targetEnvInt - scene.environmentIntensity) * 0.18;
     }
 
-    // Sun diffuse color shifts warm golden at dawn/dusk, crisp sunlit white-warm by day, cool silver-blue at night
-    const daySunCol = new Color3(1.0, 0.93, 0.82);
+    // WP20.5a: Warm 5600K daytime key sun balanced against crisp cool coastal sky fill
+    const daySunCol = new Color3(1.0, 0.96, 0.89);
     const duskSunCol = new Color3(1.0, 0.58, 0.30);
     const nightMoonCol = new Color3(0.45, 0.58, 0.84);
     const sCol = Color3.Lerp(nightMoonCol, daySunCol, day);
     Color3.LerpToRef(sCol, duskSunCol, twi * 0.72, sCol);
-    Color3.LerpToRef(sCol, new Color3(0.76, 0.82, 0.86), Math.min(0.68, rain * 0.55 + mist * 0.24), sCol);
+    Color3.LerpToRef(sCol, new Color3(0.70, 0.78, 0.84), Math.min(0.74, rain * 0.62 + mist * 0.26), sCol);
     sun.diffuse.copyFrom(sCol);
     sun.specular.copyFrom(sCol);
 
     // Hemispheric sky-fill & warm bounced ground color (prevents pitch-black back-lit cliffs & portals!)
-    const dayHemiCol = new Color3(0.62, 0.78, 0.96);
+    const dayHemiCol = new Color3(0.66, 0.82, 1.0);
     const nightHemiCol = new Color3(0.18, 0.28, 0.50);
     const hCol = Color3.Lerp(nightHemiCol, dayHemiCol, day);
     Color3.LerpToRef(hCol, new Color3(0.54, 0.59, 0.64), Math.min(0.66, rain * 0.55 + mist * 0.26), hCol);
@@ -552,13 +548,13 @@ export async function createRenderPipeline(
 
     // Fog color matches lower humid coastal sky horizon (rain + sea/mountain mist thickening)
     scene.fogColor.copyFrom(curAtmo.fogColor);
-    const baseFog = IS_LOW ? 0.00062 : 0.00050;
-    scene.fogDensity = baseFog * (1 + rain * 2.4 + mist * 1.65) * (1 - tunnelBlend * 0.45);
+    const baseFog = IS_LOW ? 0.00056 : 0.00044;
+    scene.fogDensity = baseFog * (1 + rain * 2.8 + mist * 1.75) * (1 - tunnelBlend * 0.45);
     scene.clearColor.set(curAtmo.horizonColor.r, curAtmo.horizonColor.g, curAtmo.horizonColor.b, 1);
 
-    // Slight camera exposure boost at night / in tunnel for ETS2 readable night driving
+    // Slight camera exposure lift in bright 5600K clear day; darker moody tone strictly during rain/typhoon!
     if (defaultPipeline) {
-      const targetExp = 1.05 + (1 - day) * 0.18 + tunnelBlend * 0.14 - rain * 0.04 - mist * 0.015;
+      const targetExp = 1.13 + (1 - day) * 0.16 + tunnelBlend * 0.14 - rain * 0.18 - mist * 0.03;
       defaultPipeline.imageProcessing.exposure = immediate
         ? targetExp
         : defaultPipeline.imageProcessing.exposure + (targetExp - defaultPipeline.imageProcessing.exposure) * 0.15;

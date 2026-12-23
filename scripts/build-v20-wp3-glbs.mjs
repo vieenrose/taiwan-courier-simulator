@@ -1558,17 +1558,47 @@ function buildFoliageBanyan() {
     addTube(root, FB, [[Math.cos(a) * 0.25, 1.2, Math.sin(a) * 0.25], [Math.cos(a) * 0.58, 0.5, Math.sin(a) * 0.58], [Math.cos(a) * 0.92, 0.0, Math.sin(a) * 0.92]], (t) => lerp(0.18, 0.09, t), 8, { col: bark });
     addTube(root, FB, [[Math.cos(a + 0.3) * 1.85, 4.3, Math.sin(a + 0.3) * 1.85], [Math.cos(a + 0.3) * 1.88, 2.2, Math.sin(a + 0.3) * 1.88], [Math.cos(a + 0.3) * 1.84, 0.15, Math.sin(a + 0.3) * 1.84]], 0.032, 7, { col: srgb("#6B5B46") });
   }
-  // 26 smaller organically overlapped curved leaf-spray cards w/ scalloped alpha edges & bright spherical normals
-  for (let i = 0; i < 26; i++) {
-    const ring = i < 9 ? 1.0 : i < 19 ? 2.05 : 0.42;
-    const h = i < 9 ? 5.5 + (i % 3) * 0.45 : i < 19 ? 4.65 + (i % 3) * 0.42 : 6.55;
-    const a = i * 2.39996;
-    const sc = 2.15 + (i % 3) * 0.28;
-    addCurvedLeafCard(root, [Math.cos(a) * ring, h, Math.sin(a) * ring], sc, sc * 0.90, -0.42 + (i % 4) * 0.24, a, (i % 2 ? 1 : -1) * 0.22, 0.45);
+  // WP20.5a: 4 nested volumetric hemispherical dome leaf-clusters (36 overlapping curved cards,
+  // smooth outward-transferred hemispherical vertex normals -> warm sunlit top, cool shaded underside!)
+  const domes = [
+    { c: [0.0, 6.2, 0.0], r: 2.35, n: 12, sz: 1.95 },
+    { c: [-1.45, 5.2, 0.65], r: 1.95, n: 9, sz: 1.80 },
+    { c: [1.55, 5.1, -0.55], r: 1.95, n: 9, sz: 1.80 },
+    { c: [0.15, 5.3, 1.45], r: 1.65, n: 6, sz: 1.70 },
+  ];
+  const golden = 2.3999632;
+  for (const d of domes) {
+    for (let i = 0; i < d.n; i++) {
+      const t = (i + 0.5) / d.n;
+      const elev = 0.08 + Math.acos(clamp(1 - t * 0.92, 0, 1)) * 0.85;
+      const az = i * golden + d.c[0];
+      const sr = Math.sin(elev) * d.r * 0.72;
+      const cx = d.c[0] + Math.cos(az) * sr;
+      const cy = d.c[1] + Math.cos(elev) * d.r * 0.56 - 0.15;
+      const cz = d.c[2] + Math.sin(az) * sr;
+      const pitch = -0.35 - elev * 0.35;
+      const roll = ((i % 2) ? 1 : -1) * 0.24;
+      addCurvedLeafCard(root, [cx, cy, cz], d.sz, d.sz * 0.92, pitch, az, roll, 0.48);
+    }
   }
   for (const [k, pr] of root.prims.entries()) {
-    // Use bright neutral-warm AO multiplier (0.72..1.05) — NEVER multiply green albedo texture by dark linear green!
-    if (k.startsWith(FA)) applySphericalNormals(pr, [0, 5.2, 0], 3.7, [0.72, 0.78, 0.70], [1.04, 1.08, 0.98]);
+    if (k.startsWith(FA)) {
+      for (let i = 0; i < pr.vcount; i++) {
+        const px = pr.pos[i * 3];
+        const py = pr.pos[i * 3 + 1] - 5.2;
+        const pz = pr.pos[i * 3 + 2];
+        const len = Math.hypot(px, py * 1.15, pz) || 1;
+        const n = norm([px / len, clamp(py / len + 0.42, -0.3, 1.0), pz / len]);
+        pr.nrm[i * 3] = n[0]; pr.nrm[i * 3 + 1] = n[1]; pr.nrm[i * 3 + 2] = n[2];
+        const h01 = clamp((py + 1.6) / 3.6, 0, 1);
+        const r01 = clamp(Math.hypot(px, pz) / 3.8, 0, 1);
+        const ao = 0.58 + h01 * 0.34 + r01 * 0.16;
+        const c = lerp3([0.66, 0.78, 0.74], [1.06, 1.10, 0.92], h01);
+        pr.col[i * 4] = c[0] * ao;
+        pr.col[i * 4 + 1] = c[1] * ao;
+        pr.col[i * 4 + 2] = c[2] * ao;
+      }
+    }
   }
   return exportGlb("foliage_banyan.glb", root);
 }

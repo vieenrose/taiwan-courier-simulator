@@ -50,6 +50,7 @@ const REQUIRED_ARCH_GLBS = [
   "fugang_coldchain_pier.glb",
   "taitung_carp_hill_rail.glb",
   "guanshan_granary_compound.glb",
+  "taroko_cliff_face.glb",
 ];
 const REQUIRED_WP3_GLBS = [
   "fleet_t0_scooter.glb",
@@ -135,8 +136,8 @@ const modelsV2Bytes = dirSizeBytes(resolve(ROOT, "public/assets/models-v2"));
 const decodersBytes = dirSizeBytes(resolve(ROOT, "public/assets/decoders"));
 const newV2Bytes = pbrV2Bytes + modelsV2Bytes + decodersBytes;
 check(
-  "G0 new public/assets/{pbr-v2,models-v2,decoders} <= 19.5 MB",
-  newV2Bytes > 0 && newV2Bytes <= 19.5 * 1024 * 1024,
+  "G0 new public/assets/{pbr-v2,models-v2,decoders} <= 17.5 MB",
+  newV2Bytes > 0 && newV2Bytes <= 17.5 * 1024 * 1024,
   `${(newV2Bytes / 1048576).toFixed(2)} MB (pbr=${(pbrV2Bytes / 1048576).toFixed(2)} models=${(modelsV2Bytes / 1048576).toFixed(2)} dec=${(decodersBytes / 1024).toFixed(1)}KB)`,
 );
 check("G0 CC0_MANIFEST.json present", existsSync(resolve(ROOT, "public/assets/models-v2/CC0_MANIFEST.json")));
@@ -343,13 +344,20 @@ try {
     t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = anc.yaw;
     t.truck.tractorRoot.position.set(vx, vy, vz);
     t.truck.tractorRoot.rotation.set(0, anc.yaw, 0);
-    // Pull slightly further seaward & right so no utility pole enters left frame edge and Fresnel water shines!
-    t.setCamOverride(anc.x - fx * 18.5 - rx * 5.2, anc.y + 6.4, anc.z - fz * 18.5 - rz * 5.2, anc.x - rx * 6.2 + fx * 2.0, anc.y + 2.2, anc.z - rz * 6.2 + fz * 2.0, 0.96);
+    // WP20.5-C: Wider seaward coastal angle framing 35–45% open shimmering Fresnel harbor water + distant breakwater + ferry + T2B reefer!
+    t.setCamOverride(anc.x - fx * 22.0 - rx * 8.5, anc.y + 6.2, anc.z - fz * 22.0 - rz * 8.5, anc.x - rx * 14.5 + fx * 3.0, anc.y + 1.6, anc.z - rz * 14.5 + fz * 3.0, 0.98);
   })()`);
   const waterBefore = await ev(`window.__tts.courier.m10.v20Audit()?.water`);
   await ev(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))`);
   const waterAfter = await ev(`window.__tts.courier.m10.v20Audit()?.water`);
   check("G2 Dynamic Fresnel harbor water active & scrolling", Boolean(waterBefore?.dualNormal && waterAfter?.enabled && (waterAfter.scrollA[0] !== waterBefore.scrollA[0] || waterAfter.scrollB[0] !== waterBefore.scrollB[0])));
+  const bwInfo = await ev(`(() => {
+    const s = window.__tts.scene;
+    const hw = s.getMeshByName('m10_fg_harborWater');
+    const tb = s.getMeshByName('m10_fg_tidalWaterline');
+    return { waterWidth: hw ? Math.round(hw.getBoundingInfo().boundingBox.extendSize.x * 2) : 0, tidalOk: Boolean(tb && tb.isEnabled(true)) };
+  })()`);
+  check("G5 Fugang open basin water (>=120m) & wet tidal waterline", bwInfo.waterWidth >= 120 && bwInfo.tidalOk, JSON.stringify(bwInfo));
   await shot("v20-fugang-harbor-ferry-reefer-medium.jpg", 1100);
 
   // -------------------------------------------------------------------------
@@ -553,13 +561,13 @@ try {
 
   const peakDraws = Math.max(...shotMetrics.map((m) => m.draws));
   const maxMats = Math.max(...shotMetrics.map((m) => m.mats));
-  check("G1 Target peakDraws <= 380 (hard < 450)", peakDraws <= 380, `peak=${peakDraws}d`);
-  check("G1 Target maxMaterials <= 91 (WP20.4 +0 net new, hard <= 95)", maxMats <= 91, `max=${maxMats}m`);
+  check("G1 Target peakDraws <= 370 (WP20.5a ceiling, hard < 450)", peakDraws <= 370, `peak=${peakDraws}d`);
+  check("G1 Target maxMaterials <= 93 (WP20.5a +2m max, hard <= 95)", maxMats <= 93, `max=${maxMats}m`);
   check("G1 Zero pageErrors / console errors", pageErrors.length === 0, pageErrors.slice(0, 3).join("; "));
   check("G1 Zero HTTP 404s", http404s.length === 0, http404s.slice(0, 3).join("; "));
   check("G1 Zero runtime CDN / external network fetches", externalRequests.length === 0, externalRequests.slice(0, 3).join("; "));
 
-  writeFileSync("/tmp/v20-wp4-metrics.json", JSON.stringify({
+  writeFileSync("/tmp/v20-wp5a-metrics.json", JSON.stringify({
     version: PKG_JSON.version,
     protectedSha256MatchCount: hashMatch,
     pbrV2MB: Number((pbrV2Bytes / 1048576).toFixed(2)),

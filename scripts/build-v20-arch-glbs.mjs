@@ -2168,39 +2168,32 @@ function buildGranary() {
   };
   door(-3.08);
   door(0.02);
-  // Beveled raised concrete 曬穀場 drying pad (+0.015 m) with tarred seams
-  boxAt(a, CP, -4.6, -0.065, -11.2, 4.6, 0.015, -2.6, { bevel: 0.02, segs: 1, col: hex("#CEC8BB"), skip: { ny: true }, mpt: 4.6 });
-  // Woven green tarp (flat ring + rolled/folded edges) and sculpted raked rice mounds
-  const TX = 3.9, TZ0 = -10.5, TZ1 = -3.3, RX = 3.25, RZ0 = -9.85, RZ1 = -3.95, TY = 0.03;
-  {
-    const gg = a.group(10);
-    const tc = PAL.tarp;
-    qf(a, VP, [-TX, TY, TZ0], [TX, TY, TZ0], [TX, TY, RZ0], [-TX, TY, RZ0], [0, 1, 0], tc, gg);
-    qf(a, VP, [-TX, TY, RZ1], [TX, TY, RZ1], [TX, TY, TZ1], [-TX, TY, TZ1], [0, 1, 0], tc, gg);
-    qf(a, VP, [-TX, TY, RZ0], [-RX, TY, RZ0], [-RX, TY, RZ1], [-TX, TY, RZ1], [0, 1, 0], tc, gg);
-    qf(a, VP, [RX, TY, RZ0], [TX, TY, RZ0], [TX, TY, RZ1], [RX, TY, RZ1], [0, 1, 0], tc, gg);
-    const edge = roundRectPath(2 * TX, TZ1 - TZ0, 0.3, 3).map(([u, v]) => [u, TY + 0.035, (TZ0 + TZ1) / 2 + v]);
-    edge.push(edge[0]);
-    tube(a, VP, edge, 0.045, 6, { col: hex("#2A6438") });
-    for (const [x0, z0, x1, z1] of [[-3.6, -10.2, -2.2, -10.35], [1.5, -3.55, 3.4, -3.62], [-3.75, -6.0, -3.62, -8.2]]) {
-      tube(a, VP, [[x0, TY + 0.01, z0], [(x0 + x1) / 2, TY + 0.03, (z0 + z1) / 2], [x1, TY + 0.01, z1]], 0.03, 5, { col: hex("#357A46") });
-    }
-  }
+  // WP20.5a: Flat weathered concrete 曬穀場 drying courtyard (+0.015 m) with matte raked golden
+  // paddy-grain bed (pbrV2_gravelShoulder micro-grain normal, ZERO glossy plastic wave pillow!)
+  // framed cleanly by beveled weathered timber border planks.
+  boxAt(a, CP, -4.6, -0.065, -11.2, 4.6, 0.015, -2.6, { bevel: 0.02, segs: 1, col: hex("#CFC9BC"), skip: { ny: true }, mpt: 4.0 });
+  const TX = 3.9, TZ0 = -10.5, TZ1 = -3.3, TY = 0.02;
+  // Beveled weathered timber retaining border planks around all 4 edges (replaces green tube tarp!)
+  const pw = 0.16, ph = 0.095, tc = hex("#76583A");
+  boxAt(a, VP, -TX - pw, TY, TZ0 - pw, TX + pw, TY + ph, TZ0, { bevel: 0.014, segs: 1, col: tc });
+  boxAt(a, VP, -TX - pw, TY, TZ1, TX + pw, TY + ph, TZ1 + pw, { bevel: 0.014, segs: 1, col: tc });
+  boxAt(a, VP, -TX - pw, TY, TZ0, -TX, TY + ph, TZ1, { bevel: 0.014, segs: 1, col: tc });
+  boxAt(a, VP, TX, TY, TZ0, TX + pw, TY + ph, TZ1, { bevel: 0.014, segs: 1, col: tc });
+  // Low-profile flat raked golden-ochre paddy grain surface (matte roughness >= 0.85 via GV!)
   heightGrid(
-    a, -RX, RZ0, RX, RZ1, 30, 26,
+    a, -TX + 0.02, TZ0 + 0.02, TX - 0.02, TZ1 - 0.02, 26, 22,
     (x, z) => {
-      const dx = (RX - Math.abs(x)) / 0.7, dz = Math.min(z - RZ0, RZ1 - z) / 0.7;
-      const m = smooth01(0, 1, Math.min(dx, dz));
-      const ripple = 0.030 * Math.sin((z * Math.PI * 2) / 0.30 + Math.sin(x * 0.9) * 0.8);
-      const mound = 0.16 + 0.04 * Math.cos(x * 0.8) * Math.cos(z * 0.9);
-      return TY + 0.004 + m * (mound + ripple * m + fbm(x * 1.3, z * 1.3, 51, 2) * 0.016);
+      const rake = 0.010 * Math.sin((z * Math.PI * 2) / 0.24) + 0.004 * fbm(x * 2.1, z * 2.1, 71, 2);
+      const edgeFade = smooth01(0, 0.35, Math.min(TX - Math.abs(x), z - TZ0, TZ1 - z));
+      return TY + 0.022 + edgeFade * (0.016 + rake);
     },
-    () => VP,
+    () => GV,
     (p) => {
-      const t = 0.5 + 0.5 * Math.sin((p[2] * Math.PI * 2) / 0.30 + Math.sin(p[0] * 0.9) * 0.8);
-      return lerp3(PAL.rice, PAL.riceLight, t * 0.95);
+      const t = 0.5 + 0.5 * Math.sin((p[2] * Math.PI * 2) / 0.24);
+      const grain = fbm(p[0] * 3.5, p[2] * 3.5, 93, 2) * 0.14;
+      return lerp3(hex("#B88830"), hex("#DFB44F"), clamp(t * 0.72 + grain, 0, 1));
     },
-    { smooth: 70 },
+    { smooth: 55, mpt: 1.4 },
   );
   // Wooden rake & burlap rice sacks
   beam(a, VP, [3.6, 0.06, -2.9], [2.0, 1.25, -2.75], 0.035, 0.035, { col: hex("#B8925E") });
@@ -2333,6 +2326,45 @@ function buildJupiLocker() {
 }
 
 // ===========================================================================
+// 8. taroko_cliff_face.glb — WP20.5a sculpted East-Taiwan marble-granite gorge cliff
+//    (shared `pbrV2_rockCliff` strata + `pbrV2_grassSlope` mossy crown cap, <= 450 KB)
+// ===========================================================================
+function buildTarokoCliff() {
+  const a = new Asm("taroko_cliff_face", {
+    ao: { dist: 2.2, strength: 1.0, soffit: 0.5 },
+    meta: { frontFacing: "+X", usage: "Taroko / Ta30 roadside cut-slope rock face" },
+  });
+  // Sculpted stratified cliff wall (length Z = 18 m, height Y = 11.5 m, depth X = 7 m)
+  heightGrid(
+    a, -3.5, -9.0, 3.5, 9.0, 22, 34,
+    (x, z) => {
+      // Slope steeply from back crest (x=-3.5 -> y~10.8) down to road ditch toe (x=+3.5 -> y~-0.6)
+      const u = (x + 3.5) / 7.0; // 0 = crest, 1 = road toe
+      const drop = Math.pow(u, 0.72) * 11.2;
+      const ledge = 0.65 * Math.sin(u * Math.PI * 5.2 + fbm(x * 0.25, z * 0.22, 17, 2) * 2.2);
+      const crag = 1.45 * fbm(x * 0.35, z * 0.24, 31, 3);
+      const sideTaper = smooth01(0, 1.8, 9.0 - Math.abs(z));
+      return -0.6 + (11.2 - drop + ledge + crag - 0.55) * (0.28 + 0.72 * sideTaper);
+    },
+    (p) => (p[1] > 7.8 ? GS : RK),
+    (p, n) => {
+      if (p[1] > 7.8 || n[1] > 0.72) {
+        return lerp3(hex("#4B6638"), hex("#6F8A4D"), fbm(p[0] * 0.5, p[2] * 0.4, 81, 2));
+      }
+      // East-Taiwan Taroko pale grey-ivory marble-granite strata bands
+      const strata = 0.5 + 0.5 * Math.sin(p[1] * 1.15 + fbm(p[0] * 0.3, p[2] * 0.25, 43, 2) * 2.6);
+      const shade = 0.84 + 0.24 * fbm(p[0] * 0.8, p[2] * 0.7, 19, 2);
+      const col = lerp3(hex("#9AA0A2"), hex("#DDDAD2"), strata * 0.78);
+      return [col[0] * shade, col[1] * shade, col[2] * shade];
+    },
+    { smooth: 42, mpt: 4.0 },
+  );
+  // Vegetated roadside concrete drainage ditch curb strip at base toe
+  boxAt(a, CP, 3.05, -0.5, -8.8, 3.85, 0.25, 8.8, { bevel: 0.04, segs: 1, col: hex("#9EA4A8"), mpt: 3.0 });
+  return a;
+}
+
+// ===========================================================================
 // Main
 // ===========================================================================
 const BUILDERS = {
@@ -2343,6 +2375,7 @@ const BUILDERS = {
   taitung_carp_hill_rail: buildCarpHillRail,
   guanshan_granary_compound: buildGranary,
   jupi_locker_bank: buildJupiLocker,
+  taroko_cliff_face: buildTarokoCliff,
 };
 
 const onlyArg = process.argv.indexOf("--only");

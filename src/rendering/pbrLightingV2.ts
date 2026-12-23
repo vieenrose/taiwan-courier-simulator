@@ -94,12 +94,12 @@ export function computeV2EnvironmentIntensity(
   rainIntensity: number,
   tunnelFactor = 0,
 ): number {
-  // Calibrated PBR IBL: day ~0.68 (keeps directional cast shadows crisp!), dusk ~0.58, night/typhoon ~0.35
-  const baseDay = 0.34 + dayFactor * 0.36;
+  // WP20.5a: 5600K sun-drenched East-Taiwan daytime IBL (~0.82 clear day) while preserving typhoon storm gloom
+  const baseDay = 0.34 + dayFactor * 0.48;
   const duskBoost = twilightFactor * 0.08 * (1 - dayFactor * 0.5);
-  const rainDim = 1 - Math.min(0.45, rainIntensity * 0.45);
+  const rainDim = 1 - Math.min(0.55, rainIntensity * 0.55);
   const tunnelDim = 1 - Math.min(0.68, tunnelFactor * 0.68);
-  return Math.max(0.24, Math.min(0.85, (baseDay + duskBoost) * rainDim * tunnelDim));
+  return Math.max(0.24, Math.min(0.88, (baseDay + duskBoost) * rainDim * tunnelDim));
 }
 
 /**

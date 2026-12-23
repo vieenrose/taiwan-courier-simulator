@@ -115,20 +115,21 @@ export class HarborWaterV2 {
     this.bumpB.vScale = 13;
 
     const m = new PBRMaterial("pbrV2_harborWaterFresnel", scene);
-    m.albedoColor = new Color3(0.012, 0.062, 0.078);
+    // WP20.5a: Rich Pacific coastal teal + high grazing IBL Fresnel + crisp scrolling dual-normal chop
+    m.albedoColor = new Color3(0.018, 0.115, 0.165);
     m.metallic = 0.0;
-    m.roughness = 0.1;
-    m.environmentIntensity = 1.15;
-    m.directIntensity = 1.3;
+    m.roughness = 0.085;
+    m.environmentIntensity = 1.42;
+    m.directIntensity = 1.45;
     m.bumpTexture = this.bumpA;
-    m.bumpTexture.level = 0.65;
+    m.bumpTexture.level = 0.92;
     m.invertNormalMapY = true;
     m.clearCoat.isEnabled = true;
     m.clearCoat.intensity = 1.0;
-    m.clearCoat.roughness = 0.035;
+    m.clearCoat.roughness = 0.03;
     m.clearCoat.indexOfRefraction = 1.33;
     m.clearCoat.bumpTexture = this.bumpB;
-    m.clearCoat.bumpTexture.level = 0.55;
+    m.clearCoat.bumpTexture.level = 0.78;
     m.useRadianceOcclusion = false;
     m.useHorizonOcclusion = true;
     m.maxSimultaneousLights = 4;

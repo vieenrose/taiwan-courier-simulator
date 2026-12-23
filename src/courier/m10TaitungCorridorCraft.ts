@@ -367,16 +367,59 @@ export class M10TaitungCorridorCraft {
   }
 
   private makeSign(name: string, tile: SignTileId, w: number, h: number, parent: TransformNode, x: number, y: number, z: number, rotY = 0): Mesh {
-    const board = MeshBuilder.CreateBox(name, { width: w, height: h, depth: 0.16 }, this.scene);
+    const holder = new TransformNode(`${name}_holder`, this.scene);
+    holder.position.set(x, y, z);
+    holder.rotation.y = rotY;
+    holder.parent = parent;
+    const board = MeshBuilder.CreateBox(name, { width: w, height: h, depth: 0.14 }, this.scene);
     applyUvTile(board, tile);
-    board.position.set(x, y, z);
-    board.rotation.y = rotY;
     board.material = this.ensureSignAtlasMat();
     board.isPickable = false;
     board.receiveShadows = true;
-    board.parent = parent;
+    board.parent = holder;
     registerShadowCasterV2(this.scene, board);
+    // WP20.5-H: Beveled dark-steel perimeter frame & rear mounting brackets (+0 extra materials!)
+    const f = 0.085;
+    const fd = 0.20;
+    const fParts: Mesh[] = [
+      box(this.scene, `${name}_ft`, w + f * 2, f, fd, 0, h * 0.5 + f * 0.5, 0),
+      box(this.scene, `${name}_fb`, w + f * 2, f, fd, 0, -h * 0.5 - f * 0.5, 0),
+      box(this.scene, `${name}_fl`, f, h, fd, -w * 0.5 - f * 0.5, 0, 0),
+      box(this.scene, `${name}_fr`, f, h, fd, w * 0.5 + f * 0.5, 0, 0),
+      box(this.scene, `${name}_brL`, 0.12, 0.12, 0.34, -w * 0.32, 0, 0.20),
+      box(this.scene, `${name}_brR`, 0.12, 0.12, 0.34, w * 0.32, 0, 0.20),
+    ];
+    mergePbrParts(fParts, `${name}_frame`, this.pbr.get("pbrV2_weatheredSteel"), holder, 1.8, this.scene, true, true);
     return board;
+  }
+
+  /** WP20.5-I: Subtle tire-turn scuff & cast-iron storm-drain wear decals (zOffset = -3, below contact AO -4!). */
+  private placeApronWearDecals(prefix: string, parent: TransformNode, topY: number, spots: readonly { x: number; z: number; w: number; d: number; rotY?: number; drain?: boolean }[]): Mesh {
+    const mat = this.pbr.get("pbrV2_apronWearDecal");
+    const parts: Mesh[] = spots.map((sp, i) => {
+      const m = MeshBuilder.CreateGround(`${prefix}_wear_${i}`, { width: sp.w, height: sp.d }, this.scene);
+      m.position.set(sp.x, topY + 0.009, sp.z);
+      m.rotation.y = sp.rotY ?? 0;
+      const u0 = sp.drain ? 0.54 : 0.01;
+      const u1 = sp.drain ? 0.96 : 0.49;
+      const uvs = m.getVerticesData("uv");
+      if (uvs) {
+        const out = new Float32Array(uvs.length);
+        for (let k = 0; k < uvs.length; k += 2) {
+          out[k] = u0 + uvs[k]! * (u1 - u0);
+          out[k + 1] = uvs[k + 1]!;
+        }
+        m.setVerticesData("uv", out);
+      }
+      return m;
+    });
+    const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+    merged.name = `${prefix}_wearDecals`;
+    merged.material = mat;
+    merged.parent = parent;
+    merged.isPickable = false;
+    merged.receiveShadows = true;
+    return merged;
   }
 
   // -------------------------------------------------------------------------
@@ -525,8 +568,14 @@ export class M10TaitungCorridorCraft {
       const skirt = box(this.scene, "m10_gs_skirt", 28.5, 2.2, 32.5, -1.5, -1.22, 0);
       mergePbrParts([skirt], "m10_gs_concrete", pbr.get("pbrV2_concretePier"), node, 5.5, this.scene, true, true);
 
-      // 3. Physical beveled curb ring + 2.5 m terrain-sampled gravel transition skirt
+      // 3. WP20.5-B: Full closed beveled curb ring + wider 4.2 m outward gravel-grass transition skirt
+      //    closing the right-hand asphalt-to-hillside seam cleanly!
       this.apronEdges(world, "m10_gs", node, { x: a.x, y: baseY, z: a.z, yaw: a.yaw }, -15.5, 12.5, -16, 16, TOP);
+      this.placeApronWearDecals("m10_gs", node, TOP, [
+        { x: 1.5, z: -5.5, w: 4.8, d: 3.4, rotY: 0.25 },
+        { x: -3.2, z: -8.6, w: 1.1, d: 0.9, drain: true },
+        { x: 6.8, z: -9.2, w: 1.1, d: 0.9, drain: true },
+      ]);
 
       // 4. Painted yellow bay lines (+0.008 m decal tier)
       this.paintedLines("m10_gs_bayLines", node, TOP, "#FACC15", [
@@ -712,6 +761,12 @@ export class M10TaitungCorridorCraft {
       const frame: ZoneFrame = { x: a.x, y: baseY, z: a.z, yaw: a.yaw };
       this.apronEdges(world, "m10_tt", node, frame, -23, 23, -18, 18, TOP);
       buildCurbRing(this.scene, "m10_tt_lockerCurb", node, -17.3, -7.7, -11.8, -6.6, TOP + 0.03, { height: 0.12, width: 0.22 });
+      this.placeApronWearDecals("m10_tt", node, TOP, [
+        { x: -4.2, z: -4.5, w: 5.5, d: 3.8, rotY: -0.3 },
+        { x: 6.5, z: -2.0, w: 5.2, d: 3.4, rotY: 0.5 },
+        { x: -11.5, z: -2.8, w: 1.2, d: 0.95, drain: true },
+        { x: 11.2, z: -6.4, w: 1.2, d: 0.95, drain: true },
+      ]);
 
       // 4. Four safe-parody carrier depots — ONE thin-instanced `carrier_depot_bay.glb` (fascia tinted per carrier)
       const depots: readonly { x: number; trim: string; sign: SignTileId }[] = [
@@ -782,11 +837,13 @@ export class M10TaitungCorridorCraft {
     return anc;
   }
 
-  /** Build & position Zone 4: `富岡漁港 (伽藍漁港)` pier, lofted ferry `.glb`, cold-chain pier `.glb`, Fresnel water & catenary shore cable. */
+  /** Build & position Zone 4: `富岡漁港 (伽藍漁港)` open seaward marine basin, breakwater, ferry `.glb`, tidal waterline & shore cable. */
   stageFugangHarborZone(world: World, edgeId = "e_ta11_dulan_fugang", frac = 0.80): M10ZoneAnchor | null {
-    const a = this.sampleAnchor(world, edgeId, frac, 22.0);
+    // WP20.5-C: Place seaward EAST of 台11線 coastal bluff (`latOffset = -118.0`, `baseY = 1.8`)
+    // where terrainField is open ocean (< -0.7 m) -> wide 35–45% open Fresnel harbor basin, ZERO canyon wall or bluff clipping!
+    const a = this.sampleAnchor(world, edgeId, frac, -118.0);
     if (!a) return null;
-    const baseY = a.y + 0.65;
+    const baseY = 1.8;
     let anc = this.anchors.get("fugang_harbor");
     if (!anc) {
       const node = new TransformNode("m10_zone_fugang_harbor", this.scene);
@@ -799,20 +856,39 @@ export class M10TaitungCorridorCraft {
       const pier = box(this.scene, "m10_fg_pier", 26, 0.30, 34, 0, 0.01, 0);
       mergePbrParts([pier], "m10_fugang_craft", pbr.get("pbrV2_concretePier"), node, 5.2, this.scene, false, true);
 
-      // 2. Concrete seawall skirt + breakwater beacon base
+      // 2. Concrete seawall skirt + low distant seaward breakwater (moved ~88 m seaward!) + beacon + tetrapods
       const skirt = box(this.scene, "m10_fg_skirt", 26.6, 3.0, 34.6, 0, -1.62, 0);
-      const bBase = MeshBuilder.CreateCylinder("m10_fg_beaconBase", { diameter: 1.65, height: 5.2, tessellation: 12 }, this.scene);
-      bBase.position.set(-11.2, 2.7, 14.5);
-      mergePbrParts([skirt, bBase], "m10_fg_seawall", pbr.get("pbrV2_concreteWall"), node, 4.5, this.scene, true, true);
+      const bBase = MeshBuilder.CreateCylinder("m10_fg_beaconBase", { diameter: 1.65, height: 4.8, tessellation: 12 }, this.scene);
+      bBase.position.set(-88.0, 2.5, 18.0);
+      const breakwater = box(this.scene, "m10_fg_breakwater", 4.8, 2.8, 118.0, -88.0, -0.35, 0);
+      const bwCap = box(this.scene, "m10_fg_bwCap", 5.6, 0.45, 118.4, -88.0, 1.25, 0);
+      mergePbrParts([skirt, bBase, breakwater, bwCap], "m10_fg_seawall", pbr.get("pbrV2_concreteWall"), node, 4.8, this.scene, true, true);
+
+      // WP20.5-C: 0.45 m darkened wet-concrete / marine-algae tidal waterline band along lower pier face below bullrail!
+      const tidalBand = vtx(box(this.scene, "m10_fg_tidalBand", 0.14, 0.56, 34.7, -13.34, -0.44, 0), "#3B4A42");
+      mergePbrParts([tidalBand], "m10_fg_tidalWaterline", pbr.get("pbrV2_concreteWall"), node, 3.0, this.scene, false, true);
+
+      // Closed beveled concrete curbs along non-water rear/right pier edges (skirt clamped to sea bed!)
+      buildCurbRing(this.scene, "m10_fg_curbRing", node, -13, 13, -17, 17, 0.16, { sides: { w: false } });
+      this.placeApronWearDecals("m10_fg", node, 0.16, [
+        { x: -3.2, z: -3.5, w: 4.8, d: 3.2, rotY: 0.18 },
+        { x: -6.8, z: 4.5, w: 1.2, d: 0.95, drain: true },
+        { x: 1.4, z: -8.2, w: 1.2, d: 0.95, drain: true },
+      ]);
 
       const accentParts: Mesh[] = [];
-      const bTop = vtx(MeshBuilder.CreateCylinder("m10_fg_beaconTop", { diameter: 1.78, height: 1.8, tessellation: 12 }, this.scene), "#DC2626");
-      bTop.position.set(-11.2, 5.8, 14.5);
+      const bTop = vtx(MeshBuilder.CreateCylinder("m10_fg_beaconTop", { diameter: 1.78, height: 1.6, tessellation: 12 }, this.scene), "#DC2626");
+      bTop.position.set(-88.0, 5.5, 18.0);
       accentParts.push(bTop);
+      // Simplified concrete tetrapod blocks clustered along seaward breakwater flank
+      for (let ti = 0; ti < 10; ti++) {
+        const tz = -34 + ti * 8.2;
+        accentParts.push(vtx(box(this.scene, `m10_fg_tp_${ti}`, 2.1, 1.35, 2.1, -84.2, -0.08, tz, 0.15, ti * 0.7, 0.12), "#8D9396"));
+      }
       mergeParts(accentParts, "m10_fg_accents", solidMat, node, { receiveShadows: true, castShadows: true, scene: this.scene });
 
-      // 3. Dynamic dual-normal Fresnel PBR harbor water (replaces the flat cyan slot)
-      this.harborWater = HarborWaterV2.forScene(this.scene).createPlane("m10_fg_harborWater", node, -64, -13.3, -46, 46, -0.71);
+      // 3. Wide open dynamic dual-normal Fresnel PBR harbor basin water (-165..-13.1 m -> open coastal horizon!)
+      this.harborWater = HarborWaterV2.forScene(this.scene).createPlane("m10_fg_harborWater", node, -165, -13.1, -110, 110, -0.71);
 
       // 4. Corrugated cold-storage warehouse, bullnose curb, T-head bollards, NEMA-4X cabinet, gangway
       this.mountArch("m10_fg_coldchainGlb", "assets/models-v2/fugang_coldchain_pier.glb", node, [0, 0, 0]);
@@ -971,7 +1047,7 @@ export class M10TaitungCorridorCraft {
       ["e_ta9_chishang_guanshan", 0.35, 17.5, 28],
       ["e_ta9_guanshan_taitung",  0.30, -18.5, 28],
       ["e_conn_south_taitung",    0.88, 16.0, 36],
-      ["e_ta11_dulan_fugang",     0.80, 22.0, 30],
+      ["e_ta11_dulan_fugang",     0.80, -118.0, 30],
       ["e_ta30_east_descent",     0.04, 8.5, 11],
     ];
     for (const [edgeId, frac, lat, r] of specs) {
@@ -998,7 +1074,7 @@ export class M10TaitungCorridorCraft {
     const specs: readonly [string, number, number, number][] = [
       ["e_ta9_chishang_guanshan", 0.35, 17.5, 24],
       ["e_conn_south_taitung",    0.88, 16.0, 34],
-      ["e_ta11_dulan_fugang",     0.80, 22.0, 26],
+      ["e_ta11_dulan_fugang",     0.80, -118.0, 26],
     ];
     for (const [edgeId, frac, lat, r] of specs) {
       const a = this.sampleAnchor(world, edgeId, frac, lat);

@@ -332,11 +332,16 @@ export class V20Wp3AssetsManager {
     const bambooSpots: ThinPlacement[] = [
       [-7.8, 10], [-8.2, 20], [-9.0, 42], [9.0, 16],
     ].map(([lx, lz], i) => ({ position: [lx, gy(lx, lz) - 0.10, lz], rotationY: i * 1.7 }));
+    // WP20.5-E: Sculpted Taroko / East-Taiwan marble-granite gorge cliff faces along left cut-slope!
+    const cliffSpots: ThinPlacement[] = [
+      [-13.4, 12], [-13.8, 29], [-14.2, 46],
+    ].map(([lx, lz], i) => ({ position: [lx, Math.min(0.2, gy(lx, lz)) - 0.8, lz], rotationY: (i % 2 ? 0.08 : -0.06), scaling: [1.0, 1.05 + (i % 2) * 0.15, 1.02] }));
 
     await Promise.all([
       this.mountThin("wp3_foliage_banyan", "foliage_banyan.glb", this.foliageRoot, banyanSpots, true),
       this.mountThin("wp3_foliage_palm", "foliage_coconut_palm.glb", this.foliageRoot, palmSpots, true),
       this.mountThin("wp3_foliage_bamboo", "foliage_bamboo_clump.glb", this.foliageRoot, bambooSpots, true),
+      this.mountThin("wp5_taroko_cliff", "taroko_cliff_face.glb", this.foliageRoot, cliffSpots, true),
     ]);
   }
 
@@ -448,14 +453,19 @@ export class V20Wp3AssetsManager {
     };
   }
 
-  /** Shared vertical generic Taiwan shop signboard overlay on `m10_qilouStreetRow` (`pbrV2_qilouSignAtlas`, 1 draw!). */
+  /** Shared vertical generic Taiwan shop signboard overlay + beveled steel frames + warm-lit interiors on `m10_qilouStreetRow`! */
   buildQilouSignboardRow(parent: TransformNode): Mesh {
     const existing = parent.getChildMeshes(false).find((m) => m.name === "m10_qr_paintedSigns") as Mesh | undefined;
     if (existing) return existing;
     const pbr = PbrMaterialLibraryV2.forScene(this.scene);
     const mat = pbr.get("pbrV2_qilouSignAtlas");
+    const steelMat = pbr.get("pbrV2_weatheredSteel");
+    const intMat = pbr.get("pbrV2_qilouInteriorAtlas");
+    const grassMat = pbr.get("pbrV2_grassSlope");
     const zs = [-11.5, -6.9, -2.3, 2.3, 6.9, 11.5];
     const parts: Mesh[] = [];
+    const frameParts: Mesh[] = [];
+    const intParts: Mesh[] = [];
     zs.forEach((zc, i) => {
       const u0 = i / 6 + 0.004;
       const u1 = (i + 1) / 6 - 0.004;
@@ -471,6 +481,35 @@ export class V20Wp3AssetsManager {
         board.setVerticesData("uv", out);
       }
       parts.push(board);
+      // WP20.5-H: Beveled metallic perimeter frame & wall mounting brackets (merged into 1 draw!)
+      const ft = MeshBuilder.CreateBox(`m10_qr_sfT_${i}`, { width: 0.80, height: 0.07, depth: 0.18 }, this.scene);
+      ft.position.set(-0.36, 6.175, zc + 1.98);
+      const fb = MeshBuilder.CreateBox(`m10_qr_sfB_${i}`, { width: 0.80, height: 0.07, depth: 0.18 }, this.scene);
+      fb.position.set(-0.36, 3.725, zc + 1.98);
+      const fl = MeshBuilder.CreateBox(`m10_qr_sfL_${i}`, { width: 0.06, height: 2.48, depth: 0.18 }, this.scene);
+      fl.position.set(-0.73, 4.95, zc + 1.98);
+      const fr = MeshBuilder.CreateBox(`m10_qr_sfR_${i}`, { width: 0.06, height: 2.48, depth: 0.18 }, this.scene);
+      fr.position.set(0.01, 4.95, zc + 1.98);
+      const brU = MeshBuilder.CreateBox(`m10_qr_brU_${i}`, { width: 0.56, height: 0.08, depth: 0.08 }, this.scene);
+      brU.position.set(0.24, 5.72, zc + 1.98);
+      const brL = MeshBuilder.CreateBox(`m10_qr_brL_${i}`, { width: 0.56, height: 0.08, depth: 0.08 }, this.scene);
+      brL.position.set(0.24, 4.18, zc + 1.98);
+      frameParts.push(ft, fb, fl, fr, brU, brL);
+
+      // WP20.5-I: Warm-lit recessed ground-floor storefront interior card behind arcade glass (1 draw total!)
+      const card = MeshBuilder.CreatePlane(`m10_qr_int_${i}`, { width: 3.9, height: 2.55 }, this.scene);
+      card.position.set(2.35, 1.38, zc);
+      card.rotation.y = Math.PI / 2;
+      const iuv = card.getVerticesData("uv");
+      if (iuv) {
+        const out = new Float32Array(iuv.length);
+        for (let k = 0; k < iuv.length; k += 2) {
+          out[k] = u0 + iuv[k]! * (u1 - u0);
+          out[k + 1] = 1 - iuv[k + 1]!;
+        }
+        card.setVerticesData("uv", out);
+      }
+      intParts.push(card);
     });
     const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
     merged.name = "m10_qr_paintedSigns";
@@ -479,6 +518,29 @@ export class V20Wp3AssetsManager {
     merged.isPickable = false;
     merged.receiveShadows = true;
     registerShadowCasterV2(this.scene, merged);
+
+    const frames = Mesh.MergeMeshes(frameParts, true, true, undefined, false, false)!;
+    frames.name = "m10_qr_signFrames";
+    applyWorldBoxUv(frames, 1.6);
+    frames.material = steelMat;
+    frames.parent = parent;
+    frames.isPickable = false;
+    frames.receiveShadows = true;
+
+    const interiors = Mesh.MergeMeshes(intParts, true, true, undefined, false, false)!;
+    interiors.name = "m10_qr_storeInteriors";
+    interiors.material = intMat;
+    interiors.parent = parent;
+    interiors.isPickable = false;
+
+    // Clean grass/curb verge shoulder beside Hualien 騎樓 plinth (+0 new mats!)
+    const verge = MeshBuilder.CreateBox("m10_qr_grassVerge", { width: 6.5, height: 0.24, depth: 34.0 }, this.scene);
+    verge.position.set(14.8, -0.04, 0);
+    applyWorldBoxUv(verge, 4.5);
+    verge.material = grassMat;
+    verge.parent = parent;
+    verge.isPickable = false;
+    verge.receiveShadows = true;
     void Color3;
     return merged;
   }

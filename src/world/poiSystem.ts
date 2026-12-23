@@ -1256,11 +1256,11 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   ];
   for (const cs of cpSpecs) {
     const c = roadside(map, cs.edgeId, cs.edgeS, -1, 10);
-    // WP20.4: Seat police shoulder pull-off cruiser tightly adjacent to the paved road shoulder
-    // (carOff = 5.4 m instead of 8.9 m so it never floats disconnected in roadside mud embankments!).
-    const carOff = 5.4;
+    // WP20.5a: Seat police shoulder pull-off cruiser flush alongside paved shoulder with a mitered
+    // low-profile concrete apron slab tucked smoothly below road crown (zero saw-tooth overlap or spike!).
+    const carOff = 4.9;
     const px = c.x + c.ox * carOff, pz = c.z + c.oz * carOff;
-    const carRootY = c.y + 0.04;
+    const carRootY = c.y + 0.025;
     const carYaw = c.yaw;
     checkpoints.push({ id: cs.id, labelZh: cs.labelZh, x: c.x, y: c.y, z: c.z, yaw: c.yaw, radiusM: 45, limitKmh: cs.limitKmh, jurisdictionZh: cs.jurisdictionZh });
     policeCarPoses.push({ id: cs.id, x: px, y: carRootY, z: pz, yaw: carYaw });
@@ -1271,10 +1271,10 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       carRootY + ly,
       pz + rgtZ * lx + fwdZ * lz,
     );
-    // Flat dark asphalt pull-off apron bridging cleanly to the road shoulder (zero floating mud gap!)
-    box(`${cs.id}_shoulderPad`, 4.8, 0.06, 9.6, px - rgtX * 0.75, c.y + 0.015, pz - rgtZ * 0.75, carYaw, "#3c4046", false);
+    // Mitered dark asphalt shoulder apron recessed gently below road crown (flush edge, zero saw-tooth!)
+    box(`${cs.id}_shoulderPad`, 4.4, 0.14, 10.4, px - rgtX * 0.65, c.y - 0.065, pz - rgtZ * 0.65, carYaw, "#3a3e44", false);
     // Yellow painted shoulder hatching edge strip
-    box(`${cs.id}_shoulderLine`, 0.12, 0.012, 8.2, px + rgtX * 1.52, c.y + 0.045, pz + rgtZ * 1.52, carYaw, "#d4b32c", false);
+    box(`${cs.id}_shoulderLine`, 0.12, 0.012, 8.8, px + rgtX * 1.48, c.y + 0.016, pz + rgtZ * 1.48, carYaw, "#d4b32c", false);
 
     // Flush roof LED lightbar base + alternating red/blue lens segments (animated in update())
     box(`${cs.id}_lightbarBase`, 1.08, 0.035, 0.29, at(0, 1.515, -0.12).x, at(0, 1.515, -0.12).y, at(0, 1.515, -0.12).z, carYaw, "#1b2026", false);

@@ -437,10 +437,11 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           vec3 hueDrift = mix(vec3(0.94, 1.0, 0.84), vec3(0.82, 0.97, 0.93), macroVLo);
           float valleyMaskShader = smoothstep(-2660.0, -2300.0, wXZ.x) * (1.0 - smoothstep(-1680.0, -1340.0, wXZ.x));
 
-          // 1) Subtropical broadleaf forest canopy & lowland scrub (PBR grass detail)
-          vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.024, 0.008, macroMix);
-          vec3 bioTint = mix(vec3(0.80, 0.95, 0.74), vec3(0.54, 0.80, 0.50), macroLo);
-          colGrass *= bioTint * hueDrift * (0.76 + 0.30 * macroMd) * 1.15;
+          // 1) Subtropical broadleaf forest canopy & lowland scrub (high-frequency ~0.30 m/texel world-space PBR grass!)
+          vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.072, 0.021, macroMix);
+          // WP20.5a: Kill neon chartreuse yellow-green cast -> authentic humid East-Taiwan subtropical olive-emerald!
+          vec3 bioTint = mix(vec3(0.64, 0.84, 0.62), vec3(0.46, 0.72, 0.46), macroLo);
+          colGrass *= bioTint * mix(vec3(0.92, 0.98, 0.88), vec3(0.84, 0.95, 0.90), macroVLo) * (0.78 + 0.30 * macroMd) * 1.12;
           float hillCanopy = max(smoothstep(24.0, 120.0, yH) * (1.0 - valleyMaskShader * 0.94),
                                  smoothstep(1.2, 4.5, slopeDeg) * smoothstep(18.0, 60.0, yH) * 0.95);
           float canopyPatch = ttsNoise2(wXZ * 0.022 + vec2(4.7, -9.1));
@@ -451,16 +452,16 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float canopyN140 = ttsNoise2(wXZ * (1.0 / 140.0) + vec2(8.7, 1.9));
           float canopyBlend = canopyN16 * 0.54 + canopyN48 * 0.30 + canopyN140 * 0.16;
           float canopyMod = clamp(1.0 + (canopyBlend - 0.5) * 0.88, 0.78, 1.22); // +/-22% local contrast
-          vec3 foliageCool = vec3(0.032, 0.078, 0.044);
-          vec3 foliageWarm = vec3(0.095, 0.112, 0.030);
+          vec3 foliageCool = vec3(0.036, 0.088, 0.048);
+          vec3 foliageWarm = vec3(0.082, 0.118, 0.042);
           vec3 dualCanopy = mix(foliageCool, foliageWarm, smoothstep(0.28, 0.72, canopyN48 * 0.55 + canopyN140 * 0.45));
           dualCanopy *= canopyMod;
           float dualCanopyLum = dot(dualCanopy, vec3(0.2126, 0.7152, 0.0722));
-          if (dualCanopyLum > 0.12) dualCanopy *= 0.12 / dualCanopyLum;
-          vec3 deepJungle = mix(vec3(0.022, 0.050, 0.020), vec3(0.044, 0.086, 0.030), canopyPatch);
-          colGrass = mix(colGrass, mix(deepJungle * (0.88 + 0.22 * macroHi), dualCanopy * 1.08, 0.82), hillCanopy);
+          if (dualCanopyLum > 0.13) dualCanopy *= 0.13 / dualCanopyLum;
+          vec3 deepJungle = mix(vec3(0.026, 0.060, 0.026), vec3(0.052, 0.098, 0.038), canopyPatch);
+          colGrass = mix(colGrass, mix(deepJungle * (0.88 + 0.22 * macroHi), dualCanopy * 1.12, 0.82), hillCanopy);
           float canopyLum = dot(colGrass, vec3(0.2126, 0.7152, 0.0722));
-          float maxCanopyLum = mix(0.115, 0.12, hillCanopy);
+          float maxCanopyLum = mix(0.13, 0.135, hillCanopy);
           if (canopyLum > maxCanopyLum && hillCanopy > 0.03) {
             colGrass *= maxCanopyLum / canopyLum;
           }
@@ -507,9 +508,9 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float rockGate = smoothstep(30.0, 52.0, slopeDeg);
           float autoRockW = rockGate * max(clamp(splatW.g, 0.0, 1.0), smoothstep(0.34, 0.78, rockNoise2D));
           autoRockW = clamp(autoRockW, 0.0, 1.0);
-          vec3 rockClose = ttsTriplanar(uRockSampler, vPositionW, wN, 0.105);
-          vec3 rockMacro = ttsTriplanar(uRockSampler, vPositionW + vec3(19.0, 7.0, -13.0), wN, 0.019);
-          vec3 rockMid = ttsTriplanar(uRockSampler, vPositionW + vec3(-7.0, 11.0, 5.0), wN, 0.043);
+          vec3 rockClose = ttsTriplanar(uRockSampler, vPositionW, wN, 0.215);
+          vec3 rockMacro = ttsTriplanar(uRockSampler, vPositionW + vec3(19.0, 7.0, -13.0), wN, 0.032);
+          vec3 rockMid = ttsTriplanar(uRockSampler, vPositionW + vec3(-7.0, 11.0, 5.0), wN, 0.078);
           vec3 colRockTex = mix(mix(rockClose, rockMid, 0.34), rockMacro, 0.26);
           vec3 rockOrm = ttsTriplanar(uRockOrmSampler, vPositionW, wN, 0.105);
           colRockTex *= mix(1.0, rockOrm.r, 0.45);
@@ -592,12 +593,15 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float lowCoastalScrub = smoothstep(-4.0, 0.4, yH)
                                 * (1.0 - smoothstep(30.0 + 10.0 * bluffN, 52.0, yH))
                                 * (1.0 - paddyW);
+          // WP20.5a: Lift dark murky #2b2a1e bluff mud into rich textured East-Taiwan mossy coastal scrub + grass!
           if (lowCoastalScrub > 0.004) {
-            float bluffHi = ttsNoise2(wXZ * 0.21 + vec2(1.9, -4.3));
-            vec3 scrubLow = mix(vec3(0.105, 0.108, 0.068), vec3(0.175, 0.145, 0.086),
+            float bluffHi = ttsNoise2(wXZ * 0.28 + vec2(1.9, -4.3));
+            vec3 grassDetail = ttsNoTilePlanar(uGrassSampler, wXZ, 0.082, 0.026, macroMix);
+            vec3 scrubLow = mix(vec3(0.115, 0.148, 0.092), vec3(0.165, 0.172, 0.112),
                                 smoothstep(0.24, 0.76, ttsNoise2(wXZ * 0.065 + vec2(-3.7, 5.2))));
-            scrubLow *= 0.85 + 0.22 * bluffHi;
-            baseColor.rgb = mix(baseColor.rgb, scrubLow, lowCoastalScrub * 0.88);
+            scrubLow = mix(scrubLow, grassDetail * vec3(0.75, 0.88, 0.68), 0.42);
+            scrubLow *= 0.84 + 0.26 * bluffHi;
+            baseColor.rgb = mix(baseColor.rgb, scrubLow, lowCoastalScrub * 0.78);
           }
 
           // Coastal wet-zone darkening near sea level on rock/road skirts
