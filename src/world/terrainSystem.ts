@@ -439,9 +439,9 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
 
           // 1) Subtropical broadleaf forest canopy & lowland scrub (high-frequency ~0.30 m/texel world-space PBR grass!)
           vec3 colGrass = ttsNoTilePlanar(uGrassSampler, wXZ, 0.072, 0.021, macroMix);
-          // WP20.5a: Kill neon chartreuse yellow-green cast -> authentic humid East-Taiwan subtropical olive-emerald!
-          vec3 bioTint = mix(vec3(0.64, 0.84, 0.62), vec3(0.46, 0.72, 0.46), macroLo);
-          colGrass *= bioTint * mix(vec3(0.92, 0.98, 0.88), vec3(0.84, 0.95, 0.90), macroVLo) * (0.78 + 0.30 * macroMd) * 1.12;
+          // WP20.5b: Tone down sunlit chartreuse yellow-green cast -> authentic humid subtropical olive-emerald!
+          vec3 bioTint = mix(vec3(0.48, 0.64, 0.45), vec3(0.36, 0.56, 0.36), macroLo);
+          colGrass *= bioTint * mix(vec3(0.86, 0.94, 0.84), vec3(0.78, 0.90, 0.85), macroVLo) * (0.78 + 0.26 * macroMd) * 1.04;
           float hillCanopy = max(smoothstep(24.0, 120.0, yH) * (1.0 - valleyMaskShader * 0.94),
                                  smoothstep(1.2, 4.5, slopeDeg) * smoothstep(18.0, 60.0, yH) * 0.95);
           float canopyPatch = ttsNoise2(wXZ * 0.022 + vec2(4.7, -9.1));
@@ -498,9 +498,8 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           vec3 paddySmooth = vec3(0.060, 0.104, 0.066) * (0.86 + 0.28 * macroLo);
           vec3 paddyCropNear = mix(colPaddy, colGrass * vec3(0.90, 1.06, 0.86), 0.16 + 0.22 * paddyDistFade);
           colPaddy = mix(paddyCropNear, paddySmooth, paddyDistFade * 0.78);
-          // WP16.2: lift two-sided Chishang paddy crop into the midday luma band
-          // (ROI mean 75-105) while keeping bright glint / row moire <155 (<0.5%).
-          colPaddy = colPaddy * 1.66 + vec3(0.036, 0.048, 0.034) * (0.60 + 0.40 * paddyFres);
+          // WP20.5b: Soften bright golden-chartreuse paddy tint into natural sunlit valley olive-emerald!
+          colPaddy = colPaddy * 1.16 * vec3(0.76, 0.90, 0.74) + vec3(0.022, 0.032, 0.022) * (0.60 + 0.40 * paddyFres);
 
           // 3) Weathered dark-slate / landslide rock ONLY where local slope > 38 deg,
           // modulated by 2D noise; desaturated luminance <= 0.22, NO sin(y) contour stripes.
@@ -593,15 +592,15 @@ class TaiwanTerrainSplatPlugin extends MaterialPluginBase {
           float lowCoastalScrub = smoothstep(-4.0, 0.4, yH)
                                 * (1.0 - smoothstep(30.0 + 10.0 * bluffN, 52.0, yH))
                                 * (1.0 - paddyW);
-          // WP20.5a: Lift dark murky #2b2a1e bluff mud into rich textured East-Taiwan mossy coastal scrub + grass!
+          // WP20.5b: Lift dark muddy flat ground under roadside utility poles into sunlit olive-grass + shrub texture!
           if (lowCoastalScrub > 0.004) {
             float bluffHi = ttsNoise2(wXZ * 0.28 + vec2(1.9, -4.3));
-            vec3 grassDetail = ttsNoTilePlanar(uGrassSampler, wXZ, 0.082, 0.026, macroMix);
-            vec3 scrubLow = mix(vec3(0.115, 0.148, 0.092), vec3(0.165, 0.172, 0.112),
+            vec3 grassDetail = ttsNoTilePlanar(uGrassSampler, wXZ, 0.095, 0.032, macroMix);
+            vec3 scrubLow = mix(vec3(0.145, 0.195, 0.115), vec3(0.205, 0.228, 0.142),
                                 smoothstep(0.24, 0.76, ttsNoise2(wXZ * 0.065 + vec2(-3.7, 5.2))));
-            scrubLow = mix(scrubLow, grassDetail * vec3(0.75, 0.88, 0.68), 0.42);
-            scrubLow *= 0.84 + 0.26 * bluffHi;
-            baseColor.rgb = mix(baseColor.rgb, scrubLow, lowCoastalScrub * 0.78);
+            scrubLow = mix(scrubLow, grassDetail * vec3(0.72, 0.88, 0.60), 0.56);
+            scrubLow *= 0.88 + 0.28 * bluffHi;
+            baseColor.rgb = mix(baseColor.rgb, scrubLow, lowCoastalScrub * 0.82);
           }
 
           // Coastal wet-zone darkening near sea level on rock/road skirts

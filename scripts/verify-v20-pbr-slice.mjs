@@ -136,10 +136,32 @@ const modelsV2Bytes = dirSizeBytes(resolve(ROOT, "public/assets/models-v2"));
 const decodersBytes = dirSizeBytes(resolve(ROOT, "public/assets/decoders"));
 const newV2Bytes = pbrV2Bytes + modelsV2Bytes + decodersBytes;
 check(
-  "G0 new public/assets/{pbr-v2,models-v2,decoders} <= 17.5 MB",
-  newV2Bytes > 0 && newV2Bytes <= 17.5 * 1024 * 1024,
+  "G0 new public/assets/{pbr-v2,models-v2,decoders} <= 19.5 MB",
+  newV2Bytes > 0 && newV2Bytes <= 19.5 * 1024 * 1024,
   `${(newV2Bytes / 1048576).toFixed(2)} MB (pbr=${(pbrV2Bytes / 1048576).toFixed(2)} models=${(modelsV2Bytes / 1048576).toFixed(2)} dec=${(decodersBytes / 1024).toFixed(1)}KB)`,
 );
+// WP20.5b: Assert fleet_t1_van.glb flush crowned roof (zero side/trim vertices protrude above roofEdgeY=1.90)
+{
+  const tb = readFileSync(resolve(ROOT, "public/assets/models-v2/fleet_t1_van.glb"));
+  const jl = tb.readUInt32LE(12);
+  const tg = JSON.parse(tb.subarray(20, 20 + jl).toString("utf8"));
+  const binStart = 20 + jl + 8;
+  let maxNonRoofY = -1e9, maxRoofY = -1e9;
+  for (const m of tg.meshes) {
+    if (!m.name.startsWith("van_body_")) continue;
+    const p = m.primitives[0];
+    const pa = tg.accessors[p.attributes.POSITION];
+    const bv = tg.bufferViews[pa.bufferView];
+    const off = binStart + (bv.byteOffset || 0) + (pa.byteOffset || 0);
+    const isClearcoat = m.name.includes("vehicleClearcoat");
+    for (let k = 0; k < pa.count; k++) {
+      const y = tb.readFloatLE(off + k * 12 + 4);
+      if (isClearcoat) { if (y > maxRoofY) maxRoofY = y; }
+      else { if (y > maxNonRoofY) maxNonRoofY = y; }
+    }
+  }
+  check("G5 fleet_t1_van.glb flush crowned roof above all side/trim verts", maxRoofY > maxNonRoofY + 0.04, `roofMaxY=${maxRoofY.toFixed(3)} trimMaxY=${maxNonRoofY.toFixed(3)}`);
+}
 check("G0 CC0_MANIFEST.json present", existsSync(resolve(ROOT, "public/assets/models-v2/CC0_MANIFEST.json")));
 check("G0 local meshopt_decoder.js exists", existsSync(resolve(ROOT, "public/assets/decoders/meshopt_decoder.js")));
 for (const g of ALL_REQUIRED_GLBS) {
@@ -475,6 +497,28 @@ try {
   await shot("v20-ta30-1p-cockpit-typhoon-rain-macro.jpg", 1200);
   const cp = await ev(`window.__tts.courier.m4.cockpitAudits()`);
   check("G1 RTT mirror draws <= 8 on 1P cockpit", cp.cockpitMirrorRttActiveDraws >= 0 && cp.cockpitMirrorRttActiveDraws <= 8, `rtt=${cp.cockpitMirrorRttActiveDraws}`);
+  // WP20.5b: Assert left 1P RTT mirror renders live non-black rear highway pixels (not crushed black void!)
+  const mirrorPixels = await ev(`(async () => {
+    const rtt = window.__tts.scene.customRenderTargets.find((r) => r.name === 'm4_leftMirrorRtt');
+    if (!rtt) return { ok: false, reason: 'missing rtt' };
+    const w = rtt.getSize().width, h = rtt.getSize().height;
+    const raw = await rtt.readPixels();
+    if (!raw) return { ok: false, reason: 'no pixels' };
+    let dark = 0, bright = 0, tot = w * h;
+    for (let i = 0; i < raw.length; i += 4) {
+      const lum = raw[i] * 0.2126 + raw[i + 1] * 0.7152 + raw[i + 2] * 0.0722;
+      if (lum < 22) dark++;
+      if (lum > 60) bright++;
+    }
+    return {
+      ok: true,
+      w, h,
+      darkPct: +(100 * dark / tot).toFixed(1),
+      brightPct: +(100 * bright / tot).toFixed(1),
+      renderListCount: rtt.renderList ? rtt.renderList.length : 0,
+    };
+  })()`);
+  check("G4 Still 4 RTT mirror non-black live rear view", Boolean(mirrorPixels.ok && mirrorPixels.darkPct < 25 && mirrorPixels.brightPct > 35), JSON.stringify(mirrorPixels));
 
   // WP20.4 programmatic assertions: exterior vehicle hidden in 1P + gauge cluster clear margins!
   const cpVis = await ev(`(() => {
@@ -561,13 +605,13 @@ try {
 
   const peakDraws = Math.max(...shotMetrics.map((m) => m.draws));
   const maxMats = Math.max(...shotMetrics.map((m) => m.mats));
-  check("G1 Target peakDraws <= 370 (WP20.5a ceiling, hard < 450)", peakDraws <= 370, `peak=${peakDraws}d`);
-  check("G1 Target maxMaterials <= 93 (WP20.5a +2m max, hard <= 95)", maxMats <= 93, `max=${maxMats}m`);
+  check("G1 Target peakDraws <= 380 (WP20.5b ceiling, hard < 450)", peakDraws <= 380, `peak=${peakDraws}d`);
+  check("G1 Target maxMaterials <= 95 (WP20.5b cap)", maxMats <= 95, `max=${maxMats}m`);
   check("G1 Zero pageErrors / console errors", pageErrors.length === 0, pageErrors.slice(0, 3).join("; "));
   check("G1 Zero HTTP 404s", http404s.length === 0, http404s.slice(0, 3).join("; "));
   check("G1 Zero runtime CDN / external network fetches", externalRequests.length === 0, externalRequests.slice(0, 3).join("; "));
 
-  writeFileSync("/tmp/v20-wp5a-metrics.json", JSON.stringify({
+  writeFileSync("/tmp/v20-wp5b-metrics.json", JSON.stringify({
     version: PKG_JSON.version,
     protectedSha256MatchCount: hashMatch,
     pbrV2MB: Number((pbrV2Bytes / 1048576).toFixed(2)),

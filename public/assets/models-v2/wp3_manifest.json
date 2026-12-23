@@ -3,17 +3,29 @@
   "generator": "scripts/build-v20-wp3-glbs.mjs",
   "assets": [
     {
-      "name": "foliage_banyan",
-      "file": "assets/models-v2/foliage_banyan.glb",
-      "bytes": 93204,
-      "tris": 1618,
-      "verts": 1108,
+      "name": "fleet_t1_van",
+      "file": "assets/models-v2/fleet_t1_van.glb",
+      "bytes": 957300,
+      "tris": 15486,
+      "verts": 11670,
       "materials": [
-        "pbrV2_foliageBark",
-        "pbrV2_foliageAlpha"
+        "pbrV2_vehicleClearcoat",
+        "pbrV2_vertexPaint",
+        "pbrV2_vertexEmissive",
+        "pbrV2_fleetLiveryAtlas",
+        "pbrV2_glassRefl",
+        "pbrV2_vertexMetal"
       ],
       "animations": [],
-      "childNodes": []
+      "childNodes": [
+        "van_body",
+        "door_slide_r",
+        "door_tailgate",
+        "wheel_fl",
+        "wheel_fr",
+        "wheel_rl",
+        "wheel_rr"
+      ]
     }
   ]
 }

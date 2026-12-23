@@ -109,27 +109,27 @@ export class HarborWaterV2 {
       ],
       0.016,
     );
-    this.bumpA.uScale = 7;
-    this.bumpA.vScale = 7;
-    this.bumpB.uScale = 13;
-    this.bumpB.vScale = 13;
+    this.bumpA.uScale = 5.5;
+    this.bumpA.vScale = 5.5;
+    this.bumpB.uScale = 5.0;
+    this.bumpB.vScale = 5.0;
 
     const m = new PBRMaterial("pbrV2_harborWaterFresnel", scene);
-    // WP20.5a: Rich Pacific coastal teal + high grazing IBL Fresnel + crisp scrolling dual-normal chop
-    m.albedoColor = new Color3(0.018, 0.115, 0.165);
+    // WP20.5b: Smooth Pacific coastal teal + high grazing IBL Fresnel (zero diagonal moiré bands!)
+    m.albedoColor = new Color3(0.022, 0.125, 0.178);
     m.metallic = 0.0;
-    m.roughness = 0.085;
-    m.environmentIntensity = 1.42;
-    m.directIntensity = 1.45;
+    m.roughness = 0.09;
+    m.environmentIntensity = 1.48;
+    m.directIntensity = 1.40;
     m.bumpTexture = this.bumpA;
-    m.bumpTexture.level = 0.92;
+    m.bumpTexture.level = 0.58;
     m.invertNormalMapY = true;
     m.clearCoat.isEnabled = true;
     m.clearCoat.intensity = 1.0;
-    m.clearCoat.roughness = 0.03;
+    m.clearCoat.roughness = 0.035;
     m.clearCoat.indexOfRefraction = 1.33;
     m.clearCoat.bumpTexture = this.bumpB;
-    m.clearCoat.bumpTexture.level = 0.78;
+    m.clearCoat.bumpTexture.level = 0.45;
     m.useRadianceOcclusion = false;
     m.useHorizonOcclusion = true;
     m.maxSimultaneousLights = 4;

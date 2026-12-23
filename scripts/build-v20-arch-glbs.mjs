@@ -2331,8 +2331,8 @@ function buildJupiLocker() {
 // ===========================================================================
 function buildTarokoCliff() {
   const a = new Asm("taroko_cliff_face", {
-    ao: { dist: 2.2, strength: 1.0, soffit: 0.5 },
-    meta: { frontFacing: "+X", usage: "Taroko / Ta30 roadside cut-slope rock face" },
+    ao: { dist: 1.8, strength: 0.42, soffit: 0.65 },
+    meta: { frontFacing: "+X", usage: "Taroko / Ta30 roadside cut-slope marble cliff face" },
   });
   // Sculpted stratified cliff wall (length Z = 18 m, height Y = 11.5 m, depth X = 7 m)
   heightGrid(
@@ -2346,18 +2346,20 @@ function buildTarokoCliff() {
       const sideTaper = smooth01(0, 1.8, 9.0 - Math.abs(z));
       return -0.6 + (11.2 - drop + ledge + crag - 0.55) * (0.28 + 0.72 * sideTaper);
     },
-    (p) => (p[1] > 7.8 ? GS : RK),
+    // WP20.5b: Use bright weathered mineral stone (`pbrV2_concreteWall`) for sunlit pale silver-grey Taroko marble (+0m!)
+    (p) => (p[1] > 8.6 ? GS : CW),
     (p, n) => {
-      if (p[1] > 7.8 || n[1] > 0.72) {
-        return lerp3(hex("#4B6638"), hex("#6F8A4D"), fbm(p[0] * 0.5, p[2] * 0.4, 81, 2));
+      if (p[1] > 8.6 || n[1] > 0.76) {
+        return lerp3(hex("#4F6A3C"), hex("#6F8850"), fbm(p[0] * 0.5, p[2] * 0.4, 81, 2));
       }
-      // East-Taiwan Taroko pale grey-ivory marble-granite strata bands
-      const strata = 0.5 + 0.5 * Math.sin(p[1] * 1.15 + fbm(p[0] * 0.3, p[2] * 0.25, 43, 2) * 2.6);
-      const shade = 0.84 + 0.24 * fbm(p[0] * 0.8, p[2] * 0.7, 19, 2);
-      const col = lerp3(hex("#9AA0A2"), hex("#DDDAD2"), strata * 0.78);
+      // Authentic Taroko pale silver-grey veined marble (`#AEB6BE` -> `#ECEAE4` with warm strata!)
+      const strata = 0.5 + 0.5 * Math.sin(p[1] * 1.15 + fbm(p[0] * 0.3, p[2] * 0.25, 43, 2) * 2.8);
+      const vein = 0.5 + 0.5 * Math.sin(p[2] * 0.65 + p[1] * 1.9 + fbm(p[0] * 0.5, p[2] * 0.4, 91, 2) * 3.0);
+      const shade = 0.92 + 0.18 * fbm(p[0] * 0.8, p[2] * 0.7, 19, 2);
+      const col = lerp3(hex("#A8B0B6"), hex("#EFECE6"), strata * 0.62 + vein * 0.38);
       return [col[0] * shade, col[1] * shade, col[2] * shade];
     },
-    { smooth: 42, mpt: 4.0 },
+    { smooth: 42, mpt: 3.6 },
   );
   // Vegetated roadside concrete drainage ditch curb strip at base toe
   boxAt(a, CP, 3.05, -0.5, -8.8, 3.85, 0.25, 8.8, { bevel: 0.04, segs: 1, col: hex("#9EA4A8"), mpt: 3.0 });

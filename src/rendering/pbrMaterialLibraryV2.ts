@@ -176,11 +176,11 @@ const PBR_V2_SPECS: readonly PbrV2SetSpec[] = [
     uScale: 1,
     vScale: 1,
     bumpLevel: 0,
-    tintHex: "#1E3044",
+    tintHex: "#152336",
     metallic: 0.08,
-    roughness: 0.07,
+    roughness: 0.06,
     glass: true,
-    envIntensity: 1.35,
+    envIntensity: 1.48,
   },
   {
     id: "pbrV2_vertexPaint",
@@ -200,10 +200,10 @@ const PBR_V2_SPECS: readonly PbrV2SetSpec[] = [
     uScale: 1,
     vScale: 1,
     bumpLevel: 0,
-    metallic: 0.78,
-    roughness: 0.36,
+    metallic: 0.85,
+    roughness: 0.24,
     vertexKind: "metal",
-    envIntensity: 1.0,
+    envIntensity: 1.15,
     lazy: true,
   },
   {
@@ -657,24 +657,25 @@ export class PbrMaterialLibraryV2 {
       mat.bumpTexture.level = spec.bumpLevel;
       mat.backFaceCulling = true;
     } else if (spec.procKind === "windshieldRain") {
-      // Clear windshield glass in dry states (alpha <= 0.09); M4CockpitRig updates raindrop mask & wiper arcs!
-      const dt = new DynamicTexture("pbrV2_windshieldRainTex", { width: 512, height: 256 }, s, false);
+      // WP20.5b: High-res 1024×512 micro-droplet beaded wet glass w/ polar dual-wiper arcs;
+      // dry states stay clear (alpha <= 0.09); M4CockpitRig repaints droplets & swept arcs live.
+      const dt = new DynamicTexture("pbrV2_windshieldRainTex", { width: 1024, height: 512 }, s, false);
       dt.hasAlpha = true;
       const ctx = dt.getContext() as CanvasRenderingContext2D;
-      ctx.clearRect(0, 0, 512, 256);
+      ctx.clearRect(0, 0, 1024, 512);
       dt.update(false);
-      mat.albedoColor = new Color3(0.76, 0.86, 0.94);
+      mat.albedoColor = new Color3(0.82, 0.90, 0.96);
       mat.albedoTexture = dt;
       mat.opacityTexture = dt;
       mat.useAlphaFromAlbedoTexture = true;
       mat.emissiveTexture = dt;
-      mat.emissiveColor = new Color3(0.42, 0.48, 0.54);
-      mat.metallic = 0.06;
-      mat.roughness = 0.08;
+      mat.emissiveColor = new Color3(0.28, 0.34, 0.42);
+      mat.metallic = 0.08;
+      mat.roughness = 0.06;
       mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.55;
-      mat.clearCoat.roughness = 0.06;
-      mat.alpha = 0.56;
+      mat.clearCoat.intensity = 0.78;
+      mat.clearCoat.roughness = 0.04;
+      mat.alpha = 0.82;
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
       mat.backFaceCulling = false;
     } else if (spec.procKind === "fleetLivery") {

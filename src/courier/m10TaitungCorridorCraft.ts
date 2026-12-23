@@ -568,9 +568,24 @@ export class M10TaitungCorridorCraft {
       const skirt = box(this.scene, "m10_gs_skirt", 28.5, 2.2, 32.5, -1.5, -1.22, 0);
       mergePbrParts([skirt], "m10_gs_concrete", pbr.get("pbrV2_concretePier"), node, 5.5, this.scene, true, true);
 
-      // 3. WP20.5-B: Full closed beveled curb ring + wider 4.2 m outward gravel-grass transition skirt
-      //    closing the right-hand asphalt-to-hillside seam cleanly!
-      this.apronEdges(world, "m10_gs", node, { x: a.x, y: baseY, z: a.z, yaw: a.yaw }, -15.5, 12.5, -16, 16, TOP);
+      // 3. WP20.5b: Full visible raised 0.22 m beveled curb ring + wider 5.5 m gravel/olive-grass skirt
+      //    closing Guanshan's right-hand asphalt-to-hillside edge unmistakably!
+      buildCurbRing(this.scene, "m10_gs_curbRing", node, -15.5, 12.5, -16, 16, TOP, { height: 0.22, width: 0.36 });
+      buildTerrainSkirtRing(
+        this.scene,
+        "m10_gs_skirtRing",
+        node,
+        -15.8,
+        12.8,
+        -16.3,
+        16.3,
+        TOP + 0.01,
+        (lx, lz) => {
+          const p = zoneToWorld({ x: a.x, y: baseY, z: a.z, yaw: a.yaw }, lx, lz);
+          return world.getGroundHeight(p.x, p.z) - baseY;
+        },
+        { width: 5.5, maxY: TOP + 0.55 },
+      );
       this.placeApronWearDecals("m10_gs", node, TOP, [
         { x: 1.5, z: -5.5, w: 4.8, d: 3.4, rotY: 0.25 },
         { x: -3.2, z: -8.6, w: 1.1, d: 0.9, drain: true },
@@ -757,10 +772,24 @@ export class M10TaitungCorridorCraft {
       const rowPlinthFront = box(this.scene, "m10_tt_rowPlinthFront", 15.4, 6.14, 13.6, -14.8, -2.93, -27.0);
       mergePbrParts([skirt, lockerPad, depotWalk, rowPlinthBack, rowPlinthFront], "m10_tt_concrete", pbr.get("pbrV2_concretePier"), node, 5.2, this.scene, true, true);
 
-      // 3. Beveled curbs + terrain-sampled gravel skirts (apron perimeter & Chuanguang locker pad)
+      // 3. WP20.5b: Crisp visible raised beveled curbs + terrain-sampled gravel skirts (incl. outer-right Still 2 edge!)
       const frame: ZoneFrame = { x: a.x, y: baseY, z: a.z, yaw: a.yaw };
-      this.apronEdges(world, "m10_tt", node, frame, -23, 23, -18, 18, TOP);
-      buildCurbRing(this.scene, "m10_tt_lockerCurb", node, -17.3, -7.7, -11.8, -6.6, TOP + 0.03, { height: 0.12, width: 0.22 });
+      buildCurbRing(this.scene, "m10_tt_curbRing", node, -23, 23, -18, 18, TOP, { height: 0.20, width: 0.36 });
+      buildTerrainSkirtRing(
+        this.scene,
+        "m10_tt_skirtRing",
+        node,
+        -23.3,
+        23.3,
+        -18.3,
+        18.3,
+        TOP - 0.01,
+        (lx, lz) => {
+          const p = zoneToWorld(frame, lx, lz);
+          return world.getGroundHeight(p.x, p.z) - frame.y;
+        },
+      );
+      buildCurbRing(this.scene, "m10_tt_lockerCurb", node, -17.3, -7.7, -11.8, -6.6, TOP + 0.03, { height: 0.14, width: 0.24 });
       this.placeApronWearDecals("m10_tt", node, TOP, [
         { x: -4.2, z: -4.5, w: 5.5, d: 3.8, rotY: -0.3 },
         { x: 6.5, z: -2.0, w: 5.2, d: 3.4, rotY: 0.5 },
@@ -888,7 +917,8 @@ export class M10TaitungCorridorCraft {
       mergeParts(accentParts, "m10_fg_accents", solidMat, node, { receiveShadows: true, castShadows: true, scene: this.scene });
 
       // 3. Wide open dynamic dual-normal Fresnel PBR harbor basin water (-165..-13.1 m -> open coastal horizon!)
-      this.harborWater = HarborWaterV2.forScene(this.scene).createPlane("m10_fg_harborWater", node, -165, -13.1, -110, 110, -0.71);
+      // 3. WP20.5b: Vast Pacific coastal horizon Fresnel harbor water (-420..-13.1 m -> haze dissolves horizon edge seamlessly!)
+      this.harborWater = HarborWaterV2.forScene(this.scene).createPlane("m10_fg_harborWater", node, -420, -13.1, -320, 320, -0.71);
 
       // 4. Corrugated cold-storage warehouse, bullnose curb, T-head bollards, NEMA-4X cabinet, gangway
       this.mountArch("m10_fg_coldchainGlb", "assets/models-v2/fugang_coldchain_pier.glb", node, [0, 0, 0]);

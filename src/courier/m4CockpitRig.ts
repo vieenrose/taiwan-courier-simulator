@@ -362,59 +362,83 @@ export class M4CockpitRig {
     this.raindropGlassMesh.isPickable = false;
 
     // -----------------------------------------------------------------------
-    // 3. Single 256×128 30 Hz Decimated Left Wing-Mirror RTT (+1 RTT mat, <= 24 draws!)
+    // 3. Single 256×128 30 Hz Decimated Left Wing-Mirror RTT (EXACTLY 8 unlit vertex-color draws!)
+    //    WP20.5b: Reuses shared `pbrV2_vertexEmissive` (+0 new mats!) so typhoon shadows never
+    //    crush the rear-view mirror to pitch black!
     // -----------------------------------------------------------------------
+    const mirrorProxyMat = PbrMaterialLibraryV2.forScene(scene).get("pbrV2_vertexEmissive");
+    void sharedTrimMat;
     this.mirrorProxyRoot = new TransformNode("m4_mirrorProxyRoot", scene);
-    const makeProxy = (name: string, mesh: Mesh, hex: string) => {
+    const makeProxy = (name: string, mesh: Mesh, hex: string, topHex?: string) => {
       const m = mesh;
       m.name = name;
-      m.material = sharedTrimMat;
+      m.material = mirrorProxyMat;
       m.parent = this.mirrorProxyRoot;
       m.layerMask = MIRROR_PROXY_MASK;
       m.isPickable = false;
-      const c = Color3.FromHexString(hex);
+      const cBot = Color3.FromHexString(hex);
+      const cTop = topHex ? Color3.FromHexString(topHex) : cBot;
+      const pos = m.getVerticesData("position");
       const n = m.getTotalVertices();
+      let minY = Infinity, maxY = -Infinity;
+      if (pos) {
+        for (let i = 0; i < n; i++) {
+          const y = pos[i * 3 + 1]!;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      const span = Math.max(0.01, maxY - minY);
       const cols = new Float32Array(n * 4);
       for (let i = 0; i < n; i++) {
-        cols[i * 4 + 0] = c.r;
-        cols[i * 4 + 1] = c.g;
-        cols[i * 4 + 2] = c.b;
+        const t = pos && topHex ? Math.max(0, Math.min(1, (pos[i * 3 + 1]! - minY) / span)) : 0;
+        cols[i * 4 + 0] = cBot.r + (cTop.r - cBot.r) * t;
+        cols[i * 4 + 1] = cBot.g + (cTop.g - cBot.g) * t;
+        cols[i * 4 + 2] = cBot.b + (cTop.b - cBot.b) * t;
         cols[i * 4 + 3] = 1;
       }
       m.setVerticesData("color", cols);
       this.mirrorProxyMeshes.push(m);
       return m;
     };
-    const pxRoad = MeshBuilder.CreateBox("mrp_road", { width: 9.0, height: 0.1, depth: 80.0 }, scene);
-    pxRoad.position.set(2.2, 0.0, -38.0);
-    makeProxy("mrp_road", pxRoad, "#3C4650");
-    const pxLine = MeshBuilder.CreateBox("mrp_centerLine", { width: 0.22, height: 0.14, depth: 80.0 }, scene);
-    pxLine.position.set(0.2, 0.02, -38.0);
-    makeProxy("mrp_centerLine", pxLine, "#FACC15");
-    const pxOcean = MeshBuilder.CreateBox("mrp_ocean", { width: 45.0, height: 0.1, depth: 80.0 }, scene);
-    pxOcean.position.set(-24.0, -0.5, -38.0);
-    makeProxy("mrp_ocean", pxOcean, "#4A7E96");
-    const pxHills = MeshBuilder.CreateBox("mrp_hills", { width: 32.0, height: 14.0, depth: 80.0 }, scene);
-    pxHills.position.set(24.0, 5.0, -38.0);
-    makeProxy("mrp_hills", pxHills, "#365B3A");
-    const pxFlank = MeshBuilder.CreateBox("mrp_vanFlank", { width: 0.18, height: 1.5, depth: 4.5 }, scene);
-    pxFlank.position.set(-0.85, 1.0, -3.5);
-    makeProxy("mrp_vanFlank", pxFlank, "#F1F5F9");
-    const pxStripe = MeshBuilder.CreateBox("mrp_vanStripe", { width: 0.20, height: 0.3, depth: 4.5 }, scene);
-    pxStripe.position.set(-0.86, 0.72, -3.5);
-    makeProxy("mrp_vanStripe", pxStripe, "#0F766E");
-    const pxSky = MeshBuilder.CreateBox("mrp_skyBackdrop", { width: 90.0, height: 42.0, depth: 1.0 }, scene);
-    pxSky.position.set(0, 14.0, -78.0);
-    this.mirrorSkyMesh = makeProxy("mrp_skyBackdrop", pxSky, "#7FA9C8");
-    const pxCar = MeshBuilder.CreateBox("mrp_trailingCar", { width: 1.7, height: 1.2, depth: 3.8 }, scene);
-    pxCar.position.set(0.0, 0.7, -18.0);
-    makeProxy("mrp_trailingCar", pxCar, "#E2E8F0");
+    // 1. Storm-sky vertical gradient backdrop behind horizon
+    const pxSky = MeshBuilder.CreateBox("mrp_skyBackdrop", { width: 220.0, height: 90.0, depth: 1.0 }, scene);
+    pxSky.position.set(0, 32.0, -140.0);
+    this.mirrorSkyMesh = makeProxy("mrp_skyBackdrop", pxSky, "#7A91A6", "#42586E");
+    // 2. Coastal Pacific ocean strip on far left
+    const pxOcean = MeshBuilder.CreateBox("mrp_ocean", { width: 120.0, height: 0.2, depth: 145.0 }, scene);
+    pxOcean.position.set(-66.0, -0.35, -70.0);
+    makeProxy("mrp_ocean", pxOcean, "#2E586E");
+    // 3. Coastal green hillside + trees on left-to-right horizon flank
+    const pxHills = MeshBuilder.CreateBox("mrp_hills", { width: 52.0, height: 18.0, depth: 145.0 }, scene);
+    pxHills.position.set(28.0, 6.5, -70.0);
+    makeProxy("mrp_hills", pxHills, "#24432B", "#3B613E");
+    // 4. Wet slate highway asphalt lane stretching rearward
+    const pxRoad = MeshBuilder.CreateBox("mrp_road", { width: 10.5, height: 0.14, depth: 145.0 }, scene);
+    pxRoad.position.set(-1.6, -0.04, -70.0);
+    makeProxy("mrp_road", pxRoad, "#38414B");
+    // 5. Crisp double-yellow highway centerline
+    const pxLine = MeshBuilder.CreateBox("mrp_centerLine", { width: 0.26, height: 0.18, depth: 145.0 }, scene);
+    pxLine.position.set(-0.9, 0.0, -70.0);
+    makeProxy("mrp_centerLine", pxLine, "#E8BA34");
+    // 6. Pale-grey W-beam highway guardrail lining left shoulder
+    const pxRail = MeshBuilder.CreateBox("mrp_guardrail", { width: 0.28, height: 0.82, depth: 145.0 }, scene);
+    pxRail.position.set(-6.5, 0.56, -70.0);
+    makeProxy("mrp_guardrail", pxRail, "#CBD2DA", "#E2E8F0");
+    // 7. Subtle white van rear flank edge on far right of mirror reflection
+    const pxFlank = MeshBuilder.CreateBox("mrp_vanFlank", { width: 0.14, height: 1.5, depth: 3.4 }, scene);
+    pxFlank.position.set(-0.66, 1.05, -2.8);
+    makeProxy("mrp_vanFlank", pxFlank, "#D4DCE4");
+    // 8. Trailing passenger sedan behind us
+    const pxCar = MeshBuilder.CreateBox("mrp_trailingCar", { width: 1.75, height: 1.25, depth: 3.9 }, scene);
+    pxCar.position.set(-2.3, 0.68, -22.0);
+    makeProxy("mrp_trailingCar", pxCar, "#9BA6B2", "#D8E0E8");
     this.mirrorProxyRoot.setEnabled(false);
 
     this.mirrorCam = new FreeCamera("m4_mirrorRttCam", new Vector3(0, 2, 0), scene);
-    this.mirrorCam.fov = 0.78;
+    this.mirrorCam.fov = 0.72;
     this.mirrorCam.minZ = 0.2;
-    this.mirrorCam.maxZ = 160;
+    this.mirrorCam.maxZ = 400;
     this.mirrorCam.layerMask = MIRROR_PROXY_MASK;
 
     this.mirrorRtt = new RenderTargetTexture(
@@ -425,15 +449,23 @@ export class M4CockpitRig {
       true,
     );
     this.mirrorRtt.activeCamera = this.mirrorCam;
-    this.mirrorRtt.clearColor = new Color4(0.45, 0.62, 0.78, 1);
+    this.mirrorRtt.clearColor = new Color4(0.55, 0.68, 0.79, 1);
     this.mirrorRtt.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
     this.mirrorRtt.renderList = [...this.mirrorProxyMeshes];
+    let prevFogEnabled = true;
+    this.mirrorRtt.onBeforeRenderObservable.add(() => {
+      prevFogEnabled = scene.fogEnabled;
+      scene.fogEnabled = false;
+    });
+    this.mirrorRtt.onAfterRenderObservable.add(() => {
+      scene.fogEnabled = prevFogEnabled;
+    });
     scene.customRenderTargets.push(this.mirrorRtt);
 
     this.mirrorMat = new StandardMaterial("m4_leftMirrorMat", scene);
     this.mirrorMat.diffuseTexture = this.mirrorRtt;
     this.mirrorMat.emissiveTexture = this.mirrorRtt;
-    this.mirrorMat.emissiveColor = new Color3(0.85, 0.90, 0.95);
+    this.mirrorMat.emissiveColor = new Color3(0.95, 0.97, 1.0);
     this.mirrorMat.disableLighting = true;
     this.mirrorMat.backFaceCulling = false;
 
@@ -533,7 +565,8 @@ export class M4CockpitRig {
 
   private paintRaindropMask(wetness01: number, bladeAngleRad: number): void {
     const ctx = this.raindropTex.getContext() as CanvasRenderingContext2D;
-    const W = 512, H = 256;
+    const sz = this.raindropTex.getSize();
+    const W = sz.width, H = sz.height;
     ctx.clearRect(0, 0, W, H);
     if (wetness01 > 0.02) {
       let seed = (this.lastRainSeed = (this.lastRainSeed + 7919) & 0x7fffffff);
@@ -541,61 +574,79 @@ export class M4CockpitRig {
         seed = (seed * 1664525 + 1013904223) >>> 0;
         return seed / 0xffffffff;
       };
-      // Subtle crisp raindrop streaks outside wiper arcs (avoid milky sheet wash!)
-      const streakCount = Math.round(65 + wetness01 * 130);
-      for (let i = 0; i < streakCount; i++) {
+      // WP20.5b: True crisp micro-droplet beaded wet glass (NO blurry vertical white smudges!)
+      // Subtle translucent wet film outside wiper sweep arcs
+      ctx.fillStyle = `rgba(175, 206, 232, ${(0.045 + wetness01 * 0.075).toFixed(3)})`;
+      ctx.fillRect(0, 0, W, H);
+
+      // Fine crisp wind-sheared raindrop beadlets (tiny dark refraction bottom crescent + bright pinpoint highlight)
+      const microCount = Math.round(900 + wetness01 * 1100);
+      for (let i = 0; i < microCount; i++) {
         const x = rand() * W;
         const y = rand() * H;
-        const len = 8 + rand() * 20;
-        const dx = 1.4 + rand() * 2.0;
-        const sg = ctx.createLinearGradient(x, y, x + dx, y + len);
-        sg.addColorStop(0, "rgba(218,238,255,0)");
-        sg.addColorStop(0.6, `rgba(222,240,255,${(0.24 + wetness01 * 0.24).toFixed(2)})`);
-        sg.addColorStop(1, "rgba(235,248,255,0.52)");
-        ctx.strokeStyle = sg;
-        ctx.lineWidth = 0.8 + rand() * 0.65;
+        const r = 0.85 + Math.pow(rand(), 1.8) * 3.1;
+        // Dark lower refraction rim
+        ctx.fillStyle = `rgba(28, 48, 68, ${(0.22 + wetness01 * 0.24).toFixed(2)})`;
         ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + dx, y + len);
-        ctx.stroke();
-      }
-      // ~40% smaller, sharper circular glass droplets with tiny bright specular bead dots!
-      const dropCount = Math.round(140 + wetness01 * 260);
-      for (let i = 0; i < dropCount; i++) {
-        const x = rand() * W;
-        const y = rand() * H;
-        const r = 0.8 + rand() * 1.45;
-        ctx.fillStyle = `rgba(182, 214, 240, ${(0.16 + wetness01 * 0.22).toFixed(2)})`;
+        ctx.arc(x, y + r * 0.16, r * 0.96, 0, Math.PI * 2);
+        ctx.fill();
+        // Translucent droplet body
+        ctx.fillStyle = `rgba(196, 224, 246, ${(0.18 + wetness01 * 0.22).toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = `rgba(245, 252, 255, ${(0.34 + wetness01 * 0.28).toFixed(2)})`;
+        // Crisp pinpoint top specular glint
+        ctx.fillStyle = `rgba(255, 255, 255, ${(0.58 + wetness01 * 0.34).toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(x - r * 0.3, y - r * 0.3, Math.max(0.45, r * 0.36), 0, Math.PI * 2);
+        ctx.arc(x - r * 0.28, y - r * 0.30, Math.max(0.45, r * 0.32), 0, Math.PI * 2);
         ctx.fill();
       }
-      // Very subtle top/bottom condensation tint (keeps highway crisp & bright!)
-      const mist = ctx.createLinearGradient(0, 0, 0, H);
-      mist.addColorStop(0, `rgba(190,218,240,${(wetness01 * 0.08).toFixed(2)})`);
-      mist.addColorStop(0.5, `rgba(190,218,240,${(wetness01 * 0.01).toFixed(2)})`);
-      mist.addColorStop(1, `rgba(190,218,240,${(wetness01 * 0.08).toFixed(2)})`);
-      ctx.fillStyle = mist;
-      ctx.fillRect(0, 0, W, H);
-
-      // Clear two curved wiper arcs across the glass using destination-out!
-      if (bladeAngleRad > 0.05) {
-        ctx.save();
-        ctx.globalCompositeOperation = "destination-out";
-        for (const pivX of [136, 356] as const) {
-          ctx.beginPath();
-          ctx.moveTo(pivX, 248);
-          ctx.ellipse(pivX, 248, 200, 178, 0, Math.PI, Math.PI + Math.min(Math.PI, bladeAngleRad + 0.12), false);
-          ctx.closePath();
-          ctx.fillStyle = "rgba(0,0,0,0.95)";
-          ctx.fill();
+      // Subtle slender meandering rivulets (1px crisp, never blurry chalk bands!)
+      const rivCount = Math.round(14 + wetness01 * 22);
+      for (let i = 0; i < rivCount; i++) {
+        let rx = rand() * W;
+        let ry = rand() * (H * 0.45);
+        const steps = 12 + Math.floor(rand() * 14);
+        ctx.strokeStyle = `rgba(220, 240, 255, ${(0.20 + wetness01 * 0.22).toFixed(2)})`;
+        ctx.lineWidth = 0.9 + rand() * 0.8;
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        for (let s = 0; s < steps; s++) {
+          rx += (rand() - 0.42) * 3.8;
+          ry += 4.5 + rand() * 5.5;
+          ctx.lineTo(rx, ry);
         }
-        ctx.restore();
+        ctx.stroke();
       }
+
+      // Polar dual-wiper semicircular fan sweep mask (crystal-clear wiped view inside arcs!)
+      const sweepAng = Math.min(Math.PI * 0.92, Math.max(0.35, bladeAngleRad + 0.18));
+      const pivs: readonly number[] = [W * 0.28, W * 0.71];
+      const pivY = H * 0.98;
+      const radX = W * 0.34;
+      const radY = H * 0.84;
+      ctx.save();
+      ctx.globalCompositeOperation = "destination-out";
+      for (const pivX of pivs) {
+        ctx.beginPath();
+        ctx.moveTo(pivX, pivY);
+        ctx.ellipse(pivX, pivY, radX, radY, 0, Math.PI, Math.PI + sweepAng, false);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(0,0,0,0.96)";
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Subtle beaded rain ridge right along outer semicircular wiper sweep boundary!
+      ctx.save();
+      ctx.strokeStyle = `rgba(225, 244, 255, ${(0.28 + wetness01 * 0.22).toFixed(2)})`;
+      ctx.lineWidth = 2.0;
+      for (const pivX of pivs) {
+        ctx.beginPath();
+        ctx.ellipse(pivX, pivY, radX + 1, radY + 1, 0, Math.PI, Math.PI + sweepAng, false);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
     this.raindropTex.update(false);
   }
@@ -742,15 +793,15 @@ export class M4CockpitRig {
           const fx = Math.sin(input.vehicleYaw), fz = Math.cos(input.vehicleYaw);
           const rx = Math.cos(input.vehicleYaw), rz = -Math.sin(input.vehicleYaw);
           this.mirrorCam.position.set(
-            input.vehicleX - rx * 1.15 + fx * 0.8,
-            input.vehicleY + 1.48,
-            input.vehicleZ - rz * 1.15 + fz * 0.8,
+            input.vehicleX - rx * 1.12 + fx * 0.72,
+            input.vehicleY + 1.50,
+            input.vehicleZ - rz * 1.12 + fz * 0.72,
           );
           this.mirrorCam.setTarget(
             new Vector3(
-              input.vehicleX - rx * 1.4 - fx * 28,
-              input.vehicleY + 1.32,
-              input.vehicleZ - rz * 1.4 - fz * 28,
+              input.vehicleX - rx * 2.15 - fx * 30,
+              input.vehicleY + 1.42,
+              input.vehicleZ - rz * 2.15 - fz * 30,
             ),
           );
           this.mirrorRtt.resetRefreshCounter();
@@ -783,6 +834,15 @@ export class M4CockpitRig {
     }
     this.wiperLeftPivot.rotation.z = this.wiperState.bladeAngleRad;
     this.wiperRightPivot.rotation.z = this.wiperState.bladeAngleRad;
+    const wp3Wipers = V20Wp3AssetsManager.forScene(this.scene).getCockpitWiperNodes();
+    if (wp3Wipers.left) {
+      wp3Wipers.left.rotationQuaternion = null;
+      wp3Wipers.left.rotation.z = this.wiperState.bladeAngleRad;
+    }
+    if (wp3Wipers.right) {
+      wp3Wipers.right.rotationQuaternion = null;
+      wp3Wipers.right.rotation.z = this.wiperState.bladeAngleRad;
+    }
     this.raindropGlassMesh.setEnabled(true);
     this.paintRaindropMask(wetness01, this.wiperState.bladeAngleRad);
     return this.wiperState;

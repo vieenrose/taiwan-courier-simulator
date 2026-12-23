@@ -197,6 +197,9 @@ export class V20Wp3AssetsManager {
             legacyBodyMesh.isVisible = false;
           }
           this.playCourierAnim("Courier_PushDolly");
+          // WP20.5-F: Dedicated dual-foot contact-AO decals grounded flush at y=0.0 (zOffset=-4)!
+          placeContactAoQuadV2(this.scene, { name: "contactShadow_courierFootL", width: 0.26, depth: 0.34, x: -0.124, y: 0.0, z: 0.04, parent: avatarRoot, alpha: 0.78 });
+          placeContactAoQuadV2(this.scene, { name: "contactShadow_courierFootR", width: 0.26, depth: 0.34, x: 0.124, y: 0.0, z: 0.04, parent: avatarRoot, alpha: 0.78 });
         },
       }),
       this.mount("wp3_courier_dolly", "courier_dolly.glb", trolleyVisual, {
@@ -331,11 +334,13 @@ export class V20Wp3AssetsManager {
     ].map(([lx, lz], i) => ({ position: [lx, gy(lx, lz) - 0.10, lz], rotationY: i * 2.1 }));
     const bambooSpots: ThinPlacement[] = [
       [-7.8, 10], [-8.2, 20], [-9.0, 42], [9.0, 16],
-    ].map(([lx, lz], i) => ({ position: [lx, gy(lx, lz) - 0.10, lz], rotationY: i * 1.7 }));
-    // WP20.5-E: Sculpted Taroko / East-Taiwan marble-granite gorge cliff faces along left cut-slope!
+      // WP20.5b: Subtropical shrub/bamboo clusters enriching right embankment under utility pole (Still 8)
+      [7.8, 22], [10.6, 26], [8.8, 36], [12.0, 32],
+    ].map(([lx, lz], i) => ({ position: [lx, gy(lx, lz) - 0.10, lz], rotationY: i * 1.7, scaling: i >= 4 ? [0.78, 0.58, 0.78] : undefined }));
+    // WP20.5b: Sculpted Taroko pale silver-grey marble gorge cliff faces along left cut-slope!
     const cliffSpots: ThinPlacement[] = [
-      [-13.4, 12], [-13.8, 29], [-14.2, 46],
-    ].map(([lx, lz], i) => ({ position: [lx, Math.min(0.2, gy(lx, lz)) - 0.8, lz], rotationY: (i % 2 ? 0.08 : -0.06), scaling: [1.0, 1.05 + (i % 2) * 0.15, 1.02] }));
+      [-12.6, 12], [-13.0, 29], [-13.4, 46],
+    ].map(([lx, lz], i) => ({ position: [lx, Math.min(0.1, gy(lx, lz)) - 0.9, lz], rotationY: (i % 2 ? 0.08 : -0.06), scaling: [1.0, 1.08 + (i % 2) * 0.14, 1.04] }));
 
     await Promise.all([
       this.mountThin("wp3_foliage_banyan", "foliage_banyan.glb", this.foliageRoot, banyanSpots, true),
