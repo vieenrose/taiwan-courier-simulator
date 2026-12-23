@@ -2667,7 +2667,13 @@ export class CourierManager {
     const rig = this.perspectiveMode === "cockpit_1p" || this.m4Cockpit ? this.ensureM4Cockpit() : null;
     if (rig) {
       const blk = this.truck.physics.blinker;
-      const rain01 = this.surfaceCondition === "dry" ? 0 : this.surfaceCondition === "sea_spray" ? 0.92 : 0.65;
+      const wk = this.m4World?.lastSample.weatherKind;
+      const rain01 =
+        wk === "monsoon_rain" || this.surfaceCondition === "sea_spray"
+          ? 0.92
+          : wk === "light_rain" || this.surfaceCondition !== "dry"
+            ? 0.72
+            : 0;
       const cOut = rig.update({
         tierId: this.activeFleetTier,
         perspective: this.perspectiveMode,

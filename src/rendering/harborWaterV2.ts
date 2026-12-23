@@ -89,47 +89,47 @@ export class HarborWaterV2 {
       scene,
       "pbrV2_harborWaterNormalA",
       [
-        { kx: 3, ky: 1, amp: 1.0, phase: 0.3 },
-        { kx: -2, ky: 4, amp: 0.8, phase: 1.7 },
-        { kx: 5, ky: -3, amp: 0.45, phase: 2.9 },
-        { kx: 1, ky: 6, amp: 0.35, phase: 4.1 },
-        { kx: -7, ky: 2, amp: 0.22, phase: 0.9 },
+        { kx: 2, ky: 1, amp: 0.72, phase: 0.3 },
+        { kx: -1, ky: 3, amp: 0.65, phase: 1.7 },
+        { kx: 3, ky: -2, amp: 0.48, phase: 2.9 },
+        { kx: -3, ky: -2, amp: 0.40, phase: 4.1 },
+        { kx: 1, ky: -4, amp: 0.28, phase: 0.9 },
       ],
-      0.03,
+      0.018,
     );
     this.bumpB = makeRippleNormalTexture(
       scene,
       "pbrV2_harborWaterNormalB",
       [
-        { kx: 9, ky: 4, amp: 0.5, phase: 0.1 },
-        { kx: -6, ky: 11, amp: 0.42, phase: 2.2 },
-        { kx: 13, ky: -7, amp: 0.3, phase: 3.3 },
-        { kx: 4, ky: -15, amp: 0.22, phase: 5.0 },
-        { kx: -17, ky: -5, amp: 0.15, phase: 1.1 },
+        { kx: 4, ky: 3, amp: 0.42, phase: 0.1 },
+        { kx: -5, ky: 2, amp: 0.38, phase: 2.2 },
+        { kx: 2, ky: -5, amp: 0.32, phase: 3.3 },
+        { kx: -4, ky: -4, amp: 0.25, phase: 5.0 },
+        { kx: 6, ky: -1, amp: 0.18, phase: 1.1 },
       ],
-      0.016,
+      0.012,
     );
-    this.bumpA.uScale = 5.5;
-    this.bumpA.vScale = 5.5;
-    this.bumpB.uScale = 5.0;
-    this.bumpB.vScale = 5.0;
+    this.bumpA.uScale = 8.0;
+    this.bumpA.vScale = 8.0;
+    this.bumpB.uScale = 11.0;
+    this.bumpB.vScale = 11.0;
 
     const m = new PBRMaterial("pbrV2_harborWaterFresnel", scene);
-    // WP20.5b: Smooth Pacific coastal teal + high grazing IBL Fresnel (zero diagonal moiré bands!)
-    m.albedoColor = new Color3(0.022, 0.125, 0.178);
+    // WP20.5c-1: Silky isotropic coastal-teal Fresnel swells (ZERO diagonal white zebra-stripes!)
+    m.albedoColor = new Color3(0.020, 0.128, 0.175);
     m.metallic = 0.0;
-    m.roughness = 0.09;
-    m.environmentIntensity = 1.48;
-    m.directIntensity = 1.40;
+    m.roughness = 0.15;
+    m.environmentIntensity = 1.22;
+    m.directIntensity = 1.05;
     m.bumpTexture = this.bumpA;
-    m.bumpTexture.level = 0.58;
+    m.bumpTexture.level = 0.34;
     m.invertNormalMapY = true;
     m.clearCoat.isEnabled = true;
-    m.clearCoat.intensity = 1.0;
-    m.clearCoat.roughness = 0.035;
+    m.clearCoat.intensity = 0.82;
+    m.clearCoat.roughness = 0.09;
     m.clearCoat.indexOfRefraction = 1.33;
     m.clearCoat.bumpTexture = this.bumpB;
-    m.clearCoat.bumpTexture.level = 0.45;
+    m.clearCoat.bumpTexture.level = 0.24;
     m.useRadianceOcclusion = false;
     m.useHorizonOcclusion = true;
     m.maxSimultaneousLights = 4;

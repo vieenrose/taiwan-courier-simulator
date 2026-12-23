@@ -909,16 +909,62 @@ export class M10TaitungCorridorCraft {
       const bTop = vtx(MeshBuilder.CreateCylinder("m10_fg_beaconTop", { diameter: 1.78, height: 1.6, tessellation: 12 }, this.scene), "#DC2626");
       bTop.position.set(-88.0, 5.5, 18.0);
       accentParts.push(bTop);
-      // Simplified concrete tetrapod blocks clustered along seaward breakwater flank
-      for (let ti = 0; ti < 10; ti++) {
-        const tz = -34 + ti * 8.2;
-        accentParts.push(vtx(box(this.scene, `m10_fg_tp_${ti}`, 2.1, 1.35, 2.1, -84.2, -0.08, tz, 0.15, ti * 0.7, 0.12), "#8D9396"));
+      // WP20.5c-1: True 4-legged cast-concrete tetrapod clusters stacked along seaward breakwater toe!
+      const addTetrapod = (tx: number, ty: number, tz: number, rotY: number, scale = 1.0) => {
+        const legDirs = [
+          [0, 1, 0],
+          [0.9428, -0.3333, 0],
+          [-0.4714, -0.3333, 0.8165],
+          [-0.4714, -0.3333, -0.8165],
+        ];
+        const hub = vtx(MeshBuilder.CreateSphere(`m10_fg_tph_${tx.toFixed(1)}_${tz.toFixed(1)}`, { diameter: 0.78 * scale, segments: 6 }, this.scene), "#969CA0");
+        hub.position.set(tx, ty, tz);
+        accentParts.push(hub);
+        legDirs.forEach((d, li) => {
+          const cy = Math.cos(rotY), sy = Math.sin(rotY);
+          const wx = d[0] * cy + d[2] * sy;
+          const wz = -d[0] * sy + d[2] * cy;
+          const leg = vtx(MeshBuilder.CreateCylinder(`m10_fg_tpl_${tx.toFixed(1)}_${tz.toFixed(1)}_${li}`, {
+            diameterTop: 0.34 * scale,
+            diameterBottom: 0.62 * scale,
+            height: 1.48 * scale,
+            tessellation: 7,
+          }, this.scene), "#8C9397");
+          const dir = new Vector3(wx, d[1], wz).normalize();
+          leg.position.set(tx + dir.x * 0.68 * scale, ty + dir.y * 0.68 * scale, tz + dir.z * 0.68 * scale);
+          const up = Vector3.Up();
+          const axis = Vector3.Cross(up, dir);
+          const ang = Math.acos(Math.max(-1, Math.min(1, Vector3.Dot(up, dir))));
+          if (axis.lengthSquared() > 1e-6) {
+            leg.rotate(axis.normalize(), ang);
+          } else if (dir.y < 0) {
+            leg.rotation.x = Math.PI;
+          }
+          accentParts.push(leg);
+        });
+      };
+      for (let ti = 0; ti < 12; ti++) {
+        const tz = -34 + ti * 7.4;
+        addTetrapod(-83.6 + (ti % 2) * 1.15, 0.32 + (ti % 3) * 0.14, tz, ti * 0.85, 1.05 + (ti % 2) * 0.15);
+        if (ti % 2 === 0) addTetrapod(-82.1, 0.10, tz + 3.2, ti * 1.3 + 0.4, 0.95);
       }
       mergeParts(accentParts, "m10_fg_accents", solidMat, node, { receiveShadows: true, castShadows: true, scene: this.scene });
 
-      // 3. Wide open dynamic dual-normal Fresnel PBR harbor basin water (-165..-13.1 m -> open coastal horizon!)
-      // 3. WP20.5b: Vast Pacific coastal horizon Fresnel harbor water (-420..-13.1 m -> haze dissolves horizon edge seamlessly!)
-      this.harborWater = HarborWaterV2.forScene(this.scene).createPlane("m10_fg_harborWater", node, -420, -13.1, -320, 320, -0.71);
+      // 3. WP20.5c-1: ONE unified ocean Fresnel plane spanning pier edge all the way to horizon (-1200..+1200!)
+      //    eliminating the horizontal mid-harbor seam at y≈38%!
+      this.harborWater = HarborWaterV2.forScene(this.scene).createPlane("m10_fg_harborWater", node, -1200, -12.8, -1200, 1200, -0.71);
+
+      // Soft dark waterline AO + frothy white foam collar wrapping around ferry hull (+0m reusing solidMat!)
+      const foamParts: Mesh[] = [];
+      const foamOuter = vtx(MeshBuilder.CreateCylinder("m10_fg_ferryFoamOuter", { diameter: 7.9, height: 0.03, tessellation: 24 }, this.scene), "#CFE1E8");
+      foamOuter.scaling.set(1.0, 1.0, 2.95);
+      foamOuter.position.set(-16.95, -0.692, 1.5);
+      foamParts.push(foamOuter);
+      const foamAo = vtx(MeshBuilder.CreateCylinder("m10_fg_ferryWaterAo", { diameter: 7.1, height: 0.034, tessellation: 24 }, this.scene), "#123442");
+      foamAo.scaling.set(1.0, 1.0, 2.86);
+      foamAo.position.set(-16.95, -0.688, 1.5);
+      foamParts.push(foamAo);
+      mergeParts(foamParts, "m10_fg_ferryFoamCollar", solidMat, node, { receiveShadows: true, castShadows: false });
 
       // 4. Corrugated cold-storage warehouse, bullnose curb, T-head bollards, NEMA-4X cabinet, gangway
       this.mountArch("m10_fg_coldchainGlb", "assets/models-v2/fugang_coldchain_pier.glb", node, [0, 0, 0]);

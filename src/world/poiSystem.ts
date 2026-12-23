@@ -1272,7 +1272,7 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       pz + rgtZ * lx + fwdZ * lz,
     );
     // Mitered dark asphalt shoulder apron recessed gently below road crown (flush edge, zero saw-tooth!)
-    box(`${cs.id}_shoulderPad`, 4.4, 0.14, 10.4, px - rgtX * 0.65, c.y - 0.065, pz - rgtZ * 0.65, carYaw, "#3a3e44", false);
+    box(`${cs.id}_shoulderPad`, 3.6, 0.12, 9.6, px - rgtX * 0.45, c.y - 0.105, pz - rgtZ * 0.45, carYaw, "#3a3e44", false);
     // Yellow painted shoulder hatching edge strip
     box(`${cs.id}_shoulderLine`, 0.12, 0.012, 8.8, px + rgtX * 1.48, c.y + 0.016, pz + rgtZ * 1.48, carYaw, "#d4b32c", false);
 

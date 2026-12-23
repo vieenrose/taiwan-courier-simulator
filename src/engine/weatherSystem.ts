@@ -550,8 +550,13 @@ export class WeatherRainSystem {
     this.sideMat.setFloat("uRain", rain);
     this.sideMat.setFloat("uNight", nightNow);
 
-    // 1) Update 3D Falling Rain Curtain around camera (hidden inside tunnel!)
-    const showCurtain = !inTunnel;
+    // 1) Update 3D Falling Rain Curtain around camera (hidden inside tunnel AND inside 1P cab so
+    //    vertical streaks never draw straight across the interior cab header / windshield!).
+    const m4CabActive = Boolean(
+      this.scene.getTransformNodeByName("m4_cab1pRoot")?.isEnabled() ||
+      this.scene.getTransformNodeByName("m4_scooter1pRoot")?.isEnabled(),
+    );
+    const showCurtain = !inTunnel && !inCabView && !m4CabActive;
     this.streakMesh.setEnabled(showCurtain);
     if (showCurtain) {
       this.rainScrollY = (this.rainScrollY + dt * (15 + rain * 9)) % 6.0;

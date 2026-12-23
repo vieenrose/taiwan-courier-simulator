@@ -1271,8 +1271,14 @@ export class M4WorldImmersionSystem {
     }
 
     // Rain streak ribbon & 2 rear-wheel wet spray quads (+1 shared material!)
+    // WP20.5c-1: Hide `m4_rainStreakCone` whenever inside 1P cab so 4 vertical cylinder streaks
+    // never drop straight across the dark cab header / rear-view mirror!
+    const cab1pOn = Boolean(
+      this.scene.getTransformNodeByName("m4_cab1pRoot")?.isEnabled() ||
+      this.scene.getTransformNodeByName("m4_scooter1pRoot")?.isEnabled(),
+    );
     const rain01 = this.lastSample.rainStreakIntensity01;
-    const showRain = rain01 > 0.05 && !params.inTunnel;
+    const showRain = rain01 > 0.05 && !params.inTunnel && !cab1pOn;
     this.rainConeMesh.setEnabled(showRain);
     if (showRain) {
       const cam = this.scene.activeCamera;

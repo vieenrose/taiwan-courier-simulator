@@ -232,9 +232,9 @@ const PBR_V2_SPECS: readonly PbrV2SetSpec[] = [
   {
     id: "pbrV2_cockpitLeather",
     baseName: null,
-    uScale: 6,
-    vScale: 6,
-    bumpLevel: 0.72,
+    uScale: 12,
+    vScale: 12,
+    bumpLevel: 0.18,
     metallic: 0.04,
     roughness: 0.62,
     procKind: "cockpitLeather",
@@ -617,15 +617,16 @@ export class PbrMaterialLibraryV2 {
     };
 
     if (spec.procKind === "cockpitLeather") {
-      // Fine polyurethane leatherette grain normal (charcoal #2D333D base, roughness 0.62 — NEVER crushed black!)
+      // Fine isotropic automotive matte vinyl grain normal (zero coarse corduroy waves!)
       mat.albedoColor = Color3.White();
       mat.metallic = 0.04;
       mat.roughness = 0.62;
-      mat.bumpTexture = mkBump("pbrV2_cockpitLeatherNrm", 256, (x, y, sz) => {
-        const a = Math.sin((x / sz) * Math.PI * 2 * 22 + Math.cos((y / sz) * Math.PI * 2 * 19) * 1.4);
-        const b = Math.cos((y / sz) * Math.PI * 2 * 25 + Math.sin((x / sz) * Math.PI * 2 * 17) * 1.2);
-        const cell = Math.sin((x * 1.7 + y * 2.3) * 0.9) * Math.cos((x * 2.1 - y * 1.3) * 0.85);
-        return [(a + cell * 0.45) * 0.28, (b - cell * 0.4) * 0.28, 1.0];
+      mat.bumpTexture = mkBump("pbrV2_cockpitLeatherNrm", 256, (x, y) => {
+        const h1 = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+        const h2 = Math.sin(x * 39.3468 + y * 11.135) * 24634.6345;
+        const n1 = (h1 - Math.floor(h1)) * 2 - 1;
+        const n2 = (h2 - Math.floor(h2)) * 2 - 1;
+        return [n1 * 0.22, n2 * 0.22, 1.0];
       });
       mat.bumpTexture.level = spec.bumpLevel;
       mat.backFaceCulling = true;

@@ -280,7 +280,7 @@ export class V20Wp3AssetsManager {
     const lane = 1.95;
     await Promise.all([
       this.mountThin("wp3_traffic_sedan", "traffic_sedan.glb", this.trafficShowcaseRoot, [
-        { position: [s1.x + s1.rx * lane, s1.y + 0.04, s1.z + s1.rz * lane], rotationY: s1.yaw, tint: "#CBD5E1" },
+        { position: [s1.x + s1.rx * lane, s1.y + 0.04, s1.z + s1.rz * lane], rotationY: s1.yaw, tint: "#7D8B99" },
         { position: [s3.x - s3.rx * lane, s3.y + 0.04, s3.z - s3.rz * lane], rotationY: s3.yaw + Math.PI, tint: "#1E3A8A" },
       ]),
       this.mountThin("wp3_traffic_suv", "traffic_suv.glb", this.trafficShowcaseRoot, [
@@ -328,18 +328,40 @@ export class V20Wp3AssetsManager {
 
     const banyanSpots: ThinPlacement[] = [
       [-10.5, 16], [-12.0, 34], [11.5, 22], [13.0, 48],
-    ].map(([lx, lz], i) => ({ position: [lx, gy(lx, lz) - 0.15, lz], rotationY: i * 1.4, scaling: [1.0 + (i % 2) * 0.18, 1.0 + (i % 2) * 0.15, 1.0 + (i % 2) * 0.18] }));
+      // WP20.5c-1: Extra sunlit subtropical trees covering the right-hand Taroko hillside!
+      [15.8, 16], [19.2, 28], [16.8, 42], [22.0, 14],
+    ].map(([lx, lz], i) => ({ position: [lx, gy(lx, lz) - 0.15, lz], rotationY: i * 1.4, scaling: [0.92 + (i % 2) * 0.22, 0.88 + (i % 2) * 0.18, 0.92 + (i % 2) * 0.22] }));
     const palmSpots: ThinPlacement[] = [
       [8.2, 12], [9.5, 30], [10.0, 42], [-8.5, 26], [8.8, 56],
     ].map(([lx, lz], i) => ({ position: [lx, gy(lx, lz) - 0.10, lz], rotationY: i * 2.1 }));
     const bambooSpots: ThinPlacement[] = [
       [-7.8, 10], [-8.2, 20], [-9.0, 42], [9.0, 16],
-      // WP20.5b: Subtropical shrub/bamboo clusters enriching right embankment under utility pole (Still 8)
-      [7.8, 22], [10.6, 26], [8.8, 36], [12.0, 32],
-    ].map(([lx, lz], i) => ({ position: [lx, gy(lx, lz) - 0.10, lz], rotationY: i * 1.7, scaling: i >= 4 ? [0.78, 0.58, 0.78] : undefined }));
-    // WP20.5b: Sculpted Taroko pale silver-grey marble gorge cliff faces along left cut-slope!
+      // WP20.5c-1: Dense layered subtropical shrubs/bamboo blanketing right embankment & utility-pole base!
+      [7.8, 12], [10.4, 10], [12.8, 14], [14.2, 22], [8.8, 28], [11.8, 26], [15.4, 30], [18.5, 18], [11.2, 4], [16.2, 8],
+    ].map(([lx, lz], i) => ({ position: [lx, gy(lx, lz) - 0.10, lz], rotationY: i * 1.7, scaling: i >= 4 ? [0.92, 0.56 + (i % 2) * 0.20, 0.92] : undefined }));
+    // Undulating sunlit grass ground-cover berm blanketing the right-hand flat mud under utility pole (+0m!)
+    if (!this.foliageRoot.getChildMeshes(false).some((m) => m.name === "wp5c_rightGrassBerm")) {
+      const berm = MeshBuilder.CreateGround("wp5c_rightGrassBerm", { width: 28, height: 48, subdivisions: 6 }, this.scene);
+      const bp = berm.getVerticesData("position");
+      if (bp) {
+        for (let i = 0; i < bp.length; i += 3) {
+          const bx = bp[i]!, bz = bp[i + 2]!;
+          const lx = bx + 20.5, lz = bz + 20.0;
+          bp[i + 1] = Math.max(-0.2, gy(lx, lz)) + Math.sin(bx * 0.35 + bz * 0.22) * 0.45 + Math.max(0, (bx + 14) * 0.09);
+        }
+        berm.setVerticesData("position", bp);
+        berm.createNormals(false);
+      }
+      berm.position.set(20.5, 0.05, 20.0);
+      applyWorldBoxUv(berm, 4.0);
+      berm.material = PbrMaterialLibraryV2.forScene(this.scene).get("pbrV2_grassSlope");
+      berm.receiveShadows = true;
+      berm.isPickable = false;
+      berm.parent = this.foliageRoot;
+    }
+    // WP20.5c-1: Sculpted angular fractured pale calcitic Taroko marble cliffs along left cut-slope!
     const cliffSpots: ThinPlacement[] = [
-      [-12.6, 12], [-13.0, 29], [-13.4, 46],
+      [-12.2, 12], [-12.6, 29], [-13.0, 46],
     ].map(([lx, lz], i) => ({ position: [lx, Math.min(0.1, gy(lx, lz)) - 0.9, lz], rotationY: (i % 2 ? 0.08 : -0.06), scaling: [1.0, 1.08 + (i % 2) * 0.14, 1.04] }));
 
     await Promise.all([

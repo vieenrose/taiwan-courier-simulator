@@ -3,28 +3,23 @@
   "generator": "scripts/build-v20-wp3-glbs.mjs",
   "assets": [
     {
-      "name": "fleet_t1_van",
-      "file": "assets/models-v2/fleet_t1_van.glb",
-      "bytes": 957300,
-      "tris": 15486,
-      "verts": 11670,
+      "name": "cockpit_lhd_v2",
+      "file": "assets/models-v2/cockpit_lhd_v2.glb",
+      "bytes": 711140,
+      "tris": 12704,
+      "verts": 8531,
       "materials": [
-        "pbrV2_vehicleClearcoat",
+        "pbrV2_cockpitLeather",
         "pbrV2_vertexPaint",
-        "pbrV2_vertexEmissive",
-        "pbrV2_fleetLiveryAtlas",
-        "pbrV2_glassRefl",
         "pbrV2_vertexMetal"
       ],
       "animations": [],
       "childNodes": [
-        "van_body",
-        "door_slide_r",
-        "door_tailgate",
-        "wheel_fl",
-        "wheel_fr",
-        "wheel_rl",
-        "wheel_rr"
+        "cockpit_shell",
+        "mirror_rtt_l",
+        "steering_wheel_pivot",
+        "wiper_l_pivot",
+        "wiper_r_pivot"
       ]
     }
   ]

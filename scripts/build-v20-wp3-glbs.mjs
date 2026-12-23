@@ -1532,33 +1532,35 @@ function buildCockpit1P() {
   // Contoured curved leatherette dashboard pad (NEVER crushed #000000!)
   addRoundedBox(shell, CL, [1.74, 0.34, 0.56], [0.34, -0.35, 0.79], { radius: 0.055, segs: 3, col: srgb("#323945") });
   addRoundedBox(shell, CL, [1.66, 0.12, 0.32], [0.34, -0.17, 0.68], { radius: 0.045, segs: 3, col: srgb("#2B323D") });
-  // WP20.5b: Smoothly curved arched automotive binnacle cowl flowing organically into dash top!
+  // WP20.5c-1: Smoothly rounded arched binnacle cowl & integrated GPS tablet cradle (ZERO floating brow!)
   addLoftZ(shell, CL, [
-    { z: 0.455, cy: -0.088, rx: 0.268, ry: 0.102, power: 2.8 },
-    { z: 0.565, cy: -0.085, rx: 0.278, ry: 0.110, power: 2.6 },
-    { z: 0.675, cy: -0.105, rx: 0.295, ry: 0.105, power: 2.4 },
-  ], 24, {
-    col: srgb("#262C36"),
-    // Carve open the lower driver-facing underside cleanly so m4_cluster stays 100% unoccluded
+    { z: 0.495, cy: -0.132, rx: 0.240, ry: 0.088, power: 3.2 },
+    { z: 0.565, cy: -0.128, rx: 0.256, ry: 0.098, power: 3.0 },
+    { z: 0.690, cy: -0.145, rx: 0.278, ry: 0.094, power: 2.6 },
+  ], 28, {
+    col: srgb("#282F3A"),
     caps: false,
   });
-  // Physical 3D brushed gunmetal-aluminum twin gauge bezel rings (`metallic=0.85, roughness=0.24`, +0m!)
+  // Soft rounded binnacle trim bezel strictly BEHIND m4_cluster (`z=0.486`, bezel `zMin=0.498` -> 12mm clear!)
+  addRoundedBox(shell, VP, [0.432, 0.168, 0.032], [0.0, -0.100, 0.514], { radius: 0.024, segs: 3, rx: 0.08, col: srgb("#1D232C") });
+  // Physical 3D brushed gunmetal-aluminum twin gauge bezel rings seated flush around dials (`z=0.478`)!
   const brushed = srgb("#8A94A0");
-  for (const gx of [-0.145, 0.145]) {
-    addTorus(shell, VM, 0.064, 0.0072, 32, 12, { center: [gx, -0.098, 0.468], rx: Math.PI / 2, col: brushed });
+  for (const gx of [-0.104, 0.104]) {
+    addTorus(shell, VM, 0.052, 0.0055, 32, 12, { center: [gx, -0.102, 0.478], rx: Math.PI / 2, col: brushed });
   }
-  addRoundedBox(shell, VM, [0.14, 0.007, 0.012], [0, -0.004, 0.466], { radius: 0.003, segs: 1, col: brushed });
-  // Twin recessed louvered HVAC vents with brushed aluminum perimeter trim
-  for (const vx of [-0.36, 0.68]) {
+  addRoundedBox(shell, VM, [0.13, 0.006, 0.012], [0, -0.030, 0.480], { radius: 0.003, segs: 1, col: brushed });
+  // Twin recessed louvered HVAC vents with brushed aluminum perimeter trim (right vent clear of GPS!)
+  for (const vx of [-0.36, 0.78]) {
     addRoundedBox(shell, VM, [0.144, 0.090, 0.012], [vx, -0.175, 0.533], { radius: 0.012, segs: 1, col: brushed });
     addRoundedBox(shell, VP, [0.132, 0.078, 0.026], [vx, -0.175, 0.544], { radius: 0.010, segs: 2, col: gasket });
     for (let k = -1; k <= 1; k++) {
       addRoundedBox(shell, VM, [0.112, 0.007, 0.014], [vx, -0.175 + k * 0.021, 0.536], { radius: 0.002, segs: 1, col: srgb("#7B8591") });
     }
   }
-  // Ruggedized 12 mm beveled GPS tablet cradle angled 14° toward driver on ball-joint arm
-  addTube(shell, VM, [[0.45, -0.22, 0.58], [0.45, -0.16, 0.52]], 0.016, 10, { col: gasket });
-  addRoundedBox(shell, VP, [0.305, 0.215, 0.026], [0.45, -0.152, 0.498], { radius: 0.012, segs: 2, ry: -0.24, rx: 0.05, col: lowerDash });
+  // Smoothly rounded integrated GPS tablet cradle angled 14° toward driver, hugging all 4 edges of m4_gps!
+  addTube(shell, VM, [[0.45, -0.22, 0.55], [0.45, -0.16, 0.50]], 0.015, 10, { col: gasket });
+  addRoundedBox(shell, VP, [0.268, 0.194, 0.022], [0.45, -0.150, 0.486], { radius: 0.020, segs: 3, ry: -0.24, rx: 0.05, col: srgb("#202630") });
+  addRoundedBox(shell, VM, [0.274, 0.200, 0.010], [0.45, -0.150, 0.494], { radius: 0.020, segs: 2, ry: -0.24, rx: 0.05, col: brushed });
   // Cupholder recess
   addLathe(shell, VP, [[0.038, -0.20], [0.045, -0.14], [0.052, -0.14], [0.048, -0.15]], 16, { center: [0.68, -0.08, 0.58], col: gasket });
 
@@ -1582,11 +1584,11 @@ function buildCockpit1P() {
   addRoundedBox(shell, VP, [0.30, 0.19, 0.068], [-0.58, -0.04, 0.67], { radius: 0.028, segs: 3, ry: 0.26, col: srgb("#353C46") });
   root.child("mirror_rtt_l", [-0.57, -0.04, 0.63]);
 
-  // Ergonomic 32-seg 3-spoke contoured steering wheel (organically blended 10-and-2 swells, zero square blocks!)
-  const sw = root.child("steering_wheel_pivot", [0.0, -0.365, 0.355], quatFromAxisAngle([1, 0, 0], 0.28));
+  // WP20.5c-1: Steering wheel lifted into lower third framing unoccluded D3/50/FUEL/km/h/RPM inside upper window!
+  const sw = root.child("steering_wheel_pivot", [0.0, -0.212, 0.358], quatFromAxisAngle([1, 0, 0], 0.28));
   {
     const wp = sw.prim(CL);
-    const R = 0.172, uSegs = 40, vSegs = 14;
+    const R = 0.200, uSegs = 40, vSegs = 14;
     const rings = [];
     for (let i = 0; i <= uSegs; i++) {
       const a = (i / uSegs) * Math.PI * 2;
@@ -1594,16 +1596,16 @@ function buildCockpit1P() {
       const swL = Math.exp(-Math.pow((Math.atan2(Math.sin(a - 2.45), Math.cos(a - 2.45))) / 0.26, 2));
       const swR = Math.exp(-Math.pow((Math.atan2(Math.sin(a - 0.69), Math.cos(a - 0.69))) / 0.26, 2));
       const swell = Math.max(swL, swR);
-      const rTube = 0.0205 + swell * 0.0068;
+      const rTube = 0.0175 + swell * 0.0055;
       const ca = Math.cos(a), sa = Math.sin(a);
       const row = [];
       for (let j = 0; j <= vSegs; j++) {
         const b = (j / vSegs) * Math.PI * 2;
         const cb = Math.cos(b), sb = Math.sin(b);
-        const rx = R + cb * rTube - swell * 0.004 * Math.max(0, -cb);
+        const rx = R + cb * rTube - swell * 0.003 * Math.max(0, -cb);
         const pos = [ca * rx, sa * rx, sb * rTube];
         const nrm = norm([ca * cb, sa * cb, sb]);
-        const c = lerp3(srgb("#2C323D"), srgb("#3A4250"), swell);
+        const c = lerp3(srgb("#2B313C"), srgb("#3A4250"), swell);
         row.push(wp.addVert(pos, nrm, [i / 8, j / 4], c));
       }
       rings.push(row);
@@ -1614,22 +1616,22 @@ function buildCockpit1P() {
       }
     }
   }
-  // 3 contoured spokes + central horn pad + brushed gunmetal emblem ring
-  addRoundedBox(sw, VP, [0.15, 0.036, 0.032], [-0.085, -0.015, 0.005], { radius: 0.012, segs: 2, rz: -0.10, col: upperTrim });
-  addRoundedBox(sw, VP, [0.15, 0.036, 0.032], [0.085, -0.015, 0.005], { radius: 0.012, segs: 2, rz: 0.10, col: upperTrim });
-  addRoundedBox(sw, VP, [0.042, 0.14, 0.032], [0, -0.095, 0.005], { radius: 0.012, segs: 2, col: upperTrim });
-  addLathe(sw, VP, [[0.01, -0.03], [0.068, -0.024], [0.072, 0.018], [0.01, 0.024]], 24, { rx: Math.PI / 2, col: lowerDash });
-  addTorus(sw, VM, 0.039, 0.005, 28, 10, { center: [0, 0, -0.027], rx: Math.PI / 2, col: brushed });
-  // Tapered column shroud + turn/wiper stalks (attached statically on shell behind wheel)
-  addLathe(shell, VP, [[0.068, 0.0], [0.078, 0.09], [0.088, 0.20]], 18, { center: [0.0, -0.27, 0.42], rx: Math.PI / 2 + 0.28, col: lowerDash });
-  addTube(shell, VP, [[-0.07, -0.24, 0.43], [-0.19, -0.21, 0.42]], 0.011, 8, { col: gasket });
-  addTube(shell, VP, [[0.07, -0.24, 0.43], [0.19, -0.21, 0.42]], 0.011, 8, { col: gasket });
+  // 3 contoured spokes + central horn pad + brushed gunmetal emblem ring (visible in lower third!)
+  addRoundedBox(sw, VP, [0.165, 0.032, 0.028], [-0.105, -0.020, 0.005], { radius: 0.012, segs: 2, rz: -0.14, col: upperTrim });
+  addRoundedBox(sw, VP, [0.165, 0.032, 0.028], [0.105, -0.020, 0.005], { radius: 0.012, segs: 2, rz: 0.14, col: upperTrim });
+  addRoundedBox(sw, VP, [0.038, 0.165, 0.028], [0, -0.112, 0.005], { radius: 0.012, segs: 2, col: upperTrim });
+  addLathe(sw, VP, [[0.01, -0.026], [0.062, -0.020], [0.066, 0.016], [0.01, 0.022]], 24, { rx: Math.PI / 2, col: lowerDash });
+  addTorus(sw, VM, 0.036, 0.005, 28, 10, { center: [0, 0, -0.024], rx: Math.PI / 2, col: brushed });
+  // Visible tapered column shroud + turn/wiper stalks right behind wheel hub!
+  addLathe(shell, VP, [[0.058, 0.0], [0.068, 0.08], [0.078, 0.19]], 18, { center: [0.0, -0.210, 0.39], rx: Math.PI / 2 + 0.24, col: lowerDash });
+  addTube(shell, VP, [[-0.062, -0.195, 0.395], [-0.185, -0.172, 0.388]], 0.010, 8, { col: gasket });
+  addTube(shell, VP, [[0.062, -0.195, 0.395], [0.185, -0.172, 0.388]], 0.010, 8, { col: gasket });
 
-  // Dual articulated 3D dark metallic wiper arms + curved rubber blades seated flush across wet glass!
-  for (const [nm, wx] of [["wiper_l_pivot", -0.22], ["wiper_r_pivot", 0.36]]) {
-    const wp = root.child(nm, [wx, -0.14, 0.72]);
-    addTube(wp, VM, [[0, 0, 0], [0.16, 0.10, -0.01], [0.34, 0.18, -0.02]], 0.0095, 8, { col: srgb("#3A414A") });
-    addRoundedBox(wp, VP, [0.48, 0.022, 0.018], [0.32, 0.17, -0.024], { radius: 0.005, segs: 1, rz: 0.36, col: srgb("#12151A") });
+  // Dual articulated 3D dark metallic wiper arms + curved rubber blades visibly raised onto the glass!
+  for (const [nm, wx] of [["wiper_l_pivot", -0.22], ["wiper_r_pivot", 0.34]]) {
+    const wp = root.child(nm, [wx, -0.04, 0.725]);
+    addTube(wp, VM, [[0, 0, 0], [0.16, 0.11, -0.01], [0.32, 0.22, -0.02]], 0.0095, 8, { col: srgb("#3A414A") });
+    addRoundedBox(wp, VP, [0.46, 0.022, 0.018], [0.28, 0.20, -0.022], { radius: 0.005, segs: 1, rz: 0.42, col: srgb("#12151A") });
   }
   return exportGlb("cockpit_lhd_v2.glb", root);
 }

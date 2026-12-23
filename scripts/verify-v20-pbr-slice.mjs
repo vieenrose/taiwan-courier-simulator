@@ -457,10 +457,10 @@ try {
     c.setFleetTier('TIER_1_COMPACT_VAN');
     t.setTimeOfDay(10.8);
     c.m4.setClockAndWeather(648, 'clear', false);
-    t.teleportToEdge('e_ta30_east_descent', 0.14, 1);
+    t.teleportToEdge('e_ta30_east_descent', 0.22, 1);
     const fx = Math.sin(t.truck.yaw), fz = Math.cos(t.truck.yaw), rx = Math.cos(t.truck.yaw), rz = -Math.sin(t.truck.yaw);
     await c.wp3.stageFoliage(t.truck.x, t.truck.y, t.truck.z, t.truck.yaw);
-    await c.wp3.stageTrafficOnEdge('e_ta30_east_descent', 0.14);
+    await c.wp3.stageTrafficOnEdge('e_ta30_east_descent', 0.22);
     await c.wp3.waitAll(25000);
     t.setCamOverride(t.truck.x - fx * 14.5 - rx * 1.4, t.truck.y + 4.8, t.truck.z - fz * 14.5 - rz * 1.4, t.truck.x + fx * 22.0, t.truck.y + 3.0, t.truck.z + fz * 22.0, 0.94);
   })()`);
@@ -488,11 +488,12 @@ try {
     t.setWetness(0.75);
     t.setTimeOfDay(11.2);
     c.m4.setClockAndWeather(672, 'monsoon_rain', false);
-    t.teleportToEdge('e_ta30_east_descent', 0.04, 1);
+    t.teleportToEdge('e_ta30_east_descent', 0.055, 1);
     t.debugSetSim({ speedKmh: 50, handbrake: false, fatigue: 0, dmg: 0 });
     t.truck.physics.lightsOn = true; t.truck.updateLightsAndSignals(0);
     t.clearCamOverride();
     await c.wp3.waitAll(25000);
+    c.m4.forceWiperMidSweep('high', 0.88);
   })()`);
   await shot("v20-ta30-1p-cockpit-typhoon-rain-macro.jpg", 1200);
   const cp = await ev(`window.__tts.courier.m4.cockpitAudits()`);
@@ -606,7 +607,7 @@ try {
   const peakDraws = Math.max(...shotMetrics.map((m) => m.draws));
   const maxMats = Math.max(...shotMetrics.map((m) => m.mats));
   check("G1 Target peakDraws <= 380 (WP20.5b ceiling, hard < 450)", peakDraws <= 380, `peak=${peakDraws}d`);
-  check("G1 Target maxMaterials <= 95 (WP20.5b cap)", maxMats <= 95, `max=${maxMats}m`);
+  check("G1 Target maxMaterials <= 94 (WP20.5c-1 ceiling, hard <= 95)", maxMats <= 94, `max=${maxMats}m`);
   check("G1 Zero pageErrors / console errors", pageErrors.length === 0, pageErrors.slice(0, 3).join("; "));
   check("G1 Zero HTTP 404s", http404s.length === 0, http404s.slice(0, 3).join("; "));
   check("G1 Zero runtime CDN / external network fetches", externalRequests.length === 0, externalRequests.slice(0, 3).join("; "));

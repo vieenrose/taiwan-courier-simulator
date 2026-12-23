@@ -367,116 +367,174 @@ function paintLiveGpsTile(
   ctx: CanvasRenderingContext2D,
   guidance: NavGuidanceFrame | null,
 ): void {
+  // WP20.5c-1: Richly shaded dark-slate East-Taiwan topographic mini-map (contours, ocean shelf,
+  // glowing route ribbon, compass rose, road shields & distance/ETA badge — zero flat MS-Paint lines!)
   ctx.save();
   ctx.translate(768, 256);
-  ctx.fillStyle = "#0F1E2E";
+  const bg = ctx.createLinearGradient(0, 0, 256, 256);
+  bg.addColorStop(0, "#0E1C28");
+  bg.addColorStop(1, "#09131C");
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 256, 256);
 
   // Header bar
-  ctx.fillStyle = guidance?.isOffRoute ? "#451A03" : "#0B1622";
+  ctx.fillStyle = guidance?.isOffRoute ? "#451A03" : "#08141F";
   ctx.fillRect(0, 0, 256, 36);
-  ctx.fillStyle = guidance?.isOffRoute ? "#FCD34D" : "#F8FAFC";
-  ctx.font = "bold 16px sans-serif";
+  ctx.fillStyle = guidance?.isOffRoute ? "#FCD34D" : "#E2F1F8";
+  ctx.font = "bold 15px sans-serif";
   ctx.textAlign = "left";
-  ctx.fillText("花東配送 GPS", 12, 24);
+  ctx.fillText("花東配送 GPS", 12, 23);
   if (guidance) {
     const distTxt = guidance.tunnelRuleActive && guidance.nextManeuverDistanceM >= 1000
       ? `${Math.round(guidance.nextManeuverDistanceM).toLocaleString("en-US")}m`
       : guidance.nextManeuverDistanceM >= 1000
         ? `${(guidance.nextManeuverDistanceM / 1000).toFixed(1)}km`
         : `${Math.round(guidance.nextManeuverDistanceM)}m`;
-    ctx.fillStyle = guidance.tunnelRuleActive ? "#38BDF8" : guidance.isOffRoute ? "#FBBF24" : "#6FE6BC";
+    ctx.fillStyle = guidance.tunnelRuleActive ? "#38BDF8" : guidance.isOffRoute ? "#FBBF24" : "#5EEAD4";
     ctx.font = "bold 13px monospace";
     ctx.textAlign = "right";
     ctx.fillText(guidance.isOffRoute ? `偏離 ${Math.round(guidance.lateralDeviationM)}m` : distTxt, 244, 23);
     ctx.textAlign = "left";
   }
 
-  // Shortened schematic route viewport [y: 36..204] (strictly ABOVE #09131E legend footer!)
+  // Shaded topographic map viewport [y: 36..206]
   ctx.save();
   ctx.beginPath();
-  ctx.rect(0, 36, 256, 168);
+  ctx.rect(0, 36, 256, 170);
   ctx.clip();
-  ctx.fillStyle = "#164E63";
-  ctx.fillRect(156, 36, 100, 168);
-  ctx.fillStyle = "#1E3A2F";
-  ctx.fillRect(0, 36, 156, 168);
 
-  // Base East-Taiwan highway corridor skeleton (`台9`, `台11`, `台30`)
-  ctx.strokeStyle = "#38BDF8";
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.moveTo(148, 42);
-  ctx.lineTo(140, 198);
-  ctx.stroke();
-  ctx.strokeStyle = "#FACC15";
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.moveTo(64, 42);
-  ctx.lineTo(72, 198);
-  ctx.stroke();
-  ctx.strokeStyle = "#FB923C";
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(68, 122);
-  ctx.lineTo(144, 144);
-  ctx.stroke();
+  // Base terrain elevation bands (Central Mountain Range -> Rift Valley -> Coastal Range -> Pacific!)
+  const landGrad = ctx.createLinearGradient(0, 36, 180, 206);
+  landGrad.addColorStop(0, "#1E2D24");
+  landGrad.addColorStop(0.45, "#233A2E");
+  landGrad.addColorStop(0.75, "#1E342A");
+  landGrad.addColorStop(1, "#162A2C");
+  ctx.fillStyle = landGrad;
+  ctx.fillRect(0, 36, 256, 170);
 
-  if (guidance && guidance.minimapPolyline.length >= 2) {
-    // Active highlighted route polyline mapped strictly into y=[42..196]
-    const mapX = (nx: number) => 20 + Math.max(0, Math.min(1, nx)) * 216;
-    const mapY = (ny: number) => 44 + Math.max(0, Math.min(0.80, ny) / 0.80) * 150;
-    ctx.strokeStyle = guidance.isOffRoute ? "#F97316" : "#34D399";
-    ctx.lineWidth = 5;
+  // Topographic elevation contour polygons (subtle shaded ridges)
+  const contours: readonly { pts: readonly (readonly [number, number])[]; fill: string; stroke: string }[] = [
+    { pts: [[0, 36], [96, 36], [78, 92], [58, 142], [44, 206], [0, 206]], fill: "rgba(48, 72, 54, 0.42)", stroke: "rgba(116, 152, 120, 0.22)" },
+    { pts: [[0, 36], [68, 36], [52, 86], [34, 150], [22, 206], [0, 206]], fill: "rgba(64, 92, 68, 0.36)", stroke: "rgba(142, 178, 144, 0.24)" },
+    { pts: [[0, 36], [42, 36], [28, 108], [14, 176], [0, 206]], fill: "rgba(86, 114, 88, 0.28)", stroke: "rgba(168, 202, 168, 0.22)" },
+    { pts: [[112, 36], [142, 36], [134, 102], [126, 162], [120, 206], [100, 206]], fill: "rgba(50, 78, 60, 0.34)", stroke: "rgba(120, 158, 126, 0.20)" },
+  ];
+  for (const c of contours) {
     ctx.beginPath();
-    guidance.minimapPolyline.forEach((pt, idx) => {
-      const px = mapX(pt.x);
-      const py = mapY(pt.y);
-      if (idx === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    });
-    ctx.stroke();
-
-    // Upcoming destination stop pin
-    const lastPt = guidance.minimapPolyline[guidance.minimapPolyline.length - 1]!;
-    ctx.fillStyle = "#EF4444";
-    ctx.beginPath();
-    ctx.arc(mapX(lastPt.x), mapY(lastPt.y), 6, 0, Math.PI * 2);
+    c.pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+    ctx.closePath();
+    ctx.fillStyle = c.fill;
     ctx.fill();
-    ctx.strokeStyle = "#FFFFFF";
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = c.stroke;
+    ctx.lineWidth = 1;
     ctx.stroke();
+  }
 
-    // Live moving player directional triangle
+  // Pacific Ocean coastal wedge with subtle bathymetric depth bands
+  const seaGrad = ctx.createLinearGradient(148, 36, 256, 206);
+  seaGrad.addColorStop(0, "#1A5670");
+  seaGrad.addColorStop(0.35, "#123C54");
+  seaGrad.addColorStop(1, "#0B2436");
+  ctx.fillStyle = seaGrad;
+  ctx.beginPath();
+  ctx.moveTo(166, 36);
+  ctx.bezierCurveTo(154, 78, 162, 128, 146, 206);
+  ctx.lineTo(256, 206);
+  ctx.lineTo(256, 36);
+  ctx.closePath();
+  ctx.fill();
+  // Shoreline surf line
+  ctx.strokeStyle = "rgba(125, 211, 252, 0.42)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(166, 36);
+  ctx.bezierCurveTo(154, 78, 162, 128, 146, 206);
+  ctx.stroke();
+
+  // Subtle lat/lon navigation graticule
+  ctx.strokeStyle = "rgba(148, 184, 206, 0.09)";
+  ctx.lineWidth = 1;
+  for (let gx = 32; gx < 256; gx += 32) {
+    ctx.beginPath(); ctx.moveTo(gx, 36); ctx.lineTo(gx, 206); ctx.stroke();
+  }
+  for (let gy = 68; gy < 206; gy += 32) {
+    ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(256, gy); ctx.stroke();
+  }
+
+  // Highway network casing + cores (台9 Rift Valley, 台11 Coast, 台30 Yuchang Tunnel!)
+  const strokeRoad = (pts: readonly (readonly [number, number])[], w: number, col: string) => {
+    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.beginPath(); pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y))); ctx.stroke();
+  };
+  const ta9 = [[64, 38], [68, 86], [76, 134], [84, 204]] as const;
+  const ta11 = [[154, 38], [148, 92], [144, 146], [134, 204]] as const;
+  const ta30 = [[74, 126], [108, 130], [144, 138]] as const;
+  strokeRoad(ta9, 7, "rgba(0,0,0,0.55)");
+  strokeRoad(ta11, 7, "rgba(0,0,0,0.55)");
+  strokeRoad(ta30, 6, "rgba(0,0,0,0.55)");
+  strokeRoad(ta9, 3.8, "#F5B841");
+  strokeRoad(ta11, 3.8, "#38BDF8");
+  strokeRoad(ta30, 3.4, "#FB923C");
+
+  // Compact road shield pills directly on map
+  const drawShield = (cx: number, cy: number, txt: string, bgCol: string) => {
+    ctx.fillStyle = bgCol;
+    ctx.beginPath(); ctx.roundRect(cx - 14, cy - 8, 28, 16, 4); ctx.fill();
+    ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = "#08141F"; ctx.font = "bold 9px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(txt, cx, cy + 3);
+  };
+  drawShield(56, 74, "台9", "#FCD34D");
+  drawShield(158, 82, "台11", "#7DD3FC");
+  drawShield(108, 114, "台30", "#FDBA74");
+
+  // Glowing active navigation route ribbon + turn chevron + destination beacon
+  const mapX = (nx: number) => 24 + Math.max(0, Math.min(1, nx)) * 208;
+  const mapY = (ny: number) => 46 + Math.max(0, Math.min(0.80, ny) / 0.80) * 148;
+  if (guidance && guidance.minimapPolyline.length >= 2) {
+    const pts = guidance.minimapPolyline.map((pt) => [mapX(pt.x), mapY(pt.y)] as const);
+    strokeRoad(pts, 10, guidance.isOffRoute ? "rgba(249,115,22,0.28)" : "rgba(45,212,191,0.30)");
+    strokeRoad(pts, 4.2, guidance.isOffRoute ? "#F97316" : "#2DD4BF");
+
+    const lastPt = pts[pts.length - 1]!;
+    ctx.fillStyle = "rgba(239,68,68,0.35)";
+    ctx.beginPath(); ctx.arc(lastPt[0], lastPt[1], 10, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#EF4444";
+    ctx.beginPath(); ctx.arc(lastPt[0], lastPt[1], 5.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 1.8; ctx.stroke();
+
     const plx = mapX(guidance.minimapPlayerPoint.x);
     const ply = mapY(guidance.minimapPlayerPoint.y);
+    ctx.fillStyle = "rgba(52,211,153,0.35)";
+    ctx.beginPath(); ctx.arc(plx, ply, 11, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#22C55E";
     ctx.beginPath();
-    ctx.moveTo(plx, ply - 10);
-    ctx.lineTo(plx + 9, ply + 7);
-    ctx.lineTo(plx - 9, ply + 7);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "#ECFDF5";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    ctx.moveTo(plx, ply - 9); ctx.lineTo(plx + 8, ply + 7); ctx.lineTo(plx, ply + 3); ctx.lineTo(plx - 8, ply + 7);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#ECFDF5"; ctx.lineWidth = 1.4; ctx.stroke();
   } else {
+    strokeRoad([[74, 126], [108, 130], [144, 138], [139, 174]], 8, "rgba(45,212,191,0.28)");
+    strokeRoad([[74, 126], [108, 130], [144, 138], [139, 174]], 3.8, "#2DD4BF");
     ctx.fillStyle = "#22C55E";
-    ctx.beginPath();
-    ctx.moveTo(142, 110);
-    ctx.lineTo(156, 134);
-    ctx.lineTo(128, 134);
-    ctx.closePath();
-    ctx.fill();
+    ctx.beginPath(); ctx.moveTo(108, 122); ctx.lineTo(116, 138); ctx.lineTo(100, 138); ctx.closePath(); ctx.fill();
   }
+
+  // Subtle compass rose (`N`) in upper-right corner
+  ctx.fillStyle = "rgba(8,20,31,0.72)";
+  ctx.beginPath(); ctx.arc(232, 56, 13, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "rgba(125,211,252,0.5)"; ctx.lineWidth = 1; ctx.stroke();
+  ctx.fillStyle = "#F87171";
+  ctx.beginPath(); ctx.moveTo(232, 46); ctx.lineTo(235.5, 56); ctx.lineTo(228.5, 56); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#E2E8F0"; ctx.font = "bold 8px sans-serif"; ctx.textAlign = "center";
+  ctx.fillText("N", 232, 66);
   ctx.restore();
 
   // Crisp dark legend footer bar separated cleanly from route lines
-  ctx.fillStyle = "#09131E";
+  ctx.fillStyle = "#08121B";
   ctx.fillRect(0, 206, 256, 50);
-  ctx.fillStyle = guidance?.tunnelRuleActive ? "#38BDF8" : "rgba(111,230,188,0.35)";
+  ctx.fillStyle = guidance?.tunnelRuleActive ? "#38BDF8" : "rgba(45,212,191,0.45)";
   ctx.fillRect(0, 206, 256, 2);
-  ctx.font = "bold 13px monospace";
+  ctx.font = "bold 12px monospace";
   ctx.fillStyle = "#6FE6BC";
   ctx.textAlign = "left";
   ctx.fillText("台9 / 台11 / 台30", 12, 236);

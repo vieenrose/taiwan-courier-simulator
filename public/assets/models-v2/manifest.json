@@ -145,9 +145,9 @@
     {
       "name": "fugang_island_ferry",
       "file": "assets/models-v2/fugang_island_ferry.glb",
-      "bytes": 516860,
-      "tris": 5389,
-      "verts": 7979,
+      "bytes": 607772,
+      "tris": 6633,
+      "verts": 9370,
       "materials": [
         "pbrV2_glassRefl",
         "pbrV2_vertexEmissive",
@@ -170,14 +170,14 @@
         {
           "material": "pbrV2_vertexMetal",
           "tag": "",
-          "verts": 3937,
-          "tris": 2382
+          "verts": 4417,
+          "tris": 2602
         },
         {
           "material": "pbrV2_vertexPaint",
           "tag": "",
-          "verts": 3736,
-          "tris": 2759
+          "verts": 4647,
+          "tris": 3783
         }
       ],
       "attributes": [
@@ -339,13 +339,14 @@
     {
       "name": "guanshan_granary_compound",
       "file": "assets/models-v2/guanshan_granary_compound.glb",
-      "bytes": 400208,
-      "tris": 4592,
-      "verts": 6095,
+      "bytes": 380552,
+      "tris": 4092,
+      "verts": 5795,
       "materials": [
         "pbrV2_concretePier",
         "pbrV2_concreteWall",
         "pbrV2_corrugatedRoof",
+        "pbrV2_gravelShoulder",
         "pbrV2_vertexMetal",
         "pbrV2_vertexPaint"
       ],
@@ -369,6 +370,12 @@
           "tris": 4
         },
         {
+          "material": "pbrV2_gravelShoulder",
+          "tag": "",
+          "verts": 621,
+          "tris": 1144
+        },
+        {
           "material": "pbrV2_vertexMetal",
           "tag": "",
           "verts": 730,
@@ -377,8 +384,8 @@
         {
           "material": "pbrV2_vertexPaint",
           "tag": "",
-          "verts": 4713,
-          "tris": 3708
+          "verts": 3792,
+          "tris": 2064
         }
       ],
       "attributes": [
@@ -425,6 +432,45 @@
           "tag": "",
           "verts": 5624,
           "tris": 3056
+        }
+      ],
+      "attributes": [
+        "POSITION",
+        "NORMAL",
+        "TANGENT",
+        "TEXCOORD_0",
+        "COLOR_0"
+      ]
+    },
+    {
+      "name": "taroko_cliff_face",
+      "file": "assets/models-v2/taroko_cliff_face.glb",
+      "bytes": 114156,
+      "tris": 716,
+      "verts": 1759,
+      "materials": [
+        "pbrV2_concretePier",
+        "pbrV2_concreteWall",
+        "pbrV2_grassSlope"
+      ],
+      "primitives": [
+        {
+          "material": "pbrV2_concretePier",
+          "tag": "",
+          "verts": 96,
+          "tris": 44
+        },
+        {
+          "material": "pbrV2_concreteWall",
+          "tag": "",
+          "verts": 1647,
+          "tris": 666
+        },
+        {
+          "material": "pbrV2_grassSlope",
+          "tag": "",
+          "verts": 16,
+          "tris": 6
         }
       ],
       "attributes": [

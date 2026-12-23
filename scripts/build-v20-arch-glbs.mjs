@@ -1525,34 +1525,51 @@ function buildFerry() {
     });
     sections.push({ s, pts, hb, zc, sheer, deck: deckY(s) });
   }
-  const bandCol = [PAL.hullOrange, PAL.hullOrange, PAL.hullOrange, PAL.bootBlack, PAL.hullWhite];
+  // WP20.5c-1: Weathered marine painted-steel off-white (<=0.78), dark-red anti-fouling lower hull + charcoal boot-top stripe
+  const hullRed = hex("#8A2B24");
+  const hullWhiteW = hex("#C8D0D3");
+  const hullDarkW = hex("#B0B9BD");
+  const bootCharcoal = hex("#22282E");
+  const bandCol = [hullRed, hullRed, hullRed, bootCharcoal, hullWhiteW];
   const gHull = a.group(38);
   for (const sx of [1, -1]) {
     for (let i = 0; i < NS; i++) {
       const A = sections[i].pts, Bp = sections[i + 1].pts;
+      // Subtle alternating steel-plate seam weathering along hull flank
+      const plateCol = i % 3 === 0 ? hullDarkW : hullWhiteW;
       for (let k = 0; k < 5; k++) {
         const p = (v) => [v[0] * sx, v[1], v[2]];
         const a0 = p(A[k]), a1 = p(A[k + 1]), b1 = p(Bp[k + 1]), b0 = p(Bp[k]);
         const mid = mul(add(add(a0, a1), add(b0, b1)), 0.25);
-        qf(a, VP, a0, b0, b1, a1, [sx, mid[1] < -0.6 ? -0.8 : 0, 0], bandCol[k], gHull);
+        const col = k === 4 ? plateCol : bandCol[k];
+        qf(a, VP, a0, b0, b1, a1, [sx, mid[1] < -0.6 ? -0.8 : 0, 0], col, gHull);
       }
     }
   }
-  // Transom (stern cap)
+  // Transom (stern cap — clean horizontal band quads matching side hull, ZERO diagonal earClip slashes!)
   {
     const st = sections[0].pts;
-    const ring = [...st.map((v) => [v[0], v[1], v[2]]).reverse(), ...st.slice(1).map((v) => [-v[0], v[1], v[2]])];
-    const poly2 = ring.map((v) => [v[0], v[1]]);
-    let tris = earClip(poly2);
-    if (tris.length === 0) tris = earClip([...poly2].reverse()).map(([i, j, k]) => [ring.length - 1 - i, ring.length - 1 - j, ring.length - 1 - k]);
     const g = a.group(30);
-    for (const [i, j, k] of tris) {
-      const pa = ring[i], pb = ring[j], pc = ring[k];
-      const n = cross(sub(pb, pa), sub(pc, pa));
-      const col = (pa[1] + pb[1] + pc[1]) / 3 < 0 ? PAL.hullOrange : PAL.hullWhite;
-      if (dot(n, [0, 0, -1]) >= 0) a.tri(VP, pa, pb, pc, col, g);
-      else a.tri(VP, pa, pc, pb, col, g);
+    for (let k = 0; k < 5; k++) {
+      const pL0 = [-st[k][0], st[k][1], st[k][2]];
+      const pR0 = [st[k][0], st[k][1], st[k][2]];
+      const pR1 = [st[k + 1][0], st[k + 1][1], st[k + 1][2]];
+      const pL1 = [-st[k + 1][0], st[k + 1][1], st[k + 1][2]];
+      qf(a, VP, pL0, pR0, pR1, pL1, [0, 0, -1], bandCol[k], g);
     }
+  }
+  // Subtle stern waterline anti-fouling stripe & vertical rubbing plates (kills flat triangular red look!)
+  for (let i = -2; i <= 2; i++) {
+    boxAt(a, VM, i * 1.15 - 0.04, 0.28, Z0 - 0.44, i * 1.15 + 0.04, 1.54, Z0 - 0.34, { bevel: 0.015, segs: 1, col: hex("#6A747C") });
+  }
+  // Bright orange SOLAS lifebuoy rings hung along upper & aft deck railings!
+  for (const [lx, ly, lz, ry] of [
+    [-2.66, 3.88 + 0.72, -3.5, Math.PI / 2],
+    [2.66, 3.88 + 0.72, -3.5, Math.PI / 2],
+    [-1.4, 3.88 + 0.72, -7.82, 0],
+    [1.4, 3.88 + 0.72, -7.82, 0],
+  ]) {
+    a.at(mmul(T(lx, ly, lz), mmul(Ry(ry), Rx(Math.PI / 2))), () => torus(a, VP, 0.30, 0.075, 16, 8, { col: hex("#E85D22") }));
   }
   // Deck (inside bulwark) + bulwark inner faces + cap rail
   const gDeck = a.group(20);
@@ -2331,35 +2348,35 @@ function buildJupiLocker() {
 // ===========================================================================
 function buildTarokoCliff() {
   const a = new Asm("taroko_cliff_face", {
-    ao: { dist: 1.8, strength: 0.42, soffit: 0.65 },
-    meta: { frontFacing: "+X", usage: "Taroko / Ta30 roadside cut-slope marble cliff face" },
+    ao: { dist: 1.4, strength: 0.35, soffit: 0.72 },
+    meta: { frontFacing: "+X", usage: "Taroko / Ta30 sharp fractured pale calcitic marble cliff" },
   });
-  // Sculpted stratified cliff wall (length Z = 18 m, height Y = 11.5 m, depth X = 7 m)
+  // WP20.5c-1: Sharp planar angular fractured marble cleavage facets (smooth=6, NO rounded mossy lumps!)
   heightGrid(
-    a, -3.5, -9.0, 3.5, 9.0, 22, 34,
+    a, -3.5, -9.0, 3.5, 9.0, 14, 24,
     (x, z) => {
-      // Slope steeply from back crest (x=-3.5 -> y~10.8) down to road ditch toe (x=+3.5 -> y~-0.6)
       const u = (x + 3.5) / 7.0; // 0 = crest, 1 = road toe
-      const drop = Math.pow(u, 0.72) * 11.2;
-      const ledge = 0.65 * Math.sin(u * Math.PI * 5.2 + fbm(x * 0.25, z * 0.22, 17, 2) * 2.2);
-      const crag = 1.45 * fbm(x * 0.35, z * 0.24, 31, 3);
-      const sideTaper = smooth01(0, 1.8, 9.0 - Math.abs(z));
-      return -0.6 + (11.2 - drop + ledge + crag - 0.55) * (0.28 + 0.72 * sideTaper);
+      const drop = Math.pow(u, 0.85) * 11.4;
+      // Sharp stepped quarry cleavage planes + angular block ridges
+      const step = Math.floor(u * 4.5 + fbm(x * 0.18, z * 0.18, 17, 2) * 1.4) * 0.78;
+      const ridge = (Math.abs(((z * 0.24 + u * 1.8) % 2) - 1) - 0.5) * 2.15;
+      const crag = (fbm(x * 0.55, z * 0.42, 31, 3) - 0.35) * 2.1;
+      const sideTaper = smooth01(0, 1.4, 9.0 - Math.abs(z));
+      return -0.6 + (11.8 - drop + step + ridge * 0.65 + crag) * (0.24 + 0.76 * sideTaper);
     },
-    // WP20.5b: Use bright weathered mineral stone (`pbrV2_concreteWall`) for sunlit pale silver-grey Taroko marble (+0m!)
-    (p) => (p[1] > 8.6 ? GS : CW),
+    (p, n) => (n[1] > 0.78 && p[1] > 8.4 ? GS : CW),
     (p, n) => {
-      if (p[1] > 8.6 || n[1] > 0.76) {
-        return lerp3(hex("#4F6A3C"), hex("#6F8850"), fbm(p[0] * 0.5, p[2] * 0.4, 81, 2));
+      if (n[1] > 0.78 && p[1] > 8.4) {
+        return lerp3(hex("#4B6638"), hex("#6F8A4D"), fbm(p[0] * 0.5, p[2] * 0.4, 81, 2));
       }
-      // Authentic Taroko pale silver-grey veined marble (`#AEB6BE` -> `#ECEAE4` with warm strata!)
-      const strata = 0.5 + 0.5 * Math.sin(p[1] * 1.15 + fbm(p[0] * 0.3, p[2] * 0.25, 43, 2) * 2.8);
-      const vein = 0.5 + 0.5 * Math.sin(p[2] * 0.65 + p[1] * 1.9 + fbm(p[0] * 0.5, p[2] * 0.4, 91, 2) * 3.0);
-      const shade = 0.92 + 0.18 * fbm(p[0] * 0.8, p[2] * 0.7, 19, 2);
-      const col = lerp3(hex("#A8B0B6"), hex("#EFECE6"), strata * 0.62 + vein * 0.38);
-      return [col[0] * shade, col[1] * shade, col[2] * shade];
+      // Pale calcitic Taroko marble grey-white (`#B8BEB8`..`#E2E6E2`) w/ dark diagonal cleavage veins!
+      const band = 0.5 + 0.5 * Math.sin(p[1] * 1.45 - p[2] * 0.38 + fbm(p[0] * 0.4, p[2] * 0.3, 43, 2) * 2.2);
+      const crevice = smooth01(0.08, 0.35, Math.abs(Math.sin(p[1] * 0.92 + p[2] * 0.25)));
+      const col = lerp3(hex("#BCC2BC"), hex("#E6EAE6"), band * 0.72);
+      const ao = 0.72 + 0.28 * crevice;
+      return [col[0] * ao, col[1] * ao, col[2] * ao];
     },
-    { smooth: 42, mpt: 3.6 },
+    { smooth: 6, mpt: 3.4 },
   );
   // Vegetated roadside concrete drainage ditch curb strip at base toe
   boxAt(a, CP, 3.05, -0.5, -8.8, 3.85, 0.25, 8.8, { bevel: 0.04, segs: 1, col: hex("#9EA4A8"), mpt: 3.0 });
