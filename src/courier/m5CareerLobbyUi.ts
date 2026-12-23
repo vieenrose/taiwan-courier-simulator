@@ -64,6 +64,16 @@ import {
 } from "./m10/m10Types.ts";
 import { createDefaultAudioBusSettings } from "./m10/m10FoleyAndCabAudioMixer.ts";
 import { listSouthernMissionWaves } from "./m10/m10SouthernMissionsAndTour.ts";
+import {
+  generateDailyDispatchChallenge,
+  SOUTH_LINK_DISPATCH_WAVES,
+} from "./m11/m11SouthLinkMissionsAndDailySeed.ts";
+import type {
+  DailyDispatchChallengeSpec,
+  GamepadProfileId as M11GamepadProfileId,
+  HapticsUserSettings,
+  SouthLinkWaveId,
+} from "./m11/m11Types.ts";
 import pkg from "../../package.json";
 
 export interface M5LobbyCallbacks {
@@ -86,6 +96,9 @@ export interface M5LobbyCallbacks {
   readonly onLaunchM9Wave?: (waveId: string) => void;
   readonly onLaunchM10Wave?: (waveId: SouthernWaveId) => void;
   readonly onUpdateM10Audio?: (settings: AudioBusSettings) => void;
+  readonly onLaunchM11Wave?: (waveId: SouthLinkWaveId) => void;
+  readonly onLaunchM11Daily?: (challenge: DailyDispatchChallengeSpec) => void;
+  readonly onUpdateM11Haptics?: (patch: Partial<HapticsUserSettings>) => void;
 }
 
 export function formatAppVersionLabel(version: string): string {
@@ -116,7 +129,12 @@ export class M5CareerLobbyUi {
 
   private lobbyVisible = false;
   private drawerOpen = false;
-  private activeTab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon" | "south_audio" = "hubs";
+  private activeTab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon" | "south_audio" | "southlink" = "hubs";
+  private m11DailyDateIso = "2026-12-24";
+  private m11HapticsProfile: M11GamepadProfileId = "dualsense";
+  private m11HapticsEnabled = true;
+  private m11HapticsIntensity01 = 0.85;
+  private m11HapticsReasonZh = "待命無震動輸出";
   private m9TyphoonSeed = 20261222;
   private m9TyphoonElapsedSec = 980;
   private m8PrecoolEnabled = true;
@@ -222,6 +240,23 @@ export class M5CareerLobbyUi {
       } else if (act === "m10wave") {
         const wid = target.dataset.wave as SouthernWaveId | undefined;
         if (wid) this.callbacks.onLaunchM10Wave?.(wid);
+      } else if (act === "m11wave") {
+        const wid = target.dataset.wave as SouthLinkWaveId | undefined;
+        if (wid) this.callbacks.onLaunchM11Wave?.(wid);
+      } else if (act === "m11daily") {
+        const ch = generateDailyDispatchChallenge(this.m11DailyDateIso);
+        this.callbacks.onLaunchM11Daily?.(ch);
+      } else if (act === "m11hprof") {
+        const prof = target.dataset.hprof as M11GamepadProfileId | undefined;
+        if (prof) {
+          this.m11HapticsProfile = prof;
+          this.callbacks.onUpdateM11Haptics?.({ profileId: prof });
+          this.render();
+        }
+      } else if (act === "m11htoggle") {
+        this.m11HapticsEnabled = !this.m11HapticsEnabled;
+        this.callbacks.onUpdateM11Haptics?.({ enabled: this.m11HapticsEnabled });
+        this.render();
       } else if (act === "m10preset") {
         const pr = target.dataset.preset as AudioPresetId | undefined;
         if (pr) {
@@ -394,9 +429,24 @@ export class M5CareerLobbyUi {
     this.noticeEl.style.display = "none";
   }
 
-  setActiveTab(tab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon" | "south_audio"): void {
+  setActiveTab(tab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon" | "south_audio" | "southlink"): void {
     this.activeTab = tab;
     this.render();
+  }
+
+  setM11Context(opts: {
+    dailyDateIso?: string;
+    profileId?: M11GamepadProfileId;
+    enabled?: boolean;
+    masterIntensity01?: number;
+    activeReasonZh?: string;
+  }): void {
+    if (opts.dailyDateIso) this.m11DailyDateIso = opts.dailyDateIso;
+    if (opts.profileId) this.m11HapticsProfile = opts.profileId;
+    if (typeof opts.enabled === "boolean") this.m11HapticsEnabled = opts.enabled;
+    if (typeof opts.masterIntensity01 === "number") this.m11HapticsIntensity01 = opts.masterIntensity01;
+    if (opts.activeReasonZh) this.m11HapticsReasonZh = opts.activeReasonZh;
+    if (this.lobbyVisible && this.activeTab === "southlink") this.render();
   }
 
   setM10AudioContext(settings: AudioBusSettings, telemetry?: AcousticTelemetrySnapshot | null): void {
@@ -467,7 +517,7 @@ export class M5CareerLobbyUi {
       const camPrompt = formatCameraTogglePrompt(this.lastProfile);
       const unlockedStr = p.unlockedVehicleTiers.map((t) => TIER_BADGE_ZH[t]).join(" · ");
       const tabBtn = (id: typeof this.activeTab, label: string) =>
-        `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;white-space:nowrap;padding:5px 7px;border-radius:7px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:10px;font-weight:700;">${label}</button>`;
+        `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;white-space:nowrap;padding:5px 6px;border-radius:7px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:9.5px;font-weight:700;">${label}</button>`;
 
       let bodyHtml = "";
       if (this.activeTab === "hubs") {
@@ -674,6 +724,58 @@ export class M5CareerLobbyUi {
             }).join("")}
           </div>
         `;
+      } else if (this.activeTab === "southlink") {
+        const daily = generateDailyDispatchChallenge(this.m11DailyDateIso);
+        const hBtn = (pid: M11GamepadProfileId, label: string) =>
+          `<button data-m5-act="m11hprof" data-hprof="${pid}" type="button" style="cursor:pointer;padding:3px 8px;border-radius:6px;border:1px solid ${this.m11HapticsProfile === pid ? "#4ad3a4" : "rgba(255,255,255,0.18)"};background:${this.m11HapticsProfile === pid ? "rgba(15,118,110,0.62)" : "rgba(15,23,42,0.55)"};color:#f8fafc;font-size:9.5px;font-weight:700;white-space:nowrap;">${label}</button>`;
+        bodyHtml = `
+          <div style="display:grid;grid-template-columns:1.22fr 1fr;gap:10px;align-items:stretch;">
+            <div style="display:grid;grid-template-columns:1fr;gap:6px;">
+              ${SOUTH_LINK_DISPATCH_WAVES.map(
+                (w) => `<button data-m5-act="m11wave" data-wave="${w.waveId}" type="button" style="text-align:left;cursor:pointer;padding:7px 10px;border-radius:9px;border:1px solid rgba(74,211,164,0.45);background:rgba(12,30,44,0.82);color:#f8fafc;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                    <b style="font-size:11px;color:#6fe6bc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${w.titleZh}</b>
+                    <span style="background:#0f766e;color:#ecfdf5;padding:1px 6px;border-radius:4px;font-size:9px;white-space:nowrap;">${w.allowedTiers.join("/")}${w.coldChainConstraint ? " 雙溫" : w.tunnelConstraint ? " 4617m" : ""}</span>
+                  </div>
+                  <div style="font-size:9.5px;color:#cbd5e1;margin-top:2px;">${w.dispatchLabelZh}</div>
+                  <div style="display:flex;justify-content:space-between;font-size:9.5px;color:#fde68a;margin-top:2px;">
+                    <span>${w.tunnelConstraint ? "草埔速限70 · 請開頭燈" : w.coldChainConstraint ? "220V岸電待機 · 雙溫冷鏈" : "台9線南迴海岸線"}</span>
+                    <b>NT$ ${fmtNtd(w.basePayoutNtd)}</b>
+                  </div>
+                </button>`,
+              ).join("")}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div data-m11-daily-card="true" style="padding:9px 11px;border-radius:10px;background:rgba(30,27,75,0.68);border:1px solid rgba(251,191,36,0.58);">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+                  <b style="font-size:11.5px;color:#fde68a;">📅 每日限時派車挑戰</b>
+                  <span style="font-size:9px;padding:1px 6px;border-radius:4px;background:rgba(251,191,36,0.22);color:#fef08a;font-family:monospace;">${daily.dateIso} · #${daily.seedHex.toUpperCase()}</span>
+                </div>
+                <div style="font-size:11px;font-weight:700;color:#ffffff;">${daily.corridorNameZh}</div>
+                <div style="font-size:9.5px;color:#cbd5e1;margin-top:3px;">${daily.dispatchLabelZh}</div>
+                <div style="display:flex;justify-content:space-between;font-size:9.5px;color:#7dd3fc;margin-top:5px;">
+                  <span>車型 ${daily.assignedTier} · 金牌 ≤${Math.round(daily.parThresholds.goldSeconds / 60)}分</span>
+                  <b style="color:#6fe6bc;">金牌 +NT$ ${fmtNtd(daily.rewardsNtd.goldBonusNtd)}</b>
+                </div>
+                <button data-m5-act="m11daily" type="button" style="margin-top:7px;width:100%;cursor:pointer;padding:5px 0;border:none;border-radius:7px;background:#d97706;color:#fff;font-size:10.5px;font-weight:800;">挑戰今日種子 #${daily.seedHex.toUpperCase()} →</button>
+              </div>
+              <div data-m11-haptics-card="true" style="padding:9px 11px;border-radius:10px;background:rgba(15,23,42,0.78);border:1px solid rgba(56,189,248,0.48);display:flex;flex-direction:column;gap:6px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                  <b style="font-size:11px;color:#7dd3fc;">🎮 雙頻震動與自適應扳機</b>
+                  <button data-m5-act="m11htoggle" type="button" style="cursor:pointer;border:none;border-radius:4px;padding:2px 7px;background:${this.m11HapticsEnabled ? "#0f766e" : "#7f1d1d"};color:#fff;font-size:9px;font-weight:700;">${this.m11HapticsEnabled ? "啟用中" : "已關閉"}</button>
+                </div>
+                <div style="display:flex;gap:5px;">
+                  ${hBtn("dualsense", "PS5 DualSense")}
+                  ${hBtn("xbox_standard", "Xbox 雙馬達")}
+                </div>
+                <div style="font-size:9.5px;color:#cbd5e1;display:flex;justify-content:space-between;">
+                  <span>狀態：<b style="color:#6fe6bc;">${this.m11HapticsReasonZh}</b></span>
+                  <span>強度 ${Math.round(this.m11HapticsIntensity01 * 100)}%</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
       } else if (this.activeTab === "south_audio") {
         const sWaves = listSouthernMissionWaves();
         const PRESET_ZH: Readonly<Record<AudioPresetId, string>> = {
@@ -786,22 +888,23 @@ export class M5CareerLobbyUi {
           </div>
           ${noticeBanner}
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
-            <div style="display:flex;gap:4px;flex-wrap:nowrap;overflow:hidden;">
-              ${tabBtn("hubs", "7 座營業所")}
-              ${tabBtn("south_audio", "台東南延＆音效")}
-              ${tabBtn("typhoon", "颱風救災特派")}
-              ${tabBtn("nightshift", "夜間冷鏈班次")}
-              ${tabBtn("planner", "跨山路線規劃")}
-              ${tabBtn("landmarks", "自由巡航地標")}
-              ${tabBtn("controls", "控制與手把")}
-              ${tabBtn("workshop", "保養與升級")}
+            <div style="display:flex;gap:3px;flex-wrap:nowrap;overflow:hidden;">
+              ${tabBtn("hubs", "7座營業所")}
+              ${tabBtn("southlink", "南迴＆每日")}
+              ${tabBtn("south_audio", "台東＆音效")}
+              ${tabBtn("typhoon", "颱風救災")}
+              ${tabBtn("nightshift", "夜間冷鏈")}
+              ${tabBtn("planner", "跨山規劃")}
+              ${tabBtn("landmarks", "地標巡航")}
+              ${tabBtn("controls", "控制手把")}
+              ${tabBtn("workshop", "保養升級")}
             </div>
             <button data-m5-act="continue" type="button" style="cursor:pointer;white-space:nowrap;flex-shrink:0;padding:8px 16px;border:none;border-radius:10px;background:#10b981;color:#052e22;font-size:12.5px;font-weight:800;box-shadow:0 4px 16px rgba(16,185,129,0.4);">繼續職涯 / 開始班次 →</button>
           </div>
           ${bodyHtml}
           <div style="margin-top:12px;padding-top:9px;border-top:1px solid rgba(255,255,255,0.10);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:10.5px;color:#94a3b8;">
             <span style="color:#cbd5e1;">DualSense: <b style="color:#6fe6bc;">✕確認 ○返回 R3 1P/3P</b> ｜ Xbox: <b style="color:#6fe6bc;">A確認 B返回 RS 1P/3P</b> ｜ 鍵盤: <b style="color:#6fe6bc;">Enter / V 1P/3P</b></span>
-            <span>tts.courier.career.v4 · FNV-1a (相容 v3)</span>
+            <span>tts.courier.career.v5 · FNV-1a (相容 v1..v4)</span>
           </div>
         </div>
       `;

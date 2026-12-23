@@ -194,6 +194,15 @@ export interface CourierHudSnapshot {
     readonly masterMuted: boolean;
     readonly activeVoiceCount: number;
   } | null;
+  /** M11.2 Compact Gamepad Haptics Telemetry Pill (`#courierHapticsPill`). */
+  readonly hapticsPill?: {
+    readonly activeHapticReasonZh: string;
+    readonly strongMagnitude: number;
+    readonly weakMagnitude: number;
+    readonly profileId: "dualsense" | "xbox_standard";
+    readonly isSilent: boolean;
+    readonly rumbleEvents: number;
+  } | null;
 }
 
 export interface CourierHudCallbacks {
@@ -229,6 +238,7 @@ export class CourierHud {
   private readonly coldChainPillEl: HTMLDivElement;
   private readonly typhoonPillEl: HTMLDivElement;
   private readonly audioPillEl: HTMLDivElement;
+  private readonly hapticsPillEl: HTMLDivElement;
   private readonly drivingPillEl: HTMLDivElement;
   private readonly promptEl: HTMLDivElement;
   private readonly pdaEl: HTMLDivElement;
@@ -308,6 +318,16 @@ export class CourierHud {
       "border:1.5px solid rgba(56,189,248,0.58);color:#e0f2fe;font-size:10.5px;font-weight:700;" +
       "box-shadow:0 4px 14px rgba(0,0,0,0.42);white-space:nowrap;z-index:43;";
     this.root.appendChild(this.audioPillEl);
+
+    // M11.2 Compact Gamepad Haptics Telemetry Pill tucked cleanly below #courierAudioPill
+    this.hapticsPillEl = document.createElement("div");
+    this.hapticsPillEl.id = "courierHapticsPill";
+    this.hapticsPillEl.style.cssText =
+      "position:fixed;top:79px;right:14px;display:none;align-items:center;gap:6px;pointer-events:none;" +
+      "padding:2px 9px;border-radius:999px;background:rgba(15,23,42,0.88);backdrop-filter:blur(8px);" +
+      "border:1px solid rgba(111,230,188,0.50);color:#e2e8f0;font-size:9.5px;font-weight:700;" +
+      "box-shadow:0 4px 12px rgba(0,0,0,0.40);white-space:nowrap;z-index:43;";
+    this.root.appendChild(this.hapticsPillEl);
 
     this.drivingPillEl = document.createElement("div");
     this.drivingPillEl.id = "courierDrivingPill";
@@ -660,6 +680,22 @@ export class CourierHud {
       this.audioPillEl.innerHTML = `<button data-chud-act="toggleAudioMute" type="button" style="cursor:pointer;border:none;background:transparent;color:${ap.masterMuted ? "#fca5a5" : "#7dd3fc"};font-size:11px;padding:0;line-height:1;">${ap.masterMuted ? "🔇" : "🔊"}</button><span style="color:${dbaColor};font-variant-numeric:tabular-nums;">${ap.masterMuted ? "靜音" : `${ap.cabDba.toFixed(1)} dBA`}</span><span style="color:#93c5fd;font-size:9.5px;">LP ${lpTag}</span>${cuePart}`;
     } else {
       this.audioPillEl.style.display = "none";
+    }
+
+    // 2f. M11.2 Compact Gamepad Haptics Telemetry Pill (#courierHapticsPill, top-right clear lane)
+    if (!modalOpen && s.hapticsPill && !s.careerContractBoard) {
+      const hp = s.hapticsPill;
+      const barPct = Math.min(100, Math.round(Math.max(hp.strongMagnitude, hp.weakMagnitude) * 100));
+      const profTag = hp.profileId === "dualsense" ? "DS" : "XB";
+      this.hapticsPillEl.style.display = "flex";
+      this.hapticsPillEl.dataset.strong = hp.strongMagnitude.toFixed(2);
+      this.hapticsPillEl.dataset.weak = hp.weakMagnitude.toFixed(2);
+      this.hapticsPillEl.dataset.profile = hp.profileId;
+      this.hapticsPillEl.dataset.reason = hp.activeHapticReasonZh;
+      this.hapticsPillEl.dataset.events = String(hp.rumbleEvents);
+      this.hapticsPillEl.innerHTML = `<span style="color:#6fe6bc;">🎮 ${profTag}</span><span style="color:#cbd5e1;max-width:130px;overflow:hidden;text-overflow:ellipsis;">${hp.activeHapticReasonZh}</span><div style="width:34px;height:5px;border-radius:99px;background:rgba(255,255,255,0.12);overflow:hidden;"><div style="height:100%;width:${barPct}%;background:linear-gradient(90deg,#34d399,#fbbf24);"></div></div><span style="color:#fde68a;font-variant-numeric:tabular-nums;">${hp.strongMagnitude.toFixed(2)}/${hp.weakMagnitude.toFixed(2)}</span>`;
+    } else {
+      this.hapticsPillEl.style.display = "none";
     }
 
     // 3. Compact Bottom-Center Driving Mini-HUD Pill (governed by M7 `resolveCockpitHudVisibility`)

@@ -1,0 +1,1253 @@
+/**
+ * M11.2 — Full v2.0 PBR South-Link Corridor 3D Craft (`src/courier/m11SouthLinkCorridorCraft.ts`).
+ *
+ * Implements all 4 Provincial Highway 9 South-Link (`台9線南迴公路`) hero PBR zones reusing
+ * `PbrMaterialLibraryV2` singletons, beveled `.glb` kits (`GlbAssetLibrary`), CSM shadow casters/
+ * receivers (`pbrLightingV2.ts`), unified dual-normal Fresnel ocean/harbor water (`HarborWaterV2`),
+ * beveled concrete curbs & gravel transition skirts (`v20ApronEdgeKit.ts`), and `CORRIDOR_GRID`
+ * height grounding:
+ *   1. `taimali` & `taimali_crossing` — 太麻里營業所 / 東華郵務支局 / 太麻里平交道太平洋觀海意象
+ *   2. `jinlun_viaduct` — 金崙高架橋 (3,150 m curved oceanfront segmental box-girder viaduct)
+ *   3. `dawu` — 大武漁港冷鏈點 + 220V 岸電樁 & live drooping cable + ferry + slope tetrapods
+ *   4. `caopu_tunnel_north` & `caopu_tunnel` — 草埔森永隧道 (4,617 m, 70 km/h, 請開頭燈)
+ *
+ * Budgets:
+ *   - Strictly <= 1 new lazy material (`m11_southLinkSignAtlasMat`)
+ *   - Strictly 0 new dynamic lights
+ *   - 420 m LOD culling across all 4 zones
+ *   - heavyCoeRigCount === 0, zero real corporate trademarks
+ */
+
+import {
+  Color3,
+  DynamicTexture,
+  Mesh,
+  MeshBuilder,
+  PBRMaterial,
+  Scene,
+  StandardMaterial,
+  TransformNode,
+  Vector3,
+  type Material,
+} from "@babylonjs/core";
+import type { World } from "../world";
+import { CORRIDOR_GRID } from "../world/terrainField";
+import {
+  M11_NEW_DYNAMIC_LIGHT_COUNT,
+  M11_SOUTH_LINK_SIGN_ATLAS_MAT_ID,
+  SOUTH_LINK_ZONE_LOD_CULL_M,
+  type SouthLinkZoneId,
+} from "./m11/m11Types.ts";
+import {
+  getSharedVertexColorPropMat,
+  getWorldSolidVertexMat,
+} from "../engine/meshOptimizer";
+import {
+  applyWorldBoxUv,
+  setUniformVertexColor,
+  PbrMaterialLibraryV2,
+} from "../rendering/pbrMaterialLibraryV2";
+import {
+  enableReceiveShadowsV2,
+  placeContactAoQuadV2,
+  registerShadowCasterV2,
+} from "../rendering/pbrLightingV2";
+import {
+  GlbAssetLibrary,
+  type GlbInstanceHandle,
+  type ThinPlacement,
+} from "../assets/glbAssetLibrary";
+import { HarborWaterV2 } from "../rendering/harborWaterV2";
+import {
+  buildCurbRing,
+  zoneToWorld,
+  type ZoneFrame,
+} from "./v20ApronEdgeKit";
+
+export interface M11ZoneAnchor {
+  readonly zoneId: SouthLinkZoneId;
+  readonly node: TransformNode;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly yaw: number;
+}
+
+type M11SignTileId =
+  | "taimali_lynx"
+  | "taimali_post"
+  | "taimali_crossing"
+  | "jinlun_wind"
+  | "dawu_seagull"
+  | "dawu_shorepower"
+  | "caopu_lintel"
+  | "caopu_length"
+  | "caopu_gantry_speed"
+  | "caopu_gantry_lights"
+  | "anshuo_jupi"
+  | "ta9_shield";
+
+const m11TileRect = (col: number, rowTop: number): readonly [number, number, number, number] => {
+  const u0 = col * 0.5 + 0.004;
+  const u1 = (col + 1) * 0.5 - 0.004;
+  const vTop = 1 - rowTop / 6 - 0.004;
+  const vBot = 1 - (rowTop + 1) / 6 + 0.004;
+  return [u0, u1, vBot, vTop];
+};
+
+const M11_SIGN_UV: Readonly<Record<M11SignTileId, readonly [number, number, number, number]>> = {
+  taimali_lynx:        m11TileRect(0, 0),
+  taimali_post:        m11TileRect(1, 0),
+  taimali_crossing:    m11TileRect(0, 1),
+  jinlun_wind:         m11TileRect(1, 1),
+  dawu_seagull:        m11TileRect(0, 2),
+  dawu_shorepower:     m11TileRect(1, 2),
+  caopu_lintel:        m11TileRect(0, 3),
+  caopu_length:        m11TileRect(1, 3),
+  caopu_gantry_speed:  m11TileRect(0, 4),
+  caopu_gantry_lights: m11TileRect(1, 4),
+  anshuo_jupi:         m11TileRect(0, 5),
+  ta9_shield:          m11TileRect(1, 5),
+};
+
+function vtx(mesh: Mesh, hex: string): Mesh {
+  const c = Color3.FromHexString(hex);
+  const n = mesh.getTotalVertices();
+  const buf = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    buf[i * 4 + 0] = c.r;
+    buf[i * 4 + 1] = c.g;
+    buf[i * 4 + 2] = c.b;
+    buf[i * 4 + 3] = 1;
+  }
+  mesh.setVerticesData("color", buf);
+  mesh.hasVertexAlpha = false;
+  return mesh;
+}
+
+function applyM11UvTile(mesh: Mesh, tile: M11SignTileId): Mesh {
+  const [u0, u1, vBot, vTop] = M11_SIGN_UV[tile];
+  const uvs = mesh.getVerticesData("uv");
+  const norm = mesh.getVerticesData("normal");
+  if (!uvs) return mesh;
+  const out = new Float32Array(uvs.length);
+  for (let i = 0; i < uvs.length; i += 2) {
+    const vi = i / 2;
+    const nz = norm ? norm[vi * 3 + 2]! : -1;
+    if (nz < -0.7) {
+      out[i] = u0 + uvs[i]! * (u1 - u0);
+      out[i + 1] = vBot + uvs[i + 1]! * (vTop - vBot);
+    } else if (nz > 0.7) {
+      out[i] = u1 - uvs[i]! * (u1 - u0);
+      out[i + 1] = vTop - uvs[i + 1]! * (vTop - vBot);
+    } else {
+      out[i] = u0 + 0.004;
+      out[i + 1] = vBot + 0.004;
+    }
+  }
+  mesh.setVerticesData("uv", out);
+  return mesh;
+}
+
+function box(
+  scene: Scene,
+  name: string,
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  rx = 0,
+  ry = 0,
+  rz = 0,
+): Mesh {
+  const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
+  m.position.set(x, y, z);
+  if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+  return m;
+}
+
+function mergeParts(
+  parts: Mesh[],
+  name: string,
+  mat: Material,
+  parent: TransformNode,
+  opts?: { receiveShadows?: boolean; castShadows?: boolean; scene?: Scene },
+): Mesh {
+  const valid = parts.filter((p) => p.getTotalVertices() > 0);
+  const m = Mesh.MergeMeshes(valid, true, true, undefined, false, false);
+  if (!m) throw new Error(`m11SouthLinkCorridorCraft: failed to merge ${name}`);
+  m.name = name;
+  m.material = mat;
+  m.receiveShadows = opts?.receiveShadows ?? true;
+  m.isPickable = false;
+  m.parent = parent;
+  if (opts?.castShadows && opts.scene) {
+    registerShadowCasterV2(opts.scene, m);
+  }
+  return m;
+}
+
+function mergePbrParts(
+  parts: Mesh[],
+  name: string,
+  mat: PBRMaterial,
+  parent: TransformNode,
+  metersPerTile: number,
+  scene: Scene,
+  castShadows: boolean,
+  receiveShadows = true,
+): Mesh {
+  const valid = parts.filter((p) => p.getTotalVertices() > 0);
+  const m = Mesh.MergeMeshes(valid, true, true, undefined, false, false);
+  if (!m) throw new Error(`m11SouthLinkCorridorCraft: failed to merge ${name}`);
+  applyWorldBoxUv(m, metersPerTile);
+  m.name = name;
+  m.material = mat;
+  m.receiveShadows = receiveShadows;
+  m.isPickable = false;
+  m.parent = parent;
+  if (castShadows) {
+    registerShadowCasterV2(scene, m);
+  }
+  return m;
+}
+
+export class M11SouthLinkCorridorCraft {
+  readonly scene: Scene;
+  readonly root: TransformNode;
+  private signAtlasTex: DynamicTexture | null = null;
+  private signAtlasMat: StandardMaterial | null = null;
+  private readonly anchors = new Map<SouthLinkZoneId, M11ZoneAnchor>();
+  private forceVisibleZone: SouthLinkZoneId | null = null;
+  private active = false;
+  private readonly archHandles = new Map<string, GlbInstanceHandle>();
+  private readonly archPending = new Set<string>();
+  private readonly archFailed = new Map<string, string>();
+  private dawuWater: Mesh | null = null;
+  private jinlunWater: Mesh | null = null;
+  private taimaliWater: Mesh | null = null;
+  private shoreCable: Mesh | null = null;
+  private shoreCablePath: Vector3[] = [];
+  private shorePowerConnected = true;
+  private truckRoot: TransformNode | null = null;
+  private lastCableKey = "";
+
+  constructor(scene: Scene) {
+    this.scene = scene;
+    this.root = new TransformNode("m11_southLinkCorridorRoot", scene);
+  }
+
+  private get pbr(): PbrMaterialLibraryV2 {
+    const lib = PbrMaterialLibraryV2.forScene(this.scene);
+    lib.ensureAll();
+    return lib;
+  }
+
+  /** Lazily allocate the SINGLE shared M11 sign atlas material (`m11_southLinkSignAtlasMat`). */
+  ensureSignAtlasMat(): StandardMaterial {
+    if (this.signAtlasMat) return this.signAtlasMat;
+    const W = 1536;
+    const H = 1280;
+    const tex = new DynamicTexture("m11_southLinkSignAtlasTex", { width: W, height: H }, this.scene, true);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, W, H);
+
+    const drawCard = (
+      col: number,
+      rowTop: number,
+      bg: string,
+      border: string,
+      badge: string,
+      badgeBg: string,
+      title: string,
+      sub: string,
+      titleSize = 52,
+    ) => {
+      const cw = W / 2;
+      const ch = H / 6;
+      const x = col * cw;
+      const y = rowTop * ch;
+      ctx.fillStyle = bg;
+      ctx.fillRect(x, y, cw, ch);
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(x + 6, y + 6, cw - 12, ch - 12);
+
+      ctx.fillStyle = badgeBg;
+      ctx.fillRect(x + 22, y + 16, cw - 44, 42);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "bold 24px 'Noto Sans TC','PingFang TC',sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(badge, x + cw / 2, y + 37, cw - 68);
+
+      const lightBg = bg === "#F8FAFC" || bg === "#FFF7ED" || bg === "#FEF9C3" || bg === "#FFFFFF";
+      ctx.fillStyle = lightBg ? "#0F172A" : "#FFFFFF";
+      ctx.font = `bold ${titleSize}px 'Noto Sans TC','PingFang TC',sans-serif`;
+      ctx.fillText(title, x + cw / 2, y + 114, cw - 52);
+
+      ctx.fillStyle = lightBg ? "#334155" : "#E2E8F0";
+      ctx.font = "600 25px 'Noto Sans TC','PingFang TC',sans-serif";
+      ctx.fillText(sub, x + cw / 2, y + 174, cw - 52);
+    };
+
+    // Row 0: Taimali depots
+    drawCard(0, 0, "#064E3B", "#FACC15", "LYNXHOME EXPRESS · 台9線南迴", "#10B981", "山貓宅急送 太麻里營業所", "太麻里鄉泰和村北橋81號");
+    drawCard(1, 0, "#14532D", "#86EFAC", "DONGHUA POSTAL SERVICE", "#16A34A", "東華郵務 太麻里支局", "太麻里鄉泰和村太麻里街192號");
+    // Row 1: Taimali Crossing + Jinlun Viaduct
+    drawCard(0, 1, "#FEF9C3", "#DC2626", "TRA SOUTH-LINK · 停 看 聽", "#DC2626", "太麻里平交道 · 當心火車", "太平洋觀海意象 · 台9線399.6K", 48);
+    drawCard(1, 1, "#0C4A6E", "#FACC15", "JINLUN VIADUCT · 3,150 m", "#0284C7", "金崙高架橋 · 注意強陣風", "45m 鋼製伸縮縫 · 太平洋海岸段", 48);
+    // Row 2: Dawu Harbor
+    drawCard(0, 2, "#075985", "#BAE6FD", "TAIWAN SEAGULL COLD-LINK", "#0284C7", "台灣海鷗通 大武漁港冷鏈點", "大武鄉尚武村漁港路18號", 46);
+    drawCard(1, 2, "#0F172A", "#38BDF8", "220V SHORE POWER · 60Hz", "#0369A1", "岸電待機 220V", "T2B 雙溫冷鏈 -18°C / +3.5°C");
+    // Row 3: Caopu Tunnel portal lintel + length plaque
+    drawCard(0, 3, "#14532D", "#FFFFFF", "省道台9線 · 南迴改善工程", "#1D4ED8", "草埔森永隧道", "Caopu-Senyong Tunnel · 455.3K", 64);
+    drawCard(1, 3, "#15803D", "#FFFFFF", "MOTC HIGHWAY BUREAU", "#0F766E", "長度 4617 公尺", "雙孔雙向 · 縱流式噴流風機換氣", 58);
+    // Row 4: Caopu overhead gantries
+    drawCard(0, 4, "#FFFFFF", "#DC2626", "隧道速限規定 · SPEED LIMIT", "#DC2626", "速限 70", "最高速限 70 km/h · 請保持車距", 72);
+    drawCard(1, 4, "#15803D", "#FACC15", "TUNNEL SAFETY MANDATE", "#D97706", "請開頭燈", "進入隧道全程開啟頭燈 · 0.91 混響區", 66);
+    // Row 5: Anshuo relay + MOTC Blue Shield 台9線
+    drawCard(0, 5, "#FFF7ED", "#EA580C", "ORANGE-PEEL SMART LOCKER", "#EA580C", "橘皮智取店 安朔南迴聯運站", "達仁鄉安朔村復興路66號", 46);
+    // Special MOTC blue-shield styling for 台9線
+    {
+      const cw = W / 2;
+      const ch = H / 6;
+      const x = cw;
+      const y = 5 * ch;
+      ctx.fillStyle = "#1E3A8A";
+      ctx.fillRect(x, y, cw, ch);
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 10;
+      ctx.strokeRect(x + 8, y + 8, cw - 16, ch - 16);
+      // Blue shield emblem on left
+      const sx = x + 150;
+      const sy = y + ch / 2;
+      ctx.fillStyle = "#1D4ED8";
+      ctx.beginPath();
+      ctx.moveTo(sx - 64, sy - 62);
+      ctx.lineTo(sx + 64, sy - 62);
+      ctx.lineTo(sx + 56, sy + 24);
+      ctx.lineTo(sx, sy + 72);
+      ctx.lineTo(sx - 56, sy + 24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "bold 46px 'Noto Sans TC','PingFang TC',sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("台9", sx, sy - 4);
+      ctx.font = "bold 52px 'Noto Sans TC','PingFang TC',sans-serif";
+      ctx.fillText("台9線 南迴公路", x + cw * 0.62, sy - 22, cw * 0.62);
+      ctx.fillStyle = "#DBEAFE";
+      ctx.font = "600 26px 'Noto Sans TC','PingFang TC',sans-serif";
+      ctx.fillText("台東 — 太麻里 — 金崙 — 大武 — 草埔", x + cw * 0.62, sy + 36, cw * 0.64);
+    }
+
+    tex.update(true);
+    this.signAtlasTex = tex;
+
+    const mat = new StandardMaterial(M11_SOUTH_LINK_SIGN_ATLAS_MAT_ID, this.scene);
+    mat.diffuseTexture = tex;
+    mat.emissiveTexture = tex;
+    mat.emissiveColor = new Color3(0.45, 0.45, 0.45);
+    mat.specularColor = new Color3(0.10, 0.10, 0.10);
+    mat.maxSimultaneousLights = 4;
+    this.signAtlasMat = mat;
+    return mat;
+  }
+
+  private makeSign(
+    name: string,
+    tile: M11SignTileId,
+    w: number,
+    h: number,
+    parent: TransformNode,
+    x: number,
+    y: number,
+    z: number,
+    rotY = 0,
+  ): Mesh {
+    const holder = new TransformNode(`${name}_holder`, this.scene);
+    holder.position.set(x, y, z);
+    holder.rotation.y = rotY;
+    holder.parent = parent;
+    const board = MeshBuilder.CreateBox(name, { width: w, height: h, depth: 0.14 }, this.scene);
+    applyM11UvTile(board, tile);
+    board.material = this.ensureSignAtlasMat();
+    board.isPickable = false;
+    board.receiveShadows = true;
+    board.parent = holder;
+    registerShadowCasterV2(this.scene, board);
+    const f = 0.08;
+    const fd = 0.22;
+    const fParts: Mesh[] = [
+      box(this.scene, `${name}_ft`, w + f * 2, f, fd, 0, h * 0.5 + f * 0.5, 0),
+      box(this.scene, `${name}_fb`, w + f * 2, f, fd, 0, -h * 0.5 - f * 0.5, 0),
+      box(this.scene, `${name}_fl`, f, h, fd, -w * 0.5 - f * 0.5, 0, 0),
+      box(this.scene, `${name}_fr`, f, h, fd, w * 0.5 + f * 0.5, 0, 0),
+    ];
+    mergePbrParts(fParts, `${name}_frame`, this.pbr.get("pbrV2_weatheredSteel"), holder, 1.8, this.scene, true, true);
+    return board;
+  }
+
+  private mountArch(
+    key: string,
+    path: string,
+    parent: TransformNode,
+    pos: readonly [number, number, number],
+    rot: readonly [number, number, number] = [0, 0, 0],
+    scaling: readonly [number, number, number] = [1, 1, 1],
+  ): void {
+    if (this.archHandles.has(key) || this.archPending.has(key)) return;
+    this.archPending.add(key);
+    GlbAssetLibrary.forScene(this.scene)
+      .instantiate(path, {
+        namePrefix: key,
+        parent,
+        position: pos,
+        rotation: rot,
+        scaling,
+        castShadows: true,
+        receiveShadows: true,
+      })
+      .then((h) => {
+        this.archPending.delete(key);
+        this.archHandles.set(key, h);
+      })
+      .catch((err) => {
+        this.archPending.delete(key);
+        this.archFailed.set(key, String(err));
+      });
+  }
+
+  private mountArchThin(
+    key: string,
+    path: string,
+    parent: TransformNode,
+    placements: readonly ThinPlacement[],
+  ): void {
+    if (this.archHandles.has(key) || this.archPending.has(key)) return;
+    this.archPending.add(key);
+    GlbAssetLibrary.forScene(this.scene)
+      .instantiateThin(path, {
+        namePrefix: key,
+        parent,
+        placements,
+        castShadows: true,
+        receiveShadows: true,
+      })
+      .then((h) => {
+        this.archPending.delete(key);
+        this.archHandles.set(key, h);
+      })
+      .catch((err) => {
+        this.archPending.delete(key);
+        this.archFailed.set(key, String(err));
+      });
+  }
+
+  private placeApronWearDecals(
+    prefix: string,
+    parent: TransformNode,
+    topY: number,
+    spots: readonly { x: number; z: number; w: number; d: number; rotY?: number; drain?: boolean }[],
+  ): Mesh {
+    const mat = this.pbr.get("pbrV2_apronWearDecal");
+    const parts: Mesh[] = spots.map((sp, i) => {
+      const m = MeshBuilder.CreateGround(`${prefix}_wear_${i}`, { width: sp.w, height: sp.d }, this.scene);
+      m.position.set(sp.x, topY + 0.009, sp.z);
+      m.rotation.y = sp.rotY ?? 0;
+      const u0 = sp.drain ? 0.54 : 0.01;
+      const u1 = sp.drain ? 0.96 : 0.49;
+      const uvs = m.getVerticesData("uv");
+      if (uvs) {
+        const out = new Float32Array(uvs.length);
+        for (let k = 0; k < uvs.length; k += 2) {
+          out[k] = u0 + uvs[k]! * (u1 - u0);
+          out[k + 1] = uvs[k + 1]!;
+        }
+        m.setVerticesData("uv", out);
+      }
+      return m;
+    });
+    const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+    merged.name = `${prefix}_apronWear`;
+    merged.material = mat;
+    merged.receiveShadows = true;
+    merged.isPickable = false;
+    merged.parent = parent;
+    return merged;
+  }
+
+  private addTetrapodParts(
+    out: Mesh[],
+    tx: number,
+    ty: number,
+    tz: number,
+    yaw: number,
+    pitch: number,
+    roll: number,
+    scale = 1.0,
+  ): void {
+    const legDirs = [
+      [0, 1, 0],
+      [0.9428, -0.3333, 0],
+      [-0.4714, -0.3333, 0.8165],
+      [-0.4714, -0.3333, -0.8165],
+    ];
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    const rot = (d: number[]) => {
+      const x = d[0]! * cr - d[1]! * sr;
+      let y = d[0]! * sr + d[1]! * cr;
+      let z = d[2]!;
+      const y2 = y * cp - z * sp;
+      const z2 = y * sp + z * cp;
+      y = y2;
+      z = z2;
+      return new Vector3(x * cy + z * sy, y, -x * sy + z * cy);
+    };
+    const parts: Mesh[] = [];
+    const hub = MeshBuilder.CreateSphere(`m11_tp_h_${tx.toFixed(1)}_${tz.toFixed(1)}`, { diameter: 0.78 * scale, segments: 7 }, this.scene);
+    hub.position.set(tx, ty, tz);
+    parts.push(hub);
+    legDirs.forEach((d, li) => {
+      const dir = rot(d).normalize();
+      const leg = MeshBuilder.CreateCylinder(
+        `m11_tp_l_${tx.toFixed(1)}_${tz.toFixed(1)}_${li}`,
+        { diameterTop: 0.34 * scale, diameterBottom: 0.62 * scale, height: 1.48 * scale, tessellation: 9 },
+        this.scene,
+      );
+      leg.position.set(tx + dir.x * 0.68 * scale, ty + dir.y * 0.68 * scale, tz + dir.z * 0.68 * scale);
+      const axis = Vector3.Cross(Vector3.Up(), dir);
+      const ang = Math.acos(Math.max(-1, Math.min(1, Vector3.Dot(Vector3.Up(), dir))));
+      if (axis.lengthSquared() > 1e-6) leg.rotate(axis.normalize(), ang);
+      else if (dir.y < 0) leg.rotation.x = Math.PI;
+      parts.push(leg);
+    });
+    const shade = 0.92 + (Math.abs(Math.sin(tx * 2.9 + tz * 1.4)) * 0.14 - 0.07);
+    for (const m of parts) {
+      m.bakeCurrentTransformIntoVertices();
+      const pos = m.getVerticesData("position")!;
+      const n = m.getTotalVertices();
+      const cols = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) {
+        const y = pos[i * 3 + 1]!;
+        const wet = Math.max(0, Math.min(1, (0.08 - y) / 0.58));
+        cols[i * 4 + 0] = (0.62 - wet * 0.28) * shade;
+        cols[i * 4 + 1] = (0.64 - wet * 0.26) * shade;
+        cols[i * 4 + 2] = (0.64 - wet * 0.26) * shade;
+        cols[i * 4 + 3] = 1;
+      }
+      m.setVerticesData("color", cols);
+      out.push(m);
+    }
+  }
+
+  private sampleTerrainLocal(world: World, f: ZoneFrame, lx: number, lz: number): number {
+    const p = zoneToWorld(f, lx, lz);
+    return (
+      world.terrainField.sampleGridHeight(
+        p.x,
+        p.z,
+        CORRIDOR_GRID.xMin,
+        CORRIDOR_GRID.zMin,
+        CORRIDOR_GRID.cellM,
+      ) - f.y
+    );
+  }
+
+  /**
+   * Zone 1: `taimali` & `taimali_crossing` — 太麻里營業所, 東華郵務支局 & Iconic Pacific Railway Crossing.
+   */
+  stageTaimaliZone(world: World): M11ZoneAnchor {
+    // Open seaward coastal terrace south of Fugang overlooking the unified Fresnel Pacific ocean
+    const wx = 1360;
+    const wz = -4760;
+    const baseY = 2.4;
+    const yaw = 0; // +X East faces the open Pacific ocean; -X West holds daylily hill & depots
+    let anc = this.anchors.get("taimali");
+    if (!anc) {
+      const node = new TransformNode("m11_zone_taimali", this.scene);
+      node.parent = this.root;
+      const pbr = this.pbr;
+      const solidMat = getWorldSolidVertexMat(this.scene, false);
+      const TOP = 0.16;
+
+      // 1. Weathered asphalt apron + raised concrete foundation skirt down to seabed/coastal bank
+      const apron = box(this.scene, "m11_tm_apron", 40, 0.32, 42, 0, 0.0, 0);
+      mergePbrParts([apron], "m11_tm_apronMesh", pbr.get("pbrV2_asphaltApron"), node, 5.2, this.scene, false, true);
+
+      const foundation = box(this.scene, "m11_tm_found", 41.2, 4.2, 43.2, 0, -2.26, 0);
+      const gravelSlope = box(this.scene, "m11_tm_gravelSkirt", 52.0, 1.8, 52.0, -3.5, -1.5, 0);
+      mergePbrParts([foundation], "m11_tm_foundation", pbr.get("pbrV2_concreteWall"), node, 4.8, this.scene, true, true);
+      mergePbrParts([gravelSlope], "m11_tm_gravelSkirtMesh", pbr.get("pbrV2_gravelShoulder"), node, 4.5, this.scene, false, true);
+
+      buildCurbRing(this.scene, "m11_tm_curbRing", node, -20, 20, -21, 21, TOP);
+      this.placeApronWearDecals("m11_tm", node, TOP, [
+        { x: -3.5, z: -2.0, w: 6.2, d: 3.4, rotY: 0.12 },
+        { x: 6.5, z: 7.5, w: 1.25, d: 1.0, drain: true },
+        { x: -10.0, z: -8.5, w: 1.25, d: 1.0, drain: true },
+      ]);
+
+      // 2. Carrier depots: 山貓宅急送 太麻里營業所 (carrier_depot_bay.glb) & 東華郵務 太麻里支局 (taiwan_shophouse_qilou.glb)
+      this.mountArch("m11_tm_lynxDepotGlb", "assets/models-v2/carrier_depot_bay.glb", node, [-9.5, TOP, 8.8], [0, Math.PI * 0.5, 0]);
+      placeContactAoQuadV2(this.scene, { name: "m11_tm_lynxAO", width: 9.2, depth: 10.6, x: -9.5, y: TOP, z: 8.8, parent: node });
+      this.makeSign("m11_tm_signLynx", "taimali_lynx", 6.8, 1.88, node, -6.5, TOP + 6.75, 8.8, Math.PI * 0.5);
+
+      this.mountArchThin("m11_tm_postQilouGlb", "assets/models-v2/taiwan_shophouse_qilou.glb", node, [
+        { position: [-12.2, TOP, -6.4], rotationY: Math.PI * 0.5, tint: "#E6F2EC", tint2: "#15803D" },
+        { position: [-12.2, TOP, -11.0], rotationY: Math.PI * 0.5, tint: "#F3F4F6", tint2: "#15803D" },
+      ]);
+      placeContactAoQuadV2(this.scene, { name: "m11_tm_postAO", width: 7.2, depth: 10.2, x: -12.2, y: TOP, z: -8.7, parent: node });
+      this.makeSign("m11_tm_signPost", "taimali_post", 6.2, 1.72, node, -8.5, TOP + 4.95, -8.7, Math.PI * 0.5);
+
+      // 3. Iconic 太麻里平交道太平洋觀海意象 (elevated crossing deck overlooking unified Fresnel Pacific ocean!)
+      const deckParts: Mesh[] = [];
+      // Raised beveled concrete crossing slab + approach ramp on seaward (+X) edge
+      deckParts.push(box(this.scene, "m11_tm_xSlab", 8.6, 0.28, 36.0, 12.2, TOP + 0.08, 0));
+      deckParts.push(box(this.scene, "m11_tm_xWalk", 2.4, 0.24, 36.0, 17.6, TOP + 0.16, 0));
+      // Track ballast shoulder
+      const ballast = box(this.scene, "m11_tm_ballast", 6.0, 0.20, 46.0, 12.2, TOP + 0.04, 0);
+      mergePbrParts([ballast], "m11_tm_ballastMesh", pbr.get("pbrV2_gravelShoulder"), node, 3.0, this.scene, false, true);
+      mergePbrParts(deckParts, "m11_tm_crossingDeck", pbr.get("pbrV2_concretePier"), node, 3.6, this.scene, true, true);
+
+      // Twin weathered-steel railway rails & sleepers along Z axis at x=12.2
+      const steelParts: Mesh[] = [];
+      steelParts.push(box(this.scene, "m11_tm_railL", 0.12, 0.16, 48.0, 11.42, TOP + 0.29, 0));
+      steelParts.push(box(this.scene, "m11_tm_railR", 0.12, 0.16, 48.0, 12.98, TOP + 0.29, 0));
+      // Seaward viewing terrace railing overlooking Pacific
+      steelParts.push(box(this.scene, "m11_tm_seaRailTop", 0.10, 0.08, 35.8, 18.65, TOP + 1.24, 0));
+      steelParts.push(box(this.scene, "m11_tm_seaRailMid", 0.07, 0.06, 35.8, 18.65, TOP + 0.78, 0));
+      for (let rz = -17.5; rz <= 17.5; rz += 3.5) {
+        steelParts.push(box(this.scene, `m11_tm_seaPost_${rz}`, 0.09, 1.15, 0.09, 18.65, TOP + 0.72, rz));
+      }
+      // Signal poles & crossbuck masts
+      steelParts.push(box(this.scene, "m11_tm_poleN", 0.22, 4.4, 0.22, 9.2, TOP + 2.2, 5.2));
+      steelParts.push(box(this.scene, "m11_tm_poleS", 0.22, 4.4, 0.22, 9.2, TOP + 2.2, -5.2));
+      steelParts.push(box(this.scene, "m11_tm_gateBoxN", 0.52, 1.1, 0.52, 9.2, TOP + 0.55, 5.2));
+      steelParts.push(box(this.scene, "m11_tm_gateBoxS", 0.52, 1.1, 0.52, 9.2, TOP + 0.55, -5.2));
+      mergePbrParts(steelParts, "m11_tm_crossingSteel", pbr.get("pbrV2_weatheredSteel"), node, 2.0, this.scene, true, true);
+
+      // Timber/concrete sleepers + yellow-black striped crossing gate arms + red-white X crossbucks
+      const accentParts: Mesh[] = [];
+      for (let sz = -21; sz <= 21; sz += 1.4) {
+        accentParts.push(vtx(box(this.scene, `m11_tm_slp_${sz}`, 2.55, 0.12, 0.28, 12.2, TOP + 0.20, sz), "#574C42"));
+      }
+      // Striped crossing arms extending slightly raised across road crossing
+      for (const gz of [5.2, -5.2]) {
+        for (let bi = 0; bi < 8; bi++) {
+          const bx = 9.6 + bi * 0.78;
+          const by = TOP + 1.08 + bi * 0.04;
+          accentParts.push(vtx(box(this.scene, `m11_tm_arm_${gz}_${bi}`, 0.76, 0.13, 0.08, bx, by, gz, 0, 0, 0.05), bi % 2 === 0 ? "#FACC15" : "#111827"));
+        }
+        // Red/white X crossbuck plates facing road approach (-X)
+        accentParts.push(vtx(box(this.scene, `m11_tm_xb1_${gz}`, 0.08, 1.38, 0.20, 9.02, TOP + 3.45, gz, 0.78, 0, 0), "#F8FAFC"));
+        accentParts.push(vtx(box(this.scene, `m11_tm_xb2_${gz}`, 0.08, 1.38, 0.20, 9.02, TOP + 3.45, gz, -0.78, 0, 0), "#DC2626"));
+      }
+      // Twin red flashing beacon housings (unlit shells; glowing lenses on vertexEmissive)
+      for (const gz of [5.2, -5.2]) {
+        accentParts.push(vtx(MeshBuilder.CreateCylinder(`m11_tm_sigHood_${gz}`, { diameter: 0.44, height: 0.24, tessellation: 10 }, this.scene), "#1F2937"));
+        accentParts[accentParts.length - 1]!.position.set(9.05, TOP + 2.55, gz);
+        accentParts[accentParts.length - 1]!.rotation.z = Math.PI * 0.5;
+      }
+      mergeParts(accentParts, "m11_tm_crossingAccents", solidMat, node, { receiveShadows: true, castShadows: true, scene: this.scene });
+
+      // Emissive twin red crossing warning lamps (0 dynamic lights!)
+      const lampParts: Mesh[] = [];
+      for (const gz of [5.2, -5.2]) {
+        for (const dz of [-0.30, 0.30]) {
+          const lens = vtx(MeshBuilder.CreateSphere(`m11_tm_lamp_${gz}_${dz}`, { diameter: 0.24, segments: 8 }, this.scene), "#EF4444");
+          lens.position.set(8.92, TOP + 2.55, gz + dz);
+          lampParts.push(lens);
+        }
+      }
+      mergeParts(lampParts, "m11_tm_crossingLamps", getSharedVertexColorPropMat(this.scene), node, { receiveShadows: false, castShadows: false });
+
+      this.makeSign("m11_tm_signCrossing", "taimali_crossing", 4.6, 1.28, node, 9.2, TOP + 4.95, 5.2, Math.PI * 0.5);
+      this.makeSign("m11_tm_signTa9", "ta9_shield", 3.6, 1.0, node, -3.5, TOP + 4.65, -16.8, 0);
+
+      // 4. Daylily hillside terraces (-X west backdrop) + stepped coastal cliff + subtropical palms & banyans
+      const terrParts: Mesh[] = [];
+      terrParts.push(box(this.scene, "m11_tm_hill1", 16.0, 4.2, 48.0, -28.0, 1.6, 0, 0, 0, -0.22));
+      terrParts.push(box(this.scene, "m11_tm_hill2", 20.0, 9.5, 54.0, -40.0, 4.8, 2.0, 0, 0, -0.28));
+      const daylilySlope = mergePbrParts(terrParts, "m11_tm_daylilySlope", pbr.get("pbrV2_grassSlope"), node, 7.0, this.scene, true, true);
+      setUniformVertexColor(daylilySlope, "#9AB656");
+
+      // Golden-orange daylily bloom bands across terrace slope
+      const lilyParts: Mesh[] = [];
+      for (let i = 0; i < 6; i++) {
+        lilyParts.push(vtx(box(this.scene, `m11_tm_lily_${i}`, 2.6, 0.35, 34.0 - i * 3.0, -24.5 - i * 2.5, 2.4 + i * 0.95, (i - 2.5) * 2.0), i % 2 === 0 ? "#F59E0B" : "#EA580C"));
+      }
+      mergeParts(lilyParts, "m11_tm_daylilies", solidMat, node, { receiveShadows: true, castShadows: false });
+
+      this.mountArchThin("m11_tm_banyans", "assets/models-v2/foliage_banyan.glb", node, [
+        { position: [-19.5, TOP, 15.5], rotationY: 0.4, scaling: [1.35, 1.28, 1.35] },
+        { position: [-21.0, TOP + 1.2, -16.5], rotationY: 2.1, scaling: [1.45, 1.4, 1.45] },
+        { position: [14.8, TOP, 16.5], rotationY: 1.1, scaling: [1.05, 1.05, 1.05] },
+        { position: [-29.0, 4.2, 6.0], rotationY: 3.4, scaling: [1.6, 1.5, 1.6] },
+        { position: [-31.0, 5.2, -9.0], rotationY: 4.8, scaling: [1.5, 1.42, 1.5] },
+      ]);
+      this.mountArchThin("m11_tm_palms", "assets/models-v2/foliage_coconut_palm.glb", node, [
+        { position: [15.8, TOP, -15.5], rotationY: 0.8, scaling: [1.18, 1.22, 1.18] },
+        { position: [16.2, TOP, 13.0], rotationY: 2.6, scaling: [1.24, 1.28, 1.24] },
+        { position: [7.8, TOP, -17.5], rotationY: 4.2, scaling: [1.12, 1.15, 1.12] },
+        { position: [-17.5, TOP + 0.5, 18.2], rotationY: 1.5, scaling: [1.22, 1.2, 1.22] },
+      ]);
+
+      // 5. Unified seamless dual-normal Fresnel Pacific ocean plane (`worldY = 1.09`!)
+      this.taimaliWater = HarborWaterV2.forScene(this.scene).createPlane("m11_tm_pacificWater", node, -1200, 1200, -1200, 1200, 1.09 - baseY);
+
+      enableReceiveShadowsV2(node);
+      anc = { zoneId: "taimali", node, x: wx, y: baseY, z: wz, yaw };
+      this.anchors.set("taimali", anc);
+    }
+    anc.node.position.set(wx, baseY, wz);
+    anc.node.rotation.set(0, yaw, 0);
+    return anc;
+  }
+
+  /**
+   * Zone 2: `jinlun_viaduct` — 金崙高架橋 (3,150 m curved oceanfront segmental box-girder viaduct).
+   */
+  stageJinlunViaductZone(world: World): M11ZoneAnchor {
+    const wx = 1520;
+    const wz = -5220;
+    const baseY = 1.6;
+    const yaw = 0;
+    let anc = this.anchors.get("jinlun_viaduct");
+    if (!anc) {
+      const node = new TransformNode("m11_zone_jinlun_viaduct", this.scene);
+      node.parent = this.root;
+      const pbr = this.pbr;
+      const DECK_Y = 11.2;
+      const DECK_W = 12.6;
+      const SEG_COUNT = 16;
+      const ARC_LEN = 225.0; // covers 5 x 45 m expansion joints in rendered hero span!
+      const curvePoint = (s: number) => {
+        const u = s / ARC_LEN - 0.5; // -0.5..+0.5
+        const z = u * ARC_LEN;
+        const x = -Math.sin(u * Math.PI * 0.9) * 28.0 + u * u * 18.0;
+        return new Vector3(x, DECK_Y, z);
+      };
+
+      const asphaltParts: Mesh[] = [];
+      const concParts: Mesh[] = [];
+      const pierParts: Mesh[] = [];
+      const steelParts: Mesh[] = [];
+      const markParts: Mesh[] = [];
+
+      const segLen = ARC_LEN / SEG_COUNT;
+      for (let i = 0; i < SEG_COUNT; i++) {
+        const p0 = curvePoint(i * segLen);
+        const p1 = curvePoint((i + 1) * segLen);
+        const mid = Vector3.Lerp(p0, p1, 0.5);
+        const dir = p1.subtract(p0);
+        const len = dir.length() + 0.45; // overlap tightly so zero seams appear
+        const segYaw = Math.atan2(dir.x, dir.z);
+
+        // Road surface asphalt slab
+        const rd = box(this.scene, `m11_jl_rd_${i}`, DECK_W - 1.2, 0.28, len, mid.x, DECK_Y + 0.08, mid.z, 0, segYaw, 0);
+        asphaltParts.push(rd);
+
+        // Sweeping segmental box-girder spine + cantilevered deck soffit + beveled concrete parapets
+        concParts.push(box(this.scene, `m11_jl_slab_${i}`, DECK_W, 0.82, len, mid.x, DECK_Y - 0.46, mid.z, 0, segYaw, 0));
+        concParts.push(box(this.scene, `m11_jl_girder_${i}`, 6.8, 2.25, len, mid.x, DECK_Y - 1.98, mid.z, 0, segYaw, 0));
+        // Parapets on ocean (+X) and mountain (-X) edges
+        const rx = Math.cos(segYaw);
+        const rz = -Math.sin(segYaw);
+        concParts.push(box(this.scene, `m11_jl_parL_${i}`, 0.58, 1.08, len, mid.x - rx * (DECK_W * 0.5 - 0.29), DECK_Y + 0.52, mid.z - rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
+        concParts.push(box(this.scene, `m11_jl_parR_${i}`, 0.58, 1.08, len, mid.x + rx * (DECK_W * 0.5 - 0.29), DECK_Y + 0.52, mid.z + rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
+        // Galvanized steel wind-railings atop concrete parapets
+        steelParts.push(box(this.scene, `m11_jl_railL_${i}`, 0.09, 0.08, len, mid.x - rx * (DECK_W * 0.5 - 0.29), DECK_Y + 1.38, mid.z - rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
+        steelParts.push(box(this.scene, `m11_jl_railR_${i}`, 0.09, 0.08, len, mid.x + rx * (DECK_W * 0.5 - 0.29), DECK_Y + 1.38, mid.z + rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
+        // Center dashed yellow line + edge white lines
+        if (i % 2 === 0) {
+          markParts.push(vtx(box(this.scene, `m11_jl_cl_${i}`, 0.16, 0.03, len * 0.55, mid.x, DECK_Y + 0.24, mid.z, 0, segYaw, 0), "#FACC15"));
+        }
+        markParts.push(vtx(box(this.scene, `m11_jl_el_${i}`, 0.14, 0.03, len, mid.x - rx * (DECK_W * 0.5 - 0.95), DECK_Y + 0.24, mid.z - rz * (DECK_W * 0.5 - 0.95), 0, segYaw, 0), "#F8FAFC"));
+        markParts.push(vtx(box(this.scene, `m11_jl_er_${i}`, 0.14, 0.03, len, mid.x + rx * (DECK_W * 0.5 - 0.95), DECK_Y + 0.24, mid.z + rz * (DECK_W * 0.5 - 0.95), 0, segYaw, 0), "#F8FAFC"));
+      }
+
+      // Tapered elliptical concrete bridge piers grounded on the coastal beach/cobble slope every 45 m!
+      for (let s = 22.5; s <= ARC_LEN - 20; s += 45.0) {
+        const p = curvePoint(s);
+        const pNext = curvePoint(Math.min(ARC_LEN, s + 2.0));
+        const pYaw = Math.atan2(pNext.x - p.x, pNext.z - p.z);
+        // Transverse steel expansion-joint strip every 45 m!
+        steelParts.push(box(this.scene, `m11_jl_joint_${s}`, DECK_W - 1.1, 0.05, 0.42, p.x, DECK_Y + 0.22, p.z, 0, pYaw, 0));
+        // Hammerhead pier cap
+        pierParts.push(box(this.scene, `m11_jl_cap_${s}`, 8.6, 1.35, 3.0, p.x, DECK_Y - 3.65, p.z, 0, pYaw, 0));
+        // Tapered elliptical shaft seated deeply through coastal beach cobble to sea bed
+        const col = MeshBuilder.CreateCylinder(
+          `m11_jl_pier_${s}`,
+          { diameterTop: 2.85, diameterBottom: 3.95, height: 11.4, tessellation: 14 },
+          this.scene,
+        );
+        col.scaling.set(1.38, 1.0, 0.72);
+        col.position.set(p.x, DECK_Y - 9.3, p.z);
+        col.rotation.y = pYaw;
+        pierParts.push(col);
+        // Footing plinth
+        const foot = MeshBuilder.CreateCylinder(
+          `m11_jl_foot_${s}`,
+          { diameter: 6.2, height: 2.4, tessellation: 12 },
+          this.scene,
+        );
+        foot.scaling.set(1.25, 1.0, 0.85);
+        foot.position.set(p.x, -0.7, p.z);
+        foot.rotation.y = pYaw;
+        pierParts.push(foot);
+      }
+
+      mergePbrParts(asphaltParts, "m11_jl_asphaltDeck", pbr.get("pbrV2_asphaltApron"), node, 6.0, this.scene, false, true);
+      mergePbrParts(concParts, "m11_jl_boxGirder", pbr.get("pbrV2_concreteWall"), node, 5.2, this.scene, true, true);
+      mergePbrParts(pierParts, "m11_jl_piers", pbr.get("pbrV2_concretePier"), node, 4.4, this.scene, true, true);
+      mergePbrParts(steelParts, "m11_jl_jointsAndRails", pbr.get("pbrV2_weatheredSteel"), node, 2.2, this.scene, true, true);
+      mergeParts(markParts, "m11_jl_laneMarks", getWorldSolidVertexMat(this.scene, false), node, { receiveShadows: true, castShadows: false });
+
+      // Coastal beach/cobble slope directly under the viaduct piers descending cleanly into Pacific waves!
+      const beachParts: Mesh[] = [];
+      beachParts.push(box(this.scene, "m11_jl_beach1", 44.0, 2.4, 260.0, -34.0, -0.8, 0, 0, 0, -0.10));
+      beachParts.push(box(this.scene, "m11_jl_beach2", 32.0, 1.6, 260.0, -14.0, -1.2, 0, 0, 0, -0.07));
+      mergePbrParts(beachParts, "m11_jl_cobbleBeach", pbr.get("pbrV2_gravelShoulder"), node, 6.0, this.scene, false, true);
+
+      // Coastal warning sign along deck entry
+      const entryP = curvePoint(28);
+      this.makeSign("m11_jl_signWind", "jinlun_wind", 6.8, 1.88, node, entryP.x + 1.0, DECK_Y + 4.4, entryP.z, Math.PI * 0.14);
+
+      // Coastal mountain cliffs + palms on inland (-X) side
+      this.mountArchThin("m11_jl_cliffs", "assets/models-v2/taroko_cliff_face.glb", node, [
+        { position: [-62, -1.0, -68], rotationY: 1.57, scaling: [1.5, 1.25, 1.4] },
+        { position: [-58, -1.0, 0], rotationY: 1.50, scaling: [1.6, 1.35, 1.5] },
+        { position: [-62, -1.0, 72], rotationY: 1.64, scaling: [1.5, 1.25, 1.4] },
+      ]);
+      this.mountArchThin("m11_jl_palms", "assets/models-v2/foliage_coconut_palm.glb", node, [
+        { position: [-26, 0.2, -52], rotationY: 0.5, scaling: [1.3, 1.35, 1.3] },
+        { position: [-28, 0.3, -18], rotationY: 2.2, scaling: [1.25, 1.3, 1.25] },
+        { position: [-25, 0.1, 24], rotationY: 4.1, scaling: [1.35, 1.4, 1.35] },
+        { position: [-30, 0.5, 58], rotationY: 1.4, scaling: [1.22, 1.28, 1.22] },
+      ]);
+
+      // Unified seamless dual-normal Fresnel Pacific water (`worldY = 1.09`)
+      this.jinlunWater = HarborWaterV2.forScene(this.scene).createPlane("m11_jl_pacificWater", node, -1200, 1200, -1200, 1200, 1.09 - baseY);
+
+      enableReceiveShadowsV2(node);
+      anc = { zoneId: "jinlun_viaduct", node, x: wx, y: baseY, z: wz, yaw };
+      this.anchors.set("jinlun_viaduct", anc);
+    }
+    anc.node.position.set(wx, baseY, wz);
+    anc.node.rotation.set(0, yaw, 0);
+    return anc;
+  }
+
+  /**
+   * Zone 3: `dawu` — 大武漁港冷鏈點 + 220V 岸電樁 + live cable + ferry + slope tetrapods.
+   */
+  stageDawuHarborZone(world: World): M11ZoneAnchor {
+    const wx = 1360;
+    const wz = -5680;
+    const baseY = 1.8;
+    const yaw = 0;
+    let anc = this.anchors.get("dawu");
+    if (!anc) {
+      const node = new TransformNode("m11_zone_dawu", this.scene);
+      node.parent = this.root;
+      const pbr = this.pbr;
+      const solidMat = getWorldSolidVertexMat(this.scene, false);
+      const emisMat = getSharedVertexColorPropMat(this.scene);
+
+      // 1. Concrete expansion-joint pier deck + seawall + wet tidal waterline + distant breakwater
+      const pier = box(this.scene, "m11_dw_pier", 28, 0.30, 36, 0, 0.01, 0);
+      mergePbrParts([pier], "m11_dw_pierDeck", pbr.get("pbrV2_concretePier"), node, 5.0, this.scene, false, true);
+
+      const skirt = box(this.scene, "m11_dw_skirt", 28.6, 3.0, 36.6, 0, -1.62, 0);
+      const bw = box(this.scene, "m11_dw_breakwater", 4.8, 2.8, 118.0, 82.0, -0.35, 0);
+      const bwCap = box(this.scene, "m11_dw_bwCap", 5.6, 0.45, 118.4, 82.0, 1.25, 0);
+      const beaconBase = MeshBuilder.CreateCylinder("m11_dw_bBase", { diameter: 1.65, height: 4.8, tessellation: 12 }, this.scene);
+      beaconBase.position.set(82.0, 2.5, 22.0);
+      mergePbrParts([skirt, bw, bwCap, beaconBase], "m11_dw_seawall", pbr.get("pbrV2_concreteWall"), node, 4.8, this.scene, true, true);
+
+      // Wet tidal waterline band
+      const tidalBand = vtx(box(this.scene, "m11_dw_tidal", 0.14, 0.58, 36.7, 14.34, -0.44, 0), "#3B4A42");
+      mergePbrParts([tidalBand], "m11_dw_tidalWaterline", pbr.get("pbrV2_concreteWall"), node, 3.0, this.scene, false, true);
+
+      buildCurbRing(this.scene, "m11_dw_curbRing", node, -14, 14, -18, 18, 0.16, { sides: { e: false } });
+      this.placeApronWearDecals("m11_dw", node, 0.16, [
+        { x: 4.0, z: -2.0, w: 5.0, d: 3.2, rotY: -0.15 },
+        { x: 8.0, z: 5.2, w: 1.2, d: 0.95, drain: true },
+        { x: -1.2, z: -8.0, w: 1.2, d: 0.95, drain: true },
+      ]);
+
+      // 2. Armour-rock rubble mound + clustered 4-legged cast-concrete tetrapods
+      const mound = box(this.scene, "m11_dw_rubbleMound", 5.2, 0.9, 118.0, 77.6, -0.62, 0, 0, 0, 0.24);
+      const rubble = mergePbrParts([mound], "m11_dw_rubble", pbr.get("pbrV2_rockCliff"), node, 3.2, this.scene, false, true);
+      setUniformVertexColor(rubble, "#7E8580");
+
+      const accentParts: Mesh[] = [];
+      const bTop = vtx(MeshBuilder.CreateCylinder("m11_dw_bTop", { diameter: 1.78, height: 1.5, tessellation: 12 }, this.scene), "#16A34A");
+      bTop.position.set(82.0, 5.4, 22.0);
+      accentParts.push(bTop);
+      let seed = 8821;
+      const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      for (let ti = 0; ti < 18; ti++) {
+        const upper = ti % 2 === 0;
+        const tz = -18 + ti * 3.8 + (rnd() - 0.5) * 1.1;
+        const tx = upper ? 78.9 - rnd() * 0.5 : 76.8 - rnd() * 0.9;
+        const ty = upper ? 0.30 + rnd() * 0.25 : -0.50 + rnd() * 0.16;
+        this.addTetrapodParts(accentParts, tx, ty, tz, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.9, (rnd() - 0.5) * 0.9, 1.25 + rnd() * 0.28);
+      }
+      mergeParts(accentParts, "m11_dw_tetrapods", solidMat, node, { receiveShadows: true, castShadows: true, scene: this.scene });
+
+      // 3. Reuse beveled cold-storage pier GLB + carrier_depot_bay.glb + moored ferry GLB!
+      this.mountArch("m11_dw_pierGlb", "assets/models-v2/fugang_coldchain_pier.glb", node, [0, 0, 0], [0, Math.PI, 0]);
+      this.mountArch("m11_dw_depotGlb", "assets/models-v2/carrier_depot_bay.glb", node, [-7.2, 0.16, 10.2], [0, Math.PI * 0.5, 0]);
+      this.mountArch("m11_dw_ferryGlb", "assets/models-v2/fugang_island_ferry.glb", node, [17.95, -0.71, 1.5], [0, Math.PI, 0]);
+
+      // 4. 220V shore-power kiosk & glowing LED + drooping catenary cable into T2B reefer!
+      const kioskParts: Mesh[] = [];
+      kioskParts.push(box(this.scene, "m11_dw_kiosk", 0.9, 1.85, 0.72, 8.6, 1.08, -2.2));
+      kioskParts.push(box(this.scene, "m11_dw_kioskCap", 1.12, 0.14, 0.94, 8.6, 2.06, -2.2));
+      mergePbrParts(kioskParts, "m11_dw_shoreKiosk", pbr.get("pbrV2_weatheredSteel"), node, 1.6, this.scene, true, true);
+      placeContactAoQuadV2(this.scene, { name: "m11_dw_shoreAO", width: 1.5, depth: 1.1, x: 8.6, y: 0.16, z: -2.2, parent: node });
+
+      const led = vtx(box(this.scene, "m11_dw_shoreLed", 0.44, 0.22, 0.04, 8.13, 1.62, -2.2), "#22D3EE");
+      led.material = emisMat;
+      led.parent = node;
+
+      this.shoreCablePath = Array.from({ length: 9 }, (_, i) => new Vector3(8.12 - i * 0.4, 1.08 - i * 0.02, -2.2));
+      this.shoreCable = MeshBuilder.CreateTube(
+        "m11_dw_shoreCable",
+        { path: this.shoreCablePath, radius: 0.022, tessellation: 8, updatable: true, cap: Mesh.CAP_ALL },
+        this.scene,
+      );
+      vtx(this.shoreCable, "#111827");
+      this.shoreCable.material = solidMat;
+      this.shoreCable.parent = node;
+      this.shoreCable.isPickable = false;
+      this.shoreCable.receiveShadows = true;
+
+      this.makeSign("m11_dw_signDepot", "dawu_seagull", 8.2, 2.28, node, 1.2, 6.95, 1.6, Math.PI);
+      this.makeSign("m11_dw_signShore", "dawu_shorepower", 2.9, 0.80, node, 8.6, 2.66, -2.2, Math.PI * 0.5);
+
+      // 5. Unified seamless dual-normal Fresnel harbor water (`worldY = 1.09`)
+      this.dawuWater = HarborWaterV2.forScene(this.scene).createPlane("m11_dw_harborWater", node, -1200, 1200, -1200, 1200, 1.09 - baseY);
+
+      enableReceiveShadowsV2(node);
+      anc = { zoneId: "dawu", node, x: wx, y: baseY, z: wz, yaw };
+      this.anchors.set("dawu", anc);
+    }
+    anc.node.position.set(wx, baseY, wz);
+    anc.node.rotation.set(0, yaw, 0);
+    return anc;
+  }
+
+  /**
+   * Zone 4: `caopu_tunnel_north` & `caopu_tunnel` — 草埔森永隧道 (4,617 m, 70 km/h, 請開頭燈).
+   */
+  stageCaopuTunnelZone(world: World): M11ZoneAnchor {
+    // High mountain saddle south-west of Taitung Valley (`CORRIDOR_GRID` inland zone, zero ocean!)
+    const wx = -2080;
+    const wz = -4920;
+    const groundY = world.terrainField.sampleGridHeight(wx, wz, CORRIDOR_GRID.xMin, CORRIDOR_GRID.zMin, CORRIDOR_GRID.cellM);
+    const baseY = Math.max(24.0, Math.min(180.0, Number.isFinite(groundY) ? groundY : 48.0));
+    const yaw = Math.PI; // Vehicle drives toward -Z (into the north portal!)
+    let anc = this.anchors.get("caopu_tunnel");
+    if (!anc) {
+      const node = new TransformNode("m11_zone_caopu_tunnel", this.scene);
+      node.parent = this.root;
+      const pbr = this.pbr;
+      const solidMat = getWorldSolidVertexMat(this.scene, false);
+      const emisMat = getSharedVertexColorPropMat(this.scene);
+
+      // 1. Approach asphalt roadway (from z=+68 down to portal z=0 and straight inside bore z=-96!)
+      const road = box(this.scene, "m11_cp_road", 12.8, 0.34, 168.0, 0, -0.05, -14.0);
+      mergePbrParts([road], "m11_cp_roadDeck", pbr.get("pbrV2_asphaltApron"), node, 5.5, this.scene, false, true);
+
+      // Shoulder gravel pad under approach & wingwalls
+      const pad = box(this.scene, "m11_cp_pad", 44.0, 1.4, 88.0, 0, -0.92, 34.0);
+      mergePbrParts([pad], "m11_cp_gravelPad", pbr.get("pbrV2_gravelShoulder"), node, 6.0, this.scene, false, true);
+
+      // Beveled concrete raised sidewalks / inspection curbs + lane markings
+      const curbParts: Mesh[] = [];
+      curbParts.push(box(this.scene, "m11_cp_cwL", 1.35, 0.42, 168.0, -5.85, 0.28, -14.0));
+      curbParts.push(box(this.scene, "m11_cp_cwR", 1.35, 0.42, 168.0, 5.85, 0.28, -14.0));
+      mergePbrParts(curbParts, "m11_cp_curbs", pbr.get("pbrV2_concretePier"), node, 4.0, this.scene, true, true);
+
+      const markParts: Mesh[] = [];
+      for (let mz = -88; mz <= 62; mz += 7.5) {
+        markParts.push(vtx(box(this.scene, `m11_cp_cl_${mz}`, 0.16, 0.03, 3.6, 0, 0.135, mz), "#FACC15"));
+      }
+      markParts.push(vtx(box(this.scene, "m11_cp_el", 0.14, 0.03, 164.0, -4.65, 0.135, -14.0), "#F8FAFC"));
+      markParts.push(vtx(box(this.scene, "m11_cp_er", 0.14, 0.03, 164.0, 4.65, 0.135, -14.0), "#F8FAFC"));
+      mergeParts(markParts, "m11_cp_laneMarks", solidMat, node, { receiveShadows: true, castShadows: false });
+
+      // 2. Sculpted beveled concrete portal hood + stepped wingwalls + vaulted tunnel barrel (0..-96 m)
+      const portalParts: Mesh[] = [];
+      // Stepped wingwalls flanking north approach
+      portalParts.push(box(this.scene, "m11_cp_wwL1", 1.6, 8.2, 14.0, -7.8, 3.9, 6.2, 0, -0.22, 0));
+      portalParts.push(box(this.scene, "m11_cp_wwL2", 1.6, 5.2, 12.0, -10.8, 2.4, 17.6, 0, -0.34, 0));
+      portalParts.push(box(this.scene, "m11_cp_wwR1", 1.6, 8.2, 14.0, 7.8, 3.9, 6.2, 0, 0.22, 0));
+      portalParts.push(box(this.scene, "m11_cp_wwR2", 1.6, 5.2, 12.0, 10.8, 2.4, 17.6, 0, 0.34, 0));
+      // Thick beveled portal headwall collar framing the arched bore
+      portalParts.push(box(this.scene, "m11_cp_headTop", 19.6, 3.8, 3.6, 0, 9.2, 0.8));
+      portalParts.push(box(this.scene, "m11_cp_headL", 3.2, 8.8, 3.6, -8.2, 4.2, 0.8));
+      portalParts.push(box(this.scene, "m11_cp_headR", 3.2, 8.8, 3.6, 8.2, 4.2, 0.8));
+      portalParts.push(box(this.scene, "m11_cp_hood", 16.4, 1.15, 7.8, 0, 7.75, 3.4, -0.10, 0, 0));
+      // Vaulted concrete tunnel barrel (7-faceted inner arch over 96 m!)
+      const BORE_LEN = 96.0;
+      const ARCH_R = 6.95;
+      const ARCH_CY = 1.6;
+      const ARCH_SEGS = 10;
+      for (let i = 0; i <= ARCH_SEGS; i++) {
+        const a = (i / ARCH_SEGS) * Math.PI;
+        const ax = Math.cos(a) * ARCH_R;
+        const ay = ARCH_CY + Math.sin(a) * (ARCH_R * 0.86);
+        const tangentAngle = a - Math.PI * 0.5;
+        portalParts.push(box(this.scene, `m11_cp_arch_${i}`, 2.45, 0.55, BORE_LEN, ax, ay, -BORE_LEN * 0.5, 0, 0, tangentAngle));
+      }
+      // Side lower vertical barrel walls + dark rear bulkhead closing end of rendered bore
+      portalParts.push(box(this.scene, "m11_cp_bwL", 0.65, 3.2, BORE_LEN, -6.9, 1.2, -BORE_LEN * 0.5));
+      portalParts.push(box(this.scene, "m11_cp_bwR", 0.65, 3.2, BORE_LEN, 6.9, 1.2, -BORE_LEN * 0.5));
+      mergePbrParts(portalParts, "m11_cp_portalAndBarrel", pbr.get("pbrV2_concreteWall"), node, 4.8, this.scene, true, true);
+
+      // Deep dark interior end cap so zero sky leaks through the far bore
+      const endCap = vtx(box(this.scene, "m11_cp_endCap", 14.5, 9.5, 0.5, 0, 3.8, -BORE_LEN + 0.5), "#080B10");
+      mergeParts([endCap], "m11_cp_boreBack", solidMat, node, { receiveShadows: false, castShadows: false });
+
+      // 3. Overhead steel portal gantry + twin-row longitudinal jet-fans inside bore!
+      const steelParts: Mesh[] = [];
+      // Approach warning gantry at z = +18.5 m
+      steelParts.push(box(this.scene, "m11_cp_gColL", 0.42, 7.6, 0.42, -7.2, 3.8, 18.5));
+      steelParts.push(box(this.scene, "m11_cp_gColR", 0.42, 7.6, 0.42, 7.2, 3.8, 18.5));
+      steelParts.push(box(this.scene, "m11_cp_gBeamTop", 15.2, 0.48, 0.48, 0, 7.35, 18.5));
+      steelParts.push(box(this.scene, "m11_cp_gBeamBot", 15.2, 0.32, 0.32, 0, 6.05, 18.5));
+      // Twin-row ceiling jet-fans every 20 m inside the bore
+      for (const fz of [-10, -30, -50, -70]) {
+        for (const fx of [-2.35, 2.35]) {
+          const fan = MeshBuilder.CreateCylinder(`m11_cp_jf_${fz}_${fx}`, { diameter: 1.05, height: 2.8, tessellation: 12 }, this.scene);
+          fan.rotation.x = Math.PI * 0.5;
+          fan.position.set(fx, 6.28, fz);
+          steelParts.push(fan);
+          steelParts.push(box(this.scene, `m11_cp_jfh_${fz}_${fx}`, 0.14, 0.95, 0.18, fx, 6.95, fz));
+        }
+      }
+      mergePbrParts(steelParts, "m11_cp_gantryAndFans", pbr.get("pbrV2_weatheredSteel"), node, 2.4, this.scene, true, true);
+
+      // 4. Linear LED luminaire strips (`pbrV2_vertexEmissive`, 0 dynamic lights!) + amber delineators
+      const ledParts: Mesh[] = [];
+      for (let lz = -4; lz >= -90; lz -= 8.0) {
+        ledParts.push(vtx(box(this.scene, `m11_cp_ledL_${lz}`, 0.32, 0.08, 4.6, -4.45, 5.45, lz), "#FEF9C3"));
+        ledParts.push(vtx(box(this.scene, `m11_cp_ledR_${lz}`, 0.32, 0.08, 4.6, 4.45, 5.45, lz), "#FEF9C3"));
+        // Side wall amber marker studs
+        ledParts.push(vtx(box(this.scene, `m11_cp_mkL_${lz}`, 0.08, 0.14, 0.24, -5.22, 0.85, lz), "#F59E0B"));
+        ledParts.push(vtx(box(this.scene, `m11_cp_mkR_${lz}`, 0.08, 0.14, 0.24, 5.22, 0.85, lz), "#F59E0B"));
+      }
+      mergeParts(ledParts, "m11_cp_ledStrips", emisMat, node, { receiveShadows: false, castShadows: false });
+
+      // 5. Upright MOTC signage (`台9線` blue shield + `草埔森永隧道` lintel + `長度 4617 公尺` + `速限 70` + `請開頭燈`)
+      // Faces approach (+Z toward approaching traffic -> rotate Y = PI so UV front reads upright from +Z!)
+      this.makeSign("m11_cp_signLintel", "caopu_lintel", 8.6, 2.38, node, 0, 9.65, 2.75, Math.PI);
+      this.makeSign("m11_cp_signShield", "ta9_shield", 3.6, 1.0, node, -6.2, 9.45, 2.75, Math.PI);
+      this.makeSign("m11_cp_signLength", "caopu_length", 4.6, 1.28, node, 6.2, 9.45, 2.75, Math.PI);
+      this.makeSign("m11_cp_signSpeed", "caopu_gantry_speed", 4.2, 1.16, node, -2.55, 6.72, 18.85, Math.PI);
+      this.makeSign("m11_cp_signLights", "caopu_gantry_lights", 4.6, 1.28, node, 2.75, 6.72, 18.85, Math.PI);
+
+      // 6. Anshuo North relay kiosk (`橘皮智取店 安朔南迴聯運站`) on west apron pullout
+      this.mountArch("m11_cp_lockerGlb", "assets/models-v2/jupi_locker_bank.glb", node, [-14.2, 0.0, 26.5], [0, Math.PI * 0.5, 0]);
+      this.makeSign("m11_cp_signJupi", "anshuo_jupi", 5.2, 1.44, node, -13.0, 4.1, 26.5, Math.PI * 0.5);
+
+      // 7. Stepped beveled marble/slate cliffs (`taroko_cliff_face.glb`) + lush subtropical forest (zero dark spikes!)
+      this.mountArchThin("m11_cp_cliffs", "assets/models-v2/taroko_cliff_face.glb", node, [
+        { position: [-18.5, -1.0, -4.0], rotationY: 0.25, scaling: [1.35, 1.35, 1.35] },
+        { position: [18.5, -1.0, -4.0], rotationY: -2.85, scaling: [1.35, 1.35, 1.35] },
+        { position: [-2.0, 8.2, -16.0], rotationY: 0.05, scaling: [1.75, 1.15, 1.25] },
+        { position: [-24.0, -1.0, 14.0], rotationY: 0.85, scaling: [1.25, 1.1, 1.25] },
+        { position: [24.0, -1.0, 14.0], rotationY: -0.85, scaling: [1.25, 1.1, 1.25] },
+      ]);
+      this.mountArchThin("m11_cp_banyans", "assets/models-v2/foliage_banyan.glb", node, [
+        { position: [-13.5, 8.5, 1.0], rotationY: 0.4, scaling: [1.45, 1.4, 1.45] },
+        { position: [12.5, 8.4, 1.5], rotationY: 2.3, scaling: [1.5, 1.45, 1.5] },
+        { position: [0.5, 11.4, -1.5], rotationY: 1.7, scaling: [1.65, 1.55, 1.65] },
+        { position: [-16.0, 0.2, 16.5], rotationY: 3.1, scaling: [1.3, 1.25, 1.3] },
+        { position: [15.5, 0.2, 16.5], rotationY: 4.5, scaling: [1.35, 1.28, 1.35] },
+        { position: [17.0, 0.4, 28.0], rotationY: 0.9, scaling: [1.28, 1.22, 1.28] },
+      ]);
+      this.mountArchThin("m11_cp_bamboos", "assets/models-v2/foliage_bamboo_clump.glb", node, [
+        { position: [-12.0, 0.2, 13.5], rotationY: 0.7, scaling: [1.35, 1.4, 1.35] },
+        { position: [11.5, 0.2, 13.5], rotationY: 2.5, scaling: [1.35, 1.4, 1.35] },
+        { position: [14.0, 0.2, 22.0], rotationY: 4.0, scaling: [1.25, 1.3, 1.25] },
+      ]);
+
+      enableReceiveShadowsV2(node);
+      anc = { zoneId: "caopu_tunnel", node, x: wx, y: baseY, z: wz, yaw };
+      this.anchors.set("caopu_tunnel", anc);
+    }
+    anc.node.position.set(wx, baseY, wz);
+    anc.node.rotation.set(0, yaw, 0);
+    return anc;
+  }
+
+  ensureAllZones(world: World): void {
+    this.stageTaimaliZone(world);
+    this.stageJinlunViaductZone(world);
+    this.stageDawuHarborZone(world);
+    this.stageCaopuTunnelZone(world);
+  }
+
+  stageZone(world: World, zoneId: SouthLinkZoneId): M11ZoneAnchor {
+    switch (zoneId) {
+      case "taimali":
+        return this.stageTaimaliZone(world);
+      case "jinlun_viaduct":
+        return this.stageJinlunViaductZone(world);
+      case "dawu":
+        return this.stageDawuHarborZone(world);
+      case "caopu_tunnel":
+        return this.stageCaopuTunnelZone(world);
+    }
+  }
+
+  setShorePowerConnected(connected: boolean): void {
+    this.shorePowerConnected = connected;
+  }
+
+  setTruckRoot(root: TransformNode | null): void {
+    this.truckRoot = root;
+  }
+
+  private updateShoreCable(): void {
+    const cable = this.shoreCable;
+    const dw = this.anchors.get("dawu");
+    if (!cable || !dw) return;
+    const show = this.shorePowerConnected && dw.node.isEnabled() && !!this.truckRoot;
+    if (!show) {
+      if (cable.isEnabled()) cable.setEnabled(false);
+      return;
+    }
+    dw.node.computeWorldMatrix(true);
+    const inv = dw.node.getWorldMatrix().clone().invert();
+    const tr = this.truckRoot!;
+    tr.computeWorldMatrix(true);
+    // Plugged neatly into T2B side reefer inlet
+    const inletW = Vector3.TransformCoordinates(new Vector3(1.06, 1.18, 0.55), tr.getWorldMatrix());
+    const B = Vector3.TransformCoordinates(inletW, inv);
+    const A = new Vector3(8.12, 1.08, -2.2);
+    const span = Vector3.Distance(A, B);
+    if (span > 16) {
+      if (cable.isEnabled()) cable.setEnabled(false);
+      return;
+    }
+    const key = `${B.x.toFixed(2)},${B.y.toFixed(2)},${B.z.toFixed(2)}`;
+    if (!cable.isEnabled()) cable.setEnabled(true);
+    if (key === this.lastCableKey) return;
+    this.lastCableKey = key;
+    const k = 1.7;
+    const sag = Math.min(0.85, 0.14 + span * 0.11);
+    const floorY = 0.22;
+    for (let i = 0; i <= 8; i++) {
+      const t = i / 8;
+      const p = Vector3.Lerp(A, B, t);
+      const c = (Math.cosh(k * (2 * t - 1)) - 1) / (Math.cosh(k) - 1);
+      p.y = Math.max(floorY, p.y - sag * (1 - c));
+      this.shoreCablePath[i] = p;
+    }
+    MeshBuilder.CreateTube("m11_dw_shoreCable", { path: this.shoreCablePath, radius: 0.022, tessellation: 8, instance: cable });
+  }
+
+  setForceVisibleZone(zoneId: SouthLinkZoneId | null): void {
+    this.forceVisibleZone = zoneId;
+    this.active = zoneId !== null;
+    for (const [zid, anc] of this.anchors) {
+      anc.node.setEnabled(zoneId === zid);
+    }
+  }
+
+  hideAll(): void {
+    this.forceVisibleZone = null;
+    this.active = false;
+    for (const anc of this.anchors.values()) {
+      anc.node.setEnabled(false);
+    }
+  }
+
+  step(dtSec: number, tx: number, tz: number, m11Active: boolean): void {
+    const shouldCheck = m11Active || this.active || this.forceVisibleZone !== null;
+    if (!shouldCheck) {
+      for (const anc of this.anchors.values()) {
+        if (anc.node.isEnabled()) anc.node.setEnabled(false);
+      }
+      return;
+    }
+    const r2 = SOUTH_LINK_ZONE_LOD_CULL_M * SOUTH_LINK_ZONE_LOD_CULL_M;
+    for (const [zid, anc] of this.anchors) {
+      const dx = tx - anc.x;
+      const dz = tz - anc.z;
+      const vis = this.forceVisibleZone === zid || dx * dx + dz * dz <= r2;
+      if (anc.node.isEnabled() !== vis) anc.node.setEnabled(vis);
+    }
+    const anyWaterVis =
+      Boolean(this.taimaliWater?.isEnabled(true)) ||
+      Boolean(this.jinlunWater?.isEnabled(true)) ||
+      Boolean(this.dawuWater?.isEnabled(true));
+    if (anyWaterVis) {
+      HarborWaterV2.forScene(this.scene).step(dtSec);
+    }
+    this.updateShoreCable();
+  }
+
+  async waitForArchGlbs(timeoutMs = 20000): Promise<{ loaded: string[]; pending: string[]; failed: [string, string][] }> {
+    const t0 = Date.now();
+    while (this.archPending.size > 0 && Date.now() - t0 < timeoutMs) {
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    return {
+      loaded: [...this.archHandles.keys()],
+      pending: [...this.archPending],
+      failed: [...this.archFailed.entries()],
+    };
+  }
+
+  getAudit() {
+    const visibleZones: string[] = [];
+    for (const [zid, anc] of this.anchors) {
+      if (anc.node.isEnabled()) visibleZones.push(zid);
+    }
+    return {
+      stagedZones: [...this.anchors.keys()],
+      visibleZones,
+      lodRadiusM: SOUTH_LINK_ZONE_LOD_CULL_M,
+      m11MatCount: this.scene.materials.filter((m) => m.name.toLowerCase().startsWith("m11_")).length,
+      m11LightCount:
+        this.scene.lights.filter((l) => l.name.toLowerCase().includes("m11")).length +
+        M11_NEW_DYNAMIC_LIGHT_COUNT,
+      archGlbLoadedCount: this.archHandles.size,
+      archGlbPendingCount: this.archPending.size,
+      archGlbFailedCount: this.archFailed.size,
+      shorePowerConnected: this.shorePowerConnected,
+      shoreCableEnabled: Boolean(this.shoreCable?.isEnabled(true)),
+      heavyCoeRigCount: 0,
+      sampleZones: [...this.anchors.values()].map((a) => ({
+        zoneId: a.zoneId,
+        x: Math.round(a.x),
+        y: Number(a.y.toFixed(2)),
+        z: Math.round(a.z),
+        enabled: a.node.isEnabled(),
+      })),
+    };
+  }
+
+  dispose(): void {
+    for (const h of this.archHandles.values()) h.dispose();
+    this.archHandles.clear();
+    this.root.dispose(false, true);
+    this.signAtlasTex?.dispose();
+    this.signAtlasMat?.dispose();
+  }
+}

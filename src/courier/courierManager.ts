@@ -131,6 +131,48 @@ import { M8ColdChainNightshiftCraft } from "./m8ColdChainNightshiftCraft.ts";
 import { M9TyphoonDispatchCraft } from "./m9TyphoonDispatchCraft.ts";
 import { M10WebAudioEngine } from "./m10WebAudioEngine.ts";
 import { M10TaitungCorridorCraft } from "./m10TaitungCorridorCraft.ts";
+import { M11SouthLinkCorridorCraft } from "./m11SouthLinkCorridorCraft.ts";
+import { M11GamepadHapticsAdapter } from "./m11GamepadHapticsAdapter.ts";
+import { M11ReplayPhotoRuntime } from "./m11ReplayPhotoRuntime.ts";
+import {
+  CAOPU_TUNNEL_HEADLIGHT_MANDATE_ZH,
+  CAOPU_TUNNEL_LENGTH_M,
+  CAOPU_TUNNEL_SPEED_LIMIT_KMH,
+  CAREER_STORAGE_KEY_V5,
+  type CareerSaveV5,
+  type CourierVehicleTierId,
+  type DailyDispatchChallengeSpec,
+  type HapticFoleyCueId,
+  type HapticsUserSettings,
+  type PhotoCameraPresetId,
+  type SouthLinkSettlementReceipt,
+  type SouthLinkWaveId,
+  type SouthLinkZoneId,
+} from "./m11/m11Types.ts";
+import {
+  evaluateAllSouthLinkZonesLod,
+  planSouthLinkRoute,
+  sampleJinlunExpansionJointTraversal,
+  validateSouthLinkTopologyInvariants,
+} from "./m11/m11SouthLinkTopology.ts";
+import {
+  auditSouthLinkLandmarksAndDepots,
+  SOUTH_LINK_DEPOTS,
+  SOUTH_LINK_LANDMARKS,
+} from "./m11/m11SouthLinkLandmarksAndDepots.ts";
+import {
+  evaluateDailyDispatchRun,
+  generateDailyDispatchChallenge,
+  getSouthLinkWaveById,
+  SOUTH_LINK_DISPATCH_WAVES,
+} from "./m11/m11SouthLinkMissionsAndDailySeed.ts";
+import {
+  createDefaultCareerSaveV5,
+  migrateCareerSaveToV5,
+  serializeCareerSaveV5,
+  settleSouthLinkDispatchV5,
+  updateCareerHapticsSettingsV5,
+} from "./m11/m11CareerV5AndDailyLedger.ts";
 import { V20Wp3AssetsManager, type CourierAnimName } from "./v20Wp3Assets.ts";
 import {
   enableReceiveShadowsV2,
@@ -517,6 +559,21 @@ export class CourierManager {
   m10DbaSamples: CabDbaExposureSample[] = [];
   m10CareerV4: CareerSaveV4 = createDefaultCareerSaveV4();
   m10AudioPillEnabled = true;
+  // M11.2 South-Link PBR Corridor, Gamepad Haptics, 90s Replay/Photo & Career v5
+  m11Craft: M11SouthLinkCorridorCraft | null = null;
+  m11Haptics: M11GamepadHapticsAdapter = new M11GamepadHapticsAdapter();
+  m11ReplayPhoto: M11ReplayPhotoRuntime | null = null;
+  m11Active = false;
+  m11WaveId: SouthLinkWaveId | null = null;
+  m11StagedZoneId: SouthLinkZoneId | null = null;
+  m11ShorePowerConnected = false;
+  m11DailyChallenge: DailyDispatchChallengeSpec = generateDailyDispatchChallenge("2026-12-24");
+  m11LastSettlement: SouthLinkSettlementReceipt | null = null;
+  m11CareerV5: CareerSaveV5 = createDefaultCareerSaveV5();
+  m11HapticsPillEnabled = true;
+  m11CaopuTunnelReverbWet = 0.0;
+  m11CaopuHeadlightsRequired = false;
+  m11JinlunDeckOffsetM = 0;
   // M9.2 Live Typhoon Dispatch State (hard-disabled unless typhoon mode is active)
   m9TyphoonActive = false;
   m9Seed = 20261222;
@@ -990,7 +1047,57 @@ export class CourierManager {
         this.persistM10AudioSettings(settings);
         this.renderHud();
       },
+      onLaunchM11Wave: (waveId) => {
+        this.m10Audio.unlockFromUserGesture();
+        this.activateM11SouthLinkWave(waveId);
+        this.dismissLobby();
+      },
+      onLaunchM11Daily: (challenge) => {
+        this.m10Audio.unlockFromUserGesture();
+        this.m11DailyChallenge = challenge;
+        this.activateM11SouthLinkWave(
+          challenge.requiresTunnelHeadlights
+            ? "m11-caopu-tunnel-4617m-express"
+            : challenge.assignedTier === "T2B"
+              ? "m11-dawu-harbor-south-coldchain"
+              : "m11-taimali-sunrise-daylily-express",
+        );
+        this.dismissLobby();
+      },
+      onUpdateM11Haptics: (patch) => {
+        const next = this.m11Haptics.setSettings(patch);
+        this.m11CareerV5 = updateCareerHapticsSettingsV5(this.m11CareerV5, next);
+        try {
+          this.getSafeLocalStorage()?.setItem(CAREER_STORAGE_KEY_V5, serializeCareerSaveV5(this.m11CareerV5));
+        } catch { /* ignore */ }
+        this.syncM11LobbyContext();
+        this.renderHud();
+      },
     });
+
+    // M11.2: Load / migrate Career v5 (`tts.courier.career.v5` <- `v4` <- `v3` <- `v2` <- `v1` <- default)
+    if (storage) {
+      const rawV5 = storage.getItem(CAREER_STORAGE_KEY_V5);
+      const rawV4m = storage.getItem(CAREER_STORAGE_KEY_V4);
+      const rawV3m = storage.getItem("tts.courier.career.v3");
+      const rawV2m = storage.getItem("tts.courier.career.v2");
+      const rawV1m = storage.getItem("tts.courier.career.v1");
+      if (rawV5) {
+        this.m11CareerV5 = migrateCareerSaveToV5(rawV5, CAREER_STORAGE_KEY_V5).save;
+      } else if (rawV4m) {
+        this.m11CareerV5 = migrateCareerSaveToV5(rawV4m, CAREER_STORAGE_KEY_V4).save;
+      } else if (rawV3m) {
+        this.m11CareerV5 = migrateCareerSaveToV5(rawV3m, "tts.courier.career.v3").save;
+      } else if (rawV2m) {
+        this.m11CareerV5 = migrateCareerSaveToV5(rawV2m, "tts.courier.career.v2").save;
+      } else if (rawV1m) {
+        this.m11CareerV5 = migrateCareerSaveToV5(rawV1m, "tts.courier.career.v1").save;
+      } else {
+        this.m11CareerV5 = createDefaultCareerSaveV5();
+      }
+    }
+    this.m11Haptics.setSettings(this.m11CareerV5.hapticsSettings);
+    this.syncM11LobbyContext();
 
     // M10.2: Load / migrate Career v4 (`tts.courier.career.v4` <- `v3` <- default)
     if (storage) {
@@ -1080,6 +1187,148 @@ export class CourierManager {
     );
     this.m7Craft.ensureBuilt(this.world);
     return this.m7Craft;
+  }
+
+  private ensureM11Craft(): M11SouthLinkCorridorCraft | null {
+    if (this.m11Craft) return this.m11Craft;
+    this.m11Craft = new M11SouthLinkCorridorCraft(this.scene);
+    this.m11Craft.setTruckRoot(this.truck.tractorRoot);
+    this.m11Craft.setShorePowerConnected(this.m11ShorePowerConnected);
+    this.m11Craft.ensureAllZones(this.world);
+    return this.m11Craft;
+  }
+
+  private ensureM11ReplayPhoto(): M11ReplayPhotoRuntime {
+    if (!this.m11ReplayPhoto) {
+      this.m11ReplayPhoto = new M11ReplayPhotoRuntime(() => {
+        this.renderHud();
+      });
+    }
+    return this.m11ReplayPhoto;
+  }
+
+  private syncM11LobbyContext(): void {
+    const hs = this.m11Haptics.getSettings();
+    const ht = this.m11Haptics.getTelemetry();
+    this.lobbyUi.setM11Context({
+      dailyDateIso: this.m11DailyChallenge.dateIso,
+      profileId: hs.profileId,
+      enabled: hs.enabled,
+      masterIntensity01: hs.masterIntensity01,
+      activeReasonZh: ht.activeHapticReasonZh,
+    });
+  }
+
+  private fleetTierToM11Tier(): CourierVehicleTierId {
+    if (this.activeFleetTier === "TIER_0_SCOOTER_125") return "T0";
+    if (this.activeFleetTier === "TIER_2A_BOX_3T5") return "T2A";
+    if (this.activeFleetTier === "TIER_2B_REEFER_DUAL") return "T2B";
+    return "T1";
+  }
+
+  private activateM11SouthLinkWave(waveId: SouthLinkWaveId): void {
+    const wave = getSouthLinkWaveById(waveId);
+    this.m11Active = true;
+    this.m11WaveId = waveId;
+    this.m11ShorePowerConnected = Boolean(wave.coldChainConstraint?.requires220vShorePowerAtHarbor);
+    this.m11CaopuHeadlightsRequired = Boolean(wave.tunnelConstraint?.requiresHeadlightsOn);
+    this.m11CaopuTunnelReverbWet = wave.tunnelConstraint ? 0.91 : 0.0;
+    this.m11Craft?.setShorePowerConnected(this.m11ShorePowerConnected);
+    this.missionTitleZh = wave.titleZh;
+    const tierMap: Record<CourierVehicleTierId, FleetVehicleTier> = {
+      T0: "TIER_0_SCOOTER_125",
+      T1: "TIER_1_COMPACT_VAN",
+      T2A: "TIER_2A_BOX_3T5",
+      T2B: "TIER_2B_REEFER_DUAL",
+    };
+    const nextTier = wave.allowedTiers[0] ?? "T1";
+    this.setFleetTier(tierMap[nextTier]);
+    if (wave.coldChainConstraint) {
+      this.m8ColdChainHudEnabled = true;
+    }
+    this.m10Craft?.hideAll();
+    this.ensureM11Craft();
+    this.m11Haptics.triggerCue(wave.coldChainConstraint ? "shore_power_plug" : "pda_scan");
+    this.m10Audio.triggerCue(wave.coldChainConstraint ? "shore_power_plug" : "pda_scan");
+    this.renderHud();
+  }
+
+  private showM11SouthLinkSettlement(opts: {
+    waveId?: SouthLinkWaveId;
+    dailyChallengeDateIso?: string;
+    dailyElapsedSeconds?: number;
+    caopuPeakSpeedKmh?: number;
+    caopuHeadlightsCompliant?: boolean;
+    acousticComfortScore?: number;
+    used220vShorePowerStandby?: boolean;
+    fuelAndMaintenanceCostNtd?: number;
+    cargoDamageDeductionNtd?: number;
+  } = {}): SouthLinkSettlementReceipt {
+    const waveId = opts.waveId ?? this.m11WaveId ?? "m11-caopu-tunnel-4617m-express";
+    const wave = getSouthLinkWaveById(waveId);
+    const dailyDate = opts.dailyChallengeDateIso ?? this.m11DailyChallenge.dateIso;
+    const dailySpec = generateDailyDispatchChallenge(dailyDate);
+    const dailyEval = evaluateDailyDispatchRun(dailySpec, {
+      elapsedSeconds: opts.dailyElapsedSeconds ?? Math.round(dailySpec.parThresholds.goldSeconds * 0.96),
+      achievedEcoScore: 89,
+      achievedAcousticScore: opts.acousticComfortScore ?? 88,
+      tunnelHeadlightsCompliant: opts.caopuHeadlightsCompliant ?? true,
+    });
+    const receipt = settleSouthLinkDispatchV5(this.m11CareerV5, {
+      settlementId: `m11_${waveId}_${dailyDate}`,
+      waveId,
+      baseFreightNtd: wave.basePayoutNtd,
+      dailyChallengeDateIso: dailyDate,
+      dailyChallengeMedal: dailyEval.medal,
+      dailyChallengeBonusNtd: dailyEval.totalDailyBonusNtd,
+      traversedCaopuTunnel: Boolean(wave.tunnelConstraint) || true,
+      caopuHeadlightsCompliant: opts.caopuHeadlightsCompliant ?? true,
+      caopuPeakSpeedKmh: opts.caopuPeakSpeedKmh ?? 68,
+      acousticComfortScore: opts.acousticComfortScore ?? 88,
+      used220vShorePowerStandby: opts.used220vShorePowerStandby ?? true,
+      coldChainDualTempMaintained: true,
+      fuelAndMaintenanceCostNtd: opts.fuelAndMaintenanceCostNtd ?? 420,
+      cargoDamageDeductionNtd: opts.cargoDamageDeductionNtd ?? 0,
+      dailyRecordToPersist: dailyEval.record,
+      photosCapturedInRun: 1,
+    });
+    this.m11LastSettlement = receipt;
+    this.m11CareerV5 = receipt.updatedSave;
+    try {
+      this.getSafeLocalStorage()?.setItem(CAREER_STORAGE_KEY_V5, serializeCareerSaveV5(this.m11CareerV5));
+    } catch { /* ignore */ }
+
+    const fmt = (n: number) => Math.round(n).toLocaleString("zh-TW");
+    const activeStops = this.customHudStops ?? this.stops;
+    this.completedStopIds = activeStops.map((s) => s.stopId);
+    this.settlementOverride = {
+      titleZh: "台9線南迴結算單（v5 複式帳本）",
+      subtitleZh: `${wave.titleZh} · ${wave.dispatchLabelZh}`,
+      starsAvg: 4.96,
+      netPayoutNtd: receipt.netBalanceDeltaNtd,
+      lines: [
+        { labelZh: "南迴幹線基本運費", valueZh: `NT$ ${fmt(wave.basePayoutNtd)}` },
+        { labelZh: `每日限時挑戰獎金 (${dailyDate} · ${dailyEval.medal.toUpperCase()})`, valueZh: `+ NT$ ${fmt(receipt.dailyChallengeBonusAwardedNtd)}`, color: "#d97706" },
+        { labelZh: `草埔隧道合規獎勵 (${CAOPU_TUNNEL_LENGTH_M}m · ${CAOPU_TUNNEL_SPEED_LIMIT_KMH}km/h)`, valueZh: `+ NT$ ${fmt(receipt.caopuTunnelComplianceBonusNtd)}`, color: "#1b7a57" },
+        { labelZh: "隔音平順駕駛獎勵", valueZh: `+ NT$ ${fmt(receipt.acousticComfortBonusNtd)}`, color: "#0f766e" },
+        { labelZh: "220V岸電冷鏈節能獎勵", valueZh: `+ NT$ ${fmt(receipt.shorePowerIsolationBonusNtd)}`, color: "#0284c7" },
+        { labelZh: "南迴燃油與輪胎保養", valueZh: `- NT$ ${fmt(receipt.operatingDeductionsNtd)}`, color: "#b83227" },
+        { labelZh: "複式帳務差異", valueZh: `NT$ ${receipt.discrepancy} ✓`, color: "#1b7a57" },
+      ],
+      doubleEntry: {
+        grossNtd: receipt.grossCreditsNtd,
+        totalDeductionsNtd: receipt.operatingDeductionsNtd,
+        netNtd: receipt.netBalanceDeltaNtd,
+        discrepancyNtd: receipt.discrepancy,
+      },
+      footerSchemaLabel: `已自動存檔 ✓ (tts.courier.career.v5) <small style="opacity:0.7;font-weight:500;">← v1..v4 · FNV-1a ${this.m11CareerV5.checksumHex}</small>`,
+      footerShiftCount: this.m11CareerV5.southLinkWavesCompleted.length,
+      footerWalletNtd: this.m11CareerV5.balanceNtd,
+      footerUnlockedCount: this.m11CareerV5.ownedVehicleTiers.length,
+    };
+    this.m10Audio.triggerCue("cod_chime");
+    this.renderHud();
+    return receipt;
   }
 
   private ensureM10Craft(): M10TaitungCorridorCraft | null {
@@ -2995,7 +3244,7 @@ export class CourierManager {
         wiperCpm: this.wiperMode === "high" ? 72 : this.wiperMode === "low" ? 42 : this.wiperMode === "intermittent" ? 18 : 0,
         wiperPhase01: (performance.now() * 0.001) % 1,
         crosswindN: this.m9TyphoonActive ? Math.abs(this.m9CrosswindOut?.lateralForceN ?? 0) : 0,
-        tunnelDepth01: this.tunnelCompliance.inTunnelBore ? 0.92 : 0,
+        tunnelDepth01: this.m11CaopuTunnelReverbWet > 0 ? this.m11CaopuTunnelReverbWet : this.tunnelCompliance.inTunnelBore ? 0.92 : 0,
         portalProximity01: this.m9PortalZone !== "none" ? 0.85 : 0,
         waterFilmMm: this.m9TyphoonActive ? (this.m9WetOut?.effectiveWaterDepthMm ?? 0) : 0,
         speedKmh: liveSpeedKmh,
@@ -3009,6 +3258,43 @@ export class CourierManager {
       this.m10DbaSamples.push({ durationSec: safeDt, cabDba: m10Tel.cabDba });
     }
     this.m10Craft?.step(safeDt, this.truck.x, this.truck.z, this.m10Active);
+    this.m11Craft?.step(safeDt, this.truck.x, this.truck.z, this.m11Active);
+    // M11.2: Step DualSense / Xbox gamepad haptics & 90s replay ring buffer
+    const jointSample =
+      this.m11Active && this.m11StagedZoneId === "jinlun_viaduct"
+        ? (() => {
+            const prevOff = this.m11JinlunDeckOffsetM;
+            this.m11JinlunDeckOffsetM = (this.m11JinlunDeckOffsetM + liveSpeedKmh * (1000 / 3600) * safeDt) % 3150;
+            return sampleJinlunExpansionJointTraversal(prevOff, this.m11JinlunDeckOffsetM, liveSpeedKmh);
+          })()
+        : null;
+    this.m11Haptics.step({
+      inLobby: this.lobbyUi.isLobbyVisible(),
+      isPaused: false,
+      vehicleTier: this.fleetTierToM11Tier(),
+      engineRpm: liveRpm,
+      speedKmh: liveSpeedKmh,
+      throttle01: this.truck.physics.drivetrain.handbrakeEngaged ? 0 : Math.min(1, liveSpeedKmh / 68),
+      brake01: this.truck.physics.drivetrain.handbrakeEngaged ? 0.25 : 0,
+      expansionJointImpulse01: jointSample?.hapticImpulse01 ?? 0,
+      hydroplaning01: this.m9TyphoonActive ? Math.min(1, Math.max(0, this.m9WetOut?.hydroplaneRatio ?? 0)) : 0,
+      crosswindBuffeting01: this.m9TyphoonActive ? Math.min(1, Math.abs(this.m9CrosswindOut?.lateralForceN ?? 0) / 4000) : 0,
+      downhillExhaustBrake01: this.mountainGradePct <= -2.5 && liveSpeedKmh > 18 ? 0.65 : 0,
+      shorePowerConnected: this.m11ShorePowerConnected || this.m10ShorePowerConnected,
+    });
+    if (this.m11ReplayPhoto && !this.m11ReplayPhoto.isActive()) {
+      this.m11ReplayPhoto.recordFrame(safeDt, {
+        positionM: { x: this.truck.x, y: this.truck.y, z: this.truck.z },
+        yawRad: this.truck.yaw,
+        pitchRad: this.truck.physics.pitch,
+        rollRad: this.truck.physics.roll,
+        speedKmh: liveSpeedKmh,
+        steeringRad: this.truck.physics.steerAngle,
+        headlightsOn: this.m11CaopuHeadlightsRequired || this.tunnelCompliance.inTunnelBore,
+        zoneId: this.m11StagedZoneId ?? "taimali",
+        vehicleTier: this.fleetTierToM11Tier(),
+      });
+    }
     this.syncWaypointGuide();
 
     this.hudThrottleAccum += safeDt;
@@ -3359,6 +3645,20 @@ export class CourierManager {
             };
           })()
         : null,
+      hapticsPill:
+        this.m11HapticsPillEnabled && !this.m11ReplayPhoto?.isActive()
+          ? (() => {
+              const ht = this.m11Haptics.getTelemetry();
+              return {
+                activeHapticReasonZh: ht.activeHapticReasonZh,
+                strongMagnitude: ht.strongMagnitude,
+                weakMagnitude: ht.weakMagnitude,
+                profileId: ht.profileId,
+                isSilent: ht.isSilent,
+                rumbleEvents: ht.rumbleEvents,
+              };
+            })()
+          : null,
       careerContractBoard: this.careerContractBoardVisible
         ? (() => {
             const dep = EAST_TAIWAN_DEPOTS[this.careerDepotPreviewId];
@@ -4956,6 +5256,138 @@ export class CourierManager {
           craft: this.m10Craft?.getAudit() ?? null,
         }),
       },
+      m11: {
+        setLobbySouthLinkTab: () => {
+          this.syncM11LobbyContext();
+          this.lobbyUi.setActiveTab("southlink");
+        },
+        activateWave: (waveId: SouthLinkWaveId) => this.activateM11SouthLinkWave(waveId),
+        listWaves: () => SOUTH_LINK_DISPATCH_WAVES,
+        listDepots: () => SOUTH_LINK_DEPOTS,
+        listLandmarks: () => SOUTH_LINK_LANDMARKS,
+        auditTopology: () => validateSouthLinkTopologyInvariants(),
+        auditCraftBudget: () => auditSouthLinkLandmarksAndDepots(),
+        planRoute: (a: Parameters<typeof planSouthLinkRoute>[0], b: Parameters<typeof planSouthLinkRoute>[1]) => planSouthLinkRoute(a, b),
+        evalLod: (pos: Parameters<typeof evaluateAllSouthLinkZonesLod>[0]) => evaluateAllSouthLinkZonesLod(pos),
+        generateDaily: (dateIso: string) => generateDailyDispatchChallenge(dateIso),
+        stageZone: (zoneId: SouthLinkZoneId) => {
+          this.m10Craft?.hideAll();
+          const craft = this.ensureM11Craft();
+          if (!craft) return null;
+          craft.setForceVisibleZone(zoneId);
+          const anc = craft.stageZone(this.world, zoneId);
+          this.m11Active = true;
+          this.m11StagedZoneId = zoneId;
+          if (zoneId === "caopu_tunnel") {
+            this.m11CaopuTunnelReverbWet = 0.91;
+            this.m11CaopuHeadlightsRequired = true;
+          } else {
+            this.m11CaopuTunnelReverbWet = 0.0;
+            this.m11CaopuHeadlightsRequired = false;
+          }
+          if (typeof this.world.chunkStreamer.refreshKeepoutFoliage === "function") {
+            this.world.chunkStreamer.refreshKeepoutFoliage(anc.x, anc.z);
+          }
+          this.renderHud();
+          return { zoneId: anc.zoneId, x: anc.x, y: anc.y, z: anc.z, yaw: anc.yaw };
+        },
+        hideAllZones: () => {
+          this.m11Active = false;
+          this.m11StagedZoneId = null;
+          this.m11CaopuTunnelReverbWet = 0.0;
+          this.m11CaopuHeadlightsRequired = false;
+          this.m11Craft?.hideAll();
+          this.renderHud();
+        },
+        setShorePower: (connected: boolean) => {
+          this.m11ShorePowerConnected = connected;
+          this.m11Craft?.setShorePowerConnected(connected);
+          if (connected) {
+            this.m11Haptics.triggerCue("shore_power_plug");
+            this.m10Audio.triggerCue("shore_power_plug");
+          }
+          this.renderHud();
+        },
+        triggerHapticCue: (cueId: HapticFoleyCueId, strength01 = 1.0) => {
+          this.m11Haptics.triggerCue(cueId, strength01);
+          this.m11Haptics.step({
+            inLobby: false,
+            isPaused: false,
+            vehicleTier: this.fleetTierToM11Tier(),
+            engineRpm: 2200,
+            speedKmh: 58,
+            throttle01: 0.5,
+            brake01: 0,
+            expansionJointImpulse01: 0,
+            hydroplaning01: 0,
+            crosswindBuffeting01: 0,
+            downhillExhaustBrake01: 0,
+            shorePowerConnected: this.m11ShorePowerConnected,
+          });
+          this.renderHud();
+          return this.m11Haptics.getTelemetry();
+        },
+        setHapticsOverride: (override: Parameters<M11GamepadHapticsAdapter["setSyntheticOverride"]>[0]) => {
+          this.m11Haptics.setSyntheticOverride(override);
+          const f = this.m11Haptics.step({
+            inLobby: false,
+            isPaused: false,
+            vehicleTier: this.fleetTierToM11Tier(),
+            engineRpm: 2400,
+            speedKmh: 62,
+            throttle01: 0.6,
+            brake01: 0,
+            expansionJointImpulse01: 0,
+            hydroplaning01: 0,
+            crosswindBuffeting01: 0,
+            downhillExhaustBrake01: 0,
+            shorePowerConnected: this.m11ShorePowerConnected,
+          });
+          this.renderHud();
+          return f;
+        },
+        getHapticsTelemetry: () => this.m11Haptics.getTelemetry(),
+        setHapticsSettings: (patch: Partial<HapticsUserSettings>) => this.m11Haptics.setSettings(patch),
+        openPhotoReplay: (opts?: { presetId?: PhotoCameraPresetId; zoneId?: SouthLinkZoneId; scrubT01?: number; hideHud?: boolean; fovDeg?: number; seedDemo?: boolean }) => {
+          const rt = this.ensureM11ReplayPhoto();
+          if (opts?.seedDemo) {
+            rt.seedDemoTrack(
+              { x: this.truck.x, y: this.truck.y, z: this.truck.z },
+              this.truck.yaw,
+              opts.zoneId ?? this.m11StagedZoneId ?? "jinlun_viaduct",
+              this.fleetTierToM11Tier(),
+            );
+          }
+          const snap = rt.open(opts);
+          this.renderHud();
+          return snap;
+        },
+        setPhotoPreset: (presetId: PhotoCameraPresetId) => this.ensureM11ReplayPhoto().setPreset(presetId),
+        setReplayScrub: (t01: number) => this.ensureM11ReplayPhoto().setScrub(t01),
+        closePhotoReplay: () => {
+          this.m11ReplayPhoto?.close();
+          this.renderHud();
+        },
+        getPhotoReplaySnapshot: () => this.ensureM11ReplayPhoto().getSnapshot(),
+        showSettlement: (opts?: Parameters<CourierManager["showM11SouthLinkSettlement"]>[0]) => this.showM11SouthLinkSettlement(opts),
+        migrateV5: (raw: unknown, hint?: string) => migrateCareerSaveToV5(raw, hint),
+        getCareerV5: () => this.m11CareerV5,
+        waitForArchGlbs: (ms = 20000) => this.ensureM11Craft()?.waitForArchGlbs(ms) ?? Promise.resolve({ loaded: [], pending: [], failed: [] }),
+        craftAudit: () => this.m11Craft?.getAudit() ?? null,
+        getState: () => ({
+          active: this.m11Active,
+          waveId: this.m11WaveId,
+          stagedZoneId: this.m11StagedZoneId,
+          shorePowerConnected: this.m11ShorePowerConnected,
+          caopuTunnelReverbWet: this.m11CaopuTunnelReverbWet,
+          caopuHeadlightsRequired: this.m11CaopuHeadlightsRequired,
+          caopuHeadlightMandateZh: CAOPU_TUNNEL_HEADLIGHT_MANDATE_ZH,
+          dailyChallenge: this.m11DailyChallenge,
+          haptics: this.m11Haptics.getTelemetry(),
+          craft: this.m11Craft?.getAudit() ?? null,
+          settlement: this.m11LastSettlement,
+        }),
+      },
       wp3: {
         mountHeroFleet: () => {
           const cv = this.truck.compactVan;
@@ -5470,6 +5902,8 @@ export class CourierManager {
   }
 
   dispose(): void {
+    this.m11Craft?.dispose();
+    this.m11ReplayPhoto?.dispose();
     this.m10Craft?.dispose();
     this.m10Audio.dispose();
     this.m9Craft?.dispose();
