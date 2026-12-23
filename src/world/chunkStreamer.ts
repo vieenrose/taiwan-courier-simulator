@@ -4957,9 +4957,9 @@ export class ChunkStreamer {
     const drainMat = reg.getOrCreate("p16ShotcreteDrainMat", () => {
       const m = new StandardMaterial("p16ShotcreteDrainMat", this.scene);
       m.diffuseTexture = mkTex("textures/generated/gravel-dirt.jpg");
-      m.diffuseColor = new Color3(0.64, 0.65, 0.60);
-      // M8.0: Soft ambient fill prevents shaded retaining slopes & curbs from crushing to #080a0c (+0 mats)
-      m.emissiveColor = new Color3(0.16, 0.162, 0.152);
+      // M10.0: Subtle coastal cut-slope ambient lift so shaded hillsides blend cleanly without black crush (+0 mats)
+      m.diffuseColor = new Color3(0.80, 0.77, 0.68);
+      m.emissiveColor = new Color3(0.30, 0.288, 0.245);
       m.specularColor = new Color3(0.05, 0.05, 0.05);
       m.specularPower = 12;
       m.backFaceCulling = false;
@@ -5056,9 +5056,12 @@ export class ChunkStreamer {
           }
         }
 
+        // M10.0: Depress intruding e_ta11a_east_descent prism vertices below road deck instead of pushing
+        // horizontally across the centerline (which stretched 16.8 m slabs overhanging the left embankment).
         const ta11aEdge = this.map.graph.getEdge("e_ta11a_east_descent");
         if (ta11aEdge) {
           const clearLat = ta11aEdge.asphaltHalfWidth + ta11aEdge.shoulderWidth + 2.2;
+          const tuckOuterLat = clearLat + 2.6;
           for (let v = 0; v < totalV; v++) {
             const vx = positions[v * 3]!;
             const vy = positions[v * 3 + 1]!;
@@ -5077,14 +5080,13 @@ export class ChunkStreamer {
             }
             if (!bestS) continue;
             const lat = (vx - bestS.x) * bestS.rx + (vz - bestS.z) * bestS.rz;
-            if (Math.abs(lat) < clearLat && vy > bestS.y - 0.5) {
-              const sign = lat < 0 ? -1 : 1;
-              const push = clearLat - Math.abs(lat);
-              positions[v * 3 + 0] = vx + bestS.rx * sign * push;
-              positions[v * 3 + 2] = vz + bestS.rz * sign * push;
-              if (vy > bestS.y + 0.15) {
-                positions[v * 3 + 1] = bestS.y + 0.15;
-              }
+            if (Math.abs(lat) < clearLat && vy > bestS.y - 0.85) {
+              positions[v * 3 + 1] = bestS.y - 0.95;
+            } else if (lat >= clearLat && lat <= tuckOuterLat && vy > bestS.y - 0.65 && vy < bestS.y + 0.45) {
+              // Tuck left embankment road-deck cross-section overhang flush against the slope.
+              positions[v * 3 + 0] = vx - bestS.rx * Math.min(2.2, lat - (ta11aEdge.asphaltHalfWidth + ta11aEdge.shoulderWidth));
+              positions[v * 3 + 2] = vz - bestS.rz * Math.min(2.2, lat - (ta11aEdge.asphaltHalfWidth + ta11aEdge.shoulderWidth));
+              positions[v * 3 + 1] = bestS.y - 0.95;
             }
           }
         }

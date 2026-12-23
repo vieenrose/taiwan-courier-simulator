@@ -23,6 +23,13 @@ const CDP_PORT = Number(process.env.TTS_CDP_PORT || 9488);
 const SUBPATH = "/subpath/tts";
 const BASE = `http://127.0.0.1:${PORT}${SUBPATH}/`;
 const ROOT = resolve(new URL("..", import.meta.url).pathname);
+const PKG_JSON = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
+const formatAppVersionLabel = (v) => {
+  const t = String(v).trim().replace(/^v/i, "");
+  const m = /^(\d+)\.(\d+)\.(\d+)-([a-z0-9.-]+)$/i.exec(t);
+  return m && m[3] === "0" ? `v${m[1]}.${m[2]}-${m[4]}` : `v${t}`;
+};
+const EXPECTED_VERSION_LABEL = formatAppVersionLabel(PKG_JSON.version);
 const DIST_DIR = resolve(ROOT, "dist");
 const SHOTS = resolve(ROOT, "docs/screenshots");
 mkdirSync(SHOTS, { recursive: true });
@@ -271,7 +278,7 @@ try {
     const hasNoTrademarks = !/(7-Eleven|FamilyMart|CPC|中油|黑貓|宅配通|新竹物流|統一速達|大榮)/i.test(txt);
     return {
       visible: window.__tts.courier.m5.getLobbyVisible(),
-      hasVersionKicker: txt.includes('v1.2-dev'),
+      hasVersionKicker: txt.includes(${JSON.stringify(EXPECTED_VERSION_LABEL)}),
       hasTab: txt.includes('夜間冷鏈班次'),
       hasPrecool: txt.includes('東油岸電預冷 NT$ 180'),
       hasWave1: txt.includes('成功漁港傍晚生魚片競標直配班'),
@@ -284,7 +291,7 @@ try {
     };
   })()`);
   check("G6 Cold-start lobby shows 夜間冷鏈班次 tab", lobbyCheck.visible && lobbyCheck.hasTab);
-  check("M9.0 Lobby eyebrow displays dynamic v1.2-dev version kicker", lobbyCheck.hasVersionKicker === true);
+  check(`M10.0 Lobby eyebrow displays dynamic ${EXPECTED_VERSION_LABEL} version kicker`, lobbyCheck.hasVersionKicker === true);
   check("G4 Lobby displays 東油岸電預冷 NT$ 180 toggle", lobbyCheck.hasPrecool);
   check("G6 Lobby renders all 4 dusk/night perishable waves", lobbyCheck.hasWave1 && lobbyCheck.hasWave2 && lobbyCheck.hasWave3 && lobbyCheck.hasWave4 && lobbyCheck.waveCount === 4);
   check("G1 Lobby uses safe-parody brands only (0 real corporate trademarks)", lobbyCheck.hasNoTrademarks);

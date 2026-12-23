@@ -1,6 +1,6 @@
 {
   "name": "taiwan-courier-simulator",
-  "version": "0.1.0",
+  "version": "1.3.0-dev",
   "description": "Taiwan Courier Simulator (台灣宅配模擬器) — Babylon.js + TypeScript + Vite + Havok East-Taiwan B2C parcel courier simulator.",
   "license": "LicenseRef-Prime-Open-Source-NC-1.0",
   "private": true,

@@ -2810,6 +2810,9 @@ export class CourierManager {
       missionTitleZh: this.missionTitleZh,
       trolleyDeployed: this.truck.cargoBay.trolley.transitionProgress01 > 0.5,
       brandLabelZh: brand.zhName.split(" / ")[0]!,
+      consignorLabelZh: this.m9TyphoonActive && this.m9ActiveWaveId
+        ? (getReliefWaveById(this.m9ActiveWaveId)?.sponsorBrand ?? null)
+        : null,
       gearLabel,
       settlement: this.settlement,
       settlementOverride: this.settlementOverride,

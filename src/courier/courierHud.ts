@@ -88,6 +88,7 @@ export interface CourierHudSnapshot {
   readonly missionTitleZh: string;
   readonly trolleyDeployed: boolean;
   readonly brandLabelZh: string;
+  readonly consignorLabelZh?: string | null;
   readonly gearLabel: string;
   readonly settlement: ShiftSettlementSummary | null;
   readonly settlementOverride: CourierHudSettlementOverride | null;
@@ -420,7 +421,9 @@ export class CourierHud {
         <b data-chud-act="toggleManifest" style="cursor:pointer;color:#6fe6bc;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${toggleIcon} ${s.missionTitleZh} (${s.completedStopIds.length}/${s.stops.length})</b>
         <span style="background:#1F6E58;padding:1px 6px;border-radius:4px;font-size:10px;white-space:nowrap;">${TIER_SHORT_ZH[s.activeFleetTier]} · ${s.gearLabel}</span>
       </div>
-      ${s.manifestCollapsed ? "" : `<div style="font-size:10.5px;color:#b8c6cc;margin-bottom:3px;">${s.brandLabelZh} · ${s.activeDepotIdsCount} 站點${tempSuffix}</div>`}
+      ${s.manifestCollapsed ? "" : s.consignorLabelZh && s.consignorLabelZh !== s.brandLabelZh
+        ? `<div style="font-size:10.5px;color:#d6e2e6;margin-bottom:1px;">委託：${s.consignorLabelZh} · 承運：${s.brandLabelZh}</div><div style="font-size:10px;color:#b8c6cc;margin-bottom:3px;white-space:nowrap;">${s.activeDepotIdsCount} 站點${tempSuffix}</div>`
+        : `<div style="font-size:10.5px;color:#b8c6cc;margin-bottom:3px;">${s.brandLabelZh} · ${s.activeDepotIdsCount} 站點${tempSuffix}</div>`}
       ${stopRows}
     `;
 

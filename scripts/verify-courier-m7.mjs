@@ -24,6 +24,13 @@ const CDP_PORT = Number(process.env.TTS_CDP_PORT || 9447);
 const SUBPATH = "/subpath/tts";
 const BASE = `http://127.0.0.1:${PORT}${SUBPATH}/`;
 const ROOT = resolve(new URL("..", import.meta.url).pathname);
+const PKG_JSON = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
+const formatAppVersionLabel = (v) => {
+  const t = String(v).trim().replace(/^v/i, "");
+  const m = /^(\d+)\.(\d+)\.(\d+)-([a-z0-9.-]+)$/i.exec(t);
+  return m && m[3] === "0" ? `v${m[1]}.${m[2]}-${m[4]}` : `v${t}`;
+};
+const EXPECTED_VERSION_LABEL = formatAppVersionLabel(PKG_JSON.version);
 const DIST_DIR = resolve(ROOT, "dist");
 const SHOTS = resolve(ROOT, "docs/screenshots");
 mkdirSync(SHOTS, { recursive: true });
@@ -257,7 +264,7 @@ try {
     return {
       visible: window.__tts.courier.m5.getLobbyVisible(),
       legacyHidden: !ss || getComputedStyle(ss).display === 'none',
-      hasV11Eyebrow: /v1\.[12]-dev/.test(txt),
+      hasV11Eyebrow: txt.includes(${JSON.stringify(EXPECTED_VERSION_LABEL)}),
       hasOdoBaseline: txt.includes('（含車隊移交里程）'),
       hasPlannerTab: txt.includes('跨山路線規劃'),
       hasTa30Rec: txt.includes('台30線玉長'),

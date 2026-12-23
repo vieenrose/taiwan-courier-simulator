@@ -53,6 +53,7 @@ import {
   evaluateCorridorClosureGraph,
 } from "./m9/corridorClosureGraph.ts";
 import { sampleTyphoonWeather } from "./m9/typhoonWeatherTimeline.ts";
+import pkg from "../../package.json";
 
 export interface M5LobbyCallbacks {
   readonly onLaunchSelection: (sel: ShiftLobbySelection) => void;
@@ -74,7 +75,14 @@ export interface M5LobbyCallbacks {
   readonly onLaunchM9Wave?: (waveId: string) => void;
 }
 
-export const APP_VERSION_LABEL = "v1.2-dev";
+export function formatAppVersionLabel(version: string): string {
+  const trimmed = version.trim().replace(/^v/i, "");
+  const m = /^(\d+)\.(\d+)\.(\d+)-([a-z0-9.-]+)$/i.exec(trimmed);
+  if (m && m[3] === "0") return `v${m[1]}.${m[2]}-${m[4]}`;
+  return `v${trimmed}`;
+}
+
+export const APP_VERSION_LABEL = formatAppVersionLabel(pkg.version);
 
 const NT_FMT = new Intl.NumberFormat("zh-TW");
 const fmtNtd = (val: number): string => NT_FMT.format(Math.round(val));
@@ -543,6 +551,12 @@ export class M5CareerLobbyUi {
         const keyEdges = cg.edges.filter((e) =>
           ["t11a_guangfu_fengbin", "t11_yanliao_jiqi", "t11_changbin_chenggong", "t30_yuli_changbin", "t9_guangfu_ruisui"].includes(e.spec.id),
         );
+        const chipLabel = (id: string, highway: string) =>
+          id === "t11_yanliao_jiqi"
+            ? "台11線北段"
+            : id === "t11_changbin_chenggong"
+              ? "台11線南段"
+              : highway;
         const chipColor = (st: string) =>
           st === "closed_rockfall" || st === "closed_wave_overtopping" || st === "closed_landslide"
             ? "background:rgba(185,28,28,0.55);border-color:#f87171;color:#fee2e2;"
@@ -558,8 +572,8 @@ export class M5CareerLobbyUi {
             <div style="height:6px;border-radius:99px;background:rgba(255,255,255,0.12);overflow:hidden;margin-bottom:5px;">
               <div style="height:100%;width:${pctGauge}%;background:linear-gradient(90deg,#f59e0b,#ef4444);"></div>
             </div>
-            <div style="display:flex;flex-wrap:wrap;gap:5px;font-size:9.5px;">
-              ${keyEdges.map((e) => `<span style="padding:1px 6px;border-radius:5px;border:1px solid;${chipColor(e.status)}">${e.spec.highway} ${CORRIDOR_CONTROL_LABELS_ZH[e.status]}</span>`).join("")}
+            <div data-m9-corridor-chips="true" style="display:flex;flex-wrap:wrap;gap:5px;font-size:9.5px;">
+              ${keyEdges.map((e) => `<span data-corridor-id="${e.spec.id}" style="padding:1px 6px;border-radius:5px;border:1px solid;${chipColor(e.status)}">${chipLabel(e.spec.id, e.spec.highway)} ${CORRIDOR_CONTROL_LABELS_ZH[e.status]}</span>`).join("")}
             </div>
           </div>
           <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;max-height:228px;overflow-y:auto;">
