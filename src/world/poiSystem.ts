@@ -1256,9 +1256,11 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
   ];
   for (const cs of cpSpecs) {
     const c = roadside(map, cs.edgeId, cs.edgeS, -1, 10);
-    const carOff = 8.9;
+    // WP20.4: Seat police shoulder pull-off cruiser tightly adjacent to the paved road shoulder
+    // (carOff = 5.4 m instead of 8.9 m so it never floats disconnected in roadside mud embankments!).
+    const carOff = 5.4;
     const px = c.x + c.ox * carOff, pz = c.z + c.oz * carOff;
-    const carRootY = c.y + 0.055;
+    const carRootY = c.y + 0.04;
     const carYaw = c.yaw;
     checkpoints.push({ id: cs.id, labelZh: cs.labelZh, x: c.x, y: c.y, z: c.z, yaw: c.yaw, radiusM: 45, limitKmh: cs.limitKmh, jurisdictionZh: cs.jurisdictionZh });
     policeCarPoses.push({ id: cs.id, x: px, y: carRootY, z: pz, yaw: carYaw });
@@ -1269,10 +1271,10 @@ export function buildPoiSystem(scene: Scene, map: EastTaiwanMapData, field: Terr
       carRootY + ly,
       pz + rgtZ * lx + fwdZ * lz,
     );
-    // Flat dark asphalt pull-off pad so wheels sit firmly on the road shoulder (zero curb float)
-    box(`${cs.id}_shoulderPad`, 3.3, 0.05, 6.6, px, c.y + 0.02, pz, carYaw, "#454b50", false);
+    // Flat dark asphalt pull-off apron bridging cleanly to the road shoulder (zero floating mud gap!)
+    box(`${cs.id}_shoulderPad`, 4.8, 0.06, 9.6, px - rgtX * 0.75, c.y + 0.015, pz - rgtZ * 0.75, carYaw, "#3c4046", false);
     // Yellow painted shoulder hatching edge strip
-    box(`${cs.id}_shoulderLine`, 0.12, 0.012, 5.6, px + rgtX * 1.52, c.y + 0.05, pz + rgtZ * 1.52, carYaw, "#d4b32c", false);
+    box(`${cs.id}_shoulderLine`, 0.12, 0.012, 8.2, px + rgtX * 1.52, c.y + 0.045, pz + rgtZ * 1.52, carYaw, "#d4b32c", false);
 
     // Flush roof LED lightbar base + alternating red/blue lens segments (animated in update())
     box(`${cs.id}_lightbarBase`, 1.08, 0.035, 0.29, at(0, 1.515, -0.12).x, at(0, 1.515, -0.12).y, at(0, 1.515, -0.12).z, carYaw, "#1b2026", false);

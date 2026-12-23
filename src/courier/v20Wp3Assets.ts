@@ -51,6 +51,7 @@ export class V20Wp3AssetsManager {
   private lineupRoot: TransformNode | null = null;
   private foliageRoot: TransformNode | null = null;
   private trafficShowcaseRoot: TransformNode | null = null;
+  private lastTrafficSamples: { kind: string; x: number; z: number; yaw: number; laneCenterX: number; laneCenterZ: number; roadYaw: number; latOffset: number }[] = [];
   private cockpitGlbHandle: GlbInstanceHandle | null = null;
   private static readonly byScene = new WeakMap<Scene, V20Wp3AssetsManager>();
 
@@ -144,6 +145,7 @@ export class V20Wp3AssetsManager {
     vanRoot?: TransformNode | null;
     box2ARoot?: TransformNode | null;
     reefer2BRoot?: TransformNode | null;
+    syncVisibility?: () => void;
   }): Promise<void> {
     const hideBoxyChildren = (root: TransformNode, keepRe: RegExp) => {
       for (const m of root.getChildMeshes(false)) {
@@ -152,6 +154,7 @@ export class V20Wp3AssetsManager {
         m.setEnabled(false);
         m.isVisible = false;
       }
+      targets.syncVisibility?.();
     };
     const jobs: Promise<unknown>[] = [];
     if (targets.scooterRoot) {
@@ -175,6 +178,7 @@ export class V20Wp3AssetsManager {
       }));
     }
     await Promise.all(jobs);
+    targets.syncVisibility?.();
   }
 
   /** Mount the rigged humanoid courier (`SKIN` + 4 AnimationGroups) & tubular steel dolly onto OnFootController! */
@@ -273,15 +277,21 @@ export class V20Wp3AssetsManager {
     const lane = 1.95;
     await Promise.all([
       this.mountThin("wp3_traffic_sedan", "traffic_sedan.glb", this.trafficShowcaseRoot, [
-        { position: [s1.x + s1.rx * lane, s1.y + 0.04, s1.z + s1.rz * lane], rotationY: s1.yaw, tint: "#E2E8F0" },
-        { position: [s3.x - s3.rx * lane, s3.y + 0.04, s3.z - s3.rz * lane], rotationY: s3.yaw + Math.PI, tint: "#2563EB" },
+        { position: [s1.x + s1.rx * lane, s1.y + 0.04, s1.z + s1.rz * lane], rotationY: s1.yaw, tint: "#CBD5E1" },
+        { position: [s3.x - s3.rx * lane, s3.y + 0.04, s3.z - s3.rz * lane], rotationY: s3.yaw + Math.PI, tint: "#1E3A8A" },
       ]),
       this.mountThin("wp3_traffic_suv", "traffic_suv.glb", this.trafficShowcaseRoot, [
-        { position: [s2.x + s2.rx * lane, s2.y + 0.04, s2.z + s2.rz * lane], rotationY: s2.yaw, tint: "#475569" },
-        { position: [s4.x - s4.rx * lane, s4.y + 0.04, s4.z - s4.rz * lane], rotationY: s4.yaw + Math.PI, tint: "#DC2626" },
+        { position: [s2.x + s2.rx * lane, s2.y + 0.04, s2.z + s2.rz * lane], rotationY: s2.yaw, tint: "#334155" },
+        { position: [s4.x - s4.rx * lane, s4.y + 0.04, s4.z - s4.rz * lane], rotationY: s4.yaw + Math.PI, tint: "#7F1D1D" },
       ]),
     ]);
     this.trafficShowcaseRoot.setEnabled(true);
+    this.lastTrafficSamples = [
+      { kind: "sedan", x: s1.x + s1.rx * lane, z: s1.z + s1.rz * lane, yaw: s1.yaw, laneCenterX: s1.x, laneCenterZ: s1.z, roadYaw: s1.yaw, latOffset: lane },
+      { kind: "suv",   x: s2.x + s2.rx * lane, z: s2.z + s2.rz * lane, yaw: s2.yaw, laneCenterX: s2.x, laneCenterZ: s2.z, roadYaw: s2.yaw, latOffset: lane },
+      { kind: "sedan", x: s3.x - s3.rx * lane, z: s3.z - s3.rz * lane, yaw: s3.yaw + Math.PI, laneCenterX: s3.x, laneCenterZ: s3.z, roadYaw: s3.yaw, latOffset: -lane },
+      { kind: "suv",   x: s4.x - s4.rx * lane, z: s4.z - s4.rz * lane, yaw: s4.yaw + Math.PI, laneCenterX: s4.x, laneCenterZ: s4.z, roadYaw: s4.yaw, latOffset: -lane },
+    ];
   }
 
   /** Backward-compatible fallback wrapper. */
@@ -356,6 +366,41 @@ export class V20Wp3AssetsManager {
       skirt.receiveShadows = true;
       skirt.parent = root;
       registerShadowCasterV2(this.scene, skirt);
+      // WP20.4: Beveled concrete perimeter curb + low steel safety guardrail along rear/side turntable edges (+0 new mats!)
+      const curbParts: Mesh[] = [];
+      const rearCurb = MeshBuilder.CreateBox("wp3_lu_curbR", { width: 20.2, height: 0.24, depth: 0.34 }, this.scene);
+      rearCurb.position.set(0, 0.12, -5.84);
+      curbParts.push(rearCurb);
+      for (const sx of [-9.92, 9.92]) {
+        const sc = MeshBuilder.CreateBox(`wp3_lu_curbS_${sx}`, { width: 0.34, height: 0.24, depth: 11.8 }, this.scene);
+        sc.position.set(sx, 0.12, 0.0);
+        curbParts.push(sc);
+      }
+      const curbs = Mesh.MergeMeshes(curbParts, true, true, undefined, false, false)!;
+      curbs.name = "wp3_lineupCurbs";
+      applyWorldBoxUv(curbs, 2.8);
+      curbs.material = pbr.get("pbrV2_concreteWall");
+      curbs.receiveShadows = true;
+      curbs.parent = root;
+      registerShadowCasterV2(this.scene, curbs);
+      const railParts: Mesh[] = [];
+      for (const ry of [0.58, 0.92]) {
+        const rr = MeshBuilder.CreateBox(`wp3_lu_railR_${ry}`, { width: 19.6, height: 0.09, depth: 0.08 }, this.scene);
+        rr.position.set(0, ry, -5.86);
+        railParts.push(rr);
+      }
+      for (let px = -9.6; px <= 9.6 + 0.01; px += 2.4) {
+        const post = MeshBuilder.CreateBox(`wp3_lu_post_${px.toFixed(1)}`, { width: 0.10, height: 0.88, depth: 0.10 }, this.scene);
+        post.position.set(px, 0.62, -5.86);
+        railParts.push(post);
+      }
+      const rails = Mesh.MergeMeshes(railParts, true, true, undefined, false, false)!;
+      rails.name = "wp3_lineupGuardrail";
+      applyWorldBoxUv(rails, 1.8);
+      rails.material = pbr.get("pbrV2_weatheredSteel");
+      rails.receiveShadows = true;
+      rails.parent = root;
+      registerShadowCasterV2(this.scene, rails);
       this.lineupRoot = root;
     }
     this.lineupRoot.position.set(x, y + 0.35, z);
@@ -368,6 +413,16 @@ export class V20Wp3AssetsManager {
       this.mount("wp3_lineup_t1", "fleet_t1_van.glb", this.lineupRoot, { pos: [-2.6, 0, 0], rot: [0, rot35, 0], cast: true }),
       this.mount("wp3_lineup_t2a", "fleet_t2a_box35t.glb", this.lineupRoot, { pos: [1.3, 0, -0.2], rot: [0, rot35, 0], cast: false }),
       this.mount("wp3_lineup_t2b", "fleet_t2b_reefer35t.glb", this.lineupRoot, { pos: [5.4, 0, -0.2], rot: [0, rot35, 0], cast: false }),
+      // Subtropical foliage framing rear horizon behind guardrail (+0 extra materials!)
+      this.mountThin("wp3_lineup_banyan", "foliage_banyan.glb", this.lineupRoot, [
+        { position: [-7.8, -0.8, -7.8], rotationY: 0.4, scaling: [0.95, 0.95, 0.95] },
+        { position: [0.8, -0.8, -8.4], rotationY: 2.1, scaling: [1.05, 1.0, 1.05] },
+        { position: [8.4, -0.8, -7.8], rotationY: 4.2, scaling: [0.92, 0.92, 0.92] },
+      ], false),
+      this.mountThin("wp3_lineup_palm", "foliage_coconut_palm.glb", this.lineupRoot, [
+        { position: [-4.0, -0.8, -7.9], rotationY: 1.2 },
+        { position: [5.2, -0.8, -8.2], rotationY: 3.1 },
+      ], false),
     ]);
     placeContactAoQuadV2(this.scene, { name: "contactShadow_lineupT0", width: 1.5, depth: 2.3, x: -5.6, y: 0, z: 0.2, parent: this.lineupRoot, rotY: rot35 });
     placeContactAoQuadV2(this.scene, { name: "contactShadow_lineupT1", width: 2.5, depth: 4.8, x: -2.6, y: 0, z: 0, parent: this.lineupRoot, rotY: rot35 });
@@ -437,6 +492,7 @@ export class V20Wp3AssetsManager {
       courierAnimNames: this.courierAnims.map((a) => a.name),
       activeCourierAnim: this.activeCourierAnim,
       cockpitGlbLoaded: Boolean(this.cockpitGlbHandle),
+      trafficSamples: this.lastTrafficSamples,
     };
   }
 }

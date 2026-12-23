@@ -525,6 +525,8 @@ export class PbrMaterialLibraryV2 {
       } else {
         mat.backFaceCulling = true;
       }
+    } else if (spec.procKind) {
+      this.configureProceduralSingleton(mat, spec);
     } else if (spec.clearcoat) {
       mat.metallic = spec.metallic ?? 0.22;
       mat.roughness = spec.roughness ?? 0.26;
@@ -545,8 +547,6 @@ export class PbrMaterialLibraryV2 {
         mat.metallic = spec.metallic ?? 0;
         mat.roughness = spec.roughness ?? 0.5;
       }
-    } else if (spec.procKind) {
-      this.configureProceduralSingleton(mat, spec);
     } else if (spec.glass) {
       mat.metallic = spec.metallic ?? 0.08;
       mat.roughness = spec.roughness ?? 0.07;
@@ -647,7 +647,7 @@ export class PbrMaterialLibraryV2 {
       mat.clearCoat.isEnabled = true;
       mat.clearCoat.intensity = 0.55;
       mat.clearCoat.roughness = 0.06;
-      mat.alpha = 0.72;
+      mat.alpha = 0.56;
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
       mat.backFaceCulling = false;
     } else if (spec.procKind === "fleetLivery") {
@@ -655,49 +655,66 @@ export class PbrMaterialLibraryV2 {
       const H = 512;
       const tex = new DynamicTexture("pbrV2_fleetLiveryAtlasTex", { width: W, height: H }, s, true);
       const ctx = tex.getContext() as CanvasRenderingContext2D;
-      const brands: readonly { bg: string; stripe: string; accent: string; zh: string; en: string; plate: string }[] = [
-        { bg: "#F4F6F5", stripe: "#065F46", accent: "#FACC15", zh: "山貓宅急送", en: "LYNXHOME EXPRESS", plate: "RC-2088" },
-        { bg: "#F2F7F7", stripe: "#0F766E", accent: "#5EEAD4", zh: "竹風快運", en: "ZHUFENG EXPRESS", plate: "RD-3142" },
-        { bg: "#FAF6F2", stripe: "#EA580C", accent: "#FDBA74", zh: "東榮貨運", en: "DONGRONG FREIGHT", plate: "RE-5019" },
-        { bg: "#F1F6FA", stripe: "#0284C7", accent: "#7DD3FC", zh: "台灣海鷗通", en: "TAIWAN SEAGULL LINK", plate: "RF-7821" },
+      const brands: readonly { bg: string; stripe: string; accent: string; zh: string; en: string; plate: string; tag: string }[] = [
+        { bg: "#F6F8F7", stripe: "#065F46", accent: "#FACC15", zh: "山貓宅急送", en: "LYNXHOME EXPRESS", plate: "KLC-2074", tag: "東台灣宅配 · 低碳輕型車隊" },
+        { bg: "#F2F7F7", stripe: "#0F766E", accent: "#5EEAD4", zh: "竹風快運", en: "ZHUFENG EXPRESS", plate: "TTT-3508", tag: "花東當日配 · 綠色物流" },
+        { bg: "#FBF7F5", stripe: "#B91C1C", accent: "#F8FAFC", zh: "東榮貨運", en: "DONGRONG FREIGHT", plate: "HLN-8821", tag: "台9/台11線 · 常溫貨運" },
+        { bg: "#F1F6FA", stripe: "#0369A1", accent: "#38BDF8", zh: "台灣海鷗通", en: "TAIWAN SEAGULL LINK", plate: "TTT-9902", tag: "冷凍 -18.0°C / 冷藏 +3.5°C" },
       ];
       brands.forEach((b, idx) => {
         const y0 = idx * 128;
         ctx.fillStyle = b.bg;
         ctx.fillRect(0, y0, W, 128);
+        // Bold crisp livery lower band + double accent stripe
         ctx.fillStyle = b.stripe;
-        ctx.fillRect(0, y0 + 82, W, 46);
+        ctx.fillRect(0, y0 + 78, W, 50);
         ctx.fillStyle = b.accent;
-        ctx.fillRect(0, y0 + 74, W, 8);
+        ctx.fillRect(0, y0 + 68, W, 10);
         ctx.fillStyle = b.stripe;
-        ctx.font = "bold 44px 'Noto Sans TC','PingFang TC',sans-serif";
+        ctx.fillRect(0, y0, W, 8);
+        // Stylized safe-parody wing/cat diamond emblem badge on left
+        ctx.fillStyle = b.stripe;
+        ctx.beginPath();
+        ctx.roundRect(22, y0 + 18, 42, 42, 8);
+        ctx.fill();
+        ctx.fillStyle = b.accent;
+        ctx.beginPath();
+        ctx.moveTo(43, y0 + 25);
+        ctx.lineTo(56, y0 + 39);
+        ctx.lineTo(43, y0 + 53);
+        ctx.lineTo(30, y0 + 39);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = b.stripe;
+        ctx.font = "bold 46px 'Noto Sans TC','PingFang TC',sans-serif";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(b.zh, 34, y0 + 42);
-        ctx.fillStyle = "#334155";
+        ctx.fillText(b.zh, 76, y0 + 40);
+        ctx.fillStyle = "#1E293B";
         ctx.font = "bold 20px 'Noto Sans TC',sans-serif";
-        ctx.fillText(b.en, 320, y0 + 44);
+        ctx.fillText(b.en, 355, y0 + 42);
+        // Crisp Taiwan commercial parody license plate (`KLC-2074` etc.)
         ctx.fillStyle = "#FFFFFF";
-        ctx.strokeStyle = "#1E293B";
-        ctx.lineWidth = 4;
-        ctx.fillRect(790, y0 + 18, 210, 48);
-        ctx.strokeRect(790, y0 + 18, 210, 48);
+        ctx.strokeStyle = "#111827";
+        ctx.lineWidth = 5;
+        ctx.fillRect(776, y0 + 16, 224, 48);
+        ctx.strokeRect(776, y0 + 16, 224, 48);
         ctx.fillStyle = "#0F172A";
-        ctx.font = "bold 28px monospace";
+        ctx.font = "bold 30px monospace";
         ctx.textAlign = "center";
-        ctx.fillText(b.plate, 895, y0 + 44);
+        ctx.fillText(b.plate, 888, y0 + 41);
         ctx.fillStyle = "#FFFFFF";
-        ctx.font = "bold 18px sans-serif";
+        ctx.font = "bold 22px 'Noto Sans TC',sans-serif";
         ctx.textAlign = "left";
-        ctx.fillText("東台灣宅配 · 低碳輕型車隊", 34, y0 + 106);
+        ctx.fillText(b.tag, 34, y0 + 104);
       });
       tex.update(false);
       tex.gammaSpace = true;
       mat.albedoTexture = tex;
-      mat.metallic = 0.16;
+      mat.metallic = 0.14;
       mat.roughness = 0.24;
       mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.90;
+      mat.clearCoat.intensity = 0.86;
       mat.clearCoat.roughness = 0.12;
       mat.backFaceCulling = true;
     } else if (spec.procKind === "qilouSign") {

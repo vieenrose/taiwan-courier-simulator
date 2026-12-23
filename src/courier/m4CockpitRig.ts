@@ -150,17 +150,17 @@ export class M4CockpitRig {
 
     // Keep live DynamicTexture gauge cluster & GPS screen in a sibling mesh so WP20.3 cockpit GLB replaces ONLY boxy shell!
     const displayParts: Mesh[] = [];
-    const cluster = MeshBuilder.CreateBox("m4_cluster", { width: 0.44, height: 0.18, depth: 0.025 }, scene);
-    cluster.position.set(0.0, -0.118, 0.468);
-    cluster.rotation.x = 0.05;
-    this.atlas.applyUvFrontZ(cluster, "cab_cluster_gauges", 0.44, 0.18);
+    const cluster = MeshBuilder.CreateBox("m4_cluster", { width: 0.46, height: 0.175, depth: 0.020 }, scene);
+    cluster.position.set(0.0, -0.095, 0.478);
+    cluster.rotation.x = 0.06;
+    this.atlas.applyUvFrontZ(cluster, "cab_cluster_gauges", 0.46, 0.175);
     displayParts.push(cluster);
 
-    const gps = MeshBuilder.CreateBox("m4_gps", { width: 0.26, height: 0.18, depth: 0.025 }, scene);
-    gps.position.set(0.45, -0.150, 0.472);
+    const gps = MeshBuilder.CreateBox("m4_gps", { width: 0.265, height: 0.18, depth: 0.020 }, scene);
+    gps.position.set(0.45, -0.145, 0.474);
     gps.rotation.x = 0.05;
     gps.rotation.y = -0.24;
-    this.atlas.applyUvFrontZ(gps, "gps_mini_map", 0.26, 0.18);
+    this.atlas.applyUvFrontZ(gps, "gps_mini_map", 0.265, 0.18);
     displayParts.push(gps);
     for (const dp of displayParts) {
       const n = dp.getTotalVertices();
@@ -352,9 +352,11 @@ export class M4CockpitRig {
       this.wiperRightPivot,
     ]);
 
-    this.raindropGlassMesh = MeshBuilder.CreatePlane("m4_windshieldRaindrops", { width: 1.48, height: 0.56 }, scene);
-    this.raindropGlassMesh.position.set(0.36, 0.175, 0.74);
-    this.raindropGlassMesh.rotation.y = Math.PI; // face driver inside cab (-Z toward eye)
+    // WP20.4: Seat windshield raindrop glass strictly flush inside A-pillars, top header & lower dash cowl
+    // (ZERO floating horizontal top edge in the middle of the driver's view!)
+    this.raindropGlassMesh = MeshBuilder.CreatePlane("m4_windshieldRaindrops", { width: 1.52, height: 0.72 }, scene);
+    this.raindropGlassMesh.position.set(0.38, 0.075, 0.725);
+    this.raindropGlassMesh.rotation.set(0.55, Math.PI, 0); // tilted parallel to A-pillars, facing driver (-Z)
     this.raindropGlassMesh.material = this.raindropMat;
     this.raindropGlassMesh.parent = this.cab1pRoot;
     this.raindropGlassMesh.isPickable = false;
@@ -435,9 +437,9 @@ export class M4CockpitRig {
     this.mirrorMat.disableLighting = true;
     this.mirrorMat.backFaceCulling = false;
 
-    this.mirrorQuadMesh = MeshBuilder.CreatePlane("m4_leftMirrorGlass", { width: 0.24, height: 0.128 }, scene);
-    this.mirrorQuadMesh.position.set(-0.555, -0.04, 0.63);
-    this.mirrorQuadMesh.rotation.y = Math.PI + 0.30;
+    this.mirrorQuadMesh = MeshBuilder.CreatePlane("m4_leftMirrorGlass", { width: 0.24, height: 0.132 }, scene);
+    this.mirrorQuadMesh.position.set(-0.57, -0.04, 0.63);
+    this.mirrorQuadMesh.rotation.y = Math.PI + 0.26;
     this.mirrorQuadMesh.material = this.mirrorMat;
     this.mirrorQuadMesh.parent = this.cab1pRoot;
     this.mirrorQuadMesh.isPickable = false;
@@ -539,19 +541,19 @@ export class M4CockpitRig {
         seed = (seed * 1664525 + 1013904223) >>> 0;
         return seed / 0xffffffff;
       };
-      // Fine slanted specular glass rain streaks outside the wiper arc
-      const streakCount = Math.round(55 + wetness01 * 120);
+      // Subtle crisp raindrop streaks outside wiper arcs (avoid milky sheet wash!)
+      const streakCount = Math.round(65 + wetness01 * 130);
       for (let i = 0; i < streakCount; i++) {
         const x = rand() * W;
         const y = rand() * H;
-        const len = 10 + rand() * 24;
-        const dx = 1.5 + rand() * 2.2;
+        const len = 8 + rand() * 20;
+        const dx = 1.4 + rand() * 2.0;
         const sg = ctx.createLinearGradient(x, y, x + dx, y + len);
         sg.addColorStop(0, "rgba(218,238,255,0)");
-        sg.addColorStop(0.6, `rgba(222,240,255,${(0.24 + wetness01 * 0.28).toFixed(2)})`);
-        sg.addColorStop(1, "rgba(235,248,255,0.55)");
+        sg.addColorStop(0.6, `rgba(222,240,255,${(0.24 + wetness01 * 0.24).toFixed(2)})`);
+        sg.addColorStop(1, "rgba(235,248,255,0.52)");
         ctx.strokeStyle = sg;
-        ctx.lineWidth = 0.8 + rand() * 0.6;
+        ctx.lineWidth = 0.8 + rand() * 0.65;
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.lineTo(x + dx, y + len);
@@ -562,21 +564,21 @@ export class M4CockpitRig {
       for (let i = 0; i < dropCount; i++) {
         const x = rand() * W;
         const y = rand() * H;
-        const r = 0.85 + rand() * 1.65;
-        ctx.fillStyle = `rgba(182, 214, 240, ${(0.22 + wetness01 * 0.30).toFixed(2)})`;
+        const r = 0.8 + rand() * 1.45;
+        ctx.fillStyle = `rgba(182, 214, 240, ${(0.16 + wetness01 * 0.22).toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = `rgba(245, 252, 255, ${(0.45 + wetness01 * 0.36).toFixed(2)})`;
+        ctx.fillStyle = `rgba(245, 252, 255, ${(0.34 + wetness01 * 0.28).toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(x - r * 0.3, y - r * 0.3, Math.max(0.45, r * 0.38), 0, Math.PI * 2);
+        ctx.arc(x - r * 0.3, y - r * 0.3, Math.max(0.45, r * 0.36), 0, Math.PI * 2);
         ctx.fill();
       }
-      // Subtle top/bottom condensation haze band
+      // Very subtle top/bottom condensation tint (keeps highway crisp & bright!)
       const mist = ctx.createLinearGradient(0, 0, 0, H);
-      mist.addColorStop(0, `rgba(190,218,240,${(wetness01 * 0.16).toFixed(2)})`);
-      mist.addColorStop(0.5, `rgba(190,218,240,${(wetness01 * 0.04).toFixed(2)})`);
-      mist.addColorStop(1, `rgba(190,218,240,${(wetness01 * 0.16).toFixed(2)})`);
+      mist.addColorStop(0, `rgba(190,218,240,${(wetness01 * 0.08).toFixed(2)})`);
+      mist.addColorStop(0.5, `rgba(190,218,240,${(wetness01 * 0.01).toFixed(2)})`);
+      mist.addColorStop(1, `rgba(190,218,240,${(wetness01 * 0.08).toFixed(2)})`);
       ctx.fillStyle = mist;
       ctx.fillRect(0, 0, W, H);
 

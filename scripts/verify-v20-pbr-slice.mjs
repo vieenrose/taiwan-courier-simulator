@@ -413,8 +413,8 @@ try {
     const anc = await c.wp3.stageLineup(lx, ly, lz, s.yaw);
     await c.wp3.waitAll(25000);
     const fx = Math.sin(anc.yaw), fz = Math.cos(anc.yaw), rx = Math.cos(anc.yaw), rz = -Math.sin(anc.yaw);
-    // 3/4 FRONT turntable camera (+fx, +rx) showcasing sculpted noses, headlamps, grilles, curved roofs & parody liveries!
-    t.setCamOverride(anc.x + fx * 12.6 + rx * 4.8, anc.y + 3.2, anc.z + fz * 12.6 + rz * 4.8, anc.x + rx * 0.2, anc.y + 1.25, anc.z + rz * 0.2, 0.88);
+    // Slightly wider 3/4 front turntable camera framing ALL 4 liveried vehicles with clean left/right breathing room!
+    t.setCamOverride(anc.x + fx * 13.0 + rx * 4.0, anc.y + 2.7, anc.z + fz * 13.0 + rz * 4.0, anc.x - rx * 0.25, anc.y + 1.15, anc.z - rz * 0.25, 0.88);
   })()`);
   await shot("v20-fleet-lineup-pbr-turntable-medium.jpg", 1200);
 
@@ -434,6 +434,13 @@ try {
     await c.wp3.waitAll(25000);
     t.setCamOverride(t.truck.x - fx * 14.5 - rx * 1.4, t.truck.y + 4.8, t.truck.z - fz * 14.5 - rz * 1.4, t.truck.x + fx * 22.0, t.truck.y + 3.0, t.truck.z + fz * 22.0, 0.94);
   })()`);
+  const trafficAud = await ev(`window.__tts.courier.wp3.audit().trafficSamples || []`);
+  const trafficAligned = trafficAud.length > 0 && trafficAud.every((s) => {
+    const dy = Math.abs(Math.atan2(Math.sin(s.yaw - s.roadYaw), Math.cos(s.yaw - s.roadYaw)));
+    const alignOk = dy <= 0.18 || Math.abs(dy - Math.PI) <= 0.18;
+    return Math.abs(s.latOffset) <= 2.6 && alignOk;
+  });
+  check("G4 Zero off-road AI traffic vehicles (lane-aligned)", trafficAligned, `n=${trafficAud.length}`);
   await shot("v20-taroko-cliff-foliage-road-wide.jpg", 1200);
 
   // -------------------------------------------------------------------------
@@ -460,6 +467,56 @@ try {
   await shot("v20-ta30-1p-cockpit-typhoon-rain-macro.jpg", 1200);
   const cp = await ev(`window.__tts.courier.m4.cockpitAudits()`);
   check("G1 RTT mirror draws <= 8 on 1P cockpit", cp.cockpitMirrorRttActiveDraws >= 0 && cp.cockpitMirrorRttActiveDraws <= 8, `rtt=${cp.cockpitMirrorRttActiveDraws}`);
+
+  // WP20.4 programmatic assertions: exterior vehicle hidden in 1P + gauge cluster clear margins!
+  const cpVis = await ev(`(() => {
+    const scene = window.__tts.scene;
+    const extVisible = scene.meshes.filter((m) =>
+      m.isEnabled(true) && m.isVisible &&
+      (m.name.startsWith('wp3_hero_') || m.name === 'compactVan_cargoCartons' || m.name === 'compactVan_trolley')
+    ).map((m) => m.name);
+    const cam = scene.activeCamera;
+    const eng = scene.getEngine();
+    const W = eng.getRenderWidth(), H = eng.getRenderHeight();
+    const cab = scene.getTransformNodeByName('m4_cab1pRoot');
+    let gaugeProj = null;
+    if (cab && cam) {
+      cab.computeWorldMatrix(true);
+      const wm = cab.getWorldMatrix();
+      const tm = scene.getTransformMatrix();
+      const vp = { x: 0, y: 0, width: W, height: H };
+      const proj = (lx, ly, lz) => {
+        const w = wm.m;
+        const wx = lx*w[0] + ly*w[4] + lz*w[8] + w[12];
+        const wy = lx*w[1] + ly*w[5] + lz*w[9] + w[13];
+        const wz = lx*w[2] + ly*w[6] + lz*w[10] + w[14];
+        const cw = wx*tm.m[3] + wy*tm.m[7] + wz*tm.m[11] + tm.m[15];
+        const cx = (wx*tm.m[0] + wy*tm.m[4] + wz*tm.m[8] + tm.m[12]) / cw;
+        const cy = (wx*tm.m[1] + wy*tm.m[5] + wz*tm.m[9] + tm.m[13]) / cw;
+        return { x: (cx * 0.5 + 0.5) * W, y: (0.5 - cy * 0.5) * H };
+      };
+      const cTop = proj(0, -0.008, 0.468);
+      const cBot = proj(0, -0.182, 0.468);
+      const rimTop = proj(0, -0.365 + 0.193 * Math.cos(0.28), 0.355 + 0.193 * Math.sin(0.28));
+      const binnacleLip = proj(0, 0.0, 0.44);
+      gaugeProj = {
+        W, H,
+        binnacleLipY: Math.round(binnacleLip.y),
+        clusterTopY: Math.round(cTop.y),
+        clusterBottomY: Math.round(cBot.y),
+        wheelTopY: Math.round(rimTop.y),
+        gapAboveClusterPx: Math.round(cTop.y - binnacleLip.y),
+        gapBelowClusterPx: Math.round(rimTop.y - cBot.y),
+      };
+    }
+    return { extVisible, gaugeProj };
+  })()`);
+  check("G4 1P exterior vehicle meshes hidden in cockpit_1p", cpVis.extVisible.length === 0, cpVis.extVisible.slice(0, 4).join(","));
+  check(
+    "G4 1P gauge cluster unoccluded inside frame",
+    Boolean(cpVis.gaugeProj && cpVis.gaugeProj.clusterTopY > 0 && cpVis.gaugeProj.wheelTopY > cpVis.gaugeProj.clusterBottomY),
+    JSON.stringify(cpVis.gaugeProj),
+  );
 
   // -------------------------------------------------------------------------
   // Audit ALL 19 GLBs loaded live + 0 unbound placeholders + 4 Courier_* AnimationGroups!
@@ -497,12 +554,12 @@ try {
   const peakDraws = Math.max(...shotMetrics.map((m) => m.draws));
   const maxMats = Math.max(...shotMetrics.map((m) => m.mats));
   check("G1 Target peakDraws <= 380 (hard < 450)", peakDraws <= 380, `peak=${peakDraws}d`);
-  check("G1 Target maxMaterials <= 94 (hard <= 95)", maxMats <= 94, `max=${maxMats}m`);
+  check("G1 Target maxMaterials <= 91 (WP20.4 +0 net new, hard <= 95)", maxMats <= 91, `max=${maxMats}m`);
   check("G1 Zero pageErrors / console errors", pageErrors.length === 0, pageErrors.slice(0, 3).join("; "));
   check("G1 Zero HTTP 404s", http404s.length === 0, http404s.slice(0, 3).join("; "));
   check("G1 Zero runtime CDN / external network fetches", externalRequests.length === 0, externalRequests.slice(0, 3).join("; "));
 
-  writeFileSync("/tmp/v20-wp3-metrics.json", JSON.stringify({
+  writeFileSync("/tmp/v20-wp4-metrics.json", JSON.stringify({
     version: PKG_JSON.version,
     protectedSha256MatchCount: hashMatch,
     pbrV2MB: Number((pbrV2Bytes / 1048576).toFixed(2)),
@@ -512,6 +569,8 @@ try {
     glbAud,
     wp3Aud,
     rttDraws: cp.cockpitMirrorRttActiveDraws,
+    cpVis,
+    trafficAud,
     shotMetrics,
     peakDraws,
     maxMats,

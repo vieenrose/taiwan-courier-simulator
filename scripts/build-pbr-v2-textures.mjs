@@ -619,14 +619,25 @@ async function run() {
     for (let i = 0; i < SIZE * SIZE; i++) {
       const o4 = i * 4;
       const o3 = i * 3;
-      albedo[o4 + 0] = clamp255(rgbRaw[o4 + 0] * 0.96);
-      albedo[o4 + 1] = clamp255(Math.min(255, rgbRaw[o4 + 1] * 1.06));
-      albedo[o4 + 2] = clamp255(rgbRaw[o4 + 2] * 0.92);
-      // tree-foliage-alpha.png stores the cutout mask in its alpha channel (fallback to luminance if opaque).
-      const aMask = alphaRaw[o4 + 3];
+      const px = i % SIZE;
+      const py = (i - px) / SIZE;
+      albedo[o4 + 0] = clamp255(rgbRaw[o4 + 0] * 0.98);
+      albedo[o4 + 1] = clamp255(Math.min(255, rgbRaw[o4 + 1] * 1.12));
+      albedo[o4 + 2] = clamp255(rgbRaw[o4 + 2] * 0.94);
+      // WP20.4: Apply organic scalloped botanical spray edge mask so ALL 4 card borders fade cleanly
+      // to alpha = 0 (eliminates dark square box silhouettes on banyan/bamboo leaf cards!).
+      const nx = (px / (SIZE - 1)) * 2 - 1;
+      const ny = (py / (SIZE - 1)) * 2 - 1;
+      const ang = Math.atan2(ny, nx);
+      const lobe = 0.80 + 0.11 * Math.sin(ang * 7 + 0.4) + 0.06 * Math.cos(ang * 13 - 0.8) + 0.04 * Math.sin(ang * 19 + 1.1);
+      const rDist = Math.hypot(nx * 1.02, ny * 1.02);
+      const radialMask = clamp01((lobe - rDist) / 0.16);
+      // Gently break up dark solid interior holes using luminance softness near outer ring
+      const lumEdge = rDist > lobe - 0.24 ? clamp01((lum[i] - 0.08) * 3.8) : 1.0;
+      const aMask = clamp255(alphaRaw[o4 + 3] * radialMask * (rDist > lobe - 0.22 ? lumEdge : 1.0));
       albedo[o4 + 3] = aMask;
-      const ao = clamp01(0.58 + hNorm[i] * 0.42);
-      const rough = clamp01(0.62 + (1 - hNorm[i]) * 0.18);
+      const ao = clamp01(0.62 + hNorm[i] * 0.38);
+      const rough = clamp01(0.60 + (1 - hNorm[i]) * 0.18);
       orm[o3 + 0] = clamp255(ao * 255);
       orm[o3 + 1] = clamp255(rough * 255);
       orm[o3 + 2] = 0;

@@ -1840,6 +1840,7 @@ export class CourierManager {
       vanRoot: cv.root,
       box2ARoot: this.fleetVisuals.boxTruck2A.root,
       reefer2BRoot: this.fleetVisuals.reeferTruck2B.root,
+      syncVisibility: () => this.syncHeroFleetVisibility(),
     });
     return this.fleetVisuals;
   }
@@ -1912,6 +1913,35 @@ export class CourierManager {
     return this.m4World;
   }
 
+  /** WP20.4: Enforce active fleet tier & 1P exterior culling even after async GLB mounts resolve. */
+  private syncHeroFleetVisibility(): void {
+    const in1p = this.perspectiveMode === "cockpit_1p";
+    const tier = this.activeFleetTier;
+    const isVan = tier === "TIER_1_COMPACT_VAN";
+    const cv = this.truck.compactVan;
+    if (cv) {
+      this.truck.hideCompactVanBody = !isVan || in1p;
+      for (const ch of cv.root.getChildren(undefined, true)) {
+        const nm = ch.name;
+        if (nm === "tier0ScooterRoot" || nm.startsWith("tier2Root_")) continue;
+        ch.setEnabled(isVan && !in1p);
+      }
+      if (!isVan || in1p) {
+        for (const m of this.scene.meshes) {
+          if (m.name === "compactVan_cargoCartons" || m.name === "compactVan_trolley" || (!isVan && m.name.startsWith("cv_tr"))) {
+            m.setEnabled(false);
+          }
+        }
+      }
+    }
+    const fv = this.fleetVisuals;
+    if (fv) {
+      fv.scooter.root.setEnabled(tier === "TIER_0_SCOOTER_125" && !in1p);
+      fv.boxTruck2A.root.setEnabled(tier === "TIER_2A_BOX_3T5" && !in1p);
+      fv.reeferTruck2B.root.setEnabled(tier === "TIER_2B_REEFER_DUAL" && !in1p);
+    }
+  }
+
   setPerspectiveMode(mode: CameraPerspectiveMode): void {
     this.perspectiveMode = mode;
     const rig = this.ensureM4Cockpit();
@@ -1920,7 +1950,13 @@ export class CourierManager {
       this.exteriorCargoCulledIn1p = cull;
       const cv = this.truck.compactVan;
       if (cv && this.activeFleetTier === "TIER_1_COMPACT_VAN") {
-        // Cull rear exterior cargo cartons & trolley while inside 1P cab!
+        // WP20.4: Hide ALL exterior van meshes (including wp3_hero_t1 GLB!) while inside 1P cab
+        // so zero curved exterior hood/windshield/mirrors poke into the cockpit view!
+        for (const ch of cv.root.getChildren(undefined, true)) {
+          const nm = ch.name;
+          if (nm === "tier0ScooterRoot" || nm.startsWith("tier2Root_")) continue;
+          ch.setEnabled(!cull);
+        }
         for (const m of this.scene.meshes) {
           if (m.name === "compactVan_cargoCartons" || m.name === "compactVan_trolley") {
             m.setEnabled(!cull);
@@ -1955,19 +1991,20 @@ export class CourierManager {
     const fv = this.ensureFleetVisuals();
     const spec = FLEET_VEHICLE_SPECS[tier];
 
+    const in1p = this.perspectiveMode === "cockpit_1p";
     if (cv) {
       // directDescendantsOnly = true! Only toggle direct Compact Van children, NEVER fleetVisuals subtrees!
       const isVan = tier === "TIER_1_COMPACT_VAN";
-      this.truck.hideCompactVanBody = !isVan;
+      this.truck.hideCompactVanBody = !isVan || in1p;
       for (const ch of cv.root.getChildren(undefined, true)) {
         const nm = ch.name;
         if (nm === "tier0ScooterRoot" || nm.startsWith("tier2Root_")) continue;
-        ch.setEnabled(isVan);
+        ch.setEnabled(isVan && !in1p);
       }
       // Extra explicit guard against thin-instance cargo cartons or trolley leaking onto Scooter!
-      if (!isVan) {
+      if (!isVan || in1p) {
         for (const m of this.scene.meshes) {
-          if (m.name === "compactVan_cargoCartons" || m.name === "compactVan_trolley" || m.name.startsWith("cv_tr")) {
+          if (m.name === "compactVan_cargoCartons" || m.name === "compactVan_trolley" || (!isVan && m.name.startsWith("cv_tr"))) {
             m.setEnabled(false);
           }
         }
@@ -1975,10 +2012,9 @@ export class CourierManager {
     }
 
     if (fv) {
-      const hideScooter1p = this.perspectiveMode === "cockpit_1p";
-      fv.scooter.root.setEnabled(tier === "TIER_0_SCOOTER_125" && !hideScooter1p);
-      fv.boxTruck2A.root.setEnabled(tier === "TIER_2A_BOX_3T5");
-      fv.reeferTruck2B.root.setEnabled(tier === "TIER_2B_REEFER_DUAL");
+      fv.scooter.root.setEnabled(tier === "TIER_0_SCOOTER_125" && !in1p);
+      fv.boxTruck2A.root.setEnabled(tier === "TIER_2A_BOX_3T5" && !in1p);
+      fv.reeferTruck2B.root.setEnabled(tier === "TIER_2B_REEFER_DUAL" && !in1p);
 
       if (tier === "TIER_2A_BOX_3T5") {
         fv.setFleetLivery("wind_grid", false);
@@ -4922,6 +4958,7 @@ export class CourierManager {
             vanRoot: cv?.root ?? null,
             box2ARoot: fv?.boxTruck2A.root ?? null,
             reefer2BRoot: fv?.reeferTruck2B.root ?? null,
+            syncVisibility: () => this.syncHeroFleetVisibility(),
           });
         },
         stageLineup: (x: number, y: number, z: number, yaw: number) =>

@@ -5,9 +5,9 @@
     {
       "name": "fleet_t0_scooter",
       "file": "assets/models-v2/fleet_t0_scooter.glb",
-      "bytes": 397500,
-      "tris": 6436,
-      "verts": 4713,
+      "bytes": 411956,
+      "tris": 6596,
+      "verts": 4909,
       "materials": [
         "pbrV2_vehicleClearcoat",
         "pbrV2_vertexEmissive",
@@ -28,15 +28,15 @@
     {
       "name": "fleet_t1_van",
       "file": "assets/models-v2/fleet_t1_van.glb",
-      "bytes": 587172,
-      "tris": 9856,
-      "verts": 7016,
+      "bytes": 849264,
+      "tris": 13432,
+      "verts": 10368,
       "materials": [
         "pbrV2_vehicleClearcoat",
         "pbrV2_vertexPaint",
-        "pbrV2_glassRefl",
-        "pbrV2_fleetLiveryAtlas",
         "pbrV2_vertexEmissive",
+        "pbrV2_fleetLiveryAtlas",
+        "pbrV2_glassRefl",
         "pbrV2_vertexMetal"
       ],
       "animations": [],
@@ -53,17 +53,17 @@
     {
       "name": "fleet_t2a_box35t",
       "file": "assets/models-v2/fleet_t2a_box35t.glb",
-      "bytes": 822784,
-      "tris": 13416,
-      "verts": 9900,
+      "bytes": 1188312,
+      "tris": 18598,
+      "verts": 14548,
       "materials": [
         "pbrV2_vertexMetal",
         "pbrV2_vertexPaint",
+        "pbrV2_vertexEmissive",
+        "pbrV2_fleetLiveryAtlas",
         "pbrV2_vehicleClearcoat",
         "pbrV2_glassRefl",
-        "pbrV2_vertexEmissive",
-        "pbrV2_corrugatedRoof",
-        "pbrV2_fleetLiveryAtlas"
+        "pbrV2_corrugatedRoof"
       ],
       "animations": [],
       "childNodes": [
@@ -80,16 +80,16 @@
     {
       "name": "fleet_t2b_reefer35t",
       "file": "assets/models-v2/fleet_t2b_reefer35t.glb",
-      "bytes": 891332,
-      "tris": 14576,
-      "verts": 10679,
+      "bytes": 1348328,
+      "tris": 21042,
+      "verts": 16459,
       "materials": [
         "pbrV2_vertexMetal",
-        "pbrV2_vehicleClearcoat",
         "pbrV2_vertexPaint",
-        "pbrV2_glassRefl",
         "pbrV2_vertexEmissive",
-        "pbrV2_fleetLiveryAtlas"
+        "pbrV2_fleetLiveryAtlas",
+        "pbrV2_vehicleClearcoat",
+        "pbrV2_glassRefl"
       ],
       "animations": [],
       "childNodes": [
@@ -109,9 +109,9 @@
     {
       "name": "traffic_sedan",
       "file": "assets/models-v2/traffic_sedan.glb",
-      "bytes": 269584,
-      "tris": 4204,
-      "verts": 3211,
+      "bytes": 389736,
+      "tris": 6008,
+      "verts": 4732,
       "materials": [
         "pbrV2_vertexPaint",
         "pbrV2_glassRefl",
@@ -129,9 +129,9 @@
     {
       "name": "traffic_suv",
       "file": "assets/models-v2/traffic_suv.glb",
-      "bytes": 269604,
-      "tris": 4204,
-      "verts": 3211,
+      "bytes": 389736,
+      "tris": 6008,
+      "verts": 4732,
       "materials": [
         "pbrV2_vertexPaint",
         "pbrV2_glassRefl",
@@ -149,9 +149,9 @@
     {
       "name": "courier_avatar",
       "file": "assets/models-v2/courier_avatar.glb",
-      "bytes": 412776,
-      "tris": 6208,
-      "verts": 3870,
+      "bytes": 474276,
+      "tris": 6888,
+      "verts": 4505,
       "materials": [
         "pbrV2_courierUniform"
       ],
@@ -185,9 +185,9 @@
     {
       "name": "cockpit_lhd_v2",
       "file": "assets/models-v2/cockpit_lhd_v2.glb",
-      "bytes": 640440,
-      "tris": 11300,
-      "verts": 7727,
+      "bytes": 686576,
+      "tris": 12068,
+      "verts": 8304,
       "materials": [
         "pbrV2_cockpitLeather",
         "pbrV2_vertexMetal",
@@ -205,9 +205,9 @@
     {
       "name": "foliage_banyan",
       "file": "assets/models-v2/foliage_banyan.glb",
-      "bytes": 81112,
-      "tris": 1474,
-      "verts": 946,
+      "bytes": 86488,
+      "tris": 1538,
+      "verts": 1018,
       "materials": [
         "pbrV2_foliageBark",
         "pbrV2_foliageAlpha"
