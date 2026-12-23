@@ -186,6 +186,14 @@ export interface CourierHudSnapshot {
     readonly gateCountdownSec?: number | null;
     readonly slaGraceSec?: number | null;
   } | null;
+  /** M10.2 Compact Acoustic Telemetry Pill (`#courierAudioPill`). */
+  readonly audioPill?: {
+    readonly cabDba: number;
+    readonly lowpassCutoffHz: number;
+    readonly activeCueLabelZh: string | null;
+    readonly masterMuted: boolean;
+    readonly activeVoiceCount: number;
+  } | null;
 }
 
 export interface CourierHudCallbacks {
@@ -199,6 +207,7 @@ export interface CourierHudCallbacks {
   readonly onSelectStop: (idx: number) => void;
   readonly onToggleManifestCollapsed: () => void;
   readonly onSelectFleetTier: (tier: FleetVehicleTier) => void;
+  readonly onToggleAudioMute?: () => void;
 }
 
 const NT_FMT = new Intl.NumberFormat("zh-TW");
@@ -219,6 +228,7 @@ export class CourierHud {
   private readonly mountainPillEl: HTMLDivElement;
   private readonly coldChainPillEl: HTMLDivElement;
   private readonly typhoonPillEl: HTMLDivElement;
+  private readonly audioPillEl: HTMLDivElement;
   private readonly drivingPillEl: HTMLDivElement;
   private readonly promptEl: HTMLDivElement;
   private readonly pdaEl: HTMLDivElement;
@@ -289,6 +299,16 @@ export class CourierHud {
       "box-shadow:0 4px 16px rgba(0,0,0,0.48);white-space:nowrap;z-index:43;";
     this.root.appendChild(this.typhoonPillEl);
 
+    // M10.2 Compact Acoustic Telemetry Pill tucked cleanly below top-right Career Drawer pill
+    this.audioPillEl = document.createElement("div");
+    this.audioPillEl.id = "courierAudioPill";
+    this.audioPillEl.style.cssText =
+      "position:fixed;top:52px;right:14px;display:none;align-items:center;gap:7px;pointer-events:auto;" +
+      "padding:3px 10px;border-radius:999px;background:rgba(12,24,34,0.90);backdrop-filter:blur(8px);" +
+      "border:1.5px solid rgba(56,189,248,0.58);color:#e0f2fe;font-size:10.5px;font-weight:700;" +
+      "box-shadow:0 4px 14px rgba(0,0,0,0.42);white-space:nowrap;z-index:43;";
+    this.root.appendChild(this.audioPillEl);
+
     this.drivingPillEl = document.createElement("div");
     this.drivingPillEl.id = "courierDrivingPill";
     this.drivingPillEl.style.cssText =
@@ -357,6 +377,7 @@ export class CourierHud {
       else if (act === "scan") this.callbacks.onScanPda();
       else if (act === "closeSettle") this.callbacks.onCloseSettlement();
       else if (act === "toggleManifest") this.callbacks.onToggleManifestCollapsed();
+      else if (act === "toggleAudioMute") this.callbacks.onToggleAudioMute?.();
       else if (act === "tier") {
         const tier = btn.dataset.tier as FleetVehicleTier | undefined;
         if (tier) this.callbacks.onSelectFleetTier(tier);
@@ -621,6 +642,24 @@ export class CourierHud {
       this.typhoonPillEl.innerHTML = `<span style="color:#fb923c;">🌀 ${tp.alertLabelZh} · ${tp.phaseLabelZh}</span><span style="color:${windColor};">${tp.gustBeaufort}級陣風 ${tp.gustWindMs.toFixed(1)} m/s</span><span style="color:#bae6fd;font-size:10.5px;">${tp.rainRateMmPerHr.toFixed(0)} mm/h</span>${shearBadge}${hydroBadge}${detourBadge}${gatePart}`;
     } else {
       this.typhoonPillEl.style.display = "none";
+    }
+
+    // 2e. M10.2 Compact Acoustic Telemetry Pill (#courierAudioPill, top-right clear lane)
+    if (!modalOpen && s.audioPill && !s.careerContractBoard) {
+      const ap = s.audioPill;
+      const dbaColor = ap.masterMuted ? "#94a3b8" : ap.cabDba >= 78 ? "#fca5a5" : "#6fe6bc";
+      const cuePart = ap.activeCueLabelZh
+        ? `<span style="background:rgba(15,118,110,0.65);color:#d1fae5;padding:1px 6px;border-radius:4px;font-size:9.5px;">${ap.activeCueLabelZh}</span>`
+        : "";
+      const lpTag = ap.lowpassCutoffHz <= 1600 ? "1350Hz" : ap.lowpassCutoffHz >= 15000 ? "18000Hz" : `${Math.round(ap.lowpassCutoffHz)}Hz`;
+      this.audioPillEl.style.display = "flex";
+      this.audioPillEl.dataset.cabDba = ap.cabDba.toFixed(1);
+      this.audioPillEl.dataset.lowpassHz = String(Math.round(ap.lowpassCutoffHz));
+      this.audioPillEl.dataset.muted = String(ap.masterMuted);
+      this.audioPillEl.dataset.voices = String(ap.activeVoiceCount);
+      this.audioPillEl.innerHTML = `<button data-chud-act="toggleAudioMute" type="button" style="cursor:pointer;border:none;background:transparent;color:${ap.masterMuted ? "#fca5a5" : "#7dd3fc"};font-size:11px;padding:0;line-height:1;">${ap.masterMuted ? "🔇" : "🔊"}</button><span style="color:${dbaColor};font-variant-numeric:tabular-nums;">${ap.masterMuted ? "靜音" : `${ap.cabDba.toFixed(1)} dBA`}</span><span style="color:#93c5fd;font-size:9.5px;">LP ${lpTag}</span>${cuePart}`;
+    } else {
+      this.audioPillEl.style.display = "none";
     }
 
     // 3. Compact Bottom-Center Driving Mini-HUD Pill (governed by M7 `resolveCockpitHudVisibility`)

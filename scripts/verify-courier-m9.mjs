@@ -216,7 +216,7 @@ try {
     const cat = window.__tts.courier.m9.getFleetCatalogSummary();
     const tabEls = [...(el?.querySelectorAll('[data-m5-act="tab"]') ?? [])];
     const tabTops = tabEls.map(b => Math.round(b.getBoundingClientRect().top));
-    const singleRowTabs = tabEls.length === 7 && Math.max(...tabTops) - Math.min(...tabTops) <= 4;
+    const singleRowTabs = tabEls.length >= 7 && Math.max(...tabTops) - Math.min(...tabTops) <= 4;
     const ctaEl = el?.querySelector('[data-m5-act="continue"]');
     const ctaSingleLine = !!ctaEl && ctaEl.getBoundingClientRect().height <= 44;
     const chipTexts = [...(el?.querySelectorAll('[data-m9-corridor-chips="true"] > span') ?? [])].map(s => (s.textContent ?? '').trim());

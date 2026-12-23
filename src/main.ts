@@ -536,6 +536,7 @@ async function init(): Promise<void> {
     heavyCoeRigCount: () => truck.heavyCoeRigCount,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,
   };
+  (window as unknown as { __ttsCourierDebug?: unknown }).__ttsCourierDebug = courier.getDebugApi();
 
   console.log(
     `[TTS] ready. Havok: ${havok.enabled ? "enabled" : "UNAVAILABLE"} | GLBs: ${assetManager.glbLoadedCount} | Materials: ${scene.materials.length} | Meshes: ${scene.meshes.length}`,

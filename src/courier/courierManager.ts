@@ -128,6 +128,51 @@ import { M6WorldCraftSystem } from "./m6WorldCraft.ts";
 import { M7MountainCrossingsCraft } from "./m7MountainCrossingsCraft.ts";
 import { M8ColdChainNightshiftCraft } from "./m8ColdChainNightshiftCraft.ts";
 import { M9TyphoonDispatchCraft } from "./m9TyphoonDispatchCraft.ts";
+import { M10WebAudioEngine } from "./m10WebAudioEngine.ts";
+import { M10TaitungCorridorCraft } from "./m10TaitungCorridorCraft.ts";
+import {
+  CAREER_STORAGE_KEY_V4,
+  type AudioBusId,
+  type AudioBusSettings,
+  type AudioPresetId,
+  type CabDbaExposureSample,
+  type CareerSaveV4,
+  type DoubleEntrySettlementResult,
+  type FoleyCueId,
+  type ListenerPerspective,
+  type SouthernLandmarkZoneId,
+  type SouthernWaveId,
+  type VehiclePowertrainTier,
+} from "./m10/m10Types.ts";
+import {
+  FOLEY_CUE_RECIPES,
+  listAllFoleyCueRecipes,
+} from "./m10/m10FoleyAndCabAudioMixer.ts";
+import {
+  TAITUNG_CORRIDOR_NODES,
+  TAITUNG_CORRIDOR_SEGMENTS,
+  auditTaitungCorridorTopology,
+  findCorridorRoute,
+} from "./m10/m10TaitungCorridorTopology.ts";
+import {
+  SOUTHERN_DEPOT_CATALOG,
+  SOUTHERN_LANDMARK_CATALOG,
+  auditSouthernCraftBudget,
+} from "./m10/m10TaitungLandmarksAndDepots.ts";
+import {
+  getSouthernMissionWave,
+  listSouthernMissionWaves,
+  planSouthCorridorTour,
+} from "./m10/m10SouthernMissionsAndTour.ts";
+import {
+  applySouthernWaveSettlementToSaveV4,
+  calculateAcousticComfortBonus,
+  createDefaultCareerSaveV4,
+  migrateCareerSaveToV4,
+  serializeCareerSaveV4,
+  settleSouthernWaveDoubleEntry,
+  updateCareerAudioSettingsV4,
+} from "./m10/m10CareerV4AndAcousticLedger.ts";
 import {
   sampleTyphoonTimelineSeries,
   sampleTyphoonWeather,
@@ -454,6 +499,16 @@ export class CourierManager {
   m7Craft: M7MountainCrossingsCraft | null = null;
   m8Craft: M8ColdChainNightshiftCraft | null = null;
   m9Craft: M9TyphoonDispatchCraft | null = null;
+  m10Craft: M10TaitungCorridorCraft | null = null;
+  m10Audio: M10WebAudioEngine = new M10WebAudioEngine();
+  // M10.2 Taitung Southern Extension & WebAudio DSP live state
+  m10Active = false;
+  m10WaveId: SouthernWaveId | null = null;
+  m10ShorePowerConnected = false;
+  m10LastSettlement: DoubleEntrySettlementResult | null = null;
+  m10DbaSamples: CabDbaExposureSample[] = [];
+  m10CareerV4: CareerSaveV4 = createDefaultCareerSaveV4();
+  m10AudioPillEnabled = true;
   // M9.2 Live Typhoon Dispatch State (hard-disabled unless typhoon mode is active)
   m9TyphoonActive = false;
   m9Seed = 20261222;
@@ -822,6 +877,12 @@ export class CourierManager {
         this.renderHud();
       },
       onSelectFleetTier: (tier) => this.setFleetTier(tier),
+      onToggleAudioMute: () => {
+        this.m10Audio.unlockFromUserGesture();
+        const next = this.m10Audio.setMasterMuted(!this.m10Audio.getSettings().masterMuted);
+        this.persistM10AudioSettings(next);
+        this.renderHud();
+      },
     });
     this.hud.setVisible(false);
 
@@ -906,7 +967,41 @@ export class CourierManager {
         this.activateM9TyphoonWave(waveId);
         this.dismissLobby();
       },
+      onLaunchM10Wave: (waveId) => {
+        this.m10Audio.unlockFromUserGesture();
+        this.activateM10SouthernWave(waveId);
+        this.dismissLobby();
+      },
+      onUpdateM10Audio: (settings) => {
+        this.m10Audio.unlockFromUserGesture();
+        this.m10Audio.setSettings(settings);
+        this.persistM10AudioSettings(settings);
+        this.renderHud();
+      },
     });
+
+    // M10.2: Load / migrate Career v4 (`tts.courier.career.v4` <- `v3` <- default)
+    if (storage) {
+      const rawV4 = storage.getItem(CAREER_STORAGE_KEY_V4);
+      const rawV3 = storage.getItem("tts.courier.career.v3");
+      if (rawV4) {
+        const res = migrateCareerSaveToV4(rawV4);
+        this.m10CareerV4 = res.save;
+      } else if (rawV3) {
+        const res = migrateCareerSaveToV4(rawV3);
+        this.m10CareerV4 = res.save;
+        try { storage.setItem(CAREER_STORAGE_KEY_V4, serializeCareerSaveV4(this.m10CareerV4)); } catch { /* ignore */ }
+      } else {
+        this.m10CareerV4 = createDefaultCareerSaveV4();
+      }
+    }
+    this.m10Audio.setSettings(this.m10CareerV4.audioSettings);
+    this.lobbyUi.setM10AudioContext(this.m10Audio.getSettings(), this.m10Audio.getTelemetry());
+    if (typeof window !== "undefined") {
+      const unlockOnce = () => { this.m10Audio.unlockFromUserGesture(); };
+      window.addEventListener("pointerdown", unlockOnce, { once: true, passive: true });
+      window.addEventListener("keydown", unlockOnce, { once: true, passive: true });
+    }
 
     if (this.careerLoadStatus === "recovered_corrupt") {
       this.lobbyUi.showNotice(`偵測到損毀存檔，已安全重設為預設職涯（${this.careerLoadReason ?? "recovered_corrupt"}）`);
@@ -973,6 +1068,145 @@ export class CourierManager {
     );
     this.m7Craft.ensureBuilt(this.world);
     return this.m7Craft;
+  }
+
+  private ensureM10Craft(): M10TaitungCorridorCraft | null {
+    if (this.m10Craft) return this.m10Craft;
+    this.m10Craft = new M10TaitungCorridorCraft(this.scene);
+    this.m10Craft.ensureAllZones(this.world);
+    return this.m10Craft;
+  }
+
+  private persistM10AudioSettings(settings: AudioBusSettings): void {
+    this.m10CareerV4 = updateCareerAudioSettingsV4(this.m10CareerV4, settings);
+    this.lobbyUi.setM10AudioContext(this.m10Audio.getSettings(), this.m10Audio.getTelemetry());
+    try {
+      this.getSafeLocalStorage()?.setItem(CAREER_STORAGE_KEY_V4, serializeCareerSaveV4(this.m10CareerV4));
+    } catch { /* ignore storage errors */ }
+  }
+
+  private fleetTierToM10Tier(): VehiclePowertrainTier {
+    if (this.activeFleetTier === "TIER_0_SCOOTER_125") return "T0";
+    if (this.activeFleetTier === "TIER_2A_BOX_3T5") return "T2A";
+    if (this.activeFleetTier === "TIER_2B_REEFER_DUAL") return "T2B";
+    return "T1";
+  }
+
+  private activateM10SouthernWave(waveId: SouthernWaveId): void {
+    const wave = getSouthernMissionWave(waveId);
+    this.m10Active = true;
+    this.m10WaveId = waveId;
+    this.m10ShorePowerConnected = waveId === "m10-fugang-island-ferry-coldchain";
+    this.m10DbaSamples = [];
+    this.missionTitleZh = wave.titleZh;
+    this.customHudStops = wave.stops.map((st, idx) => {
+      const depot = SOUTHERN_DEPOT_CATALOG.find((d) => d.id === st.depotId);
+      return {
+        stopId: `m10_${waveId}_${idx}`,
+        townZh: depot?.zoneId === "fugang_harbor" ? "富岡漁港" : depot?.zoneId === "luye_highland" ? "鹿野高台" : depot?.zoneId === "guanshan" ? "關山" : "台東市",
+        nameZh: depot?.depotTitleZh ?? st.depotId,
+      };
+    });
+    this.completedStopIds = [];
+    this.activeStopIndex = 0;
+    const tierMap: Record<VehiclePowertrainTier, FleetVehicleTier> = {
+      T0: "TIER_0_SCOOTER_125",
+      T1: "TIER_1_COMPACT_VAN",
+      T2A: "TIER_2A_BOX_3T5",
+      T2B: "TIER_2B_REEFER_DUAL",
+    };
+    this.setFleetTier(tierMap[wave.primaryTier]);
+    if (wave.dualZoneReefer) {
+      this.m8ColdChainHudEnabled = true;
+    }
+    this.ensureM10Craft();
+    this.m10Audio.triggerCue(wave.dualZoneReefer ? "shore_power_plug" : "pda_scan");
+    this.renderHud();
+  }
+
+  private showM10SouthernSettlement(opts: {
+    waveId?: SouthernWaveId;
+    shorePowerUsedAtPier?: boolean;
+    fuelCostNtd?: number;
+    reeferDieselCostNtd?: number;
+    slaPenaltyNtd?: number;
+  } = {}): DoubleEntrySettlementResult {
+    const waveId = opts.waveId ?? this.m10WaveId ?? "m10-fugang-island-ferry-coldchain";
+    const wave = getSouthernMissionWave(waveId);
+    const shoreUsed = opts.shorePowerUsedAtPier ?? this.m10ShorePowerConnected;
+    const samples =
+      this.m10DbaSamples.length > 0
+        ? this.m10DbaSamples
+        : [{ durationSec: 180, cabDba: 71.4 }];
+    const comfort = calculateAcousticComfortBonus({
+      samples,
+      maxBonusNtd: wave.maxAcousticBonusNtd,
+      requiresShorePowerAtPier: Boolean(wave.dualZoneReefer?.shorePowerAtDestination),
+      shorePowerUsedAtPier: shoreUsed,
+    });
+    const receipt = settleSouthernWaveDoubleEntry({
+      waveId,
+      baseFreightNtd: wave.basePayoutNtd,
+      coldChainBonusNtd: wave.dualZoneReefer ? 480 : 0,
+      acousticBonusNtd: comfort.awardedBonusNtd,
+      fuelCostNtd: opts.fuelCostNtd ?? 340,
+      reeferDieselCostNtd: opts.reeferDieselCostNtd ?? (wave.dualZoneReefer ? 180 : 0),
+      slaPenaltyNtd: opts.slaPenaltyNtd ?? 0,
+      shorePowerConnectedAtPier: shoreUsed,
+    });
+    this.m10LastSettlement = receipt;
+    this.m10CareerV4 = applySouthernWaveSettlementToSaveV4(
+      this.m10CareerV4,
+      receipt,
+      320,
+      wave.unlocksDepotIds,
+    );
+    try {
+      this.getSafeLocalStorage()?.setItem(CAREER_STORAGE_KEY_V4, serializeCareerSaveV4(this.m10CareerV4));
+    } catch { /* ignore */ }
+
+    const activeStops = this.customHudStops ?? this.stops;
+    this.completedStopIds = activeStops.map((s) => s.stopId);
+    const fmt = (n: number) => Math.round(n).toLocaleString("zh-TW");
+    const nextWalletNtd = this.careerSavePayload.walletNtd + receipt.netDriverDeltaNtd;
+    const nextShiftCount = this.careerSavePayload.completedShiftCount + 1;
+    this.settlementOverride = {
+      titleZh: "台東南延結算單（隔音舒適與岸電覆核）",
+      subtitleZh: `${wave.titleZh} · ${wave.consignorCarrierLabel}`,
+      starsAvg: comfort.comfortCompliance01 >= 0.85 ? 4.94 : 4.45,
+      netPayoutNtd: receipt.netDriverDeltaNtd,
+      lines: [
+        { labelZh: "南迴走廊基本運費", valueZh: `NT$ ${fmt(wave.basePayoutNtd)}` },
+        ...(wave.dualZoneReefer
+          ? [{ labelZh: "雙溫層冷鏈達標獎勵", valueZh: `+ NT$ ${fmt(480)}`, color: "#0284c7" }]
+          : []),
+        {
+          labelZh: "隔音平順駕駛獎勵",
+          valueZh: `+ NT$ ${fmt(comfort.awardedBonusNtd)} (${Math.round(comfort.comfortCompliance01 * 100)}%)`,
+          color: "#1b7a57",
+        },
+        { labelZh: "東油燃油攤提", valueZh: `- NT$ ${fmt(opts.fuelCostNtd ?? 340)}`, color: "#b83227" },
+        {
+          labelZh: "冷鏈岸電／怠速成本",
+          valueZh: shoreUsed ? "NT$ 0 ✓ (220V 岸電隔離)" : `- NT$ ${fmt(opts.reeferDieselCostNtd ?? 180)}`,
+          color: shoreUsed ? "#0f766e" : "#b83227",
+        },
+        { labelZh: "複式帳務差異", valueZh: `NT$ ${receipt.discrepancy} ✓`, color: "#1b7a57" },
+      ],
+      doubleEntry: {
+        grossNtd: receipt.totalCreditsNtd,
+        totalDeductionsNtd: receipt.totalCreditsNtd - receipt.netDriverDeltaNtd,
+        netNtd: receipt.netDriverDeltaNtd,
+        discrepancyNtd: receipt.discrepancy,
+      },
+      footerSchemaLabel: `已自動存檔 ✓ (tts.courier.career.v4) <small style="opacity:0.7;font-weight:500;">← tts.courier.career.v3 · FNV-1a ${this.m10CareerV4.checksumFnv1a}</small>`,
+      footerShiftCount: nextShiftCount,
+      footerWalletNtd: nextWalletNtd,
+      footerUnlockedCount: this.careerSavePayload.unlockedVehicleTiers.length,
+    };
+    this.m10Audio.triggerCue("cod_chime");
+    this.renderHud();
+    return receipt;
   }
 
   private ensureM9Craft(): M9TyphoonDispatchCraft | null {
@@ -1873,6 +2107,7 @@ export class CourierManager {
       if (doorId === "rear_tailgate") t2.setRearDoorsOpen(target === "open" ? 1 : 0);
       if (doorId === "curbside_right_sliding") t2.setCurbDoorOpen(target === "open" ? 1 : 0);
     }
+    this.m10Audio.triggerCue(target === "open" ? "door_open" : "door_close");
     this.renderHud();
     return target === "open" ? 1 : 0;
   }
@@ -1945,6 +2180,7 @@ export class CourierManager {
     this.pdaScanner = step.state;
     if (step.scanJustCompleted || step.progress01 >= 1) {
       this.audio.playBarcodeChirp();
+      this.m10Audio.triggerCue("pda_scan");
       this.pdaStatusZh = "掃描成功 ✓";
       this.photoProofVerified = true;
       if (activeStop && !this.completedStopIds.includes(activeStop.stopId)) {
@@ -1962,6 +2198,7 @@ export class CourierManager {
     const res = settleCodCashPayment(this.codPouch, this.codDueNtd, { 1000: 1, 500: 1 });
     if (res.ok && res.updatedPouch) {
       this.codPouch = res.updatedPouch;
+      this.m10Audio.triggerCue("cod_chime");
       this.pdaStatusZh = `找零 NT$${res.changeDueNtd} ✓`;
       this.codDueNtd = 0;
     }
@@ -2635,6 +2872,56 @@ export class CourierManager {
       });
     }
     this.livingStreetscape?.setExteriorCulledForBore(this.tunnelCompliance.inTunnelBore);
+    // M10.2: Step procedural 7-bus WebAudio engine & Taitung Southern Extension 420 m LOD culling
+    const m10Persp: ListenerPerspective = this.onFoot.isOnFootOrTransitioning()
+      ? "on_foot_open_air"
+      : this.perspectiveMode === "cockpit_1p"
+        ? "cab_1p_closed"
+        : "cab_1p_window_ajar";
+    this.m10Audio.setPerspective(m10Persp);
+    this.m10Audio.setSceneMode(
+      this.lobbyUi.isLobbyVisible()
+        ? "lobby_ducked"
+        : this.onFoot.isOnFootOrTransitioning()
+          ? "on_foot_delivery"
+          : "active_drive",
+    );
+    const liveSpeedKmh = Math.max(0, Math.abs(this.truck.speed) * 3.6);
+    const liveRpm = Math.max(700, 760 + liveSpeedKmh * 34);
+    const liveGear = liveSpeedKmh < 1 ? 0 : Math.min(5, Math.max(1, Math.ceil(liveSpeedKmh / 18)));
+    const isRaining = this.m9TyphoonActive || this.wiperMode !== "off";
+    const m10Tel = this.m10Audio.step(
+      safeDt,
+      {
+        tier: this.fleetTierToM10Tier(),
+        speedKmh: liveSpeedKmh,
+        rpm: liveRpm,
+        throttle01: this.truck.physics.drivetrain.handbrakeEngaged ? 0 : Math.min(1, liveSpeedKmh / 68),
+        cargoLoad01: 0.65,
+        gear: liveGear,
+        gradePct: this.mountainGradePct,
+        exhaustBrakeRequested: this.mountainGradePct <= -2.5 && liveSpeedKmh > 18,
+        tick: 0,
+      },
+      {
+        rainfallMmPerHr: this.m9TyphoonActive ? this.m9Weather.rainRateMmPerHr : isRaining ? 22 : 0,
+        wiperCpm: this.wiperMode === "high" ? 72 : this.wiperMode === "low" ? 42 : this.wiperMode === "intermittent" ? 18 : 0,
+        wiperPhase01: (performance.now() * 0.001) % 1,
+        crosswindN: this.m9TyphoonActive ? Math.abs(this.m9CrosswindOut?.lateralForceN ?? 0) : 0,
+        tunnelDepth01: this.tunnelCompliance.inTunnelBore ? 0.92 : 0,
+        portalProximity01: this.m9PortalZone !== "none" ? 0.85 : 0,
+        waterFilmMm: this.m9TyphoonActive ? (this.m9WetOut?.effectiveWaterDepthMm ?? 0) : 0,
+        speedKmh: liveSpeedKmh,
+        reeferActive: this.activeFleetTier === "TIER_2B_REEFER_DUAL" || this.m8ColdChainHudEnabled,
+        compressorLoadKw: this.activeFleetTier === "TIER_2B_REEFER_DUAL" ? 3.2 : 0,
+        shorePowerConnected: this.m10ShorePowerConnected,
+        tick: 0,
+      },
+    );
+    if (this.m10Active && this.m10DbaSamples.length < 300) {
+      this.m10DbaSamples.push({ durationSec: safeDt, cabDba: m10Tel.cabDba });
+    }
+    this.m10Craft?.step(safeDt, this.truck.x, this.truck.z, this.m10Active);
     this.syncWaypointGuide();
 
     this.hudThrottleAccum += safeDt;
@@ -2812,7 +3099,9 @@ export class CourierManager {
       brandLabelZh: brand.zhName.split(" / ")[0]!,
       consignorLabelZh: this.m9TyphoonActive && this.m9ActiveWaveId
         ? (getReliefWaveById(this.m9ActiveWaveId)?.sponsorBrand ?? null)
-        : null,
+        : this.m10Active && this.m10WaveId
+          ? getSouthernMissionWave(this.m10WaveId).consignorZh
+          : null,
       gearLabel,
       settlement: this.settlement,
       settlementOverride: this.settlementOverride,
@@ -2926,6 +3215,19 @@ export class CourierManager {
               t0Locked: this.m9Weather.gustBeaufort > 7,
               gateCountdownSec: this.m9GateCountdownSec,
               slaGraceSec: this.m9GateSlaGraceSec,
+            };
+          })()
+        : null,
+      audioPill: this.m10AudioPillEnabled
+        ? (() => {
+            const st = this.m10Audio.getState();
+            const cueZh = st.lastCueId ? FOLEY_CUE_RECIPES[st.lastCueId].labelZh.slice(0, 6) : null;
+            return {
+              cabDba: st.telemetry.cabDba,
+              lowpassCutoffHz: st.telemetry.lowpassCutoffHz,
+              activeCueLabelZh: cueZh,
+              masterMuted: st.settings.masterMuted,
+              activeVoiceCount: st.telemetry.activeVoiceCount,
             };
           })()
         : null,
@@ -4399,6 +4701,104 @@ export class CourierManager {
           receipt: this.m9LastReceipt,
         }),
       },
+      m10: {
+        setLobbySouthAudioTab: () => {
+          this.lobbyUi.setM10AudioContext(this.m10Audio.getSettings(), this.m10Audio.getTelemetry());
+          this.lobbyUi.setActiveTab("south_audio");
+        },
+        activateWave: (waveId: SouthernWaveId) => this.activateM10SouthernWave(waveId),
+        listWaves: () => listSouthernMissionWaves(),
+        planTour: (opts?: Parameters<typeof planSouthCorridorTour>[0]) => planSouthCorridorTour(opts),
+        auditTopology: () => auditTaitungCorridorTopology(),
+        auditCraftBudget: () => auditSouthernCraftBudget(),
+        listDepots: () => SOUTHERN_DEPOT_CATALOG,
+        listLandmarks: () => SOUTHERN_LANDMARK_CATALOG,
+        listCorridorNodes: () => TAITUNG_CORRIDOR_NODES,
+        listCorridorSegments: () => TAITUNG_CORRIDOR_SEGMENTS,
+        findRoute: (a: string, b: string) => findCorridorRoute(a, b, "fastest_eta"),
+        stageZone: (zoneId: SouthernLandmarkZoneId) => {
+          const craft = this.ensureM10Craft();
+          if (!craft) return null;
+          craft.setForceVisibleZone(zoneId);
+          const anc =
+            zoneId === "guanshan"
+              ? craft.stageGuanshanZone(this.world)
+              : zoneId === "luye_highland"
+                ? craft.stageLuyeHighlandZone(this.world)
+                : zoneId === "taitung_city_south_hub"
+                  ? craft.stageTaitungCityZone(this.world)
+                  : craft.stageFugangHarborZone(this.world);
+          this.m10Active = true;
+          return anc ? { zoneId: anc.zoneId, x: anc.x, y: anc.y, z: anc.z, yaw: anc.yaw } : null;
+        },
+        hideAllZones: () => {
+          this.m10Active = false;
+          this.m10Craft?.hideAll();
+        },
+        craftAudit: () => this.m10Craft?.getAudit() ?? null,
+        setShorePower: (connected: boolean) => {
+          this.m10ShorePowerConnected = connected;
+          if (connected) this.m10Audio.triggerCue("shore_power_plug");
+          this.renderHud();
+        },
+        setAudioPreset: (preset: AudioPresetId) => {
+          const next = this.m10Audio.setPreset(preset);
+          this.persistM10AudioSettings(next);
+          this.renderHud();
+          return next;
+        },
+        setBusVolume: (busId: AudioBusId, vol01: number) => {
+          const next = this.m10Audio.setBusVolume(busId, vol01);
+          this.persistM10AudioSettings(next);
+          this.renderHud();
+          return next;
+        },
+        setBusMuted: (busId: AudioBusId, muted: boolean) => {
+          const next = this.m10Audio.setBusMuted(busId, muted);
+          this.persistM10AudioSettings(next);
+          this.renderHud();
+          return next;
+        },
+        setMasterMuted: (muted: boolean) => {
+          const next = this.m10Audio.setMasterMuted(muted);
+          this.persistM10AudioSettings(next);
+          this.renderHud();
+          return next;
+        },
+        triggerCue: (cueId: FoleyCueId, gainScale = 1.0) => {
+          const pool = this.m10Audio.triggerCue(cueId, gainScale);
+          this.renderHud();
+          return pool;
+        },
+        listFoleyCues: () => listAllFoleyCueRecipes(),
+        stepAudio: (dtSec: number, eng: Parameters<M10WebAudioEngine["step"]>[1], w: Parameters<M10WebAudioEngine["step"]>[2]) => {
+          const t = this.m10Audio.step(dtSec, eng, w);
+          this.renderHud();
+          return t;
+        },
+        unlockAudio: () => this.m10Audio.unlockFromUserGesture(),
+        renderOfflineAcousticProbe: (durSec?: number, sr?: number) => this.m10Audio.renderOfflineAcousticProbe(durSec, sr),
+        getAudioState: () => this.m10Audio.getState(),
+        showSettlement: (opts?: Parameters<CourierManager["showM10SouthernSettlement"]>[0]) => this.showM10SouthernSettlement(opts),
+        migrateV4: (raw: unknown) => migrateCareerSaveToV4(raw),
+        saveV4ToStorage: () => {
+          try {
+            this.getSafeLocalStorage()?.setItem(CAREER_STORAGE_KEY_V4, serializeCareerSaveV4(this.m10CareerV4));
+            return this.m10CareerV4;
+          } catch {
+            return null;
+          }
+        },
+        getCareerV4: () => this.m10CareerV4,
+        getState: () => ({
+          active: this.m10Active,
+          waveId: this.m10WaveId,
+          shorePowerConnected: this.m10ShorePowerConnected,
+          settlement: this.m10LastSettlement,
+          audio: this.m10Audio.getState(),
+          craft: this.m10Craft?.getAudit() ?? null,
+        }),
+      },
       m4: {
         setPerspective: (mode: CameraPerspectiveMode) => this.setPerspectiveMode(mode),
         getPerspective: () => this.perspectiveMode,
@@ -4859,6 +5259,8 @@ export class CourierManager {
   }
 
   dispose(): void {
+    this.m10Craft?.dispose();
+    this.m10Audio.dispose();
     this.m9Craft?.dispose();
     this.m8Craft?.dispose();
     this.m6WorldCraft?.dispose();

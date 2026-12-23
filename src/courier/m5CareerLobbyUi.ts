@@ -53,6 +53,17 @@ import {
   evaluateCorridorClosureGraph,
 } from "./m9/corridorClosureGraph.ts";
 import { sampleTyphoonWeather } from "./m9/typhoonWeatherTimeline.ts";
+import {
+  AUDIO_BUS_IDS,
+  AUDIO_PRESET_IDS,
+  type AcousticTelemetrySnapshot,
+  type AudioBusId,
+  type AudioBusSettings,
+  type AudioPresetId,
+  type SouthernWaveId,
+} from "./m10/m10Types.ts";
+import { createDefaultAudioBusSettings } from "./m10/m10FoleyAndCabAudioMixer.ts";
+import { listSouthernMissionWaves } from "./m10/m10SouthernMissionsAndTour.ts";
 import pkg from "../../package.json";
 
 export interface M5LobbyCallbacks {
@@ -73,6 +84,8 @@ export interface M5LobbyCallbacks {
   readonly onLaunchM8Wave?: (waveId: NightWaveId) => void;
   readonly onToggleM8Precool?: () => void;
   readonly onLaunchM9Wave?: (waveId: string) => void;
+  readonly onLaunchM10Wave?: (waveId: SouthernWaveId) => void;
+  readonly onUpdateM10Audio?: (settings: AudioBusSettings) => void;
 }
 
 export function formatAppVersionLabel(version: string): string {
@@ -103,10 +116,20 @@ export class M5CareerLobbyUi {
 
   private lobbyVisible = false;
   private drawerOpen = false;
-  private activeTab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon" = "hubs";
+  private activeTab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon" | "south_audio" = "hubs";
   private m9TyphoonSeed = 20261222;
   private m9TyphoonElapsedSec = 980;
   private m8PrecoolEnabled = true;
+  private m10AudioSettings: AudioBusSettings = createDefaultAudioBusSettings("balanced_cab");
+  private m10BusLevels: Readonly<Record<AudioBusId, number>> = {
+    master: 0.42,
+    engine: 0.36,
+    weather: 0.24,
+    reefer: 0.16,
+    foley: 0.12,
+    ui: 0.08,
+    ambience: 0.22,
+  };
   private readonly callbacks: M5LobbyCallbacks;
   private lastPayload: CareerSavePayloadV1 | null = null;
   private lastPayloadV2: CareerSavePayloadV2 | null = null;
@@ -182,7 +205,7 @@ export class M5CareerLobbyUi {
       if (act === "continue") {
         this.callbacks.onLaunchSelection({ mode: "continue" });
       } else if (act === "tab") {
-        const t = target.dataset.tab as "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon" | undefined;
+        const t = target.dataset.tab as typeof this.activeTab | undefined;
         if (t) {
           this.activeTab = t;
           this.render();
@@ -196,6 +219,39 @@ export class M5CareerLobbyUi {
       } else if (act === "m9wave") {
         const wid = target.dataset.wave;
         if (wid) this.callbacks.onLaunchM9Wave?.(wid);
+      } else if (act === "m10wave") {
+        const wid = target.dataset.wave as SouthernWaveId | undefined;
+        if (wid) this.callbacks.onLaunchM10Wave?.(wid);
+      } else if (act === "m10preset") {
+        const pr = target.dataset.preset as AudioPresetId | undefined;
+        if (pr) {
+          this.m10AudioSettings = {
+            ...createDefaultAudioBusSettings(pr),
+            masterMuted: this.m10AudioSettings.masterMuted,
+          };
+          this.callbacks.onUpdateM10Audio?.(this.m10AudioSettings);
+          this.render();
+        }
+      } else if (act === "m10masterMute") {
+        this.m10AudioSettings = {
+          ...this.m10AudioSettings,
+          masterMuted: !this.m10AudioSettings.masterMuted,
+        };
+        this.callbacks.onUpdateM10Audio?.(this.m10AudioSettings);
+        this.render();
+      } else if (act === "m10busMute") {
+        const b = target.dataset.bus as AudioBusId | undefined;
+        if (b) {
+          this.m10AudioSettings = {
+            ...this.m10AudioSettings,
+            busMuted: {
+              ...this.m10AudioSettings.busMuted,
+              [b]: !this.m10AudioSettings.busMuted[b],
+            },
+          };
+          this.callbacks.onUpdateM10Audio?.(this.m10AudioSettings);
+          this.render();
+        }
       } else if (act === "m8precool") {
         this.m8PrecoolEnabled = !this.m8PrecoolEnabled;
         this.callbacks.onToggleM8Precool?.();
@@ -238,6 +294,20 @@ export class M5CareerLobbyUi {
 
     this.lobbyEl.addEventListener("input", (ev) => {
       const el = ev.target as HTMLInputElement | null;
+      const busKey = el?.dataset?.m10Bus as AudioBusId | undefined;
+      if (el && busKey && AUDIO_BUS_IDS.includes(busKey)) {
+        const v = Math.max(0, Math.min(1, Number(el.value)));
+        if (Number.isFinite(v)) {
+          this.m10AudioSettings = {
+            ...this.m10AudioSettings,
+            busVolumes: { ...this.m10AudioSettings.busVolumes, [busKey]: v },
+          };
+          this.callbacks.onUpdateM10Audio?.(this.m10AudioSettings);
+          const lbl = this.lobbyEl.querySelector(`[data-m10-bus-val="${busKey}"]`);
+          if (lbl) lbl.textContent = `${Math.round(v * 100)}%`;
+        }
+        return;
+      }
       const key = el?.dataset?.m6Ctrl;
       if (!el || !key) return;
       const val = Number(el.value);
@@ -324,9 +394,17 @@ export class M5CareerLobbyUi {
     this.noticeEl.style.display = "none";
   }
 
-  setActiveTab(tab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon"): void {
+  setActiveTab(tab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon" | "south_audio"): void {
     this.activeTab = tab;
     this.render();
+  }
+
+  setM10AudioContext(settings: AudioBusSettings, telemetry?: AcousticTelemetrySnapshot | null): void {
+    this.m10AudioSettings = settings;
+    if (telemetry) {
+      this.m10BusLevels = { ...telemetry.busPeakGains };
+    }
+    if (this.lobbyVisible && this.activeTab === "south_audio") this.render();
   }
 
   setM9TyphoonContext(seed: number, elapsedSec: number): void {
@@ -388,8 +466,8 @@ export class M5CareerLobbyUi {
     if (this.lobbyVisible && p) {
       const camPrompt = formatCameraTogglePrompt(this.lastProfile);
       const unlockedStr = p.unlockedVehicleTiers.map((t) => TIER_BADGE_ZH[t]).join(" · ");
-      const tabBtn = (id: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon", label: string) =>
-        `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;white-space:nowrap;padding:5px 8px;border-radius:7px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:10.5px;font-weight:700;">${label}</button>`;
+      const tabBtn = (id: typeof this.activeTab, label: string) =>
+        `<button data-m5-act="tab" data-tab="${id}" type="button" style="cursor:pointer;white-space:nowrap;padding:5px 7px;border-radius:7px;border:1px solid ${this.activeTab === id ? "#4ad3a4" : "rgba(255,255,255,0.16)"};background:${this.activeTab === id ? "rgba(15,118,110,0.65)" : "rgba(255,255,255,0.06)"};color:#f8fafc;font-size:10px;font-weight:700;">${label}</button>`;
 
       let bodyHtml = "";
       if (this.activeTab === "hubs") {
@@ -596,6 +674,75 @@ export class M5CareerLobbyUi {
             }).join("")}
           </div>
         `;
+      } else if (this.activeTab === "south_audio") {
+        const sWaves = listSouthernMissionWaves();
+        const PRESET_ZH: Readonly<Record<AudioPresetId, string>> = {
+          balanced_cab: "均衡座艙",
+          night_quiet: "夜間靜音",
+          open_window: "開窗巡航",
+          broadcast_clean: "實況清晰",
+        };
+        const BUS_ZH: Readonly<Record<AudioBusId, string>> = {
+          master: "主音量",
+          engine: "引擎動力",
+          weather: "風雨聲場",
+          reefer: "冷鏈壓縮",
+          foley: "配送擬音",
+          ui: "PDA 提示",
+          ambience: "海岸環境",
+        };
+        const presetBtns = AUDIO_PRESET_IDS.map((pid) => {
+          const active = this.m10AudioSettings.preset === pid;
+          return `<button data-m5-act="m10preset" data-preset="${pid}" type="button" style="cursor:pointer;padding:3px 8px;border-radius:6px;border:1px solid ${active ? "#38bdf8" : "rgba(255,255,255,0.18)"};background:${active ? "rgba(2,132,199,0.52)" : "rgba(15,23,42,0.55)"};color:#f8fafc;font-size:9.5px;font-weight:700;white-space:nowrap;">${PRESET_ZH[pid]}</button>`;
+        }).join("");
+        const busRows = AUDIO_BUS_IDS.map((bid) => {
+          const vol = this.m10AudioSettings.busVolumes[bid];
+          const muted = bid === "master" ? this.m10AudioSettings.masterMuted : this.m10AudioSettings.busMuted[bid];
+          const meterPct = muted ? 0 : Math.min(100, Math.round(Math.max(vol * 0.65, this.m10BusLevels[bid] ?? 0) * 100));
+          const act = bid === "master" ? "m10masterMute" : "m10busMute";
+          return `<div style="display:grid;grid-template-columns:56px 1fr 44px 36px 28px;align-items:center;gap:6px;font-size:9.5px;">
+            <span style="color:#e2e8f0;font-weight:700;white-space:nowrap;">${BUS_ZH[bid]}</span>
+            <input data-m10-bus="${bid}" type="range" min="0" max="1" step="0.01" value="${vol.toFixed(2)}" style="width:100%;height:12px;cursor:pointer;" />
+            <div style="height:6px;border-radius:99px;background:rgba(255,255,255,0.12);overflow:hidden;">
+              <div data-m10-meter="${bid}" style="height:100%;width:${meterPct}%;background:linear-gradient(90deg,#10b981,#38bdf8);"></div>
+            </div>
+            <span data-m10-bus-val="${bid}" style="color:#7dd3fc;text-align:right;font-variant-numeric:tabular-nums;">${Math.round(vol * 100)}%</span>
+            <button data-m5-act="${act}" data-bus="${bid}" type="button" style="cursor:pointer;border:none;border-radius:4px;padding:1px 0;background:${muted ? "#b91c1c" : "rgba(51,65,85,0.9)"};color:#fff;font-size:9px;">${muted ? "靜" : "開"}</button>
+          </div>`;
+        }).join("");
+        bodyHtml = `
+          <div style="display:grid;grid-template-columns:1.18fr 1fr;gap:10px;align-items:stretch;">
+            <div style="display:grid;grid-template-columns:1fr;gap:6px;">
+              ${sWaves
+                .map(
+                  (sw) => `<button data-m5-act="m10wave" data-wave="${sw.waveId}" type="button" style="text-align:left;cursor:pointer;padding:7px 10px;border-radius:9px;border:1px solid rgba(56,189,248,0.45);background:rgba(12,30,44,0.82);color:#f8fafc;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                      <b style="font-size:11px;color:#7dd3fc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${sw.titleZh}</b>
+                      <span style="background:#0f766e;color:#ecfdf5;padding:1px 6px;border-radius:4px;font-size:9px;white-space:nowrap;">${sw.primaryTier}${sw.dualZoneReefer ? " 雙溫" : ""}</span>
+                    </div>
+                    <div style="font-size:9.5px;color:#cbd5e1;margin-top:2px;">${sw.consignorCarrierLabel}</div>
+                    <div style="display:flex;justify-content:space-between;font-size:9.5px;color:#6fe6bc;margin-top:2px;">
+                      <span>${sw.cargoSummaryZh}</span>
+                      <b>NT$ ${fmtNtd(sw.basePayoutNtd)} (+隔音 ${fmtNtd(sw.maxAcousticBonusNtd)})</b>
+                    </div>
+                  </button>`,
+                )
+                .join("")}
+            </div>
+            <div data-m10-mixer="true" style="padding:8px 11px;border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(74,211,164,0.45);display:flex;flex-direction:column;justify-content:space-between;gap:6px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <b style="font-size:11px;color:#6fe6bc;">🔊 7-Bus 程序化音效混音台</b>
+                <span style="font-size:9px;color:#94a3b8;">0 音檔 · WebAudio DSP</span>
+              </div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;">${presetBtns}</div>
+              <div style="display:flex;flex-direction:column;gap:5px;">${busRows}</div>
+              <div style="font-size:9px;color:#94a3b8;border-top:1px solid rgba(255,255,255,0.10);padding-top:4px;display:flex;justify-content:space-between;">
+                <span>1P 隔音 1350Hz · 步行開放 18000Hz</span>
+                <span style="color:#a7f3d0;">≤16 Voices</span>
+              </div>
+            </div>
+          </div>
+        `;
       } else {
         const ctrl = normalizeControlsSettings(this.lastPayloadV2?.controlsSettings);
         const profBtn = (id: GamepadProfileId, label: string, prompt: string) =>
@@ -624,7 +771,7 @@ export class M5CareerLobbyUi {
         : "";
 
       this.lobbyEl.innerHTML = `
-        <div style="width:min(960px,95vw);background:rgba(12,22,28,0.94);border:2px solid rgba(74,211,164,0.65);border-radius:18px;padding:18px 22px;box-shadow:0 24px 64px rgba(0,0,0,0.62);">
+        <div style="width:min(1040px,96vw);background:rgba(12,22,28,0.94);border:2px solid rgba(74,211,164,0.65);border-radius:18px;padding:18px 22px;box-shadow:0 24px 64px rgba(0,0,0,0.62);">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;border-bottom:1px solid rgba(255,255,255,0.14);padding-bottom:14px;margin-bottom:14px;">
             <div>
               <div style="font-size:11px;letter-spacing:1.2px;color:#6fe6bc;font-weight:700;">TAIWAN COURIER SIMULATOR · 東台灣花東越嶺 ${APP_VERSION_LABEL}</div>
@@ -639,21 +786,22 @@ export class M5CareerLobbyUi {
           </div>
           ${noticeBanner}
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
-            <div style="display:flex;gap:5px;flex-wrap:nowrap;overflow:hidden;">
-              ${tabBtn("hubs", "7 座營業所班次")}
+            <div style="display:flex;gap:4px;flex-wrap:nowrap;overflow:hidden;">
+              ${tabBtn("hubs", "7 座營業所")}
+              ${tabBtn("south_audio", "台東南延＆音效")}
               ${tabBtn("typhoon", "颱風救災特派")}
               ${tabBtn("nightshift", "夜間冷鏈班次")}
               ${tabBtn("planner", "跨山路線規劃")}
-              ${tabBtn("landmarks", "自由巡航地標導覽")}
-              ${tabBtn("controls", "控制與手把校準")}
-              ${tabBtn("workshop", "保養與裝備升級")}
+              ${tabBtn("landmarks", "自由巡航地標")}
+              ${tabBtn("controls", "控制與手把")}
+              ${tabBtn("workshop", "保養與升級")}
             </div>
             <button data-m5-act="continue" type="button" style="cursor:pointer;white-space:nowrap;flex-shrink:0;padding:8px 16px;border:none;border-radius:10px;background:#10b981;color:#052e22;font-size:12.5px;font-weight:800;box-shadow:0 4px 16px rgba(16,185,129,0.4);">繼續職涯 / 開始班次 →</button>
           </div>
           ${bodyHtml}
           <div style="margin-top:12px;padding-top:9px;border-top:1px solid rgba(255,255,255,0.10);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:10.5px;color:#94a3b8;">
             <span style="color:#cbd5e1;">DualSense: <b style="color:#6fe6bc;">✕確認 ○返回 R3 1P/3P</b> ｜ Xbox: <b style="color:#6fe6bc;">A確認 B返回 RS 1P/3P</b> ｜ 鍵盤: <b style="color:#6fe6bc;">Enter / V 1P/3P</b></span>
-            <span>tts.courier.career.v3 · FNV-1a</span>
+            <span>tts.courier.career.v4 · FNV-1a (相容 v3)</span>
           </div>
         </div>
       `;
