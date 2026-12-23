@@ -19,6 +19,7 @@ import {
   FreeCamera,
   Mesh,
   MeshBuilder,
+  PBRMaterial,
   RenderTargetTexture,
   Scene,
   StandardMaterial,
@@ -26,6 +27,8 @@ import {
   Vector3,
 } from "@babylonjs/core";
 import { M4CockpitLandmarkAtlas } from "./m4CockpitLandmarkAtlas.ts";
+import { PbrMaterialLibraryV2 } from "../rendering/pbrMaterialLibraryV2.ts";
+import { V20Wp3AssetsManager } from "./v20Wp3Assets.ts";
 import {
   buildCockpitTelemetryState,
   computeCockpitPose,
@@ -77,7 +80,7 @@ export class M4CockpitRig {
   readonly scooterHandlePivot: TransformNode;
 
   readonly raindropTex: DynamicTexture;
-  readonly raindropMat: StandardMaterial;
+  readonly raindropMat: PBRMaterial;
   readonly raindropGlassMesh: Mesh;
 
   readonly mirrorRtt: RenderTargetTexture;
@@ -145,20 +148,31 @@ export class M4CockpitRig {
       cabParts.push(sideCheek);
     }
 
-    // Backlit LHD instrument cluster (`km/h`, `RPM`, `D3`, signals) — raised cleanly above steering wheel rim!
-    const cluster = MeshBuilder.CreateBox("m4_cluster", { width: 0.46, height: 0.19, depth: 0.03 }, scene);
-    cluster.position.set(0.0, -0.120, 0.49);
+    // Keep live DynamicTexture gauge cluster & GPS screen in a sibling mesh so WP20.3 cockpit GLB replaces ONLY boxy shell!
+    const displayParts: Mesh[] = [];
+    const cluster = MeshBuilder.CreateBox("m4_cluster", { width: 0.44, height: 0.18, depth: 0.025 }, scene);
+    cluster.position.set(0.0, -0.118, 0.468);
     cluster.rotation.x = 0.05;
-    this.atlas.applyUvFrontZ(cluster, "cab_cluster_gauges", 0.46, 0.19);
-    cabParts.push(cluster);
+    this.atlas.applyUvFrontZ(cluster, "cab_cluster_gauges", 0.44, 0.18);
+    displayParts.push(cluster);
 
-    // Mini East-Taiwan GPS navigation screen on center console — proud of dash!
-    const gps = MeshBuilder.CreateBox("m4_gps", { width: 0.28, height: 0.19, depth: 0.03 }, scene);
-    gps.position.set(0.45, -0.152, 0.495);
+    const gps = MeshBuilder.CreateBox("m4_gps", { width: 0.26, height: 0.18, depth: 0.025 }, scene);
+    gps.position.set(0.45, -0.150, 0.472);
     gps.rotation.x = 0.05;
-    gps.rotation.y = -0.18;
-    this.atlas.applyUvFrontZ(gps, "gps_mini_map", 0.28, 0.19);
-    cabParts.push(gps);
+    gps.rotation.y = -0.24;
+    this.atlas.applyUvFrontZ(gps, "gps_mini_map", 0.26, 0.18);
+    displayParts.push(gps);
+    for (const dp of displayParts) {
+      const n = dp.getTotalVertices();
+      const cs = new Float32Array(n * 4);
+      cs.fill(1);
+      dp.setVerticesData("color", cs);
+    }
+    const cabDisplays = Mesh.MergeMeshes(displayParts, true, true, undefined, false, false)!;
+    cabDisplays.name = "m4_cab1pDisplays";
+    cabDisplays.material = this.atlas.material;
+    cabDisplays.parent = this.cab1pRoot;
+    cabDisplays.isPickable = false;
 
     // M5.0: Tucked inner A-pillar trim strictly inside exterior `cv_aPillar` (ZERO protruding black triangle!)
     const pillarL = MeshBuilder.CreateBox("m4_aPilL", { width: 0.044, height: 0.68, depth: 0.042 }, scene);
@@ -324,21 +338,22 @@ export class M4CockpitRig {
     this.wiperRightPivot = makeWiper("m4_wiperRightPivot", 0.32);
 
     // -----------------------------------------------------------------------
-    // 2. Single Interior Windshield Raindrop Quad w/ 512×256 Aspect-Matched Dynamic Mask (+1d / +1m)
+    // 2. Shared `pbrV2_windshieldRain` Interior Raindrop Glass Quad (reclaims legacy m4_raindropMaskMat!)
     // -----------------------------------------------------------------------
-    this.raindropTex = new DynamicTexture("m4_raindropMaskTex", { width: 512, height: 256 }, scene, false);
-    this.raindropTex.hasAlpha = true;
-    this.raindropMat = new StandardMaterial("m4_raindropMaskMat", scene);
-    this.raindropMat.diffuseTexture = this.raindropTex;
-    this.raindropMat.emissiveTexture = this.raindropTex;
-    this.raindropMat.opacityTexture = this.raindropTex;
-    this.raindropMat.useAlphaFromDiffuseTexture = true;
-    this.raindropMat.emissiveColor = new Color3(0.86, 0.93, 1.0);
-    this.raindropMat.disableLighting = true;
-    this.raindropMat.backFaceCulling = false;
+    const rainMat = PbrMaterialLibraryV2.forScene(scene).get("pbrV2_windshieldRain");
+    this.raindropMat = rainMat;
+    this.raindropTex = (rainMat.albedoTexture as DynamicTexture);
 
-    this.raindropGlassMesh = MeshBuilder.CreatePlane("m4_windshieldRaindrops", { width: 1.56, height: 0.68 }, scene);
-    this.raindropGlassMesh.position.set(0.32, 0.14, 0.76);
+    // WP20.3: asynchronously mount sculpted beveled cockpit_lhd_v2.glb over legacy boxy shell!
+    void V20Wp3AssetsManager.forScene(scene).mountCockpit1P(this.cab1pRoot, [
+      cabShell,
+      this.steeringWheelPivot,
+      this.wiperLeftPivot,
+      this.wiperRightPivot,
+    ]);
+
+    this.raindropGlassMesh = MeshBuilder.CreatePlane("m4_windshieldRaindrops", { width: 1.48, height: 0.56 }, scene);
+    this.raindropGlassMesh.position.set(0.36, 0.175, 0.74);
     this.raindropGlassMesh.rotation.y = Math.PI; // face driver inside cab (-Z toward eye)
     this.raindropGlassMesh.material = this.raindropMat;
     this.raindropGlassMesh.parent = this.cab1pRoot;
@@ -669,6 +684,21 @@ export class M4CockpitRig {
         this.steeringWheelPivot.rotation.z = -pose.wheelVisualAngleRad;
         this.wiperLeftPivot.rotation.z = this.wiperState.bladeAngleRad;
         this.wiperRightPivot.rotation.z = this.wiperState.bladeAngleRad;
+        const wp3Mgr = V20Wp3AssetsManager.forScene(this.scene);
+        const wp3Sw = wp3Mgr.getCockpitSteeringWheelNode();
+        if (wp3Sw) {
+          wp3Sw.rotationQuaternion = null;
+          wp3Sw.rotation.set(0.28, 0, -pose.wheelVisualAngleRad);
+        }
+        const wp3Wipers = wp3Mgr.getCockpitWiperNodes();
+        if (wp3Wipers.left) {
+          wp3Wipers.left.rotationQuaternion = null;
+          wp3Wipers.left.rotation.z = this.wiperState.bladeAngleRad;
+        }
+        if (wp3Wipers.right) {
+          wp3Wipers.right.rotationQuaternion = null;
+          wp3Wipers.right.rotation.z = this.wiperState.bladeAngleRad;
+        }
 
         this.rainAccum += input.dtSec;
         if (this.rainAccum >= 0.08 || input.dtSec === 0) {

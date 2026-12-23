@@ -25,6 +25,7 @@ import {
   placeContactAoQuadV2,
   registerShadowCasterV2,
 } from "../rendering/pbrLightingV2";
+import { V20Wp3AssetsManager } from "./v20Wp3Assets.ts";
 import {
   COURIER_CAPSULE_SPEC,
   calculateCarryEncumbrance,
@@ -281,6 +282,12 @@ export class OnFootController {
       tMerged.isPickable = false;
     }
     this.trolleyVisual.setEnabled(false);
+    // WP20.3: asynchronously replace legacy 6-box stick figure & trolley with rigged humanoid + tubular steel dolly!
+    void V20Wp3AssetsManager.forScene(this.scene).mountCourierAndDolly(
+      this.avatarRoot,
+      this.avatarBodyMesh,
+      this.trolleyVisual,
+    );
   }
 
   getCarryState(): CourierCarryState {
@@ -398,8 +405,9 @@ export class OnFootController {
       this.state.phase === "on_foot" &&
       this.state.cameraPerspective === "third_person";
     this.avatarRoot.setEnabled(this.state.phase !== "in_cab");
-    this.avatarBodyMesh.setEnabled(showBody);
-    this.avatarBodyMesh.isVisible = showBody;
+    const glbLoaded = V20Wp3AssetsManager.forScene(this.scene).handles.has("wp3_courier_avatar");
+    this.avatarBodyMesh.setEnabled(showBody && !glbLoaded);
+    this.avatarBodyMesh.isVisible = showBody && !glbLoaded;
   }
 
   syncVisualPose(): void {
@@ -433,6 +441,14 @@ export class OnFootController {
       }
     }
     this.trolleyVisual.rotation.x = this.pushingTrolley ? Math.sin(this.wheelRollAngle) * 0.01 : 0;
+    if (onFoot) {
+      const anim = this.pushingTrolley
+        ? "Courier_PushDolly"
+        : hasParcels
+          ? "Courier_CarryParcel"
+          : "Courier_Idle";
+      V20Wp3AssetsManager.forScene(this.scene).playCourierAnim(anim);
+    }
   }
 
   step(input: OnFootStepInput): void {

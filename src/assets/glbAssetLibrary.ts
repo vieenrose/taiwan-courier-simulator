@@ -22,6 +22,7 @@
 
 import {
   AbstractMesh,
+  AnimationGroup,
   Color3,
   DracoCompression,
   Matrix,
@@ -55,6 +56,8 @@ export interface InstantiateGlbOptions {
   readonly isPickable?: boolean;
   readonly environmentIntensity?: number;
   readonly maxAnisotropy?: number;
+  /** Skinned meshes need un-instanced clones (`doNotInstantiate: true`) so each skeleton binds cleanly. */
+  readonly doNotInstantiate?: boolean;
 }
 
 export interface ThinPlacement {
@@ -82,6 +85,7 @@ export interface GlbInstanceHandle {
   readonly vertexCount: number;
   readonly meshCount: number;
   readonly instanceCount: number;
+  readonly animationGroups: AnimationGroup[];
   dispose(): void;
 }
 
@@ -215,7 +219,11 @@ export class GlbAssetLibrary {
     if (opts.rotation) root.rotation.set(opts.rotation[0], opts.rotation[1], opts.rotation[2]);
     if (opts.scaling) root.scaling.set(opts.scaling[0], opts.scaling[1], opts.scaling[2]);
 
-    const instantiated = container.instantiateModelsToScene((name) => `${opts.namePrefix}_${name}`, false);
+    const instantiated = container.instantiateModelsToScene(
+      (name) => `${opts.namePrefix}_${name}`,
+      false,
+      opts.doNotInstantiate ? { doNotInstantiate: true } : undefined,
+    );
     const maxAniso = opts.maxAnisotropy ?? Math.min(8, this.scene.getEngine().getCaps().maxAnisotropy || 4);
     const meshes: AbstractMesh[] = [];
     let vertexCount = 0;
@@ -233,7 +241,11 @@ export class GlbAssetLibrary {
       }
     }
 
-    if (opts.castShadows !== false) registerShadowCasterV2(this.scene, meshes);
+    if (opts.castShadows !== false) {
+      // Skip shadow-casting on glass/emissive/livery-decal/PVC primitives so high-detail fleets stay <= 380d!
+      const casters = meshes.filter((m) => !/glassRefl|vertexEmissive|fleetLiveryAtlas|windshieldRain|pvc_curtain/i.test(m.name));
+      registerShadowCasterV2(this.scene, casters);
+    }
     if (opts.receiveShadows !== false) enableReceiveShadowsV2(meshes);
 
     const handle: GlbInstanceHandle = {
@@ -243,6 +255,7 @@ export class GlbAssetLibrary {
       vertexCount,
       meshCount: meshes.length,
       instanceCount: 1,
+      animationGroups: instantiated.animationGroups ?? [],
       dispose: () => {
         instantiated.dispose();
         root.dispose(false, false);
@@ -262,7 +275,10 @@ export class GlbAssetLibrary {
     const container = await this.loadContainer(relativePath);
     const root = new TransformNode(`${opts.namePrefix}_glbThinRoot`, this.scene);
     root.parent = opts.parent;
-    const instantiated = container.instantiateModelsToScene((name) => `${opts.namePrefix}_${name}`, false);
+    const instantiated = container.instantiateModelsToScene(
+      (name) => `${opts.namePrefix}_${name}`,
+      false,
+    );
     for (const r of instantiated.rootNodes) r.parent = root;
     opts.parent.computeWorldMatrix(true);
     root.computeWorldMatrix(true);
@@ -319,6 +335,7 @@ export class GlbAssetLibrary {
       vertexCount,
       meshCount: meshes.length,
       instanceCount: placeMats.length,
+      animationGroups: [],
       dispose: () => {
         instantiated.dispose();
         root.dispose(false, false);
@@ -349,6 +366,8 @@ export class GlbAssetLibrary {
         meshCount: h.meshCount,
         vertexCount: h.vertexCount,
         instanceCount: h.instanceCount,
+        animationGroupCount: h.animationGroups.length,
+        animationGroupNames: h.animationGroups.map((a) => a.name),
         enabled: h.root.isEnabled(true),
         castShadowFlag: h.meshes.length > 0,
         receiveShadowCount: h.meshes.filter((m) => m.receiveShadows).length,

@@ -62,6 +62,7 @@ import {
   zoneToWorld,
   type ZoneFrame,
 } from "./v20ApronEdgeKit";
+import { V20Wp3AssetsManager } from "./v20Wp3Assets.ts";
 
 export interface M10ZoneAnchor {
   readonly zoneId: SouthernLandmarkZoneId;
@@ -445,7 +446,19 @@ export class M10TaitungCorridorCraft {
       const p = zoneToWorld(frame, lx, lz);
       return world.getGroundHeight(p.x, p.z) - frame.y;
     };
-    buildTerrainSkirtRing(this.scene, `${prefix}_skirtRing`, node, x0 - 0.3, x1 + 0.3, z0 - 0.3, z1 + 0.3, topY - 0.01, sample);
+    const isGs = prefix === "m10_gs";
+    buildTerrainSkirtRing(
+      this.scene,
+      `${prefix}_skirtRing`,
+      node,
+      x0 - 0.3,
+      x1 + 0.3,
+      z0 - 0.3,
+      z1 + 0.3,
+      topY - 0.01,
+      sample,
+      isGs ? { width: 4.0, maxY: topY + 1.05 } : undefined,
+    );
   }
 
   /** Asynchronously load the beveled `jupi_locker_bank.glb` (shared singleton materials) into Chuanguang locker bay. */
@@ -862,6 +875,8 @@ export class M10TaitungCorridorCraft {
         zs.map((z, i) => ({ position: [0, 0.0, z] as const, rotationY: -Math.PI / 2, tint: tints[i]!, tint2: signs[i]! })),
       );
       placeContactAoQuadV2(this.scene, { name: "contactShadow_qilouRow", width: 3.4, depth: 27.6, x: 1.4, y: 0.15, z: 0, parent: node });
+      // WP20.3: Generic safe-parody painted vertical Taiwan shop signboards (`便當`, `茶行`, `五金`, `藥局`, `早餐`, `冷飲`) on 1 shared atlas!
+      V20Wp3AssetsManager.forScene(this.scene).buildQilouSignboardRow(node);
       this.qilouRow = { node, x: a.x, y: a.y, z: a.z, yaw: a.yaw };
     }
     this.qilouRow = { ...this.qilouRow, x: a.x, y: a.y, z: a.z, yaw: a.yaw };

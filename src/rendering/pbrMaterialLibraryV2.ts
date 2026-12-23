@@ -12,6 +12,7 @@
 
 import {
   Color3,
+  DynamicTexture,
   Mesh,
   PBRMaterial,
   Scene,
@@ -35,7 +36,13 @@ export type PbrV2MaterialId =
   | "pbrV2_glassRefl"
   | "pbrV2_vertexPaint"
   | "pbrV2_vertexMetal"
-  | "pbrV2_vertexEmissive";
+  | "pbrV2_vertexEmissive"
+  | "pbrV2_fleetLiveryAtlas"
+  | "pbrV2_cockpitLeather"
+  | "pbrV2_windshieldRain"
+  | "pbrV2_courierUniform"
+  | "pbrV2_foliageBark"
+  | "pbrV2_qilouSignAtlas";
 
 /** WP20.2 shared `COLOR_0` vertex-tinted singletons (lazy: allocated on first glTF rebind). */
 export const PBR_V2_VERTEX_IDS: readonly PbrV2MaterialId[] = [
@@ -59,6 +66,8 @@ export interface PbrV2SetSpec {
   readonly glass?: boolean;
   /** WP20.2: untextured COLOR_0-driven singleton (`paint` | `metal` | `emissive`). */
   readonly vertexKind?: "paint" | "metal" | "emissive";
+  /** WP20.3: procedurally synthesized shared singleton (zero external CDN/fetch). */
+  readonly procKind?: "fleetLivery" | "cockpitLeather" | "windshieldRain" | "courierUniform" | "foliageBark" | "qilouSign";
   /** Lazily created (not part of `ensureAll()` eager pool). */
   readonly lazy?: boolean;
 }
@@ -202,6 +211,80 @@ const PBR_V2_SPECS: readonly PbrV2SetSpec[] = [
     vScale: 1,
     bumpLevel: 0,
     vertexKind: "emissive",
+    lazy: true,
+  },
+  // WP20.3: strictly 6 net new shared singletons
+  {
+    id: "pbrV2_fleetLiveryAtlas",
+    baseName: null,
+    uScale: 1,
+    vScale: 1,
+    bumpLevel: 0,
+    metallic: 0.16,
+    roughness: 0.24,
+    clearcoat: true,
+    procKind: "fleetLivery",
+    envIntensity: 1.05,
+    lazy: true,
+  },
+  {
+    id: "pbrV2_cockpitLeather",
+    baseName: null,
+    uScale: 6,
+    vScale: 6,
+    bumpLevel: 0.72,
+    metallic: 0.04,
+    roughness: 0.62,
+    procKind: "cockpitLeather",
+    envIntensity: 0.92,
+    lazy: true,
+  },
+  {
+    id: "pbrV2_windshieldRain",
+    baseName: null,
+    uScale: 1,
+    vScale: 1,
+    bumpLevel: 0.85,
+    metallic: 0.06,
+    roughness: 0.08,
+    procKind: "windshieldRain",
+    envIntensity: 1.25,
+    lazy: true,
+  },
+  {
+    id: "pbrV2_courierUniform",
+    baseName: null,
+    uScale: 8,
+    vScale: 8,
+    bumpLevel: 0.48,
+    metallic: 0.02,
+    roughness: 0.78,
+    procKind: "courierUniform",
+    envIntensity: 0.78,
+    lazy: true,
+  },
+  {
+    id: "pbrV2_foliageBark",
+    baseName: null,
+    uScale: 2,
+    vScale: 4,
+    bumpLevel: 0.85,
+    metallic: 0.0,
+    roughness: 0.88,
+    procKind: "foliageBark",
+    envIntensity: 0.62,
+    lazy: true,
+  },
+  {
+    id: "pbrV2_qilouSignAtlas",
+    baseName: null,
+    uScale: 1,
+    vScale: 1,
+    bumpLevel: 0,
+    metallic: 0.05,
+    roughness: 0.42,
+    procKind: "qilouSign",
+    envIntensity: 0.72,
     lazy: true,
   },
 ];
@@ -435,8 +518,9 @@ export class PbrMaterialLibraryV2 {
         albedo.hasAlpha = true;
         mat.useAlphaFromAlbedoTexture = true;
         mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-        mat.alphaCutOff = 0.45;
+        mat.alphaCutOff = 0.42;
         mat.backFaceCulling = false;
+        mat.twoSidedLighting = true;
         mat.useSpecularOverAlpha = false;
       } else {
         mat.backFaceCulling = true;
@@ -461,6 +545,8 @@ export class PbrMaterialLibraryV2 {
         mat.metallic = spec.metallic ?? 0;
         mat.roughness = spec.roughness ?? 0.5;
       }
+    } else if (spec.procKind) {
+      this.configureProceduralSingleton(mat, spec);
     } else if (spec.glass) {
       mat.metallic = spec.metallic ?? 0.08;
       mat.roughness = spec.roughness ?? 0.07;
@@ -474,6 +560,183 @@ export class PbrMaterialLibraryV2 {
 
     this.materials.set(spec.id, mat);
     return mat;
+  }
+
+  private configureProceduralSingleton(mat: PBRMaterial, spec: PbrV2SetSpec): void {
+    const s = this.scene;
+    const mkBump = (name: string, size: number, fn: (x: number, y: number, s: number) => [number, number, number]) => {
+      const tex = new DynamicTexture(name, { width: size, height: size }, s, true);
+      const ctx = tex.getContext() as CanvasRenderingContext2D;
+      const img = ctx.createImageData(size, size);
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const [nx, ny, nz] = fn(x, y, size);
+          const l = Math.hypot(nx, ny, nz) || 1;
+          const i = (y * size + x) * 4;
+          img.data[i] = Math.round(((nx / l) * 0.5 + 0.5) * 255);
+          img.data[i + 1] = Math.round(((ny / l) * 0.5 + 0.5) * 255);
+          img.data[i + 2] = Math.round(((nz / l) * 0.5 + 0.5) * 255);
+          img.data[i + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      tex.update(false);
+      tex.wrapU = Texture.WRAP_ADDRESSMODE;
+      tex.wrapV = Texture.WRAP_ADDRESSMODE;
+      tex.gammaSpace = false;
+      tex.uScale = spec.uScale;
+      tex.vScale = spec.vScale;
+      return tex;
+    };
+
+    if (spec.procKind === "cockpitLeather") {
+      // Fine polyurethane leatherette grain normal (charcoal #2D333D base, roughness 0.62 — NEVER crushed black!)
+      mat.albedoColor = Color3.White();
+      mat.metallic = 0.04;
+      mat.roughness = 0.62;
+      mat.bumpTexture = mkBump("pbrV2_cockpitLeatherNrm", 256, (x, y, sz) => {
+        const a = Math.sin((x / sz) * Math.PI * 2 * 22 + Math.cos((y / sz) * Math.PI * 2 * 19) * 1.4);
+        const b = Math.cos((y / sz) * Math.PI * 2 * 25 + Math.sin((x / sz) * Math.PI * 2 * 17) * 1.2);
+        const cell = Math.sin((x * 1.7 + y * 2.3) * 0.9) * Math.cos((x * 2.1 - y * 1.3) * 0.85);
+        return [(a + cell * 0.45) * 0.28, (b - cell * 0.4) * 0.28, 1.0];
+      });
+      mat.bumpTexture.level = spec.bumpLevel;
+      mat.backFaceCulling = true;
+    } else if (spec.procKind === "courierUniform") {
+      // Woven short-sleeve polo textile micro-normal driven by COLOR_0
+      mat.albedoColor = Color3.White();
+      mat.metallic = 0.02;
+      mat.roughness = 0.78;
+      mat.bumpTexture = mkBump("pbrV2_courierUniformNrm", 128, (x, y) => [
+        Math.sin(x * Math.PI * 0.5) * 0.16,
+        Math.cos(y * Math.PI * 0.5) * 0.16,
+        1.0,
+      ]);
+      mat.bumpTexture.level = spec.bumpLevel;
+      mat.backFaceCulling = true;
+    } else if (spec.procKind === "foliageBark") {
+      mat.albedoColor = Color3.White();
+      mat.metallic = 0.0;
+      mat.roughness = 0.88;
+      mat.bumpTexture = mkBump("pbrV2_foliageBarkNrm", 256, (x, y, sz) => {
+        const u = (x / sz) * Math.PI * 2;
+        const v = (y / sz) * Math.PI * 2;
+        return [
+          Math.cos(u * 14 + Math.sin(v * 3) * 1.8) * 0.55 + Math.cos(u * 29) * 0.22,
+          Math.sin(v * 18) * 0.20,
+          1.0,
+        ];
+      });
+      mat.bumpTexture.level = spec.bumpLevel;
+      mat.backFaceCulling = true;
+    } else if (spec.procKind === "windshieldRain") {
+      // Clear windshield glass in dry states (alpha <= 0.09); M4CockpitRig updates raindrop mask & wiper arcs!
+      const dt = new DynamicTexture("pbrV2_windshieldRainTex", { width: 512, height: 256 }, s, false);
+      dt.hasAlpha = true;
+      const ctx = dt.getContext() as CanvasRenderingContext2D;
+      ctx.clearRect(0, 0, 512, 256);
+      dt.update(false);
+      mat.albedoColor = new Color3(0.76, 0.86, 0.94);
+      mat.albedoTexture = dt;
+      mat.opacityTexture = dt;
+      mat.useAlphaFromAlbedoTexture = true;
+      mat.emissiveTexture = dt;
+      mat.emissiveColor = new Color3(0.42, 0.48, 0.54);
+      mat.metallic = 0.06;
+      mat.roughness = 0.08;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.55;
+      mat.clearCoat.roughness = 0.06;
+      mat.alpha = 0.72;
+      mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+      mat.backFaceCulling = false;
+    } else if (spec.procKind === "fleetLivery") {
+      const W = 1024;
+      const H = 512;
+      const tex = new DynamicTexture("pbrV2_fleetLiveryAtlasTex", { width: W, height: H }, s, true);
+      const ctx = tex.getContext() as CanvasRenderingContext2D;
+      const brands: readonly { bg: string; stripe: string; accent: string; zh: string; en: string; plate: string }[] = [
+        { bg: "#F4F6F5", stripe: "#065F46", accent: "#FACC15", zh: "山貓宅急送", en: "LYNXHOME EXPRESS", plate: "RC-2088" },
+        { bg: "#F2F7F7", stripe: "#0F766E", accent: "#5EEAD4", zh: "竹風快運", en: "ZHUFENG EXPRESS", plate: "RD-3142" },
+        { bg: "#FAF6F2", stripe: "#EA580C", accent: "#FDBA74", zh: "東榮貨運", en: "DONGRONG FREIGHT", plate: "RE-5019" },
+        { bg: "#F1F6FA", stripe: "#0284C7", accent: "#7DD3FC", zh: "台灣海鷗通", en: "TAIWAN SEAGULL LINK", plate: "RF-7821" },
+      ];
+      brands.forEach((b, idx) => {
+        const y0 = idx * 128;
+        ctx.fillStyle = b.bg;
+        ctx.fillRect(0, y0, W, 128);
+        ctx.fillStyle = b.stripe;
+        ctx.fillRect(0, y0 + 82, W, 46);
+        ctx.fillStyle = b.accent;
+        ctx.fillRect(0, y0 + 74, W, 8);
+        ctx.fillStyle = b.stripe;
+        ctx.font = "bold 44px 'Noto Sans TC','PingFang TC',sans-serif";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(b.zh, 34, y0 + 42);
+        ctx.fillStyle = "#334155";
+        ctx.font = "bold 20px 'Noto Sans TC',sans-serif";
+        ctx.fillText(b.en, 320, y0 + 44);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.strokeStyle = "#1E293B";
+        ctx.lineWidth = 4;
+        ctx.fillRect(790, y0 + 18, 210, 48);
+        ctx.strokeRect(790, y0 + 18, 210, 48);
+        ctx.fillStyle = "#0F172A";
+        ctx.font = "bold 28px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(b.plate, 895, y0 + 44);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "bold 18px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText("東台灣宅配 · 低碳輕型車隊", 34, y0 + 106);
+      });
+      tex.update(false);
+      tex.gammaSpace = true;
+      mat.albedoTexture = tex;
+      mat.metallic = 0.16;
+      mat.roughness = 0.24;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.90;
+      mat.clearCoat.roughness = 0.12;
+      mat.backFaceCulling = true;
+    } else if (spec.procKind === "qilouSign") {
+      const W = 1024;
+      const H = 512;
+      const tex = new DynamicTexture("pbrV2_qilouSignAtlasTex", { width: W, height: H }, s, true);
+      const ctx = tex.getContext() as CanvasRenderingContext2D;
+      const shops: readonly { bg: string; fg: string; border: string; chars: readonly [string, string] }[] = [
+        { bg: "#B91C1C", fg: "#FEF08A", border: "#FCA5A5", chars: ["便", "當"] },
+        { bg: "#1D4ED8", fg: "#FFFFFF", border: "#93C5FD", chars: ["茶", "行"] },
+        { bg: "#15803D", fg: "#FEF9C3", border: "#86EFAC", chars: ["五", "金"] },
+        { bg: "#D97706", fg: "#FFFFFF", border: "#FDE68A", chars: ["藥", "局"] },
+        { bg: "#6D28D9", fg: "#FFFFFF", border: "#DDD6FE", chars: ["早", "餐"] },
+        { bg: "#0E7490", fg: "#FFFFFF", border: "#A5F3FC", chars: ["冷", "飲"] },
+      ];
+      const cw = W / 6;
+      shops.forEach((sh, i) => {
+        const x0 = i * cw;
+        ctx.fillStyle = sh.bg;
+        ctx.fillRect(x0, 0, cw, H);
+        ctx.strokeStyle = sh.border;
+        ctx.lineWidth = 8;
+        ctx.strokeRect(x0 + 8, 8, cw - 16, H - 16);
+        ctx.fillStyle = sh.fg;
+        ctx.font = "bold 112px 'Noto Sans TC','PingFang TC',sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(sh.chars[0], x0 + cw / 2, H * 0.32);
+        ctx.fillText(sh.chars[1], x0 + cw / 2, H * 0.68);
+      });
+      tex.update(false);
+      tex.gammaSpace = true;
+      mat.albedoTexture = tex;
+      mat.emissiveTexture = tex;
+      mat.emissiveColor = new Color3(0.20, 0.20, 0.20);
+      mat.metallic = 0.05;
+      mat.roughness = 0.42;
+      mat.backFaceCulling = true;
+    }
   }
 
   getReadinessAudit(): PbrV2ReadinessAudit {

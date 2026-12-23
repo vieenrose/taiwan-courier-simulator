@@ -130,6 +130,7 @@ import { M8ColdChainNightshiftCraft } from "./m8ColdChainNightshiftCraft.ts";
 import { M9TyphoonDispatchCraft } from "./m9TyphoonDispatchCraft.ts";
 import { M10WebAudioEngine } from "./m10WebAudioEngine.ts";
 import { M10TaitungCorridorCraft } from "./m10TaitungCorridorCraft.ts";
+import { V20Wp3AssetsManager, type CourierAnimName } from "./v20Wp3Assets.ts";
 import {
   enableReceiveShadowsV2,
   placeContactAoQuadV2,
@@ -1832,6 +1833,13 @@ export class CourierManager {
       z: 0,
       parent: cv.root,
       alpha: 0.82,
+    });
+    // WP20.3: Mount sculpted B2C fleet GLBs (T0/T1/T2A/T2B) on top of live vehicle roots (Havok proxies untouched!).
+    void V20Wp3AssetsManager.forScene(this.scene).mountHeroFleet({
+      scooterRoot: this.fleetVisuals.scooter.root,
+      vanRoot: cv.root,
+      box2ARoot: this.fleetVisuals.boxTruck2A.root,
+      reefer2BRoot: this.fleetVisuals.reeferTruck2B.root,
     });
     return this.fleetVisuals;
   }
@@ -4904,6 +4912,47 @@ export class CourierManager {
           audio: this.m10Audio.getState(),
           craft: this.m10Craft?.getAudit() ?? null,
         }),
+      },
+      wp3: {
+        mountHeroFleet: () => {
+          const cv = this.truck.compactVan;
+          const fv = this.ensureFleetVisuals();
+          return V20Wp3AssetsManager.forScene(this.scene).mountHeroFleet({
+            scooterRoot: fv?.scooter.root ?? null,
+            vanRoot: cv?.root ?? null,
+            box2ARoot: fv?.boxTruck2A.root ?? null,
+            reefer2BRoot: fv?.reeferTruck2B.root ?? null,
+          });
+        },
+        stageLineup: (x: number, y: number, z: number, yaw: number) =>
+          V20Wp3AssetsManager.forScene(this.scene).stageFleetLineup(x, y, z, yaw),
+        hideLineup: () => V20Wp3AssetsManager.forScene(this.scene).hideFleetLineup(),
+        stageFoliage: (x: number, y: number, z: number, yaw: number) =>
+          V20Wp3AssetsManager.forScene(this.scene).stageFoliageGrove(x, y, z, yaw, (lx, lz) => {
+            const c = Math.cos(yaw), s = Math.sin(yaw);
+            const wx = x + lx * c + lz * s;
+            const wz = z - lx * s + lz * c;
+            return this.world.getGroundHeight(wx, wz) - y;
+          }),
+        hideFoliage: () => V20Wp3AssetsManager.forScene(this.scene).hideFoliageGrove(),
+        stageTraffic: (x: number, y: number, z: number, yaw: number) =>
+          V20Wp3AssetsManager.forScene(this.scene).ensureTrafficGlbsAt(x, y, z, yaw),
+        stageTrafficOnEdge: (edgeId: string, startFrac: number) => {
+          const edge = this.world.graph.getEdge(edgeId);
+          if (!edge) return Promise.resolve();
+          return V20Wp3AssetsManager.forScene(this.scene).ensureTrafficOnEdge(
+            (s) => {
+              const sp = this.world.graph.sampleEdgeAtS(edge, Math.min(edge.length - 4, Math.max(4, s)));
+              return { x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw, rx: sp.rx, rz: sp.rz };
+            },
+            edge.length * startFrac,
+          );
+        },
+        hideTraffic: () => V20Wp3AssetsManager.forScene(this.scene).hideTrafficShowcase(),
+        playCourierAnim: (name: CourierAnimName) =>
+          V20Wp3AssetsManager.forScene(this.scene).playCourierAnim(name),
+        waitAll: (ms = 25000) => V20Wp3AssetsManager.forScene(this.scene).waitAll(ms),
+        audit: () => V20Wp3AssetsManager.forScene(this.scene).getAudit(),
       },
       m4: {
         setPerspective: (mode: CameraPerspectiveMode) => this.setPerspectiveMode(mode),

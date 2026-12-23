@@ -1,0 +1,442 @@
+/**
+ * WP20.3 — Runtime Integration Manager for Sculpted B2C Fleet (`T0`–`T2B`), AI Traffic,
+ * Rigged Humanoid Courier + Dolly, Sculpted 1P LHD Cockpit & Subtropical Foliage.
+ *
+ * Uses `GlbAssetLibrary` shared `pbrV2_*` singleton rebinding (zero unbound placeholders,
+ * zero CDN fetches, lightweight Havok proxy colliders strictly preserved).
+ */
+
+import {
+  AnimationGroup,
+  Color3,
+  Mesh,
+  MeshBuilder,
+  Scene,
+  TransformNode,
+} from "@babylonjs/core";
+import { GlbAssetLibrary, type GlbInstanceHandle, type ThinPlacement } from "../assets/glbAssetLibrary";
+import { PbrMaterialLibraryV2 } from "../rendering/pbrMaterialLibraryV2";
+import { placeContactAoQuadV2, registerShadowCasterV2 } from "../rendering/pbrLightingV2";
+import { applyWorldBoxUv } from "../rendering/pbrMaterialLibraryV2";
+
+export const WP203_REQUIRED_GLBS = [
+  "fleet_t0_scooter.glb",
+  "fleet_t1_van.glb",
+  "fleet_t2a_box35t.glb",
+  "fleet_t2b_reefer35t.glb",
+  "traffic_sedan.glb",
+  "traffic_suv.glb",
+  "courier_avatar.glb",
+  "courier_dolly.glb",
+  "cockpit_lhd_v2.glb",
+  "foliage_banyan.glb",
+  "foliage_coconut_palm.glb",
+  "foliage_bamboo_clump.glb",
+] as const;
+
+export type CourierAnimName =
+  | "Courier_Idle"
+  | "Courier_Walk"
+  | "Courier_PushDolly"
+  | "Courier_CarryParcel";
+
+export class V20Wp3AssetsManager {
+  readonly scene: Scene;
+  readonly glb: GlbAssetLibrary;
+  readonly handles = new Map<string, GlbInstanceHandle>();
+  readonly pending = new Set<string>();
+  readonly failed = new Map<string, string>();
+  private courierAnims: AnimationGroup[] = [];
+  private activeCourierAnim = "";
+  private lineupRoot: TransformNode | null = null;
+  private foliageRoot: TransformNode | null = null;
+  private trafficShowcaseRoot: TransformNode | null = null;
+  private cockpitGlbHandle: GlbInstanceHandle | null = null;
+  private static readonly byScene = new WeakMap<Scene, V20Wp3AssetsManager>();
+
+  static forScene(scene: Scene): V20Wp3AssetsManager {
+    let m = V20Wp3AssetsManager.byScene.get(scene);
+    if (!m) {
+      m = new V20Wp3AssetsManager(scene);
+      V20Wp3AssetsManager.byScene.set(scene, m);
+    }
+    return m;
+  }
+
+  private constructor(scene: Scene) {
+    this.scene = scene;
+    this.glb = GlbAssetLibrary.forScene(scene);
+  }
+
+  private async mount(
+    key: string,
+    file: string,
+    parent: TransformNode,
+    opts?: {
+      pos?: readonly [number, number, number];
+      rot?: readonly [number, number, number];
+      scale?: readonly [number, number, number];
+      cast?: boolean;
+      doNotInstantiate?: boolean;
+      onLoaded?: (h: GlbInstanceHandle) => void;
+    },
+  ): Promise<GlbInstanceHandle | null> {
+    const existing = this.handles.get(key);
+    if (existing) return existing;
+    if (this.pending.has(key)) return null;
+    this.pending.add(key);
+    try {
+      const h = await this.glb.instantiate(`assets/models-v2/${file}`, {
+        namePrefix: key,
+        parent,
+        position: opts?.pos,
+        rotation: opts?.rot,
+        scaling: opts?.scale,
+        castShadows: opts?.cast ?? true,
+        receiveShadows: true,
+        doNotInstantiate: opts?.doNotInstantiate,
+      });
+      this.pending.delete(key);
+      this.handles.set(key, h);
+      opts?.onLoaded?.(h);
+      return h;
+    } catch (err) {
+      this.pending.delete(key);
+      this.failed.set(key, String(err));
+      console.warn(`[WP20.3] Failed to mount ${file}:`, err);
+      return null;
+    }
+  }
+
+  private async mountThin(
+    key: string,
+    file: string,
+    parent: TransformNode,
+    placements: readonly ThinPlacement[],
+    cast = true,
+  ): Promise<GlbInstanceHandle | null> {
+    const existing = this.handles.get(key);
+    if (existing) return existing;
+    if (this.pending.has(key)) return null;
+    this.pending.add(key);
+    try {
+      const h = await this.glb.instantiateThin(`assets/models-v2/${file}`, {
+        namePrefix: key,
+        parent,
+        placements,
+        castShadows: cast,
+        receiveShadows: true,
+      });
+      this.pending.delete(key);
+      this.handles.set(key, h);
+      return h;
+    } catch (err) {
+      this.pending.delete(key);
+      this.failed.set(key, String(err));
+      console.warn(`[WP20.3] Failed thin mount ${file}:`, err);
+      return null;
+    }
+  }
+
+  /** Replace legacy boxy visual shells on the live hero fleet while keeping Havok proxy colliders & node names! */
+  async mountHeroFleet(targets: {
+    scooterRoot?: TransformNode | null;
+    vanRoot?: TransformNode | null;
+    box2ARoot?: TransformNode | null;
+    reefer2BRoot?: TransformNode | null;
+  }): Promise<void> {
+    const hideBoxyChildren = (root: TransformNode, keepRe: RegExp) => {
+      for (const m of root.getChildMeshes(false)) {
+        if (m.name.startsWith("wp3_") || m.name.startsWith("contactShadow_")) continue;
+        if (keepRe.test(m.name)) continue;
+        m.setEnabled(false);
+        m.isVisible = false;
+      }
+    };
+    const jobs: Promise<unknown>[] = [];
+    if (targets.scooterRoot) {
+      jobs.push(this.mount("wp3_hero_t0", "fleet_t0_scooter.glb", targets.scooterRoot, {
+        onLoaded: () => hideBoxyChildren(targets.scooterRoot!, /parcel|contact/i),
+      }));
+    }
+    if (targets.vanRoot) {
+      jobs.push(this.mount("wp3_hero_t1", "fleet_t1_van.glb", targets.vanRoot, {
+        onLoaded: () => hideBoxyChildren(targets.vanRoot!, /contact/i),
+      }));
+    }
+    if (targets.box2ARoot) {
+      jobs.push(this.mount("wp3_hero_t2a", "fleet_t2a_box35t.glb", targets.box2ARoot, {
+        onLoaded: () => hideBoxyChildren(targets.box2ARoot!, /contact/i),
+      }));
+    }
+    if (targets.reefer2BRoot) {
+      jobs.push(this.mount("wp3_hero_t2b", "fleet_t2b_reefer35t.glb", targets.reefer2BRoot, {
+        onLoaded: () => hideBoxyChildren(targets.reefer2BRoot!, /contact/i),
+      }));
+    }
+    await Promise.all(jobs);
+  }
+
+  /** Mount the rigged humanoid courier (`SKIN` + 4 AnimationGroups) & tubular steel dolly onto OnFootController! */
+  async mountCourierAndDolly(
+    avatarRoot: TransformNode,
+    legacyBodyMesh: Mesh | null,
+    trolleyVisual: TransformNode,
+  ): Promise<void> {
+    await Promise.all([
+      this.mount("wp3_courier_avatar", "courier_avatar.glb", avatarRoot, {
+        doNotInstantiate: true,
+        onLoaded: (h) => {
+          this.courierAnims = h.animationGroups;
+          if (legacyBodyMesh) {
+            legacyBodyMesh.setEnabled(false);
+            legacyBodyMesh.isVisible = false;
+          }
+          this.playCourierAnim("Courier_PushDolly");
+        },
+      }),
+      this.mount("wp3_courier_dolly", "courier_dolly.glb", trolleyVisual, {
+        onLoaded: () => {
+          for (const m of trolleyVisual.getChildMeshes(false)) {
+            if (m.name === "courierActiveTrolleyMesh") {
+              m.setEnabled(false);
+              m.isVisible = false;
+            }
+          }
+        },
+      }),
+    ]);
+  }
+
+  playCourierAnim(name: CourierAnimName): boolean {
+    if (this.courierAnims.length === 0) return false;
+    if (this.activeCourierAnim === name) return true;
+    let found = false;
+    for (const ag of this.courierAnims) {
+      const match = ag.name.includes(name);
+      if (match) {
+        ag.start(true, 1.0);
+        found = true;
+      } else {
+        ag.stop();
+      }
+    }
+    if (found) this.activeCourierAnim = name;
+    return found;
+  }
+
+  /** Mount sculpted beveled 1P LHD cockpit (`cockpit_lhd_v2.glb`) inside M4CockpitRig.cab1pRoot! */
+  async mountCockpit1P(cab1pRoot: TransformNode, legacyMeshesToHide: readonly (Mesh | TransformNode | null)[]): Promise<void> {
+    await this.mount("wp3_cockpit_1p", "cockpit_lhd_v2.glb", cab1pRoot, {
+      cast: false,
+      onLoaded: (h) => {
+        this.cockpitGlbHandle = h;
+        for (const lm of legacyMeshesToHide) {
+          if (!lm) continue;
+          // Hide legacy boxy A-pillars/dash/wheel/wiper meshes while preserving live cluster/GPS/RTT glass!
+          lm.setEnabled(false);
+        }
+      },
+    });
+  }
+
+  getCockpitSteeringWheelNode(): TransformNode | null {
+    if (!this.cockpitGlbHandle) return null;
+    return this.cockpitGlbHandle.root
+      .getChildTransformNodes(false)
+      .find((n) => n.name.includes("steering_wheel_pivot")) ?? null;
+  }
+
+  getCockpitWiperNodes(): { left: TransformNode | null; right: TransformNode | null } {
+    if (!this.cockpitGlbHandle) return { left: null, right: null };
+    const kids = this.cockpitGlbHandle.root.getChildTransformNodes(false);
+    return {
+      left: kids.find((n) => n.name.includes("wiper_l_pivot")) ?? null,
+      right: kids.find((n) => n.name.includes("wiper_r_pivot")) ?? null,
+    };
+  }
+
+  /** Preload AI traffic GLBs & mount rounded sedan/SUV cars sampled directly on a real roadGraph edge! */
+  async ensureTrafficOnEdge(
+    edgeSample: (s: number) => { x: number; y: number; z: number; yaw: number; rx: number; rz: number },
+    startS: number,
+  ): Promise<void> {
+    if (!this.trafficShowcaseRoot) {
+      this.trafficShowcaseRoot = new TransformNode("wp3_trafficShowcaseRoot", this.scene);
+    }
+    this.trafficShowcaseRoot.position.set(0, 0, 0);
+    this.trafficShowcaseRoot.rotation.set(0, 0, 0);
+    const s1 = edgeSample(startS + 16);
+    const s2 = edgeSample(startS + 28);
+    const s3 = edgeSample(startS + 40);
+    const s4 = edgeSample(startS + 52);
+    const lane = 1.95;
+    await Promise.all([
+      this.mountThin("wp3_traffic_sedan", "traffic_sedan.glb", this.trafficShowcaseRoot, [
+        { position: [s1.x + s1.rx * lane, s1.y + 0.04, s1.z + s1.rz * lane], rotationY: s1.yaw, tint: "#E2E8F0" },
+        { position: [s3.x - s3.rx * lane, s3.y + 0.04, s3.z - s3.rz * lane], rotationY: s3.yaw + Math.PI, tint: "#2563EB" },
+      ]),
+      this.mountThin("wp3_traffic_suv", "traffic_suv.glb", this.trafficShowcaseRoot, [
+        { position: [s2.x + s2.rx * lane, s2.y + 0.04, s2.z + s2.rz * lane], rotationY: s2.yaw, tint: "#475569" },
+        { position: [s4.x - s4.rx * lane, s4.y + 0.04, s4.z - s4.rz * lane], rotationY: s4.yaw + Math.PI, tint: "#DC2626" },
+      ]),
+    ]);
+    this.trafficShowcaseRoot.setEnabled(true);
+  }
+
+  /** Backward-compatible fallback wrapper. */
+  async ensureTrafficGlbsAt(x: number, y: number, z: number, yaw: number): Promise<void> {
+    const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    await this.ensureTrafficOnEdge(
+      (s) => ({ x: x + fx * s, y, z: z + fz * s, yaw, rx, rz }),
+      0,
+    );
+  }
+
+  hideTrafficShowcase(): void {
+    this.trafficShowcaseRoot?.setEnabled(false);
+  }
+
+  /** Mount all 3 multi-layer spherical-normal subtropical foliage `.glb` species at a highway/hero overlook! */
+  async stageFoliageGrove(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    sampleGroundLocalY?: (lx: number, lz: number) => number,
+  ): Promise<void> {
+    if (!this.foliageRoot) {
+      this.foliageRoot = new TransformNode("wp3_subtropicalFoliageRoot", this.scene);
+    }
+    this.foliageRoot.position.set(x, y, z);
+    this.foliageRoot.rotation.set(0, yaw, 0);
+    this.foliageRoot.setEnabled(true);
+    const gy = (lx: number, lz: number) => (sampleGroundLocalY ? sampleGroundLocalY(lx, lz) : 0);
+
+    const banyanSpots: ThinPlacement[] = [
+      [-10.5, 16], [-12.0, 34], [11.5, 22], [13.0, 48],
+    ].map(([lx, lz], i) => ({ position: [lx, gy(lx, lz) - 0.15, lz], rotationY: i * 1.4, scaling: [1.0 + (i % 2) * 0.18, 1.0 + (i % 2) * 0.15, 1.0 + (i % 2) * 0.18] }));
+    const palmSpots: ThinPlacement[] = [
+      [8.2, 12], [9.5, 30], [10.0, 42], [-8.5, 26], [8.8, 56],
+    ].map(([lx, lz], i) => ({ position: [lx, gy(lx, lz) - 0.10, lz], rotationY: i * 2.1 }));
+    const bambooSpots: ThinPlacement[] = [
+      [-7.8, 10], [-8.2, 20], [-9.0, 42], [9.0, 16],
+    ].map(([lx, lz], i) => ({ position: [lx, gy(lx, lz) - 0.10, lz], rotationY: i * 1.7 }));
+
+    await Promise.all([
+      this.mountThin("wp3_foliage_banyan", "foliage_banyan.glb", this.foliageRoot, banyanSpots, true),
+      this.mountThin("wp3_foliage_palm", "foliage_coconut_palm.glb", this.foliageRoot, palmSpots, true),
+      this.mountThin("wp3_foliage_bamboo", "foliage_bamboo_clump.glb", this.foliageRoot, bambooSpots, true),
+    ]);
+  }
+
+  hideFoliageGrove(): void {
+    this.foliageRoot?.setEnabled(false);
+  }
+
+  /**
+   * Stage a weathered concrete PBR turntable apron displaying all 4 sculpted B2C fleet classes
+   * (`T0` / `T1` / `T2A` / `T2B`) side-by-side at 35° for `v20-fleet-lineup-pbr-turntable-medium.jpg`!
+   */
+  async stageFleetLineup(x: number, y: number, z: number, yaw: number): Promise<{ x: number; y: number; z: number; yaw: number }> {
+    if (!this.lineupRoot) {
+      const root = new TransformNode("wp3_fleetLineupRoot", this.scene);
+      const pbr = PbrMaterialLibraryV2.forScene(this.scene);
+      pbr.ensureAll();
+      const pad = MeshBuilder.CreateBox("wp3_lineupApron", { width: 20, height: 0.28, depth: 12 }, this.scene);
+      pad.position.set(0, -0.14, 0);
+      applyWorldBoxUv(pad, 4.0);
+      pad.material = pbr.get("pbrV2_concretePier");
+      pad.receiveShadows = true;
+      pad.parent = root;
+      const skirt = MeshBuilder.CreateBox("wp3_lineupSkirt", { width: 20.6, height: 4.0, depth: 12.6 }, this.scene);
+      skirt.position.set(0, -2.28, 0);
+      applyWorldBoxUv(skirt, 4.8);
+      skirt.material = pbr.get("pbrV2_concreteWall");
+      skirt.receiveShadows = true;
+      skirt.parent = root;
+      registerShadowCasterV2(this.scene, skirt);
+      this.lineupRoot = root;
+    }
+    this.lineupRoot.position.set(x, y + 0.35, z);
+    this.lineupRoot.rotation.set(0, yaw, 0);
+    this.lineupRoot.setEnabled(true);
+
+    const rot35 = 0.61; // ~35° 3/4 turntable presentation angle!
+    await Promise.all([
+      this.mount("wp3_lineup_t0", "fleet_t0_scooter.glb", this.lineupRoot, { pos: [-5.6, 0, 0.2], rot: [0, rot35, 0], cast: true }),
+      this.mount("wp3_lineup_t1", "fleet_t1_van.glb", this.lineupRoot, { pos: [-2.6, 0, 0], rot: [0, rot35, 0], cast: true }),
+      this.mount("wp3_lineup_t2a", "fleet_t2a_box35t.glb", this.lineupRoot, { pos: [1.3, 0, -0.2], rot: [0, rot35, 0], cast: false }),
+      this.mount("wp3_lineup_t2b", "fleet_t2b_reefer35t.glb", this.lineupRoot, { pos: [5.4, 0, -0.2], rot: [0, rot35, 0], cast: false }),
+    ]);
+    placeContactAoQuadV2(this.scene, { name: "contactShadow_lineupT0", width: 1.5, depth: 2.3, x: -5.6, y: 0, z: 0.2, parent: this.lineupRoot, rotY: rot35 });
+    placeContactAoQuadV2(this.scene, { name: "contactShadow_lineupT1", width: 2.5, depth: 4.8, x: -2.6, y: 0, z: 0, parent: this.lineupRoot, rotY: rot35 });
+    placeContactAoQuadV2(this.scene, { name: "contactShadow_lineupT2A", width: 2.9, depth: 6.2, x: 1.3, y: 0, z: -0.2, parent: this.lineupRoot, rotY: rot35 });
+    placeContactAoQuadV2(this.scene, { name: "contactShadow_lineupT2B", width: 2.9, depth: 6.2, x: 5.4, y: 0, z: -0.2, parent: this.lineupRoot, rotY: rot35 });
+    return { x, y: y + 0.35, z, yaw };
+  }
+
+  hideFleetLineup(): void {
+    this.lineupRoot?.setEnabled(false);
+  }
+
+  /** Wait until all requested WP20.3 `.glb`s finish mounting. */
+  async waitAll(timeoutMs = 25000): Promise<{ loaded: string[]; pending: string[]; failed: string[] }> {
+    const t0 = performance.now();
+    while (performance.now() - t0 < timeoutMs && this.pending.size > 0) {
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    return {
+      loaded: [...this.handles.keys()],
+      pending: [...this.pending],
+      failed: [...this.failed.keys()],
+    };
+  }
+
+  /** Shared vertical generic Taiwan shop signboard overlay on `m10_qilouStreetRow` (`pbrV2_qilouSignAtlas`, 1 draw!). */
+  buildQilouSignboardRow(parent: TransformNode): Mesh {
+    const existing = parent.getChildMeshes(false).find((m) => m.name === "m10_qr_paintedSigns") as Mesh | undefined;
+    if (existing) return existing;
+    const pbr = PbrMaterialLibraryV2.forScene(this.scene);
+    const mat = pbr.get("pbrV2_qilouSignAtlas");
+    const zs = [-11.5, -6.9, -2.3, 2.3, 6.9, 11.5];
+    const parts: Mesh[] = [];
+    zs.forEach((zc, i) => {
+      const u0 = i / 6 + 0.004;
+      const u1 = (i + 1) / 6 - 0.004;
+      const board = MeshBuilder.CreateBox(`m10_qr_shopSign_${i}`, { width: 0.72, height: 2.38, depth: 0.14 }, this.scene);
+      board.position.set(-0.36, 4.95, zc + 1.98);
+      const uvs = board.getVerticesData("uv");
+      if (uvs) {
+        const out = new Float32Array(uvs.length);
+        for (let k = 0; k < uvs.length; k += 2) {
+          out[k] = u0 + uvs[k]! * (u1 - u0);
+          out[k + 1] = 1 - uvs[k + 1]!;
+        }
+        board.setVerticesData("uv", out);
+      }
+      parts.push(board);
+    });
+    const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
+    merged.name = "m10_qr_paintedSigns";
+    merged.material = mat;
+    merged.parent = parent;
+    merged.isPickable = false;
+    merged.receiveShadows = true;
+    registerShadowCasterV2(this.scene, merged);
+    void Color3;
+    return merged;
+  }
+
+  getAudit() {
+    return {
+      loadedKeys: [...this.handles.keys()].sort(),
+      pendingKeys: [...this.pending],
+      failedEntries: [...this.failed.entries()],
+      courierAnimCount: this.courierAnims.length,
+      courierAnimNames: this.courierAnims.map((a) => a.name),
+      activeCourierAnim: this.activeCourierAnim,
+      cockpitGlbLoaded: Boolean(this.cockpitGlbHandle),
+    };
+  }
+}
