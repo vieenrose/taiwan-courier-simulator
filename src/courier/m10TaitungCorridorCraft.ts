@@ -166,7 +166,7 @@ export class M10TaitungCorridorCraft {
     if (this.signAtlasMat) return this.signAtlasMat;
     const W = 1024;
     const H = 768;
-    const tex = new DynamicTexture("m10_southSignAtlasTex", { width: W, height: H }, this.scene, false);
+    const tex = new DynamicTexture("m10_southSignAtlasTex", { width: W, height: H }, this.scene, true);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
     ctx.clearRect(0, 0, W, H);
 
@@ -194,20 +194,20 @@ export class M10TaitungCorridorCraft {
       ctx.fillStyle = badgeBg;
       ctx.fillRect(x + 14, y + 16, cw - 28, 48);
       ctx.fillStyle = "#FFFFFF";
-      ctx.font = "bold 24px 'Noto Sans TC','PingFang TC',sans-serif";
+      ctx.font = "bold 20px 'Noto Sans TC','PingFang TC',sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(badge, x + cw / 2, y + 40);
+      ctx.fillText(badge, x + cw / 2, y + 40, cw - 36);
 
       // Main zh-TW headline
       ctx.fillStyle = bg === "#F8FAFC" || bg === "#FFF7ED" ? "#0F172A" : "#FFFFFF";
-      ctx.font = "bold 30px 'Noto Sans TC','PingFang TC',sans-serif";
-      ctx.fillText(title, x + cw / 2, y + 124);
+      ctx.font = "bold 24px 'Noto Sans TC','PingFang TC',sans-serif";
+      ctx.fillText(title, x + cw / 2, y + 124, cw - 28);
 
       // Public address / subtitle
       ctx.fillStyle = bg === "#F8FAFC" || bg === "#FFF7ED" ? "#334155" : "#E2E8F0";
-      ctx.font = "600 18px 'Noto Sans TC','PingFang TC',sans-serif";
-      ctx.fillText(sub, x + cw / 2, y + 184);
+      ctx.font = "600 16px 'Noto Sans TC','PingFang TC',sans-serif";
+      ctx.fillText(sub, x + cw / 2, y + 184, cw - 28);
     };
 
     // Row 0 (top in canvas => vTop=1.0)
@@ -228,7 +228,7 @@ export class M10TaitungCorridorCraft {
     drawCard(2, 2, "#0F172A", "#38BDF8", "220V SHORE POWER", "#0369A1", "岸電預冷 220V", "冷凍-18°C / 0kW 怠速隔離");
     drawCard(3, 2, "#1E293B", "#94A3B8", "SOUTH GATEWAY", "#475569", "台東南向轉運聚落", "安全仿冒品牌・無重型拖頭");
 
-    tex.update(false);
+    tex.update(true);
     this.signAtlasTex = tex;
 
     const mat = new StandardMaterial("m10_southSignAtlasMat", this.scene);
@@ -263,9 +263,10 @@ export class M10TaitungCorridorCraft {
   }
 
   /** Build & position Zone 1: `關山` (`山貓宅急送 關山營業所` + `關山米倉與環鎮自行車道`). */
-  stageGuanshanZone(world: World, edgeId = "e_ta9_chishang_guanshan", frac = 0.80): M10ZoneAnchor | null {
-    const a = this.sampleAnchor(world, edgeId, frac, 12.5);
+  stageGuanshanZone(world: World, edgeId = "e_ta9_chishang_guanshan", frac = 0.35): M10ZoneAnchor | null {
+    const a = this.sampleAnchor(world, edgeId, frac, 17.5);
     if (!a) return null;
+    const baseY = a.y + 0.65;
     let anc = this.anchors.get("guanshan");
     if (!anc) {
       const node = new TransformNode("m10_zone_guanshan", this.scene);
@@ -336,23 +337,24 @@ export class M10TaitungCorridorCraft {
       parts.push(beam);
 
       mergeParts(parts, "m10_guanshan_craft", solidMat, node);
-      this.makeSign("m10_gs_signDepot", "guanshan_lynx", 7.8, 2.2, node, 2.4, 6.25, -2.55, Math.PI);
-      this.makeSign("m10_gs_signGranary", "guanshan_rice", 4.6, 1.45, node, -7.2, 4.15, -12.0, Math.PI);
+      this.makeSign("m10_gs_signDepot", "guanshan_lynx", 7.8, 2.2, node, 2.4, 6.25, -2.55, 0);
+      this.makeSign("m10_gs_signGranary", "guanshan_rice", 4.6, 1.45, node, -7.2, 4.15, -12.0, 0);
 
-      anc = { zoneId: "guanshan", node, x: a.x, y: a.y, z: a.z, yaw: a.yaw };
+      anc = { zoneId: "guanshan", node, x: a.x, y: baseY, z: a.z, yaw: a.yaw };
       this.anchors.set("guanshan", anc);
     }
-    anc = { ...anc, x: a.x, y: a.y, z: a.z, yaw: a.yaw };
+    anc = { ...anc, x: a.x, y: baseY, z: a.z, yaw: a.yaw };
     this.anchors.set("guanshan", anc);
-    anc.node.position.set(a.x, a.y, a.z);
+    anc.node.position.set(a.x, baseY, a.z);
     anc.node.rotation.set(0, a.yaw, 0);
     return anc;
   }
 
   /** Build & position Zone 2: `鹿野高台` (tea terraces, 3 tethered vertex-colored hot-air balloons, tea kiosk). */
-  stageLuyeHighlandZone(world: World, edgeId = "e_ta9_guanshan_taitung", frac = 0.42): M10ZoneAnchor | null {
-    const a = this.sampleAnchor(world, edgeId, frac, -14.0);
+  stageLuyeHighlandZone(world: World, edgeId = "e_ta9_guanshan_taitung", frac = 0.30): M10ZoneAnchor | null {
+    const a = this.sampleAnchor(world, edgeId, frac, -21.0);
     if (!a) return null;
+    const baseY = a.y + 3.4;
     let anc = this.anchors.get("luye_highland");
     if (!anc) {
       const node = new TransformNode("m10_zone_luye_highland", this.scene);
@@ -394,7 +396,7 @@ export class M10TaitungCorridorCraft {
       parts.push(deck);
 
       mergeParts(parts, "m10_luye_craft", solidMat, node);
-      this.makeSign("m10_ly_signKiosk", "luye_tea_kiosk", 5.8, 1.85, node, -2.5, 4.35, 4.3, Math.PI);
+      this.makeSign("m10_ly_signKiosk", "luye_tea_kiosk", 5.8, 1.85, node, -2.5, 4.35, 4.3, 0);
 
       // 3 stylized tethered colorful vertex-colored hot-air balloons (+0 extra materials!)
       this.balloonPivots = [];
@@ -442,20 +444,21 @@ export class M10TaitungCorridorCraft {
         this.balloonPivots.push(pivot);
       });
 
-      anc = { zoneId: "luye_highland", node, x: a.x, y: a.y, z: a.z, yaw: a.yaw };
+      anc = { zoneId: "luye_highland", node, x: a.x, y: baseY, z: a.z, yaw: a.yaw };
       this.anchors.set("luye_highland", anc);
     }
-    anc = { ...anc, x: a.x, y: a.y, z: a.z, yaw: a.yaw };
+    anc = { ...anc, x: a.x, y: baseY, z: a.z, yaw: a.yaw };
     this.anchors.set("luye_highland", anc);
-    anc.node.position.set(a.x, a.y, a.z);
+    anc.node.position.set(a.x, baseY, a.z);
     anc.node.rotation.set(0, a.yaw, 0);
     return anc;
   }
 
   /** Build & position Zone 3: `台東市南向轉運聚落` (4-carrier depot cluster + 橘皮智取店 + 鐵道藝術村/鯉魚山). */
-  stageTaitungCityZone(world: World, edgeId = "e_conn_south_taitung", frac = 0.36): M10ZoneAnchor | null {
-    const a = this.sampleAnchor(world, edgeId, frac, 13.5);
+  stageTaitungCityZone(world: World, edgeId = "e_conn_south_taitung", frac = 0.88): M10ZoneAnchor | null {
+    const a = this.sampleAnchor(world, edgeId, frac, 22.0);
     if (!a) return null;
+    const baseY = a.y + 2.4;
     let anc = this.anchors.get("taitung_city_south_hub");
     if (!anc) {
       const node = new TransformNode("m10_zone_taitung_city", this.scene);
@@ -489,7 +492,7 @@ export class M10TaitungCorridorCraft {
         const shutter = vtx(MeshBuilder.CreateBox(`m10_tt_shut_${idx}`, { width: 4.4, height: 3.1, depth: 0.2 }, this.scene), "#94A3B8");
         shutter.position.set(d.x, 1.65, 4.95);
         parts.push(shutter);
-        this.makeSign(`m10_tt_sign_${idx}`, d.sign, 7.2, 2.0, node, d.x, 6.25, 2.6, Math.PI);
+        this.makeSign(`m10_tt_sign_${idx}`, d.sign, 7.2, 2.0, node, d.x, 6.25, 2.6, 0);
       });
 
       // 橘皮智取店 台東傳廣 (台東市傳廣路451號1樓) — outward-swinging cubby doors + painted scooter bay!
@@ -532,23 +535,24 @@ export class M10TaitungCorridorCraft {
       glow.material = emisMat;
       glow.parent = node;
 
-      this.makeSign("m10_tt_signJupi", "taitung_jupi_locker", 7.2, 1.95, node, -12.5, 4.65, -7.3, Math.PI);
-      this.makeSign("m10_tt_signRail", "taitung_rail_village", 6.2, 1.75, node, 11.0, 4.85, -7.3, Math.PI);
+      this.makeSign("m10_tt_signJupi", "taitung_jupi_locker", 7.2, 1.95, node, -12.5, 4.65, -7.3, 0);
+      this.makeSign("m10_tt_signRail", "taitung_rail_village", 6.2, 1.75, node, 11.0, 4.85, -7.3, 0);
 
-      anc = { zoneId: "taitung_city_south_hub", node, x: a.x, y: a.y, z: a.z, yaw: a.yaw };
+      anc = { zoneId: "taitung_city_south_hub", node, x: a.x, y: baseY, z: a.z, yaw: a.yaw };
       this.anchors.set("taitung_city_south_hub", anc);
     }
-    anc = { ...anc, x: a.x, y: a.y, z: a.z, yaw: a.yaw };
+    anc = { ...anc, x: a.x, y: baseY, z: a.z, yaw: a.yaw };
     this.anchors.set("taitung_city_south_hub", anc);
-    anc.node.position.set(a.x, a.y, a.z);
+    anc.node.position.set(a.x, baseY, a.z);
     anc.node.rotation.set(0, a.yaw, 0);
     return anc;
   }
 
   /** Build & position Zone 4: `富岡漁港 (伽藍漁港)` concrete cold-chain pier, ferry & 220V shore-power post. */
-  stageFugangHarborZone(world: World, edgeId = "e_ta11_dulan_fugang", frac = 0.78): M10ZoneAnchor | null {
-    const a = this.sampleAnchor(world, edgeId, frac, -13.0);
+  stageFugangHarborZone(world: World, edgeId = "e_ta11_dulan_fugang", frac = 0.60): M10ZoneAnchor | null {
+    const a = this.sampleAnchor(world, edgeId, frac, 22.0);
     if (!a) return null;
+    const baseY = a.y + 0.65;
     let anc = this.anchors.get("fugang_harbor");
     if (!anc) {
       const node = new TransformNode("m10_zone_fugang_harbor", this.scene);
@@ -630,15 +634,15 @@ export class M10TaitungCorridorCraft {
       led.material = emisMat;
       led.parent = node;
 
-      this.makeSign("m10_fg_signPier", "fugang_pier", 8.6, 2.2, node, 4.8, 6.25, -1.2, Math.PI);
-      this.makeSign("m10_fg_signShore", "fugang_shorepower", 2.4, 0.95, node, -8.6, 2.65, -2.2, Math.PI);
+      this.makeSign("m10_fg_signPier", "fugang_pier", 8.6, 2.2, node, 4.8, 6.25, -1.2, 0);
+      this.makeSign("m10_fg_signShore", "fugang_shorepower", 2.4, 0.95, node, -8.6, 2.65, -2.2, 0);
 
-      anc = { zoneId: "fugang_harbor", node, x: a.x, y: a.y, z: a.z, yaw: a.yaw };
+      anc = { zoneId: "fugang_harbor", node, x: a.x, y: baseY, z: a.z, yaw: a.yaw };
       this.anchors.set("fugang_harbor", anc);
     }
-    anc = { ...anc, x: a.x, y: a.y, z: a.z, yaw: a.yaw };
+    anc = { ...anc, x: a.x, y: baseY, z: a.z, yaw: a.yaw };
     this.anchors.set("fugang_harbor", anc);
-    anc.node.position.set(a.x, a.y, a.z);
+    anc.node.position.set(a.x, baseY, a.z);
     anc.node.rotation.set(0, a.yaw, 0);
     return anc;
   }

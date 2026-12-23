@@ -257,7 +257,7 @@ try {
       visible: window.__tts.courier.m5.getLobbyVisible(),
       legacyHidden: (!ss || getComputedStyle(ss).display === 'none') && (!so || getComputedStyle(so).display === 'none'),
       hasEastOil: lobbyTxt.includes('東油加油站'),
-      hasV2Badge: lobbyTxt.includes('tts.courier.career.v2') || lobbyTxt.includes('tts.courier.career.v3'),
+      hasV2Badge: lobbyTxt.includes('tts.courier.career.v2') || lobbyTxt.includes('tts.courier.career.v3') || lobbyTxt.includes('tts.courier.career.v4'),
       hasOdoBaselineLabel: lobbyTxt.includes('（含車隊移交里程）'),
     };
   })()`);

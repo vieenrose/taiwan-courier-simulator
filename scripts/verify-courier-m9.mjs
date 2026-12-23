@@ -234,7 +234,7 @@ try {
       hasTab: txt.includes('颱風救災特派'),
       hasAlert: txt.includes('海上陸上颱風警報'),
       hasT0Lockout: !!lockBadge && txt.includes('T0 機車風力 > 7級安全鎖定'),
-      hasV3Footer: txt.includes('tts.courier.career.v3'),
+      hasV3Footer: txt.includes('tts.courier.career.v4') || txt.includes('tts.courier.career.v3'),
       singleRowTabs,
       ctaSingleLine,
       waveButtons,
