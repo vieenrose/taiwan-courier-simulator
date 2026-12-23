@@ -11,6 +11,14 @@ import { getCargoThumbCacheStats, warmCargoThumbnails } from "./ui/cargoThumbnai
 import { HARDWARE_SCALING, QUALITY } from "./quality";
 import { AssetManager } from "./engine/assetManager";
 import { createRenderPipeline } from "./engine/renderPipeline";
+import {
+  getPbrLightingV2Diagnostics,
+  getShadowCasterCountV2,
+  initPbrLightingV2,
+  syncPbrLightingV2Atmosphere,
+} from "./rendering/pbrLightingV2";
+import { PbrMaterialLibraryV2 } from "./rendering/pbrMaterialLibraryV2";
+import { GlbAssetLibrary } from "./assets/glbAssetLibrary";
 import { CameraRig, ETS2_CAMERA_BY_DIGIT, type CabSeatConfig } from "./engine/cameraRig";
 import { MirrorSystem, type HudMirrorMode } from "./truck/mirrorSystem";
 import type { TrailerVariant } from "./truck/trailerVariants";
@@ -48,6 +56,11 @@ async function init(): Promise<void> {
   // before World/TerrainField construction (never decodes PNG via canvas/Image).
   const gisAssetsPromise = Promise.all([preloadPhase16GisAssets(), loadWp2GeoJsonAssets()]);
   const renderPipeline = await createRenderPipeline(scene, cameraRig.camera, assetManager);
+  // WP20.1: Activate v2.0 PBR lighting, 3-cascade soft directional shadows, SSAO2, ACES & 1K WebP PBR library.
+  initPbrLightingV2(scene, renderPipeline);
+  const pbrLibV2 = PbrMaterialLibraryV2.forScene(scene);
+  pbrLibV2.ensureAll();
+  const glbLibV2 = GlbAssetLibrary.forScene(scene);
 
   const havok = await initHavok(scene);
   await gisAssetsPromise;
@@ -337,6 +350,7 @@ async function init(): Promise<void> {
       courier.setHudVisible(true);
       courier.stepFrame(rawDt, keys, cameraRig.camera as never, cameraRig.hasOverride());
     }
+    syncPbrLightingV2Atmosphere(scene, renderPipeline);
 
     fpsFrames++;
     fpsTimer += rawDt;
@@ -486,6 +500,15 @@ async function init(): Promise<void> {
     toggleRain: () => session.toggleRain(),
     setShadowsEnabled: (v: boolean) => renderPipeline.setShadowsEnabled(v),
     getShadowDiagnostics: () => renderPipeline.getShadowDiagnostics(),
+    // WP20.1 PBR v2 & GLB asset diagnostics
+    pbrV2Audit: () => pbrLibV2.getReadinessAudit(),
+    waitPbrV2Ready: (ms = 15000) => pbrLibV2.waitUntilReady(ms),
+    lightingV2Audit: () => ({
+      ...getPbrLightingV2Diagnostics(scene),
+      shadowCasterCount: getShadowCasterCountV2(scene),
+      environmentIntensity: Number(scene.environmentIntensity.toFixed(3)),
+    }),
+    glbV2Audit: () => glbLibV2.getAudit(),
     // Phase-8 live render scale / mirror / shadow / traffic / 90 km/h limiter hooks
     setRenderScale: (v: number) => session.setRenderScale(v),
     setMirrorResolution: (v: number) => session.setMirrorResolution(v),

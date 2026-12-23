@@ -372,9 +372,9 @@ export class FleetVisualManager {
     this.fleetLiveryMat = new StandardMaterial("fleet_liveryMat", scene);
     this.fleetLiveryMat.diffuseTexture = this.fleetLiveryTex;
     this.fleetLiveryMat.emissiveTexture = this.fleetLiveryTex;
-    this.fleetLiveryMat.emissiveColor = new Color3(0.42, 0.42, 0.42);
-    this.fleetLiveryMat.specularColor = new Color3(0.28, 0.28, 0.30);
-    this.fleetLiveryMat.specularPower = 44;
+    this.fleetLiveryMat.emissiveColor = new Color3(0.24, 0.24, 0.24);
+    this.fleetLiveryMat.specularColor = new Color3(0.68, 0.72, 0.78);
+    this.fleetLiveryMat.specularPower = 88;
 
     this.scooter = this.buildTier0Scooter(parent);
     this.boxTruck2A = this.buildTier2Truck(parent, "TIER_2A_BOX_3T5", "wind_grid");

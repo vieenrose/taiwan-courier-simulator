@@ -419,8 +419,8 @@ export async function createRenderPipeline(
   // Phase 14 gate: trim CSM to 19 active casters (hero 7 + global thin 9 + 3 nearest statics)
   // so the 2-cascade pass reclaims ~10 shadow draws without losing hero/tree/pole shadows.
   const shadowManager = new ShadowCasterManager(csm, {
-    cullRadius: IS_HIGH ? 225 : 185,
-    maxActiveCasters: IS_HIGH ? 19 : 18,
+    cullRadius: IS_HIGH ? 185 : 145,
+    maxActiveCasters: IS_HIGH ? 40 : 28,
   });
 
   // Post-processing: ACES Filmic + subtle Bloom + 3D Subtropical Color Grading LUT + FXAA (Medium/High); SSAO2 (High)

@@ -411,31 +411,31 @@ export function buildCompactVanVisual(
   const liveryMat = new StandardMaterial("compactVan_liveryMat", scene);
   liveryMat.diffuseTexture = liveryTex;
   liveryMat.emissiveTexture = liveryTex;
-  liveryMat.emissiveColor = new Color3(0.40, 0.40, 0.40);
-  liveryMat.specularColor = new Color3(0.32, 0.32, 0.35);
-  liveryMat.specularPower = 48;
-  liveryMat.ambientColor = new Color3(0.55, 0.55, 0.55);
+  liveryMat.emissiveColor = new Color3(0.24, 0.24, 0.24);
+  liveryMat.specularColor = new Color3(0.72, 0.75, 0.80);
+  liveryMat.specularPower = 96;
+  liveryMat.ambientColor = new Color3(0.42, 0.42, 0.44);
   liveryMat.backFaceCulling = true;
 
   const trimMat = new StandardMaterial("compactVan_trimMat", scene);
   trimMat.diffuseColor = Color3.White();
-  trimMat.emissiveColor = new Color3(0.20, 0.20, 0.20);
-  trimMat.specularColor = new Color3(0.26, 0.26, 0.28);
-  trimMat.specularPower = 36;
-  trimMat.ambientColor = new Color3(0.45, 0.45, 0.45);
+  trimMat.emissiveColor = new Color3(0.10, 0.10, 0.11);
+  trimMat.specularColor = new Color3(0.42, 0.43, 0.46);
+  trimMat.specularPower = 56;
+  trimMat.ambientColor = new Color3(0.32, 0.32, 0.34);
 
-  // Translucent Fresnel glass showing dark cab interior + crisp sky-tint reflection!
+  // Reflective automotive glass showing dark cab interior + crisp sky-horizon Fresnel!
   const glassMat = new StandardMaterial("compactVan_glassMat", scene);
-  glassMat.diffuseColor = new Color3(0.14, 0.22, 0.30);
-  glassMat.specularColor = new Color3(0.98, 0.99, 1.0);
-  glassMat.specularPower = 128;
-  glassMat.alpha = 0.46;
-  glassMat.emissiveColor = new Color3(0.12, 0.19, 0.28);
+  glassMat.diffuseColor = new Color3(0.08, 0.14, 0.22);
+  glassMat.specularColor = new Color3(1.0, 1.0, 1.0);
+  glassMat.specularPower = 192;
+  glassMat.alpha = 0.56;
+  glassMat.emissiveColor = new Color3(0.10, 0.17, 0.26);
   glassMat.emissiveFresnelParameters = new FresnelParameters();
-  glassMat.emissiveFresnelParameters.bias = 0.28;
-  glassMat.emissiveFresnelParameters.power = 2.2;
-  glassMat.emissiveFresnelParameters.leftColor = new Color3(0.58, 0.74, 0.90);
-  glassMat.emissiveFresnelParameters.rightColor = new Color3(0.06, 0.10, 0.16);
+  glassMat.emissiveFresnelParameters.bias = 0.32;
+  glassMat.emissiveFresnelParameters.power = 2.0;
+  glassMat.emissiveFresnelParameters.leftColor = new Color3(0.70, 0.84, 0.98);
+  glassMat.emissiveFresnelParameters.rightColor = new Color3(0.04, 0.08, 0.14);
   glassMat.backFaceCulling = false;
 
   const lampMat = new StandardMaterial("compactVan_lampMat", scene);

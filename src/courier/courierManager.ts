@@ -131,6 +131,11 @@ import { M9TyphoonDispatchCraft } from "./m9TyphoonDispatchCraft.ts";
 import { M10WebAudioEngine } from "./m10WebAudioEngine.ts";
 import { M10TaitungCorridorCraft } from "./m10TaitungCorridorCraft.ts";
 import {
+  enableReceiveShadowsV2,
+  placeContactAoQuadV2,
+  registerShadowCasterV2,
+} from "../rendering/pbrLightingV2";
+import {
   CAREER_STORAGE_KEY_V4,
   type AudioBusId,
   type AudioBusSettings,
@@ -1806,6 +1811,22 @@ export class CourierManager {
       blinkMat,
       brakeMat,
       cartonMat,
+    });
+    // WP20.1: Register hero T1 compact van & T0/T2A/T2B fleet meshes as real-time shadow casters + grounded AO!
+    registerShadowCasterV2(this.scene, cv.root);
+    enableReceiveShadowsV2(cv.root);
+    registerShadowCasterV2(this.scene, this.fleetVisuals.scooter.root);
+    registerShadowCasterV2(this.scene, this.fleetVisuals.boxTruck2A.root);
+    registerShadowCasterV2(this.scene, this.fleetVisuals.reeferTruck2B.root);
+    placeContactAoQuadV2(this.scene, {
+      name: "contactShadow_heroCompactVanV2",
+      width: 2.35,
+      depth: 4.85,
+      x: 0,
+      y: 0.0,
+      z: 0,
+      parent: cv.root,
+      alpha: 0.82,
     });
     return this.fleetVisuals;
   }
@@ -4801,6 +4822,7 @@ export class CourierManager {
           this.world.chunkStreamer.refreshKeepoutFoliage?.(x, z);
         },
         craftAudit: () => this.m10Craft?.getAudit() ?? null,
+        waitForLockerGlb: (ms = 15000) => this.ensureM10Craft()?.waitForLockerGlb(ms) ?? Promise.resolve(false),
         setShorePower: (connected: boolean) => {
           this.m10ShorePowerConnected = connected;
           if (connected) this.m10Audio.triggerCue("shore_power_plug");

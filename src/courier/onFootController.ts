@@ -22,6 +22,10 @@ import {
   Vector3,
 } from "@babylonjs/core";
 import {
+  placeContactAoQuadV2,
+  registerShadowCasterV2,
+} from "../rendering/pbrLightingV2";
+import {
   COURIER_CAPSULE_SPEC,
   calculateCarryEncumbrance,
   computeActiveCameraRigOffsets,
@@ -206,7 +210,19 @@ export class OnFootController {
     mergedBody.material = this.vestMat;
     mergedBody.parent = this.avatarRoot;
     mergedBody.isPickable = false;
+    mergedBody.receiveShadows = true;
     this.avatarBodyMesh = mergedBody;
+    registerShadowCasterV2(scene, mergedBody);
+    placeContactAoQuadV2(scene, {
+      name: "contactShadow_courierAvatar",
+      width: 0.92,
+      depth: 0.92,
+      x: 0,
+      y: 0.0,
+      z: 0,
+      parent: this.avatarRoot,
+      alpha: 0.80,
+    });
 
     // Carry anchor in front of torso — strictly first-person only when holding parcels!
     this.carryAnchor = new TransformNode("courierCarryAnchor", scene);
