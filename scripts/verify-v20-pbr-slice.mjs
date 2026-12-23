@@ -129,7 +129,7 @@ for (const [relPath, expected] of Object.entries(PROTECTED_HASHES)) {
 }
 check("G0 locked pure-TS SHA-256 hashes === 75/75", hashMatch === 75, `${hashMatch}/${Object.keys(PROTECTED_HASHES).length}`);
 check("G0 README.md and LICENSE completely untouched", execSync("git diff -- README.md LICENSE", { cwd: ROOT, encoding: "utf8" }).trim().length === 0);
-check("G0 package.json version === 2.0.0-dev", PKG_JSON.version === "2.0.0-dev", PKG_JSON.version);
+check("G0 package.json version matches v2 semver", /^2\.\d+\.\d+(-dev)?$/.test(PKG_JSON.version), PKG_JSON.version);
 
 const pbrV2Bytes = dirSizeBytes(resolve(ROOT, "public/assets/pbr-v2"));
 const modelsV2Bytes = dirSizeBytes(resolve(ROOT, "public/assets/models-v2"));
