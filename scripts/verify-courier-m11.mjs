@@ -150,7 +150,7 @@ for (const [relPath, expected] of Object.entries(M11_TEST_HASH)) {
 const m11Files = readdirSync(resolve(ROOT, "src/courier/m11")).filter((f) => f.endsWith(".ts")).sort();
 check("G0 exact 7 .ts files in src/courier/m11 (no index.ts)", m11Files.length === 7 && !m11Files.includes("index.ts"), m11Files.join(","));
 check("G0 README.md and LICENSE untouched", execSync("git diff -- README.md LICENSE", { cwd: ROOT, encoding: "utf8" }).trim().length === 0);
-check("G0 package.json version === 2.1.0-dev", PKG_JSON.version === "2.1.0-dev", PKG_JSON.version);
+check("G0 package.json version === 2.1.0(-dev)?", /^2\.1\.0(-dev)?$/.test(PKG_JSON.version), PKG_JSON.version);
 
 const pbrV2Bytes = dirSizeBytes(resolve(ROOT, "public/assets/pbr-v2"));
 const modelsV2Bytes = dirSizeBytes(resolve(ROOT, "public/assets/models-v2"));
@@ -364,7 +364,7 @@ try {
     const overflow = tabs.some((b) => b.getBoundingClientRect().right > b.parentElement.getBoundingClientRect().right + 2);
     return {
       visible: Boolean(el && getComputedStyle(el).display !== 'none'),
-      hasV21: raw.toLowerCase().includes('v2.1-dev') || txt.toLowerCase().includes('v2.1-dev'),
+      hasV21: /v2\.1(\.0|-dev)/i.test(raw) || /v2\.1(\.0|-dev)/i.test(txt),
       hasV5: raw.includes('tts.courier.career.v5'),
       singleRow,
       tabCount: tabs.length,
@@ -375,7 +375,7 @@ try {
     };
   })()`);
   console.log("INFO lobbyCheck:", JSON.stringify(lobbyCheck));
-  check("G3 Lobby visible with v2.1-dev eyebrow", lobbyCheck.visible && lobbyCheck.hasV21, JSON.stringify({ visible: lobbyCheck.visible, hasV21: lobbyCheck.hasV21 }));
+  check("G3 Lobby visible with v2.1.0/v2.1-dev eyebrow", lobbyCheck.visible && lobbyCheck.hasV21, JSON.stringify({ visible: lobbyCheck.visible, hasV21: lobbyCheck.hasV21 }));
   check("G3 Lobby footer displays tts.courier.career.v5", lobbyCheck.hasV5);
   check("G3 Lobby tabs single-row non-wrapping no overflow", lobbyCheck.singleRow && !lobbyCheck.overflow, `tabs=${lobbyCheck.tabCount} single=${lobbyCheck.singleRow} ov=${lobbyCheck.overflow}`);
   check("G3 Lobby South-Link daily & haptics cards visible", lobbyCheck.dailyCard && lobbyCheck.hapticsCard);

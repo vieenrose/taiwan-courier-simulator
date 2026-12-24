@@ -1,20 +1,33 @@
-# Taiwan Courier Simulator (台灣宅配模擬器) — v2.0.0
+# Taiwan Courier Simulator (台灣宅配模擬器) — v2.1.0
 
-> **Status: `v2.0.0` Gold Master — 3D Modeling & PBR Rendering Overhaul** — Carbon Uncurved Commercial PBR 10-Rule Visual Gate **`2.10 → 8.29 / 10` PASS** (`10/10` rules PASS, `40/40` cells `≥ 8.0`, min `8.1`, stills `8.12 – 8.44`) · **`20/20`** live beveled/sculpted `.glb` assets · **10** 1K WebP PBR material sets · **`347d`** (`≤ 380d`) / **`94m`** (`≤ 95m`) / RTT **`8`** (`darkPct: 0`) / **`17.83 MB`** (`≤ 19.5 MB`) · **`811/811`** unit tests · **`74/74`** PBR verify checks · **`75/75`** locked SHA-256 modules · `0` CDN/404/console errors · `heavyCoeRigCount === 0` · `0` real corporate trademarks.
+> **Status: `v2.1.0` Gold Master — South-Link Highway PBR, Gamepad Haptics, 90s Replay/Photo Mode & Daily Seeds** — Carbon Uncurved Commercial PBR 10-Rule Visual Gate **`8.33 / 10` PASS** (`+0.04` vs `v2.0.0` `8.29 / 10`, `10/10` rules PASS, `40/40` cells `≥ 8.0`, min `8.0`, stills `8.26 – 8.44`) · **`349d`** (`≤ 380d`) / **`93m`** (`≤ 95m`, `m11Mat=1`, `m11Light=0`) / RTT **`8`** (`darkPct: 0`) / **`17.83 MB`** (`≤ 19.5 MB`) · **`909/909`** unit tests (`192` repo + `717` M1–M11) · **`172/172`** M11 verify · **`74/74`** v2.0 PBR verify · **`82/82`** locked SHA-256 modules · `0` CDN/404/console errors · `heavyCoeRigCount === 0` · `0` real corporate trademarks.
 
-An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Complete the **M1–M10 East-Taiwan Courier Arc** across Hualien–Taitung corridors on real **MOI 20 m DTM** terrain and **OpenStreetMap** coastline/road geometry: **`v1.0.0`** (M1–M6 Core Loop / 4-Tier Fleet / 1P Immersion) → **`v1.1.0`** (M7–M8 Mountain Crossings & Cold-Chain Night-Shift) → **`v1.2.0`** (M9 Typhoon Dispatch) → **`v1.3.0`** (M10 Procedural WebAudio/Foley & Taitung Southern Extension) → **`v2.0.0`** (3D Modeling & PBR Rendering Overhaul).
+An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Complete the **M1–M11 East-Taiwan Courier Arc** across Hualien–Taitung and South-Link corridors on real **MOI 20 m DTM** terrain and **OpenStreetMap** coastline/road geometry: **`v1.0.0`** (M1–M6 Core Loop / 4-Tier Fleet / 1P Immersion) → **`v1.1.0`** (M7–M8 Mountain Crossings & Cold-Chain Night-Shift) → **`v1.2.0`** (M9 Typhoon Dispatch) → **`v1.3.0`** (M10 Procedural WebAudio/Foley & Taitung Southern Extension) → **`v2.0.0`** (3D Modeling & PBR Rendering Overhaul) → **`v2.1.0`** (South-Link Highway PBR, DualSense/Xbox Gamepad Haptics, 90s Replay & 5-Preset Photo Mode, FNV-1a Daily Dispatch Seeds & Career `v5`).
 
 Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://github.com/vieenrose/taiwan-courier-simulator)
 
-![台東市 South Gateway 4-carrier depot wide shot in v2.0.0 PBR overhaul](docs/screenshots/v20-taitung-south-gateway-4carrier-wide.jpg)
+![金崙高架橋 3,150 m curved Pacific viaduct in v2.1.0 South-Link PBR Gold Master](docs/screenshots/m11-jinlun-viaduct-ocean-curve-pbr.jpg)
 
-## Carbon Gate Scorecard (`v2.0.0` Gold Master)
+## Carbon Gate Scorecard (`v2.1.0` Gold Master)
 
 - **Gate Result:** **`PASS` (Carbon Uncurved Commercial PBR 10-Rule Visual Gate)**
-- **Commercial PBR Visual Score:** **`2.10 → 8.29 / 10`** — `10/10` rules PASS, `40/40` cells `≥ 8.0` (min `8.1`), stills `8.12 – 8.44`
-- **Geometry & Asset Pipeline:** **`20/20`** live beveled/sculpted `.glb` assets + **10** 1K WebP PBR material sets (`30` maps) + `meshopt_decoder.js`
-- **Runtime Telemetry:** Peak **`347d`** (`≤ 380d`), **`94m`** (`≤ 95m`), RTT **`8`** (`darkPct: 0`), payload **`17.83 MB`** (`≤ 19.5 MB`), `0` CDN/404/console errors
-- **Regression & Integrity:** **`811/811`** unit tests, **`74/74`** PBR verify checks, **`75/75`** locked `src/courier/m1..m10/*.ts` SHA-256 hashes unchanged, `heavyCoeRigCount === 0`, `0` real corporate trademarks
+- **Commercial PBR Visual Score:** **`8.33 / 10`** (`+0.04` vs `v2.0.0` `8.29 / 10`) — `10/10` rules PASS, `40/40` cells `≥ 8.0` (min `8.0`), stills `8.26 – 8.44`
+- **M11 South-Link & Interaction Stack:** full PBR **`台9線南迴公路`** corridor (Taimali Depot & Pacific Crossing, Jinlun `3,150 m` curved viaduct, Dawu Harbor `220V` cold-chain shore-power, Caopu `4,617 m` Tunnel) + DualSense/Xbox gamepad haptics + 90s replay & 5-preset photo mode + FNV-1a daily dispatch seeds & `tts.courier.career.v5` balanced ledger (`差異 NT$ 0`)
+- **Runtime Telemetry:** Peak **`349d`** (`≤ 380d`), **`93m`** (`≤ 95m`, **`m11Mat=1`**, **`m11Light=0`**), RTT **`8`** (`darkPct: 0`), payload **`17.83 MB`** (`≤ 19.5 MB`), `0` CDN/404/console errors
+- **Regression & Integrity:** **`909/909`** unit tests (`192` repo + `717` M1–M11), **`172/172`** M11 verify, **`74/74`** v2.0 PBR verify, **`82/82`** locked `src/courier/m1..m11/*.ts` SHA-256 hashes unchanged, `heavyCoeRigCount === 0`, `0` real corporate trademarks
+
+## v2.1.0 Showcase — South-Link Highway PBR, Gamepad Haptics, 90s Replay & 5-Preset Photo Mode (`8/8` Gold Master Stills)
+
+| | |
+|:---:|:---:|
+| ![Dispatch Lobby South-Link tab with daily seed and haptics cards](docs/screenshots/m11-lobby-southlink-daily-haptics.jpg) | ![太麻里 Depot and Pacific crossing PBR daylight](docs/screenshots/m11-taimali-depot-pacific-crossing-pbr.jpg) |
+| **Dispatch Lobby — `南迴＆每日` South-Link Tab** — single-row 9-tab layout, FNV-1a daily seed card (`#` seed hex, corridor, tier & gold par), DualSense/Xbox haptics calibration card & `tts.courier.career.v5` footer | **`太麻里` Depot & Pacific Crossing (`台9線`)** — `山貓宅急送 太麻里營業所` relay, railway crossing, daylily hillside & Pacific coastal vista in full PBR |
+| ![金崙高架橋 3,150 m curved ocean viaduct PBR](docs/screenshots/m11-jinlun-viaduct-ocean-curve-pbr.jpg) | ![大武漁港 cold-chain pier and 220V shore-power PBR](docs/screenshots/m11-dawu-harbor-coldchain-shorepower-pbr.jpg) |
+| **`金崙高架橋` `3,150 m` Curved Ocean Viaduct** — coastal box-girder piers, wind parapets, `45 m` expansion-joint rhythm (`70` joints) & Pacific ocean curve | **`大武漁港` Cold-Chain Pier & `220V` Shore-Power** — `台灣海鷗通 大武漁港冷鏈點`, tetrapod breakwater, shore-power cable & `T2B` dual-zone `-18.0 / +3.5°C` (`0.00 L/h` diesel isolation) |
+| ![草埔森永隧道 4,617 m portal PBR](docs/screenshots/m11-caopu-tunnel-4617m-portal-pbr.jpg) | ![台9線 1P beveled cockpit inside Caopu Tunnel with haptics](docs/screenshots/m11-ta9-1p-cockpit-tunnel-haptics-macro.jpg) |
+| **`草埔森永隧道` `4,617 m` Tunnel Portal (`台9線`)** — MOTC portal hood, `請開頭燈 · 速限 70` gantry, jet fans, `0`-light LED strips & `0.91` tunnel reverb | **`台9線` 1P Cockpit in Caopu Tunnel (Macro)** — beveled LHD cockpit, live RTT wing mirror (`darkPct: 0`, RTT `8`), downhill haptics telemetry, `T1` `D3 @ 58 km/h` & parked wipers |
+| ![90s Replay and 5-preset Photo Mode postcard at Jinlun Viaduct](docs/screenshots/m11-photo-mode-replay-postcard-pbr.jpg) | ![Career v5 South-Link daily settlement double-entry ledger](docs/screenshots/m11-southlink-settlement-v5-daily-ledger.jpg) |
+| **90s Replay + 5-Preset Photo Mode (`drone_panorama`)** — `180`-frame ring buffer (`0.5 s`), scrub interpolation, HUD toggle, FNV-1a postcard stamp & `台9線南迴公路` watermark | **`tts.courier.career.v5` South-Link Settlement Ledger** — daily challenge, Caopu tunnel compliance, acoustic comfort & shore-power bonuses reconciled as balanced double-entry (`差異 NT$ 0`) |
 
 ## v2.0.0 Showcase — 3D Modeling & PBR Rendering Overhaul (`8/8` Gold Master Stills)
 
@@ -41,6 +54,27 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 | **M8 `成功漁港` Dusk Loading** — `T2B` dual-zone `全速強冷` reefer apron under harbor sodium glow | **M8 `東大門夜市` On-Foot Unload** — door-open heat-ingress timer & synced `-16.8 / +5.4°C` |
 
 ## Key Features
+
+### v2.1.0 — South-Link Highway PBR, Gamepad Haptics, 90s Replay/Photo Mode & Daily Seeds (M11)
+- **Carbon Uncurved Commercial PBR 10-Rule Visual Gate (`8.33 / 10` PASS, `+0.04` vs `v2.0.0`):** `10/10` rules PASS, `40/40` cells `≥ 8.0` (min `8.0`), all 8 Gold Master stills scored **`8.26 – 8.44`**.
+- **Full PBR `台9線南迴公路` South-Link Corridor (`420 m` Zone LOD Culling, `≤ 7.2%` Grade Cap):**
+  - **`太麻里` Taimali Depot & Pacific Crossing:** `山貓宅急送 太麻里營業所` (`泰和村北橋81號`), `東華郵務 太麻里支局`, coastal railway crossing, Pacific ocean vista & daylily hillside.
+  - **`金崙高架橋` Jinlun `3,150 m` Curved Viaduct:** coastal box-girder piers, wind parapets and `70` expansion joints at `45 m` spacing driving speed-scaled haptic thumps.
+  - **`大武漁港` Dawu Harbor `220V` Cold-Chain Shore-Power:** `台灣海鷗通 大武漁港冷鏈點`, tetrapod breakwater, shore-power bollard isolating diesel idle (`0.00 L/h`) for `T2B` dual-zone `-18.0 / +3.5°C` standby.
+  - **`草埔森永隧道` Caopu `4,617 m` Tunnel:** MOTC portal hood, `請開頭燈 · 速限 70` gantry, jet fans, `0`-light LED strips, `0.91` tunnel reverb wet & headlight mandate enforcement.
+  - **4 South-Link Dispatch Waves & 6 Daily Corridors:** contract banners `委託：… · 承運：…`, `T1`/`T2A`/`T2B` tier rules and safe-parody carriers only.
+- **DualSense / Xbox Gamepad Haptics (`4` Channels, `5` Foley Cues):**
+  - Dual-rumble low/high frequency plus adaptive-trigger left/right channels, `dualsense` vs `xbox_standard` capability profiles and `16 ms` rate limiting.
+  - `4`-tier RPM harmonic profiles, Jinlun expansion-joint thumps, monsoon hydroplaning, crosswind buffeting, downhill exhaust-brake resonance and `T2B` shore-power idle isolation, plus `pda_scan`, `locker_clunk`, `blinker_tick`, `shore_power_plug` and `brake_squeal` Foley cues.
+  - Live `#courierHapticsPill` HUD telemetry and lobby calibration card (`啟用中` / intensity `%`).
+- **90s Replay + 5-Preset Photo Mode:**
+  - `180`-frame ring buffer (`90 s` at `0.5 s` steps) with shortest-arc yaw wrap and keyframe-snapped headlights/zone.
+  - `5` photo camera presets (`追焦英雄視角`, `太平洋海岸低角度追拍`, `草埔隧道引導線構圖`, `金崙高架空拍全景`, `駕駛艙儀表細節特寫`) within `35 – 75°` FOV bounds, free-orbit adjustments, hide-HUD toggle and deterministic FNV-1a postcard stamp with `台灣宅配模擬器 · 台9線南迴公路` watermark.
+- **FNV-1a Daily Dispatch Seeds & `tts.courier.career.v5`:**
+  - Strict `YYYY-MM-DD` validation (including leap years), RFC-verified 32-bit FNV-1a seed determinism across 6 East-Taiwan corridors, `gold`/`silver`/`bronze`/`completed` medals and best-record tie-breaking by fastest time.
+  - Lossless `v1`–`v4 → v5` migration with FNV-1a checksum recovery, persisting `hapticsSettings`, `unlockedSouthLinkDepots`, `southLinkWavesCompleted`, `dailyChallengeBestRecords` and `photoGalleryCount`.
+  - Balanced double-entry South-Link settlement ledger: daily challenge, Caopu tunnel compliance, acoustic comfort and shore-power isolation bonuses posted with **`discrepancy === 0` (`差異 NT$ 0`)**.
+- **Lean Runtime Budget & Non-Destructive Integrity:** Peak **`349d`** (`≤ 380d`), **`93m`** (`≤ 95m`, `m11Mat=1`, `m11Light=0`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `0` CDN/404/console errors, while preserving **`82/82`** locked `src/courier/m1..m11/*.ts` SHA-256 hashes unchanged.
 
 ### v2.0.0 — 3D Modeling & PBR Rendering Overhaul
 - **Carbon Uncurved Commercial PBR 10-Rule Visual Gate (`2.10 → 8.29 / 10` PASS):** `10/10` rules PASS, `40/40` cells `≥ 8.0` (min `8.1`), all 8 Gold Master stills scored **`8.12 – 8.44`**.
@@ -92,7 +126,7 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 - **Light-Duty Fleet & On-Foot Loop (`heavyCoeRigCount === 0`):** `T0` `125cc` scooter, `T1` compact van, `T2A` `3.5t` dry box truck, and `T2B` dual-zone reefer with curb parking, hazards, hydraulic tail-lift/roll-cage handling, PDA scanning, COD cash change, smart lockers, guard lobbies, 2-call absent-recipient redirects, and return pickups.
 - **East-Taiwan World & Safe-Parody Brands:** Real East-Taiwan `營業所` depots, **`東油加油站 / EAST OIL`** pit-stop maintenance & 3 fleet upgrades, safe-parody carriers (**`山貓宅急送`**, **`竹風快運`**, **`東榮貨運`**, **`台灣海鷗通`**, **`橘皮智取店`**, **`東華郵務`** — `0` real corporate trademarks), `單線雙向施工號誌管制`, `測速照相` enforcement, 9-car IDM-lite traffic AI, 1P LHD cockpits with 30 Hz wing-mirror RTT, and procedural WebAudio cues.
 
-## East-Taiwan Courier Progression (M1–M10)
+## East-Taiwan Courier Progression (M1–M11)
 
 | Milestone | Release | Focus | Visual / Eng (Carbon) | Status |
 |---|---|---|---|---|
@@ -106,17 +140,19 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 | **M8** | **`v1.1.0`** | Cold-Chain & Night-Shift (`T2B` dual-zone ODE, door ingress, 4 night waves, `v2`) | **`9.6 / 9.9`** | Gold Master |
 | **M9** | **`v1.2.0`** | Typhoon Dispatch (material reclamation, `預警性封閉`, crosswind/hydroplane, relief, `v3`) | **`9.7 / 9.9`** (`9.95` raw) | Gold Master |
 | **M10** | `v1.3.0` | Procedural WebAudio/Foley & Taitung Southern Extension (`7-bus` synth, `關山`/`鹿野高台`/`台東市`/`富岡漁港`, `v4`) | **`9.8 / 9.9`** (`9.95` raw) | Gold Master |
-| **v2.0** | **`v2.0.0`** | **3D Modeling & PBR Rendering Overhaul** (`20/20` `.glb` assets, 10 1K WebP PBR sets, CSM/SSAO2/HDR IBL/ACES, Fresnel water) | **Commercial PBR `2.10 → 8.29 / 10`** | **Gold Master** |
+| **v2.0** | **`v2.0.0`** | **3D Modeling & PBR Rendering Overhaul** (`20/20` `.glb` assets, 10 1K WebP PBR sets, CSM/SSAO2/HDR IBL/ACES, Fresnel water) | **Commercial PBR `2.10 → 8.29 / 10`** | Gold Master |
+| **M11** | **`v2.1.0`** | **South-Link Highway PBR, Gamepad Haptics, 90s Replay/Photo & Daily Seeds** (`台9線南迴公路` 4 zones, DualSense/Xbox haptics, 5 photo presets, FNV-1a daily, `v5`) | **Commercial PBR `8.33 / 10`** (`+0.04`) | **Gold Master** |
 
 ## Integrity & Verification Table
 
 | Check | Result | Details |
 |---|---|---|
-| **Carbon Commercial PBR 10-Rule Gate** | **`8.29 / 10` PASS** | Uncurved `2.10 → 8.29 / 10`, `10/10` rules PASS, `40/40` cells `≥ 8.0` (min `8.1`), stills `8.12 – 8.44` |
+| **Carbon Commercial PBR 10-Rule Gate** | **`8.33 / 10` PASS** | `+0.04` vs `v2.0.0` `8.29 / 10`, `10/10` rules PASS, `40/40` cells `≥ 8.0` (min `8.0`), stills `8.26 – 8.44` |
+| **M11 South-Link PBR & Haptics E2E** | **`172 / 172` PASS** | `node scripts/verify-courier-m11.mjs` · **`349d`** (`≤ 380d`), **`93m`** (`≤ 95m`, `m11Mat=1`, `m11Light=0`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `0` CDN/404/console errors |
 | **v2.0.0 PBR Slice E2E** | **`74 / 74` PASS** | `node scripts/verify-v20-pbr-slice.mjs` · **`347d`** (`≤ 380d`), **`94m`** (`≤ 95m`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `20/20` live GLBs, `0` CDN/404/console errors |
-| **Locked SHA-256 Modules** | **`75 / 75` exact** | `68` WP16+M1–M9 + `7` M10 (`src/courier/m1..m10/*.ts` unchanged) |
-| **Unit Test Suite (`npm test`)** | **`811 / 811` PASS** | `192` repo (`tests/*.test.ts`) + `619` courier (`test/courierM1..M10.test.mjs`) |
-| **M10–M7 Regression E2E** | **All PASS** | `m10 133/133` · `m9 124/124` · `m8 108/108` · `m7 97/97` |
+| **Locked SHA-256 Modules** | **`82 / 82` exact** | `75` M1–M10 + `7` M11 (`src/courier/m1..m11/*.ts` unchanged) |
+| **Unit Test Suite (`npm test`)** | **`909 / 909` PASS** | `192` repo (`tests/*.test.ts`) + `717` courier (`test/courierM1..M11.test.mjs`) |
+| **M11–M7 Regression E2E** | **All PASS** | `m11 172/172` · `m10 133/133` · `m9 124/124` · `m8 108/108` · `m7 97/97` |
 | **M6–M1 & Portal Regression Gates** | **All PASS** | `m6 76/76` · `m5 58/58` · `m4 48/48` · `m3 39/39` · `m2 35/35` · `m1 29/29` · `verify-phase16-portal.mjs failures=0` |
 | **Brand & Fleet Safety** | **Verified** | Safe-parody brands only (`山貓宅急送`, `竹風快運`, `東榮貨運`, `台灣海鷗通`, `橘皮智取店`, `東華郵務`, `東油加油站 / EAST OIL`), `heavyCoeRigCount === 0`, `0` real corporate trademarks |
 
@@ -128,8 +164,9 @@ Requires Node.js and a WebGL2-capable browser.
 npm install
 npm run dev                           # http://127.0.0.1:5173/ (add ?autostart=1 to bypass lobby)
 npm run build                         # tsc --noEmit && vite build
-npm test                              # 811/811 unit tests (192 repo + 619 courier M1–M10)
-node scripts/verify-v20-pbr-slice.mjs # 74/74 live Chromium v2.0.0 PBR overhaul E2E + 75/75 SHA-256 lock check
+npm test                              # 909/909 unit tests (192 repo + 717 courier M1–M11)
+node scripts/verify-courier-m11.mjs   # 172/172 live Chromium M11 South-Link PBR, haptics, replay/photo & daily seed E2E
+node scripts/verify-v20-pbr-slice.mjs # 74/74 live Chromium v2.0.0 PBR overhaul E2E + 82/82 SHA-256 lock check
 node scripts/verify-courier-m10.mjs   # 133/133 live Chromium M10 E2E
 ```
 
@@ -169,6 +206,8 @@ src/
     m8/      Dual-zone thermal ODE, compressor fuel/grade load, door ingress timer, night-shift catalog & excursion ledger
     m9/      Typhoon timeline, corridor closure graph, rockfall detour planner, crosswind/hydroplane physics, relief dispatch & v3 hazard ledger
     m10/     7-bus procedural WebAudio/Foley synth, Taitung southern topology/landmarks, southern missions & v4 acoustic ledger
+    m11/     South-Link topology, landmarks/depots, DualSense/Xbox haptics solver, 90s replay & photo director, daily seeds & career v5 ledger
+    m11*.ts  South-Link corridor PBR craft, haptics adapter & replay/photo runtime
     v20*.ts  v2.0.0 beveled street curbs/gutters/storm-drain edge kit & WP3 sculpted asset overlay
   geo/       MOI 20 m DTM loader/sampler, mip pyramid, OSM highway compiler & corridor profile solver
   world/     Terrain tiers, road prisms, cut-and-cover portal, ocean, paddies, traffic, POIs & road graph
@@ -181,10 +220,10 @@ public/
     models-v2/ 20 beveled/sculpted .glb assets (arch, fleet, courier, 1P cockpit, cliffs, foliage)
     pbr-v2/    10 1K WebP PBR material sets (30 albedo/normal/ORM maps)
     decoders/  meshopt_decoder.js
-test/        Courier M1–M10 unit test suites (node --experimental-strip-types --test)
+test/        Courier M1–M11 unit test suites (node --experimental-strip-types --test)
 tests/       Repository unit test suites (tsx --test)
-scripts/     Asset builders & headless Chromium CDP verification harnesses (verify-v20-pbr-slice.mjs, verify-courier-m1..m10.mjs)
-docs/        Screenshots (v20-*.jpg Gold Master stills + retained m6..m10-*.jpg showcase stills) and design notes
+scripts/     Asset builders & headless Chromium CDP verification harnesses (verify-v20-pbr-slice.mjs, verify-courier-m1..m11.mjs)
+docs/        Screenshots (m11-*.jpg & v20-*.jpg Gold Master stills + retained m6..m10-*.jpg showcase stills) and design notes
 data/        GIS attribution notes (data/ATTRIBUTION.md)
 ```
 
