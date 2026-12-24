@@ -1049,6 +1049,119 @@ async function initCrucible400Mode(): Promise<void> {
       }
     }
 
+    // M12.4 (+0m): Populate sculpted coastal hills, Beat 3 oncoming traffic, Beat 4 ferry, and Beat 5 harbor depot using existing v2.0/v2.1 GLBs.
+    try {
+      const [{ SceneLoader }, { CRUCIBLE_CENTERLINE_ANCHORS, DOCK_BAY_POSE }] = await Promise.all([
+        import("@babylonjs/core/Loading/sceneLoader"),
+        import("./courier/m12/crucible400Scoring"),
+      ]);
+      const sampleCenter = (stationM: number) => {
+        const anchors = CRUCIBLE_CENTERLINE_ANCHORS;
+        const s = Math.max(0, Math.min(400, stationM));
+        let idx = 0;
+        for (let i = 0; i < anchors.length - 1; i++) {
+          if (s >= anchors[i].stationM && s <= anchors[i + 1].stationM) { idx = i; break; }
+          if (s > anchors[i + 1].stationM) idx = i;
+        }
+        const a = anchors[idx]!;
+        const b = anchors[Math.min(anchors.length - 1, idx + 1)]!;
+        const span = Math.max(0.001, b.stationM - a.stationM);
+        const t = Math.max(0, Math.min(1, (s - a.stationM) / span));
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const len = Math.max(0.001, Math.hypot(dx, dz));
+        return { x: a.x + dx * t, y: a.y + (b.y - a.y) * t, z: a.z + dz * t, dx: dx / len, dz: dz / len };
+      };
+      const loadGlb = async (file: string) => {
+        try {
+          const res = await SceneLoader.ImportMeshAsync("", "./assets/models-v2/", file, scene);
+          return res.meshes.filter((m) => m.name !== "__root__");
+        } catch {
+          return [];
+        }
+      };
+      const foliageAlphaMat = pbrLib.get("pbrV2_foliageAlpha");
+      const foliageBarkMat = pbrLib.get("pbrV2_foliageBark");
+      const placeCopy = (protos: typeof scene.meshes, name: string, x: number, y: number, z: number, yaw: number, scale: number, rebindFoliage = false) => {
+        if (protos.length === 0) return;
+        const parent = new TransformNode(name, scene);
+        parent.position.set(x, y, z);
+        parent.rotation.set(0, yaw, 0);
+        parent.scaling.setAll(scale);
+        for (const p of protos) {
+          const c = p.clone(`${name}_${p.name}`, parent);
+          if (c) {
+            c.setEnabled(true);
+            c.isVisible = true;
+            if (rebindFoliage) {
+              if (/leaf|canopy|frond|foliage|alpha|crown/i.test(p.name)) {
+                c.material = foliageAlphaMat;
+              } else if (/trunk|bark|stem|branch|culm/i.test(p.name)) {
+                c.material = foliageBarkMat;
+              }
+            }
+          }
+        }
+      };
+      const [banyans, palms, bamboos, cliffs, sedans, ferries, piers] = await Promise.all([
+        loadGlb("foliage_banyan.glb"),
+        loadGlb("foliage_coconut_palm.glb"),
+        loadGlb("foliage_bamboo_clump.glb"),
+        loadGlb("taroko_cliff_face.glb"),
+        loadGlb("traffic_sedan.glb"),
+        loadGlb("fugang_island_ferry.glb"),
+        loadGlb("fugang_coldchain_pier.glb"),
+      ]);
+      // Hide raw imported roots after cloning.
+      for (const group of [banyans, palms, bamboos, cliffs, sedans, ferries, piers]) {
+        for (const m of group) { m.setEnabled(false); }
+      }
+      // Scatter foliage & rock outcrops along the coastal hill (Beats 1-3).
+      for (let i = 0; i < 14; i++) {
+        const s = 12 + i * 17.5;
+        const smp = sampleCenter(s);
+        const nx = smp.dz, nz = -smp.dx;
+        const lat = 7.5 + (i % 3) * 5.2;
+        const hillY = smp.y + 0.6 + (i % 3) * 2.1;
+        placeCopy(banyans, `m12_banyan_${i}`, smp.x + nx * lat, hillY, smp.z + nz * lat, i * 1.1, 0.9 + (i % 3) * 0.22, true);
+      }
+      for (let i = 0; i < 10; i++) {
+        const s = 18 + i * 24;
+        const smp = sampleCenter(s);
+        const nx = smp.dz, nz = -smp.dx;
+        const lat = 10.5 + (i % 2) * 6.5;
+        placeCopy(palms, `m12_palm_${i}`, smp.x + nx * lat, smp.y + 1.4 + (i % 2) * 2.2, smp.z + nz * lat, i * 0.9, 1.0 + (i % 2) * 0.18, true);
+      }
+      for (let i = 0; i < 8; i++) {
+        const s = 26 + i * 28;
+        const smp = sampleCenter(s);
+        const nx = smp.dz, nz = -smp.dx;
+        placeCopy(bamboos, `m12_bamboo_${i}`, smp.x + nx * 6.8, smp.y + 0.2, smp.z + nz * 6.8, i * 0.7, 0.95, true);
+      }
+      for (let i = 0; i < 5; i++) {
+        const s = 34 + i * 44;
+        const smp = sampleCenter(s);
+        const nx = smp.dz, nz = -smp.dx;
+        placeCopy(cliffs, `m12_cliff_${i}`, smp.x + nx * 16.5, smp.y - 0.5, smp.z + nz * 16.5, Math.atan2(smp.dx, smp.dz), 1.15);
+      }
+      // Beat 3 oncoming traffic sedan in opposite lane approaching the wet hairpin.
+      {
+        const smp = sampleCenter(228);
+        const yaw = Math.atan2(smp.dx, smp.dz) + Math.PI;
+        placeCopy(sedans, "m12_beat3_oncoming_sedan", smp.x - smp.dz * 1.45, smp.y + 0.02, smp.z + smp.dx * 1.45, yaw, 1.0);
+      }
+      // Beat 4/5 moored island ferry & coldchain pier.
+      {
+        const bYaw = DOCK_BAY_POSE.yawRad;
+        const fx = Math.sin(bYaw), fz = Math.cos(bYaw);
+        const rx = fz, rz = -fx;
+        const b4 = sampleCenter(302);
+        placeCopy(ferries, "m12_beat4_ferry", b4.x - b4.dz * 16.0, -3.25, b4.z + b4.dx * 16.0, Math.atan2(b4.dx, b4.dz) + 0.12, 1.0);
+        placeCopy(piers, "m12_beat5_pier", DOCK_BAY_POSE.x + rx * 9.5 + fx * 10.5, DOCK_BAY_POSE.y, DOCK_BAY_POSE.z + rz * 9.5 + fz * 10.5, bYaw + Math.PI * 0.5, 0.9);
+      }
+    } catch {
+      // Optional visual enrichment — never fail Crucible boot.
+    }
+
     courierHud = new CourierHud({
       onToggleHazard: () => {},
       onToggleDoor: () => {},

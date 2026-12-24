@@ -714,13 +714,13 @@ export class Crucible400Controller {
     bind('crucible_gravel_left', 'pbrV2_gravelShoulder');
     bind('crucible_coastal_cliff', 'pbrV2_grassSlope');
     bind('crucible_road_edge_lines', 'pbrV2_concreteWall');
-    bind('crucible_road_centerline', 'pbrV2_qilouSignAtlas');
+    bind('crucible_road_centerline', 'pbrV2_vertexPaint');
     bind('crucible_pacific_harbor_water', 'pbrV2_harborWaterFresnel');
     bind('crucible_wbeam_guardrail_batch', 'pbrV2_weatheredSteel');
     bind('crucible_beveled_curb_batch', 'pbrV2_concreteWall');
     bind('crucible_viaduct_piers_batch', 'pbrV2_concretePier');
     bind('crucible_expansion_joints_batch', 'pbrV2_brushedMetal');
-    bind('crucible_diegetic_emissive_guides', 'pbrV2_weatheredSteel');
+    bind('crucible_diegetic_emissive_guides', 'pbrV2_vertexPaint');
     bind('crucible_qilou_colonnade_batch', 'pbrV2_buildingFacade');
     bind('crucible_qilou_parody_signs_batch', 'pbrV2_qilouSignAtlas');
     bind('crucible_beat5_dock_apron', 'pbrV2_concretePier');
@@ -910,23 +910,46 @@ export class Crucible400Controller {
     waterPlane.parent = this.rootNode;
     this.registerCorridorMesh(waterPlane, false);
 
-    // Crisp road edge lines (left & right).
-    const edgeLineProto = CreateBox('crucible_road_edge_lines', { width: 0.14, height: 0.025, depth: 5.4 }, this.scene);
+    // Crisp road edge lines (left & right) + double-yellow centerline pitched along road slope.
+    const edgeLineProto = CreateBox('crucible_road_edge_lines', { width: 0.14, height: 0.025, depth: 5.8 }, this.scene);
     edgeLineProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
     edgeLineProto.parent = this.rootNode;
-    for (let s = 4; s <= 338; s += 5.2) {
+    const centerLineProto = CreateBox('crucible_road_centerline', { width: 0.11, height: 0.028, depth: 5.8 }, this.scene);
+    {
+      const posData = centerLineProto.getVerticesData(VertexBuffer.PositionKind);
+      if (posData) {
+        const cols = new Float32Array((posData.length / 3) * 4);
+        for (let i = 0; i < cols.length; i += 4) {
+          cols[i] = 0.92;     // R (#EAB308)
+          cols[i + 1] = 0.70; // G
+          cols[i + 2] = 0.03; // B
+          cols[i + 3] = 1.0;  // A
+        }
+        centerLineProto.setVerticesData(VertexBuffer.ColorKind, cols);
+      }
+    }
+    centerLineProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexPaint');
+    centerLineProto.parent = this.rootNode;
+    for (let s = 4; s <= 338; s += 5.0) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
-      this.appendThinInstance(edgeLineProto, smp.x - smp.dz * (halfW - 0.24), smp.y + 0.014, smp.z + smp.dx * (halfW - 0.24), bYaw, 1, 1, 1);
-      this.appendThinInstance(edgeLineProto, smp.x + smp.dz * (halfW - 0.24), smp.y + 0.014, smp.z - smp.dx * (halfW - 0.24), bYaw, 1, 1, 1);
+      this.appendThinInstance(edgeLineProto, smp.x - smp.dz * (halfW - 0.24), smp.y + 0.014, smp.z + smp.dx * (halfW - 0.24), bYaw, 1, 1, 1, smp.gradePitchRad);
+      this.appendThinInstance(edgeLineProto, smp.x + smp.dz * (halfW - 0.24), smp.y + 0.014, smp.z - smp.dx * (halfW - 0.24), bYaw, 1, 1, 1, smp.gradePitchRad);
+      if (s < BEAT_RANGES_M[3][0] || s > BEAT_RANGES_M[3][1]) {
+        this.appendThinInstance(centerLineProto, smp.x - smp.dz * 0.11, smp.y + 0.016, smp.z + smp.dx * 0.11, bYaw, 1, 1, 1, smp.gradePitchRad);
+        this.appendThinInstance(centerLineProto, smp.x + smp.dz * 0.11, smp.y + 0.016, smp.z - smp.dx * 0.11, bYaw, 1, 1, 1, smp.gradePitchRad);
+      }
     }
     edgeLineProto.thinInstanceBufferUpdated("matrix");
     edgeLineProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(edgeLineProto, false);
+    centerLineProto.thinInstanceBufferUpdated("matrix");
+    centerLineProto.thinInstanceRefreshBoundingInfo(false);
+    this.registerCorridorMesh(centerLineProto, false);
 
-    // Continuous galvanized steel W-beam guardrail + grounded posts (no disconnected floating blocks).
-    const railProto = CreateBox('crucible_wbeam_guardrail_batch', { width: 0.16, height: 0.42, depth: 6.4 }, this.scene);
+    // Continuous sloped galvanized steel W-beam guardrail + grounded posts (ZERO stair-stepping!).
+    const railProto = CreateBox('crucible_wbeam_guardrail_batch', { width: 0.16, height: 0.38, depth: 6.6 }, this.scene);
     railProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
     railProto.parent = this.rootNode;
     for (let s = 4; s <= 258; s += 6) {
@@ -935,16 +958,16 @@ export class Crucible400Controller {
       const bYaw = Math.atan2(smp.dx, smp.dz);
       const rx = smp.x - smp.dz * (halfW + 0.35);
       const rz = smp.z + smp.dx * (halfW + 0.35);
-      // Continuous horizontal W-beam ribbon
-      this.appendThinInstance(railProto, rx, smp.y + 0.62, rz, bYaw, 1, 1, 1);
-      // Grounded vertical post
-      this.appendThinInstance(railProto, rx, smp.y + 0.32, rz, bYaw, 0.9, 1.55, 0.04);
+      // Continuous horizontal W-beam ribbon pitched along road grade
+      this.appendThinInstance(railProto, rx, smp.y + 0.62, rz, bYaw, 1, 1, 1, smp.gradePitchRad);
+      // Grounded vertical post (remains upright)
+      this.appendThinInstance(railProto, rx, smp.y + 0.32, rz, bYaw, 0.9, 1.65, 0.04, 0);
     }
     railProto.thinInstanceBufferUpdated("matrix");
     railProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(railProto, true);
 
-    const curbProto = CreateBox('crucible_beveled_curb_batch', { width: 0.36, height: 0.21, depth: 5.2 }, this.scene);
+    const curbProto = CreateBox('crucible_beveled_curb_batch', { width: 0.36, height: 0.21, depth: 5.5 }, this.scene);
     curbProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
     curbProto.metadata = { obstacleHeightM: 0.21, isBeveledCurb: true };
     curbProto.parent = this.rootNode;
@@ -952,10 +975,10 @@ export class Crucible400Controller {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
-      this.appendThinInstance(curbProto, smp.x + smp.dz * (halfW + 0.16), smp.y + 0.105, smp.z - smp.dx * (halfW + 0.16), bYaw, 1, 1, 1);
+      this.appendThinInstance(curbProto, smp.x + smp.dz * (halfW + 0.16), smp.y + 0.105, smp.z - smp.dx * (halfW + 0.16), bYaw, 1, 1, 1, smp.gradePitchRad);
       // Open seaward harbor pier curb in Beat 4 (replaces the old left-side tile prison wall).
       if (s >= BEAT_RANGES_M[3][0] && s <= BEAT_RANGES_M[3][1]) {
-        this.appendThinInstance(curbProto, smp.x - smp.dz * (halfW + 0.18), smp.y + 0.105, smp.z + smp.dx * (halfW + 0.18), bYaw, 1, 1, 1);
+        this.appendThinInstance(curbProto, smp.x - smp.dz * (halfW + 0.18), smp.y + 0.105, smp.z + smp.dx * (halfW + 0.18), bYaw, 1, 1, 1, smp.gradePitchRad);
       }
     }
     curbProto.thinInstanceBufferUpdated("matrix");
@@ -988,9 +1011,22 @@ export class Crucible400Controller {
     jointProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(jointProto, false);
 
-    // Beat 3 curve chevron signposts: dark weathered steel backing + posts (NO blank glowing white slabs!).
+    // Beat 3 curve chevron signposts: amber-yellow #F59E0B sign faces (NO blank black boxes or white slabs!).
     const chevronProto = CreateBox('crucible_diegetic_emissive_guides', { width: 0.68, height: 0.82, depth: 0.08 }, this.scene);
-    chevronProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
+    {
+      const posData = chevronProto.getVerticesData(VertexBuffer.PositionKind);
+      if (posData) {
+        const cols = new Float32Array((posData.length / 3) * 4);
+        for (let i = 0; i < cols.length; i += 4) {
+          cols[i] = 0.96;     // R (#F59E0B amber-yellow Taiwan chevron)
+          cols[i + 1] = 0.62; // G
+          cols[i + 2] = 0.04; // B
+          cols[i + 3] = 1.0;  // A
+        }
+        chevronProto.setVerticesData(VertexBuffer.ColorKind, cols);
+      }
+    }
+    chevronProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexPaint');
     chevronProto.parent = this.rootNode;
     for (let s = BEAT_RANGES_M[2][0] + 6; s <= BEAT_RANGES_M[2][1] - 4; s += 9) {
       const smp = sampleCrucibleCenterlineAtStation(s);
@@ -1053,14 +1089,14 @@ export class Crucible400Controller {
     qilouProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(qilouProto, true);
 
-    const signProto = CreateBox('crucible_qilou_parody_signs_batch', { width: 0.24, height: 1.45, depth: 2.1 }, this.scene);
+    const signProto = CreateBox('crucible_qilou_parody_signs_batch', { width: 0.65, height: 1.85, depth: 0.16 }, this.scene);
     signProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_qilouSignAtlas');
     signProto.parent = this.rootNode;
     for (let s = BEAT_RANGES_M[3][0] + 8; s <= BEAT_RANGES_M[3][1] - 8; s += 11) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
-      this.appendThinInstance(signProto, smp.x + smp.dz * (halfW + 0.62), smp.y + 4.15, smp.z - smp.dx * (halfW + 0.62), bYaw, 1, 1, 1);
+      this.appendThinInstance(signProto, smp.x + smp.dz * (halfW + 0.52), smp.y + 3.85, smp.z - smp.dx * (halfW + 0.52), bYaw, 1, 1, 1);
     }
     signProto.thinInstanceBufferUpdated("matrix");
     signProto.thinInstanceRefreshBoundingInfo(false);
@@ -1082,22 +1118,23 @@ export class Crucible400Controller {
     seawallSkirt.parent = this.rootNode;
     this.registerCorridorMesh(seawallSkirt, false);
 
-    const breakwater = CreateBox('crucible_beat5_breakwater', { width: 6.5, height: 3.6, depth: 64 }, this.scene);
-    breakwater.position.set(DOCK_BAY_POSE.x - bayRightX * 26.0 + bayFwdX * 14.0, -2.0, DOCK_BAY_POSE.z - bayRightZ * 26.0 + bayFwdZ * 14.0);
+    const breakwater = CreateBox('crucible_beat5_breakwater', { width: 6.5, height: 7.2, depth: 68 }, this.scene);
+    breakwater.position.set(DOCK_BAY_POSE.x - bayRightX * 26.0 + bayFwdX * 14.0, -3.2, DOCK_BAY_POSE.z - bayRightZ * 26.0 + bayFwdZ * 14.0);
     breakwater.rotation.y = bayYawBabylon + 0.18;
     breakwater.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
     breakwater.parent = this.rootNode;
     this.registerCorridorMesh(breakwater, false);
 
+    // Offset Beat 5 depot bay off Beat 4's sightline so it never dead-ends Beat 4 as a dark bunker.
     const dockBayWall = CreateBox('crucible_beat5_carrier_depot_dock', { width: 7.4, height: 4.6, depth: 3.2 }, this.scene);
-    dockBayWall.position.set(DOCK_BAY_POSE.x - bayFwdX * 3.1, DOCK_BAY_POSE.y + 2.3, DOCK_BAY_POSE.z - bayFwdZ * 3.1);
+    dockBayWall.position.set(DOCK_BAY_POSE.x + bayRightX * 6.8 - bayFwdX * 6.2, DOCK_BAY_POSE.y + 2.3, DOCK_BAY_POSE.z + bayRightZ * 6.8 - bayFwdZ * 6.2);
     dockBayWall.rotation.y = bayYawBabylon;
     dockBayWall.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
     dockBayWall.parent = this.rootNode;
     this.registerCorridorMesh(dockBayWall, true);
 
     const canopyMesh = CreateBox('crucible_beat5_dock_canopy', { width: 9.2, height: 0.3, depth: 7.2 }, this.scene);
-    canopyMesh.position.set(DOCK_BAY_POSE.x - bayFwdX * 0.6, DOCK_BAY_POSE.y + 4.65, DOCK_BAY_POSE.z - bayFwdZ * 0.6);
+    canopyMesh.position.set(DOCK_BAY_POSE.x + bayRightX * 6.8 - bayFwdX * 3.8, DOCK_BAY_POSE.y + 4.65, DOCK_BAY_POSE.z + bayRightZ * 6.8 - bayFwdZ * 3.8);
     canopyMesh.rotation.y = bayYawBabylon;
     canopyMesh.material = resolveLivePbrSingleton(this.scene, 'pbrV2_corrugatedRoof');
     canopyMesh.parent = this.rootNode;
@@ -1120,9 +1157,9 @@ export class Crucible400Controller {
     }
   }
 
-  private appendThinInstance(mesh: Mesh, x: number, y: number, z: number, yawRad: number, sx: number, sy: number, sz: number): void {
+  private appendThinInstance(mesh: Mesh, x: number, y: number, z: number, yawRad: number, sx: number, sy: number, sz: number, pitchRad = 0): void {
     SCRATCH_SCALE.set(sx, sy, sz);
-    Quaternion.RotationYawPitchRollToRef(yawRad, 0, 0, SCRATCH_ROT);
+    Quaternion.RotationYawPitchRollToRef(yawRad, -pitchRad, 0, SCRATCH_ROT);
     SCRATCH_POS.set(x, y, z);
     Matrix.ComposeToRef(SCRATCH_SCALE, SCRATCH_ROT, SCRATCH_POS, SCRATCH_MAT);
     mesh.thinInstanceAdd(SCRATCH_MAT, false);
