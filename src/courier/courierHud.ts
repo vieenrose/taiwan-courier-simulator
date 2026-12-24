@@ -203,6 +203,8 @@ export interface CourierHudSnapshot {
     readonly isSilent: boolean;
     readonly rumbleEvents: number;
   } | null;
+  /** M11.2 Hide gameplay HUD overlays cleanly while Photo Mode / 90s Replay is active. */
+  readonly photoReplayActive?: boolean;
 }
 
 export interface CourierHudCallbacks {
@@ -419,6 +421,20 @@ export class CourierHud {
   render(s: CourierHudSnapshot): void {
     if (!this.visible) return;
     const modalOpen = s.settlement !== null || s.settlementOverride !== null;
+    if (s.photoReplayActive) {
+      this.manifestEl.style.display = "none";
+      this.parkingBannerEl.style.display = "none";
+      this.navPillEl.style.display = "none";
+      this.mountainPillEl.style.display = "none";
+      this.coldChainPillEl.style.display = "none";
+      this.typhoonPillEl.style.display = "none";
+      this.audioPillEl.style.display = "none";
+      this.hapticsPillEl.style.display = "none";
+      this.drivingPillEl.style.display = "none";
+      this.promptEl.style.display = "none";
+      this.pdaEl.style.display = "none";
+      return;
+    }
 
     // 1. Multi-stop manifest
     const activeStop = s.stops[s.activeStopIndex];

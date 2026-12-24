@@ -1243,9 +1243,7 @@ export class CourierManager {
     };
     const nextTier = wave.allowedTiers[0] ?? "T1";
     this.setFleetTier(tierMap[nextTier]);
-    if (wave.coldChainConstraint) {
-      this.m8ColdChainHudEnabled = true;
-    }
+    this.m8ColdChainHudEnabled = Boolean(wave.coldChainConstraint);
     this.m10Craft?.hideAll();
     this.ensureM11Craft();
     this.m11Haptics.triggerCue(wave.coldChainConstraint ? "shore_power_plug" : "pda_scan");
@@ -2416,13 +2414,20 @@ export class CourierManager {
       const m10Y = this.m10Craft.getApronSurfaceY(x, z);
       if (m10Y !== null) top = Math.max(top, m10Y);
     }
+    if (this.m11Active && this.m11Craft) {
+      const m11Y = this.m11Craft.getApronSurfaceY(x, z);
+      if (m11Y !== null) top = Math.max(top, m11Y);
+    }
     return top;
   }
 
+  private hudVisibleState = false;
+
   setHudVisible(v: boolean): void {
+    const changed = this.hudVisibleState !== v;
+    this.hudVisibleState = v;
     this.hud.setVisible(v);
-    if (v) {
-      this.dismissLobby();
+    if (v && changed) {
       this.renderHud();
       this.syncLobbyUi();
     }
@@ -2656,7 +2661,9 @@ export class CourierManager {
     const modalOpenLevel = this.settlement !== null || this.settlementOverride !== null;
     if (modalOpenLevel || Math.abs(this.truck.speed) < 0.2) {
       const apronY = this.getSurfaceHeightAt(this.truck.x, this.truck.z);
-      let onApron = this.m10Active && this.m10Craft ? this.m10Craft.getApronSurfaceY(this.truck.x, this.truck.z) !== null : false;
+      let onApron =
+        (this.m10Active && this.m10Craft ? this.m10Craft.getApronSurfaceY(this.truck.x, this.truck.z) !== null : false) ||
+        (this.m11Active && this.m11Craft ? this.m11Craft.getApronSurfaceY(this.truck.x, this.truck.z) !== null : false);
       for (const st of this.stops) {
         if (Math.abs(this.truck.x - st.position.x) <= 7.2 && Math.abs(this.truck.z - st.position.z) <= 7.2) {
           onApron = true;
@@ -2924,6 +2931,18 @@ export class CourierManager {
           : wk === "light_rain" || this.surfaceCondition !== "dry"
             ? 0.72
             : 0;
+      // M11.2: Use activeLandmarkDeck height immediately before 1P cockpit camera update so camera stays flush on elevated decks!
+      const deckForCam =
+        this.activeLandmarkDeck &&
+        Math.abs(this.truck.x - this.activeLandmarkDeck.x) <= this.activeLandmarkDeck.rx &&
+        Math.abs(this.truck.z - this.activeLandmarkDeck.z) <= this.activeLandmarkDeck.rz
+          ? this.activeLandmarkDeck
+          : null;
+      if (deckForCam) {
+        this.truck.y = deckForCam.y;
+        this.truck.physics.y = deckForCam.y + 0.12;
+        this.truck.tractorRoot.position.y = deckForCam.y + 0.12;
+      }
       const cOut = rig.update({
         tierId: this.activeFleetTier,
         perspective: this.perspectiveMode,
@@ -3003,6 +3022,7 @@ export class CourierManager {
       const dk = this.activeLandmarkDeck;
       if (Math.abs(this.truck.x - dk.x) <= dk.rx && Math.abs(this.truck.z - dk.z) <= dk.rz) {
         this.truck.y = dk.y;
+        this.truck.physics.y = dk.y + 0.12;
         this.truck.pitch = 0;
         this.truck.roll = 0;
         this.truck.physics.pitch = 0;
@@ -3659,6 +3679,7 @@ export class CourierManager {
               };
             })()
           : null,
+      photoReplayActive: Boolean(this.m11ReplayPhoto?.isActive()),
       careerContractBoard: this.careerContractBoardVisible
         ? (() => {
             const dep = EAST_TAIWAN_DEPOTS[this.careerDepotPreviewId];
@@ -5278,6 +5299,14 @@ export class CourierManager {
           const anc = craft.stageZone(this.world, zoneId);
           this.m11Active = true;
           this.m11StagedZoneId = zoneId;
+          const deckDy = zoneId === "jinlun_viaduct" ? 11.42 : 0.16;
+          this.activeLandmarkDeck = {
+            x: anc.x,
+            y: anc.y + deckDy - 0.12,
+            z: anc.z,
+            rx: zoneId === "jinlun_viaduct" ? 48 : 30,
+            rz: zoneId === "jinlun_viaduct" ? 120 : zoneId === "caopu_tunnel" ? 92 : 30,
+          };
           if (zoneId === "caopu_tunnel") {
             this.m11CaopuTunnelReverbWet = 0.91;
             this.m11CaopuHeadlightsRequired = true;
