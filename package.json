@@ -1,6 +1,6 @@
 {
   "name": "taiwan-courier-simulator",
-  "version": "2.1.0",
+  "version": "2.2.0-dev",
   "description": "Taiwan Courier Simulator (台灣宅配模擬器) — Babylon.js + TypeScript + Vite + Havok East-Taiwan B2C parcel courier simulator.",
   "license": "LicenseRef-Prime-Open-Source-NC-1.0",
   "private": true,
@@ -9,7 +9,8 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "tsx --test tests/*.test.ts && node --experimental-strip-types --test test/courierM1.test.mjs test/courierM2.test.mjs test/courierM3Career.test.mjs test/courierM4Immersion.test.mjs test/courierM5Rc.test.mjs test/courierM6Final.test.mjs test/courierM7MountainCrossings.test.mjs test/courierM8ColdChainNightshift.test.mjs test/courierM9TyphoonDispatch.test.mjs test/courierM10AudioTaitung.test.mjs test/courierM11SouthLinkHaptics.test.mjs"
+    "test": "tsx --test tests/*.test.ts && node --experimental-strip-types --test test/courierM1.test.mjs test/courierM2.test.mjs test/courierM3Career.test.mjs test/courierM4Immersion.test.mjs test/courierM5Rc.test.mjs test/courierM6Final.test.mjs test/courierM7MountainCrossings.test.mjs test/courierM8ColdChainNightshift.test.mjs test/courierM9TyphoonDispatch.test.mjs test/courierM10AudioTaitung.test.mjs test/courierM11SouthLinkHaptics.test.mjs test/courierM12Kinesthetics.test.mjs",
+    "verify:m12:pg": "node scripts/verify-playability-pg.mjs"
   },
   "dependencies": {
     "@babylonjs/core": "^7.0.0",
