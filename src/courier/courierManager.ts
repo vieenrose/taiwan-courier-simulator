@@ -13,7 +13,7 @@
  */
 
 import { CORRIDOR_GRID } from "../world/terrainField";
-import { Mesh, MeshBuilder, StandardMaterial, Vector3 } from "@babylonjs/core";
+import { Mesh, MeshBuilder, StandardMaterial, TransformNode, Vector3 } from "@babylonjs/core";
 import type { Scene } from "@babylonjs/core";
 import type { World } from "../world";
 import type { Truck } from "../truck";
@@ -409,6 +409,11 @@ import {
 import { OnFootController } from "./onFootController.ts";
 import { ModularCourierStopKits, type CourierStopVisualSet } from "./stopKits.ts";
 import { CourierHud, type CourierHudSettlementOverride, type CourierHudStopRow } from "./courierHud.ts";
+import { HudSubtractionController, type DispatchClipboardSummary } from "../ui/hudSubtractionController";
+import { HavokVehicleBridge } from "../physics/havokVehicleBridge";
+import { AvhRuntimeDispatcher } from "../audio/avhRuntimeDispatcher";
+import { GfTelemetryAggregator } from "./m12/telemetryAggregator";
+import type { VehicleTierId, WeatherRegimeId } from "./m12/steeringResponseCurves";
 
 export interface SnappedMorningStop extends DeliveryStop {
   readonly realDepotId: string;
@@ -572,6 +577,14 @@ export class CourierManager {
   m11LastSettlement: SouthLinkSettlementReceipt | null = null;
   m11CareerV5: CareerSaveV5 = createDefaultCareerSaveV5();
   m11HapticsPillEnabled = true;
+  // M12 Kinesthetics & HUD Subtraction runtime (career mode, non-invasive to M1–M11 physics/camera)
+  m12Hud!: HudSubtractionController;
+  m12Bridge!: HavokVehicleBridge;
+  m12Avh!: AvhRuntimeDispatcher;
+  m12Telemetry: GfTelemetryAggregator = new GfTelemetryAggregator();
+  private m12ChassisRoot: TransformNode | null = null;
+  private m12ScenarioKey = "";
+  private m12LastStagedStopId: string | null = null;
   m11CaopuTunnelReverbWet = 0.0;
   m11CaopuHeadlightsRequired = false;
   m11JinlunDeckOffsetM = 0;
@@ -956,6 +969,38 @@ export class CourierManager {
     });
     this.hud.setVisible(false);
 
+    // M12: HUD subtraction, dynamic cargo/weather bridge & AVH dispatcher (career mode).
+    this.m12Hud = new HudSubtractionController({
+      initialHudVisible: true,
+      initialDebugVisible: false,
+      crucibleHudSubtraction: false,
+      attachKeyboardHooks: false,
+      onSinglePressDispatchAccepted: (summary) => {
+        this.careerWorkflowCardZh = `${summary.carrierParodyName}｜${summary.routeTitle}（${summary.parcelCount} 件・${Math.round(summary.payloadKg)} kg）已簽收出發`;
+        this.renderHud();
+      },
+    });
+    this.m12ChassisRoot = new TransformNode("m12_career_chassis_root", scene);
+    this.m12Avh = new AvhRuntimeDispatcher({
+      getTelemetryAggregator: () => this.m12Telemetry,
+    });
+    this.m12Bridge = new HavokVehicleBridge({
+      scene,
+      chassisNode: this.m12ChassisRoot,
+      initialTier: this.fleetTierToM12Tier(),
+      initialPayloadRatio: 0.45,
+      initialWeather: this.resolveM12Weather(),
+      onKinestheticEvent: (ev) => {
+        this.m12Avh.triggerEvent({
+          eventKind: ev.kind,
+          tier: this.fleetTierToM12Tier(),
+          speedKmh: ev.speedKmh,
+          intensity: ev.intensity,
+          includeRearAxleFollowUp: ev.includeRearAxleFollowUp,
+        });
+      },
+    });
+
     // M5.2 + M6.2: Load persisted career save (`v1` legacy compat + `v1 → v2` migration to `tts.courier.career.v2`)!
     const storage = this.getSafeLocalStorage();
     if (storage) {
@@ -1202,6 +1247,7 @@ export class CourierManager {
   private ensureM11ReplayPhoto(): M11ReplayPhotoRuntime {
     if (!this.m11ReplayPhoto) {
       this.m11ReplayPhoto = new M11ReplayPhotoRuntime(() => {
+        this.lobbyUi?.setPhotoReplayActive(false);
         this.renderHud();
       });
     }
@@ -3365,6 +3411,7 @@ export class CourierManager {
         vehicleTier: this.fleetTierToM11Tier(),
       });
     }
+    this.syncM12CareerRuntime(safeDt, liveSpeedKmh);
     this.syncWaypointGuide();
 
     this.hudThrottleAccum += safeDt;
@@ -4082,6 +4129,108 @@ export class CourierManager {
       markOnboardingCompleted: true,
     });
     return report;
+  }
+
+
+  private fleetTierToM12Tier(): VehicleTierId {
+    if (this.activeFleetTier === "TIER_0_SCOOTER_125") return "T0";
+    if (this.activeFleetTier === "TIER_2A_BOX_3T5") return "T2A";
+    if (this.activeFleetTier === "TIER_2B_REEFER_DUAL") return "T2B";
+    return "T1";
+  }
+
+  private resolveM12Weather(): WeatherRegimeId {
+    if (this.m9TyphoonActive) return "typhoon";
+    return this.surfaceCondition === "dry" ? "dry" : "wet";
+  }
+
+  private resolveM12PayloadRatio(): number {
+    const ov = this.truck.activeFleetTierOverride;
+    const spec = FLEET_VEHICLE_SPECS[this.activeFleetTier];
+    if (ov && spec && spec.maxPayloadKg > 0) {
+      const ratio = (ov.totalMassKg - spec.curbMassKg) / spec.maxPayloadKg;
+      return Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0.45));
+    }
+    return 0.45;
+  }
+
+  private mapM12Maneuver(kind: string): "straight" | "slight_left" | "slight_right" | "hairpin_right" | "hairpin_left" | "reverse_bay" {
+    if (kind.includes("reverse")) return "reverse_bay";
+    if (kind.includes("u_turn") || kind.includes("hairpin")) return "hairpin_right";
+    if (kind.includes("left")) return "slight_left";
+    if (kind.includes("right")) return "slight_right";
+    return "straight";
+  }
+
+  private mapM12CarrierName(): DispatchClipboardSummary["carrierParodyName"] {
+    switch (this.truck.activeParodyBrand) {
+      case "jupi_mall": return "橘皮智取店";
+      case "gull_way": return "台灣海鷗通";
+      case "formosa_post": return "東華郵務";
+      case "tung_jung": return "東榮貨運";
+      default: return "山貓宅急送";
+    }
+  }
+
+  private syncM12CareerRuntime(safeDt: number, liveSpeedKmh: number): void {
+    const tier = this.fleetTierToM12Tier();
+    const weather = this.resolveM12Weather();
+    const payloadRatio = this.resolveM12PayloadRatio();
+    const scenarioKey = `${tier}|${weather}|${payloadRatio.toFixed(2)}`;
+    if (scenarioKey !== this.m12ScenarioKey) {
+      this.m12ScenarioKey = scenarioKey;
+      this.m12Bridge.configureVehicleScenario(tier, payloadRatio, weather);
+      this.m12Telemetry.setScenario({ activeTier: tier, payloadRatio, weather });
+    }
+    const is1p = this.perspectiveMode === "cockpit_1p";
+    this.m12Hud.setCameraPerspective(is1p);
+    const isReverse = this.truck.speed < -0.05;
+    if (this.lastNavGuidance) {
+      const g = this.lastNavGuidance;
+      this.m12Hud.pushRouteGuidance({
+        nextTurnDistanceM: g.nextManeuverDistanceM,
+        maneuverKind: this.mapM12Maneuver(g.nextManeuverKind ?? "continue_straight"),
+        corridorLabel: g.instructionZh || "台9線南迴公路",
+        salience: 0.85,
+      });
+    }
+    if (this.activeFleetTier === "TIER_2B_REEFER_DUAL") {
+      const frozen = this.m8ColdChainHudEnabled ? this.m8ThermalState.frozen.coreTempC : this.reeferState.frozen.tempC;
+      const chilled = this.m8ColdChainHudEnabled ? this.m8ThermalState.chilled.coreTempC : this.reeferState.chilled.tempC;
+      this.m12Hud.pushReeferStatus({ frozenZoneTempC: frozen, chilledZoneTempC: chilled });
+    }
+    this.m12Hud.updateFrame({
+      speedKmh: liveSpeedKmh,
+      isCockpit1P: is1p,
+      isReverse,
+      isStalledOrPinned: Math.abs(this.truck.speed) < 0.05 && this.truck.physics.drivetrain.handbrakeEngaged && this.onFoot.state.phase === "in_cab",
+      dtSec: safeDt,
+    });
+    // Stage 1-press clipboard dispatch once when pulling into the active stop trigger zone.
+    const activeStop = this.stops[this.activeStopIndex];
+    if (
+      activeStop &&
+      this.onFoot.state.phase === "in_cab" &&
+      this.m12LastStagedStopId !== activeStop.stopId &&
+      Math.hypot(this.truck.x - activeStop.position.x, this.truck.z - activeStop.position.z) <= 12
+    ) {
+      this.m12LastStagedStopId = activeStop.stopId;
+      this.m12Hud.stageDispatchForSinglePress({
+        dispatchId: activeStop.stopId,
+        carrierParodyName: this.mapM12CarrierName(),
+        routeTitle: `${activeStop.townZh} ${activeStop.nameZh}`,
+        parcelCount: Math.max(1, this.manifest.outboundParcels.length),
+        payloadKg: Math.round(this.resolveM12PayloadRatio() * FLEET_VEHICLE_SPECS[this.activeFleetTier].maxPayloadKg),
+      });
+    }
+  }
+
+  public stageM12SinglePressDispatch(summary: DispatchClipboardSummary): void {
+    this.m12Hud.stageDispatchForSinglePress(summary);
+  }
+
+  public confirmM12SinglePressDispatch(): DispatchClipboardSummary | null {
+    return this.m12Hud.confirmDispatchSinglePress();
   }
 
   getDebugApi() {
@@ -5460,6 +5609,7 @@ export class CourierManager {
             );
           }
           const snap = rt.open(opts);
+          this.lobbyUi.setPhotoReplayActive(true);
           this.renderHud();
           return snap;
         },
@@ -5467,6 +5617,7 @@ export class CourierManager {
         setReplayScrub: (t01: number) => this.ensureM11ReplayPhoto().setScrub(t01),
         closePhotoReplay: () => {
           this.m11ReplayPhoto?.close();
+          this.lobbyUi.setPhotoReplayActive(false);
           this.renderHud();
         },
         getPhotoReplaySnapshot: () => this.ensureM11ReplayPhoto().getSnapshot(),
@@ -5985,6 +6136,17 @@ export class CourierManager {
           oncomingTrafficHeroDistanceM,
         };
       },
+      m12: {
+        hudSnapshot: () => this.m12Hud.getSnapshot(),
+        telemetry: () => this.m12Telemetry.evaluateGates(),
+        bridgeKinematics: () => this.m12Bridge.getKinematicsSnapshot(),
+        stageDispatch: (summary: DispatchClipboardSummary) => this.stageM12SinglePressDispatch(summary),
+        confirmDispatch: () => this.confirmM12SinglePressDispatch(),
+        setScenario: (tier: VehicleTierId, payloadRatio: number, weather: WeatherRegimeId) => {
+          this.m12Bridge.configureVehicleScenario(tier, payloadRatio, weather);
+          return this.m12Bridge.getKinematicsSnapshot().massGripProfile;
+        },
+      },
       state: () => ({
         phase: this.onFoot.state.phase,
         perspective: this.onFoot.state.cameraPerspective,
@@ -6004,6 +6166,9 @@ export class CourierManager {
   }
 
   dispose(): void {
+    this.m12Hud?.dispose();
+    this.m12Bridge?.dispose();
+    this.m12Avh?.dispose();
     this.m11Craft?.dispose();
     this.m11ReplayPhoto?.dispose();
     this.m10Craft?.dispose();

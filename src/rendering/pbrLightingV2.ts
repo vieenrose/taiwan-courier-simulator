@@ -183,6 +183,7 @@ export function createProceduralSkyCubeFallback(scene: Scene): RawCubeTexture {
 export function initPbrLightingV2(
   scene: Scene,
   bundle: RenderPipelineBundle,
+  opts?: { readonly disableSSAO?: boolean },
 ): PbrLightingV2State {
   const rec = getOrCreateRecord(scene);
   const engine = scene.getEngine();
@@ -286,7 +287,7 @@ export function initPbrLightingV2(
     bundle.ssaoPipeline.maxZ = 120;
     bundle.ssaoPipeline.minZAspect = 0.42;
     bundle.ssaoPipeline.expensiveBlur = true;
-  } else if (isWebGL2 && scene.activeCamera) {
+  } else if (!opts?.disableSSAO && isWebGL2 && scene.activeCamera) {
     try {
       const ssao = new SSAO2RenderingPipeline(
         "ssao2_v2",

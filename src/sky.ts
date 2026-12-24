@@ -488,8 +488,46 @@ function buildOrbBillboard(scene: Scene, name: string, size: number, innerHex: s
 /**
  * Build the Phase-5 Pacific Cloud Sky Dome + dynamic Sun, Moon, and Night Starfield rig.
  */
-export function buildSkyRig(scene: Scene): SkyRig {
-  const tex = buildCloudSkyTexture(scene);
+function buildFastCloudSkyTexture(scene: Scene): DynamicTexture {
+  const W = 1024;
+  const H = 512;
+  const tex = new DynamicTexture("skyPacificCloudTexFast", { width: W, height: H }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  const horizonY = H * 0.5;
+  const below = ctx.createLinearGradient(0, 0, 0, horizonY);
+  below.addColorStop(0.0, "#4a6472");
+  below.addColorStop(0.72, "#7f9baa");
+  below.addColorStop(1.0, "#c2d5e1");
+  ctx.fillStyle = below;
+  ctx.fillRect(0, 0, W, horizonY);
+  const sky = ctx.createLinearGradient(0, horizonY, 0, H);
+  sky.addColorStop(0.0, "#c6d9e5");
+  sky.addColorStop(0.14, "#9dc0dc");
+  sky.addColorStop(0.46, "#6298c8");
+  sky.addColorStop(0.78, "#316da9");
+  sky.addColorStop(1.0, "#1b4f8c");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, horizonY, W, H - horizonY);
+
+  // Lightweight analytic stratus bands (no radial gradients; avoids a bright circular blob at the sphere pole).
+  const band = (y: number, h: number, rgb: string, a: number) => {
+    const g = ctx.createLinearGradient(0, horizonY + y, 0, horizonY + y + h);
+    g.addColorStop(0.0, `rgba(${rgb},0)`);
+    g.addColorStop(0.5, `rgba(${rgb},${a})`);
+    g.addColorStop(1.0, `rgba(${rgb},0)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, horizonY + y, W, h);
+  };
+  band(6, 58, '236,244,252', 0.18);
+  band(82, 76, '226,238,250', 0.13);
+  band(170, 64, '214,231,247', 0.09);
+  tex.update(false);
+  tex.gammaSpace = true;
+  return tex;
+}
+
+export function buildSkyRig(scene: Scene, opts?: { readonly fast?: boolean }): SkyRig {
+  const tex = opts?.fast ? buildFastCloudSkyTexture(scene) : buildCloudSkyTexture(scene);
   // Use unlit PBRMaterial so albedoColor truly MULTIPLIES albedoTexture (StandardMaterial adds emissiveColor!)
   const mat = new PBRMaterial("skyPacificMat", scene);
   mat.unlit = true;

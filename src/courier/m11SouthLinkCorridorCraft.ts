@@ -588,7 +588,12 @@ export class M11SouthLinkCorridorCraft {
       mergePbrParts([apron], "m11_tm_apronMesh", pbr.get("pbrV2_asphaltApron"), node, 5.2, this.scene, false, true);
 
       const foundation = box(this.scene, "m11_tm_found", 40.8, 4.2, 44.8, 0, -2.26, 0);
-      mergePbrParts([foundation], "m11_tm_foundation", pbr.get("pbrV2_concreteWall"), node, 4.8, this.scene, true, true);
+      // M12 polish (c): low-draw beveled concrete tree collars around the 2 Taimali crossing trees (+0m shared pbrV2_concreteWall).
+      const collarA = MeshBuilder.CreateCylinder("m11_tm_treeCollarA", { diameterTop: 1.56, diameterBottom: 1.78, height: 0.2, tessellation: 14 }, this.scene);
+      collarA.position.set(14.8, TOP + 0.02, 17.5);
+      const collarB = MeshBuilder.CreateCylinder("m11_tm_treeCollarB", { diameterTop: 1.50, diameterBottom: 1.72, height: 0.2, tessellation: 14 }, this.scene);
+      collarB.position.set(17.2, TOP + 0.02, 6.8);
+      mergePbrParts([foundation, collarA, collarB], "m11_tm_foundation", pbr.get("pbrV2_concreteWall"), node, 4.8, this.scene, true, true);
 
       // Continuous seaward concrete parapet + cap: the asphalt never ends raw against the Pacific.
       const seaParapetParts = [
@@ -1201,8 +1206,12 @@ export class M11SouthLinkCorridorCraft {
         const ax = Math.abs(x);
         const depth = smooth01(0, 1, (-z - 2) / 35);
         const rolls = Math.sin(x * 0.105 + z * 0.041) * 0.55 + Math.cos(z * 0.083 - x * 0.037) * 0.35;
-        const edgeDrop = smooth01(8, 18, ax) * 1.4;
-        return Math.max(ax <= 9 ? 11.8 : 8.6, 11.8 + depth * 8.0 + rolls - edgeDrop);
+        // M12 polish (a): pull the outer crown flanks down ~2.5 m just behind the stepped wingwall shoulders
+        // so the rear ridge silhouette closes the thin sky sliver without dipping into the portal opening.
+        const flankLower = smooth01(8, 15, ax) * 2.5;
+        const edgeDrop = smooth01(8, 18, ax) * 1.4 + flankLower;
+        const shoulderFloor = ax <= 9 ? 11.8 : 8.6 - flankLower;
+        return Math.max(shoulderFloor, 11.8 + depth * 8.0 + rolls - edgeDrop);
       };
       const scenicHeightAt = (x: number, z: number): number =>
         z < -2 && Math.abs(x) < 18 ? ridgeCrownHeightAt(x, z) : mountainHeightAt(x, z);

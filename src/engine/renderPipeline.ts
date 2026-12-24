@@ -335,6 +335,7 @@ export async function createRenderPipeline(
   scene: Scene,
   camera: Camera,
   assetManager: AssetManager,
+  opts?: { readonly fastSky?: boolean; readonly skipSSAO?: boolean },
 ): Promise<RenderPipelineBundle> {
   // Initial humid subtropical Pacific morning atmosphere (10:15 AM)
   let timeOfDayHours = 10.25;
@@ -358,7 +359,7 @@ export async function createRenderPipeline(
 
   let skyRig: SkyRig | null = null;
   if (!IS_LOW) {
-    skyRig = buildSkyRig(scene);
+    skyRig = buildSkyRig(scene, opts?.fastSky ? { fast: true } : undefined);
   }
 
   // Load committed prefiltered HDR .env IBL (calibrated intensity 0.54 so PBR clearcoat/glass gleam
@@ -457,7 +458,7 @@ export async function createRenderPipeline(
       lutTexture = null;
     }
 
-    if (USE_SSAO) {
+    if (USE_SSAO && !opts?.skipSSAO) {
       const ssao = new SSAO2RenderingPipeline(
         "ssao2",
         scene,

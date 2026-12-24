@@ -129,6 +129,7 @@ export class M5CareerLobbyUi {
 
   private lobbyVisible = false;
   private drawerOpen = false;
+  private photoReplayMode = false;
   private activeTab: "hubs" | "landmarks" | "controls" | "workshop" | "planner" | "nightshift" | "typhoon" | "south_audio" | "southlink" = "hubs";
   private m11DailyDateIso = "2026-12-24";
   private m11HapticsProfile: M11GamepadProfileId = "dualsense";
@@ -503,14 +504,28 @@ export class M5CareerLobbyUi {
     this.hiddenLegacyOverlays.clear();
   }
 
+  /** M12 polish: hide the top-right career/save button while 90s Replay / Photo Mode is active. */
+  public setPhotoReplayActive(active: boolean): void {
+    this.photoReplayMode = Boolean(active);
+    if (this.photoReplayMode) {
+      this.drawerOpen = false;
+      this.drawerBtnEl.style.display = "none";
+      this.drawerEl.style.display = "none";
+    }
+  }
+
+  public isPhotoReplayActive(): boolean {
+    return this.photoReplayMode;
+  }
+
   render(modalOpen = false): void {
     const p = this.lastPayload;
     const ob = this.lastOnboarding;
 
     this.syncLegacyOverlayVisibility();
     this.lobbyEl.style.display = this.lobbyVisible ? "flex" : "none";
-    this.drawerBtnEl.style.display = !this.lobbyVisible && !modalOpen ? "block" : "none";
-    this.drawerEl.style.display = !this.lobbyVisible && this.drawerOpen && !modalOpen ? "block" : "none";
+    this.drawerBtnEl.style.display = !this.lobbyVisible && !modalOpen && !this.photoReplayMode ? "block" : "none";
+    this.drawerEl.style.display = !this.lobbyVisible && this.drawerOpen && !modalOpen && !this.photoReplayMode ? "block" : "none";
 
     // Render Cold-Start Dispatch Lobby
     if (this.lobbyVisible && p) {

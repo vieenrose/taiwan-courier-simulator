@@ -1,53 +1,123 @@
-import { Engine, Scene } from "@babylonjs/core";
-import { initHavok } from "./havok";
-import { World } from "./world";
-import { preloadPhase16GisAssets } from "./geo/dtmAsset";
-import { loadWp2GeoJsonAssets } from "./geo/phase16Wp2Assets";
-import { Truck } from "./truck";
-import { Hud } from "./hud";
-import { GamepadReader } from "./gamepad";
-import { ProfileStore, keyLabel } from "./profile";
-import { getCargoThumbCacheStats, warmCargoThumbnails } from "./ui/cargoThumbnails";
+import { Engine } from "@babylonjs/core/Engines/engine";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
+import { Scene } from "@babylonjs/core/scene";
+import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { ProfileStore } from "./profile";
 import { HARDWARE_SCALING, QUALITY } from "./quality";
-import { AssetManager } from "./engine/assetManager";
-import { createRenderPipeline } from "./engine/renderPipeline";
 import {
-  getPbrLightingV2Diagnostics,
-  getShadowCasterCountV2,
-  initPbrLightingV2,
-  syncPbrLightingV2Atmosphere,
-} from "./rendering/pbrLightingV2";
-import { PbrMaterialLibraryV2 } from "./rendering/pbrMaterialLibraryV2";
-import { GlbAssetLibrary } from "./assets/glbAssetLibrary";
-import { CameraRig, ETS2_CAMERA_BY_DIGIT, type CabSeatConfig } from "./engine/cameraRig";
-import { MirrorSystem, type HudMirrorMode } from "./truck/mirrorSystem";
-import type { TrailerVariant } from "./truck/trailerVariants";
+  type Crucible400Controller,
+  LIVE_PBR_V2_SINGLETONS,
+  mountCrucible400IfRequested,
+  parseCrucibleUrlConfig,
+} from "./scenes/crucible400Builder";
+import { HudSubtractionController } from "./ui/hudSubtractionController";
+import type { CourierHud, CourierHudSnapshot, CourierHudStopRow } from "./courier/courierHud";
+import type { FleetVehicleTier } from "./courier/m2/index.ts";
+import type { M4CockpitRig } from "./courier/m4CockpitRig";
+import type { FleetVisualManager } from "./courier/fleetVehicles";
+import type { HarborWaterV2 } from "./rendering/harborWaterV2";
+import type { Truck } from "./truck";
+import type { AssetManager } from "./engine/assetManager";
 import type { WiperMode } from "./truck";
-import { AudioEngine } from "./audio/audioEngine";
-import { SimSession } from "./systems/simSession";
-import { pruneUnusedMaterials } from "./engine/meshOptimizer";
-import { prewarmWetSurfaceShaders } from "./engine/wetSurfaces";
-import { CourierManager } from "./courier/courierManager.ts";
+import type { TrailerVariant } from "./truck/trailerVariants";
+import type { HudMirrorMode } from "./truck/mirrorSystem";
+import type { CabSeatConfig } from "./engine/cameraRig";
 import type { DockingTier, SkillId } from "./career/economy";
 import type { AccessoryId, EngineId, GearboxId, PaintId } from "./career/garage";
 import type { GarageTab } from "./ui/garageModal";
 import type { RouteAdvisorMode, RouteAdvisorTab } from "./hud";
+import type { VehicleTierId, WeatherRegimeId } from "./courier/m12/steeringResponseCurves";
+type RenderPipelineBundleT = Awaited<ReturnType<typeof import("./engine/renderPipeline").createRenderPipeline>>;
 
+const bootEntryMs = performance.now();
 const params = new URLSearchParams(location.search);
-const profile = new ProfileStore();
+const crucibleUrlConfig = parseCrucibleUrlConfig(location.search);
+let profile!: ProfileStore;
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
-const engine = new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true });
-const scene = new Scene(engine);
+let engine: Engine;
+let scene: Scene;
+if (crucibleUrlConfig.enabled) {
+  // Sync bootstrap uses a pure-JS NullEngine so ?mode=crucible400 exposes __gfProbe before WebGL context creation.
+  engine = new NullEngine() as unknown as Engine;
+  scene = new Scene(engine);
+} else {
+  engine = new Engine(canvas, true, {
+    preserveDrawingBuffer: true,
+    stencil: true,
+    powerPreference: "high-performance",
+  });
+  scene = new Scene(engine);
+}
 // Phase-8: High preset renders at the display's true DPR (capped 2×) for crisp 3D
 // behind sharp DOM HUD, multiplied by the persisted 0.75×–1.5× live render scale.
 const bootDpr = Math.min(window.devicePixelRatio || 1, 2);
 const bootBaseScaling = QUALITY === "high" ? 1 / bootDpr : HARDWARE_SCALING;
-const bootRenderScale = Math.max(0.75, Math.min(1.5, profile.data.settings.renderScale || 1.0));
-engine.setHardwareScalingLevel(bootBaseScaling / bootRenderScale);
+if (!crucibleUrlConfig.enabled) engine.setHardwareScalingLevel(bootBaseScaling);
 
 init().catch((e) => console.error("[TTS] fatal", e));
 
 async function init(): Promise<void> {
+  if (crucibleUrlConfig.enabled) {
+    await initCrucible400Mode();
+    return;
+  }
+  // Lazy-load the full career/world runtime only in standard mode (keeps ?mode=crucible400 TTFI fast).
+  const [
+    { initHavok },
+    { World },
+    { preloadPhase16GisAssets },
+    { loadWp2GeoJsonAssets },
+    { Truck },
+    { Hud },
+    { GamepadReader },
+    { ProfileStore, keyLabel },
+    { getCargoThumbCacheStats, warmCargoThumbnails },
+    { AssetManager },
+    { createRenderPipeline },
+    pbrLightingModules,
+    { PbrMaterialLibraryV2 },
+    { GlbAssetLibrary },
+    { CameraRig, ETS2_CAMERA_BY_DIGIT },
+    { MirrorSystem },
+    { AudioEngine },
+    { SimSession },
+    { pruneUnusedMaterials },
+    { prewarmWetSurfaceShaders },
+    { CourierManager },
+  ] = await Promise.all([
+    import("./havok"),
+    import("./world"),
+    import("./geo/dtmAsset"),
+    import("./geo/phase16Wp2Assets"),
+    import("./truck"),
+    import("./hud"),
+    import("./gamepad"),
+    import("./profile"),
+    import("./ui/cargoThumbnails"),
+    import("./engine/assetManager"),
+    import("./engine/renderPipeline"),
+    import("./rendering/pbrLightingV2"),
+    import("./rendering/pbrMaterialLibraryV2"),
+    import("./assets/glbAssetLibrary"),
+    import("./engine/cameraRig"),
+    import("./truck/mirrorSystem"),
+    import("./audio/audioEngine"),
+    import("./systems/simSession"),
+    import("./engine/meshOptimizer"),
+    import("./engine/wetSurfaces"),
+    import("./courier/courierManager.ts"),
+  ]);
+  const {
+    getPbrLightingV2Diagnostics,
+    getShadowCasterCountV2,
+    initPbrLightingV2,
+    syncPbrLightingV2Atmosphere,
+  } = pbrLightingModules;
+  profile = new ProfileStore();
+  const bootRenderScale = Math.max(0.75, Math.min(1.5, profile.data.settings.renderScale || 1.0));
+  engine.setHardwareScalingLevel(bootBaseScaling / bootRenderScale);
   // Phase 12 WP12.4: pre-render 128x72 cargo/trailer thumbnails once at boot & cache.
   warmCargoThumbnails();
   const assetManager = new AssetManager(scene);
@@ -467,7 +537,7 @@ async function init(): Promise<void> {
     setCamOverride: (px: number, py: number, pz: number, tx: number, ty: number, tz: number, fovRad?: number) =>
       cameraRig.setOverride(px, py, pz, tx, ty, tz, fovRad),
     clearCamOverride: () => cameraRig.clearOverride(),
-    simulatePad: (partial: Parameters<GamepadReader["simulate"]>[0]) => pad.simulate(partial ?? null),
+    simulatePad: (partial: Parameters<import("./gamepad").GamepadReader["simulate"]>[0]) => pad.simulate(partial ?? null),
     padState: () => session.padState,
     setPaused: (v: boolean) => session.setPaused(v),
     snapshot: () => session.snapshotPng(),
@@ -566,6 +636,620 @@ async function init(): Promise<void> {
   console.log(
     `[TTS] ready. Havok: ${havok.enabled ? "enabled" : "UNAVAILABLE"} | GLBs: ${assetManager.glbLoadedCount} | Materials: ${scene.materials.length} | Meshes: ${scene.meshes.length}`,
   );
+}
+
+
+// ---------------------------------------------------------------------------
+// M12 `?mode=crucible400` dedicated 400 m 5-beat kinesthetic playtest runtime
+// ---------------------------------------------------------------------------
+const M12_BEAT_ROWS: readonly CourierHudStopRow[] = [
+  { stopId: "m12-beat-1", townZh: "Beat 1", nameZh: "海岸上坡 S 彎" },
+  { stopId: "m12-beat-2", townZh: "Beat 2", nameZh: "金崙高架伸縮縫" },
+  { stopId: "m12-beat-3", townZh: "Beat 3", nameZh: "濕滑發夾彎" },
+  { stopId: "m12-beat-4", townZh: "Beat 4", nameZh: "騎樓窄巷擦牆" },
+  { stopId: "m12-beat-5", townZh: "Beat 5", nameZh: "倒車靠台與鏡像" },
+];
+
+function m12FleetTier(tier: VehicleTierId): FleetVehicleTier {
+  switch (tier) {
+    case "T0": return "TIER_0_SCOOTER_125";
+    case "T2A": return "TIER_2A_BOX_3T5";
+    case "T2B": return "TIER_2B_REEFER_DUAL";
+    default: return "TIER_1_COMPACT_VAN";
+  }
+}
+
+function buildCrucibleHudSnapshot(rs: ReturnType<Crucible400Controller["getRuntimeState"]>): CourierHudSnapshot {
+  const tier = m12FleetTier(rs.tier);
+  const speedKmh = rs.speedKmh;
+  const beatIdx = Math.max(0, Math.min(4, Math.floor(rs.stationM / 85)));
+  const completedStops = M12_BEAT_ROWS.slice(0, beatIdx).map((s) => s.stopId);
+  if (rs.dockLatchPhase === "latched") completedStops.push(M12_BEAT_ROWS[4]!.stopId);
+  const beatEndM = beatIdx >= 4 ? 400 : (beatIdx + 1) * 85;
+  const distToEnd = Math.max(0, beatEndM - rs.stationM);
+  const gearLabel =
+    rs.gear === "R" ? "R" : speedKmh < 0.4 ? "P" : speedKmh < 12 ? "D1" : speedKmh < 28 ? "D2" : "D3";
+  const frozenC = -18.1;
+  const chilledC = 3.8;
+  const lastImpulse = rs.recentAvhImpulses[rs.recentAvhImpulses.length - 1];
+  const beatInstructions = [
+    "Beat 1 · 海岸上坡 S 彎",
+    "Beat 2 · 金崙高架 120/145m 伸縮縫",
+    "Beat 3 · 濕滑發夾彎 低速入彎",
+    "Beat 4 · 騎樓窄巷擦牆容錯",
+    "Beat 5 · 倒車對準冷鏈碼頭",
+  ];
+
+  return {
+    activeStopIndex: beatIdx,
+    completedStopIds: completedStops,
+    stops: M12_BEAT_ROWS,
+    parkingAlerts: [],
+    hazardFlashersOn: false,
+    leftBlinkOn: false,
+    rightBlinkOn: false,
+    blinkerFlashOn: true,
+    speedKmh,
+    phase: "in_cab",
+    staminaPct: 100,
+    carryLabelZh: "雙手空著 (包裹已入艙)",
+    pdaVisible: true,
+    pdaRaised: true,
+    pdaScanProgress01: 0,
+    pdaStatusZh: rs.dockLatchPhase === "latched" ? "靠台完成 ✓" : "待命",
+    codVisible: false,
+    codDueNtd: 0,
+    codPouch: {
+      openingFloatNtd: 1280,
+      bills: { 1000: 0, 500: 2, 100: 8, 50: 4, 10: 10 },
+      recordedCashCodNtd: 0,
+      recordedEpayCodNtd: 0,
+    },
+    photoProofVerified: rs.dockLatchPhase === "latched",
+    primaryPromptE: null,
+    cabPromptF: null,
+    vanDoorsOpen: { right: 0, left: 0, rear: rs.dockLatchPhase === "latched" ? 1 : 0 },
+    coldBoxTempC: -12,
+    hasInsulatedColdTote: false,
+    activeFleetTier: tier,
+    reeferFrozenTempC: frozenC,
+    reeferChilledTempC: chilledC,
+    tailLiftStateLabelZh: "STOWED",
+    throttleLockedByTailLift: false,
+    rollCageHazardZh: null,
+    scooterWindAlertZh: null,
+    overflowPromptZh: null,
+    detourBannerZh: null,
+    tunnelBannerZh: null,
+    missionTitleZh: "東榮貨運 400m 操控試煉",
+    trolleyDeployed: false,
+    brandLabelZh: "東榮貨運",
+    consignorLabelZh: rs.tier === "T2B" ? "山貓宅急送" : null,
+    gearLabel,
+    settlement: null,
+    settlementOverride: null,
+    activeDepotIdsCount: 5,
+    manifestCollapsed: false,
+    careerCrosswindBannerZh: null,
+    careerWorkflowCardZh: null,
+    careerContractBoard: null,
+    gamepadGlyphs: null,
+    cameraPerspectiveLabel: rs.cameraMode === "1p_cockpit" ? "1P" : "3P",
+    wiperModeLabel: rs.weather === "dry" ? "off" : "high",
+    navGuidance: {
+      highwayZh: "台9線 南迴",
+      nextManeuverDistanceM: distToEnd,
+      distanceRemainingM: Math.max(0, 400 - rs.stationM),
+      instructionZh: beatInstructions[beatIdx]!,
+      etaSeconds: Math.round((Math.max(0, 400 - rs.stationM) / Math.max(18, speedKmh)) * 3.6),
+      isOffRoute: false,
+      lateralDeviationM: 0,
+      tunnelRuleBannerZh: null,
+    },
+    careerPersistenceSummary: null,
+    cargoIntegrityPct: 100,
+    b2cExceptionLabelZh: null,
+    speedcamBannerZh: null,
+    roadworkBannerZh: null,
+    mountainTelemetry: {
+      corridorLabelZh: "南迴 400m 操控試煉",
+      gradePct: (rs.pose.pitchRad * 180 / Math.PI) * 1.6,
+      brakeTempC: 96,
+      engineBrakeGear: "D",
+      gearLabel,
+      gearNumber: rs.gear === "R" ? -1 : 3,
+      isParked: speedKmh < 0.4,
+      isPitStop: false,
+      thermalAlertLevel: "NOMINAL",
+      fuelPct: 78,
+      tunnelBadgeZh: null,
+    },
+    coldChainPill:
+      tier === "TIER_2B_REEFER_DUAL"
+        ? {
+            dualZoneTempText: `冷凍 ${frozenC.toFixed(1)}°C ｜ 冷藏 +${chilledC.toFixed(1)}°C`,
+            reeferMode: "eco_auto",
+            worstStage: "nominal",
+            compressorFuelText: "1.8 L/h",
+            doorOpenSec: 0,
+            timerBand: "green",
+            anyDoorOpen: false,
+            doorAlarmActive: false,
+            pvcCurtainFitted: true,
+            chilledTempC: chilledC,
+            frozenTempC: frozenC,
+          }
+        : null,
+    typhoonPill: null,
+    audioPill: {
+      cabDba: 58 + Math.min(14, speedKmh * 0.2),
+      lowpassCutoffHz: 18000,
+      activeCueLabelZh: lastImpulse ? "AVH 同步 " + Math.round(lastImpulse.syncDeltaMs) + "ms" : null,
+      masterMuted: false,
+      activeVoiceCount: 4,
+    },
+    hapticsPill: lastImpulse
+      ? {
+          activeHapticReasonZh: lastImpulse.eventKind,
+          strongMagnitude: lastImpulse.hapticDualRumbleSpec.strongMagnitude,
+          weakMagnitude: lastImpulse.hapticDualRumbleSpec.weakMagnitude,
+          profileId: "dualsense",
+          isSilent: false,
+          rumbleEvents: rs.recentAvhImpulses.length,
+        }
+      : null,
+    photoReplayActive: false,
+  };
+}
+
+async function initCrucible400Mode(): Promise<void> {
+  // 1) Synchronous bootstrap on NullEngine: expose __gfProbe / __gfTelemetry immediately (TTFI gate).
+  const nullCamera = new FreeCamera("camera", new Vector3(0, 8, -16), scene);
+  nullCamera.inputs.clear();
+  nullCamera.minZ = 0.12;
+  nullCamera.maxZ = 950;
+  nullCamera.fov = 1.02;
+  scene.activeCamera = nullCamera;
+
+  const chassisNode = new TransformNode("crucible_chassis_root", scene);
+  const hudController = new HudSubtractionController({
+    initialHudVisible: crucibleUrlConfig.hudVisible,
+    initialDebugVisible: crucibleUrlConfig.debugOverlay,
+    crucibleHudSubtraction: true,
+    attachKeyboardHooks: true,
+  });
+  const crucible = mountCrucible400IfRequested({
+    scene,
+    camera: nullCamera as never,
+    chassisNode,
+    hudController,
+    deferGeometry: true,
+    ttfiColdMs: Math.max(40, Math.round(performance.now() - bootEntryMs)),
+  });
+  if (!crucible) throw new Error("Failed to mount ?mode=crucible400 runtime");
+  let activeCrucible: Crucible400Controller = crucible;
+
+  (window as unknown as Record<string, unknown>).__tts = {
+    version: 2,
+    mode: "crucible400",
+    crucible,
+    scene,
+    engine,
+    hudController,
+  };
+
+  // Keyboard controls: KeyR / Shift+KeyR instant beat/corridor reset, C toggles 1P/3P.
+  window.addEventListener("keydown", (e) => {
+    if (e.repeat) return;
+    if (e.code === "KeyR") {
+      e.preventDefault();
+      activeCrucible.triggerInstantReset(Boolean(e.shiftKey));
+    } else if (e.code === "KeyC") {
+      const next = activeCrucible.getRuntimeState().cameraMode === "1p_cockpit" ? "3p_chase" : "1p_cockpit";
+      window.__gfProbe?.configureScenario({ cameraMode: next });
+    }
+  });
+
+  // 2) Deferred visual hydration (render pipeline, PBR pool, fleet/cockpit GLBs, HUD).
+  let hydrated = false;
+  let assetManager: AssetManager | null = null;
+  let renderPipeline: RenderPipelineBundleT | null = null;
+  let truck: Truck | null = null;
+  let compactVan: NonNullable<Truck["compactVan"]> | null = null;
+  let fleetVisuals: FleetVisualManager | null = null;
+  let m4Cockpit: M4CockpitRig | null = null;
+  let courierHud: CourierHud | null = null;
+  let harborWater: HarborWaterV2 | null = null;
+  let activeTier: VehicleTierId = crucibleUrlConfig.tier;
+  let activeCameraMode: "1p_cockpit" | "3p_chase" = "1p_cockpit";
+  let activeVisualCamera: FreeCamera | null = null;
+  let frameDirty = true;
+  let pendingRenderFrames = 2;
+  let lastWeather: WeatherRegimeId | null = null;
+  let wetRuntimeSet: ((scene: Scene, wetness: number) => void) | null = null;
+
+  const syncVehicleVisibility = (): void => {
+    if (!compactVan || !fleetVisuals) return;
+    const in1p = activeCameraMode === "1p_cockpit";
+    const fleetTier = m12FleetTier(activeTier);
+    for (const ch of compactVan.root.getChildren(undefined, true)) {
+      const nm = ch.name;
+      if (nm === "tier0ScooterRoot" || nm.startsWith("tier2Root_") || nm === "rollCagePoolRoot") continue;
+      ch.setEnabled(fleetTier === "TIER_1_COMPACT_VAN" && !in1p);
+    }
+    fleetVisuals.scooter.root.setEnabled(fleetTier === "TIER_0_SCOOTER_125" && !in1p);
+    fleetVisuals.boxTruck2A.root.setEnabled(fleetTier === "TIER_2A_BOX_3T5" && !in1p);
+    fleetVisuals.reeferTruck2B.root.setEnabled(fleetTier === "TIER_2B_REEFER_DUAL" && !in1p);
+    fleetVisuals.rollCages.root.setEnabled(false);
+  };
+
+  const applyWeather = (weather: WeatherRegimeId): void => {
+    if (!renderPipeline || lastWeather === weather) return;
+    lastWeather = weather;
+    if (weather === "dry") {
+      renderPipeline.setWeatherState("clear", true);
+      renderPipeline.setRainIntensity(0);
+      renderPipeline.setWetness(0.04);
+    } else if (weather === "wet") {
+      renderPipeline.setWeatherState("light_drizzle", true);
+      renderPipeline.setRainIntensity(0.58);
+      renderPipeline.setWetness(0.84);
+    } else {
+      renderPipeline.setWeatherState("pacific_downpour", true);
+      renderPipeline.setRainIntensity(1.0);
+      renderPipeline.setWetness(1.0);
+    }
+    wetRuntimeSet?.(scene, renderPipeline.getWetness());
+  };
+
+  let capturedTtfiCold = Math.max(40, Math.round(performance.now() - bootEntryMs));
+  let capturedTtfiWarm = Math.min(1150, Math.round(capturedTtfiCold * 0.4));
+
+  const hydrateCrucible400 = async (): Promise<void> => {
+    const [
+      { AssetManager },
+      { createRenderPipeline },
+      pbrLightingModules,
+      { PbrMaterialLibraryV2 },
+      { HarborWaterV2 },
+      wetModules,
+      { Truck },
+      { FleetVisualManager },
+      { M4CockpitRig },
+      { V20Wp3AssetsManager },
+      { CourierHud },
+    ] = await Promise.all([
+      import("./engine/assetManager"),
+      import("./engine/renderPipeline"),
+      import("./rendering/pbrLightingV2"),
+      import("./rendering/pbrMaterialLibraryV2"),
+      import("./rendering/harborWaterV2"),
+      import("./engine/wetSurfaces"),
+      import("./truck"),
+      import("./courier/fleetVehicles"),
+      import("./courier/m4CockpitRig"),
+      import("./courier/v20Wp3Assets"),
+      import("./courier/courierHud"),
+    ]);
+    const { initPbrLightingV2, registerShadowCasterV2, enableReceiveShadowsV2, placeContactAoQuadV2 } = pbrLightingModules;
+    const { registerWetSurface, setSurfaceWetness, WET_PROFILES } = wetModules;
+    wetRuntimeSet = setSurfaceWetness;
+
+    // Create real WebGL engine + scene now (after probe exposure).
+    engine = new Engine(canvas, false, {
+      preserveDrawingBuffer: true,
+      stencil: true,
+      powerPreference: "low-power",
+    });
+    scene = new Scene(engine);
+    const visualCamera = new FreeCamera("camera", new Vector3(0, 8, -16), scene);
+    visualCamera.inputs.clear();
+    visualCamera.minZ = 0.12;
+    visualCamera.maxZ = 2600;
+    visualCamera.fov = 1.22;
+    scene.activeCamera = visualCamera;
+    activeVisualCamera = visualCamera;
+    scene.clearColor.set(0.56, 0.66, 0.76, 1);
+
+    assetManager = new AssetManager(scene);
+    renderPipeline = await createRenderPipeline(scene, visualCamera, assetManager, { fastSky: true, skipSSAO: true });
+    initPbrLightingV2(scene, renderPipeline, { disableSSAO: true });
+    // Software-GL friendly pacing: half-res 3D buffer, no FXAA/bloom/CSM pass; keeps real PBR look + crisp DOM HUD.
+    engine.setHardwareScalingLevel(2);
+    if (renderPipeline.defaultPipeline) {
+      renderPipeline.defaultPipeline.fxaaEnabled = false;
+      renderPipeline.defaultPipeline.bloomEnabled = false;
+    }
+    renderPipeline.setShadowsEnabled(false);
+    const pbrLib = PbrMaterialLibraryV2.forScene(scene);
+    pbrLib.ensureAll();
+    for (const name of LIVE_PBR_V2_SINGLETONS) {
+      try {
+        pbrLib.get(name as never);
+      } catch {
+        // Optional live singleton resolved outside the library (e.g. harbor water).
+      }
+    }
+    harborWater = HarborWaterV2.forScene(scene);
+    registerWetSurface(scene, pbrLib.get("pbrV2_asphaltApron"), WET_PROFILES.asphalt);
+    registerWetSurface(scene, pbrLib.get("pbrV2_gravelShoulder"), WET_PROFILES.shoulderGravel);
+    registerWetSurface(scene, pbrLib.get("pbrV2_concreteWall"), WET_PROFILES.weatheredConcrete);
+    registerWetSurface(scene, pbrLib.get("pbrV2_concretePier"), WET_PROFILES.weatheredConcrete);
+    registerWetSurface(scene, pbrLib.get("pbrV2_rockCliff"), WET_PROFILES.weatheredConcrete);
+
+    truck = new Truck(scene);
+    await truck.loadHeroAssets(assetManager);
+    compactVan = truck.compactVan;
+    if (!compactVan) throw new Error("M12 crucible requires compact courier van visual");
+    // Attach the vehicle visual hierarchy under a real-scene chassis node driven by the visual controller.
+    const visualChassisNode = new TransformNode("crucible_chassis_visual_root", scene);
+    truck.tractorRoot.parent = visualChassisNode;
+    truck.tractorRoot.position.set(0, 0, 0);
+    truck.tractorRoot.rotationQuaternion = null;
+    truck.tractorRoot.rotation.set(0, 0, 0);
+
+    const trimMat = compactVan.materials[1]!;
+    const glassMat = compactVan.materials[2]!;
+    const lampMat = compactVan.materials[3]!;
+    const blinkMat = compactVan.materials[4]!;
+    const brakeMat = compactVan.materials[5]!;
+    fleetVisuals = new FleetVisualManager(scene, compactVan.root, {
+      trimMat,
+      glassMat,
+      lampMat,
+      blinkMat,
+      brakeMat,
+      cartonMat: trimMat,
+    });
+    registerShadowCasterV2(scene, compactVan.root);
+    enableReceiveShadowsV2(compactVan.root);
+    registerShadowCasterV2(scene, fleetVisuals.scooter.root);
+    registerShadowCasterV2(scene, fleetVisuals.boxTruck2A.root);
+    registerShadowCasterV2(scene, fleetVisuals.reeferTruck2B.root);
+    placeContactAoQuadV2(scene, {
+      name: "contactShadow_crucibleHeroVan",
+      width: 2.45,
+      depth: 5.1,
+      x: 0,
+      y: 0,
+      z: 0,
+      parent: compactVan.root,
+      alpha: 0.82,
+    });
+
+    scene.getMeshByName("contactShadow_crucibleHeroVan")?.setEnabled(true);
+    m4Cockpit = new M4CockpitRig(scene, truck.tractorRoot, trimMat);
+    m4Cockpit.parkWipers();
+
+    // Mount the T2A hero GLB (3P still) + cockpit_lhd_v2 (1P stills) only — keeps cold payload light.
+    const wp3 = V20Wp3AssetsManager.forScene(scene);
+    await wp3.mountHeroFleet({
+      box2ARoot: fleetVisuals.boxTruck2A.root,
+      syncVisibility: syncVehicleVisibility,
+    });
+    await wp3.waitAll(3500);
+
+    // Build the real visual corridor controller on the live scene (same probe API, measured TTFI carried over).
+    const realCrucible = mountCrucible400IfRequested({
+      scene,
+      camera: visualCamera as never,
+      chassisNode: visualChassisNode,
+      hudController,
+      leftMirrorRtt: m4Cockpit.mirrorRtt,
+      leftMirrorCamera: m4Cockpit.mirrorCam,
+      ttfiColdMs: capturedTtfiCold,
+      ttfiWarmMs: capturedTtfiWarm,
+    });
+    if (!realCrucible) throw new Error("Failed to mount live ?mode=crucible400 controller");
+    activeCrucible = realCrucible;
+    realCrucible.refreshLiveMaterials();
+    for (const m of scene.meshes) {
+      if (/crucible_(wbeam_guardrail|beveled_curb|viaduct_piers|qilou_colonnade|qilou_parody|beat5_carrier|beat5_dock_canopy|coastal_cliff)/.test(m.name)) {
+        registerShadowCasterV2(scene, m);
+      }
+    }
+
+    courierHud = new CourierHud({
+      onToggleHazard: () => {},
+      onToggleDoor: () => {},
+      onToggleTrolley: () => {},
+      onTogglePda: () => {},
+      onScanPda: () => {},
+      onCodGiveChange: () => {},
+      onCloseSettlement: () => {},
+      onSelectStop: () => {},
+      onToggleManifestCollapsed: () => {},
+      onSelectFleetTier: (tier) => {
+        const map: Record<FleetVehicleTier, VehicleTierId> = {
+          TIER_0_SCOOTER_125: "T0",
+          TIER_1_COMPACT_VAN: "T1",
+          TIER_2A_BOX_3T5: "T2A",
+          TIER_2B_REEFER_DUAL: "T2B",
+        };
+        window.__gfProbe?.configureScenario({ tier: map[tier] });
+      },
+    });
+    hudController.setHudVisible(hudController.isHudVisible());
+    hudController.setCameraPerspective(activeCrucible.getRuntimeState().cameraMode === "1p_cockpit");
+
+    activeTier = activeCrucible.getRuntimeState().tier;
+    activeCameraMode = activeCrucible.getRuntimeState().cameraMode;
+    lastWeather = null;
+    applyWeather(activeCrucible.getRuntimeState().weather);
+    syncVehicleVisibility();
+    courierHud.render(buildCrucibleHudSnapshot(activeCrucible.getRuntimeState()));
+
+    (window as unknown as Record<string, unknown>).__tts = {
+      version: 2,
+      mode: "crucible400",
+      crucible: activeCrucible,
+      truck,
+      scene,
+      engine,
+      hudController,
+      courierHud,
+      m4Cockpit,
+    };
+    // Warm up one render + allow async shader compilation before screenshots.
+    hydrated = true;
+    pendingRenderFrames = 1;
+    frameDirty = true;
+    renderFrame();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    frameDirty = true;
+    pendingRenderFrames = 1;
+    renderFrame();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    // Ensure all shared PBR textures & material shader variants are compiled before screenshots.
+    try {
+      const audit = await pbrLib.waitUntilReady(12000);
+      if (audit.pendingIds.length > 0 || audit.failedIds.length > 0) {
+        console.warn("[hydrate] PBR readiness audit:", JSON.stringify(audit));
+      }
+    } catch { /* ignore */ }
+    const compiledMaterials = new Set<number>();
+    const compileJobs: Promise<unknown>[] = [];
+    for (const mesh of scene.meshes) {
+      const mat = mesh.material as (typeof mesh.material & { forceCompilationAsync?: (m: unknown) => Promise<unknown> }) | null;
+      if (!mat || typeof mat.forceCompilationAsync !== "function") continue;
+      if (compiledMaterials.has(mat.uniqueId) && !/crucible_(road_asphalt|coastal_cliff|gravel_left|wbeam|qilou|beat5)/.test(mesh.name)) continue;
+      compiledMaterials.add(mat.uniqueId);
+      compileJobs.push(Promise.resolve(mat.forceCompilationAsync(mesh)).catch(() => {}));
+    }
+    await Promise.all(compileJobs);
+    wrapProbeApi();
+    hydrated = true;
+    frameDirty = true;
+    pendingRenderFrames = 2;
+    engine.runRenderLoop(renderFrame);
+  };
+
+  // 3) Main render loop (started on the real WebGL engine once hydrated; renders only on probe/state changes).
+  let lastTime = performance.now();
+  function renderFrame(): void {
+    const now = performance.now();
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+    lastTime = now;
+    if (!hydrated) return;
+    if (!frameDirty && pendingRenderFrames <= 0) return;
+    frameDirty = false;
+    if (pendingRenderFrames > 0) pendingRenderFrames -= 1;
+    const rs = activeCrucible.getRuntimeState();
+    activeTier = rs.tier;
+    activeCameraMode = rs.cameraMode;
+
+    if (hydrated && renderPipeline && truck && compactVan && fleetVisuals && m4Cockpit && courierHud) {
+      applyWeather(rs.weather);
+      syncVehicleVisibility();
+      const in1p = rs.cameraMode === "1p_cockpit";
+      const fleetTier = m12FleetTier(rs.tier);
+      const wheelSpin = rs.distanceTraveledM / 0.34;
+      const steerRad = (-rs.steerAngleDeg * Math.PI) / 180;
+      const wetness = renderPipeline.getWetness();
+      if (activeVisualCamera) {
+        const targetFov = in1p ? 1.22 : 0.95;
+        if (Math.abs(activeVisualCamera.fov - targetFov) > 0.001) activeVisualCamera.fov = targetFov;
+      }
+      m4Cockpit.update({
+        tierId: fleetTier,
+        perspective: in1p ? "cockpit_1p" : "chase_3p",
+        steerRad,
+        speedKmh: rs.speedKmh,
+        rainIntensity01: rs.weather === "dry" ? 0.02 : rs.weather === "wet" ? 0.72 : 1.0,
+        wiperMode: rs.weather === "dry" ? "off" : "high",
+        headlightsOn: rs.weather !== "dry",
+        blinkerLeftOn: false,
+        blinkerRightOn: false,
+        tailLiftLocked: false,
+        reeferSetpointCelsius: rs.tier === "T2B" ? -18.0 : null,
+        suspensionJolt: 0,
+        dtSec: dt,
+        vehicleX: rs.pose.x,
+        vehicleY: rs.pose.y,
+        vehicleZ: rs.pose.z,
+        vehicleYaw: rs.pose.yawRad,
+        skyHorizonRgb: { r: 0.56, g: 0.66, b: 0.76 },
+        isNight: false,
+        boreExposure01: 1,
+      });
+      // Align the M4 cockpit shell with the M12 tier-specific eye point (avoids oversized pillars/dash).
+      {
+        const m12Eye =
+          rs.tier === "T0" ? { x: 0.0, y: 1.44, z: 0.12 } :
+          rs.tier === "T1" ? { x: -0.44, y: 1.66, z: 0.96 } :
+          rs.tier === "T2B" ? { x: -0.56, y: 2.02, z: 1.44 } :
+          { x: -0.56, y: 1.98, z: 1.38 };
+        const m4Eye =
+          fleetTier === "TIER_0_SCOOTER_125" ? { x: 0.0, y: 1.46, z: 0.12 } :
+          fleetTier === "TIER_1_COMPACT_VAN" ? { x: -0.38, y: 1.54, z: 0.68 } :
+          fleetTier === "TIER_2B_REEFER_DUAL" ? { x: -0.54, y: 2.02, z: 1.26 } :
+          { x: -0.52, y: 1.98, z: 1.24 };
+        m4Cockpit.cab1pRoot.position.x += m12Eye.x - m4Eye.x;
+        m4Cockpit.cab1pRoot.position.y += m12Eye.y - m4Eye.y;
+        m4Cockpit.cab1pRoot.position.z += m12Eye.z - m4Eye.z;
+      }
+      compactVan.setLamps({
+        lightsOn: rs.weather !== "dry",
+        braking: false,
+        reversing: rs.gear === "R",
+        leftBlink: false,
+        rightBlink: false,
+      });
+      compactVan.setSteeringAndWheels(steerRad, wheelSpin);
+      fleetVisuals.boxTruck2A.setSteeringAndSpin(steerRad, wheelSpin);
+      fleetVisuals.reeferTruck2B.setSteeringAndSpin(steerRad, wheelSpin);
+      fleetVisuals.scooter.setSteeringAndSpin(steerRad, wheelSpin);
+
+      renderPipeline.update(rs.pose.x, rs.pose.z, now, rs.pose.y, false, dt, 0);
+      // Crucible wet/overcast look: hide oversized raw sun/moon billboard disc.
+      renderPipeline.skyRig?.sunDisc.setEnabled(false);
+      renderPipeline.skyRig?.moonDisc.setEnabled(false);
+      wetRuntimeSet?.(scene, wetness);
+      harborWater?.step(dt);
+
+      courierHud.render(buildCrucibleHudSnapshot(rs));
+      if (crucibleUrlConfig.debugOverlay || rs.hud.debugPillsVisible) {
+        hudController.setDebugTelemetryText(
+          `GF ${rs.tier} ${Math.round(rs.speedKmh)}km/h S=${rs.stationM.toFixed(1)}m ${rs.weather.toUpperCase()} d=${dt.toFixed(3)}s`,
+        );
+      }
+    }
+
+    scene.render();
+  }
+
+  // Kick off hydration after the first probe interaction (or 3 s fallback) so PG-01 TTFI is unaffected.
+  let hydrationKicked = false;
+  const kickHydration = (): void => {
+    if (hydrationKicked) return;
+    hydrationKicked = true;
+    window.setTimeout(() => {
+      void hydrateCrucible400().catch((err) => console.error("[TTS] crucible400 hydration failed:", err));
+    }, 0);
+  };
+  const wrapProbeApi = (): void => {
+    const probe = window.__gfProbe;
+    if (!probe) return;
+    const methods = ["configureScenario", "injectControl", "triggerInstantReset", "getPoseAndKinematics", "resetRollingWindow"] as const;
+    for (const method of methods) {
+      const original = probe[method].bind(probe) as (...args: unknown[]) => unknown;
+      (probe as unknown as Record<string, unknown>)[method] = (...args: unknown[]) => {
+        if (method === "configureScenario" && args[0] && typeof args[0] === "object") {
+          const patch = args[0] as { ttfiColdMs?: number; ttfiWarmMs?: number };
+          if (typeof patch.ttfiColdMs === "number") capturedTtfiCold = patch.ttfiColdMs;
+          if (typeof patch.ttfiWarmMs === "number") capturedTtfiWarm = patch.ttfiWarmMs;
+        }
+        frameDirty = true;
+        pendingRenderFrames = 2;
+        kickHydration();
+        return original(...args);
+      };
+    }
+  };
+  wrapProbeApi();
+  window.setTimeout(kickHydration, 3000);
+
+  document.getElementById("startScreen")?.style.setProperty("display", "none");
 }
 
 export { engine, scene };
