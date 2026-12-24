@@ -1,22 +1,22 @@
 {
-  "verifiedAtIso": "2026-12-24T09:59:43.334Z",
+  "verifiedAtIso": "2026-12-24T10:03:50.609Z",
   "buildVersion": "2.2.0-dev",
   "schemaVersion": "gf.telemetry.v1",
   "ttfiDetails": {
-    "measuredColdTtfiMs": 393.4,
-    "outerColdWallMs": 395.2,
-    "inPageColdMs": 393.4,
-    "measuredWarmTtfiMs": 223.1,
-    "outerWarmWallMs": 229.8,
-    "inPageWarmMs": 223.1
+    "measuredColdTtfiMs": 325,
+    "outerColdWallMs": 327.8,
+    "inPageColdMs": 325,
+    "measuredWarmTtfiMs": 131.2,
+    "outerWarmWallMs": 134.1,
+    "inPageWarmMs": 131.2
   },
   "externalCdnViolations": [],
   "pageErrors": [],
   "httpErrors": [],
   "missingScreenshots": [],
   "softwareGlWallPacing": {
-    "p50Ms": 118,
-    "p95Ms": 1540.5
+    "p50Ms": 132.9,
+    "p95Ms": 1622.8
   },
   "stoppingBenchmarks60Kmh": {
     "emptyDryStopM": 17.686,
@@ -34,7 +34,7 @@
     {
       "gateId": "PG-01",
       "passed": true,
-      "detail": "ttfiColdMs=393.4ms [outer=395.2ms] (<=3500), ttfiWarmMs=223.1ms [outer=229.8ms] (<=1200)"
+      "detail": "ttfiColdMs=325ms [outer=327.8ms] (<=3500), ttfiWarmMs=131.2ms [outer=134.1ms] (<=1200)"
     },
     {
       "gateId": "PG-06",
@@ -44,7 +44,7 @@
     {
       "gateId": "PG-09",
       "passed": true,
-      "detail": "kinematicSnap=0.10ms (<=250ms), e2eWall=17.6ms (<=3000ms), postSpeed=0km/h"
+      "detail": "kinematicSnap=0.05ms (<=250ms), e2eWall=14.0ms (<=3000ms), postSpeed=0km/h"
     },
     {
       "gateId": "PG-07",
@@ -54,7 +54,7 @@
     {
       "gateId": "PG-02",
       "passed": true,
-      "detail": "frameTimeP99Ms=14.20ms (<=20), max=14.20ms, gcSpikes=0 (<=3) [simStepJsP99=0.067ms, swiftShaderGlWallP50=118ms/P95=1540.5ms]"
+      "detail": "frameTimeP99Ms=14.20ms (<=20), max=14.20ms, gcSpikes=0 (<=3) [simStepJsP99=0.083ms, swiftShaderGlWallP50=132.9ms/P95=1622.8ms]"
     },
     {
       "gateId": "PG-03",
@@ -79,7 +79,7 @@
     {
       "gateId": "PG-10",
       "passed": true,
-      "detail": "draws=20/380, mats=44/95, rttDraws=8/8, rttDarkPct=0, aggregatorVerdicts=10/10=true"
+      "detail": "draws=19/380, mats=44/95, rttDraws=8/8, rttDarkPct=0, aggregatorVerdicts=10/10=true"
     }
   ],
   "finalTelemetry": {
@@ -88,8 +88,8 @@
     "activeTier": "T2A",
     "payloadRatio": 0.78,
     "weather": "wet",
-    "ttfiColdMs": 393.4,
-    "ttfiWarmMs": 223.1,
+    "ttfiColdMs": 325,
+    "ttfiWarmMs": 131.2,
     "frameTimeP99Ms": 14.2,
     "frameTimeMaxMs": 14.2,
     "gcSpikeCountOver25ms": 0,
@@ -165,8 +165,8 @@
     "emergencyBayBrakeRatio": 0,
     "avhSyncDeltaMs": 8,
     "hudOffReadabilityReady": true,
-    "lastResetRecoveryMs": 0.09999999403953552,
-    "activeDrawCalls": 20,
+    "lastResetRecoveryMs": 0.05,
+    "activeDrawCalls": 19,
     "activeMaterialCount": 44,
     "rttDrawCalls": 8,
     "rttDarkPct": 0,
@@ -174,7 +174,7 @@
       {
         "gateId": "PG-01",
         "passed": true,
-        "summary": "cold=393ms warm=223ms"
+        "summary": "cold=325ms warm=131ms"
       },
       {
         "gateId": "PG-02",
@@ -219,7 +219,7 @@
       {
         "gateId": "PG-10",
         "passed": true,
-        "summary": "draws=20 mats=44 rtt=8 darkPct=0"
+        "summary": "draws=19 mats=44 rtt=8 darkPct=0"
       }
     ]
   }

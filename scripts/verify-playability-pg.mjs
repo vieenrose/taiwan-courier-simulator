@@ -728,10 +728,11 @@ async function main() {
         payloadRatio: 0.75,
         weather: 'dry',
         stationM: 64,
+        lateralOffsetM: 1.55,
         gear: 'D',
         speedKmh: 46,
       });
-      window.__gfProbe.injectControl({ throttle: 0.5, brake: 0, steer: 0.1, steps: 4 });
+      window.__gfProbe.injectControl({ throttle: 0.5, brake: 0, steer: 0.0, steps: 2 });
     });
 
     await captureShot('m12-hud-sub-toast-recovery.jpg', () => {

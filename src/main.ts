@@ -954,6 +954,14 @@ async function initCrucible400Mode(): Promise<void> {
     assetManager = new AssetManager(scene);
     renderPipeline = await createRenderPipeline(scene, visualCamera, assetManager, { fastSky: true, skipSSAO: true });
     initPbrLightingV2(scene, renderPipeline, { disableSSAO: true });
+    // M12.5: Lift directional sun & hemispheric ambient so banyan trunks, bamboo stems, and canopies show rich olive/emerald shading.
+    for (const l of scene.lights) {
+      if (l.getClassName() === "HemisphericLight") {
+        l.intensity = Math.max(l.intensity, 1.35);
+      } else if (l.getClassName() === "DirectionalLight") {
+        l.intensity = Math.max(l.intensity, 2.6);
+      }
+    }
     // Software-GL friendly pacing: half-res 3D buffer, no FXAA/bloom/CSM pass; keeps real PBR look + crisp DOM HUD.
     engine.setHardwareScalingLevel(2);
     if (renderPipeline.defaultPipeline) {
@@ -1143,20 +1151,20 @@ async function initCrucible400Mode(): Promise<void> {
         const nx = smp.dz, nz = -smp.dx;
         placeCopy(cliffs, `m12_cliff_${i}`, smp.x + nx * 16.5, smp.y - 0.5, smp.z + nz * 16.5, Math.atan2(smp.dx, smp.dz), 1.15);
       }
-      // Beat 3 oncoming traffic sedan in opposite lane approaching the wet hairpin.
+      // Beat 3 oncoming traffic sedan farther ahead (~24m) in opposite lane so grille/windshield/tires read clearly.
       {
-        const smp = sampleCenter(228);
+        const smp = sampleCenter(244);
         const yaw = Math.atan2(smp.dx, smp.dz) + Math.PI;
-        placeCopy(sedans, "m12_beat3_oncoming_sedan", smp.x - smp.dz * 1.45, smp.y + 0.02, smp.z + smp.dx * 1.45, yaw, 1.0);
+        placeCopy(sedans, "m12_beat3_oncoming_sedan", smp.x - smp.dz * 1.65, smp.y + 0.02, smp.z + smp.dx * 1.65, yaw, 1.0);
       }
-      // Beat 4/5 moored island ferry & coldchain pier.
+      // Beat 4/5 moored island ferry in open harbor water + coldchain pier directly framing Beat 5.
       {
         const bYaw = DOCK_BAY_POSE.yawRad;
         const fx = Math.sin(bYaw), fz = Math.cos(bYaw);
         const rx = fz, rz = -fx;
-        const b4 = sampleCenter(302);
-        placeCopy(ferries, "m12_beat4_ferry", b4.x - b4.dz * 16.0, -3.25, b4.z + b4.dx * 16.0, Math.atan2(b4.dx, b4.dz) + 0.12, 1.0);
-        placeCopy(piers, "m12_beat5_pier", DOCK_BAY_POSE.x + rx * 9.5 + fx * 10.5, DOCK_BAY_POSE.y, DOCK_BAY_POSE.z + rz * 9.5 + fz * 10.5, bYaw + Math.PI * 0.5, 0.9);
+        const b4 = sampleCenter(314);
+        placeCopy(ferries, "m12_beat4_ferry", b4.x - b4.dz * 22.0, -3.25, b4.z + b4.dx * 22.0, Math.atan2(b4.dx, b4.dz) + 0.12, 1.0);
+        placeCopy(piers, "m12_beat5_pier", DOCK_BAY_POSE.x + rx * 2.5 + fx * 14.0, DOCK_BAY_POSE.y, DOCK_BAY_POSE.z + rz * 2.5 + fz * 14.0, bYaw + Math.PI * 0.5, 1.0);
       }
     } catch {
       // Optional visual enrichment — never fail Crucible boot.

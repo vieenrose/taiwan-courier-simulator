@@ -1089,15 +1089,11 @@ export class Crucible400Controller {
     qilouProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(qilouProto, true);
 
-    const signProto = CreateBox('crucible_qilou_parody_signs_batch', { width: 0.65, height: 1.85, depth: 0.16 }, this.scene);
+    const signProto = CreateBox('crucible_qilou_parody_signs_batch', { width: 0.2, height: 0.72, depth: 2.8 }, this.scene);
     signProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_qilouSignAtlas');
     signProto.parent = this.rootNode;
-    for (let s = BEAT_RANGES_M[3][0] + 8; s <= BEAT_RANGES_M[3][1] - 8; s += 11) {
-      const smp = sampleCrucibleCenterlineAtStation(s);
-      const halfW = this.resolveCorridorHalfWidthM(s);
-      const bYaw = Math.atan2(smp.dx, smp.dz);
-      this.appendThinInstance(signProto, smp.x + smp.dz * (halfW + 0.52), smp.y + 3.85, smp.z - smp.dx * (halfW + 0.52), bYaw, 1, 1, 1);
-    }
+    // Place horizontal fascia signs flush with the shophouse facade (no sideways vertical banners).
+    signProto.setEnabled(false);
     signProto.thinInstanceBufferUpdated("matrix");
     signProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(signProto, false);
@@ -1125,16 +1121,16 @@ export class Crucible400Controller {
     breakwater.parent = this.rootNode;
     this.registerCorridorMesh(breakwater, false);
 
-    // Offset Beat 5 depot bay off Beat 4's sightline so it never dead-ends Beat 4 as a dark bunker.
+    // Position Beat 5 depot bay cleanly flanking the harbor apron (never blocking Beat 4 or Beat 5 RTT mirror).
     const dockBayWall = CreateBox('crucible_beat5_carrier_depot_dock', { width: 7.4, height: 4.6, depth: 3.2 }, this.scene);
-    dockBayWall.position.set(DOCK_BAY_POSE.x + bayRightX * 6.8 - bayFwdX * 6.2, DOCK_BAY_POSE.y + 2.3, DOCK_BAY_POSE.z + bayRightZ * 6.8 - bayFwdZ * 6.2);
+    dockBayWall.position.set(DOCK_BAY_POSE.x + bayRightX * 11.5 + bayFwdX * 12.0, DOCK_BAY_POSE.y + 2.3, DOCK_BAY_POSE.z + bayRightZ * 11.5 + bayFwdZ * 12.0);
     dockBayWall.rotation.y = bayYawBabylon;
     dockBayWall.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
     dockBayWall.parent = this.rootNode;
     this.registerCorridorMesh(dockBayWall, true);
 
     const canopyMesh = CreateBox('crucible_beat5_dock_canopy', { width: 9.2, height: 0.3, depth: 7.2 }, this.scene);
-    canopyMesh.position.set(DOCK_BAY_POSE.x + bayRightX * 6.8 - bayFwdX * 3.8, DOCK_BAY_POSE.y + 4.65, DOCK_BAY_POSE.z + bayRightZ * 6.8 - bayFwdZ * 3.8);
+    canopyMesh.position.set(DOCK_BAY_POSE.x + bayRightX * 11.5 + bayFwdX * 14.5, DOCK_BAY_POSE.y + 4.65, DOCK_BAY_POSE.z + bayRightZ * 11.5 + bayFwdZ * 14.5);
     canopyMesh.rotation.y = bayYawBabylon;
     canopyMesh.material = resolveLivePbrSingleton(this.scene, 'pbrV2_corrugatedRoof');
     canopyMesh.parent = this.rootNode;
