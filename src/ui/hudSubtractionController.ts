@@ -361,15 +361,16 @@ export class HudSubtractionController {
     ledWrap.setAttribute('data-gf-hud', 'diegetic-reefer-leds');
     Object.assign(ledWrap.style, {
       position: 'fixed',
-      bottom: '20px',
-      right: '24px',
+      top: '36%',
+      left: '26%',
       zIndex: '38',
       display: 'flex',
       alignItems: 'center',
       gap: '6px',
-      padding: '5px 9px',
+      padding: '4px 8px',
       borderRadius: '999px',
-      background: 'rgba(15, 23, 42, 0.65)',
+      background: 'rgba(15, 23, 42, 0.72)',
+      border: '1px solid rgba(255, 255, 255, 0.14)',
       pointerEvents: 'none',
     });
     for (let i = 0; i < 2; i += 1) {
@@ -478,8 +479,9 @@ export class HudSubtractionController {
       this.promptElement.style.visibility = promptOn ? 'visible' : 'hidden';
     }
     if (this.ledBadgeElement) {
-      this.ledBadgeElement.style.opacity = showHud ? '1' : '0';
-      this.ledBadgeElement.style.visibility = showHud ? 'visible' : 'hidden';
+      const showLeds = showHud && this.isCockpit1P;
+      this.ledBadgeElement.style.opacity = showLeds ? '1' : '0';
+      this.ledBadgeElement.style.visibility = showLeds ? 'visible' : 'hidden';
     }
     if (this.debugTelemetryElement) {
       this.debugTelemetryElement.textContent = this.debugTelemetryText;

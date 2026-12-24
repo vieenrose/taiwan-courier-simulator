@@ -167,7 +167,7 @@ export class CockpitCameraController {
 
   public setViewMode(mode: CameraViewMode): void {
     this.viewMode = mode;
-    this.camera.fov = mode === '1p_cockpit' ? 1.02 : 0.88;
+    this.camera.fov = mode === '1p_cockpit' ? 0.92 : 0.88;
   }
 
   public getViewMode(): CameraViewMode {
@@ -178,12 +178,7 @@ export class CockpitCameraController {
     this.leftMirrorRtt = rtt;
     this.leftMirrorCamera = mirrorCamera ?? (rtt?.activeCamera as TargetCamera | null) ?? null;
     const existingList = rtt?.renderList;
-    this.preserveBoundMirror = Boolean(
-      existingList &&
-      existingList.length > 0 &&
-      existingList.length <= LEFT_MIRROR_MAX_RTT_DRAWS &&
-      /leftMirrorRtt/i.test(rtt?.name ?? ''),
-    );
+    this.preserveBoundMirror = false;
 
     if (this.leftMirrorCamera) {
       this.leftMirrorCamera.minZ = 0.25;

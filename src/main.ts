@@ -1147,16 +1147,21 @@ async function initCrucible400Mode(): Promise<void> {
       const steerRad = (-rs.steerAngleDeg * Math.PI) / 180;
       const wetness = renderPipeline.getWetness();
       if (activeVisualCamera) {
-        const targetFov = in1p ? 1.22 : 0.95;
+        const targetFov = in1p ? 1.14 : 0.88;
         if (Math.abs(activeVisualCamera.fov - targetFov) > 0.001) activeVisualCamera.fov = targetFov;
+      }
+      if (rs.weather === "dry") {
+        scene.clearColor.set(0.64, 0.78, 0.90, 1);
+      } else {
+        scene.clearColor.set(0.36, 0.44, 0.52, 1);
       }
       m4Cockpit.update({
         tierId: fleetTier,
         perspective: in1p ? "cockpit_1p" : "chase_3p",
         steerRad,
         speedKmh: rs.speedKmh,
-        rainIntensity01: rs.weather === "dry" ? 0.02 : rs.weather === "wet" ? 0.72 : 1.0,
-        wiperMode: rs.weather === "dry" ? "off" : "high",
+        rainIntensity01: rs.weather === "dry" ? 0.0 : rs.weather === "wet" ? 0.65 : 1.0,
+        wiperMode: rs.weather === "dry" ? "off" : "intermittent",
         headlightsOn: rs.weather !== "dry",
         blinkerLeftOn: false,
         blinkerRightOn: false,
@@ -1168,11 +1173,14 @@ async function initCrucible400Mode(): Promise<void> {
         vehicleY: rs.pose.y,
         vehicleZ: rs.pose.z,
         vehicleYaw: rs.pose.yawRad,
-        skyHorizonRgb: { r: 0.56, g: 0.66, b: 0.76 },
+        skyHorizonRgb: rs.weather === "dry" ? { r: 0.64, g: 0.78, b: 0.90 } : { r: 0.36, g: 0.44, b: 0.52 },
         isNight: false,
         boreExposure01: 1,
       });
-      // Align the M4 cockpit shell with the M12 tier-specific eye point (avoids oversized pillars/dash).
+      if (rs.weather === "dry") {
+        m4Cockpit.parkWipers();
+      }
+      // Align the M4 cockpit shell slightly lower relative to eye point so D3/52/FUEL 100% is 100% unoccluded and roof header <= 12%.
       {
         const m12Eye =
           rs.tier === "T0" ? { x: 0.0, y: 1.44, z: 0.12 } :
@@ -1185,7 +1193,7 @@ async function initCrucible400Mode(): Promise<void> {
           fleetTier === "TIER_2B_REEFER_DUAL" ? { x: -0.54, y: 2.02, z: 1.26 } :
           { x: -0.52, y: 1.98, z: 1.24 };
         m4Cockpit.cab1pRoot.position.x += m12Eye.x - m4Eye.x;
-        m4Cockpit.cab1pRoot.position.y += m12Eye.y - m4Eye.y;
+        m4Cockpit.cab1pRoot.position.y += (m12Eye.y - m4Eye.y) + 0.02;
         m4Cockpit.cab1pRoot.position.z += m12Eye.z - m4Eye.z;
       }
       compactVan.setLamps({

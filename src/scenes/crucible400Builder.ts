@@ -712,16 +712,20 @@ export class Crucible400Controller {
     };
     bind('crucible_road_asphalt', 'pbrV2_asphalt');
     bind('crucible_gravel_left', 'pbrV2_gravelShoulder');
-    bind('crucible_coastal_cliff', 'pbrV2_rockCliff');
+    bind('crucible_coastal_cliff', 'pbrV2_grassSlope');
+    bind('crucible_road_edge_lines', 'pbrV2_concreteWall');
+    bind('crucible_road_centerline', 'pbrV2_qilouSignAtlas');
     bind('crucible_pacific_harbor_water', 'pbrV2_harborWaterFresnel');
     bind('crucible_wbeam_guardrail_batch', 'pbrV2_weatheredSteel');
     bind('crucible_beveled_curb_batch', 'pbrV2_concreteWall');
     bind('crucible_viaduct_piers_batch', 'pbrV2_concretePier');
     bind('crucible_expansion_joints_batch', 'pbrV2_brushedMetal');
-    bind('crucible_diegetic_emissive_guides', 'pbrV2_vertexEmissive');
+    bind('crucible_diegetic_emissive_guides', 'pbrV2_weatheredSteel');
     bind('crucible_qilou_colonnade_batch', 'pbrV2_buildingFacade');
     bind('crucible_qilou_parody_signs_batch', 'pbrV2_qilouSignAtlas');
-    bind('crucible_beat5_dock_apron', 'pbrV2_asphaltApron');
+    bind('crucible_beat5_dock_apron', 'pbrV2_concretePier');
+    bind('crucible_beat5_seawall_skirt', 'pbrV2_concreteWall');
+    bind('crucible_beat5_breakwater', 'pbrV2_concretePier');
     bind('crucible_beat5_carrier_depot_dock', 'pbrV2_weatheredSteel');
     bind('crucible_beat5_dock_canopy', 'pbrV2_corrugatedRoof');
   }
@@ -856,7 +860,9 @@ export class Crucible400Controller {
     const roadRight: Vector3[] = [];
     const shoulderLeft: Vector3[] = [];
     const shoulderRight: Vector3[] = [];
-    const cliffRight: Vector3[] = [];
+    const hillMid: Vector3[] = [];
+    const hillRidge: Vector3[] = [];
+    const hillFar: Vector3[] = [];
 
     const stationSamples = 81;
     for (let i = 0; i < stationSamples; i += 1) {
@@ -865,12 +871,16 @@ export class Crucible400Controller {
       const nx = sample.dz;
       const nz = -sample.dx;
       const halfW = this.resolveCorridorHalfWidthM(s);
+      const undulationA = Math.sin(s * 0.032) * 3.2 + Math.cos(s * 0.071) * 1.4;
+      const undulationB = Math.sin(s * 0.024 + 0.9) * 5.8 + Math.cos(s * 0.055) * 2.1;
 
       roadLeft.push(new Vector3(sample.x - nx * halfW, sample.y, sample.z - nz * halfW));
       roadRight.push(new Vector3(sample.x + nx * halfW, sample.y, sample.z + nz * halfW));
       shoulderLeft.push(new Vector3(sample.x - nx * (halfW + 1.8), sample.y - 0.04, sample.z - nz * (halfW + 1.8)));
-      shoulderRight.push(new Vector3(sample.x + nx * (halfW + 1.8), sample.y - 0.04, sample.z + nz * (halfW + 1.8)));
-      cliffRight.push(new Vector3(sample.x + nx * (halfW + 8.5), sample.y + 7.2, sample.z + nz * (halfW + 8.5)));
+      shoulderRight.push(new Vector3(sample.x + nx * (halfW + 2.2), sample.y - 0.02, sample.z + nz * (halfW + 2.2)));
+      hillMid.push(new Vector3(sample.x + nx * (halfW + 14.0), sample.y + 4.8 + Math.max(0, undulationA), sample.z + nz * (halfW + 14.0)));
+      hillRidge.push(new Vector3(sample.x + nx * (halfW + 34.0), sample.y + 14.5 + Math.max(0, undulationB), sample.z + nz * (halfW + 34.0)));
+      hillFar.push(new Vector3(sample.x + nx * (halfW + 62.0), sample.y + 22.0 + Math.max(0, undulationB * 1.2), sample.z + nz * (halfW + 62.0)));
     }
 
     const roadMesh = CreateRibbon('crucible_road_asphalt', { pathArray: [roadLeft, roadRight] }, this.scene);
@@ -886,49 +896,82 @@ export class Crucible400Controller {
     leftSkirt.parent = this.rootNode;
     this.registerCorridorMesh(leftSkirt, false);
 
-    const rightSlope = CreateRibbon('crucible_coastal_cliff', { pathArray: [roadRight, shoulderRight, cliffRight] }, this.scene);
-    tileRibbonWorldUv(rightSlope, 8.0);
-    rightSlope.material = resolveLivePbrSingleton(this.scene, 'pbrV2_rockCliff');
+    // Sculpted undulating green coastal hills replacing the flat 45-deg stretched rock ramp.
+    const rightSlope = CreateRibbon('crucible_coastal_cliff', { pathArray: [roadRight, shoulderRight, hillMid, hillRidge, hillFar] }, this.scene);
+    tileRibbonWorldUv(rightSlope, 12.0);
+    rightSlope.material = resolveLivePbrSingleton(this.scene, 'pbrV2_grassSlope');
+    rightSlope.receiveShadows = true;
     rightSlope.parent = this.rootNode;
     this.registerCorridorMesh(rightSlope, true);
 
-    const waterPlane = CreateGround('crucible_pacific_harbor_water', { width: 520, height: 520, subdivisions: 2 }, this.scene);
+    const waterPlane = CreateGround('crucible_pacific_harbor_water', { width: 920, height: 920, subdivisions: 2 }, this.scene);
     waterPlane.position.set(42, -3.4, 185);
     waterPlane.material = resolveLivePbrSingleton(this.scene, 'pbrV2_harborWaterFresnel');
     waterPlane.parent = this.rootNode;
     this.registerCorridorMesh(waterPlane, false);
 
-    const railProto = CreateBox('crucible_wbeam_guardrail_batch', { width: 0.18, height: 0.72, depth: 4.8 }, this.scene);
+    // Crisp road edge lines (left & right).
+    const edgeLineProto = CreateBox('crucible_road_edge_lines', { width: 0.14, height: 0.025, depth: 5.4 }, this.scene);
+    edgeLineProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
+    edgeLineProto.parent = this.rootNode;
+    for (let s = 4; s <= 338; s += 5.2) {
+      const smp = sampleCrucibleCenterlineAtStation(s);
+      const halfW = this.resolveCorridorHalfWidthM(s);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      this.appendThinInstance(edgeLineProto, smp.x - smp.dz * (halfW - 0.24), smp.y + 0.014, smp.z + smp.dx * (halfW - 0.24), bYaw, 1, 1, 1);
+      this.appendThinInstance(edgeLineProto, smp.x + smp.dz * (halfW - 0.24), smp.y + 0.014, smp.z - smp.dx * (halfW - 0.24), bYaw, 1, 1, 1);
+    }
+    edgeLineProto.thinInstanceBufferUpdated("matrix");
+    edgeLineProto.thinInstanceRefreshBoundingInfo(false);
+    this.registerCorridorMesh(edgeLineProto, false);
+
+    // Continuous galvanized steel W-beam guardrail + grounded posts (no disconnected floating blocks).
+    const railProto = CreateBox('crucible_wbeam_guardrail_batch', { width: 0.16, height: 0.42, depth: 6.4 }, this.scene);
     railProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
     railProto.parent = this.rootNode;
     for (let s = 4; s <= 258; s += 6) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
-      this.appendThinInstance(railProto, smp.x - smp.dz * (halfW + 0.35), smp.y + 0.38, smp.z + smp.dx * (halfW + 0.35), Math.atan2(smp.dx, smp.dz), 1, 1, 1);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      const rx = smp.x - smp.dz * (halfW + 0.35);
+      const rz = smp.z + smp.dx * (halfW + 0.35);
+      // Continuous horizontal W-beam ribbon
+      this.appendThinInstance(railProto, rx, smp.y + 0.62, rz, bYaw, 1, 1, 1);
+      // Grounded vertical post
+      this.appendThinInstance(railProto, rx, smp.y + 0.32, rz, bYaw, 0.9, 1.55, 0.04);
     }
     railProto.thinInstanceBufferUpdated("matrix");
     railProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(railProto, true);
 
-    const curbProto = CreateBox('crucible_beveled_curb_batch', { width: 0.34, height: 0.2, depth: 4.5 }, this.scene);
+    const curbProto = CreateBox('crucible_beveled_curb_batch', { width: 0.36, height: 0.21, depth: 5.2 }, this.scene);
     curbProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
-    curbProto.metadata = { obstacleHeightM: 0.2, isBeveledCurb: true };
+    curbProto.metadata = { obstacleHeightM: 0.21, isBeveledCurb: true };
     curbProto.parent = this.rootNode;
     for (let s = 6; s <= 342; s += 5) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
-      this.appendThinInstance(curbProto, smp.x + smp.dz * (halfW + 0.16), smp.y + 0.1, smp.z - smp.dx * (halfW + 0.16), Math.atan2(smp.dx, smp.dz), 1, 1, 1);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      this.appendThinInstance(curbProto, smp.x + smp.dz * (halfW + 0.16), smp.y + 0.105, smp.z - smp.dx * (halfW + 0.16), bYaw, 1, 1, 1);
+      // Open seaward harbor pier curb in Beat 4 (replaces the old left-side tile prison wall).
+      if (s >= BEAT_RANGES_M[3][0] && s <= BEAT_RANGES_M[3][1]) {
+        this.appendThinInstance(curbProto, smp.x - smp.dz * (halfW + 0.18), smp.y + 0.105, smp.z + smp.dx * (halfW + 0.18), bYaw, 1, 1, 1);
+      }
     }
     curbProto.thinInstanceBufferUpdated("matrix");
     curbProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(curbProto, true);
 
-    const pierProto = CreateBox('crucible_viaduct_piers_batch', { width: 6.4, height: 5.5, depth: 1.4 }, this.scene);
+    // Jinlun-style tapered viaduct piers grounded into Pacific water.
+    const pierProto = CreateBox('crucible_viaduct_piers_batch', { width: 5.2, height: 6.4, depth: 1.5 }, this.scene);
     pierProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
     pierProto.parent = this.rootNode;
     for (let s = BEAT_RANGES_M[1][0] + 5; s <= BEAT_RANGES_M[1][1]; s += 18) {
       const smp = sampleCrucibleCenterlineAtStation(s);
-      this.appendThinInstance(pierProto, smp.x, smp.y - 2.8, smp.z, Math.atan2(smp.dx, smp.dz), 1, 1, 1);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      this.appendThinInstance(pierProto, smp.x, smp.y - 3.2, smp.z, bYaw, 1, 1, 1);
+      // Flared pier cap
+      this.appendThinInstance(pierProto, smp.x, smp.y - 0.5, smp.z, bYaw, 1.38, 0.16, 1.35);
     }
     pierProto.thinInstanceBufferUpdated("matrix");
     pierProto.thinInstanceRefreshBoundingInfo(false);
@@ -945,13 +988,19 @@ export class Crucible400Controller {
     jointProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(jointProto, false);
 
-    const chevronProto = CreateBox('crucible_diegetic_emissive_guides', { width: 0.85, height: 1.05, depth: 0.14 }, this.scene);
-    chevronProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexEmissive');
+    // Beat 3 curve chevron signposts: dark weathered steel backing + posts (NO blank glowing white slabs!).
+    const chevronProto = CreateBox('crucible_diegetic_emissive_guides', { width: 0.68, height: 0.82, depth: 0.08 }, this.scene);
+    chevronProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
     chevronProto.parent = this.rootNode;
-    for (let s = BEAT_RANGES_M[2][0] + 6; s <= BEAT_RANGES_M[2][1] - 4; s += 8) {
+    for (let s = BEAT_RANGES_M[2][0] + 6; s <= BEAT_RANGES_M[2][1] - 4; s += 9) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
-      this.appendThinInstance(chevronProto, smp.x - smp.dz * (halfW + 0.72), smp.y + 1.05, smp.z + smp.dx * (halfW + 0.72), Math.atan2(smp.dx, smp.dz), 1, 1, 1);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      const cx = smp.x - smp.dz * (halfW + 0.72);
+      const cz = smp.z + smp.dx * (halfW + 0.72);
+      this.appendThinInstance(chevronProto, cx, smp.y + 1.15, cz, bYaw, 1, 1, 1);
+      // Grounded signpost pole
+      this.appendThinInstance(chevronProto, cx, smp.y + 0.55, cz, bYaw, 0.14, 1.35, 1.0);
     }
 
     const bayYawBabylon = this.toBabylonYaw(DOCK_BAY_POSE.yawRad);
@@ -960,17 +1009,18 @@ export class Crucible400Controller {
     const bayRightX = bayFwdZ;
     const bayRightZ = -bayFwdX;
 
+    // Beat 5 reverse bay painted alignment guides & dock bumpers.
     for (let offsetLon = 0; offsetLon <= 14; offsetLon += 2.2) {
       for (const side of [-1.48, 1.48]) {
         this.appendThinInstance(
           chevronProto,
           DOCK_BAY_POSE.x + bayFwdX * offsetLon + bayRightX * side,
-          DOCK_BAY_POSE.y + 0.04,
+          DOCK_BAY_POSE.y + 0.03,
           DOCK_BAY_POSE.z + bayFwdZ * offsetLon + bayRightZ * side,
           bayYawBabylon,
-          0.26,
-          0.06,
-          11.0,
+          0.22,
+          0.05,
+          16.0,
         );
       }
     }
@@ -988,15 +1038,16 @@ export class Crucible400Controller {
     chevronProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(chevronProto, true);
 
-    const qilouProto = CreateBox('crucible_qilou_colonnade_batch', { width: 2.6, height: 6.8, depth: 5.4 }, this.scene);
+    // Beat 4: Inland-only qilou shophouses (OPEN seaward harbor pier on the left — NO double-wall tile prison!).
+    const qilouProto = CreateBox('crucible_qilou_colonnade_batch', { width: 3.4, height: 6.4, depth: 5.8 }, this.scene);
     qilouProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_buildingFacade');
     qilouProto.parent = this.rootNode;
-    for (let s = BEAT_RANGES_M[3][0] + 4; s <= BEAT_RANGES_M[3][1] - 4; s += 7.5) {
+    for (let s = BEAT_RANGES_M[3][0] + 4; s <= BEAT_RANGES_M[3][1] - 6; s += 8.0) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
-      this.appendThinInstance(qilouProto, smp.x - smp.dz * (halfW + 1.65), smp.y + 3.4, smp.z + smp.dx * (halfW + 1.65), bYaw, 1, 1, 1);
-      this.appendThinInstance(qilouProto, smp.x + smp.dz * (halfW + 1.65), smp.y + 3.4, smp.z - smp.dx * (halfW + 1.65), bYaw, 1, 1, 1);
+      // Inland (right) side ONLY — seaward left side opens directly to Pacific harbor water!
+      this.appendThinInstance(qilouProto, smp.x + smp.dz * (halfW + 2.45), smp.y + 3.2, smp.z - smp.dx * (halfW + 2.45), bYaw, 1, 1, 1);
     }
     qilouProto.thinInstanceBufferUpdated("matrix");
     qilouProto.thinInstanceRefreshBoundingInfo(false);
@@ -1005,31 +1056,48 @@ export class Crucible400Controller {
     const signProto = CreateBox('crucible_qilou_parody_signs_batch', { width: 0.24, height: 1.45, depth: 2.1 }, this.scene);
     signProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_qilouSignAtlas');
     signProto.parent = this.rootNode;
-    for (let s = BEAT_RANGES_M[3][0] + 8; s <= BEAT_RANGES_M[3][1] - 8; s += 14) {
+    for (let s = BEAT_RANGES_M[3][0] + 8; s <= BEAT_RANGES_M[3][1] - 8; s += 11) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
-      this.appendThinInstance(signProto, smp.x - smp.dz * (halfW + 0.42), smp.y + 4.35, smp.z + smp.dx * (halfW + 0.42), Math.atan2(smp.dx, smp.dz), 1, 1, 1);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      this.appendThinInstance(signProto, smp.x + smp.dz * (halfW + 0.62), smp.y + 4.15, smp.z - smp.dx * (halfW + 0.62), bYaw, 1, 1, 1);
     }
     signProto.thinInstanceBufferUpdated("matrix");
     signProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(signProto, false);
 
-    const apronMesh = CreateGround('crucible_beat5_dock_apron', { width: 24, height: 28, subdivisions: 1 }, this.scene);
-    apronMesh.position.set(DOCK_BAY_POSE.x + bayFwdX * 8.0, DOCK_BAY_POSE.y + 0.01, DOCK_BAY_POSE.z + bayFwdZ * 8.0);
+    // Beat 5 harbor cold-chain apron with solid seawall skirt into the Pacific water (NO floating black raft!).
+    const apronMesh = CreateGround('crucible_beat5_dock_apron', { width: 34, height: 38, subdivisions: 1 }, this.scene);
+    apronMesh.position.set(DOCK_BAY_POSE.x + bayFwdX * 9.0, DOCK_BAY_POSE.y + 0.01, DOCK_BAY_POSE.z + bayFwdZ * 9.0);
     apronMesh.rotation.y = bayYawBabylon;
-    apronMesh.material = resolveLivePbrSingleton(this.scene, 'pbrV2_asphaltApron');
+    apronMesh.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
+    apronMesh.receiveShadows = true;
     apronMesh.parent = this.rootNode;
     this.registerCorridorMesh(apronMesh, true);
 
-    const dockBayWall = CreateBox('crucible_beat5_carrier_depot_dock', { width: 5.4, height: 4.2, depth: 2.2 }, this.scene);
-    dockBayWall.position.set(DOCK_BAY_POSE.x - bayFwdX * 3.1, DOCK_BAY_POSE.y + 2.1, DOCK_BAY_POSE.z - bayFwdZ * 3.1);
+    const seawallSkirt = CreateBox('crucible_beat5_seawall_skirt', { width: 34.4, height: 4.8, depth: 38.4 }, this.scene);
+    seawallSkirt.position.set(DOCK_BAY_POSE.x + bayFwdX * 9.0, DOCK_BAY_POSE.y - 2.42, DOCK_BAY_POSE.z + bayFwdZ * 9.0);
+    seawallSkirt.rotation.y = bayYawBabylon;
+    seawallSkirt.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
+    seawallSkirt.parent = this.rootNode;
+    this.registerCorridorMesh(seawallSkirt, false);
+
+    const breakwater = CreateBox('crucible_beat5_breakwater', { width: 6.5, height: 3.6, depth: 64 }, this.scene);
+    breakwater.position.set(DOCK_BAY_POSE.x - bayRightX * 26.0 + bayFwdX * 14.0, -2.0, DOCK_BAY_POSE.z - bayRightZ * 26.0 + bayFwdZ * 14.0);
+    breakwater.rotation.y = bayYawBabylon + 0.18;
+    breakwater.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
+    breakwater.parent = this.rootNode;
+    this.registerCorridorMesh(breakwater, false);
+
+    const dockBayWall = CreateBox('crucible_beat5_carrier_depot_dock', { width: 7.4, height: 4.6, depth: 3.2 }, this.scene);
+    dockBayWall.position.set(DOCK_BAY_POSE.x - bayFwdX * 3.1, DOCK_BAY_POSE.y + 2.3, DOCK_BAY_POSE.z - bayFwdZ * 3.1);
     dockBayWall.rotation.y = bayYawBabylon;
     dockBayWall.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
     dockBayWall.parent = this.rootNode;
     this.registerCorridorMesh(dockBayWall, true);
 
-    const canopyMesh = CreateBox('crucible_beat5_dock_canopy', { width: 7.2, height: 0.25, depth: 5.8 }, this.scene);
-    canopyMesh.position.set(DOCK_BAY_POSE.x - bayFwdX * 0.6, DOCK_BAY_POSE.y + 4.35, DOCK_BAY_POSE.z - bayFwdZ * 0.6);
+    const canopyMesh = CreateBox('crucible_beat5_dock_canopy', { width: 9.2, height: 0.3, depth: 7.2 }, this.scene);
+    canopyMesh.position.set(DOCK_BAY_POSE.x - bayFwdX * 0.6, DOCK_BAY_POSE.y + 4.65, DOCK_BAY_POSE.z - bayFwdZ * 0.6);
     canopyMesh.rotation.y = bayYawBabylon;
     canopyMesh.material = resolveLivePbrSingleton(this.scene, 'pbrV2_corrugatedRoof');
     canopyMesh.parent = this.rootNode;

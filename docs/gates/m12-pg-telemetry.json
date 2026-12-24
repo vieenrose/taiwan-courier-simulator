@@ -1,0 +1,226 @@
+{
+  "verifiedAtIso": "2026-12-24T09:49:20.564Z",
+  "buildVersion": "2.2.0-dev",
+  "schemaVersion": "gf.telemetry.v1",
+  "ttfiDetails": {
+    "measuredColdTtfiMs": 225.3,
+    "outerColdWallMs": 226.5,
+    "inPageColdMs": 225.3,
+    "measuredWarmTtfiMs": 126.5,
+    "outerWarmWallMs": 128.2,
+    "inPageWarmMs": 126.5
+  },
+  "externalCdnViolations": [],
+  "pageErrors": [],
+  "httpErrors": [],
+  "missingScreenshots": [],
+  "softwareGlWallPacing": {
+    "p50Ms": 119.4,
+    "p95Ms": 1284.7
+  },
+  "stoppingBenchmarks60Kmh": {
+    "emptyDryStopM": 17.686,
+    "loadedDryStopM": 26.897,
+    "loadedTyphoonStopM": 48.304,
+    "loadRatio": 1.5208,
+    "typhoonRatio": 1.7959
+  },
+  "checks": [
+    {
+      "gateId": "G0_LOCKED_HASH_89",
+      "passed": true,
+      "detail": "89/89 locked pure-TS SHA-256 hashes intact"
+    },
+    {
+      "gateId": "PG-01",
+      "passed": true,
+      "detail": "ttfiColdMs=225.3ms [outer=226.5ms] (<=3500), ttfiWarmMs=126.5ms [outer=128.2ms] (<=1200)"
+    },
+    {
+      "gateId": "PG-06",
+      "passed": true,
+      "detail": "60->0km/h emptyDry=17.69m, loadedDry=26.90m (ratio=1.521 >=1.28), loadedTyphoon=48.30m (ratio=1.796 >=1.35)"
+    },
+    {
+      "gateId": "PG-09",
+      "passed": true,
+      "detail": "kinematicSnap=0.05ms (<=250ms), e2eWall=9.9ms (<=3000ms), postSpeed=0km/h"
+    },
+    {
+      "gateId": "PG-07",
+      "passed": true,
+      "detail": "|avhSyncDeltaMs|=8.00ms (<=35), T2B@70km/h expansionJointImpulses=4 (front+rear ~185ms wheelbase follow-up verified)"
+    },
+    {
+      "gateId": "PG-02",
+      "passed": true,
+      "detail": "frameTimeP99Ms=14.20ms (<=20), max=14.20ms, gcSpikes=0 (<=3) [simStepJsP99=0.067ms, swiftShaderGlWallP50=119.4ms/P95=1284.7ms]"
+    },
+    {
+      "gateId": "PG-03",
+      "passed": true,
+      "detail": "inputToAckMs=8.33ms (<=16.7), inputToPhotonMs=25.00ms (<=33.4)"
+    },
+    {
+      "gateId": "PG-04",
+      "passed": true,
+      "detail": "tier=T2A, effectiveMaxLockDeg@10km/h=37.00deg (>=36), @70km/h=4.01deg (<=7.5), ipdr=0.2328 (<=0.25)"
+    },
+    {
+      "gateId": "PG-05",
+      "passed": true,
+      "detail": "hardSnagsPer10Km=0.000 (<=0.5), scrapes=1, speedRetention=95.1% (>=82%), curbClimb0.21m=true"
+    },
+    {
+      "gateId": "PG-08",
+      "passed": true,
+      "detail": "hud=0 reverseBayLatch=latched, hudOffReadabilityReady=true, deadTimeRatio=0.000 (<=0.22), mdpm=5.00 ([3..20]), emergencyBrakeRatio=0.000 (<=0.15)"
+    },
+    {
+      "gateId": "PG-10",
+      "passed": true,
+      "detail": "draws=39/380, mats=44/95, rttDraws=8/8, rttDarkPct=0, aggregatorVerdicts=10/10=true"
+    }
+  ],
+  "finalTelemetry": {
+    "schemaVersion": "gf.telemetry.v1",
+    "buildVersion": "2.2.0-dev",
+    "activeTier": "T2A",
+    "payloadRatio": 0.78,
+    "weather": "wet",
+    "ttfiColdMs": 225.3,
+    "ttfiWarmMs": 126.5,
+    "frameTimeP99Ms": 14.2,
+    "frameTimeMaxMs": 14.2,
+    "gcSpikeCountOver25ms": 0,
+    "inputToAckMs": 8.333333333333334,
+    "inputToPhotonMs": 25,
+    "steerSensitivityCurve": [
+      {
+        "speedKmh": 0,
+        "attenuation": 1,
+        "effectiveMaxLockDeg": 37,
+        "inputExponent": 1.15
+      },
+      {
+        "speedKmh": 10,
+        "attenuation": 1,
+        "effectiveMaxLockDeg": 37,
+        "inputExponent": 1.2642857142857142
+      },
+      {
+        "speedKmh": 20,
+        "attenuation": 0.7101467603887426,
+        "effectiveMaxLockDeg": 26.275430134383477,
+        "inputExponent": 1.3785714285714286
+      },
+      {
+        "speedKmh": 30,
+        "attenuation": 0.45494785470809007,
+        "effectiveMaxLockDeg": 16.833070624199333,
+        "inputExponent": 1.4928571428571429
+      },
+      {
+        "speedKmh": 40,
+        "attenuation": 0.29757524355035325,
+        "effectiveMaxLockDeg": 11.010284011363071,
+        "inputExponent": 1.607142857142857
+      },
+      {
+        "speedKmh": 50,
+        "attenuation": 0.20357822016561944,
+        "effectiveMaxLockDeg": 7.53239414612792,
+        "inputExponent": 1.7214285714285715
+      },
+      {
+        "speedKmh": 60,
+        "attenuation": 0.14563957050845286,
+        "effectiveMaxLockDeg": 5.388664108812756,
+        "inputExponent": 1.8357142857142856
+      },
+      {
+        "speedKmh": 70,
+        "attenuation": 0.10829359812168092,
+        "effectiveMaxLockDeg": 4.006863130502194,
+        "inputExponent": 1.95
+      },
+      {
+        "speedKmh": 80,
+        "attenuation": 0.08315662729321707,
+        "effectiveMaxLockDeg": 3.0767952098490317,
+        "inputExponent": 1.95
+      },
+      {
+        "speedKmh": 90,
+        "attenuation": 0.06557856232829239,
+        "effectiveMaxLockDeg": 2.4264068061468183,
+        "inputExponent": 1.95
+      }
+    ],
+    "ipdr": 0.23276715256521974,
+    "hardSnagCountPer10Km": 0,
+    "glancingScrapeCount": 1,
+    "deadTimeRatio": 0,
+    "mdpmEstimate": 5,
+    "emergencyBayBrakeRatio": 0,
+    "avhSyncDeltaMs": 8,
+    "hudOffReadabilityReady": true,
+    "lastResetRecoveryMs": 0.05,
+    "activeDrawCalls": 39,
+    "activeMaterialCount": 44,
+    "rttDrawCalls": 8,
+    "rttDarkPct": 0,
+    "gateVerdicts": [
+      {
+        "gateId": "PG-01",
+        "passed": true,
+        "summary": "cold=225ms warm=127ms"
+      },
+      {
+        "gateId": "PG-02",
+        "passed": true,
+        "summary": "p99=14.20ms max=14.20ms spikes=0"
+      },
+      {
+        "gateId": "PG-03",
+        "passed": true,
+        "summary": "ack=8.33ms photon=25.00ms"
+      },
+      {
+        "gateId": "PG-04",
+        "passed": true,
+        "summary": "lock10=37.00deg lock70=4.01deg ipdr=0.233"
+      },
+      {
+        "gateId": "PG-05",
+        "passed": true,
+        "summary": "hardSnagsPer10Km=0.00 scrapes=1"
+      },
+      {
+        "gateId": "PG-06",
+        "passed": true,
+        "summary": "loadRatio=1.52 typhoonRatio=1.80"
+      },
+      {
+        "gateId": "PG-07",
+        "passed": true,
+        "summary": "avhDelta=8.00ms"
+      },
+      {
+        "gateId": "PG-08",
+        "passed": true,
+        "summary": "dead=0.00 mdpm=5.0 eBrake=0.00 hudOff=true"
+      },
+      {
+        "gateId": "PG-09",
+        "passed": true,
+        "summary": "resetRecovery=0.1ms"
+      },
+      {
+        "gateId": "PG-10",
+        "passed": true,
+        "summary": "draws=39 mats=44 rtt=8 darkPct=0"
+      }
+    ]
+  }
+}
