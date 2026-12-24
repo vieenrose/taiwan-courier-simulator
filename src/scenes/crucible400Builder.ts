@@ -1257,7 +1257,7 @@ export class Crucible400Controller {
     retWallCap.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
     retWallCap.receiveShadows = true;
     retWallCap.parent = this.rootNode;
-    for (let s = BEAT_RANGES_M[2][0]; s <= BEAT_RANGES_M[3][1]; s += 5.2) {
+    for (let s = BEAT_RANGES_M[2][0]; s <= BEAT_RANGES_M[2][1]; s += 5.2) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
@@ -1814,7 +1814,11 @@ export class Crucible400Controller {
     }
     const headlampLuma = headlampCount > 0 ? headlampSum / headlampCount : 0;
     const mirrorNames = this.cockpitCamera.getMirrorRenderListNames();
-    const rttIncludesDockBay = mirrorNames.some((n) => /bay_guide|bumpers|carrier_depot_bay/i.test(n));
+    const enabledMirrorMeshes = this.cockpitCamera.getMirrorSceneMeshes().filter((m) => m.isEnabled() && m.isVisible);
+    const rttIncludesDockBay =
+      mirrorNames.some((n) => /carrier_depot_bay.*(concreteWall|corrugatedRoof)/i.test(n)) &&
+      enabledMirrorMeshes.some((m) => /carrier_depot_bay.*(concreteWall|corrugatedRoof)/i.test(m.name)) &&
+      enabledMirrorMeshes.length >= 4;
     const mirrorDiag = this.cockpitCamera.getMirrorRttDiagnostics();
     this.chevronArrowCount = arrowCount;
     this.headlampReady = headlampLuma > 0.8;

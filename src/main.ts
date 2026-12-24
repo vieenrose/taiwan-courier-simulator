@@ -1375,13 +1375,26 @@ async function initCrucible400Mode(): Promise<void> {
       // Beat 4/5 moored island ferry, staging pier, locker bank & carrier depot bay.
       const ferryHandle = await placeGlb("crucible_ferry_moored", "fugang_island_ferry.glb", 70, -3.55, 392, 0.34, 1.0);
       if (ferryHandle) enableReceiveShadowsV2(ferryHandle.root);
-      await placeGlb("crucible_coldchain_pier_yard", "fugang_coldchain_pier.glb", 106, 2.11, 364, 0, 1.0);
+      const coldPierHandle = await placeGlb("crucible_coldchain_pier_yard", "fugang_coldchain_pier.glb", 106, 2.11, 364, 0, 1.0);
+      if (coldPierHandle) {
+        // Remove the thin open forward steel gantry (two black poles + crossbar) over the apron centre.
+        for (const m of coldPierHandle.meshes) if (/vertexMetal/.test(m.name)) m.setEnabled(false);
+      }
       await placeGlb("crucible_locker_bank_yard", "jupi_locker_bank.glb", 82, 2.11, 354, Math.PI + 0.28, 1.0);
       const depotHandle = await placeGlb("crucible_beat5_depot_bay", "carrier_depot_bay.glb", 118, 2.11, 322, 0, 1.0);
       if (depotHandle) {
+        // Hide tall open canopy-frame steel (goalpost-like double posts + crossbar) on both depot instances.
+        for (const m of depotHandle.meshes) if (/vertexMetal/.test(m.name)) m.setEnabled(false);
         enableReceiveShadowsV2(depotHandle.root);
         registerShadowCasterV2(scene, depotHandle.root);
-        realCrucible.registerBeat5MirrorMeshes(depotHandle.meshes);
+      }
+      // Dedicated Beat 5 reverse-bay dock aligned with bay guides and bumpers (only this instance feeds the 8-draw mirror RTT).
+      const bayDockHandle = await placeGlb("crucible_beat5_carrier_depot_bay_dock", "carrier_depot_bay.glb", DOCK_BAY_POSE.x - 2.1, 2.11, DOCK_BAY_POSE.z - 4.6, 0, 1.0);
+      if (bayDockHandle) {
+        for (const m of bayDockHandle.meshes) if (/vertexMetal/.test(m.name)) m.setEnabled(false);
+        enableReceiveShadowsV2(bayDockHandle.root);
+        registerShadowCasterV2(scene, bayDockHandle.root);
+        realCrucible.registerBeat5MirrorMeshes(bayDockHandle.meshes);
       }
     } catch (err) {
       console.warn("[crucible400] Scenery enrichment failed:", err);

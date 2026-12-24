@@ -208,6 +208,7 @@ export class CockpitCameraController {
     const src = useBeat5 && this.beat5MirrorList.length > 0 ? this.beat5MirrorList : this.defaultMirrorList;
     if (src.length > 0 && this.leftMirrorRtt.renderList) {
       this.leftMirrorRtt.renderList = src.slice(0, LEFT_MIRROR_MAX_RTT_DRAWS);
+      this.leftMirrorRtt.resetRefreshCounter();
       this.verifiedRttDraws = this.leftMirrorRtt.renderList.length;
       this.verifiedRttDarkPct = 0;
       this.preserveBoundMirror = true;
