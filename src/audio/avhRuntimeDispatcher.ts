@@ -63,6 +63,8 @@ export class AvhRuntimeDispatcher {
   private muted = false;
 
   private readonly recentImpulses: AvhImpulseTuple[] = [];
+  private liveSampleCount = 0;
+  private lastLiveDeltaMs = 0;
 
   public constructor(options: AvhRuntimeDispatcherOptions) {
     this.getTelemetryAggregator = options.getTelemetryAggregator;
@@ -109,6 +111,9 @@ export class AvhRuntimeDispatcher {
   }
 
   public triggerEvent(request: AvhTriggerRequest): readonly AvhImpulseTuple[] {
+    if (!this.audioCtx || this.audioCtx.state !== 'running') {
+      this.unlockAudioContext();
+    }
     const visualFrameTimeMs =
       typeof request.visualFrameTimeMs === 'number' && Number.isFinite(request.visualFrameTimeMs)
         ? request.visualFrameTimeMs
@@ -137,7 +142,14 @@ export class AvhRuntimeDispatcher {
       const verifiedDeltaMs = Number.isFinite(tuple.syncDeltaMs)
         ? tuple.syncDeltaMs
         : computeAvhSyncDeltaMs(tuple.visualFrameTimeMs, tuple.audioCtxTargetSec, audioClockOffsetSec);
-      aggregator.recordAvhDelta(verifiedDeltaMs);
+      let liveDeltaMs = verifiedDeltaMs;
+      if (i === 0 && this.audioCtx && this.audioCtx.state === 'running') {
+        const baseLatencyMs = (this.audioCtx.baseLatency ?? 0) * 1000;
+        liveDeltaMs = (tuple.audioCtxTargetSec - this.audioCtx.currentTime) * 1000 + baseLatencyMs;
+        this.liveSampleCount += 1;
+        this.lastLiveDeltaMs = liveDeltaMs;
+      }
+      aggregator.recordAvhDelta(liveDeltaMs);
 
       if (this.recentImpulses.length >= RECENT_IMPULSE_RING_CAPACITY) {
         this.recentImpulses.shift();
@@ -146,6 +158,22 @@ export class AvhRuntimeDispatcher {
     }
 
     return tuples;
+  }
+
+  public getAudioClockDiagnostics(): {
+    readonly state: string;
+    readonly currentTimeSec: number;
+    readonly baseLatencyMs: number;
+    readonly liveSampleCount: number;
+    readonly lastLiveDeltaMs: number;
+  } {
+    return {
+      state: this.audioCtx?.state ?? 'uninitialized',
+      currentTimeSec: this.audioCtx?.currentTime ?? 0,
+      baseLatencyMs: (this.audioCtx?.baseLatency ?? 0) * 1000,
+      liveSampleCount: this.liveSampleCount,
+      lastLiveDeltaMs: this.lastLiveDeltaMs,
+    };
   }
 
   public getRecentImpulses(): readonly AvhImpulseTuple[] {

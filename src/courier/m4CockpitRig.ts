@@ -71,6 +71,14 @@ export interface M4CockpitUpdateInput {
   readonly isNight?: boolean;
   /** M8.0: Canonical bore exposure in [0..1]; <= 0.45 dims headliner & A-pillars ~35%. */
   readonly boreExposure01?: number;
+  /** M12.6: live cab telemetry into binnacle MFD + GPS (gear/speed/rpm/fuel/station). */
+  readonly gearLabel?: string;
+  readonly rpm?: number;
+  readonly fuelPct?: number;
+  readonly odometerKm?: number;
+  readonly stationM?: number;
+  readonly totalStationM?: number;
+  readonly headingDeg?: number;
 }
 
 export class M4CockpitRig {
@@ -98,6 +106,8 @@ export class M4CockpitRig {
   private lastMirrorSkyB = -1;
   private readonly mirrorProxyMeshes: Mesh[] = [];
   private cabShellMesh: Mesh | null = null;
+  private cabDisplaysMesh: Mesh | null = null;
+  private wp3SwBaseY: number | null = null;
   private cabShellBaseColors: Float32Array | null = null;
   private headlinerVertIndices: number[] = [];
   private lastHeadlinerDimFactor = 1.0;
@@ -178,6 +188,9 @@ export class M4CockpitRig {
     cabDisplays.material = this.atlas.material;
     cabDisplays.parent = this.cab1pRoot;
     cabDisplays.isPickable = false;
+    // M12.6: lift the live MFD/GPS cluster slightly to clear the upper steering-wheel rim.
+    cabDisplays.position.y = 0.026;
+    this.cabDisplaysMesh = cabDisplays;
 
     // M5.0: Tucked inner A-pillar trim strictly inside exterior `cv_aPillar` (ZERO protruding black triangle!)
     const pillarL = MeshBuilder.CreateBox("m4_aPilL", { width: 0.044, height: 0.68, depth: 0.042 }, scene);
@@ -815,10 +828,11 @@ export class M4CockpitRig {
       if (!pivot) continue;
       pivot.rotationQuaternion = null;
       pivot.rotation.z = this.wiperState.bladeAngleRad + WP3_WIPER_PARK_OFFSET_RAD;
-      pivot.position.y = parked ? -0.26 : WP3_WIPER_PARK_Y;
-      // The authored blades rise diagonally; flatten them below the lower cowl at dry phase zero.
-      pivot.scaling.y = parked ? 0.04 : 1.0;
-      pivot.setEnabled(!parked);
+      // M12.6: keep parked 3D wiper blades resting flush & low along the cowl in dry stills.
+      pivot.rotation.z = parked ? -0.10 : this.wiperState.bladeAngleRad + WP3_WIPER_PARK_OFFSET_RAD;
+      pivot.position.y = parked ? -0.132 : WP3_WIPER_PARK_Y;
+      pivot.scaling.y = parked ? 0.16 : 1.0;
+      pivot.setEnabled(true);
     }
   }
 
@@ -898,10 +912,27 @@ export class M4CockpitRig {
         const wp3Mgr = V20Wp3AssetsManager.forScene(this.scene);
         const wp3Sw = wp3Mgr.getCockpitSteeringWheelNode();
         if (wp3Sw) {
+          if (this.wp3SwBaseY === null) this.wp3SwBaseY = wp3Sw.position.y;
           wp3Sw.rotationQuaternion = null;
           wp3Sw.rotation.set(0.28, 0, -pose.wheelVisualAngleRad);
+          // M12.6: seat the steering wheel 7 cm lower so the upper rim never clips D3/R or RPM arcs.
+          wp3Sw.position.y = this.wp3SwBaseY - 0.07;
         }
         this.syncWp3WiperTransforms();
+        if (input.gearLabel !== undefined || input.rpm !== undefined || input.fuelPct !== undefined) {
+          const gearLbl = input.gearLabel ?? (input.speedKmh < 0.4 ? "N" : input.speedKmh < 18 ? "D1" : input.speedKmh < 34 ? "D2" : input.speedKmh < 56 ? "D3" : "D4");
+          const rpmLive = input.rpm ?? Math.max(700, 760 + Math.abs(input.speedKmh) * 34);
+          this.atlas.updateCabCluster(input.odometerKm ?? 14286, gearLbl, Math.abs(input.speedKmh), input.fuelPct ?? 78, null, rpmLive);
+          if (input.stationM !== undefined) {
+            this.atlas.updateCrucibleGpsTile(
+              input.stationM,
+              input.totalStationM ?? 400,
+              gearLbl,
+              Math.abs(input.speedKmh),
+              input.headingDeg ?? 0,
+            );
+          }
+        }
 
         this.rainAccum += input.dtSec;
         if (this.rainAccum >= 0.08 || input.dtSec === 0) {

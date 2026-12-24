@@ -94,6 +94,8 @@ export interface CourierHudSnapshot {
   readonly settlementOverride: CourierHudSettlementOverride | null;
   readonly activeDepotIdsCount: number;
   readonly manifestCollapsed: boolean;
+  /** M12.6: gate top-right F3 debug telemetry pills unless ?debug=1 or F3 active. */
+  readonly debugPillsVisible?: boolean;
   readonly careerCrosswindBannerZh?: string | null;
   readonly careerWorkflowCardZh?: string | null;
   readonly careerContractBoard?: {
@@ -681,7 +683,7 @@ export class CourierHud {
     }
 
     // 2e. M10.2 Compact Acoustic Telemetry Pill (#courierAudioPill, top-right clear lane)
-    if (!modalOpen && s.audioPill && !s.careerContractBoard) {
+    if (!modalOpen && s.debugPillsVisible === true && s.audioPill && !s.careerContractBoard) {
       const ap = s.audioPill;
       const dbaColor = ap.masterMuted ? "#94a3b8" : ap.cabDba >= 78 ? "#fca5a5" : "#6fe6bc";
       const cuePart = ap.activeCueLabelZh
@@ -699,7 +701,7 @@ export class CourierHud {
     }
 
     // 2f. M11.2 Compact Gamepad Haptics Telemetry Pill (#courierHapticsPill, top-right clear lane)
-    if (!modalOpen && s.hapticsPill && !s.careerContractBoard) {
+    if (!modalOpen && s.debugPillsVisible === true && s.hapticsPill && !s.careerContractBoard) {
       const hp = s.hapticsPill;
       const barPct = Math.min(100, Math.round(Math.max(hp.strongMagnitude, hp.weakMagnitude) * 100));
       const profTag = hp.profileId === "dualsense" ? "DS" : "XB";
@@ -868,6 +870,8 @@ export class CourierHud {
       ${codHtml}
       ${glyphHtml}
     `;
+    // M12.6: auto-collapse the 10-button PDA terminal above 5 km/h in 3P chase.
+    this.pdaEl.style.display = s.cameraPerspectiveLabel === "3P" && s.speedKmh > 5 ? "none" : "";
 
     // 5b. M3.1 Depot Contract Board & Pre-Trip Check Card
     if (!modalOpen && s.careerContractBoard) {

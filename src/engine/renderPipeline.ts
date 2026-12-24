@@ -279,6 +279,8 @@ export interface RenderPipelineBundle {
   csm: CascadedShadowGenerator | null;
   shadowManager: ShadowCasterManager;
   skyRig: SkyRig | null;
+  /** PG-01: build the procedural sky rig after the first interactive frame timestamp. */
+  buildDeferredSky: () => SkyRig | null;
   defaultPipeline: DefaultRenderingPipeline | null;
   ssaoPipeline: SSAO2RenderingPipeline | null;
   lutTexture: ColorGradingTexture | null;
@@ -335,7 +337,7 @@ export async function createRenderPipeline(
   scene: Scene,
   camera: Camera,
   assetManager: AssetManager,
-  opts?: { readonly fastSky?: boolean; readonly skipSSAO?: boolean },
+  opts?: { readonly fastSky?: boolean; readonly skipSSAO?: boolean; readonly deferSky?: boolean },
 ): Promise<RenderPipelineBundle> {
   // Initial humid subtropical Pacific morning atmosphere (10:15 AM)
   let timeOfDayHours = 10.25;
@@ -356,9 +358,8 @@ export async function createRenderPipeline(
   // by ~2.5 km, while the sub-300 m driving view stays crisp in humid air.
   scene.fogDensity = IS_LOW ? 0.00062 : 0.00050;
   scene.fogColor = curAtmo.fogColor.clone();
-
   let skyRig: SkyRig | null = null;
-  if (!IS_LOW) {
+  if (!IS_LOW && !opts?.deferSky) {
     skyRig = buildSkyRig(scene, opts?.fastSky ? { fast: true } : undefined);
   }
 
@@ -477,7 +478,6 @@ export async function createRenderPipeline(
       ssao.expensiveBlur = true;
     }
   }
-
   let tunnelBlend = 0;
   let contactAoAlpha = 0.78;
 
@@ -675,13 +675,22 @@ export async function createRenderPipeline(
     shadowManager.update(truckX, truckZ, nowMs);
   };
 
-  return {
+  let bundle!: RenderPipelineBundle;
+  bundle = {
     quality: QUALITY,
     hemi,
     sun,
     csm,
     shadowManager,
     skyRig,
+    buildDeferredSky: () => {
+      if (!skyRig && !IS_LOW) {
+        skyRig = buildSkyRig(scene, opts?.fastSky ? { fast: true } : undefined);
+        bundle.skyRig = skyRig;
+        applyAtmosphere(true);
+      }
+      return skyRig;
+    },
     defaultPipeline,
     ssaoPipeline,
     lutTexture,
@@ -740,4 +749,5 @@ export async function createRenderPipeline(
     getShadowDiagnostics,
     update,
   };
+  return bundle;
 }

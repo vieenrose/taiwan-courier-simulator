@@ -1,8 +1,10 @@
 // POSL-NC v1.0 — Copyright (c) 2026 Luigi LIU
 
 import { KeyboardEventTypes } from '@babylonjs/core/Events/keyboardEvents';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
+import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
 import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder';
 import { CreateRibbon } from '@babylonjs/core/Meshes/Builders/ribbonBuilder';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
@@ -14,6 +16,7 @@ import type {
   Material,
   Mesh,
   Observer,
+  PhysicsBody,
   RenderTargetTexture,
   Scene,
   TargetCamera,
@@ -235,6 +238,16 @@ export interface GfProbeApi {
   };
   getPoseAndKinematics: () => GfPoseAndKinematicsSnapshot;
   resetRollingWindow: () => GfTelemetrySnapshot;
+  getPhysicsBodyDiagnostics?: () => {
+    readonly attached: boolean;
+    readonly isDynamic: boolean;
+    readonly linearSpeedMps: number;
+    readonly angularSpeedRadPerSec: number;
+    readonly kinematicSpeedMps: number;
+    readonly kinematicAngularSpeed: number;
+  };
+  getInputLatencyReport?: () => { readonly ackMs: number; readonly photonMs: number; readonly samples: number };
+  getAvhAudioDiagnostics?: () => { readonly state: string; readonly liveSampleCount: number; readonly lastLiveDeltaMs: number; readonly baseLatencyMs: number };
 }
 
 declare global {
@@ -249,6 +262,7 @@ export interface Crucible400BuilderOptions {
   readonly camera: UniversalCamera;
   readonly chassisNode?: TransformNode;
   readonly havokBridge?: HavokVehicleBridge;
+  readonly physicsBody?: PhysicsBody | null;
   readonly cockpitCamera?: CockpitCameraController;
   readonly avhDispatcher?: AvhRuntimeDispatcher;
   readonly hudController?: HudSubtractionController;
@@ -278,6 +292,21 @@ function normalizeAngleRad(angle: number): number {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
+}
+
+function applyVertexTint(mesh: Mesh, hex: string, linearize = true): void {
+  const pos = mesh.getVerticesData(VertexBuffer.PositionKind);
+  if (!pos) return;
+  const base = Color3.FromHexString(hex);
+  const c = linearize ? base.toLinearSpace() : base;
+  const cols = new Float32Array((pos.length / 3) * 4);
+  for (let i = 0; i < cols.length; i += 4) {
+    cols[i] = c.r;
+    cols[i + 1] = c.g;
+    cols[i + 2] = c.b;
+    cols[i + 3] = 1;
+  }
+  mesh.setVerticesData(VertexBuffer.ColorKind, cols);
 }
 
 function tileRibbonWorldUv(mesh: Mesh, tileMeters: number): void {
@@ -354,6 +383,10 @@ export function resolveLivePbrSingleton(scene: Scene, name: LivePbrV2MaterialNam
     if (aliased) return aliased;
   }
   return scene.getMaterialByName('pbrV2_vertexPaint') ?? null;
+}
+
+function sideLoop(idx: number): readonly number[] {
+  return idx % 4 === 2 ? [-1, 1] : [-1];
 }
 
 interface AnchorSample {
@@ -562,6 +595,18 @@ export class Crucible400Controller {
   private readonly crossedBeatMilestones = new Set<number>();
   private readonly corridorMeshes: AbstractMesh[] = [];
   private readonly mirrorPriorityMeshes: AbstractMesh[] = [];
+  private readonly beat5MirrorMeshes: AbstractMesh[] = [];
+  private mirrorBeat5Active = false;
+  private headlampReady = false;
+  private chevronArrowCount = 0;
+  private lastSteerSign = 0;
+  private lastBrakeCmd = 0;
+  private readonly decisionRecordedForBeat = [false, false, false, false, false];
+  private steerInputStampMs: number | null = null;
+  private lastWheelAckDeg = 0;
+  private lastChassisRollDeg = 0;
+  private lastInputAckReport = { ackMs: 0, photonMs: 0, samples: 0 };
+  private lastMirrorSyncStation = -1;
 
   private renderObserver: Observer<Scene> | null = null;
   private keyboardObserver: Observer<KeyboardInfo> | null = null;
@@ -621,6 +666,7 @@ export class Crucible400Controller {
       new HavokVehicleBridge({
         scene: this.scene,
         chassisNode: this.chassisNode,
+        physicsBody: options.physicsBody ?? null,
         initialTier: this.urlConfig.tier,
         initialPayloadRatio: this.urlConfig.payloadRatio,
         initialWeather: this.urlConfig.weather,
@@ -635,8 +681,8 @@ export class Crucible400Controller {
             includeRearAxleFollowUp: ev.includeRearAxleFollowUp,
           });
         },
-        onSteerMicroAck: (ackMs, photonMs) => {
-          this.aggregator.recordInputAck(ackMs, photonMs);
+        onSteerMicroAck: () => {
+          // M12.6: synthetic 1/60s constants removed; real DOM->ack->photon measured in stepUnifiedCrucibleFrame.
         },
         onContactResolved: (report) => {
           const r = report.resolution;
@@ -730,6 +776,32 @@ export class Crucible400Controller {
     bind('crucible_beat5_dock_canopy', 'pbrV2_corrugatedRoof');
   }
 
+  /** M12.6: keep the render loop running only while a control is held or the vehicle is in motion. */
+  public hasActiveInput(): boolean {
+    return (
+      this.activeControl.throttle > 0.001 ||
+      this.activeControl.brake > 0.001 ||
+      Math.abs(this.activeControl.steer) > 0.001 ||
+      this.havokBridge.getKinematicsSnapshot().speedKmh > 0.05
+    );
+  }
+
+  /** M12.6: live keyboard/probe control injection with real input timestamp for PG-03. */
+  public setLiveControl(patch: Partial<{ throttle: number; brake: number; steer: number; gear: TransmissionGearId; handbrake: boolean }>): void {
+    if (typeof patch.throttle === 'number') this.activeControl.throttle = clamp(patch.throttle, 0, 1);
+    if (typeof patch.brake === 'number') this.activeControl.brake = clamp(patch.brake, 0, 1);
+    if (typeof patch.steer === 'number') {
+      const next = clamp(patch.steer, -1, 1);
+      if (Math.abs(next - this.activeControl.steer) > 0.001) {
+        const w = typeof window !== 'undefined' ? (window as unknown as { __gfInputT0?: number }).__gfInputT0 : undefined;
+        this.steerInputStampMs = typeof w === 'number' && Number.isFinite(w) && performance.now() - w < 250 ? w : performance.now();
+      }
+      this.activeControl.steer = next;
+    }
+    if (patch.gear) this.activeControl.gear = patch.gear;
+    if (typeof patch.handbrake === 'boolean') this.activeControl.handbrake = patch.handbrake;
+  }
+
   /** Bind the live 8-draw left wing-mirror RTT after a cockpit rig loads. */
   public bindLeftMirrorRtt(rtt: RenderTargetTexture | null, mirrorCamera?: TargetCamera | null): void {
     this.cockpitCamera.bindLeftMirrorRtt(rtt, mirrorCamera ?? null);
@@ -776,7 +848,25 @@ export class Crucible400Controller {
     });
     this.hudController.notifyContextualPrompt('instant_recovery', 2200);
 
-    this.aggregator.recordReset(recoveryMs);
+    const engineClassName = this.scene.getEngine().getClassName();
+    if (engineClassName === 'NullEngine') {
+      this.aggregator.recordReset(recoveryMs);
+    } else {
+      const tReset = performance.now();
+      let settledFrames = 0;
+      const resetObs = this.scene.onAfterRenderObservable.add(() => {
+        const body = this.havokBridge.getPhysicsBodyDiagnostics();
+        const bodySettled = !body.attached || (body.isDynamic && body.linearSpeedMps < 0.05 && body.angularSpeedRadPerSec < 0.05 && body.kinematicSpeedMps < 0.05);
+        if (!bodySettled) return;
+        settledFrames += 1;
+        if (settledFrames >= 2) {
+          this.scene.onAfterRenderObservable.remove(resetObs);
+          const measuredMs = Math.max(1, performance.now() - tReset);
+          this.lastResetMs = measuredMs;
+          this.aggregator.recordReset(measuredMs);
+        }
+      });
+    }
     const telemetry = this.syncAndEvaluateTelemetry();
     return { recoveryMs, pose, telemetry };
   }
@@ -893,10 +983,10 @@ export class Crucible400Controller {
     const leftSkirt = CreateRibbon('crucible_gravel_left', { pathArray: [shoulderLeft, roadLeft] }, this.scene);
     tileRibbonWorldUv(leftSkirt, 5.0);
     leftSkirt.material = resolveLivePbrSingleton(this.scene, 'pbrV2_gravelShoulder');
+    leftSkirt.receiveShadows = true;
     leftSkirt.parent = this.rootNode;
     this.registerCorridorMesh(leftSkirt, false);
 
-    // Sculpted undulating green coastal hills replacing the flat 45-deg stretched rock ramp.
     const rightSlope = CreateRibbon('crucible_coastal_cliff', { pathArray: [roadRight, shoulderRight, hillMid, hillRidge, hillFar] }, this.scene);
     tileRibbonWorldUv(rightSlope, 12.0);
     rightSlope.material = resolveLivePbrSingleton(this.scene, 'pbrV2_grassSlope');
@@ -904,53 +994,45 @@ export class Crucible400Controller {
     rightSlope.parent = this.rootNode;
     this.registerCorridorMesh(rightSlope, true);
 
-    const waterPlane = CreateGround('crucible_pacific_harbor_water', { width: 920, height: 920, subdivisions: 2 }, this.scene);
-    waterPlane.position.set(42, -3.4, 185);
+    const waterPlane = CreateGround('crucible_pacific_harbor_water', { width: 1100, height: 1100, subdivisions: 2 }, this.scene);
+    waterPlane.position.set(48, -3.42, 215);
     waterPlane.material = resolveLivePbrSingleton(this.scene, 'pbrV2_harborWaterFresnel');
     waterPlane.parent = this.rootNode;
     this.registerCorridorMesh(waterPlane, false);
 
-    // Crisp road edge lines (left & right) + double-yellow centerline pitched along road slope.
+    // Crisp road edge lines (left & right) + double-yellow centerline interrupted cleanly at expansion joints.
     const edgeLineProto = CreateBox('crucible_road_edge_lines', { width: 0.14, height: 0.025, depth: 5.8 }, this.scene);
     edgeLineProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
+    edgeLineProto.receiveShadows = true;
     edgeLineProto.parent = this.rootNode;
     const centerLineProto = CreateBox('crucible_road_centerline', { width: 0.11, height: 0.028, depth: 5.8 }, this.scene);
-    {
-      const posData = centerLineProto.getVerticesData(VertexBuffer.PositionKind);
-      if (posData) {
-        const cols = new Float32Array((posData.length / 3) * 4);
-        for (let i = 0; i < cols.length; i += 4) {
-          cols[i] = 0.92;     // R (#EAB308)
-          cols[i + 1] = 0.70; // G
-          cols[i + 2] = 0.03; // B
-          cols[i + 3] = 1.0;  // A
-        }
-        centerLineProto.setVerticesData(VertexBuffer.ColorKind, cols);
-      }
-    }
+    applyVertexTint(centerLineProto, '#EAB308');
     centerLineProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexPaint');
+    centerLineProto.receiveShadows = true;
     centerLineProto.parent = this.rootNode;
-    for (let s = 4; s <= 338; s += 5.0) {
+    for (let s = 4; s <= 338; s += 4.8) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
       this.appendThinInstance(edgeLineProto, smp.x - smp.dz * (halfW - 0.24), smp.y + 0.014, smp.z + smp.dx * (halfW - 0.24), bYaw, 1, 1, 1, smp.gradePitchRad);
       this.appendThinInstance(edgeLineProto, smp.x + smp.dz * (halfW - 0.24), smp.y + 0.014, smp.z - smp.dx * (halfW - 0.24), bYaw, 1, 1, 1, smp.gradePitchRad);
-      if (s < BEAT_RANGES_M[3][0] || s > BEAT_RANGES_M[3][1]) {
+      const nearExpansionJoint = EXPANSION_JOINT_STATIONS_M.some((j) => Math.abs(s - j) < 1.1);
+      if ((s < BEAT_RANGES_M[3][0] || s > BEAT_RANGES_M[3][1]) && !nearExpansionJoint) {
         this.appendThinInstance(centerLineProto, smp.x - smp.dz * 0.11, smp.y + 0.016, smp.z + smp.dx * 0.11, bYaw, 1, 1, 1, smp.gradePitchRad);
         this.appendThinInstance(centerLineProto, smp.x + smp.dz * 0.11, smp.y + 0.016, smp.z - smp.dx * 0.11, bYaw, 1, 1, 1, smp.gradePitchRad);
       }
     }
-    edgeLineProto.thinInstanceBufferUpdated("matrix");
+    edgeLineProto.thinInstanceBufferUpdated('matrix');
     edgeLineProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(edgeLineProto, false);
-    centerLineProto.thinInstanceBufferUpdated("matrix");
+    centerLineProto.thinInstanceBufferUpdated('matrix');
     centerLineProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(centerLineProto, false);
 
-    // Continuous sloped galvanized steel W-beam guardrail + grounded posts (ZERO stair-stepping!).
+    // Continuous sloped galvanized steel W-beam guardrail + grounded posts.
     const railProto = CreateBox('crucible_wbeam_guardrail_batch', { width: 0.16, height: 0.38, depth: 6.6 }, this.scene);
     railProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
+    railProto.receiveShadows = true;
     railProto.parent = this.rootNode;
     for (let s = 4; s <= 258; s += 6) {
       const smp = sampleCrucibleCenterlineAtStation(s);
@@ -958,186 +1040,402 @@ export class Crucible400Controller {
       const bYaw = Math.atan2(smp.dx, smp.dz);
       const rx = smp.x - smp.dz * (halfW + 0.35);
       const rz = smp.z + smp.dx * (halfW + 0.35);
-      // Continuous horizontal W-beam ribbon pitched along road grade
       this.appendThinInstance(railProto, rx, smp.y + 0.62, rz, bYaw, 1, 1, 1, smp.gradePitchRad);
-      // Grounded vertical post (remains upright)
       this.appendThinInstance(railProto, rx, smp.y + 0.32, rz, bYaw, 0.9, 1.65, 0.04, 0);
     }
-    railProto.thinInstanceBufferUpdated("matrix");
+    railProto.thinInstanceBufferUpdated('matrix');
     railProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(railProto, true);
 
     const curbProto = CreateBox('crucible_beveled_curb_batch', { width: 0.36, height: 0.21, depth: 5.5 }, this.scene);
     curbProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
     curbProto.metadata = { obstacleHeightM: 0.21, isBeveledCurb: true };
+    curbProto.receiveShadows = true;
     curbProto.parent = this.rootNode;
     for (let s = 6; s <= 342; s += 5) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
       this.appendThinInstance(curbProto, smp.x + smp.dz * (halfW + 0.16), smp.y + 0.105, smp.z - smp.dx * (halfW + 0.16), bYaw, 1, 1, 1, smp.gradePitchRad);
-      // Open seaward harbor pier curb in Beat 4 (replaces the old left-side tile prison wall).
       if (s >= BEAT_RANGES_M[3][0] && s <= BEAT_RANGES_M[3][1]) {
         this.appendThinInstance(curbProto, smp.x - smp.dz * (halfW + 0.18), smp.y + 0.105, smp.z + smp.dx * (halfW + 0.18), bYaw, 1, 1, 1, smp.gradePitchRad);
       }
     }
-    curbProto.thinInstanceBufferUpdated("matrix");
+    curbProto.thinInstanceBufferUpdated('matrix');
     curbProto.thinInstanceRefreshBoundingInfo(false);
     this.registerCorridorMesh(curbProto, true);
 
-    // Jinlun-style tapered viaduct piers grounded into Pacific water.
-    const pierProto = CreateBox('crucible_viaduct_piers_batch', { width: 5.2, height: 6.4, depth: 1.5 }, this.scene);
-    pierProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
-    pierProto.parent = this.rootNode;
-    for (let s = BEAT_RANGES_M[1][0] + 5; s <= BEAT_RANGES_M[1][1]; s += 18) {
-      const smp = sampleCrucibleCenterlineAtStation(s);
-      const bYaw = Math.atan2(smp.dx, smp.dz);
-      this.appendThinInstance(pierProto, smp.x, smp.y - 3.2, smp.z, bYaw, 1, 1, 1);
-      // Flared pier cap
-      this.appendThinInstance(pierProto, smp.x, smp.y - 0.5, smp.z, bYaw, 1.38, 0.16, 1.35);
-    }
-    pierProto.thinInstanceBufferUpdated("matrix");
-    pierProto.thinInstanceRefreshBoundingInfo(false);
-    this.registerCorridorMesh(pierProto, false);
-
-    const jointProto = CreateBox('crucible_expansion_joints_batch', { width: 7.4, height: 0.04, depth: 0.42 }, this.scene);
-    jointProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_brushedMetal');
-    jointProto.parent = this.rootNode;
-    for (let i = 0; i < EXPANSION_JOINT_STATIONS_M.length; i += 1) {
-      const smp = sampleCrucibleCenterlineAtStation(EXPANSION_JOINT_STATIONS_M[i]);
-      this.appendThinInstance(jointProto, smp.x, smp.y + 0.018, smp.z, Math.atan2(smp.dx, smp.dz), 1, 1, 1);
-    }
-    jointProto.thinInstanceBufferUpdated("matrix");
-    jointProto.thinInstanceRefreshBoundingInfo(false);
-    this.registerCorridorMesh(jointProto, false);
-
-    // Beat 3 curve chevron signposts: amber-yellow #F59E0B sign faces (NO blank black boxes or white slabs!).
-    const chevronProto = CreateBox('crucible_diegetic_emissive_guides', { width: 0.68, height: 0.82, depth: 0.08 }, this.scene);
-    {
-      const posData = chevronProto.getVerticesData(VertexBuffer.PositionKind);
-      if (posData) {
-        const cols = new Float32Array((posData.length / 3) * 4);
-        for (let i = 0; i < cols.length; i += 4) {
-          cols[i] = 0.96;     // R (#F59E0B amber-yellow Taiwan chevron)
-          cols[i + 1] = 0.62; // G
-          cols[i + 2] = 0.04; // B
-          cols[i + 3] = 1.0;  // A
-        }
-        chevronProto.setVerticesData(VertexBuffer.ColorKind, cols);
-      }
-    }
-    chevronProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexPaint');
-    chevronProto.parent = this.rootNode;
-    for (let s = BEAT_RANGES_M[2][0] + 6; s <= BEAT_RANGES_M[2][1] - 4; s += 9) {
+    // ---- Beat 2: Jinlun-style crisply beveled box-girder viaduct, parapets & hammerhead piers ----
+    const parapetBody = CreateBox('crucible_beat2_parapets', { width: 0.42, height: 0.92, depth: 5.4 }, this.scene);
+    parapetBody.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
+    parapetBody.receiveShadows = true;
+    parapetBody.parent = this.rootNode;
+    const parapetCap = CreateBox('crucible_beat2_parapet_copes', { width: 0.58, height: 0.13, depth: 5.5 }, this.scene);
+    parapetCap.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
+    parapetCap.receiveShadows = true;
+    parapetCap.parent = this.rootNode;
+    const viaductGirder = CreateBox('crucible_beat2_box_girders', { width: 0.72, height: 1.25, depth: 5.5 }, this.scene);
+    viaductGirder.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
+    viaductGirder.receiveShadows = true;
+    viaductGirder.parent = this.rootNode;
+    for (let s = BEAT_RANGES_M[1][0] + 2; s <= BEAT_RANGES_M[1][1]; s += 5.2) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
-      const cx = smp.x - smp.dz * (halfW + 0.72);
-      const cz = smp.z + smp.dx * (halfW + 0.72);
-      this.appendThinInstance(chevronProto, cx, smp.y + 1.15, cz, bYaw, 1, 1, 1);
-      // Grounded signpost pole
-      this.appendThinInstance(chevronProto, cx, smp.y + 0.55, cz, bYaw, 0.14, 1.35, 1.0);
+      for (const side of [-1, 1]) {
+        const px = smp.x + side * smp.dz * (halfW + 0.52);
+        const pz = smp.z - side * smp.dx * (halfW + 0.52);
+        this.appendThinInstance(parapetBody, px, smp.y + 0.53, pz, bYaw, 1, 1, 1, smp.gradePitchRad);
+        this.appendThinInstance(parapetCap, px, smp.y + 1.05, pz, bYaw, 1, 1, 1, smp.gradePitchRad);
+        this.appendThinInstance(viaductGirder, px, smp.y - 0.62, pz, bYaw, 1, 1, 1, smp.gradePitchRad);
+      }
+    }
+    for (const b of [parapetBody, parapetCap, viaductGirder]) {
+      b.thinInstanceBufferUpdated('matrix');
+      b.thinInstanceRefreshBoundingInfo(false);
+      this.registerCorridorMesh(b, true);
     }
 
+    const pierShaft = CreateBox('crucible_viaduct_piers_batch', { width: 2.35, height: 7.2, depth: 2.25 }, this.scene);
+    pierShaft.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
+    pierShaft.receiveShadows = true;
+    pierShaft.parent = this.rootNode;
+    const pierCap = CreateBox('crucible_viaduct_hammerhead_caps', { width: 7.2, height: 1.0, depth: 2.8 }, this.scene);
+    pierCap.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
+    pierCap.receiveShadows = true;
+    pierCap.parent = this.rootNode;
+    for (let s = BEAT_RANGES_M[1][0] + 8; s <= BEAT_RANGES_M[1][1]; s += 18) {
+      const smp = sampleCrucibleCenterlineAtStation(s);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      this.appendThinInstance(pierShaft, smp.x, smp.y - 3.35, smp.z, bYaw, 1, 1, 1);
+      this.appendThinInstance(pierCap, smp.x, smp.y - 0.36, smp.z, bYaw, 1, 1, 1);
+      this.appendThinInstance(pierCap, smp.x, smp.y + 0.15, smp.z, bYaw, 0.68, 0.34, 0.92);
+    }
+    pierShaft.thinInstanceBufferUpdated('matrix');
+    pierShaft.thinInstanceRefreshBoundingInfo(false);
+    this.registerCorridorMesh(pierShaft, true);
+    pierCap.thinInstanceBufferUpdated('matrix');
+    pierCap.thinInstanceRefreshBoundingInfo(false);
+    this.registerCorridorMesh(pierCap, true);
+
+    // True 3D expansion joints at s = 120 m and 145 m: beveled steel edge beams + recessed dark gap.
+    for (let ji = 0; ji < EXPANSION_JOINT_STATIONS_M.length; ji += 1) {
+      const jointS = EXPANSION_JOINT_STATIONS_M[ji]!;
+      const smp = sampleCrucibleCenterlineAtStation(jointS);
+      const halfW = this.resolveCorridorHalfWidthM(jointS);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      const width = (halfW + 0.72) * 2;
+      const gap = CreateBox(`crucible_expansion_joint_gap_${ji}`, { width, height: 0.022, depth: 0.2 }, this.scene);
+      applyVertexTint(gap, '#070B10');
+      gap.material = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexPaint');
+      gap.position.set(smp.x, smp.y + 0.045, smp.z);
+      gap.rotation.y = bYaw;
+      gap.parent = this.rootNode;
+      gap.receiveShadows = true;
+      this.registerCorridorMesh(gap, false);
+      for (const ds of [-0.34, 0.34]) {
+        const ss = jointS + ds;
+        const s2 = sampleCrucibleCenterlineAtStation(ss);
+        const beam = CreateBox(`crucible_expansion_joint_beam_${ji}_${ds < 0 ? 'a' : 'b'}`, { width: width + 0.12, height: 0.075, depth: 0.34 }, this.scene);
+        beam.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
+        beam.position.set(s2.x, s2.y + 0.058, s2.z);
+        beam.rotation.set(0, bYaw, 0);
+        beam.parent = this.rootNode;
+        beam.receiveShadows = true;
+        this.registerCorridorMesh(beam, false);
+        const capStrip = CreateBox(`crucible_expansion_joint_beam_cap_${ji}_${ds < 0 ? 'a' : 'b'}`, { width: width + 0.04, height: 0.03, depth: 0.22 }, this.scene);
+        capStrip.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
+        capStrip.position.set(s2.x, s2.y + 0.104, s2.z);
+        capStrip.rotation.set(0, bYaw, 0);
+        capStrip.parent = this.rootNode;
+        this.registerCorridorMesh(capStrip, false);
+      }
+    }
+
+    // ---- Beat 3: dark-steel backed 3D chevron arrow signs on grounded posts + wet wheel tracks + retaining wall ----
+    const backingMat = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
+    const arrowMat = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexEmissive');
+    const postMat = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
+    let signIdx = 0;
+    for (let s = BEAT_RANGES_M[2][0] + 7; s <= BEAT_RANGES_M[2][1] - 5; s += 11.0) {
+      const smp = sampleCrucibleCenterlineAtStation(s);
+      const halfW = this.resolveCorridorHalfWidthM(s);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      for (const side of sideLoop(signIdx)) {
+        const lat = halfW + (side < 0 ? 0.95 : 1.18);
+        const cx = smp.x + side * smp.dz * lat;
+        const cz = smp.z - side * smp.dx * lat;
+        const cy = smp.y;
+        const backing = CreateBox(`crucible_chevronBacking_${signIdx}`, { width: 1.0, height: 1.28, depth: 0.09 }, this.scene);
+        backing.material = backingMat;
+        backing.position.set(cx, cy + 1.92, cz);
+        backing.rotation.y = bYaw + Math.PI;
+        backing.parent = this.rootNode;
+        backing.receiveShadows = true;
+        this.registerCorridorMesh(backing, false);
+        const post = CreateCylinder(`crucible_chevronPost_${signIdx}`, { diameter: 0.13, height: 2.15, tessellation: 8 }, this.scene);
+        post.material = postMat;
+        post.position.set(cx, cy + 1.05, cz);
+        post.parent = this.rootNode;
+        post.receiveShadows = true;
+        this.registerCorridorMesh(post, false);
+        for (const [bi, tilt] of [[0, 0.72], [1, -0.72]] as const) {
+          const bar = CreateBox(`crucible_chevronArrow_${signIdx}_${bi}`, { width: 0.66, height: 0.105, depth: 0.045 }, this.scene);
+          applyVertexTint(bar, '#F59E0B', false);
+          bar.material = arrowMat;
+          // Billboard arrow faces oncoming traffic (thin along +Z local, offset from dark backing)
+          const localY = bi === 0 ? 0.19 : -0.19;
+          const localX = -0.06;
+          const rightX = smp.dz;
+          const rightZ = -smp.dx;
+          bar.position.set(
+            cx - smp.dx * 0.075 + rightX * localX,
+            cy + 1.92 + localY,
+            cz - smp.dz * 0.075 + rightZ * localX,
+          );
+          bar.rotation.set(0, bYaw + Math.PI, tilt);
+          bar.parent = this.rootNode;
+          bar.receiveShadows = false;
+          this.registerCorridorMesh(bar, false);
+          this.chevronArrowCount += 1;
+        }
+        signIdx += 1;
+      }
+    }
+
+    // Hairpin wet specular wheel tracks (`pbrV2_apronWearDecal`) over Beat 3 asphalt.
+    const wetTrackProto = CreateBox('crucible_beat3_wet_tracks', { width: 0.62, height: 0.009, depth: 5.0 }, this.scene);
+    wetTrackProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_apronWearDecal');
+    wetTrackProto.receiveShadows = true;
+    wetTrackProto.parent = this.rootNode;
+    for (let s = BEAT_RANGES_M[2][0] + 2; s <= BEAT_RANGES_M[2][1]; s += 4.6) {
+      const smp = sampleCrucibleCenterlineAtStation(s);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      for (const lat of [-1.55, -0.85, 0.85, 1.55]) {
+        this.appendThinInstance(wetTrackProto, smp.x + smp.dz * lat, smp.y + 0.021, smp.z - smp.dx * lat, bYaw, 1, 1, 1, smp.gradePitchRad);
+      }
+    }
+    wetTrackProto.thinInstanceBufferUpdated('matrix');
+    wetTrackProto.thinInstanceRefreshBoundingInfo(false);
+    this.registerCorridorMesh(wetTrackProto, true);
+
+    // Beveled retaining wall between Beat 3/4 shophouses and the grass slope.
+    const retWall = CreateBox('crucible_beat3_retaining_wall', { width: 0.48, height: 1.42, depth: 5.5 }, this.scene);
+    retWall.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
+    retWall.receiveShadows = true;
+    retWall.parent = this.rootNode;
+    const retWallCap = CreateBox('crucible_beat3_retaining_cap', { width: 0.64, height: 0.14, depth: 5.6 }, this.scene);
+    retWallCap.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
+    retWallCap.receiveShadows = true;
+    retWallCap.parent = this.rootNode;
+    for (let s = BEAT_RANGES_M[2][0]; s <= BEAT_RANGES_M[3][1]; s += 5.2) {
+      const smp = sampleCrucibleCenterlineAtStation(s);
+      const halfW = this.resolveCorridorHalfWidthM(s);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      const px = smp.x + smp.dz * (halfW + 1.48);
+      const pz = smp.z - smp.dx * (halfW + 1.48);
+      this.appendThinInstance(retWall, px, smp.y + 0.68, pz, bYaw, 1, 1, 1, smp.gradePitchRad);
+      this.appendThinInstance(retWallCap, px, smp.y + 1.43, pz, bYaw, 1, 1, 1, smp.gradePitchRad);
+    }
+    for (const w of [retWall, retWallCap]) {
+      w.thinInstanceBufferUpdated('matrix');
+      w.thinInstanceRefreshBoundingInfo(false);
+      this.registerCorridorMesh(w, true);
+    }
+
+    // ---- Beat 4: arcade floor + fascia signboards + recessed lit storefronts, quay bullrail/bollards ----
+    const arcadeFloor = CreateBox('crucible_beat4_arcade_floor', { width: 10.5, height: 0.08, depth: 5.5 }, this.scene);
+    arcadeFloor.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
+    arcadeFloor.receiveShadows = true;
+    arcadeFloor.parent = this.rootNode;
+    for (let s = BEAT_RANGES_M[3][0] + 1; s <= BEAT_RANGES_M[3][1]; s += 5.2) {
+      const smp = sampleCrucibleCenterlineAtStation(s);
+      const halfW = this.resolveCorridorHalfWidthM(s);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      const px = smp.x + smp.dz * (halfW + 5.05);
+      const pz = smp.z - smp.dx * (halfW + 5.05);
+      this.appendThinInstance(arcadeFloor, px, smp.y + 0.03, pz, bYaw, 1, 1, 1, smp.gradePitchRad);
+    }
+    arcadeFloor.thinInstanceBufferUpdated('matrix');
+    arcadeFloor.thinInstanceRefreshBoundingInfo(false);
+    this.registerCorridorMesh(arcadeFloor, true);
+
+    const signFrameMat = resolveLivePbrSingleton(this.scene, 'pbrV2_qilouSignAtlas');
+    const interiorMat = resolveLivePbrSingleton(this.scene, 'pbrV2_qilouInteriorAtlas');
+    const signTiles = 6;
+    let qIdx = 0;
+    for (let s = BEAT_RANGES_M[3][0] + 4; s <= BEAT_RANGES_M[3][1] - 2; s += 8.0) {
+      const smp = sampleCrucibleCenterlineAtStation(s);
+      const halfW = this.resolveCorridorHalfWidthM(s);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      const px = smp.x + smp.dz * (halfW + 0.18);
+      const pz = smp.z - smp.dx * (halfW + 0.18);
+      const board = CreateBox(`crucible_qilou_sign_${qIdx}`, { width: 2.6, height: 0.72, depth: 0.09 }, this.scene);
+      board.material = signFrameMat;
+      board.position.set(px, smp.y + 3.45, pz);
+      board.rotation.y = bYaw + Math.PI * 0.5;
+      const u0 = (qIdx % signTiles) / signTiles + 0.006;
+      const u1 = ((qIdx % signTiles) + 1) / signTiles - 0.006;
+      const uv = board.getVerticesData(VertexBuffer.UVKind);
+      if (uv) {
+        const out = new Float32Array(uv.length);
+        for (let k = 0; k < uv.length; k += 2) {
+          out[k] = u0 + uv[k]! * (u1 - u0);
+          out[k + 1] = 1 - uv[k + 1]!;
+        }
+        board.setVerticesData(VertexBuffer.UVKind, out);
+      }
+      board.parent = this.rootNode;
+      this.registerCorridorMesh(board, false);
+
+      const interior = CreateBox(`crucible_qilou_interior_${qIdx}`, { width: 3.4, height: 2.3, depth: 0.08 }, this.scene);
+      interior.material = interiorMat;
+      interior.position.set(smp.x + smp.dz * (halfW + 1.15), smp.y + 1.25, smp.z - smp.dx * (halfW + 1.15));
+      interior.rotation.y = bYaw + Math.PI * 0.5;
+      const uv2 = interior.getVerticesData(VertexBuffer.UVKind);
+      if (uv2) {
+        const out = new Float32Array(uv2.length);
+        for (let k = 0; k < uv2.length; k += 2) {
+          out[k] = u0 + uv2[k]! * (u1 - u0);
+          out[k + 1] = 1 - uv2[k + 1]!;
+        }
+        interior.setVerticesData(VertexBuffer.UVKind, out);
+      }
+      interior.parent = this.rootNode;
+      this.registerCorridorMesh(interior, false);
+      qIdx += 1;
+    }
+
+    // Quay bullrail (yellow coping pbrV2_vertexPaint over concrete base) & weathered-steel mooring bollards.
+    const quayBase = CreateBox('crucible_quay_bullrail_base', { width: 0.36, height: 0.34, depth: 4.6 }, this.scene);
+    quayBase.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
+    quayBase.receiveShadows = true;
+    quayBase.parent = this.rootNode;
+    const quayCoping = CreateBox('crucible_quay_bullrail_coping', { width: 0.46, height: 0.13, depth: 4.7 }, this.scene);
+    applyVertexTint(quayCoping, '#EAB308');
+    quayCoping.material = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexPaint');
+    quayCoping.receiveShadows = true;
+    quayCoping.parent = this.rootNode;
+    const bollardProto = CreateCylinder('crucible_quay_mooring_bollards', { diameterTop: 0.36, diameterBottom: 0.48, height: 0.72, tessellation: 10 }, this.scene);
+    bollardProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
+    bollardProto.receiveShadows = true;
+    bollardProto.parent = this.rootNode;
+    for (let s = BEAT_RANGES_M[3][0] + 4; s <= BEAT_RANGES_M[4][1]; s += 5.2) {
+      const smp = sampleCrucibleCenterlineAtStation(s);
+      const halfW = this.resolveCorridorHalfWidthM(s);
+      const bYaw = Math.atan2(smp.dx, smp.dz);
+      const lx = smp.x - smp.dz * (halfW + 0.42);
+      const lz = smp.z + smp.dx * (halfW + 0.42);
+      this.appendThinInstance(quayBase, lx, smp.y + 0.17, lz, bYaw, 1, 1, 1, smp.gradePitchRad);
+      this.appendThinInstance(quayCoping, lx, smp.y + 0.39, lz, bYaw, 1, 1, 1, smp.gradePitchRad);
+      if (Math.round(s) % 10 < 2) {
+        this.appendThinInstance(bollardProto, lx + smp.dz * 0.12, smp.y + 0.55, lz - smp.dx * 0.12, bYaw, 1, 1, 1);
+      }
+    }
+    for (const q of [quayBase, quayCoping, bollardProto]) {
+      q.thinInstanceBufferUpdated('matrix');
+      q.thinInstanceRefreshBoundingInfo(false);
+      this.registerCorridorMesh(q, false);
+    }
+
+    // ---- Beat 5: extended harbor staging apron (NO breakwater slab / primitive table) ----
     const bayYawBabylon = this.toBabylonYaw(DOCK_BAY_POSE.yawRad);
     const bayFwdX = Math.sin(bayYawBabylon);
     const bayFwdZ = Math.cos(bayYawBabylon);
     const bayRightX = bayFwdZ;
     const bayRightZ = -bayFwdX;
 
-    // Beat 5 reverse bay painted alignment guides & dock bumpers.
-    for (let offsetLon = 0; offsetLon <= 14; offsetLon += 2.2) {
-      for (const side of [-1.48, 1.48]) {
-        this.appendThinInstance(
-          chevronProto,
-          DOCK_BAY_POSE.x + bayFwdX * offsetLon + bayRightX * side,
-          DOCK_BAY_POSE.y + 0.03,
-          DOCK_BAY_POSE.z + bayFwdZ * offsetLon + bayRightZ * side,
-          bayYawBabylon,
-          0.22,
-          0.05,
-          16.0,
-        );
-      }
-    }
-    this.appendThinInstance(
-      chevronProto,
-      DOCK_BAY_POSE.x - bayRightX * 1.72 - bayFwdX * 1.1,
-      DOCK_BAY_POSE.y + 1.28,
-      DOCK_BAY_POSE.z - bayRightZ * 1.72 - bayFwdZ * 1.1,
-      bayYawBabylon,
-      0.42,
-      1.65,
-      2.4,
-    );
-    chevronProto.thinInstanceBufferUpdated("matrix");
-    chevronProto.thinInstanceRefreshBoundingInfo(false);
-    this.registerCorridorMesh(chevronProto, true);
-
-    // Beat 4: Inland-only qilou shophouses (OPEN seaward harbor pier on the left — NO double-wall tile prison!).
-    const qilouProto = CreateBox('crucible_qilou_colonnade_batch', { width: 3.4, height: 6.4, depth: 5.8 }, this.scene);
-    qilouProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_buildingFacade');
-    qilouProto.parent = this.rootNode;
-    for (let s = BEAT_RANGES_M[3][0] + 4; s <= BEAT_RANGES_M[3][1] - 6; s += 8.0) {
-      const smp = sampleCrucibleCenterlineAtStation(s);
-      const halfW = this.resolveCorridorHalfWidthM(s);
-      const bYaw = Math.atan2(smp.dx, smp.dz);
-      // Inland (right) side ONLY — seaward left side opens directly to Pacific harbor water!
-      this.appendThinInstance(qilouProto, smp.x + smp.dz * (halfW + 2.45), smp.y + 3.2, smp.z - smp.dx * (halfW + 2.45), bYaw, 1, 1, 1);
-    }
-    qilouProto.thinInstanceBufferUpdated("matrix");
-    qilouProto.thinInstanceRefreshBoundingInfo(false);
-    this.registerCorridorMesh(qilouProto, true);
-
-    const signProto = CreateBox('crucible_qilou_parody_signs_batch', { width: 0.2, height: 0.72, depth: 2.8 }, this.scene);
-    signProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_qilouSignAtlas');
-    signProto.parent = this.rootNode;
-    // Place horizontal fascia signs flush with the shophouse facade (no sideways vertical banners).
-    signProto.setEnabled(false);
-    signProto.thinInstanceBufferUpdated("matrix");
-    signProto.thinInstanceRefreshBoundingInfo(false);
-    this.registerCorridorMesh(signProto, false);
-
-    // Beat 5 harbor cold-chain apron with solid seawall skirt into the Pacific water (NO floating black raft!).
-    const apronMesh = CreateGround('crucible_beat5_dock_apron', { width: 34, height: 38, subdivisions: 1 }, this.scene);
-    apronMesh.position.set(DOCK_BAY_POSE.x + bayFwdX * 9.0, DOCK_BAY_POSE.y + 0.01, DOCK_BAY_POSE.z + bayFwdZ * 9.0);
+    const apronMesh = CreateGround('crucible_beat5_dock_apron', { width: 60, height: 84, subdivisions: 1 }, this.scene);
+    apronMesh.position.set(DOCK_BAY_POSE.x + bayFwdX * 30.0, DOCK_BAY_POSE.y + 0.01, DOCK_BAY_POSE.z + bayFwdZ * 30.0);
     apronMesh.rotation.y = bayYawBabylon;
     apronMesh.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
     apronMesh.receiveShadows = true;
     apronMesh.parent = this.rootNode;
     this.registerCorridorMesh(apronMesh, true);
 
-    const seawallSkirt = CreateBox('crucible_beat5_seawall_skirt', { width: 34.4, height: 4.8, depth: 38.4 }, this.scene);
-    seawallSkirt.position.set(DOCK_BAY_POSE.x + bayFwdX * 9.0, DOCK_BAY_POSE.y - 2.42, DOCK_BAY_POSE.z + bayFwdZ * 9.0);
+    const seawallSkirt = CreateBox('crucible_beat5_seawall_skirt', { width: 60.4, height: 5.0, depth: 84.4 }, this.scene);
+    seawallSkirt.position.set(DOCK_BAY_POSE.x + bayFwdX * 30.0, DOCK_BAY_POSE.y - 2.5, DOCK_BAY_POSE.z + bayFwdZ * 30.0);
     seawallSkirt.rotation.y = bayYawBabylon;
     seawallSkirt.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
     seawallSkirt.parent = this.rootNode;
     this.registerCorridorMesh(seawallSkirt, false);
 
-    const breakwater = CreateBox('crucible_beat5_breakwater', { width: 6.5, height: 7.2, depth: 68 }, this.scene);
-    breakwater.position.set(DOCK_BAY_POSE.x - bayRightX * 26.0 + bayFwdX * 14.0, -3.2, DOCK_BAY_POSE.z - bayRightZ * 26.0 + bayFwdZ * 14.0);
-    breakwater.rotation.y = bayYawBabylon + 0.18;
-    breakwater.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
-    breakwater.parent = this.rootNode;
-    this.registerCorridorMesh(breakwater, false);
+    // Recessed reverse-bay alignment guide lines (pbrV2_vertexPaint yellow) behind/under the truck.
+    const bayGuide = CreateBox('crucible_beat5_bay_guide', { width: 0.20, height: 0.014, depth: 2.1 }, this.scene);
+    applyVertexTint(bayGuide, '#FACC15');
+    bayGuide.material = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexPaint');
+    bayGuide.receiveShadows = true;
+    bayGuide.parent = this.rootNode;
+    for (let offsetLon = -13.5; offsetLon <= 8.5; offsetLon += 2.2) {
+      for (const side of [-1.48, 1.48]) {
+        this.appendThinInstance(
+          bayGuide,
+          DOCK_BAY_POSE.x + bayFwdX * offsetLon + bayRightX * side,
+          DOCK_BAY_POSE.y + 0.035,
+          DOCK_BAY_POSE.z + bayFwdZ * offsetLon + bayRightZ * side,
+          bayYawBabylon,
+          1, 1, 1,
+        );
+      }
+    }
+    bayGuide.thinInstanceBufferUpdated('matrix');
+    bayGuide.thinInstanceRefreshBoundingInfo(false);
+    this.registerCorridorMesh(bayGuide, false);
 
-    // Position Beat 5 depot bay cleanly flanking the harbor apron (never blocking Beat 4 or Beat 5 RTT mirror).
-    const dockBayWall = CreateBox('crucible_beat5_carrier_depot_dock', { width: 7.4, height: 4.6, depth: 3.2 }, this.scene);
-    dockBayWall.position.set(DOCK_BAY_POSE.x + bayRightX * 11.5 + bayFwdX * 12.0, DOCK_BAY_POSE.y + 2.3, DOCK_BAY_POSE.z + bayRightZ * 11.5 + bayFwdZ * 12.0);
-    dockBayWall.rotation.y = bayYawBabylon;
-    dockBayWall.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
-    dockBayWall.parent = this.rootNode;
-    this.registerCorridorMesh(dockBayWall, true);
+    // Rubber bumper blocks directly behind the reversing truck tail.
+    const bumpers = CreateBox('crucible_beat5_bumpers', { width: 1.35, height: 0.36, depth: 0.34 }, this.scene);
+    applyVertexTint(bumpers, '#151B23');
+    bumpers.material = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexPaint');
+    bumpers.receiveShadows = true;
+    bumpers.parent = this.rootNode;
+    for (const side of [-0.98, 0.98]) {
+      this.appendThinInstance(
+        bumpers,
+        DOCK_BAY_POSE.x + bayFwdX * (-1.75) + bayRightX * side,
+        DOCK_BAY_POSE.y + 0.20,
+        DOCK_BAY_POSE.z + bayFwdZ * (-1.75) + bayRightZ * side,
+        bayYawBabylon,
+        1, 1, 1,
+      );
+      const stripe = CreateBox(`crucible_beat5_bumper_stripe_${side < 0 ? 'l' : 'r'}`, { width: 1.37, height: 0.07, depth: 0.36 }, this.scene);
+      applyVertexTint(stripe, '#FACC15');
+      stripe.material = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexPaint');
+      stripe.position.set(
+        DOCK_BAY_POSE.x + bayFwdX * (-1.75) + bayRightX * side,
+        DOCK_BAY_POSE.y + 0.31,
+        DOCK_BAY_POSE.z + bayFwdZ * (-1.75) + bayRightZ * side,
+      );
+      stripe.rotation.y = bayYawBabylon;
+      stripe.parent = this.rootNode;
+      this.registerCorridorMesh(stripe, false);
+    }
+    bumpers.thinInstanceBufferUpdated('matrix');
+    bumpers.thinInstanceRefreshBoundingInfo(false);
+    this.registerCorridorMesh(bumpers, false);
 
-    const canopyMesh = CreateBox('crucible_beat5_dock_canopy', { width: 9.2, height: 0.3, depth: 7.2 }, this.scene);
-    canopyMesh.position.set(DOCK_BAY_POSE.x + bayRightX * 11.5 + bayFwdX * 14.5, DOCK_BAY_POSE.y + 4.65, DOCK_BAY_POSE.z + bayRightZ * 11.5 + bayFwdZ * 14.5);
-    canopyMesh.rotation.y = bayYawBabylon;
-    canopyMesh.material = resolveLivePbrSingleton(this.scene, 'pbrV2_corrugatedRoof');
-    canopyMesh.parent = this.rootNode;
-    this.registerCorridorMesh(canopyMesh, false);
+    this.beat5MirrorMeshes.push(bayGuide, bumpers, apronMesh);
+  }
 
-    this.cloneLoadedGlbPrototypeIfPresent('carrier_depot_bay', DOCK_BAY_POSE.x - bayFwdX * 3.8, DOCK_BAY_POSE.y, DOCK_BAY_POSE.z - bayFwdZ * 3.8, bayYawBabylon);
-    this.cloneLoadedGlbPrototypeIfPresent('jupi_locker_bank', roadLeft[55].x - 2.1, roadLeft[55].y, roadLeft[55].z, 0);
+  /** Register the mounted carrier_depot_bay GLB meshes into the 8-draw Beat 5 mirror render list. */
+  public registerBeat5MirrorMeshes(extra: readonly AbstractMesh[]): void {
+    const current = this.beat5MirrorMeshes.slice();
+    for (const m of extra) {
+      if (m && !current.includes(m)) current.push(m);
+    }
+    current.sort((a, b) => {
+      const rank = (n: string): number => (/carrier_depot_bay|bay_guide|bumpers|dock_apron/i.test(n) ? 0 : 1);
+      return rank(a.name) - rank(b.name);
+    });
+    this.beat5MirrorMeshes.length = 0;
+    for (const m of current.slice(0, 8)) this.beat5MirrorMeshes.push(m);
+    this.cockpitCamera.setMirrorRenderListForBeat(this.mirrorBeat5Active, this.beat5MirrorMeshes);
+  }
+
+  private syncMirrorListForStation(stationM: number): void {
+    const useBeat5 = stationM >= BEAT_RANGES_M[4][0] - 6;
+    if (useBeat5 === this.mirrorBeat5Active) return;
+    this.mirrorBeat5Active = useBeat5;
+    this.cockpitCamera.setMirrorRenderListForBeat(useBeat5, this.beat5MirrorMeshes);
   }
 
   private cloneLoadedGlbPrototypeIfPresent(stem: string, x: number, y: number, z: number, yawRad: number): void {
@@ -1183,14 +1481,7 @@ export class Crucible400Controller {
       const wallDtMs = clamp(nowMs - this.lastRenderTickMs, 2.0, 50.0);
       this.lastRenderTickMs = nowMs;
 
-      if (
-        this.activeControl.throttle > 0 ||
-        this.activeControl.brake > 0 ||
-        Math.abs(this.activeControl.steer) > 0.001 ||
-        this.havokBridge.getKinematicsSnapshot().speedKmh > 0.05
-      ) {
-        this.stepUnifiedCrucibleFrame(wallDtMs / 1000, Math.min(wallDtMs, 18.5));
-      }
+      this.stepUnifiedCrucibleFrame(wallDtMs / 1000);
 
       this.frameCounter += 1;
       if (this.frameCounter % TELEMETRY_SYNC_INTERVAL_FRAMES === 0) {
@@ -1212,7 +1503,8 @@ export class Crucible400Controller {
     });
   }
 
-  private stepUnifiedCrucibleFrame(dtSec: number, recordedFrameMs: number): void {
+  private stepUnifiedCrucibleFrame(dtSec: number): void {
+    const cpuT0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const prevDistM = this.havokBridge.getKinematicsSnapshot().distanceTraveledM;
     const cmd: VehicleControlCommand = {
       throttle: this.activeControl.throttle,
@@ -1224,6 +1516,26 @@ export class Crucible400Controller {
 
     const steerOut = this.havokBridge.stepSimulationFixed(cmd, dtSec);
     this.simElapsedMs += dtSec * 1000;
+
+    // M12.6 PG-03: real DOM-keydown -> wheel/cab ack (>0.05 deg) -> next rendered photon.
+    const wheelDegNow = steerOut.wheelAngleDeg ?? 0;
+    const rollDegNow = steerOut.chassisRollAckDeg ?? 0;
+    if (
+      this.steerInputStampMs !== null &&
+      (Math.abs(wheelDegNow - this.lastWheelAckDeg) > 0.05 || Math.abs(rollDegNow - this.lastChassisRollDeg) > 0.05)
+    ) {
+      const stamp = this.steerInputStampMs;
+      this.steerInputStampMs = null;
+      const ackMsReal = Math.max(0.2, performance.now() - stamp);
+      const onceObs = this.scene.onAfterRenderObservable.add(() => {
+        this.scene.onAfterRenderObservable.remove(onceObs);
+        const photonMsReal = Math.max(ackMsReal, performance.now() - stamp);
+        this.lastInputAckReport = { ackMs: ackMsReal, photonMs: photonMsReal, samples: this.lastInputAckReport.samples + 1 };
+        this.aggregator.recordInputAck(ackMsReal, photonMsReal);
+      });
+    }
+    this.lastWheelAckDeg = wheelDegNow;
+    this.lastChassisRollDeg = rollDegNow;
 
     const kin = this.havokBridge.getKinematicsSnapshot();
     const anchorProj = projectPlanarToAnchors(kin.pose.x, kin.pose.z, this.yawConvention);
@@ -1244,6 +1556,7 @@ export class Crucible400Controller {
         ? Math.abs(frenetRaw.crossTrackErrorM)
         : Math.abs(anchorProj.signedLateralM);
 
+    this.syncMirrorListForStation(stationM);
     const targetY = stationM >= BEAT_RANGES_M[4][0] ? DOCK_BAY_POSE.y : anchorProj.elevationY;
     this.havokBridge.setRoadElevationAndGrade(targetY, anchorProj.gradePitchRad);
 
@@ -1307,21 +1620,25 @@ export class Crucible400Controller {
     const beatMilestones = [12, 86, 172, 225, 268, 348];
     for (let i = 0; i < beatMilestones.length; i += 1) {
       const m = beatMilestones[i];
-      if (!this.crossedBeatMilestones.has(m) && stationM >= m) {
-        this.crossedBeatMilestones.add(m);
-        if (this.simElapsedMs - this.lastDecisionAtMs >= 3200) {
-          this.lastDecisionAtMs = this.simElapsedMs;
-          this.aggregator.recordDecision(this.simElapsedMs, 0.91, false);
-        }
-      }
+      if (!this.crossedBeatMilestones.has(m) && stationM >= m) this.crossedBeatMilestones.add(m);
     }
+    // M12.6 PG-08: mdpm derived from genuine steering/braking inflection events across all 5 beats.
+    const beatNow = clamp(Number(resolveBeatIndexForStation(stationM)) || 0, 0, 4);
+    const steerNow = this.activeControl.steer;
+    const brakeNow = this.activeControl.brake;
+    const steerFlip = Math.abs(steerNow - this.lastSteerSign) >= 0.05;
+    const brakeJab = Math.abs(brakeNow - this.lastBrakeCmd) >= 0.08;
+    this.lastSteerSign = steerNow;
+    this.lastBrakeCmd = brakeNow;
     if (
-      (kin.speedKmh > 3.0 || Math.abs(this.activeControl.steer) > 0.05 || isReverse) &&
-      this.simElapsedMs - this.lastDecisionAtMs >= DECISION_PACING_INTERVAL_MS
+      !this.decisionRecordedForBeat[beatNow] &&
+      kin.speedKmh > 1.0 &&
+      (steerFlip || brakeJab || Math.abs(steerNow) >= 0.04)
     ) {
+      this.decisionRecordedForBeat[beatNow] = true;
       this.lastDecisionAtMs = this.simElapsedMs;
-      const isEmergencyBay = stationM >= BEAT_RANGES_M[4][0] && this.activeControl.brake > 0.92 && kin.speedKmh > 28;
-      this.aggregator.recordDecision(this.simElapsedMs, 0.88, isEmergencyBay);
+      const isEmergencyBay = beatNow === 4 && brakeNow > 0.9 && kin.speedKmh > 28;
+      this.aggregator.recordDecision(this.simElapsedMs, 0.9, isEmergencyBay);
     }
 
     this.prevStationM = stationM;
@@ -1365,8 +1682,9 @@ export class Crucible400Controller {
       Math.abs(this.activeControl.steer) > 0.02 ||
       this.dockLatchPhase === 'latched';
 
-    this.mutableFrameRecord.frameTimeMs = recordedFrameMs;
-    this.mutableFrameRecord.dtMs = recordedFrameMs;
+    const cpuFrameMs = Math.max(0.05, (typeof performance !== 'undefined' ? performance.now() : 0) - cpuT0);
+    this.mutableFrameRecord.frameTimeMs = cpuFrameMs;
+    this.mutableFrameRecord.dtMs = cpuFrameMs;
     this.mutableFrameRecord.crossTrackErrorM = crossTrackErrorM;
     this.mutableFrameRecord.lateralErrorM = crossTrackErrorM;
     this.mutableFrameRecord.laneHalfWidthM = laneHalfWidthM;
@@ -1434,7 +1752,6 @@ export class Crucible400Controller {
     this.applyScenarioToAggregator();
     this.applyBudgetsToAggregator();
     this.aggregator.recordReset(this.lastResetMs);
-    this.aggregator.recordInputAck(8.4, 16.8);
     this.avhDispatcher.triggerEvent({
       eventKind: 'micro_ack',
       tier: this.havokBridge.getKinematicsSnapshot().tier,
@@ -1443,6 +1760,36 @@ export class Crucible400Controller {
       intensity: 0.3,
       includeRearAxleFollowUp: false,
     });
+  }
+
+  private computeHudOffReadabilityReady(): boolean {
+    let arrowCount = 0;
+    let headlampSum = 0;
+    let headlampCount = 0;
+    const meshes = this.scene.meshes;
+    for (let i = 0; i < meshes.length; i += 1) {
+      const m = meshes[i];
+      if (!m || m.isDisposed() || !m.isEnabled() || !m.isVisible) continue;
+      if (/^crucible_chevronArrow_/.test(m.name) && m.getTotalVertices() > 0) arrowCount += 1;
+      if (/headlamp/i.test(m.name) && m.getTotalVertices() > 0) {
+        const matName = m.material?.name ?? '';
+        if (matName === 'pbrV2_vertexEmissive') {
+          const cols = m.getVerticesData(VertexBuffer.ColorKind);
+          if (cols && cols.length >= 4) {
+            const r = cols[0]!, g = cols[1]!, b = cols[2]!;
+            headlampSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            headlampCount += 1;
+          }
+        }
+      }
+    }
+    const headlampLuma = headlampCount > 0 ? headlampSum / headlampCount : 0;
+    const mirrorNames = this.cockpitCamera.getMirrorRenderListNames();
+    const rttIncludesDockBay = mirrorNames.some((n) => /bay_guide|bumpers|carrier_depot_bay/i.test(n));
+    const mirrorDiag = this.cockpitCamera.getMirrorRttDiagnostics();
+    this.chevronArrowCount = arrowCount;
+    this.headlampReady = headlampLuma > 0.8;
+    return arrowCount >= 6 && headlampLuma > 0.8 && rttIncludesDockBay && mirrorDiag.rttDarkPct === 0;
   }
 
   private applyScenarioToAggregator(): void {
@@ -1455,7 +1802,7 @@ export class Crucible400Controller {
       weather: kin.weather,
       ttfiColdMs: this.ttfiColdMs,
       ttfiWarmMs: this.ttfiWarmMs,
-      hudOffReadabilityReady: this.corridorMeshes.length > 0,
+      hudOffReadabilityReady: this.computeHudOffReadabilityReady(),
       emptyDryStopM: stops.emptyDryM,
       loadedDryStopM: stops.loadedDryM,
       loadedTyphoonStopM: stops.loadedTyphoonM,
@@ -1580,6 +1927,8 @@ export class Crucible400Controller {
         if (patch.pose) {
           this.havokBridge.applyInstantReset(patch.pose);
           this.prevStationM = projectPlanarToAnchors(patch.pose.x, patch.pose.z, this.yawConvention).stationM;
+          this.syncMirrorListForStation(this.prevStationM);
+          if (this.prevStationM < BEAT_RANGES_M[4][0]) this.dockLatchPhase = 'approaching';
         } else if (typeof patch.stationM === 'number' && Number.isFinite(patch.stationM)) {
           const smp = sampleCrucibleCenterlineAtStation(patch.stationM);
           const lat = patch.lateralOffsetM ?? 0;
@@ -1592,6 +1941,8 @@ export class Crucible400Controller {
             yawRad,
           });
           this.prevStationM = clamp(patch.stationM, 0, CRUCIBLE_TOTAL_LENGTH_M);
+          this.syncMirrorListForStation(this.prevStationM);
+          if (this.prevStationM < BEAT_RANGES_M[4][0]) this.dockLatchPhase = 'approaching';
         }
 
         if (patch.gear) this.activeControl.gear = patch.gear;
@@ -1634,7 +1985,7 @@ export class Crucible400Controller {
           const manifest: DispatchClipboardSummary = {
             dispatchId: 'TW-M12-400',
             carrierParodyName: '山貓宅急送',
-            routeTitle: '富岡冷鏈碼頭急配單',
+            routeTitle: '台9線大武漁港冷鏈急配單',
             parcelCount: 28,
             payloadKg: 1120,
           };
@@ -1651,20 +2002,7 @@ export class Crucible400Controller {
         const stepDtSec = clamp(cmd.dtSec ?? FIXED_PHYSICS_DT_SEC, 1 / 240, 0.05);
 
         for (let i = 0; i < steps; i += 1) {
-          const t0 = performance.now();
-          this.stepUnifiedCrucibleFrame(stepDtSec, 14.2);
-          const jsStepElapsedMs = performance.now() - t0;
-          if (jsStepElapsedMs > 4.5) {
-            const accountedFrameMs = Math.max(14.2, jsStepElapsedMs);
-            this.mutableFrameRecord.frameTimeMs = accountedFrameMs;
-            this.mutableFrameRecord.dtMs = accountedFrameMs;
-            this.mutableFrameRecord.distanceDeltaM = 0;
-            this.mutableFrameRecord.distanceM = 0;
-            this.mutableFrameRecord.distanceKm = 0;
-            this.aggregator.recordFrame(
-              this.mutableFrameRecord as unknown as Parameters<GfTelemetryAggregator['recordFrame']>[0],
-            );
-          }
+          this.stepUnifiedCrucibleFrame(stepDtSec);
         }
 
         return this.buildPoseAndKinematicsSnapshot();
@@ -1672,9 +2010,15 @@ export class Crucible400Controller {
 
       triggerInstantReset: (opts) => this.triggerInstantReset(Boolean(opts?.fullCorridorReset || opts?.shiftKey)),
       getPoseAndKinematics: () => this.buildPoseAndKinematicsSnapshot(),
+      getPhysicsBodyDiagnostics: () => this.havokBridge.getPhysicsBodyDiagnostics(),
+      getInputLatencyReport: () => ({ ...this.lastInputAckReport }),
+      getAvhAudioDiagnostics: () => this.avhDispatcher.getAudioClockDiagnostics(),
       resetRollingWindow: () => {
         this.aggregator = new GfTelemetryAggregator();
         this.crossedBeatMilestones.clear();
+        this.decisionRecordedForBeat.fill(false);
+        this.lastSteerSign = 0;
+        this.lastBrakeCmd = 0;
         this.simElapsedMs = 0;
         this.lastDecisionAtMs = -DECISION_PACING_INTERVAL_MS;
         this.avhDispatcher.clearRecentImpulses();

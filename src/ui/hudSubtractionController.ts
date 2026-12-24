@@ -189,7 +189,7 @@ export class HudSubtractionController {
     this.pendingDispatch = null;
     this.applySelectorVisibility(LEGACY_MODAL_SELECTORS, false);
 
-    const toastCopy = `${summary.carrierParodyName}｜${summary.routeTitle}（${summary.parcelCount} 件・${Math.round(summary.payloadKg)} kg）已簽收出發`;
+    const toastCopy = `${summary.carrierParodyName} · ${summary.routeTitle}（${summary.parcelCount} 件・${Math.round(summary.payloadKg)} kg）已簽收出發`;
     this.showClipboardToast(toastCopy, DISPATCH_TOAST_DURATION_MS);
     this.onSinglePressDispatchAccepted?.(summary);
     return summary;
@@ -209,7 +209,7 @@ export class HudSubtractionController {
     this.contextualPromptRemainingMs = prompt ? Math.max(250, durationMs) : 0;
     if (this.promptElement) {
       if (prompt === 'instant_recovery') {
-        this.promptElement.textContent = '[R] 即時復位至區段起點';
+        this.promptElement.textContent = '[R] 即時復位至最近駐點';
       } else if (prompt === 'reverse_mirror') {
         this.promptElement.textContent = '[Gear R] 左後視鏡倒車靠台視角已啟用';
       } else {
@@ -313,8 +313,11 @@ export class HudSubtractionController {
     toast.setAttribute('data-gf-hud', 'clipboard-toast');
     Object.assign(toast.style, {
       position: 'fixed',
-      top: '22px',
-      right: '26px',
+      top: '58px',
+      right: '14px',
+      maxWidth: '72vw',
+      whiteSpace: 'normal',
+      textAlign: 'right',
       zIndex: '40',
       padding: '10px 16px',
       borderRadius: '8px',
@@ -322,7 +325,7 @@ export class HudSubtractionController {
       borderLeft: '4px solid #F59E0B',
       color: '#F8FAFC',
       fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '14px',
+      fontSize: 'clamp(14px, 1.05vw, 20px)',
       fontWeight: '600',
       letterSpacing: '0.02em',
       pointerEvents: 'none',
@@ -337,7 +340,7 @@ export class HudSubtractionController {
     prompt.setAttribute('data-gf-hud', 'contextual-prompt');
     Object.assign(prompt.style, {
       position: 'fixed',
-      bottom: '30px',
+      bottom: '10.5vh',
       left: '50%',
       transform: 'translateX(-50%)',
       zIndex: '40',
@@ -347,7 +350,7 @@ export class HudSubtractionController {
       border: '1px solid rgba(248, 250, 252, 0.22)',
       color: '#E2E8F0',
       fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '13px',
+      fontSize: 'clamp(13px, 0.95vw, 18px)',
       fontWeight: '600',
       pointerEvents: 'none',
       transition: 'opacity 160ms ease-out',

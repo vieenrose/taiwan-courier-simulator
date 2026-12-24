@@ -294,7 +294,7 @@ export function initPbrLightingV2(
         scene,
         { ssaoRatio: 0.5, blurRatio: 0.5 },
         [scene.activeCamera],
-        false,
+        true,
       );
       ssao.radius = 0.72;
       ssao.totalStrength = 0.46;

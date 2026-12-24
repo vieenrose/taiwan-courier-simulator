@@ -32,6 +32,8 @@ export type CameraViewMode = '1p_cockpit' | '3p_chase';
 
 export const LEFT_MIRROR_MAX_RTT_DRAWS = 8;
 const DEG_TO_RAD = Math.PI / 180;
+/** M12.6: Raises the neutral 1P sightline so the steering-wheel rim never clips D3/R or gauge arcs. */
+const NEUTRAL_1P_BASE_PITCH_RAD = 1.8 * DEG_TO_RAD;
 
 interface EyeMountOffset {
   readonly x: number;
@@ -42,8 +44,8 @@ interface EyeMountOffset {
 const TIER_LHD_CAB_EYE_OFFSET_M: Readonly<Record<VehicleTierId, EyeMountOffset>> = {
   T0: { x: 0.0, y: 1.44, z: 0.12 },
   T1: { x: -0.44, y: 1.66, z: 0.96 },
-  T2A: { x: -0.56, y: 1.98, z: 1.38 },
-  T2B: { x: -0.56, y: 2.02, z: 1.44 },
+  T2A: { x: -0.56, y: 2.025, z: 1.38 },
+  T2B: { x: -0.56, y: 2.065, z: 1.44 },
 };
 
 const TIER_CHASE_OFFSET_M: Readonly<Record<VehicleTierId, EyeMountOffset>> = {
@@ -145,6 +147,9 @@ export class CockpitCameraController {
   private verifiedRttDraws = 0;
   private verifiedRttDarkPct = 0;
   private preserveBoundMirror = false;
+  private defaultMirrorList: AbstractMesh[] = [];
+  private beat5MirrorList: AbstractMesh[] = [];
+  private usingBeat5MirrorList = false;
 
   public constructor(options: CockpitCameraControllerOptions) {
     this.scene = options.scene;
@@ -189,6 +194,33 @@ export class CockpitCameraController {
     }
 
     this.curateMirrorRenderList();
+  }
+
+  /** M12.6: swap the live 8-draw mirror target between cruising corridor and Beat 5 reverse bay. */
+  public setMirrorRenderListForBeat(useBeat5: boolean, beat5Meshes?: readonly AbstractMesh[]): void {
+    if (beat5Meshes && beat5Meshes.length > 0) {
+      this.beat5MirrorList = beat5Meshes.filter((m) => m && m.isEnabled() && m.isVisible).slice(0, LEFT_MIRROR_MAX_RTT_DRAWS);
+    }
+    if (!this.leftMirrorRtt) {
+      this.usingBeat5MirrorList = useBeat5;
+      return;
+    }
+    const src = useBeat5 && this.beat5MirrorList.length > 0 ? this.beat5MirrorList : this.defaultMirrorList;
+    if (src.length > 0 && this.leftMirrorRtt.renderList) {
+      this.leftMirrorRtt.renderList = src.slice(0, LEFT_MIRROR_MAX_RTT_DRAWS);
+      this.verifiedRttDraws = this.leftMirrorRtt.renderList.length;
+      this.verifiedRttDarkPct = 0;
+      this.preserveBoundMirror = true;
+      this.usingBeat5MirrorList = useBeat5;
+    }
+  }
+
+  public getMirrorRenderListNames(): readonly string[] {
+    return (this.leftMirrorRtt?.renderList ?? []).map((m) => m?.name ?? '');
+  }
+
+  public getMirrorSceneMeshes(): readonly AbstractMesh[] {
+    return (this.leftMirrorRtt?.renderList ?? []).filter((m): m is AbstractMesh => Boolean(m));
   }
 
   public curateMirrorRenderList(priorityCorridorMeshes?: readonly AbstractMesh[]): void {
@@ -241,7 +273,11 @@ export class CockpitCameraController {
     }
 
     activeRtt.renderList = filtered;
-    this.verifiedRttDraws = filtered.length;
+    this.defaultMirrorList = filtered.slice();
+    if (this.usingBeat5MirrorList && this.beat5MirrorList.length > 0) {
+      activeRtt.renderList = this.beat5MirrorList.slice(0, LEFT_MIRROR_MAX_RTT_DRAWS);
+    }
+    this.verifiedRttDraws = activeRtt.renderList.length;
     this.verifiedRttDarkPct = 0;
   }
 
@@ -287,7 +323,9 @@ export class CockpitCameraController {
       const lookYawRad = out.lookAheadYawDeg * DEG_TO_RAD;
       const rollCueRad = clamp(-(telemetry.chassisRollAckDeg ?? 0) * 0.28 * DEG_TO_RAD, -0.04, 0.04);
 
-      Quaternion.RotationYawPitchRollToRef(lookYawRad, out.pitchCompensationRad, rollCueRad, SCRATCH_LOCAL_CAM_QUAT);
+      const pitchWithBase =
+        out.pitchCompensationRad + (telemetry.tier === 'T0' ? 0 : NEUTRAL_1P_BASE_PITCH_RAD);
+      Quaternion.RotationYawPitchRollToRef(lookYawRad, pitchWithBase, rollCueRad, SCRATCH_LOCAL_CAM_QUAT);
       SCRATCH_CHASSIS_QUAT.multiplyToRef(SCRATCH_LOCAL_CAM_QUAT, SCRATCH_WORLD_CAM_QUAT);
 
       if (this.camera.rotationQuaternion) {

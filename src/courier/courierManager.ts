@@ -478,6 +478,7 @@ export class CourierManager {
   settlementOverride: CourierHudSettlementOverride | null = null;
   activeLockerCabinets: LockerCabinetSlot[] = [];
   manifestCollapsed = false;
+  hudDebugPillsVisible = false;
 
   // M2.1 Fleet state
   activeFleetTier: FleetVehicleTier = "TIER_1_COMPACT_VAN";
@@ -980,6 +981,9 @@ export class CourierManager {
         this.renderHud();
       },
     });
+    try {
+      this.hudDebugPillsVisible = new URLSearchParams(location.search).get("debug") === "1";
+    } catch { /* non-browser */ }
     this.m12ChassisRoot = new TransformNode("m12_career_chassis_root", scene);
     this.m12Avh = new AvhRuntimeDispatcher({
       getTelemetryAggregator: () => this.m12Telemetry,
@@ -2517,6 +2521,16 @@ export class CourierManager {
 
   private hudVisibleState = false;
 
+  setDebugPillsVisible(v: boolean): boolean {
+    this.hudDebugPillsVisible = v;
+    this.renderHud();
+    return this.hudDebugPillsVisible;
+  }
+
+  toggleDebugPills(): boolean {
+    return this.setDebugPillsVisible(!this.hudDebugPillsVisible);
+  }
+
   setHudVisible(v: boolean): void {
     const changed = this.hudVisibleState !== v;
     this.hudVisibleState = v;
@@ -3208,6 +3222,7 @@ export class CourierManager {
       gsTick.speedKmh,
       this.getActiveFuelPct(),
       this.getM8ReeferDisplayText(),
+      Math.max(700, 760 + Math.abs(gsTick.speedKmh) * 34),
     );
     this.navPulseSec += safeDt;
     this.navAccum += safeDt;
@@ -3597,6 +3612,7 @@ export class CourierManager {
       settlementOverride: this.settlementOverride,
       activeDepotIdsCount: this.m11Active ? (this.customHudStops?.length ?? 6) : getActiveEastTaiwanDepots().length,
       manifestCollapsed: this.manifestCollapsed,
+      debugPillsVisible: this.hudDebugPillsVisible,
       careerCrosswindBannerZh: this.careerCrosswindBannerZh,
       careerWorkflowCardZh: this.careerWorkflowCardZh,
       gamepadGlyphs: this.showGamepadGlyphsHud || this.gamepadBridge.isConnected() ? this.gamepadBridge.getGlyphs() : null,
@@ -6142,6 +6158,9 @@ export class CourierManager {
         bridgeKinematics: () => this.m12Bridge.getKinematicsSnapshot(),
         stageDispatch: (summary: DispatchClipboardSummary) => this.stageM12SinglePressDispatch(summary),
         confirmDispatch: () => this.confirmM12SinglePressDispatch(),
+        notifyPrompt: (id: 'instant_recovery' | 'reverse_mirror' | null, durMs = 4000) => this.m12Hud.notifyContextualPrompt(id, durMs),
+        setSubtractionHudVisible: (v: boolean) => this.m12Hud.setHudVisible(v),
+        setDebugPillsVisible: (v: boolean) => this.m12Hud.toggleDebugTelemetryPills(v),
         setScenario: (tier: VehicleTierId, payloadRatio: number, weather: WeatherRegimeId) => {
           this.m12Bridge.configureVehicleScenario(tier, payloadRatio, weather);
           return this.m12Bridge.getKinematicsSnapshot().massGripProfile;

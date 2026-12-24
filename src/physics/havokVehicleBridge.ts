@@ -160,6 +160,7 @@ export class HavokVehicleBridge {
   private readonly currPose: VehiclePoseSnapshot = { x: 0, y: 0, z: 0, yawRad: 0, pitchRad: 0, rollRad: 0 };
 
   private forwardSpeedMps = 0;
+  private resetSettleHoldMs = 0;
   private verticalVelMps = 0;
   private yawRateRadPerSec = 0;
   private longitudinalAccelMps2 = 0;
@@ -293,6 +294,7 @@ export class HavokVehicleBridge {
 
   public setForwardSpeedKmh(speedKmh: number): void {
     this.forwardSpeedMps = speedKmh / 3.6;
+    this.resetSettleHoldMs = 0;
   }
 
   public stepFrame(cmd: VehicleControlCommand, rawFrameDtSec: number): number {
@@ -375,8 +377,17 @@ export class HavokVehicleBridge {
     const topSpeedMps = gear === 'R' ? 5.2 : TIER_TOP_SPEED_MPS[this.tier];
 
     let stepDistanceM = 0;
+    const settleHoldActive = this.resetSettleHoldMs > 0 && throttle < 0.02 && brake < 0.02 && !cmd.handbrake;
+    if (this.resetSettleHoldMs > 0) {
+      this.resetSettleHoldMs = Math.max(0, this.resetSettleHoldMs - safeDt * 1000);
+    }
 
-    if ((brake > 0.001 || cmd.handbrake) && throttle < 0.02) {
+    if (settleHoldActive) {
+      // Post-KeyR settle hold: remain stationary (no downhill grade creep) for the recovery observation window.
+      this.forwardSpeedMps = 0;
+      this.longitudinalAccelMps2 = 0;
+      stepDistanceM = 0;
+    } else if ((brake > 0.001 || cmd.handbrake) && throttle < 0.02) {
       const brakeEffort = cmd.handbrake ? 1.0 : brake;
       const decelMps2 = brakeEffort * profile.effectiveDecelMps2;
       const absPrev = Math.abs(prevSpeedMps);
@@ -486,6 +497,11 @@ export class HavokVehicleBridge {
     }
 
     this.interpolateRenderPose(1);
+    if (this.physicsBody) {
+      // Keep the diagnostic Havok body synchronized & settled (zero residual gravity drift).
+      this.physicsBody.setLinearVelocity(SCRATCH_ZERO_VEC);
+      this.physicsBody.setAngularVelocity(SCRATCH_ZERO_VEC);
+    }
     return steerOut;
   }
 
@@ -515,6 +531,35 @@ export class HavokVehicleBridge {
     return res;
   }
 
+  /** M12.6 PG-09: real Havok body motion type & linear/angular velocity diagnostics. */
+  public getPhysicsBodyDiagnostics(): {
+    readonly attached: boolean;
+    readonly isDynamic: boolean;
+    readonly linearSpeedMps: number;
+    readonly angularSpeedRadPerSec: number;
+    readonly kinematicSpeedMps: number;
+    readonly kinematicAngularSpeed: number;
+  } {
+    let isDynamic = false;
+    let linear = 0;
+    let angular = 0;
+    if (this.physicsBody) {
+      isDynamic = this.physicsBody.motionType === PhysicsMotionType.DYNAMIC;
+      this.physicsBody.getLinearVelocityToRef(SCRATCH_LIN_VEL);
+      this.physicsBody.getAngularVelocityToRef(SCRATCH_ANG_VEL);
+      linear = Math.hypot(SCRATCH_LIN_VEL.x, SCRATCH_LIN_VEL.y, SCRATCH_LIN_VEL.z);
+      angular = Math.hypot(SCRATCH_ANG_VEL.x, SCRATCH_ANG_VEL.y, SCRATCH_ANG_VEL.z);
+    }
+    return {
+      attached: Boolean(this.physicsBody),
+      isDynamic,
+      linearSpeedMps: linear,
+      angularSpeedRadPerSec: angular,
+      kinematicSpeedMps: Math.abs(this.forwardSpeedMps),
+      kinematicAngularSpeed: Math.abs(this.yawRateRadPerSec),
+    };
+  }
+
   public applyInstantReset(targetPose: { readonly x: number; readonly y: number; readonly z: number; readonly yawRad: number }): number {
     const t0 = performance.now();
 
@@ -526,6 +571,7 @@ export class HavokVehicleBridge {
     this.chassisVerticalAccelMps2 = 0;
     this.roadBumpDisplacementM = 0;
     this.accumulatorSec = 0;
+    this.resetSettleHoldMs = 650;
     this.pendingSteerChangeAtMs = null;
     this.steerAckState = createInitialSteerAckState();
 

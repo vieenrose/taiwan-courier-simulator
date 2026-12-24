@@ -734,7 +734,9 @@ export class PbrMaterialLibraryV2 {
         ctx.fillText(b.zh, 76, y0 + 40);
         ctx.fillStyle = "#1E293B";
         ctx.font = "bold 20px 'Noto Sans TC',sans-serif";
-        ctx.fillText(b.en, 355, y0 + 42);
+        ctx.textAlign = "center";
+        ctx.fillText(b.en, 530, y0 + 42);
+        ctx.textAlign = "left";
         // Crisp Taiwan commercial parody license plate (`KLC-2074` etc.)
         ctx.fillStyle = "#FFFFFF";
         ctx.strokeStyle = "#111827";

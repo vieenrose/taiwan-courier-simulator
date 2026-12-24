@@ -307,6 +307,7 @@ function paintCabClusterTile(
   speedKmh = 52,
   fuelPct = 100,
   reeferTempText: string | null = null,
+  rpm = 1500,
 ): void {
   ctx.save();
   ctx.fillStyle = "#0B1218";
@@ -327,26 +328,35 @@ function paintCabClusterTile(
 
   const clampedSpd = Math.max(0, Math.min(120, speedKmh));
   const spdDeg = 135 + (clampedSpd / 120) * 270;
-  const rpmNorm = Math.min(1, 0.14 + (clampedSpd / 110) * 0.72);
-  const rpmDeg = 135 + rpmNorm * 240;
+  const clampedRpm = Math.max(650, Math.min(6000, rpm));
+  const rpmDeg = 135 + (clampedRpm / 6000) * 240;
 
   paintDial(ctx, 130, 144, 78, "120", "km/h", spdDeg, "#38BDF8");
   paintDial(ctx, 382, 144, 78, "6000", "RPM", rpmDeg, "#F97316");
+  // Live numeric gauge read-outs (40-100 km/h and 2000-5000 RPM arc context stays legible above wheel rim)
+  ctx.fillStyle = "#E2E8F0";
+  ctx.font = "bold 13px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(`${Math.round(clampedSpd)} km/h`, 130, 228);
+  ctx.fillText(`${Math.round(clampedRpm)} RPM`, 382, 228);
 
   ctx.fillStyle = "#111C28";
-  ctx.fillRect(218, 70, 76, 90);
+  ctx.fillRect(218, 70, 76, 100);
   ctx.strokeStyle = "#38BDF8";
   ctx.lineWidth = 2;
-  ctx.strokeRect(218, 70, 76, 90);
-  ctx.fillStyle = "#6FE6BC";
-  ctx.font = "bold 26px monospace";
-  ctx.fillText(gearLabel, 256, 99);
+  ctx.strokeRect(218, 70, 76, 100);
+  ctx.fillStyle = gearLabel === "R" ? "#FBBF24" : "#6FE6BC";
+  ctx.font = "bold 28px monospace";
+  ctx.fillText(gearLabel, 256, 100);
   ctx.fillStyle = "#F8FAFC";
-  ctx.font = "bold 16px monospace";
-  ctx.fillText(`${Math.round(clampedSpd)}`, 256, 124);
+  ctx.font = "bold 17px monospace";
+  ctx.fillText(`${Math.round(clampedSpd)}`, 256, 128);
   ctx.fillStyle = "#CBD5E1";
   ctx.font = "bold 12px monospace";
-  ctx.fillText(`FUEL ${Math.max(0, Math.min(100, Math.round(fuelPct)))}%`, 256, 148);
+  ctx.fillText(`RPM ${Math.round(clampedRpm)}`, 256, 148);
+  ctx.fillStyle = "#94A3B8";
+  ctx.font = "bold 10px monospace";
+  ctx.fillText(`FUEL ${Math.max(0, Math.min(100, Math.round(fuelPct)))}%`, 256, 162);
   if (reeferTempText) {
     // M8.4: Render compact dual-zone temp pill cleanly ABOVE `HEADLIGHT · ODO` and steering wheel rim (>110 px clear!)
     ctx.fillStyle = "#082F49";
@@ -972,7 +982,9 @@ export class M4CockpitLandmarkAtlas {
   private lastClusterSpeedInt = 52;
   private lastClusterGear = "D3";
   private lastClusterFuelPct = 78;
+  private lastClusterRpmInt = 1500;
   private lastClusterReeferText: string | null = null;
+  private lastCrucibleGpsKey = "";
   private lastGpsKey = "";
   private lastGpsEtaSeconds = 0;
 
@@ -1019,24 +1031,94 @@ export class M4CockpitLandmarkAtlas {
     speedKmh: number,
     fuelPct = 100,
     reeferTempText: string | null = null,
+    rpm = 1500,
   ): void {
     const odoInt = Math.max(0, Math.round(odoKm));
     const spdInt = Math.max(0, Math.min(120, Math.round(speedKmh)));
     const fuelInt = Math.max(0, Math.min(100, Math.round(fuelPct)));
+    const rpmInt = Math.max(650, Math.min(6000, Math.round(rpm)));
     if (
       odoInt === this.lastOdoInt &&
       spdInt === this.lastClusterSpeedInt &&
       gearLabel === this.lastClusterGear &&
       fuelInt === this.lastClusterFuelPct &&
+      rpmInt === this.lastClusterRpmInt &&
       reeferTempText === this.lastClusterReeferText
     ) return;
     this.lastOdoInt = odoInt;
     this.lastClusterSpeedInt = spdInt;
     this.lastClusterGear = gearLabel;
     this.lastClusterFuelPct = fuelInt;
+    this.lastClusterRpmInt = rpmInt;
     this.lastClusterReeferText = reeferTempText;
     const ctx = this.texture.getContext() as CanvasRenderingContext2D;
-    paintCabClusterTile(ctx, odoInt, gearLabel, spdInt, fuelInt, reeferTempText);
+    paintCabClusterTile(ctx, odoInt, gearLabel, spdInt, fuelInt, reeferTempText, rpmInt);
+    this.texture.update(true);
+  }
+
+  /** M12.6: Live Crucible/GPS mini-map with moving station chevron & live gear/speed header. */
+  updateCrucibleGpsTile(stationM: number, totalM: number, gearLabel: string, speedKmh: number, bearingDeg = 0): void {
+    const st = Math.max(0, Math.min(totalM, stationM));
+    const key = `${Math.round(st)}|${gearLabel}|${Math.round(speedKmh)}|${Math.round(bearingDeg)}`;
+    if (key === this.lastCrucibleGpsKey) return;
+    this.lastCrucibleGpsKey = key;
+    const ctx = this.texture.getContext() as CanvasRenderingContext2D;
+    ctx.save();
+    ctx.translate(768, 256);
+    ctx.fillStyle = "#09131C";
+    ctx.fillRect(0, 0, 256, 256);
+    const bg = ctx.createLinearGradient(0, 36, 256, 206);
+    bg.addColorStop(0, "#132532");
+    bg.addColorStop(0.55, "#0F1D28");
+    bg.addColorStop(1, "#0A141C");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 36, 256, 170);
+    // Ocean shelf left, coastal hills right
+    const sea = ctx.createLinearGradient(0, 36, 120, 206);
+    sea.addColorStop(0, "#0E3D55");
+    sea.addColorStop(1, "#0B2B3E");
+    ctx.fillStyle = sea;
+    ctx.beginPath();
+    ctx.moveTo(0, 36); ctx.lineTo(74, 36); ctx.bezierCurveTo(96, 92, 88, 150, 62, 206); ctx.lineTo(0, 206); ctx.closePath(); ctx.fill();
+    const hill = ctx.createLinearGradient(130, 36, 256, 206);
+    hill.addColorStop(0, "#1E3B2A");
+    hill.addColorStop(1, "#14271D");
+    ctx.fillStyle = hill;
+    ctx.beginPath();
+    ctx.moveTo(122, 36); ctx.lineTo(256, 36); ctx.lineTo(256, 206); ctx.lineTo(94, 206); ctx.bezierCurveTo(124, 146, 116, 86, 122, 36); ctx.closePath(); ctx.fill();
+    // Coast road polyline with 5 beat markers
+    const pathPts: [number, number][] = [[44, 198], [48, 160], [66, 126], [114, 108], [150, 78], [146, 46]];
+    ctx.strokeStyle = "rgba(0,0,0,0.65)"; ctx.lineWidth = 11; ctx.lineJoin = "round"; ctx.beginPath();
+    pathPts.forEach(([x,y],i)=> i===0?ctx.moveTo(x,y):ctx.lineTo(x,y)); ctx.stroke();
+    ctx.strokeStyle = "#2DD4BF"; ctx.lineWidth = 5.5; ctx.beginPath();
+    pathPts.forEach(([x,y],i)=> i===0?ctx.moveTo(x,y):ctx.lineTo(x,y)); ctx.stroke();
+    for (let bi = 0; bi < 5; bi++) {
+      const p = pathPts[Math.min(pathPts.length-1, Math.round((bi/4)*(pathPts.length-1)))]!;
+      ctx.fillStyle = bi <= Math.floor((st/totalM)*4.999) ? "#FDE047" : "#64748B";
+      ctx.beginPath(); ctx.arc(p[0], p[1], 5.5, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle = "#0B1218"; ctx.lineWidth = 2; ctx.stroke();
+    }
+    // Live player chevron interpolated along route
+    const t = Math.max(0, Math.min(1, st / Math.max(1, totalM))) * (pathPts.length - 1);
+    const i0 = Math.floor(t), i1 = Math.min(pathPts.length - 1, i0 + 1), f = t - i0;
+    const px = pathPts[i0]![0] + (pathPts[i1]![0] - pathPts[i0]![0]) * f;
+    const py = pathPts[i0]![1] + (pathPts[i1]![1] - pathPts[i0]![1]) * f;
+    ctx.save(); ctx.translate(px, py); ctx.rotate((bearingDeg * Math.PI) / 180);
+    ctx.fillStyle = "#38BDF8"; ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(0, -15); ctx.lineTo(11, 11); ctx.lineTo(0, 6); ctx.lineTo(-11, 11); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    // Header
+    ctx.fillStyle = "#08141F"; ctx.fillRect(0, 0, 256, 36);
+    ctx.fillStyle = "#E2F1F8"; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "left"; ctx.fillText("花東配送 GPS", 12, 23);
+    ctx.fillStyle = "#5EEAD4"; ctx.font = "bold 13px monospace"; ctx.textAlign = "right"; ctx.fillText(`${Math.round(st)} m`, 244, 23);
+    // Footer
+    ctx.fillStyle = "#08121B"; ctx.fillRect(0, 206, 256, 50);
+    ctx.fillStyle = "#2DD4BF"; ctx.fillRect(0, 206, 256, 2);
+    ctx.textAlign = "left"; ctx.fillStyle = "#6FE6BC"; ctx.font = "bold 13px monospace";
+    ctx.fillText(`GEAR ${gearLabel} · ${Math.round(speedKmh)} km/h`, 12, 236);
+    ctx.textAlign = "right"; ctx.fillStyle = "#CBD5E1"; ctx.font = "bold 11px monospace";
+    ctx.fillText(`B${Math.min(5, Math.floor(st / 85) + 1)}/5`, 244, 236);
+    ctx.restore();
     this.texture.update(true);
   }
 
