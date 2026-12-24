@@ -121,6 +121,29 @@ function vtx(mesh: Mesh, hex: string): Mesh {
   return mesh;
 }
 
+function smooth01(edge0: number, edge1: number, value: number): number {
+  const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function paintSlopeVariation(mesh: Mesh, baseHex: string, phase = 0): void {
+  const base = Color3.FromHexString(baseHex);
+  const pos = mesh.getVerticesData("position");
+  if (!pos) return;
+  const cols = new Float32Array(mesh.getTotalVertices() * 4);
+  for (let i = 0; i < pos.length; i += 3) {
+    const x = pos[i]!, y = pos[i + 1]!, z = pos[i + 2]!;
+    const shade = Math.max(0.72, Math.min(1.12, 0.91 + Math.sin(x * 0.093 + z * 0.057 + phase) * 0.12 + Math.cos(z * 0.117 - y * 0.09) * 0.07));
+    const vi = (i / 3) * 4;
+    cols[vi] = Math.min(1, base.r * shade);
+    cols[vi + 1] = Math.min(1, base.g * (shade + 0.025));
+    cols[vi + 2] = Math.min(1, base.b * (shade * 0.96));
+    cols[vi + 3] = 1;
+  }
+  mesh.setVerticesData("color", cols);
+  mesh.hasVertexAlpha = false;
+}
+
 function applyM11UvTile(mesh: Mesh, tile: M11SignTileId): Mesh {
   const [u0, u1, vBot, vTop] = M11_SIGN_UV[tile];
   const uvs = mesh.getVerticesData("uv");
@@ -567,6 +590,13 @@ export class M11SouthLinkCorridorCraft {
       const foundation = box(this.scene, "m11_tm_found", 40.8, 4.2, 44.8, 0, -2.26, 0);
       mergePbrParts([foundation], "m11_tm_foundation", pbr.get("pbrV2_concreteWall"), node, 4.8, this.scene, true, true);
 
+      // Continuous seaward concrete parapet + cap: the asphalt never ends raw against the Pacific.
+      const seaParapetParts = [
+        box(this.scene, "m11_tm_seaParapetWall", 0.46, 1.02, 44.4, 20.10, TOP + 0.51, 0),
+        box(this.scene, "m11_tm_seaParapetCap", 0.66, 0.16, 44.6, 20.10, TOP + 1.08, 0),
+      ];
+      mergePbrParts(seaParapetParts, "m11_tm_seawardParapet", pbr.get("pbrV2_concretePier"), node, 3.2, this.scene, true, true);
+
       // Compact landward gravel embankment behind depots (-X side ONLY — zero slab sticking into ocean!)
       const gravelBank = box(this.scene, "m11_tm_gravelBank", 12.0, 1.4, 52.0, -24.0, -0.5, 0);
       mergePbrParts([gravelBank], "m11_tm_gravelSkirtMesh", pbr.get("pbrV2_gravelShoulder"), node, 4.5, this.scene, false, true);
@@ -661,13 +691,7 @@ export class M11SouthLinkCorridorCraft {
       const daylilySlope = mergePbrParts(terrParts, "m11_tm_daylilySlope", pbr.get("pbrV2_grassSlope"), node, 7.0, this.scene, true, true);
       setUniformVertexColor(daylilySlope, "#9AB656");
 
-      // Golden-orange daylily bloom strips seated directly ON TOP of each terrace step!
-      const lilyParts: Mesh[] = [];
-      lilyParts.push(vtx(box(this.scene, "m11_tm_lily0", 3.6, 0.32, 46.0, -23.0, 2.98, 2.0), "#F59E0B"));
-      lilyParts.push(vtx(box(this.scene, "m11_tm_lily1", 3.6, 0.32, 48.0, -27.5, 2.98, 2.0), "#EA580C"));
-      lilyParts.push(vtx(box(this.scene, "m11_tm_lily2", 4.2, 0.35, 52.0, -37.5, 8.18, 2.0), "#F59E0B"));
-      lilyParts.push(vtx(box(this.scene, "m11_tm_lily3", 4.2, 0.35, 54.0, -42.5, 8.18, 2.0), "#EA580C"));
-      mergeParts(lilyParts, "m11_tm_daylilies", solidMat, node, { receiveShadows: true, castShadows: false });
+      // Terrace blooms are carried by the ground texture only; no detached orange geometry at the frame edge.
 
       // EVERY single banyan & coconut palm rooted solidly (-0.30 m embed) on apron TOP or exact terrace top!
       this.mountArchThin("m11_tm_banyans", "assets/models-v2/foliage_banyan.glb", node, [
@@ -684,6 +708,9 @@ export class M11SouthLinkCorridorCraft {
         { position: [7.8, TOP - 0.25, -17.5], rotationY: 4.2, scaling: [1.12, 1.15, 1.12] },
         { position: [-17.5, TOP - 0.25, 19.5], rotationY: 1.5, scaling: [1.22, 1.20, 1.22] },
       ]);
+      this.mountArch("m11_tm_crossingBanyan", "assets/models-v2/foliage_banyan.glb", node, [17.2, TOP - 0.25, 6.8], [0, 2.4, 0], [0.94, 0.98, 0.94]);
+      this.mountArch("m11_tm_terraceBanyanA", "assets/models-v2/foliage_banyan.glb", node, [-22.0, 2.55, -8.0], [0, 1.3, 0], [1.75, 1.55, 1.75]);
+      this.mountArch("m11_tm_terraceBanyanB", "assets/models-v2/foliage_banyan.glb", node, [-24.0, 2.55, 8.0], [0, 3.8, 0], [1.65, 1.48, 1.65]);
 
       // 5. Unified seamless dual-normal Fresnel Pacific ocean plane (`worldY = 1.09`)
       this.taimaliWater = HarborWaterV2.forScene(this.scene).createPlane("m11_tm_pacificWater", node, -1200, 1200, -1200, 1200, 1.09 - baseY);
@@ -750,6 +777,23 @@ export class M11SouthLinkCorridorCraft {
         }
         markParts.push(vtx(box(this.scene, `m11_jl_el_${i}`, 0.14, 0.03, len, mid.x - rx * (DECK_W * 0.5 - 0.95), DECK_Y + 0.24, mid.z - rz * (DECK_W * 0.5 - 0.95), 0, segYaw, 0), "#F8FAFC"));
         markParts.push(vtx(box(this.scene, `m11_jl_er_${i}`, 0.14, 0.03, len, mid.x + rx * (DECK_W * 0.5 - 0.95), DECK_Y + 0.24, mid.z + rz * (DECK_W * 0.5 - 0.95), 0, segYaw, 0), "#F8FAFC"));
+      }
+
+      // Three final low approach segments curve INTO the coastal headland (never a floating far-end stub).
+      for (let i = 0; i < 3; i++) {
+        const p0 = curvePoint(ARC_LEN + i * segLen);
+        const p1 = curvePoint(ARC_LEN + (i + 1) * segLen);
+        const mid = Vector3.Lerp(p0, p1, 0.5);
+        const dir = p1.subtract(p0);
+        const len = dir.length() + 0.55;
+        const segYaw = Math.atan2(dir.x, dir.z);
+        const rx = Math.cos(segYaw);
+        const rz = -Math.sin(segYaw);
+        asphaltParts.push(box(this.scene, `m11_jl_landRd_${i}`, DECK_W - 1.2, 0.28, len, mid.x, DECK_Y + 0.08, mid.z, 0, segYaw, 0));
+        concParts.push(box(this.scene, `m11_jl_landSlab_${i}`, DECK_W, 0.82, len, mid.x, DECK_Y - 0.46, mid.z, 0, segYaw, 0));
+        concParts.push(box(this.scene, `m11_jl_landParL_${i}`, 0.58, 1.08, len, mid.x - rx * (DECK_W * 0.5 - 0.29), DECK_Y + 0.52, mid.z - rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
+        concParts.push(box(this.scene, `m11_jl_landParR_${i}`, 0.58, 1.08, len, mid.x + rx * (DECK_W * 0.5 - 0.29), DECK_Y + 0.52, mid.z + rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
+        markParts.push(vtx(box(this.scene, `m11_jl_landCenter_${i}`, 0.16, 0.03, len * 0.65, mid.x, DECK_Y + 0.24, mid.z, 0, segYaw, 0), "#FACC15"));
       }
 
       // Tapered elliptical concrete bridge piers grounded on the coastal beach/cobble slope every 45 m!
@@ -822,7 +866,38 @@ export class M11SouthLinkCorridorCraft {
         hill.position.set(-98.0, 0.0, 0.0);
       }
       const mtn = mergePbrParts([hill], "m11_jl_coastalMountain", pbr.get("pbrV2_grassSlope"), node, 14.0, this.scene, true, true);
-      setUniformVertexColor(mtn, "#80A054");
+      paintSlopeVariation(mtn, "#80A054", 0.3);
+
+      // Organically undulating headland rises beneath the final deck, then swallows the land approach.
+      const headlandHeightAt = (x: number, z: number): number => {
+        const transverse = Math.exp(-Math.pow((x + 38.0) / 70.0, 2));
+        const longitudinal = Math.exp(-Math.pow((z - 140.0) / 94.0, 2));
+        const eastFade = smooth01(0, 28, 23 - x);
+        const farFade = smooth01(0, 38, 220 - z);
+        const nearFade = smooth01(0, 20, z - 60);
+        const shelf = -1.2 + 13.0 * transverse * longitudinal * eastFade * farFade * nearFade
+          + Math.sin(x * 0.11 + z * 0.035) * 0.65 * transverse * farFade;
+        return Math.max(hillHeightAt(x, z), shelf);
+      };
+      const headland = MeshBuilder.CreateGround("m11_jl_headlandTerrain", { width: 170, height: 160, subdivisions: 28 }, this.scene);
+      {
+        const pos = headland.getVerticesData("position")!;
+        for (let i = 0; i < pos.length; i += 3) {
+          const x = pos[i]! - 55.0;
+          const z = pos[i + 2]! + 140.0;
+          pos[i + 1] = headlandHeightAt(x, z);
+        }
+        headland.updateVerticesData("position", pos);
+        headland.createNormals(false);
+        headland.position.set(-55.0, 0, 140.0);
+      }
+      const headlandMesh = mergePbrParts([headland], "m11_jl_coastalHeadland", pbr.get("pbrV2_grassSlope"), node, 11.0, this.scene, true, true);
+      paintSlopeVariation(headlandMesh, "#78934F", 1.7);
+      const endP = curvePoint(ARC_LEN);
+      const endNext = curvePoint(ARC_LEN + 2);
+      const endYaw = Math.atan2(endNext.x - endP.x, endNext.z - endP.z);
+      const abutment = box(this.scene, "m11_jl_headlandAbutment", 15.4, 11.4, 5.6, endP.x, 5.50, endP.z + 1.8, 0, endYaw, 0);
+      mergePbrParts([abutment], "m11_jl_buriedHeadlandAbutment", pbr.get("pbrV2_concreteWall"), node, 4.6, this.scene, true, true);
 
       // Coastal warning sign along deck entry
       const entryP = curvePoint(54);
@@ -830,30 +905,35 @@ export class M11SouthLinkCorridorCraft {
 
       // Palms rooted solidly along cobble beach; banyans mounted directly (bypassing thin-instance RH->LH mirror!)
       const beachYAt = (x: number) => -1.6 + Math.max(0, Math.min(1, (-(x + 22) + 18) / 64)) * 5.2;
-      this.mountArchThin("m11_jl_palms", "assets/models-v2/foliage_coconut_palm.glb", node, [
-        { position: [-28, beachYAt(-28) - 0.35, -72], rotationY: 0.5, scaling: [1.3, 1.35, 1.3] },
-        { position: [-26, beachYAt(-26) - 0.35, -36], rotationY: 2.2, scaling: [1.25, 1.3, 1.25] },
-        { position: [-30, beachYAt(-30) - 0.35, 4], rotationY: 4.1, scaling: [1.35, 1.4, 1.35] },
-        { position: [-27, beachYAt(-27) - 0.35, 42], rotationY: 1.4, scaling: [1.22, 1.28, 1.22] },
-        { position: [-31, beachYAt(-31) - 0.35, 78], rotationY: 3.1, scaling: [1.3, 1.32, 1.3] },
-      ]);
+      const jlPalms: readonly [number, number, number, number][] = [
+        [-28, -72, 0.5, 1.30], [-26, -36, 2.2, 1.25], [-30, 4, 4.1, 1.35],
+        [-27, 42, 1.4, 1.22], [-31, 78, 3.1, 1.30],
+      ];
+      jlPalms.forEach(([px, pz, ry, sc], idx) => {
+        this.mountArch(`m11_jl_palm_${idx}`, "assets/models-v2/foliage_coconut_palm.glb", node, [px, beachYAt(px) - 0.35, pz], [0, ry, 0], [sc, sc * 1.04, sc]);
+      });
+      // Exactly 24 staggered coastal trees: 16 direct banyans + 5 beach palms + 3 bamboo clumps.
       const jlBanyans: readonly [number, number, number, number][] = [
-        [-58, -58, 0.7, 1.6],
-        [-64, -10, 2.5, 1.7],
-        [-60, 36, 4.2, 1.65],
-        [-68, 82, 1.6, 1.55],
-        [-80, -32, 3.3, 1.8],
-        [-84, 58, 5.1, 1.75],
+        [-48, -128, 0.7, 1.55], [-62, -92, 2.1, 1.75], [-54, -58, 0.7, 1.65],
+        [-74, -36, 3.3, 1.85], [-64, -10, 2.5, 1.75], [-88, 8, 4.8, 1.95],
+        [-60, 36, 4.2, 1.70], [-94, 48, 1.2, 1.90], [-68, 82, 1.6, 1.65],
+        [-106, 94, 5.1, 2.00], [-82, 122, 2.8, 1.85], [-50, 108, 0.4, 1.60],
+        [-20, 138, 3.8, 1.80], [-38, 158, 1.9, 1.90], [-72, 166, 4.4, 1.85],
+        [-112, -72, 5.6, 2.05],
       ];
       jlBanyans.forEach(([bx, bz, ry, sc], idx) => {
         this.mountArch(
           `m11_jl_banyan_${idx}`,
           "assets/models-v2/foliage_banyan.glb",
           node,
-          [bx, hillHeightAt(bx, bz) - 0.75, bz],
+          [bx, headlandHeightAt(bx, bz) - 0.65, bz],
           [0, ry, 0],
           [sc, sc * 0.94, sc],
         );
+      });
+      const jlBamboo: readonly [number, number, number][] = [[-52, -112, 0.8], [-72, 28, 2.7], [-42, 142, 4.1]];
+      jlBamboo.forEach(([bx, bz, ry], idx) => {
+        this.mountArch(`m11_jl_bamboo_${idx}`, "assets/models-v2/foliage_bamboo_clump.glb", node, [bx, headlandHeightAt(bx, bz) - 0.25, bz], [0, ry, 0], [1.45, 1.30, 1.45]);
       });
 
       // Unified seamless dual-normal Fresnel Pacific water (`worldY = 1.09`)
@@ -894,8 +974,13 @@ export class M11SouthLinkCorridorCraft {
       beaconBase.position.set(48.0, 2.5, -18.0);
       mergePbrParts([skirt, bw, bwCap, beaconBase], "m11_dw_seawall", pbr.get("pbrV2_concreteWall"), node, 4.8, this.scene, true, true);
 
-      const tidalBand = vtx(box(this.scene, "m11_dw_tidal", 0.14, 0.58, 36.7, 14.34, -0.44, 0), "#3B4A42");
-      mergePbrParts([tidalBand], "m11_dw_tidalWaterline", pbr.get("pbrV2_concreteWall"), node, 3.0, this.scene, false, true);
+      const tidalBands = [
+        vtx(box(this.scene, "m11_dw_tidalE", 0.14, 0.68, 36.7, 14.34, -0.48, 0), "#293E39"),
+        vtx(box(this.scene, "m11_dw_tidalW", 0.14, 0.68, 36.7, -14.34, -0.48, 0), "#293E39"),
+        vtx(box(this.scene, "m11_dw_tidalS", 28.7, 0.68, 0.14, 0, -0.48, -18.34), "#293E39"),
+        vtx(box(this.scene, "m11_dw_tidalN", 28.7, 0.68, 0.14, 0, -0.48, 18.34), "#293E39"),
+      ];
+      mergePbrParts(tidalBands, "m11_dw_tidalWaterline", pbr.get("pbrV2_concreteWall"), node, 3.0, this.scene, false, true);
 
       buildCurbRing(this.scene, "m11_dw_curbRing", node, -14, 14, -18, 18, 0.16, { sides: { e: false } });
       this.placeApronWearDecals("m11_dw", node, 0.16, [
@@ -904,12 +989,14 @@ export class M11SouthLinkCorridorCraft {
         { x: -1.2, z: -8.0, w: 1.2, d: 0.95, drain: true },
       ]);
 
-      // Armour-rock rubble mound + clustered 4-legged cast-concrete tetrapods visible along breakwater toe!
-      const mound = box(this.scene, "m11_dw_rubbleMound", 5.2, 0.9, 118.0, 43.8, -0.62, 16.0, 0, 0, 0.24);
+      // Armour-rock rubble slopes DOWN the seaward (+X) face to the tidal toe, never onto the pier cap.
+      const mound = box(this.scene, "m11_dw_rubbleMound", 6.4, 1.1, 118.0, 43.8, -0.76, 16.0, 0, 0, -0.24);
       const rubble = mergePbrParts([mound], "m11_dw_rubble", pbr.get("pbrV2_rockCliff"), node, 3.2, this.scene, false, true);
       setUniformVertexColor(rubble, "#7E8580");
 
       const accentParts: Mesh[] = [];
+      // Flush yellow quay beam on the actual x=14 m deck edge (the GLB bullrail sits slightly inset).
+      accentParts.push(vtx(box(this.scene, "m11_dw_quayEdgeBeam", 0.24, 0.16, 36.0, 14.0, 0.24, 0), "#E7BD28"));
       const bTop = vtx(MeshBuilder.CreateCylinder("m11_dw_bTop", { diameter: 1.78, height: 1.5, tessellation: 12 }, this.scene), "#16A34A");
       bTop.position.set(48.0, 5.4, -18.0);
       accentParts.push(bTop);
@@ -918,8 +1005,8 @@ export class M11SouthLinkCorridorCraft {
       for (let ti = 0; ti < 18; ti++) {
         const upper = ti % 2 === 0;
         const tz = -16 + ti * 3.4 + (rnd() - 0.5) * 1.0;
-        const tx = upper ? 45.0 - rnd() * 0.5 : 42.9 - rnd() * 0.9;
-        const ty = upper ? 0.30 + rnd() * 0.25 : -0.50 + rnd() * 0.16;
+        const tx = upper ? 44.15 + rnd() * 0.45 : 42.55 + rnd() * 0.65;
+        const ty = upper ? -0.48 + rnd() * 0.14 : -0.88 + rnd() * 0.12;
         this.addTetrapodParts(accentParts, tx, ty, tz, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.9, (rnd() - 0.5) * 0.9, 1.25 + rnd() * 0.28);
       }
       mergeParts(accentParts, "m11_dw_tetrapods", solidMat, node, { receiveShadows: true, castShadows: true, scene: this.scene });
@@ -927,6 +1014,8 @@ export class M11SouthLinkCorridorCraft {
       this.mountArch("m11_dw_pierGlb", "assets/models-v2/fugang_coldchain_pier.glb", node, [0, 0, 0], [0, Math.PI, 0]);
       this.mountArch("m11_dw_depotGlb", "assets/models-v2/carrier_depot_bay.glb", node, [-7.2, 0.16, 10.2], [0, Math.PI * 0.5, 0]);
       this.mountArch("m11_dw_ferryGlb", "assets/models-v2/fugang_island_ferry.glb", node, [17.95, -0.71, 1.5], [0, Math.PI, 0]);
+      // Dark hull-contact AO complements the ferry GLB's baked hull-hugging frothy foam collar.
+      placeContactAoQuadV2(this.scene, { name: "m11_dw_ferryContactAO", width: 7.6, depth: 15.8, x: 17.95, y: -0.695, z: 1.5, parent: node });
 
       // 220V shore-power kiosk & glowing LED + drooping catenary cable into T2B reefer!
       const kioskParts: Mesh[] = [];
@@ -1034,8 +1123,8 @@ export class M11SouthLinkCorridorCraft {
         const tangentAngle = a - Math.PI * 0.5;
         portalParts.push(box(this.scene, `m11_cp_arch_${i}`, 2.45, 0.65, BORE_LEN, ax, ay, -BORE_LEN * 0.5, 0, 0, tangentAngle));
       }
-      portalParts.push(box(this.scene, "m11_cp_bwL", 0.75, 3.4, BORE_LEN, -6.9, 1.4, -BORE_LEN * 0.5));
-      portalParts.push(box(this.scene, "m11_cp_bwR", 0.75, 3.4, BORE_LEN, 6.9, 1.4, -BORE_LEN * 0.5));
+      portalParts.push(box(this.scene, "m11_cp_bwL", 0.75, 6.0, BORE_LEN, -6.9, 2.8, -BORE_LEN * 0.5));
+      portalParts.push(box(this.scene, "m11_cp_bwR", 0.75, 6.0, BORE_LEN, 6.9, 2.8, -BORE_LEN * 0.5));
       mergePbrParts(portalParts, "m11_cp_portalAndBarrel", pbr.get("pbrV2_concreteWall"), node, 4.8, this.scene, true, true);
 
       // Solid dark inner end bulkhead so zero sky leaks through the far bore
@@ -1076,31 +1165,94 @@ export class M11SouthLinkCorridorCraft {
       this.makeSign("m11_cp_signSpeed", "caopu_gantry_speed", 4.2, 1.16, node, -2.55, 6.72, 18.85, Math.PI);
       this.makeSign("m11_cp_signLights", "caopu_gantry_lights", 4.6, 1.28, node, 2.75, 6.72, 18.85, Math.PI);
 
-      // 6. Anshuo North relay kiosk (`橘皮智取店 安朔南迴聯運站`) neatly visible beside the left pullout
-      this.mountArch("m11_cp_lockerGlb", "assets/models-v2/jupi_locker_bank.glb", node, [-13.0, 0.0, 26.5], [0, Math.PI * 0.65, 0]);
+      // 6. Level beveled concrete pull-off bay + clean curb seating the Anshuo relay kiosk.
+      const pullOff = box(this.scene, "m11_cp_pullOffBay", 14.0, 0.32, 16.0, -16.0, 0.0, 28.0);
+      mergePbrParts([pullOff], "m11_cp_pullOffConcrete", pbr.get("pbrV2_concretePier"), node, 3.8, this.scene, false, true);
+      buildCurbRing(this.scene, "m11_cp_pullOffCurb", node, -23, -9, 20, 36, 0.16, { sides: { e: false } });
+      this.mountArch("m11_cp_lockerGlb", "assets/models-v2/jupi_locker_bank.glb", node, [-13.0, 0.16, 26.5], [0, Math.PI * 0.65, 0]);
+      placeContactAoQuadV2(this.scene, { name: "m11_cp_lockerAO", width: 5.8, depth: 6.6, x: -13.0, y: 0.16, z: 26.5, parent: node });
       this.makeSign("m11_cp_signJupi", "anshuo_jupi", 5.0, 1.38, node, -11.4, 4.15, 24.5, Math.PI);
 
-      // 7. Solid stepped rock/forest mountain flank wrapping OUTSIDE the portal headwall + lush subtropical trees
-      const cliffParts: Mesh[] = [];
-      cliffParts.push(box(this.scene, "m11_cp_rockL", 16.0, 20.0, 86.0, -18.0, 9.0, -34.0));
-      cliffParts.push(box(this.scene, "m11_cp_rockR", 16.0, 20.0, 86.0, 18.0, 9.0, -34.0));
-      cliffParts.push(box(this.scene, "m11_cp_rockTop", 44.0, 11.0, 86.0, 0, 16.5, -42.0));
-      const rockWall = mergePbrParts(cliffParts, "m11_cp_mountainMass", pbr.get("pbrV2_rockCliff"), node, 9.0, this.scene, true, true);
-      setUniformVertexColor(rockWall, "#8E9692");
+      // 7. Continuous sculpted mountain slopes replace the old three-box cliff silhouette.
+      // The surface extends beyond BOTH frame edges and stays above (never inside) the vaulted bore.
+      const mountainHeightAt = (x: number, z: number): number => {
+        const ax = Math.abs(x);
+        const rear = 1 - smooth01(-2, 32, z);
+        const flank = smooth01(7, 32, ax);
+        const outer = smooth01(20, 75, ax);
+        const rolls = Math.sin(x * 0.105 + z * 0.041) * 2.1 + Math.cos(z * 0.083 - x * 0.037) * 1.25;
+        let h = Math.max(
+          rear * (12.8 + rolls + flank * 7.5),
+          flank * (1.4 + rear * 12.0 + outer * 17.0 + rolls * 0.55),
+        );
+        // Leave the full road/bore corridor open; feather slopes outward over 16 m instead of
+        // triangulating a grass wall across the portal face.
+        if (z < 5 || ax < 24) h = 0;
+        h *= smooth01(24, 42, ax);
+        const wingWallMask = (1 - smooth01(12, 16, ax)) * smooth01(3, 7, z) * (1 - smooth01(23, 29, z));
+        h *= 1 - wingWallMask;
+        const pullOffMask = (1 - smooth01(7, 12, Math.abs(x + 16))) * smooth01(16, 21, z) * (1 - smooth01(35, 42, z));
+        h *= 1 - pullOffMask;
+        return Math.max(-0.25, h - 0.18);
+      };
+      const scenicHeightAt = (x: number, z: number): number => {
+        if (Math.abs(x) < 9 && z < -6) {
+          return 12.8 + Math.sin(x * 0.105 + z * 0.041) * 2.1 + Math.cos(z * 0.083 - x * 0.037) * 1.25 - 0.18;
+        }
+        return mountainHeightAt(x, z);
+      };
+      const mountain = MeshBuilder.CreateGround("m11_cp_undulatingMountain", { width: 190, height: 190, subdivisions: 42 }, this.scene);
+      {
+        const pos = mountain.getVerticesData("position")!;
+        for (let i = 0; i < pos.length; i += 3) {
+          pos[i + 1] = mountainHeightAt(pos[i]!, pos[i + 2]! - 32.0);
+        }
+        mountain.updateVerticesData("position", pos);
+        mountain.createNormals(false);
+        mountain.position.set(0, 0, -32.0);
+      }
+      const mountainMesh = mergePbrParts([mountain], "m11_cp_sculptedMountainSlopes", pbr.get("pbrV2_grassSlope"), node, 12.0, this.scene, true, true);
+      paintSlopeVariation(mountainMesh, "#6F874C", 2.3);
 
-      this.mountArchThin("m11_cp_banyans", "assets/models-v2/foliage_banyan.glb", node, [
-        { position: [-14.0, 18.6, -4.0], rotationY: 0.4, scaling: [1.45, 1.4, 1.45] },
-        { position: [14.0, 18.6, -4.0], rotationY: 2.3, scaling: [1.5, 1.45, 1.5] },
-        { position: [0.5, 21.8, -12.0], rotationY: 1.7, scaling: [1.65, 1.55, 1.65] },
-        { position: [-16.0, 0.0, 16.5], rotationY: 3.1, scaling: [1.3, 1.25, 1.3] },
-        { position: [15.5, 0.0, 16.5], rotationY: 4.5, scaling: [1.35, 1.28, 1.35] },
-        { position: [16.5, 0.0, 28.0], rotationY: 0.9, scaling: [1.28, 1.22, 1.28] },
-      ]);
-      this.mountArchThin("m11_cp_bamboos", "assets/models-v2/foliage_bamboo_clump.glb", node, [
-        { position: [-12.0, 0.0, 13.5], rotationY: 0.7, scaling: [1.35, 1.4, 1.35] },
-        { position: [11.5, 0.0, 13.5], rotationY: 2.5, scaling: [1.35, 1.4, 1.35] },
-        { position: [14.0, 0.0, 22.0], rotationY: 4.0, scaling: [1.25, 1.3, 1.25] },
-      ]);
+      // Overlapping fractured Taroko outcrops are embedded in the slopes, never exposed as 90° boxes.
+      const cpCliffs: ThinPlacement[] = [
+        { position: [-16, scenicHeightAt(-16, -2) - 4.2, -2], rotationY: -0.18, scaling: [1.25, 1.35, 1.20] },
+        { position: [16, scenicHeightAt(16, -2) - 4.2, -2], rotationY: 0.22, scaling: [1.30, 1.40, 1.20] },
+        { position: [-25, scenicHeightAt(-25, -18) - 4.5, -18], rotationY: -0.42, scaling: [1.45, 1.55, 1.35] },
+        { position: [25, scenicHeightAt(25, -18) - 4.5, -18], rotationY: 0.38, scaling: [1.40, 1.50, 1.35] },
+        { position: [-37, scenicHeightAt(-37, -42) - 4.0, -42], rotationY: 0.31, scaling: [1.55, 1.60, 1.45] },
+        { position: [37, scenicHeightAt(37, -42) - 4.0, -42], rotationY: -0.35, scaling: [1.55, 1.60, 1.45] },
+      ];
+      this.mountArchThin("m11_cp_tarokoCliffs", "assets/models-v2/taroko_cliff_face.glb", node, cpCliffs);
+
+      // Dense multi-row forest: direct banyan mounts avoid thin-instance X-mirroring at the hero crest.
+      const cpBanyans: readonly [number, number, number][] = [
+        [-18, 8, 0.4], [18, 8, 2.3], [-27, 16, 1.2], [27, 16, 4.1],
+        [-35, 2, 3.1], [35, 2, 0.9], [-18, -5, 2.8], [18, -5, 1.7],
+        [-10, -12, 0.8], [10, -12, 4.5], [0, -8, 1.7], [-29, -25, 3.6],
+        [29, -25, 2.2], [-14, -31, 5.1], [14, -31, 0.2], [0, -38, 3.9],
+        [-44, -16, 1.4], [44, -16, 4.8],
+      ];
+      cpBanyans.forEach(([bx, bz, ry], idx) => {
+        const sc = 1.22 + (idx % 4) * 0.13;
+        this.mountArch(
+          `m11_cp_banyan_${idx}`,
+          "assets/models-v2/foliage_banyan.glb",
+          node,
+          [bx, scenicHeightAt(bx, bz) - 0.50, bz],
+          [0, ry, 0],
+          [sc, sc * 0.96, sc],
+        );
+      });
+      const cpBamboo: ThinPlacement[] = [
+        [-12, 12], [12, 12], [-20, 20], [20, 20], [-28, 7], [28, 7],
+        [-23, -7], [23, -7], [-38, -28], [38, -28],
+      ].map(([x, z], i) => ({ position: [x!, scenicHeightAt(x!, z!) - 0.25, z!], rotationY: i * 1.37, scaling: [1.35, 1.22 + (i % 2) * 0.15, 1.35] }));
+      this.mountArchThin("m11_cp_bamboos", "assets/models-v2/foliage_bamboo_clump.glb", node, cpBamboo);
+      const cpPalms: ThinPlacement[] = [
+        [-22, 30], [22, 30], [-33, 22], [33, 22], [-42, 8], [42, 8],
+      ].map(([x, z], i) => ({ position: [x!, scenicHeightAt(x!, z!) - 0.35, z!], rotationY: i * 1.91, scaling: [1.12, 1.20, 1.12] }));
+      this.mountArchThin("m11_cp_palms", "assets/models-v2/foliage_coconut_palm.glb", node, cpPalms);
 
       enableReceiveShadowsV2(node);
       anc = { zoneId: "caopu_tunnel", node, x: wx, y: baseY, z: wz, yaw };

@@ -401,6 +401,13 @@ try {
     t.truck.tractorRoot.rotation.set(0, 0.35, 0);
     t.setCamOverride(anc.x + 2.5, anc.y + 6.4, anc.z - 28.0, anc.x + 4.0, anc.y + 2.8, anc.z + 4.5, 0.96);
   })()`);
+  const southHud = await ev(`(() => {
+    const manifest = document.getElementById('courierManifest')?.textContent ?? '';
+    const nav = document.getElementById('courierNavPill')?.textContent ?? '';
+    return { manifest, nav };
+  })()`);
+  check("G5 South-Link manifest binds six authentic route stops", ['泰和村北橋81號','東華郵務 太麻里支局','金崙高架橋','大武漁港冷鏈點','草埔森永隧道 4617m','安朔南迴聯運站'].every((s) => southHud.manifest.includes(s)) && !/花蓮|光復|玉里/.test(southHud.manifest));
+  check("G5 South-Link nav never shows false off-route recovery", southHud.nav.includes('台9線南迴公路') && !southHud.nav.includes('偏離') && !southHud.nav.includes('重算中'), southHud.nav);
   await shot("m11-taimali-depot-pacific-crossing-pbr.jpg", 1200);
 
   // -------------------------------------------------------------------------
@@ -451,6 +458,8 @@ try {
   await ev(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))))`);
   const dwAud = await ev(`window.__tts.courier.m11.craftAudit()`);
   check("G3 Dawu 220V shore-power cable enabled", dwAud.shorePowerConnected && dwAud.shoreCableEnabled, JSON.stringify({ conn: dwAud.shorePowerConnected, cable: dwAud.shoreCableEnabled }));
+  const dwHud = await ev(`document.getElementById('courierColdChainPill')?.textContent ?? ''`);
+  check("G5 Dawu 220V shore-power isolates diesel fuel draw", dwHud.includes('220V 岸電預冷 · 0.00 L/h') && !dwHud.includes('+1.34 L/h'), dwHud);
   await shot("m11-dawu-harbor-coldchain-shorepower-pbr.jpg", 1200);
 
   // -------------------------------------------------------------------------
@@ -461,6 +470,7 @@ try {
     c.m11.activateWave('m11-caopu-tunnel-4617m-express');
     c.m11.setShorePower(false);
     c.m4.setPerspective('chase_3p');
+    t.truck.vanTransmission = '4AT';
     t.setTimeOfDay(11.2);
     c.m4.setClockAndWeather(672, 'clear', false);
     const anc = c.m11.stageZone('caopu_tunnel');
@@ -468,12 +478,16 @@ try {
     t.truck.x = anc.x + 2.2; t.truck.y = anc.y + 0.16; t.truck.z = anc.z - 28.0; t.truck.yaw = 0;
     t.truck.tractorRoot.position.set(anc.x + 2.2, anc.y + 0.16, anc.z - 28.0);
     t.truck.tractorRoot.rotation.set(0, 0, 0);
+    t.truck.speed = 30 / 3.6;
+    c.m11.setDriveTelemetryOverride(30);
     t.truck.physics.lightsOn = true; t.truck.updateLightsAndSignals(0);
     t.setCamOverride(anc.x + 0.5, anc.y + 5.6, anc.z - 46.0, anc.x, anc.y + 4.8, anc.z + 10.0, 0.96);
   })()`);
   const cpState = await ev(`window.__tts.courier.m11.getState()`);
   check("G3 Caopu tunnel reverb wet === 0.91 active", Math.abs(cpState.caopuTunnelReverbWet - 0.91) < 0.01);
   check("G3 Caopu tunnel headlight mandate enforced", cpState.caopuHeadlightsRequired === true && cpState.caopuHeadlightMandateZh === '請開頭燈');
+  const cpDrive = await ev(`document.getElementById('courierDrivingPill')?.textContent ?? ''`);
+  check("G5 Caopu exterior T1 stages forward in D2", cpDrive.includes('D2') && !cpDrive.includes(' R '), cpDrive);
   await shot("m11-caopu-tunnel-4617m-portal-pbr.jpg", 1200);
 
   // -------------------------------------------------------------------------
@@ -488,10 +502,13 @@ try {
     t.truck.x = anc.x + 2.1; t.truck.y = anc.y + 0.16; t.truck.physics.y = anc.y + 0.16; t.truck.z = anc.z - 26.0; t.truck.yaw = 0;
     t.truck.tractorRoot.position.set(anc.x + 2.1, anc.y + 0.16, anc.z - 26.0);
     t.truck.tractorRoot.rotation.set(0, 0, 0);
-    t.truck.physics.speed = 0;
-    t.truck.speed = 0;
+    t.truck.vanTransmission = '4AT';
+    t.truck.speed = 58 / 3.6;
+    c.m11.setDriveTelemetryOverride(58);
     t.truck.physics.lightsOn = true; t.truck.updateLightsAndSignals(0);
-    c.m11.setHapticsOverride({ expansionJointImpulse01: 0.72, speedKmh: 66, engineRpm: 2650, throttle01: 0.65 });
+    c.m4.setWiperMode('off');
+    c.m4.parkWipers();
+    c.m11.setHapticsOverride({ expansionJointImpulse01: 0, downhillExhaustBrake01: 0.72, speedKmh: 58, engineRpm: 2650, throttle01: 0.65 });
     t.resetLook();
     t.clearCamOverride();
     await c.wp3.waitAll(25000);
@@ -504,6 +521,14 @@ try {
   console.log("INFO Still 6 cam:", JSON.stringify(camDiag));
   const hapTel = await ev(`window.__tts.courier.m11.getHapticsTelemetry()`);
   check("G4 Haptics dual-rumble telemetry active", hapTel.strongMagnitude > 0 && hapTel.weakMagnitude > 0 && hapTel.rumbleEvents > 0, `${hapTel.strongMagnitude}/${hapTel.weakMagnitude} ev=${hapTel.rumbleEvents}`);
+  check("G5 Caopu haptics use authentic South-Link grade label", hapTel.activeHapticReasonZh.includes('南迴') && !hapTel.activeHapticReasonZh.includes('金崙'), hapTel.activeHapticReasonZh);
+  const cabDrive = await ev(`(() => ({
+    pill: document.getElementById('courierDrivingPill')?.textContent ?? '',
+    gear: window.__tts.courier.m11.setDriveTelemetryOverride(58),
+    wiper: window.__tts.courier.m4.getCockpitCameraPose()?.wiper,
+  }))()`);
+  check("G5 Caopu cockpit T1 stages forward in D3", cabDrive.gear?.gearLabel === 'D3' && cabDrive.gear?.speedKmh === 58, JSON.stringify(cabDrive.gear));
+  check("G5 Dry cockpit wipers parked at phase zero", cabDrive.wiper?.mode === 'off' && cabDrive.wiper?.bladeAngleRad === 0, JSON.stringify(cabDrive.wiper));
   const cp = await ev(`window.__tts.courier.m4.cockpitAudits()`);
   check("G1 RTT mirror draws <= 8 on 1P cockpit", cp.cockpitMirrorRttActiveDraws >= 0 && cp.cockpitMirrorRttActiveDraws <= 8, `rtt=${cp.cockpitMirrorRttActiveDraws}`);
   const mirrorPixels = await ev(`(async () => {
@@ -520,7 +545,7 @@ try {
     }
     return { ok: true, w, h, darkPct: +(100 * dark / tot).toFixed(1), brightPct: +(100 * bright / tot).toFixed(1) };
   })()`);
-  check("G4 Still 6 RTT mirror non-black live rear view", Boolean(mirrorPixels.ok && mirrorPixels.darkPct < 25), JSON.stringify(mirrorPixels));
+  check("G4 Still 6 RTT mirror non-black live rear view (darkPct === 0)", Boolean(mirrorPixels.ok && mirrorPixels.darkPct === 0), JSON.stringify(mirrorPixels));
   await shot("m11-ta9-1p-cockpit-tunnel-haptics-macro.jpg", 1200);
 
   // -------------------------------------------------------------------------
@@ -529,6 +554,7 @@ try {
   await ev(`(() => {
     const t = window.__tts; const c = t.courier;
     c.m11.setHapticsOverride(null);
+    c.m11.setDriveTelemetryOverride(null);
     c.m4.setPerspective('chase_3p');
     const anc = c.m11.stageZone('jinlun_viaduct');
     const vy = anc.y + 11.42;
@@ -604,6 +630,11 @@ try {
     maxMats,
     m11Aud,
     hapTel,
+    mirrorPixels,
+    southHud,
+    dwHud,
+    cpDrive,
+    cabDrive,
     settleAud: {
       discrepancy: settleAud?.discrepancy,
       daily: settleAud?.dailyChallengeBonusAwardedNtd,

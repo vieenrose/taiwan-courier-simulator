@@ -45,6 +45,10 @@ import {
 /** Dedicated layer mask strictly isolating lightweight rear wing-mirror RTT proxies. */
 export const MIRROR_PROXY_MASK = 0x20000000;
 
+/** GLB wiper geometry is authored mid-glass; this offset seats both blades flat on the dry cowl at phase zero. */
+const WP3_WIPER_PARK_OFFSET_RAD = -0.60;
+const WP3_WIPER_PARK_Y = -0.14;
+
 export interface M4CockpitUpdateInput {
   readonly tierId: FleetVehicleTier;
   readonly perspective: CameraPerspectiveMode;
@@ -804,6 +808,20 @@ export class M4CockpitRig {
     return this.mirrorRtt.renderList?.length ?? 0;
   }
 
+  private syncWp3WiperTransforms(): void {
+    const wp3Wipers = V20Wp3AssetsManager.forScene(this.scene).getCockpitWiperNodes();
+    const parked = this.wiperState.mode === "off" && this.wiperState.bladeAngleRad === 0;
+    for (const pivot of [wp3Wipers.left, wp3Wipers.right]) {
+      if (!pivot) continue;
+      pivot.rotationQuaternion = null;
+      pivot.rotation.z = this.wiperState.bladeAngleRad + WP3_WIPER_PARK_OFFSET_RAD;
+      pivot.position.y = parked ? -0.26 : WP3_WIPER_PARK_Y;
+      // The authored blades rise diagonally; flatten them below the lower cowl at dry phase zero.
+      pivot.scaling.y = parked ? 0.04 : 1.0;
+      pivot.setEnabled(!parked);
+    }
+  }
+
   /** Step cockpit pose, wiper/raindrop mask, exterior culling, and 30 Hz left mirror RTT. */
   update(input: M4CockpitUpdateInput): {
     readonly pose: ReturnType<typeof computeCockpitPose>;
@@ -883,15 +901,7 @@ export class M4CockpitRig {
           wp3Sw.rotationQuaternion = null;
           wp3Sw.rotation.set(0.28, 0, -pose.wheelVisualAngleRad);
         }
-        const wp3Wipers = wp3Mgr.getCockpitWiperNodes();
-        if (wp3Wipers.left) {
-          wp3Wipers.left.rotationQuaternion = null;
-          wp3Wipers.left.rotation.z = this.wiperState.bladeAngleRad;
-        }
-        if (wp3Wipers.right) {
-          wp3Wipers.right.rotationQuaternion = null;
-          wp3Wipers.right.rotation.z = this.wiperState.bladeAngleRad;
-        }
+        this.syncWp3WiperTransforms();
 
         this.rainAccum += input.dtSec;
         if (this.rainAccum >= 0.08 || input.dtSec === 0) {
@@ -964,6 +974,17 @@ export class M4CockpitRig {
     return { pose, cullExteriorCargo, eyeWorld, targetWorld };
   }
 
+  /** Park both physical GLB blades flat on the cowl and clear dry-weather glass immediately. */
+  parkWipers(): WiperWetnessState {
+    this.wiperState = createInitialWiperState();
+    this.wiperLeftPivot.rotation.z = 0;
+    this.wiperRightPivot.rotation.z = 0;
+    this.syncWp3WiperTransforms();
+    this.raindropGlassMesh.setEnabled(false);
+    this.paintRaindropMask(0, 0);
+    return this.wiperState;
+  }
+
   /** Force wiper to exact mid-sweep angle & wet glass for deterministic screenshot/test checks. */
   forceWiperMidSweep(mode: WiperSpeedMode = "high", wetness01 = 0.88): WiperWetnessState {
     this.wiperState = createInitialWiperState();
@@ -974,15 +995,7 @@ export class M4CockpitRig {
     }
     this.wiperLeftPivot.rotation.z = this.wiperState.bladeAngleRad;
     this.wiperRightPivot.rotation.z = this.wiperState.bladeAngleRad;
-    const wp3Wipers = V20Wp3AssetsManager.forScene(this.scene).getCockpitWiperNodes();
-    if (wp3Wipers.left) {
-      wp3Wipers.left.rotationQuaternion = null;
-      wp3Wipers.left.rotation.z = this.wiperState.bladeAngleRad;
-    }
-    if (wp3Wipers.right) {
-      wp3Wipers.right.rotationQuaternion = null;
-      wp3Wipers.right.rotation.z = this.wiperState.bladeAngleRad;
-    }
+    this.syncWp3WiperTransforms();
     this.raindropGlassMesh.setEnabled(true);
     this.paintRaindropMask(wetness01, this.wiperState.bladeAngleRad);
     return this.wiperState;

@@ -567,6 +567,7 @@ export class CourierManager {
   m11WaveId: SouthLinkWaveId | null = null;
   m11StagedZoneId: SouthLinkZoneId | null = null;
   m11ShorePowerConnected = false;
+  private m11DriveTelemetrySpeedKmh: number | null = null;
   m11DailyChallenge: DailyDispatchChallengeSpec = generateDailyDispatchChallenge("2026-12-24");
   m11LastSettlement: SouthLinkSettlementReceipt | null = null;
   m11CareerV5: CareerSaveV5 = createDefaultCareerSaveV5();
@@ -743,8 +744,8 @@ export class CourierManager {
     readonly speedKmh: number;
   } {
     const tx = this.truck.vanTransmission;
-    const speedKmh = Math.abs(this.truck.speed) * 3.6;
-    if (this.truck.speed < -0.1) {
+    const speedKmh = this.m11DriveTelemetrySpeedKmh ?? Math.abs(this.truck.speed) * 3.6;
+    if (this.m11DriveTelemetrySpeedKmh === null && this.truck.speed < -0.1) {
       return { gearNumber: -1, gearCode: "R", gearLabel: "R", isParked: false, speedKmh };
     }
     if (speedKmh < 1) {
@@ -1226,6 +1227,43 @@ export class CourierManager {
     return "T1";
   }
 
+  private makeM11NavGuidance(zoneId: SouthLinkZoneId = this.m11StagedZoneId ?? "taimali"): NavGuidanceFrame {
+    const nav = {
+      taimali: { waypoint: "taimali_crossing", instruction: "太麻里平交道 · 太平洋觀海段", distanceM: 0, speedKmh: 50 },
+      jinlun_viaduct: { waypoint: "jinlun_viaduct", instruction: "金崙高架橋 · 3150m 海岸巡航", distanceM: 3150, speedKmh: 60 },
+      dawu: { waypoint: "dawu_coldchain", instruction: "大武漁港冷鏈點 · 220V 岸電預冷", distanceM: 0, speedKmh: 40 },
+      caopu_tunnel: { waypoint: "caopu_senyong_tunnel", instruction: "草埔森永隧道 · 南向安朔南迴聯運站", distanceM: 4617, speedKmh: 70 },
+    } as const;
+    const n = nav[zoneId];
+    const tunnel = zoneId === "caopu_tunnel";
+    return {
+      resolvedPathIds: [n.waypoint],
+      activeSegmentIndex: 0,
+      activeHighway: "台9線",
+      speedLimitKmh: n.speedKmh,
+      distanceRemainingM: n.distanceM,
+      nextManeuverDistanceM: n.distanceM,
+      nextManeuverKind: "continue_straight",
+      nextWaypointId: n.waypoint,
+      instructionZh: n.instruction,
+      etaSeconds: n.distanceM > 0 ? Math.round((n.distanceM / n.speedKmh) * 3.6) : 0,
+      tunnelRuleActive: tunnel,
+      tunnelRuleBannerZh: tunnel ? "剩餘 4617 m · 請開頭燈 速限 70" : null,
+      isOffRoute: false,
+      lateralDeviationM: 0,
+      recalculationCount: 0,
+      offRouteState: { isOffRoute: false, lateralDeviationM: 0, recalculationCount: 0 },
+      minimapPolyline: [
+        { x: 0.34, y: 0.18, nodeId: "taimali_crossing" },
+        { x: 0.46, y: 0.38, nodeId: "jinlun_viaduct" },
+        { x: 0.50, y: 0.60, nodeId: "dawu_coldchain" },
+        { x: 0.64, y: 0.82, nodeId: "caopu_senyong_tunnel" },
+      ],
+      minimapPlayerPoint: { x: tunnel ? 0.64 : zoneId === "dawu" ? 0.50 : zoneId === "jinlun_viaduct" ? 0.46 : 0.34, y: tunnel ? 0.82 : zoneId === "dawu" ? 0.60 : zoneId === "jinlun_viaduct" ? 0.38 : 0.18 },
+      minimapFooterMarginTopY: 0.82,
+    };
+  }
+
   private activateM11SouthLinkWave(waveId: SouthLinkWaveId): void {
     const wave = getSouthLinkWaveById(waveId);
     this.m11Active = true;
@@ -1235,6 +1273,16 @@ export class CourierManager {
     this.m11CaopuTunnelReverbWet = wave.tunnelConstraint ? 0.91 : 0.0;
     this.m11Craft?.setShorePowerConnected(this.m11ShorePowerConnected);
     this.missionTitleZh = wave.titleZh;
+    this.customHudStops = [
+      { stopId: "m11_taimali_lynxhome", townZh: "太麻里", nameZh: "泰和村北橋81號" },
+      { stopId: "m11_taimali_post", townZh: "太麻里", nameZh: "東華郵務 太麻里支局" },
+      { stopId: "m11_jinlun_viaduct", townZh: "金崙", nameZh: "金崙高架橋" },
+      { stopId: "m11_dawu_coldchain", townZh: "大武", nameZh: "大武漁港冷鏈點" },
+      { stopId: "m11_caopu_tunnel", townZh: "草埔", nameZh: "草埔森永隧道 4617m" },
+      { stopId: "m11_anshuo_relay", townZh: "安朔", nameZh: "安朔南迴聯運站" },
+    ];
+    this.completedStopIds = [];
+    this.activeStopIndex = 0;
     const tierMap: Record<CourierVehicleTierId, FleetVehicleTier> = {
       T0: "TIER_0_SCOOTER_125",
       T1: "TIER_1_COMPACT_VAN",
@@ -3111,7 +3159,7 @@ export class CourierManager {
     this.m4Cockpit?.atlas.updateCabCluster(
       this.careerSavePayload.odometerKm,
       gsTick.gearCode,
-      speedKmhAudio,
+      gsTick.speedKmh,
       this.getActiveFuelPct(),
       this.getM8ReeferDisplayText(),
     );
@@ -3145,7 +3193,9 @@ export class CourierManager {
         this.navOffRouteState,
       );
       const unifiedEta = this.computeUnifiedEtaSeconds(gRaw, speedKmhAudio);
-      const g = this.applyMountainNavGuidanceCopy({ ...gRaw, etaSeconds: unifiedEta }, proj.edgeId, proj.edgeS);
+      const g = this.m11Active && this.m11StagedZoneId
+        ? this.makeM11NavGuidance(this.m11StagedZoneId)
+        : this.applyMountainNavGuidanceCopy({ ...gRaw, etaSeconds: unifiedEta }, proj.edgeId, proj.edgeS);
       this.lastNavGuidance = g;
       this.navOffRouteState = g.offRouteState;
       this.m4Cockpit?.atlas.updateLiveGpsMiniMap(g);
@@ -3498,14 +3548,28 @@ export class CourierManager {
       gearLabel,
       settlement: this.settlement,
       settlementOverride: this.settlementOverride,
-      activeDepotIdsCount: getActiveEastTaiwanDepots().length,
+      activeDepotIdsCount: this.m11Active ? (this.customHudStops?.length ?? 6) : getActiveEastTaiwanDepots().length,
       manifestCollapsed: this.manifestCollapsed,
       careerCrosswindBannerZh: this.careerCrosswindBannerZh,
       careerWorkflowCardZh: this.careerWorkflowCardZh,
       gamepadGlyphs: this.showGamepadGlyphsHud || this.gamepadBridge.isConnected() ? this.gamepadBridge.getGlyphs() : null,
       cameraPerspectiveLabel: this.perspectiveMode === "cockpit_1p" ? "1P" : "3P",
       wiperModeLabel: this.wiperMode,
-      navGuidance: this.m10Active && this.m10StagedZoneId
+      navGuidance: this.m11Active && this.m11StagedZoneId
+        ? (() => {
+            const g = this.makeM11NavGuidance(this.m11StagedZoneId!);
+            return {
+              highwayZh: "台9線南迴公路",
+              nextManeuverDistanceM: g.nextManeuverDistanceM,
+              distanceRemainingM: g.distanceRemainingM,
+              instructionZh: g.instructionZh,
+              etaSeconds: g.etaSeconds,
+              isOffRoute: false,
+              lateralDeviationM: 0,
+              tunnelRuleBannerZh: g.tunnelRuleBannerZh,
+            };
+          })()
+        : this.m10Active && this.m10StagedZoneId
         ? (() => {
             const NAV_MAP: Readonly<Record<SouthernLandmarkZoneId, { hwy: string; ins: string }>> = {
               guanshan: { hwy: "台9線 關山段", ins: "關山順興營業所" },
@@ -3571,6 +3635,7 @@ export class CourierManager {
         ? (() => {
             const anyOpen = this.m8DoorIngress.rearDoorOpen || this.m8DoorIngress.sideDoorOpen;
             const m10Shore = this.m10Active && this.m10ShorePowerConnected;
+            const m11Shore = this.m11Active && this.m11ShorePowerConnected;
             const m8Shore = isPitStop && gs.isParked && this.m8ShorePowerActive;
             const worst =
               this.m8ThermalState.frozen.stage === "spoiled" || this.m8ThermalState.chilled.stage === "spoiled"
@@ -3587,7 +3652,7 @@ export class CourierManager {
               ),
               reeferMode: this.m8ThermalState.reeferMode,
               worstStage: worst,
-              compressorFuelText: m10Shore
+              compressorFuelText: m10Shore || m11Shore
                 ? "220V 岸電預冷 · 0.00 L/h"
                 : m8Shore
                   ? "岸電供電 0.00 L/h"
@@ -5299,6 +5364,8 @@ export class CourierManager {
           const anc = craft.stageZone(this.world, zoneId);
           this.m11Active = true;
           this.m11StagedZoneId = zoneId;
+          this.lastNavGuidance = this.makeM11NavGuidance(zoneId);
+          this.m4Cockpit?.atlas.updateLiveGpsMiniMap(this.lastNavGuidance);
           const deckDy = zoneId === "jinlun_viaduct" ? 11.42 : 0.16;
           this.activeLandmarkDeck = {
             x: anc.x,
@@ -5327,6 +5394,11 @@ export class CourierManager {
           this.m11CaopuHeadlightsRequired = false;
           this.m11Craft?.hideAll();
           this.renderHud();
+        },
+        setDriveTelemetryOverride: (speedKmh: number | null) => {
+          this.m11DriveTelemetrySpeedKmh = speedKmh === null ? null : Math.max(0, Math.min(70, speedKmh));
+          this.renderHud();
+          return this.getCanonicalGearState();
         },
         setShorePower: (connected: boolean) => {
           this.m11ShorePowerConnected = connected;
@@ -5480,6 +5552,7 @@ export class CourierManager {
         },
         forceWiperMidSweep: (mode: WiperSpeedMode = "high", wetness01 = 0.88) =>
           this.ensureM4Cockpit()?.forceWiperMidSweep(mode, wetness01) ?? null,
+        parkWipers: () => this.ensureM4Cockpit()?.parkWipers() ?? null,
         getCockpitCameraPose: () => {
           const rig = this.ensureM4Cockpit();
           if (!rig) return null;
