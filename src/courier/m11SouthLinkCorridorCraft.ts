@@ -704,7 +704,6 @@ export class M11SouthLinkCorridorCraft {
       ]);
       this.mountArchThin("m11_tm_palms", "assets/models-v2/foliage_coconut_palm.glb", node, [
         { position: [15.8, TOP - 0.25, -15.5], rotationY: 0.8, scaling: [1.18, 1.22, 1.18] },
-        { position: [16.2, TOP - 0.25, 13.0], rotationY: 2.6, scaling: [1.24, 1.28, 1.24] },
         { position: [7.8, TOP - 0.25, -17.5], rotationY: 4.2, scaling: [1.12, 1.15, 1.12] },
         { position: [-17.5, TOP - 0.25, 19.5], rotationY: 1.5, scaling: [1.22, 1.20, 1.22] },
       ]);
@@ -1195,12 +1194,18 @@ export class M11SouthLinkCorridorCraft {
         h *= 1 - pullOffMask;
         return Math.max(-0.25, h - 0.18);
       };
-      const scenicHeightAt = (x: number, z: number): number => {
-        if (Math.abs(x) < 9 && z < -6) {
-          return 12.8 + Math.sin(x * 0.105 + z * 0.041) * 2.1 + Math.cos(z * 0.083 - x * 0.037) * 1.25 - 0.18;
-        }
-        return mountainHeightAt(x, z);
+      // Independent above-lintel ridge ribbon: every bore-spanning vertex stays >=11.8 m
+      // (lintel top 11.1 m + 0.7 m), so no front slope can descend into the opening.
+      // It shares the mountain's single merged draw/material and supports the crest trees.
+      const ridgeCrownHeightAt = (x: number, z: number): number => {
+        const ax = Math.abs(x);
+        const depth = smooth01(0, 1, (-z - 2) / 35);
+        const rolls = Math.sin(x * 0.105 + z * 0.041) * 0.55 + Math.cos(z * 0.083 - x * 0.037) * 0.35;
+        const edgeDrop = smooth01(8, 18, ax) * 1.4;
+        return Math.max(ax <= 9 ? 11.8 : 8.6, 11.8 + depth * 8.0 + rolls - edgeDrop);
       };
+      const scenicHeightAt = (x: number, z: number): number =>
+        z < -2 && Math.abs(x) < 18 ? ridgeCrownHeightAt(x, z) : mountainHeightAt(x, z);
       const mountain = MeshBuilder.CreateGround("m11_cp_undulatingMountain", { width: 190, height: 190, subdivisions: 42 }, this.scene);
       {
         const pos = mountain.getVerticesData("position")!;
@@ -1211,13 +1216,21 @@ export class M11SouthLinkCorridorCraft {
         mountain.createNormals(false);
         mountain.position.set(0, 0, -32.0);
       }
-      const mountainMesh = mergePbrParts([mountain], "m11_cp_sculptedMountainSlopes", pbr.get("pbrV2_grassSlope"), node, 12.0, this.scene, true, true);
+      const ridgeCrown = MeshBuilder.CreateGround("m11_cp_ridgeCrown", { width: 36, height: 90, subdivisions: 12 }, this.scene);
+      {
+        const pos = ridgeCrown.getVerticesData("position")!;
+        for (let i = 0; i < pos.length; i += 3) {
+          pos[i + 1] = ridgeCrownHeightAt(pos[i]!, pos[i + 2]! - 47.0);
+        }
+        ridgeCrown.updateVerticesData("position", pos);
+        ridgeCrown.createNormals(false);
+        ridgeCrown.position.set(0, 0, -47.0);
+      }
+      const mountainMesh = mergePbrParts([mountain, ridgeCrown], "m11_cp_sculptedMountainSlopes", pbr.get("pbrV2_grassSlope"), node, 12.0, this.scene, true, true);
       paintSlopeVariation(mountainMesh, "#6F874C", 2.3);
 
       // Overlapping fractured Taroko outcrops are embedded in the slopes, never exposed as 90° boxes.
       const cpCliffs: ThinPlacement[] = [
-        { position: [-16, scenicHeightAt(-16, -2) - 4.2, -2], rotationY: -0.18, scaling: [1.25, 1.35, 1.20] },
-        { position: [16, scenicHeightAt(16, -2) - 4.2, -2], rotationY: 0.22, scaling: [1.30, 1.40, 1.20] },
         { position: [-25, scenicHeightAt(-25, -18) - 4.5, -18], rotationY: -0.42, scaling: [1.45, 1.55, 1.35] },
         { position: [25, scenicHeightAt(25, -18) - 4.5, -18], rotationY: 0.38, scaling: [1.40, 1.50, 1.35] },
         { position: [-37, scenicHeightAt(-37, -42) - 4.0, -42], rotationY: 0.31, scaling: [1.55, 1.60, 1.45] },
