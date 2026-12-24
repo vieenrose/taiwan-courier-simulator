@@ -1016,10 +1016,29 @@ export class Crucible400Controller {
       const bYaw = Math.atan2(smp.dx, smp.dz);
       this.appendThinInstance(edgeLineProto, smp.x - smp.dz * (halfW - 0.24), smp.y + 0.014, smp.z + smp.dx * (halfW - 0.24), bYaw, 1, 1, 1, smp.gradePitchRad);
       this.appendThinInstance(edgeLineProto, smp.x + smp.dz * (halfW - 0.24), smp.y + 0.014, smp.z - smp.dx * (halfW - 0.24), bYaw, 1, 1, 1, smp.gradePitchRad);
-      const nearExpansionJoint = EXPANSION_JOINT_STATIONS_M.some((j) => Math.abs(s - j) < 1.1);
-      if ((s < BEAT_RANGES_M[3][0] || s > BEAT_RANGES_M[3][1]) && !nearExpansionJoint) {
-        this.appendThinInstance(centerLineProto, smp.x - smp.dz * 0.11, smp.y + 0.016, smp.z + smp.dx * 0.11, bYaw, 1, 1, 1, smp.gradePitchRad);
-        this.appendThinInstance(centerLineProto, smp.x + smp.dz * 0.11, smp.y + 0.016, smp.z - smp.dx * 0.11, bYaw, 1, 1, 1, smp.gradePitchRad);
+      if (s < BEAT_RANGES_M[3][0] || s > BEAT_RANGES_M[3][1]) {
+        // Subtract expansion-joint gaps [j-0.62, j+0.62] from this 4.8 m paint segment so yellow stops cleanly.
+        let intervals: [number, number][] = [[s - 2.4, s + 2.4]];
+        for (const j of EXPANSION_JOINT_STATIONS_M) {
+          const next: [number, number][] = [];
+          for (const [a, b] of intervals) {
+            if (b <= j - 0.8 || a >= j + 0.8) next.push([a, b]);
+            else {
+              if (j - 0.8 - a > 0.2) next.push([a, j - 0.8]);
+              if (b - (j + 0.8) > 0.2) next.push([j + 0.8, b]);
+            }
+          }
+          intervals = next;
+        }
+        for (const [a, b] of intervals) {
+          const len = b - a;
+          const mid = (a + b) * 0.5;
+          const sm = sampleCrucibleCenterlineAtStation(mid);
+          const midYaw = Math.atan2(sm.dx, sm.dz);
+          const zScale = len / 5.8;
+          this.appendThinInstance(centerLineProto, sm.x - sm.dz * 0.11, sm.y + 0.016, sm.z + sm.dx * 0.11, midYaw, 1, 1, zScale, sm.gradePitchRad);
+          this.appendThinInstance(centerLineProto, sm.x + sm.dz * 0.11, sm.y + 0.016, sm.z - sm.dx * 0.11, midYaw, 1, 1, zScale, sm.gradePitchRad);
+        }
       }
     }
     edgeLineProto.thinInstanceBufferUpdated('matrix');
@@ -1107,9 +1126,9 @@ export class Crucible400Controller {
     for (let s = BEAT_RANGES_M[1][0] + 8; s <= BEAT_RANGES_M[1][1]; s += 18) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
-      this.appendThinInstance(pierShaft, smp.x, smp.y - 3.35, smp.z, bYaw, 1, 1, 1);
-      this.appendThinInstance(pierCap, smp.x, smp.y - 0.36, smp.z, bYaw, 1, 1, 1);
-      this.appendThinInstance(pierCap, smp.x, smp.y + 0.15, smp.z, bYaw, 0.68, 0.34, 0.92);
+      this.appendThinInstance(pierShaft, smp.x, smp.y - 3.70, smp.z, bYaw, 1, 1, 1);
+      this.appendThinInstance(pierCap, smp.x, smp.y - 0.85, smp.z, bYaw, 1, 1, 1);
+      this.appendThinInstance(pierCap, smp.x, smp.y - 0.60, smp.z, bYaw, 0.68, 0.34, 0.92);
     }
     pierShaft.thinInstanceBufferUpdated('matrix');
     pierShaft.thinInstanceRefreshBoundingInfo(false);
@@ -1125,30 +1144,24 @@ export class Crucible400Controller {
       const halfW = this.resolveCorridorHalfWidthM(jointS);
       const bYaw = Math.atan2(smp.dx, smp.dz);
       const width = (halfW + 0.72) * 2;
-      const gap = CreateBox(`crucible_expansion_joint_gap_${ji}`, { width, height: 0.022, depth: 0.2 }, this.scene);
-      applyVertexTint(gap, '#070B10');
+      const gap = CreateBox(`crucible_expansion_joint_gap_${ji}`, { width, height: 0.05, depth: 0.24 }, this.scene);
+      applyVertexTint(gap, '#05080C');
       gap.material = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexPaint');
-      gap.position.set(smp.x, smp.y + 0.045, smp.z);
+      gap.position.set(smp.x, smp.y + 0.028, smp.z);
       gap.rotation.y = bYaw;
       gap.parent = this.rootNode;
       gap.receiveShadows = true;
       this.registerCorridorMesh(gap, false);
-      for (const ds of [-0.34, 0.34]) {
+      for (const ds of [-0.2, 0.2]) {
         const ss = jointS + ds;
         const s2 = sampleCrucibleCenterlineAtStation(ss);
-        const beam = CreateBox(`crucible_expansion_joint_beam_${ji}_${ds < 0 ? 'a' : 'b'}`, { width: width + 0.12, height: 0.075, depth: 0.34 }, this.scene);
-        beam.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
-        beam.position.set(s2.x, s2.y + 0.058, s2.z);
+        const beam = CreateBox(`crucible_expansion_joint_beam_${ji}_${ds < 0 ? 'a' : 'b'}`, { width: width + 0.04, height: 0.024, depth: 0.14 }, this.scene);
+        beam.material = resolveLivePbrSingleton(this.scene, 'pbrV2_brushedMetal');
+        beam.position.set(s2.x, s2.y + 0.012, s2.z);
         beam.rotation.set(0, bYaw, 0);
         beam.parent = this.rootNode;
         beam.receiveShadows = true;
         this.registerCorridorMesh(beam, false);
-        const capStrip = CreateBox(`crucible_expansion_joint_beam_cap_${ji}_${ds < 0 ? 'a' : 'b'}`, { width: width + 0.04, height: 0.03, depth: 0.22 }, this.scene);
-        capStrip.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concreteWall');
-        capStrip.position.set(s2.x, s2.y + 0.104, s2.z);
-        capStrip.rotation.set(0, bYaw, 0);
-        capStrip.parent = this.rootNode;
-        this.registerCorridorMesh(capStrip, false);
       }
     }
 
@@ -1203,17 +1216,33 @@ export class Crucible400Controller {
       }
     }
 
-    // Hairpin wet specular wheel tracks (`pbrV2_apronWearDecal`) over Beat 3 asphalt.
-    const wetTrackProto = CreateBox('crucible_beat3_wet_tracks', { width: 0.62, height: 0.009, depth: 5.0 }, this.scene);
+    // Hairpin wet specular wheel tracks: sample only the soft tire-scuff half of `pbrV2_apronWearDecal` (u in 0..0.45)
+    // and overlap staggered, width-varied ribbons into irregular wheel-track sheen (zero storm-drain grate tiles).
+    const wetTrackProto = CreateBox('crucible_beat3_wet_tracks', { width: 0.85, height: 0.006, depth: 7.6 }, this.scene);
     wetTrackProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_apronWearDecal');
     wetTrackProto.receiveShadows = true;
     wetTrackProto.parent = this.rootNode;
-    for (let s = BEAT_RANGES_M[2][0] + 2; s <= BEAT_RANGES_M[2][1]; s += 4.6) {
+    const wtUv = wetTrackProto.getVerticesData(VertexBuffer.UVKind);
+    if (wtUv) {
+      const outUv = new Float32Array(wtUv.length);
+      for (let k = 0; k < wtUv.length; k += 2) {
+        outUv[k] = wtUv[k]! * 0.44;
+        outUv[k + 1] = wtUv[k + 1]!;
+      }
+      wetTrackProto.setVerticesData(VertexBuffer.UVKind, outUv);
+    }
+    let wtRow = 0;
+    for (let s = BEAT_RANGES_M[2][0] + 1.5; s <= BEAT_RANGES_M[2][1]; s += 4.2) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
-      for (const lat of [-1.55, -0.85, 0.85, 1.55]) {
-        this.appendThinInstance(wetTrackProto, smp.x + smp.dz * lat, smp.y + 0.021, smp.z - smp.dx * lat, bYaw, 1, 1, 1, smp.gradePitchRad);
+      const trackOffsets = [-1.95, -1.05, 0.85, 1.85];
+      for (let ti = 0; ti < trackOffsets.length; ti += 1) {
+        const jitter = Math.sin(wtRow * 1.73 + ti * 2.1) * 0.26;
+        const lat = trackOffsets[ti]! + jitter;
+        const wScale = 0.78 + 0.36 * (0.5 + 0.5 * Math.sin(wtRow * 2.31 + ti * 1.4));
+        this.appendThinInstance(wetTrackProto, smp.x + smp.dz * lat, smp.y + 0.02, smp.z - smp.dx * lat, bYaw + Math.sin(wtRow + ti) * 0.03, wScale, 1, 1, smp.gradePitchRad);
       }
+      wtRow += 1;
     }
     wetTrackProto.thinInstanceBufferUpdated('matrix');
     wetTrackProto.thinInstanceRefreshBoundingInfo(false);
@@ -1264,16 +1293,16 @@ export class Crucible400Controller {
     const interiorMat = resolveLivePbrSingleton(this.scene, 'pbrV2_qilouInteriorAtlas');
     const signTiles = 6;
     let qIdx = 0;
-    for (let s = BEAT_RANGES_M[3][0] + 4; s <= BEAT_RANGES_M[3][1] - 2; s += 8.0) {
+    for (let s = BEAT_RANGES_M[3][0] + 2.3; s <= BEAT_RANGES_M[3][1] - 1; s += 4.6) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
-      const px = smp.x + smp.dz * (halfW + 0.18);
-      const pz = smp.z - smp.dx * (halfW + 0.18);
-      const board = CreateBox(`crucible_qilou_sign_${qIdx}`, { width: 2.6, height: 0.72, depth: 0.09 }, this.scene);
+      const px = smp.x + smp.dz * (halfW + 0.35);
+      const pz = smp.z - smp.dx * (halfW + 0.35);
+      const board = CreateBox(`crucible_qilou_sign_${qIdx}`, { width: 0.68, height: 2.05, depth: 0.08 }, this.scene);
       board.material = signFrameMat;
-      board.position.set(px, smp.y + 3.45, pz);
-      board.rotation.y = bYaw + Math.PI * 0.5;
+      board.position.set(px, smp.y + 3.05, pz);
+      board.rotation.y = bYaw;
       const u0 = (qIdx % signTiles) / signTiles + 0.006;
       const u1 = ((qIdx % signTiles) + 1) / signTiles - 0.006;
       const uv = board.getVerticesData(VertexBuffer.UVKind);
@@ -1288,10 +1317,10 @@ export class Crucible400Controller {
       board.parent = this.rootNode;
       this.registerCorridorMesh(board, false);
 
-      const interior = CreateBox(`crucible_qilou_interior_${qIdx}`, { width: 3.4, height: 2.3, depth: 0.08 }, this.scene);
+      const interior = CreateBox(`crucible_qilou_interior_${qIdx}`, { width: 4.62, height: 2.25, depth: 0.08 }, this.scene);
       interior.material = interiorMat;
-      interior.position.set(smp.x + smp.dz * (halfW + 1.15), smp.y + 1.25, smp.z - smp.dx * (halfW + 1.15));
-      interior.rotation.y = bYaw + Math.PI * 0.5;
+      interior.position.set(smp.x + smp.dz * (halfW + 1.36), smp.y + 1.18, smp.z - smp.dx * (halfW + 1.36));
+      interior.rotation.y = bYaw;
       const uv2 = interior.getVerticesData(VertexBuffer.UVKind);
       if (uv2) {
         const out = new Float32Array(uv2.length);

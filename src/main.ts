@@ -1277,13 +1277,6 @@ async function initCrucible400Mode(): Promise<void> {
       }
       // Distant taroko cliff headlands (uniform <= 1.8x scales) closing Beat 1 crest and Beat 4/5 harbor horizons.
       const cliffPlacements = [
-        // Right-hand hillside outcrops
-        ...[0, 1, 2].map((i) => {
-          const s = 68 + i * 74;
-          const lat = 29.0 + (i % 2) * 5.0;
-          const smp = sampleCenter(s);
-          return { position: [smp.x + smp.dz * lat, hillGroundY(s, lat) - 2.2, smp.z - smp.dx * lat] as const, rotationY: 0.4 + i * 0.7, scaling: [1.05, 1.05, 1.05] as const };
-        }),
         // Beat 1 crest headland
         { position: [-18, -3.0, 270] as const, rotationY: 0.35, scaling: [1.72, 1.72, 1.72] as const },
         { position: [30, -4.5, 318] as const, rotationY: 0.9, scaling: [1.6, 1.6, 1.6] as const },
@@ -1339,19 +1332,40 @@ async function initCrucible400Mode(): Promise<void> {
             if (/glassRefl/i.test(mesh.name)) mesh.material = pbrLib.get("pbrV2_glassRefl");
           }
           const lampMatE = pbrLib.get("pbrV2_vertexEmissive");
+          const base = Color3.FromHexString("#FFF4C8").toLinearSpace();
+          // Brighten the GLB's own emissive light-band mesh on its front (+Z local) half (HDR warm lamp output).
+          for (const mesh of sedanHandle.meshes) {
+            if (mesh.material?.name === "pbrV2_vertexEmissive") {
+              const posData = mesh.getVerticesData("position");
+              const prevCols = mesh.getVerticesData("color");
+              const stride = prevCols && posData ? Math.max(3, Math.round(prevCols.length / (posData.length / 3))) : 4;
+              if (posData) {
+                const cols = new Float32Array((posData.length / 3) * stride);
+                for (let k = 0; k < posData.length; k += 3) {
+                  const isFront = posData[k + 2]! > 1.5;
+                  const cIdx = (k / 3) * stride;
+                  cols[cIdx] = isFront ? 8.0 : 0.85;
+                  cols[cIdx + 1] = isFront ? 7.5 : 0.08;
+                  cols[cIdx + 2] = isFront ? 5.2 : 0.05;
+                  if (stride === 4) cols[cIdx + 3] = 1;
+                }
+                mesh.setVerticesData("color", cols);
+              }
+              mesh.material = lampMatE;
+            }
+          }
           for (const side of [-1, 1] as const) {
-            const lamp = CreateBox(`crucible_beat3_headlamp_${side < 0 ? "L" : "R"}`, { width: 0.42, height: 0.20, depth: 0.10 }, scene);
-            const base = Color3.FromHexString("#FFF4C8").toLinearSpace();
+            const lamp = CreateBox(`crucible_beat3_headlamp_${side < 0 ? "L" : "R"}`, { width: 0.44, height: 0.19, depth: 0.08 }, scene);
             const posData = lamp.getVerticesData("position");
             if (posData) {
               const cols = new Float32Array((posData.length / 3) * 4);
-              for (let k = 0; k < cols.length; k += 4) { cols[k] = base.r; cols[k + 1] = base.g; cols[k + 2] = base.b; cols[k + 3] = 1; }
+              for (let k = 0; k < cols.length; k += 4) { cols[k] = 12.0; cols[k + 1] = 11.2; cols[k + 2] = 7.8; cols[k + 3] = 1; }
               lamp.setVerticesData("color", cols);
             }
             lamp.material = lampMatE;
             const rightX = Math.cos(yaw), rightZ = -Math.sin(yaw);
             const fwdX = Math.sin(yaw), fwdZ = Math.cos(yaw);
-            lamp.position.set(x + rightX * side * 0.62 + fwdX * 2.16, y + 0.68, z + rightZ * side * 0.62 + fwdZ * 2.16);
+            lamp.position.set(x + rightX * side * 0.54 + fwdX * 2.33, y + 0.60, z + rightZ * side * 0.54 + fwdZ * 2.33);
             lamp.rotation.y = yaw;
             lamp.parent = envRoot;
           }
@@ -1363,7 +1377,7 @@ async function initCrucible400Mode(): Promise<void> {
       if (ferryHandle) enableReceiveShadowsV2(ferryHandle.root);
       await placeGlb("crucible_coldchain_pier_yard", "fugang_coldchain_pier.glb", 106, 2.11, 364, 0, 1.0);
       await placeGlb("crucible_locker_bank_yard", "jupi_locker_bank.glb", 82, 2.11, 354, Math.PI + 0.28, 1.0);
-      const depotHandle = await placeGlb("crucible_beat5_depot_bay", "carrier_depot_bay.glb", DOCK_BAY_POSE.x, 2.11, DOCK_BAY_POSE.z - 4.6, 0, 1.0);
+      const depotHandle = await placeGlb("crucible_beat5_depot_bay", "carrier_depot_bay.glb", 118, 2.11, 322, 0, 1.0);
       if (depotHandle) {
         enableReceiveShadowsV2(depotHandle.root);
         registerShadowCasterV2(scene, depotHandle.root);

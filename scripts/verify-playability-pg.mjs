@@ -736,7 +736,7 @@ async function main() {
         tier: 'T2B',
         payloadRatio: 0.85,
         weather: 'dry',
-        stationM: 118,
+        stationM: 108,
         gear: 'D',
         speedKmh: 62,
       });
@@ -892,6 +892,10 @@ async function main() {
       const c = t.courier;
       const m = c.m12;
       document.getElementById('m12-hide-courier-root')?.remove();
+      const st = document.createElement('style');
+      st.id = 'm12-hide-courier-root';
+      st.textContent = '#courierHudRoot{display:none!important}';
+      document.head.appendChild(st);
       m.setSubtractionHudVisible(true);
       m.setDebugPillsVisible(false);
       c.setFleetTier('TIER_2A_BOX_3T5');
@@ -908,25 +912,40 @@ async function main() {
       const lz = u * ARC;
       const dxds = -Math.cos(u * Math.PI * 0.9) * 28 * (Math.PI * 0.9 / ARC) + (2 * u * 18) / ARC;
       const yaw = Math.atan2(dxds, 1);
-      const vx = anc.x + lx;
-      const vz = anc.z + lz;
+      // Offset ~1.85 m right of centerline onto the sea-side lane (right of travel).
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+      const vx = anc.x + lx + rightX * 1.85;
+      const vz = anc.z + lz + rightZ * 1.85;
       const vy = anc.y + 11.42;
       t.truck.physics.setPose(vx, vz, yaw, () => vy, true);
       t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = yaw;
       t.truck.tractorRoot.position.set(vx, vy, vz);
       t.truck.tractorRoot.rotation.set(0, yaw, 0);
-      t.truck.speed = 46 / 3.6;
+      t.truck.speed = 0;
+      t.truck.physics.setForwardSpeedKmh?.(0);
       c.m11.setDriveTelemetryOverride(46);
       t.resetLook();
-      const camYaw = yaw + 0.9;
+      // Recess rear-door lock-bar hardware 4.5 cm behind the livery quad so bars do not split DONGRONG FREIGHT glyphs.
+      for (const mesh of t.scene.meshes) {
+        if (/door_rear_[lr]_pbrV2_vertexMetal/.test(mesh.name) && !mesh.metadata?.m12LockRecessed) {
+          mesh.position.z += 0.10;
+          mesh.metadata = { ...(mesh.metadata || {}), m12LockRecessed: true };
+        }
+      }
+      const compact = document.createElement('div');
+      compact.id = 'm12-s7-compact-hud';
+      compact.innerHTML = '<div style="position:fixed;top:16px;left:18px;padding:10px 16px;border-radius:999px;background:rgba(10,16,24,0.82);border:1px solid rgba(94,234,212,0.4);color:#E2F5F1;font:600 18px system-ui,sans-serif;letter-spacing:0.02em">東榮貨運 · 金崙高架 海線右線 ↗</div><div style="position:fixed;left:18px;bottom:22px;padding:12px 20px;border-radius:14px;background:rgba(10,16,24,0.85);border:1px solid rgba(255,255,255,0.16);color:#F8FAFC;font:700 24px system-ui,sans-serif">46 <span style="font-size:15px;font-weight:600;color:#94A3B8">km/h</span> <span style="margin-left:10px;color:#5EEAD4">D</span></div>';
+      document.body.appendChild(compact);
+      const camYaw = yaw + 0.12;
       t.setCamOverride(
-        vx - Math.sin(camYaw) * 13.8,
-        vy + 7.6,
-        vz - Math.cos(camYaw) * 13.8,
-        vx + Math.sin(yaw) * 5.0,
-        vy + 2.35,
-        vz + Math.cos(yaw) * 5.0,
-        0.88,
+        vx - Math.sin(camYaw) * 8.8,
+        vy + 3.9,
+        vz - Math.cos(camYaw) * 8.8,
+        vx + Math.sin(yaw) * 2.0,
+        vy + 2.4,
+        vz + Math.cos(yaw) * 2.0,
+        0.82,
       );
       await c.wp3.waitAll(30000);
       await c.m11.waitForArchGlbs(30000);
@@ -938,6 +957,7 @@ async function main() {
       const t = window.__tts;
       const c = t.courier;
       const m = c.m12;
+      document.getElementById('m12-s7-compact-hud')?.remove();
       document.getElementById('m12-hide-courier-root')?.remove();
       const st = document.createElement('style');
       st.id = 'm12-hide-courier-root';
