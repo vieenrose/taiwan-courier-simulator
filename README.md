@@ -1,14 +1,46 @@
-# Taiwan Courier Simulator (台灣宅配模擬器) — v2.2.0
+# Taiwan Courier Simulator (台灣宅配模擬器) — v2.3.0
 
-> **Status: `v2.2.0` Gold Master — Game Feel, Kinesthetics, Telemetry & 400m Crucible** — Carbon Uncurved Strict 10-Rule Visual PBR + Playability Gate **`8.40 / 10` UNCONDITIONAL PASS** (`+0.07` vs `v2.1.0` `8.33 / 10`, `10/10` R1..R10 PASS, `40/40` cells `≥ 8.0`, min `8.0`, max `8.7`, **`PG-01..PG-10` APPROVED**) · **`+0m`** net material allocations (`349d` Crucible / `346d` max Career `≤ 380d`, `93m ≤ 95m`, RTT `7–8` `darkPct: 0`) · **`1,001/1,001`** unit tests (`192` repo + `809` M1–M12) · **`172/172`** M11 verify · **`74/74`** v2.0 PBR verify · **`89/89`** locked pure-TS SHA-256 modules · `0` CDN/404/console errors · `heavyCoeRigCount === 0` · `0` real corporate trademarks.
+> **Status: `v2.3.0` (Milestone 13 — Commercial AA Hero Modeling, 1P Cab, Streetscape & `< 3.2 s` Worker Boot) Gold Master** — Carbon Uncurved Strict Commercial AA Gate **`UNCONDITIONAL PASS — 8.52 / 10`** (`425.8 / 500`, `10/10` rules `R1..R10` PASS, `50/50` cells `≥ 8.0`, min `8.1`, max `8.9`, `+1.07` vs `3a6b72f` `7.45/10`, `+0.12` vs `v2.2.0` `8.40/10`) · DGX Spark NVIDIA GB10 (`gl-egl`) benchmarks: `stage2Cold = 2.22 s ≤ 3.2 s`, `maxDraws = 757/950`, `maxMats = 154/240`, `Career estVram = 325.1 MB ≤ 365 MB` (`Crucible = 229.3 MB`), `10/10` manifest-valid GLBs (`26.825 / 110 MB`) · **`1,101/1,101`** unit tests · **`14/14`** AA verifier · **`10/10`** PG (`89/89` locked hashes, `PG-09 8.20 ms` GB10 APPROVED) · **`172/172`** M11 · **`74/74`** v2.0 PBR · `HEAVY_COE_RIG_COUNT === 0` · `0` CDN · `0` real corporate trademarks.
 
-An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Complete the **M1–M12 East-Taiwan Courier Arc** across Hualien–Taitung and South-Link corridors on real **MOI 20 m DTM** terrain and **OpenStreetMap** coastline/road geometry: **`v1.0.0`** (M1–M6 Core Loop / 4-Tier Fleet / 1P Immersion) → **`v1.1.0`** (M7–M8 Mountain Crossings & Cold-Chain Night-Shift) → **`v1.2.0`** (M9 Typhoon Dispatch) → **`v1.3.0`** (M10 Procedural WebAudio/Foley & Taitung Southern Extension) → **`v2.0.0`** (3D Modeling & PBR Rendering Overhaul) → **`v2.1.0`** (South-Link Highway PBR, DualSense/Xbox Gamepad Haptics, 90s Replay/Photo Mode & Daily Seeds) → **`v2.2.0`** (Game Feel & Kinesthetics, `?mode=crucible400` 400m 5-Beat Calibration Track, `window.__gfTelemetry` & `PG-01..PG-10` Playability Gate, HUD Subtraction, Driver-Canted GPS Cradle, Concentric 3D Chrome Gauge Bezels, Synchronous Career CSM Shadows & Live Dawu Harbor / Jinlun Viaduct RTT Mirrors).
+An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Complete the **M1–M13 East-Taiwan Courier Arc** across Hualien–Taitung and South-Link corridors on real **MOI 20 m DTM** terrain and **OpenStreetMap** coastline/road geometry: **`v1.0.0`** (M1–M6 Core Loop / 4-Tier Fleet / 1P Immersion) → **`v1.1.0`** (M7–M8 Mountain Crossings & Cold-Chain Night-Shift) → **`v1.2.0`** (M9 Typhoon Dispatch) → **`v1.3.0`** (M10 Procedural WebAudio/Foley & Taitung Southern Extension) → **`v2.0.0`** (3D Modeling & PBR Rendering Overhaul) → **`v2.1.0`** (South-Link Highway PBR, DualSense/Xbox Gamepad Haptics, 90s Replay/Photo Mode & Daily Seeds) → **`v2.2.0`** (Game Feel & Kinesthetics, `?mode=crucible400` 400m 5-Beat Calibration Track, `window.__gfTelemetry` & `PG-01..PG-10` Playability Gate, HUD Subtraction, Driver-Canted GPS Cradle, Concentric 3D Chrome Gauge Bezels, Synchronous Career CSM Shadows & Live Dawu Harbor / Jinlun Viaduct RTT Mirrors) → **`v2.3.0`** (Milestone 13 — Commercial AA Hero Modeling, 1P Cab, Hero Fleet, Taiwan Qilou Streetscape, HDR Bloom/CSM/Triplanar Coastal Shaders & `< 3.2 s` Off-Thread Worker Boot).
 
 Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://github.com/vieenrose/taiwan-courier-simulator)
 
-![Unified 1P LHD cockpit with concentric 3D chrome gauge bezels, driver-canted GPS cradle, live Jinlun Viaduct RTT mirror and HUD subtraction in v2.2.0 Gold Master](docs/screenshots/m12-hud-sub-1p-cockpit.jpg)
+![Commercial AA 1P hero cab at Jinlun Viaduct with live dual RTT mirrors, stalks, concentric chrome gauge bezels and HDR atmospheric depth in v2.3.0 Gold Master](docs/screenshots/m13-aa-01-hero-cab-1p-jinlun.jpg)
+
+## v2.3.0 (Milestone 13 — Commercial AA Hero Modeling, 1P Cab, Streetscape & `< 3.2 s` Worker Boot)
+
+### Carbon Commercial AA Gate Scorecard (`v2.3.0` Gold Master)
+
+- **Gate Result:** **`UNCONDITIONAL PASS — 8.52 / 10`** (`425.8 / 500`, Carbon Strict Uncurved Commercial AA Gate)
+- **Rule & Cell Breakdown:** **`10/10`** rules (`R1..R10`) PASS, **`50/50`** cells `≥ 8.0` (min **`8.1`**, max **`8.9`**) — **`+1.07`** vs `3a6b72f` (`7.45/10`) and **`+0.12`** vs `v2.2.0` (`8.40/10`)
+- **DGX Spark NVIDIA GB10 (`gl-egl`) Benchmarks:**
+  - **Off-Thread Worker Boot:** `stage2Cold = 2.22 s <= 3.2 s`
+  - **Scene & Memory Budgets:** `maxDraws = 757/950`, `maxMats = 154/240`, `Career estVram = 325.1 MB <= 365 MB` (`Crucible = 229.3 MB`)
+  - **Compiled AA Asset Pack:** `10/10` manifest-valid GLBs (`26.825 / 110 MB`) built deterministically via `tools/m13_assets/`
+- **Full Regression & Safety Proof:** **`1,101/1,101`** unit tests (`292` repo/M13 + `809` M1–M12), **`14/14`** AA verifier (`scripts/verify-aa-m13.mjs`), **`10/10`** PG (`89/89` locked `src/courier/m1..m12/*.ts` SHA-256 hashes unchanged, `PG-09 8.20 ms` GB10 APPROVED), **`172/172`** M11 verify, **`74/74`** v2.0 PBR verify, `HEAVY_COE_RIG_COUNT === 0`, `0` CDN, `0` real corporate trademarks
+- **AA Launch Modes:**
+  - **AA Career:** `?aa=1` (e.g. `http://127.0.0.1:5173/?aa=1&autostart=1`)
+  - **AA 400m Crucible:** `?aa=1&mode=crucible400` (e.g. `http://127.0.0.1:5173/?aa=1&mode=crucible400&tier=T2A&load=0.75&weather=wet`)
+
+### v2.3.0 Showcase — Commercial AA Hero Cab, Hero Fleet, Streetscape & Crucible (`10/10` Untouched `2560×1440` Stills)
+
+| | |
+|:---:|:---:|
+| ![Commercial AA 1P hero cab at Jinlun Viaduct with sealed parapet and dual RTT](docs/screenshots/m13-aa-01-hero-cab-1p-jinlun.jpg) | ![Commercial AA 1P hero cab steering column stalks and instrument cluster detail](docs/screenshots/m13-aa-02-hero-cab-stalks-detail.jpg) |
+| **01 — AA Hero Cab 1P (`金崙高架橋`)** — sculpted LHD hero interior, sealed viaduct parapet seam, driver-canted GPS cradle, concentric chrome gauge bezels & Pacific coastal depth | **02 — AA Hero Cab Stalks & Cluster Detail** — turn-signal/wiper column stalks, wheel hub sculpting, specular dash trim & crisp diegetic gauges |
+| ![Commercial AA Hero Fleet T2A 3.5t dry box truck 3P at Jinlun Viaduct](docs/screenshots/m13-aa-03-fleet-t2a-jinlun-3p.jpg) | ![Commercial AA Hero Fleet T2B dual-zone reefer 3P at Dawu Harbor](docs/screenshots/m13-aa-04-fleet-t2b-dawu-harbor.jpg) |
+| **03 — AA Hero Fleet `T2A` Box Truck (`金崙高架橋` 3P)** — Fresnel glazing with visible 3P cab interior, parabolic headlamps, flush box-body trim & grounded CSM shadows | **04 — AA Hero Fleet `T2B` Reefer (`大武漁港` 3P)** — clean T2B panel shading, coastal harbor breakwater, `220V` shore-power cold-chain pier & coastal horizon |
+| ![Commercial AA Hero Fleet T1 distinct semi-bonnet blue pickup 3P](docs/screenshots/m13-aa-05-fleet-t1-blue-pickup.jpg) | ![Commercial AA Taiwan qilou streetscape 3P with flush gable roof and foliage](docs/screenshots/m13-aa-06-tw-qilou-streetscape-3p.jpg) |
+| **05 — AA Hero Fleet `T1` Blue Pickup (3P)** — distinct T1 semi-bonnet cab silhouette, parabolic lamps, sculpted bed rails & Fresnel glass | **06 — AA Taiwan Qilou Streetscape (3P)** — enclosed Taimali post office, flush gable roof, steel F-gantry, 1.87k parked scooter & 6k 4-species wind-animated foliage |
+| ![Commercial AA Crucible Beat 4 Taiwan qilou arcade squeeze in 1P](docs/screenshots/m13-aa-07-crucible-beat4-qilou-1p.jpg) | ![Commercial AA Crucible Beat 3 wet typhoon hairpin HDR headlamp bloom and foliage](docs/screenshots/m13-aa-08-crucible-beat3-wet-bloom.jpg) |
+| **07 — AA Crucible Beat 4 Qilou Squeeze (1P)** — streetscape arcade colonnade, upright shopfronts, vertical Taiwan signage & crisp 1P sightlines | **08 — AA Crucible Beat 3 Wet Hairpin & HDR Bloom** — HDR `DefaultRenderingPipeline` headlamp bloom, wet asphalt specular sheen, emissive apex chevrons & 4-species foliage |
+| ![Commercial AA Crucible Beat 5 reverse loading bay with grounded dual RTT mirrors](docs/screenshots/m13-aa-09-crucible-beat5-reverse-dual-rtt.jpg) | ![Commercial AA Career coastal vista with triplanar cliff, ocean shoreline and haze](docs/screenshots/m13-aa-10-career-coastal-vista-haze.jpg) |
+| **09 — AA Crucible Beat 5 Reverse Dual RTT** — grounded left/right RTT wing mirrors, Gear-R glance alignment, loading bay dock & clean depth sorting | **10 — AA Career Coastal Vista & Atmospheric Haze** — triplanar coastal cliff shader, Pacific shoreline foam/Fresnel ocean, atmospheric coastal sky haze & 3-cascade CSM |
 
 ## Carbon Gate Scorecard (`v2.2.0` Gold Master)
+
+![Unified 1P LHD cockpit with concentric 3D chrome gauge bezels, driver-canted GPS cradle, live Jinlun Viaduct RTT mirror and HUD subtraction in v2.2.0 Gold Master](docs/screenshots/m12-hud-sub-1p-cockpit.jpg)
 
 - **Gate Result:** **`UNCONDITIONAL PASS` (Carbon Uncurved Strict 10-Rule Visual PBR + Playability Gate `PG-01..PG-10`)**
 - **Commercial PBR Visual Score:** **`8.40 / 10`** (`+0.07` vs `v2.1.0` `8.33 / 10`) — **`10/10`** rules (`R1..R10`) PASS, **`40/40`** cells `≥ 8.0` (min `8.0`, max `8.7`)
@@ -67,6 +99,17 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 | **M8 `成功漁港` Dusk Loading** — `T2B` dual-zone `全速強冷` reefer apron under harbor sodium glow | **M8 `東大門夜市` On-Foot Unload** — door-open heat-ingress timer & synced `-16.8 / +5.4°C` |
 
 ## Key Features
+
+### v2.3.0 — Commercial AA Hero Modeling, 1P Cab, Streetscape & `< 3.2 s` Worker Boot (M13)
+- **Carbon Strict Uncurved Commercial AA Gate (`UNCONDITIONAL PASS — 8.52 / 10`, `425.8 / 500`):** **`10/10`** rules (`R1..R10`) PASS, **`50/50`** cells `≥ 8.0` (min **`8.1`**, max **`8.9`**), **`+1.07`** vs `3a6b72f` (`7.45/10`) and **`+0.12`** vs `v2.2.0` (`8.40/10`).
+- **Off-Thread `< 3.2 s` Career Worker Boot & AA Rendering Pipeline (`src/courier/m13/`, 7 Pure-TS Modules + 100 Tests):**
+  - **Worker Corridor Boot:** `stage2Cold = 2.22 s ≤ 3.2 s` on DGX Spark NVIDIA GB10 (`gl-egl`) via off-thread corridor chunk decoding (`corridorChunkCodec.ts`).
+  - **HDR & Shaders:** HDR `DefaultRenderingPipeline` with wet-road headlamp bloom, 3-cascade CSM, triplanar coastal cliff/shoreline shader (`triplanarCoastalShader.ts`), atmospheric coastal sky haze, and 4-species wind-animated foliage shader (`foliageWindShader.ts`).
+  - **Bounded Runtime Footprint:** `maxDraws = 757/950`, `maxMats = 154/240`, `Career estVram = 325.1 MB ≤ 365 MB` (`Crucible = 229.3 MB`), grounded dual RTT wing mirrors, `HEAVY_COE_RIG_COUNT === 0`, `0` CDN, `0` real corporate trademarks.
+- **`10/10` Manifest-Valid Deterministic AA `.glb` Assets (`26.825 / 110 MB`, `tools/m13_assets/`, `public/assets/m13/`):**
+  - **AA Hero 1P Cab (`build_m13_hero_cab.py`):** sculpted LHD dashboard, column turn/wiper stalks, steering wheel, concentric chrome gauge bezels, cab interior dynamics (`cabInteriorDynamics.ts`) & grounded dual RTT mirrors.
+  - **AA Hero Fleet (`build_m13_hero_fleet.py`):** distinct `T1` semi-bonnet blue pickup, `T2A` dry box truck, and `T2B` cold-chain reefer with Fresnel glazing, visible 3P cab interiors, and parabolic lamps.
+  - **AA Taiwan Qilou Streetscape Kit (`build_m13_tw_streetkit.py`):** enclosed Taimali post office, flush gable-roof qilou shophouses, steel F-gantry, 1.87k parked scooter, 6k 4-species foliage, and deterministic scatter planner (`streetscapeScatterPlanner.ts`).
 
 ### v2.2.0 — Game Feel, Kinesthetics, Telemetry & 400m Crucible (M12)
 - **Carbon Uncurved Strict 10-Rule Visual PBR + Playability Gate (`8.40 / 10` UNCONDITIONAL PASS, `+0.07` vs `v2.1.0`):** **`10/10`** rules (`R1..R10`) PASS, **`40/40`** cells `≥ 8.0` (min `8.0`, max `8.7`), and **`PG-01..PG-10` APPROVED**.
@@ -159,7 +202,7 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 - **Light-Duty Fleet & On-Foot Loop (`heavyCoeRigCount === 0`):** `T0` `125cc` scooter, `T1` compact van, `T2A` `3.5t` dry box truck, and `T2B` dual-zone reefer with curb parking, hazards, hydraulic tail-lift/roll-cage handling, PDA scanning, COD cash change, smart lockers, guard lobbies, 2-call absent-recipient redirects, and return pickups.
 - **East-Taiwan World & Safe-Parody Brands:** Real East-Taiwan `營業所` depots, **`東油加油站 / EAST OIL`** pit-stop maintenance & 3 fleet upgrades, safe-parody carriers (**`山貓宅急送`**, **`竹風快運`**, **`東榮貨運`**, **`台灣海鷗通`**, **`橘皮智取店`**, **`東華郵務`** — `0` real corporate trademarks), `單線雙向施工號誌管制`, `測速照相` enforcement, 9-car IDM-lite traffic AI, 1P LHD cockpits with 30 Hz wing-mirror RTT, and procedural WebAudio cues.
 
-## East-Taiwan Courier Progression (M1–M12)
+## East-Taiwan Courier Progression (M1–M13)
 
 | Milestone | Release | Focus | Visual / Eng (Carbon) | Status |
 |---|---|---|---|---|
@@ -175,21 +218,23 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 | **M10** | `v1.3.0` | Procedural WebAudio/Foley & Taitung Southern Extension (`7-bus` synth, `關山`/`鹿野高台`/`台東市`/`富岡漁港`, `v4`) | **`9.8 / 9.9`** (`9.95` raw) | Gold Master |
 | **v2.0** | **`v2.0.0`** | **3D Modeling & PBR Rendering Overhaul** (`20/20` `.glb` assets, 10 1K WebP PBR sets, CSM/SSAO2/HDR IBL/ACES, Fresnel water) | **Commercial PBR `2.10 → 8.29 / 10`** | Gold Master |
 | **M11** | **`v2.1.0`** | **South-Link Highway PBR, Gamepad Haptics, 90s Replay/Photo & Daily Seeds** (`台9線南迴公路` 4 zones, DualSense/Xbox haptics, 5 photo presets, FNV-1a daily, `v5`) | **Commercial PBR `8.33 / 10`** (`+0.04`) | Gold Master |
-| **M12** | **`v2.2.0`** | **Game Feel, Kinesthetics, Telemetry & 400m Crucible** (`src/courier/m12/`, `?mode=crucible400`, `PG-01..PG-10`, HUD subtraction, canted GPS, chrome gauge bezels, sync CSM, live RTT, `+0m`) | **Commercial PBR + PG `8.40 / 10`** (`+0.07`) | **Gold Master** |
+| **M12** | **`v2.2.0`** | **Game Feel, Kinesthetics, Telemetry & 400m Crucible** (`src/courier/m12/`, `?mode=crucible400`, `PG-01..PG-10`, HUD subtraction, canted GPS, chrome gauge bezels, sync CSM, live RTT, `+0m`) | **Commercial PBR + PG `8.40 / 10`** (`+0.07`) | Gold Master |
+| **M13** | **`v2.3.0`** | **Commercial AA Hero Modeling, 1P Cab, Streetscape & `< 3.2 s` Worker Boot** (`?aa=1`, `10/10` AA GLBs `26.825 MB`, HDR bloom, 3-cascade CSM, triplanar coastal & wind shaders, `stage2Cold 2.22 s`) | **Commercial AA `8.52 / 10`** (`+0.12` vs `v2.2.0`, `+1.07` vs `3a6b72f`) | **Gold Master** |
 
 ## Integrity & Verification Table
 
 | Check | Result | Details |
 |---|---|---|
-| **Carbon Strict 10-Rule PBR + PG Gate** | **`8.40 / 10` UNCONDITIONAL PASS** | `+0.07` vs `v2.1.0` `8.33 / 10`, `10/10` R1..R10 PASS, `40/40` cells `≥ 8.0` (min `8.0`, max `8.7`), `PG-01..PG-10` APPROVED |
-| **M12 Playability Gate (`PG-01..PG-10`)** | **`10 / 10` PASS** | `node scripts/verify-playability-pg.mjs` · Crucible `349d` (`44m`), Career max `346d` (`93m`, `+0m`), RTT `7–8` (`darkPct: 0%`), `89/89` SHA-256 hashes, `8/8` `2560×1440` stills |
+| **Carbon Strict Commercial AA Gate (`v2.3.0`)** | **`8.52 / 10` UNCONDITIONAL PASS** | `425.8 / 500`, `10/10` R1..R10 PASS, `50/50` cells `≥ 8.0` (min `8.1`, max `8.9`), `+1.07` vs `3a6b72f` (`7.45/10`), `+0.12` vs `v2.2.0` (`8.40/10`) |
+| **M13 AA Manifest & E2E (`verify-aa-m13.mjs`)** | **`10/10` GLBs · `14 / 14` PASS** | DGX Spark GB10 (`gl-egl`): `stage2Cold = 2.22 s ≤ 3.2 s`, `maxDraws = 757/950`, `maxMats = 154/240`, `Career estVram = 325.1 MB ≤ 365 MB` (`Crucible = 229.3 MB`), `26.825 / 110 MB` GLBs, `10/10` `2560×1440` stills |
+| **M12 Playability Gate (`PG-01..PG-10`)** | **`10 / 10` PASS** | `node scripts/verify-playability-pg.mjs` · `PG-09 8.20 ms` GB10 APPROVED, `89/89` locked SHA-256 hashes, `8/8` M12 stills |
 | **M11 South-Link PBR & Haptics E2E** | **`172 / 172` PASS** | `node scripts/verify-courier-m11.mjs` · **`349d`** (`≤ 380d`), **`93m`** (`≤ 95m`, `m11Mat=1`, `m11Light=0`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `0` CDN/404/console errors |
 | **v2.0.0 PBR Slice E2E** | **`74 / 74` PASS** | `node scripts/verify-v20-pbr-slice.mjs` · **`347d`** (`≤ 380d`), **`94m`** (`≤ 95m`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `20/20` live GLBs, `0` CDN/404/console errors |
 | **Locked SHA-256 Modules** | **`89 / 89` exact** | `75` M1–M10 + `7` M11 + `7` M12 (`src/courier/m1..m12/*.ts` unchanged) |
-| **Unit Test Suite (`npm test`)** | **`1,001 / 1,001` PASS** | `192` repo (`tests/*.test.ts`) + `809` courier (`test/courierM1..M12.test.mjs`) |
+| **Unit Test Suite (`npm test`)** | **`1,101 / 1,101` PASS** | `192` repo (`tests/*.test.ts`) + `100` M13 (`tests/m13/*.test.ts`) + `809` courier (`test/courierM1..M12.test.mjs`) |
 | **M11–M7 Regression E2E** | **All PASS** | `m11 172/172` · `m10 133/133` · `m9 124/124` · `m8 108/108` · `m7 97/97` |
 | **M6–M1 & Portal Regression Gates** | **All PASS** | `m6 76/76` · `m5 58/58` · `m4 48/48` · `m3 39/39` · `m2 35/35` · `m1 29/29` · `verify-phase16-portal.mjs failures=0` |
-| **Brand & Fleet Safety** | **Verified** | Safe-parody brands only (`山貓宅急送`, `竹風快運`, `東榮貨運`, `台灣海鷗通`, `橘皮智取店`, `東華郵務`, `東油加油站 / EAST OIL`), `heavyCoeRigCount === 0`, `0` real corporate trademarks |
+| **Brand & Fleet Safety** | **Verified** | Safe-parody brands only (`山貓宅急送`, `竹風快運`, `東榮貨運`, `台灣海鷗通`, `橘皮智取店`, `東華郵務`, `東油加油站 / EAST OIL`), `HEAVY_COE_RIG_COUNT === 0` (`heavyCoeRigCount === 0`), `0` CDN, `0` real corporate trademarks |
 
 ## Quick Start
 
@@ -197,15 +242,17 @@ Requires Node.js and a WebGL2-capable browser.
 
 ```bash
 npm install
-npm run dev                            # http://127.0.0.1:5173/ (?autostart=1 for Career, ?mode=crucible400 for 400m Crucible)
-npm run build                          # tsc --noEmit && vite build
-npm test                               # 1,001/1,001 unit tests (192 repo + 809 courier M1–M12)
-node scripts/verify-playability-pg.mjs # 10/10 PG-01..PG-10 playability gate + 89/89 SHA-256 lock check + 8 M12 stills
-node scripts/verify-courier-m11.mjs    # 172/172 live Chromium M11 South-Link PBR, haptics, replay/photo & daily seed E2E
-node scripts/verify-v20-pbr-slice.mjs  # 74/74 live Chromium v2.0.0 PBR overhaul E2E
+npm run dev                                        # http://127.0.0.1:5173/ (?aa=1 for AA Career, ?aa=1&mode=crucible400 for AA 400m Crucible)
+npx tsx tools/m13_assets/audit_m13_manifest.mjs    # 10/10 manifest-valid M13 AA GLBs (26.825 / 110 MB, 0 violations)
+npm run build                                      # tsc --noEmit && vite build
+npm test                                           # 1,101/1,101 unit tests (192 repo + 100 M13 + 809 courier M1–M12)
+node scripts/verify-aa-m13.mjs                     # 14/14 M13 Commercial AA verifier + 10 untouched 2560×1440 AA stills
+node scripts/verify-playability-pg.mjs             # 10/10 PG-01..PG-10 playability gate + 89/89 SHA-256 lock check + 8 M12 stills
+node scripts/verify-courier-m11.mjs                # 172/172 live Chromium M11 South-Link PBR, haptics, replay/photo & daily seed E2E
+node scripts/verify-v20-pbr-slice.mjs              # 74/74 live Chromium v2.0.0 PBR overhaul E2E
 ```
 
-Build with `--base ./` (`npx vite build --base ./`) before running the headless Chromium E2E harnesses, which serve `dist/` under a subpath. Append **`?autostart=1`** to skip the cold-start Dispatch Lobby and drop directly into an active shift, or **`?mode=crucible400&tier=T2A&load=0.75&weather=wet`** to launch the 400 m 5-beat kinesthetics calibration track (add **`&hud=0&probe=1`** for HUD-off diegetic playtesting). See [docs/gates/m12-playtest-report.md](docs/gates/m12-playtest-report.md) for the 15-minute human playtest protocol.
+Build with `--base ./` (`npx vite build --base ./`) before running the headless Chromium E2E harnesses, which serve `dist/` under a subpath. Launch **Commercial AA Career** with **`?aa=1`** (or **`?aa=1&autostart=1`** to skip the cold-start Dispatch Lobby) and **Commercial AA 400m Crucible** with **`?aa=1&mode=crucible400`** (optional `&tier=T2A&load=0.75&weather=wet&hud=0&probe=1` for HUD-off diegetic playtesting). Legacy PBR modes remain available without `?aa=1`. See [docs/gates/m12-playtest-report.md](docs/gates/m12-playtest-report.md) for the 15-minute human playtest protocol.
 
 ## Controls
 
@@ -247,6 +294,7 @@ src/
     m10/     7-bus procedural WebAudio/Foley synth, Taitung southern topology/landmarks, southern missions & v4 acoustic ledger
     m11/     South-Link topology, landmarks/depots, DualSense/Xbox haptics solver, 90s replay & photo director, daily seeds & career v5 ledger
     m12/     Steering curves, cargo mass/grip modifiers, glancing collision solver, camera spring look-ahead, AVH sync, Crucible 400 scoring & gf.telemetry.v1 aggregator
+    m13/     Commercial AA render pipeline config, cab interior dynamics, worker corridor chunk codec, triplanar coastal & wind shaders, streetscape scatter planner & M13 asset contracts
     m11*.ts  South-Link corridor PBR craft, haptics adapter & replay/photo runtime
     v20*.ts  v2.0.0 beveled street curbs/gutters/storm-drain edge kit & WP3 sculpted asset overlay
   geo/       MOI 20 m DTM loader/sampler, mip pyramid, OSM highway compiler & corridor profile solver
@@ -256,13 +304,16 @@ src/
   ui/        HUD modals, Route Advisor, configurator, HUD subtraction controller & overlays
 public/
   assets/
+    m13/       10 manifest-valid Commercial AA .glb assets (hero 1P cab, hero fleet, Taiwan qilou streetscape kit & foliage — 26.825 MB)
     models-v2/ 20 beveled/sculpted .glb assets (arch, fleet, courier, 1P cockpit, cliffs, foliage)
     pbr-v2/    10 1K WebP PBR material sets (30 albedo/normal/ORM maps)
     decoders/  meshopt_decoder.js
+tools/
+  m13_assets/ Deterministic Python AA .glb compilers & audit_m13_manifest.mjs
 test/        Courier M1–M12 unit test suites (node --experimental-strip-types --test)
-tests/       Repository unit test suites (tsx --test)
-scripts/     Asset builders & headless Chromium CDP verification harnesses (verify-playability-pg.mjs, verify-v20-pbr-slice.mjs, verify-courier-m1..m11.mjs)
-docs/        Screenshots (m12-*.jpg, m11-*.jpg & v20-*.jpg Gold Master stills + retained m8..m10-*.jpg stills), gate telemetry & 15-min playtest report (docs/gates/)
+tests/       Repository & M13 unit test suites (tsx --test, including tests/m13/)
+scripts/     Asset builders & headless Chromium CDP verification harnesses (verify-aa-m13.mjs, verify-playability-pg.mjs, verify-v20-pbr-slice.mjs, verify-courier-m1..m11.mjs)
+docs/        Screenshots (m13-aa-*.jpg, m12-*.jpg, m11-*.jpg & v20-*.jpg Gold Master stills + retained m8..m10-*.jpg stills), gate telemetry & 15-min playtest report (docs/gates/)
 data/        GIS attribution notes (data/ATTRIBUTION.md)
 ```
 
