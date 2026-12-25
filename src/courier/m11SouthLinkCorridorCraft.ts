@@ -767,20 +767,21 @@ export class M11SouthLinkCorridorCraft {
         const len = dir.length() + 0.45;
         const segYaw = Math.atan2(dir.x, dir.z);
 
-        asphaltParts.push(box(this.scene, `m11_jl_rd_${i}`, DECK_W - 1.2, 0.28, len, mid.x, DECK_Y + 0.08, mid.z, 0, segYaw, 0));
-        concParts.push(box(this.scene, `m11_jl_slab_${i}`, DECK_W, 0.82, len, mid.x, DECK_Y - 0.46, mid.z, 0, segYaw, 0));
+        // M12.7b: widen asphalt deck + seat parapet footing solidly into slab so zero sky/ocean hairline seam bleeds along parapet base.
+        asphaltParts.push(box(this.scene, `m11_jl_rd_${i}`, DECK_W - 0.50, 0.30, len, mid.x, DECK_Y + 0.07, mid.z, 0, segYaw, 0));
+        concParts.push(box(this.scene, `m11_jl_slab_${i}`, DECK_W, 0.86, len, mid.x, DECK_Y - 0.44, mid.z, 0, segYaw, 0));
         concParts.push(box(this.scene, `m11_jl_girder_${i}`, 6.8, 2.25, len, mid.x, DECK_Y - 1.98, mid.z, 0, segYaw, 0));
         const rx = Math.cos(segYaw);
         const rz = -Math.sin(segYaw);
-        concParts.push(box(this.scene, `m11_jl_parL_${i}`, 0.58, 1.08, len, mid.x - rx * (DECK_W * 0.5 - 0.29), DECK_Y + 0.52, mid.z - rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
-        concParts.push(box(this.scene, `m11_jl_parR_${i}`, 0.58, 1.08, len, mid.x + rx * (DECK_W * 0.5 - 0.29), DECK_Y + 0.52, mid.z + rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
+        concParts.push(box(this.scene, `m11_jl_parL_${i}`, 0.62, 1.24, len, mid.x - rx * (DECK_W * 0.5 - 0.31), DECK_Y + 0.44, mid.z - rz * (DECK_W * 0.5 - 0.31), 0, segYaw, 0));
+        concParts.push(box(this.scene, `m11_jl_parR_${i}`, 0.62, 1.24, len, mid.x + rx * (DECK_W * 0.5 - 0.31), DECK_Y + 0.44, mid.z + rz * (DECK_W * 0.5 - 0.31), 0, segYaw, 0));
         steelParts.push(box(this.scene, `m11_jl_railL_${i}`, 0.09, 0.08, len, mid.x - rx * (DECK_W * 0.5 - 0.29), DECK_Y + 1.38, mid.z - rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
         steelParts.push(box(this.scene, `m11_jl_railR_${i}`, 0.09, 0.08, len, mid.x + rx * (DECK_W * 0.5 - 0.29), DECK_Y + 1.38, mid.z + rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
         if (i % 2 === 0) {
           markParts.push(vtx(box(this.scene, `m11_jl_cl_${i}`, 0.16, 0.03, len * 0.55, mid.x, DECK_Y + 0.24, mid.z, 0, segYaw, 0), "#FACC15"));
         }
-        markParts.push(vtx(box(this.scene, `m11_jl_el_${i}`, 0.14, 0.03, len, mid.x - rx * (DECK_W * 0.5 - 0.95), DECK_Y + 0.24, mid.z - rz * (DECK_W * 0.5 - 0.95), 0, segYaw, 0), "#F8FAFC"));
-        markParts.push(vtx(box(this.scene, `m11_jl_er_${i}`, 0.14, 0.03, len, mid.x + rx * (DECK_W * 0.5 - 0.95), DECK_Y + 0.24, mid.z + rz * (DECK_W * 0.5 - 0.95), 0, segYaw, 0), "#F8FAFC"));
+        markParts.push(vtx(box(this.scene, `m11_jl_el_${i}`, 0.14, 0.03, len, mid.x - rx * (DECK_W * 0.5 - 0.95), DECK_Y + 0.24, mid.z - rz * (DECK_W * 0.5 - 0.95), 0, segYaw, 0), "#E6E2D8"));
+        markParts.push(vtx(box(this.scene, `m11_jl_er_${i}`, 0.14, 0.03, len, mid.x + rx * (DECK_W * 0.5 - 0.95), DECK_Y + 0.24, mid.z + rz * (DECK_W * 0.5 - 0.95), 0, segYaw, 0), "#E6E2D8"));
       }
 
       // Three final low approach segments curve INTO the coastal headland (never a floating far-end stub).
@@ -793,10 +794,10 @@ export class M11SouthLinkCorridorCraft {
         const segYaw = Math.atan2(dir.x, dir.z);
         const rx = Math.cos(segYaw);
         const rz = -Math.sin(segYaw);
-        asphaltParts.push(box(this.scene, `m11_jl_landRd_${i}`, DECK_W - 1.2, 0.28, len, mid.x, DECK_Y + 0.08, mid.z, 0, segYaw, 0));
-        concParts.push(box(this.scene, `m11_jl_landSlab_${i}`, DECK_W, 0.82, len, mid.x, DECK_Y - 0.46, mid.z, 0, segYaw, 0));
-        concParts.push(box(this.scene, `m11_jl_landParL_${i}`, 0.58, 1.08, len, mid.x - rx * (DECK_W * 0.5 - 0.29), DECK_Y + 0.52, mid.z - rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
-        concParts.push(box(this.scene, `m11_jl_landParR_${i}`, 0.58, 1.08, len, mid.x + rx * (DECK_W * 0.5 - 0.29), DECK_Y + 0.52, mid.z + rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
+        asphaltParts.push(box(this.scene, `m11_jl_landRd_${i}`, DECK_W - 0.50, 0.30, len, mid.x, DECK_Y + 0.07, mid.z, 0, segYaw, 0));
+        concParts.push(box(this.scene, `m11_jl_landSlab_${i}`, DECK_W, 0.86, len, mid.x, DECK_Y - 0.44, mid.z, 0, segYaw, 0));
+        concParts.push(box(this.scene, `m11_jl_landParL_${i}`, 0.62, 1.24, len, mid.x - rx * (DECK_W * 0.5 - 0.31), DECK_Y + 0.44, mid.z - rz * (DECK_W * 0.5 - 0.31), 0, segYaw, 0));
+        concParts.push(box(this.scene, `m11_jl_landParR_${i}`, 0.62, 1.24, len, mid.x + rx * (DECK_W * 0.5 - 0.31), DECK_Y + 0.44, mid.z + rz * (DECK_W * 0.5 - 0.31), 0, segYaw, 0));
         markParts.push(vtx(box(this.scene, `m11_jl_landCenter_${i}`, 0.16, 0.03, len * 0.65, mid.x, DECK_Y + 0.24, mid.z, 0, segYaw, 0), "#FACC15"));
       }
 
@@ -831,7 +832,8 @@ export class M11SouthLinkCorridorCraft {
       mergePbrParts(concParts, "m11_jl_boxGirder", pbr.get("pbrV2_concreteWall"), node, 5.2, this.scene, true, true);
       mergePbrParts(pierParts, "m11_jl_piers", pbr.get("pbrV2_concretePier"), node, 4.4, this.scene, true, true);
       mergePbrParts(steelParts, "m11_jl_jointsAndRails", pbr.get("pbrV2_weatheredSteel"), node, 2.2, this.scene, true, true);
-      mergeParts(markParts, "m11_jl_laneMarks", getWorldSolidVertexMat(this.scene, false), node, { receiveShadows: true, castShadows: false });
+      // M12.7b (+0m): use live PBR vertexPaint singleton instead of StandardMaterial so parapet-shadowed edge lines stay neutral shaded off-white rather than turning neon sky-blue.
+      mergeParts(markParts, "m11_jl_laneMarks", pbr.get("pbrV2_vertexPaint"), node, { receiveShadows: true, castShadows: false });
 
       // Smooth sloped coastal cobble beach descending gently into Pacific waves under the viaduct piers!
       const beach = MeshBuilder.CreateGround("m11_jl_beachSlope", { width: 92.0, height: 340.0, subdivisions: 8 }, this.scene);

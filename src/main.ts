@@ -1476,21 +1476,25 @@ async function initCrucible400Mode(): Promise<void> {
       if (ferryHandle) enableReceiveShadowsV2(ferryHandle.root);
       const coldPierHandle = await placeGlb("crucible_coldchain_pier_yard", "fugang_coldchain_pier.glb", 106, 2.11, 364, 0, 1.0);
       if (coldPierHandle) {
-        // Remove forward steel gantry (black poles + crossbar), dark ground rail strip, and landlocked internal yellow quay curb.
+        // Remove forward steel gantry (black poles + crossbar), dark ground rail strip, and all detached gantry/curb
+        // remnants at glTF x > 2.0 (3 hovering emissive signal dots, concrete footing blocks, landlocked yellow curb),
+        // keeping the entire cold-chain warehouse building (glTF x <= -0.85), doorway lamp, and pallets intact.
         for (const m of coldPierHandle.meshes) {
           if (/vertexMetal|weatheredSteel/.test(m.name)) {
             m.setEnabled(false);
-          } else if (/vertexPaint/.test(m.name)) {
+          } else if (/vertexPaint|vertexEmissive|concreteWall/.test(m.name)) {
             const pos = m.getVerticesData("position");
             if (pos) {
               const out = new Float32Array(pos.length);
               out.set(pos);
+              let touched = false;
               for (let vi = 0; vi < out.length; vi += 3) {
-                if (Math.abs(out[vi]!) > 10.2 && out[vi + 1]! < 1.2) {
+                if (out[vi]! > 2.0) {
                   out[vi + 1] = -6.0;
+                  touched = true;
                 }
               }
-              m.setVerticesData("position", out);
+              if (touched) m.setVerticesData("position", out);
             }
           }
         }

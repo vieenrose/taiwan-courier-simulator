@@ -18,6 +18,7 @@ import {
   Color4,
   DynamicTexture,
   FreeCamera,
+  Frustum,
   Mesh,
   MeshBuilder,
   PBRMaterial,
@@ -1102,9 +1103,9 @@ export class M4CockpitRig {
           );
           this.mirrorCam.setTarget(
             new Vector3(
-              input.vehicleX - rx * (useLiveMirrorNow ? 2.4 : 2.85) - fx * (useLiveMirrorNow ? 26 : 34),
-              input.vehicleY + (useLiveMirrorNow ? 0.52 : 1.44),
-              input.vehicleZ - rz * (useLiveMirrorNow ? 2.4 : 2.85) - fz * (useLiveMirrorNow ? 26 : 34),
+              input.vehicleX - rx * (useLiveMirrorNow ? 8.8 : 2.85) - fx * (useLiveMirrorNow ? 18.0 : 34),
+              input.vehicleY + (useLiveMirrorNow ? -2.7 : 1.44),
+              input.vehicleZ - rz * (useLiveMirrorNow ? 8.8 : 2.85) - fz * (useLiveMirrorNow ? 18.0 : 34),
             ),
           );
           if (useLiveMirrorNow) {
@@ -1122,7 +1123,7 @@ export class M4CockpitRig {
               !this.mirrorRtt.renderList ||
               this.mirrorRtt.renderList.length === 0 ||
               this.mirrorRtt.renderList.some((m) => this.mirrorProxyMeshes.includes(m as Mesh));
-            this.mirrorCam.fov = 0.88;
+            this.mirrorCam.fov = 0.98;
             if (needRefresh) {
               this.liveMirrorLastRefreshMs = nowMs;
               this.liveMirrorLastX = input.vehicleX;
@@ -1130,56 +1131,30 @@ export class M4CockpitRig {
               this.liveMirrorLastYaw = input.vehicleYaw;
               const camP = this.mirrorCam.position;
               this.mirrorCam.getViewMatrix(true);
-              const V = this.mirrorCam.getViewMatrix().m;
-              const P = this.mirrorCam.getProjectionMatrix().m;
-              const projectNdc = (x: number, y: number, z: number): [number, number, number] => {
-                const cx = V[0]! * x + V[4]! * y + V[8]! * z + V[12]!;
-                const cy = V[1]! * x + V[5]! * y + V[9]! * z + V[13]!;
-                const cz = V[2]! * x + V[6]! * y + V[10]! * z + V[14]!;
-                const cw = V[3]! * x + V[7]! * y + V[11]! * z + V[15]!;
-                const px = P[0]! * cx + P[4]! * cy + P[8]! * cz + P[12]! * cw;
-                const py = P[1]! * cx + P[5]! * cy + P[9]! * cz + P[13]! * cw;
-                const pw = P[3]! * cx + P[7]! * cy + P[11]! * cz + P[15]! * cw;
-                return [px / pw, py / pw, pw];
-              };
+              this.mirrorCam.getProjectionMatrix(true);
+              const frustumPlanes = Frustum.GetPlanes(this.mirrorCam.getTransformationMatrix());
               const items: { m: AbstractMesh; d: number; priority: number }[] = [];
               for (const m of this.scene.meshes) {
                 if (!m.isEnabled() || !m.isVisible || m.getTotalVertices() === 0) continue;
                 if (m.layerMask === MIRROR_PROXY_MASK || m === this.mirrorQuadMesh) continue;
-                if (/cockpit|m4_|mirrorGlass|hudMirror|skyDome|nightStar|rain|wiper|steering|wheel|mrp_|contactShadow|wp3_hero|fleet_t|compactVan/i.test(m.name)) continue;
+                if (/cockpit|m4_|mirrorGlass|hudMirror|skyDome|nightStar|rain|wiper|steering|wheel|mrp_|contactShadow|wp3_hero|fleet_t|compactVan|tidalWaterline/i.test(m.name)) continue;
+                m.computeWorldMatrix(false);
+                if (!m.isInFrustum(frustumPlanes)) continue;
                 const b = m.getBoundingInfo().boundingBox;
-                let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, posN = 0;
-                for (const x of [b.minimumWorld.x, b.maximumWorld.x]) {
-                  for (const y of [b.minimumWorld.y, b.maximumWorld.y]) {
-                    for (const z of [b.minimumWorld.z, b.maximumWorld.z]) {
-                      const p = projectNdc(x, y, z);
-                      if (p[2] <= 0.4) continue;
-                      posN += 1;
-                      minX = Math.min(minX, p[0]!); maxX = Math.max(maxX, p[0]!);
-                      minY = Math.min(minY, p[1]!); maxY = Math.max(maxY, p[1]!);
-                    }
-                  }
-                }
-                if (posN === 0) continue;
-                const ox = Math.max(0, Math.min(1, maxX) - Math.max(-1, minX));
-                const oy = Math.max(0, Math.min(1, maxY) - Math.max(-1, minY));
-                if (ox <= 0.01 || oy <= 0.01) continue;
-                const cx = (b.minimumWorld.x + b.maximumWorld.x) * 0.5;
-                const cz = (b.minimumWorld.z + b.maximumWorld.z) * 0.5;
-                const d = Math.hypot(cx - camP.x, cz - camP.z);
+                const dx = Math.max(b.minimumWorld.x - camP.x, 0, camP.x - b.maximumWorld.x);
+                const dz = Math.max(b.minimumWorld.z - camP.z, 0, camP.z - b.maximumWorld.z);
+                const d = Math.hypot(dx, dz);
                 if (d > 240) continue;
+                // Prioritize grounded pier/warehouse/viaduct/parapet/water geometry for rich 50-60% horizon framing.
+                const isPrimaryZone = /m11_dw_(pierDeck|curbRing|seawall|harborWater|pierGlb|depotGlb|tetrapods)|m11_jl_(asphaltDeck|boxGirder|coastalMountain|coastalHeadland|laneMarks|jointsAndRails)/i.test(m.name);
                 const isZoneArch = /m11_|wp3_|dawu|harbor|pier|warehouse|bollard|shore|viaduct|parapet|asphalt|apron|water|pacific|mountain|headland/i.test(m.name);
-                const isGround = /asphalt|apron|pier|deck|water|pacific|mountain|headland|beach|terrain/i.test(m.name);
-                const priority = isZoneArch ? (isGround ? 1 : 0) : (isGround ? 3 : 2);
+                const isGround = /asphalt|apron|pierDeck|water|pacific|mountain|headland|beach|terrain/i.test(m.name);
+                const priority = isPrimaryZone ? 0 : isZoneArch ? (isGround ? 1 : 2) : 3;
                 items.push({ m, d, priority });
               }
               items.sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.d - b.d));
               const picked: AbstractMesh[] = [];
-              let groundUsed = 0;
               for (const it of items) {
-                const isG = it.priority === 1 || it.priority === 3;
-                if (isG && groundUsed >= 4) continue;
-                if (isG) groundUsed += 1;
                 picked.push(it.m);
                 if (picked.length >= 8) break;
               }

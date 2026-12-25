@@ -321,7 +321,9 @@ export class CockpitCameraController {
         this.chassisNode.position.z + SCRATCH_WORLD_EYE.z,
       );
 
-      const lookYawRad = out.lookAheadYawDeg * DEG_TO_RAD;
+      // M12.7b: moderate reverse-glance camera yaw visually (~-2.9 deg) so both the left RTT mirror
+      // and the full driver-canted GPS bezel + right margin stay 100% inside the 2560x1440 frame.
+      const lookYawRad = (isReverse ? out.lookAheadYawDeg * 0.45 : out.lookAheadYawDeg) * DEG_TO_RAD;
       const rollCueRad = clamp(-(telemetry.chassisRollAckDeg ?? 0) * 0.28 * DEG_TO_RAD, -0.04, 0.04);
 
       const pitchWithBase =
