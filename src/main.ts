@@ -821,16 +821,116 @@ async function init(): Promise<void> {
                 { archetypeId: "utility_manhole_cover", x: ax + fx * 14 + rx * 1.4, y: ay + 0.02, z: az + fz * 14 + rz * 1.4, yawRad: yaw },
               ],
             });
-            // Continuous paved town avenue deck beneath the 騎樓 streetscape (no ocean gap down the road!)
+            // Continuous paved town avenue deck beneath the 騎樓 streetscape + hide Taimali north apron curb bar & post-yard staging
+            const tmCurb = scene.getMeshByName("m11_tm_curbRing");
+            if (tmCurb) tmCurb.setEnabled(false);
+            scene.getTransformNodeByName("m13_tm_postYardRoot")?.setEnabled(false);
             if (!scene.getMeshByName("m13_career_qilou_roadDeck")) {
               const roadDeck = CreateBox("m13_career_qilou_roadDeck", { width: 16.5, height: 0.24, depth: 150 }, scene);
-              roadDeck.position.set(ax + fx * 44, ay - 0.11, az + fz * 44);
+              roadDeck.position.set(ax + fx * 44, ay - 0.08, az + fz * 44);
               roadDeck.rotation.y = yaw;
               roadDeck.material = pbrLibV2.get("pbrV2_asphaltApron");
               roadDeck.receiveShadows = true;
               roadDeck.parent = mount.root;
+
+              // Terminate the far street horizon organically with a weathered coastal seawall parapet + distant green headland!
+              const endWall = CreateBox("m13_career_qilou_endSeawall", { width: 22.0, height: 1.35, depth: 0.65 }, scene);
+              endWall.position.set(ax + fx * 114, ay + 0.58, az + fz * 114);
+              endWall.rotation.y = yaw;
+              endWall.material = pbrLibV2.get("pbrV2_concreteWall");
+              endWall.receiveShadows = true;
+              endWall.parent = mount.root;
+
+              const endCap = CreateBox("m13_career_qilou_endSeawallCap", { width: 22.4, height: 0.20, depth: 0.86 }, scene);
+              endCap.position.set(ax + fx * 114, ay + 1.32, az + fz * 114);
+              endCap.rotation.y = yaw;
+              endCap.material = pbrLibV2.get("pbrV2_concretePier");
+              endCap.receiveShadows = true;
+              endCap.parent = mount.root;
+
+              const endHeadland = CreateCylinder("m13_career_qilou_endHeadland", { diameterTop: 28, diameterBottom: 118, height: 26, tessellation: 18 }, scene);
+              endHeadland.scaling.set(1.8, 0.85, 0.72);
+              endHeadland.position.set(ax + fx * 168 - rx * 14, ay + 6.5, az + fz * 168 - rz * 14);
+              endHeadland.rotation.y = yaw + 0.18;
+              endHeadland.material = pbrLibV2.get("pbrV2_grassSlope");
+              endHeadland.receiveShadows = true;
+              endHeadland.parent = mount.root;
             }
             return mount;
+          },
+          stageTaimaliPostYard: async (ax: number, ay: number, az: number, yaw: number) => {
+            // M13.4 P0-7: Dress the bare Taimali 東華郵務 parking expanse with matte white parking bays,
+            // curb edge, 2 parked scooters, and iconic Taiwanese green/red 東華郵筒 parody postboxes!
+            if (scene.getTransformNodeByName("m13_tm_postYardRoot")) return;
+            const root = new TransformNode("m13_tm_postYardRoot", scene);
+            const fx = Math.sin(yaw), fz = Math.cos(yaw);
+            const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+            const place = (lx: number, ly: number, lz: number) =>
+              new Vector3(ax + rx * lx + fx * lz, ay + ly, az + rz * lx + fz * lz);
+
+            const paintMat = pbrLibV2.get("pbrV2_vertexPaint");
+            const concMat = pbrLibV2.get("pbrV2_concreteWall");
+            const tintBox = (name: string, w: number, h: number, d: number, hex: string, lx: number, ly: number, lz: number, ry = 0) => {
+              const b = CreateBox(name, { width: w, height: h, depth: d }, scene);
+              b.position.copyFrom(place(lx, ly, lz));
+              b.rotation.y = yaw + ry;
+              const c = Color3.FromHexString(hex).toLinearSpace();
+              const pos = b.getVerticesData("position");
+              if (pos) {
+                const cols = new Float32Array((pos.length / 3) * 4);
+                for (let k = 0; k < cols.length; k += 4) { cols[k] = c.r; cols[k + 1] = c.g; cols[k + 2] = c.b; cols[k + 3] = 1; }
+                b.setVerticesData("color", cols);
+              }
+              b.material = paintMat;
+              b.receiveShadows = true;
+              b.parent = root;
+              return b;
+            };
+
+            // Crisp matte off-white painted parking bay stalls & curb edge (non-blooming thermoplastic)
+            for (let i = 0; i < 4; i++) {
+              const bx = -7.8 + i * 3.1;
+              tintBox(`m13_tm_bayLine_${i}`, 0.12, 0.014, 5.2, "#9BA2A8", bx, 0.010, 1.8);
+            }
+            tintBox("m13_tm_bayBackLine", 9.6, 0.014, 0.13, "#9BA2A8", -3.15, 0.010, 4.4);
+            tintBox("m13_tm_bayFrontLine", 9.6, 0.014, 0.13, "#9BA2A8", -3.15, 0.010, -0.8);
+            // Concrete sidewalk curb edge framing the post office porch
+            const curb = CreateBox("m13_tm_postCurb", { width: 0.34, height: 0.18, depth: 12.5 }, scene);
+            curb.position.copyFrom(place(-10.1, 0.09, 1.2));
+            curb.rotation.y = yaw;
+            curb.material = concMat;
+            curb.receiveShadows = true;
+            curb.parent = root;
+
+            // Classic Taiwanese green (平信) & red (限時) parody postal collection boxes (東華郵筒) positioned 100% clear of T1 right beside the visible post office porch entrance!
+            const pbX = -9.15;
+            const pbZ = 2.65;
+            const plinth = CreateBox("m13_tm_postboxPlinth", { width: 0.68, height: 0.16, depth: 1.46 }, scene);
+            plinth.position.copyFrom(place(pbX, 0.08, pbZ));
+            plinth.rotation.y = yaw;
+            plinth.material = concMat;
+            plinth.parent = root;
+            for (const [tag, dz, hex] of [["green", -0.36, "#15803D"], ["red", 0.36, "#B91C1C"]] as const) {
+              tintBox(`m13_tm_pbLeg_${tag}`, 0.12, 0.42, 0.12, "#2A313A", pbX, 0.34, pbZ + dz);
+              tintBox(`m13_tm_pbBody_${tag}`, 0.38, 0.74, 0.44, hex, pbX, 0.90, pbZ + dz);
+              tintBox(`m13_tm_pbRoof_${tag}`, 0.46, 0.10, 0.50, hex, pbX, 1.30, pbZ + dz);
+              tintBox(`m13_tm_pbSlot_${tag}`, 0.04, 0.07, 0.28, "#141920", pbX + 0.20, 1.10, pbZ + dz);
+              tintBox(`m13_tm_pbBadge_${tag}`, 0.02, 0.14, 0.28, "#D8DDE2", pbX + 0.20, 0.86, pbZ + dz);
+            }
+
+            // 2 parked Taiwanese 125cc scooters neatly queued in full view in the open bay beside the post office curb!
+            await M13AaAssetsManager.forScene(scene).mountStreetscapeCorridor(
+              "taimali_post_scooters",
+              [{ x: ax, y: ay, z: az, drivableHalfWidthM: 4.0, zone: "urban_arcade" }],
+              { seed: 7712, minClearanceM: 0.45, poleSpacingM: 999, arcadeBaySpacingM: 999, scooterSpacingM: 999, foliageSpacingM: 999 },
+              {
+                parent: root,
+                extraPlacements: [
+                  { archetypeId: "parked_scooter_125cc", x: place(-6.4, 0.0, 3.8).x, y: ay, z: place(-6.4, 0.0, 3.8).z, yawRad: yaw + 1.35 },
+                  { archetypeId: "parked_scooter_125cc", x: place(-6.1, 0.0, 2.3).x, y: ay, z: place(-6.1, 0.0, 2.3).z, yawRad: yaw + 1.52 },
+                ],
+              },
+            );
           },
           stageCoastalVerge: async (ax: number, ay: number, az: number, yaw: number) => {
             const fx = Math.sin(yaw);
@@ -878,7 +978,7 @@ async function init(): Promise<void> {
                 scale: 1.0,
               };
             });
-            return M13AaAssetsManager.forScene(scene).mountStreetscapeCorridor("career_coastal_verge", samples, {
+            const mount = await M13AaAssetsManager.forScene(scene).mountStreetscapeCorridor("career_coastal_verge", samples, {
               seed: 2026,
               minClearanceM: 0.65,
               poleSpacingM: 34,
@@ -888,6 +988,35 @@ async function init(): Promise<void> {
               groundY: sampleHillsideY,
               extraPlacements: extraPoles,
             });
+            // M13.4 P0-6: Add weathered concrete retaining curb berm along visible lower-left gravel-to-grass border
+            // & weathered basalt coastal riprap boulders softening the right-hand green bluff shoreline!
+            if (!scene.getMeshByName("m13_coastal_verge_curbBerm")) {
+              const curbBerm = CreateBox("m13_coastal_verge_curbBerm", { width: 24.0, height: 0.95, depth: 0.88 }, scene);
+              const bx = ax - fx * 6.8 - rx * 12.2;
+              const bz = az - fz * 6.8 - rz * 12.2;
+              const by = sampleHillsideY(bx, bz, ay, "curb");
+              curbBerm.position.set(bx, by + 0.42, bz);
+              curbBerm.rotation.y = yaw + 0.22;
+              curbBerm.material = pbrLibV2.get("pbrV2_concreteWall");
+              curbBerm.receiveShadows = true;
+              curbBerm.parent = mount.root;
+
+              const rockMat = pbrLibV2.get("pbrV2_rockCliff");
+              for (let ri = 0; ri < 10; ri++) {
+                const rs = 6 + ri * 7.8;
+                const rlat = 12.2 + (ri % 3) * 2.4;
+                const rxp = ax + fx * rs + rx * rlat;
+                const rzp = az + fz * rs + rz * rlat;
+                const boulder = CreateCylinder(`m13_coastal_riprap_${ri}`, { diameterTop: 3.6 + (ri % 3) * 1.1, diameterBottom: 7.4 + (ri % 2) * 2.0, height: 5.2, tessellation: 9 }, scene);
+                boulder.scaling.set(1.35, 0.78, 1.25);
+                boulder.position.set(rxp, 2.85 + (ri % 3) * 0.65, rzp);
+                boulder.rotation.y = yaw + ri * 0.9;
+                boulder.material = rockMat;
+                boulder.receiveShadows = true;
+                boulder.parent = mount.root;
+              }
+            }
+            return mount;
           },
         }
       : null,
@@ -1608,16 +1737,25 @@ async function initCrucible400Mode(): Promise<void> {
         collar.receiveShadows = true;
         collar.parent = envRoot;
       }
-      // Distant taroko cliff headlands (uniform <= 1.8x scales) closing Beat 1 crest and Beat 4/5 harbor horizons.
-      const cliffPlacements = [
-        // Beat 1 crest headland
-        { position: [-18, -3.0, 270] as const, rotationY: 0.35, scaling: [1.72, 1.72, 1.72] as const },
-        { position: [30, -4.5, 318] as const, rotationY: 0.9, scaling: [1.6, 1.6, 1.6] as const },
-        // Beat 4/5 harbor horizon headlands
-        { position: [50, -4.2, 430] as const, rotationY: 0.2, scaling: [1.8, 1.8, 1.8] as const },
-        { position: [18, -5.2, 410] as const, rotationY: 0.55, scaling: [1.55, 1.55, 1.55] as const },
-        { position: [80, -4.6, 452] as const, rotationY: 1.1, scaling: [1.48, 1.48, 1.48] as const },
-      ];
+      // Distant taroko cliff headlands (uniform <= 1.8x scales); in AA mode sink Beat 4/5 sea-stacks below water
+      // level & push seaward so they never read as paper cutouts resting on the pier concrete (P0-6 Still 09)!
+      const cliffPlacements = IS_AA_MODE
+        ? [
+            { position: [-18, -3.4, 270] as const, rotationY: 0.35, scaling: [1.72, 1.72, 1.72] as const },
+            { position: [30, -4.8, 318] as const, rotationY: 0.9, scaling: [1.6, 1.6, 1.6] as const },
+            { position: [52, -8.8, 462] as const, rotationY: 0.2, scaling: [1.8, 1.65, 1.8] as const },
+            { position: [14, -9.2, 446] as const, rotationY: 0.55, scaling: [1.55, 1.48, 1.55] as const },
+            { position: [86, -8.6, 482] as const, rotationY: 1.1, scaling: [1.52, 1.45, 1.52] as const },
+          ]
+        : [
+            // Beat 1 crest headland
+            { position: [-18, -3.0, 270] as const, rotationY: 0.35, scaling: [1.72, 1.72, 1.72] as const },
+            { position: [30, -4.5, 318] as const, rotationY: 0.9, scaling: [1.6, 1.6, 1.6] as const },
+            // Beat 4/5 harbor horizon headlands
+            { position: [50, -4.2, 430] as const, rotationY: 0.2, scaling: [1.8, 1.8, 1.8] as const },
+            { position: [18, -5.2, 410] as const, rotationY: 0.55, scaling: [1.55, 1.55, 1.55] as const },
+            { position: [80, -4.6, 452] as const, rotationY: 1.1, scaling: [1.48, 1.48, 1.48] as const },
+          ];
       try {
         const cliffHandle = await glb.instantiateThin("assets/models-v2/taroko_cliff_face.glb", {
           namePrefix: "crucible_cliffs",
@@ -1734,25 +1872,36 @@ async function initCrucible400Mode(): Promise<void> {
         }
       }
 
-      // Beat 3 shophouse-to-hill masonry abutments (cap row ends into hillside instead of raw wall slicing grass).
+      // Beat 3 shophouse-to-hill masonry abutments (in AA mode roof the far Beat 4 end shed cleanly so no flat dark-grey cube!)
       for (const as of [268.2, 342.4]) {
         const smp = sampleCenter(as);
         const hw = halfWidthAt(as);
         const bYaw = Math.atan2(smp.dx, smp.dz);
-        const ab = CreateBox(`crucible_s3_abutment_${as.toFixed(0)}`, { width: 3.0, height: 8.2, depth: 3.4 }, scene);
+        const abH = IS_AA_MODE && as > 300 ? 5.6 : 8.2;
+        const ab = CreateBox(`crucible_s3_abutment_${as.toFixed(0)}`, { width: 3.0, height: abH, depth: 3.4 }, scene);
         ab.material = pbrLib.get("pbrV2_concreteWall");
-        ab.position.set(smp.x + smp.dz * (hw + 1.6), smp.y + 3.4, smp.z - smp.dx * (hw + 1.6));
+        ab.position.set(smp.x + smp.dz * (hw + 1.6), smp.y + abH * 0.5 - 0.3, smp.z - smp.dx * (hw + 1.6));
         ab.rotation.y = bYaw - Math.PI * 0.5;
         ab.receiveShadows = true;
         ab.parent = envRoot;
         registerShadowCasterV2(scene, ab);
+        if (IS_AA_MODE && as > 300) {
+          // Pitched corrugated harbor shed roof + eaves cornice capping the Beat 4 end abutment cleanly
+          const roof = CreateBox("crucible_s3_abutment_roof", { width: 3.6, height: 0.22, depth: 4.0 }, scene);
+          roof.material = pbrLib.get("pbrV2_corrugatedRoof");
+          roof.position.set(smp.x + smp.dz * (hw + 1.6), smp.y + abH - 0.15, smp.z - smp.dx * (hw + 1.6));
+          roof.rotation.set(0.16, bYaw - Math.PI * 0.5, 0);
+          roof.receiveShadows = true;
+          roof.parent = envRoot;
+        }
       }
 
-      // Beat 3 oncoming sedan: real clearcoat body + glass + dual #FFF4C8 emissive headlamps.
+      // Beat 3 oncoming sedan: real clearcoat body + glass + dual #FFF4C8 HDR blooming headlamps + wet asphalt reflection track.
       {
-        const smp = sampleCenter(244);
-        const x = smp.x - smp.dz * 1.65;
-        const z = smp.z + smp.dx * 1.65;
+        const sedanStation = IS_AA_MODE ? 270 : 244;
+        const smp = sampleCenter(sedanStation);
+        const x = smp.x - smp.dz * 1.15;
+        const z = smp.z + smp.dx * 1.15;
         const y = smp.y + 0.02;
         const yaw = Math.atan2(smp.dx, smp.dz) + Math.PI;
         const sedanHandle = await placeGlb("crucible_beat3_sedan", "traffic_sedan.glb", x, y, z, yaw, 1.0);
@@ -1794,19 +1943,40 @@ async function initCrucible400Mode(): Promise<void> {
             }
           }
           for (const side of [-1, 1] as const) {
-            const lamp = CreateBox(`crucible_beat3_headlamp_${side < 0 ? "L" : "R"}`, { width: 0.44, height: 0.19, depth: 0.08 }, scene);
+            const lamp = CreateBox(`crucible_beat3_headlamp_${side < 0 ? "L" : "R"}`, { width: 0.48, height: 0.25, depth: 0.09 }, scene);
             const posData = lamp.getVerticesData("position");
             if (posData) {
               const cols = new Float32Array((posData.length / 3) * 4);
-              for (let k = 0; k < cols.length; k += 4) { cols[k] = 12.0; cols[k + 1] = 11.2; cols[k + 2] = 7.8; cols[k + 3] = 1; }
+              const lum = IS_AA_MODE ? 28.0 : 12.0;
+              for (let k = 0; k < cols.length; k += 4) { cols[k] = lum; cols[k + 1] = lum * 0.90; cols[k + 2] = lum * 0.58; cols[k + 3] = 1; }
               lamp.setVerticesData("color", cols);
             }
             lamp.material = lampMatE;
             const rightX = Math.cos(yaw), rightZ = -Math.sin(yaw);
             const fwdX = Math.sin(yaw), fwdZ = Math.cos(yaw);
-            lamp.position.set(x + rightX * side * 0.54 + fwdX * 2.33, y + 0.60, z + rightZ * side * 0.54 + fwdZ * 2.33);
+            lamp.position.set(x + rightX * side * 0.54 + fwdX * 2.33, y + 0.66, z + rightZ * side * 0.54 + fwdZ * 2.33);
             lamp.rotation.y = yaw;
             lamp.parent = envRoot;
+
+            // M13.4 P0-4: Warm wet-asphalt specular headlamp reflection streak directly ahead on wet Beat 3 hairpin!
+            if (IS_AA_MODE) {
+              const refl = CreateBox(`crucible_beat3_headlamp_wetRefl_${side < 0 ? "L" : "R"}`, { width: 0.62, height: 0.016, depth: 12.5 }, scene);
+              const rPos = refl.getVerticesData("position");
+              if (rPos) {
+                const rCols = new Float32Array((rPos.length / 3) * 4);
+                for (let k = 0; k < rPos.length; k += 3) {
+                  const along = Math.max(0, Math.min(1, 1.0 - (rPos[k + 2]! + 6.25) / 12.5));
+                  const fade = along * along * 4.5;
+                  const ci = (k / 3) * 4;
+                  rCols[ci] = 1.85 * fade; rCols[ci + 1] = 1.50 * fade; rCols[ci + 2] = 0.86 * fade; rCols[ci + 3] = 1;
+                }
+                refl.setVerticesData("color", rCols);
+              }
+              refl.material = lampMatE;
+              refl.position.set(x + rightX * side * 0.58 + fwdX * 8.6, y + 0.032, z + rightZ * side * 0.58 + fwdZ * 8.6);
+              refl.rotation.y = yaw;
+              refl.parent = envRoot;
+            }
           }
         }
       }
@@ -1860,6 +2030,15 @@ async function initCrucible400Mode(): Promise<void> {
         enableReceiveShadowsV2(bayDockHandle.root);
         registerShadowCasterV2(scene, bayDockHandle.root);
         realCrucible.registerBeat5MirrorMeshes(bayDockHandle.meshes);
+        // M13.4 P0-5: Cap the Beat 5 dock building silhouette (visible dead ahead at end of Beat 4 Still 07) with a pitched harbor tin roof!
+        if (IS_AA_MODE) {
+          const dockCapRoof = CreateBox("crucible_beat5_dock_pitchedRoof", { width: 10.6, height: 0.35, depth: 11.4 }, scene);
+          dockCapRoof.material = pbrLib.get("pbrV2_corrugatedRoof");
+          dockCapRoof.position.set(DOCK_BAY_POSE.x - 2.1, 8.25, DOCK_BAY_POSE.z - 4.6);
+          dockCapRoof.rotation.z = 0.14;
+          dockCapRoof.receiveShadows = true;
+          dockCapRoof.parent = envRoot;
+        }
       }
     } catch (err) {
       console.warn("[crucible400] Scenery enrichment failed:", err);
@@ -1939,13 +2118,17 @@ async function initCrucible400Mode(): Promise<void> {
     const compiledMaterials = new Set<number>();
     const compileJobs: Promise<unknown>[] = [];
     for (const mesh of scene.meshes) {
+      if (!mesh.isEnabled() || mesh.getTotalVertices() === 0) continue;
       const mat = mesh.material as (typeof mesh.material & { forceCompilationAsync?: (m: unknown) => Promise<unknown> }) | null;
       if (!mat || typeof mat.forceCompilationAsync !== "function") continue;
       if (compiledMaterials.has(mat.uniqueId) && !/crucible_(road_asphalt|coastal_cliff|gravel_left|wbeam|qilou|beat5)/.test(mesh.name)) continue;
       compiledMaterials.add(mat.uniqueId);
       compileJobs.push(Promise.resolve(mat.forceCompilationAsync(mesh)).catch(() => {}));
     }
-    await Promise.all(compileJobs);
+    await Promise.race([
+      Promise.all(compileJobs),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
+    ]);
     wrapProbeApi();
     hydrated = true;
     frameDirty = true;

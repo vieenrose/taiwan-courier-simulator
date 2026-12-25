@@ -930,23 +930,25 @@ export class M4CockpitRig {
       }
       ctx.restore();
 
-      // Beaded water ridge cleanly outlining the swept semicircular fan arcs!
-      ctx.save();
-      ctx.strokeStyle = `rgba(225, 240, 250, ${(0.16 + wetness01 * 0.12).toFixed(2)})`;
-      ctx.lineWidth = 3.4;
-      for (const pivX of pivs) {
-        ctx.beginPath();
-        ctx.ellipse(pivX, pivY, radX + 2.0, radY + 2.0, 0, Math.PI, Math.PI + sweepAng, false);
-        ctx.stroke();
+      // Beaded water ridge cleanly outlining the swept semicircular fan arcs (omitted in AA mode to prevent harsh geometric diagonal line on tilted glass)
+      if (!IS_AA_MODE) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(225, 240, 250, ${(0.16 + wetness01 * 0.12).toFixed(2)})`;
+        ctx.lineWidth = 3.4;
+        for (const pivX of pivs) {
+          ctx.beginPath();
+          ctx.ellipse(pivX, pivY, radX + 2.0, radY + 2.0, 0, Math.PI, Math.PI + sweepAng, false);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = `rgba(255, 255, 255, ${(0.34 + wetness01 * 0.2).toFixed(2)})`;
+        ctx.lineWidth = 0.8;
+        for (const pivX of pivs) {
+          ctx.beginPath();
+          ctx.ellipse(pivX, pivY, radX + 0.8, radY + 0.8, 0, Math.PI, Math.PI + sweepAng, false);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
-      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.34 + wetness01 * 0.2).toFixed(2)})`;
-      ctx.lineWidth = 0.8;
-      for (const pivX of pivs) {
-        ctx.beginPath();
-        ctx.ellipse(pivX, pivY, radX + 0.8, radY + 0.8, 0, Math.PI, Math.PI + sweepAng, false);
-        ctx.stroke();
-      }
-      ctx.restore();
     }
     this.raindropTex.update(false);
   }
@@ -1310,6 +1312,33 @@ export class M4CockpitRig {
             useLiveMirrorNow ||
             (Boolean(this.mirrorRtt.renderList && this.mirrorRtt.renderList.length > 0) &&
               !this.mirrorRtt.renderList!.some((m) => this.mirrorProxyMeshes.includes(m as Mesh)));
+          // M13.4 P0-3: In AA Crucible Beats 1-4 (non-Beat-5 live renderList), enrich L/R/Curb RTT mirror
+          // renderLists (strictly <= 22 draws each!) with ocean, coastal cliff, retaining wall, quay bullrail,
+          // headlands, and 3D 騎樓 buildings so mirrors reflect a grounded Taiwanese street & coastline (zero bare road void!).
+          let effectiveAaList = this.mirrorRtt.renderList;
+          if (
+            IS_AA_MODE &&
+            !useLiveMirrorNow &&
+            leftHasLiveWorldMeshes &&
+            effectiveAaList &&
+            !effectiveAaList.some((m) => /carrier_depot_bay|beat5_dock_apron/i.test(m.name))
+          ) {
+            const enriched: AbstractMesh[] = [...effectiveAaList];
+            const seen = new Set<AbstractMesh>(enriched);
+            const wantRe =
+              /crucible_pacific_harbor_water|crucible_coastal_cliff|crucible_beat3_retaining|crucible_quay_bullrail|crucible_cliffs|crucible_road_(edge|center)|crucible400_streetkit_sm_(qilou_arcade_bay_4m|storefront_77_plus|storefront_good_neighbor_locker|fudeci_eaves_lanterns)/i;
+            for (const sm of this.scene.meshes) {
+              if (enriched.length >= 22) break;
+              if (!sm.isEnabled() || !sm.isVisible || sm.getTotalVertices() === 0 || seen.has(sm)) continue;
+              if (wantRe.test(sm.name)) {
+                enriched.push(sm);
+                seen.add(sm);
+              }
+            }
+            this.mirrorRtt.renderList = enriched;
+            this.mirrorRtt.clearColor.set(0.64, 0.77, 0.88, 1);
+            effectiveAaList = enriched;
+          }
           if (IS_AA_MODE && this.rightMirrorRtt && this.rightMirrorCam) {
             this.rightMirrorCam.layerMask = leftHasLiveWorldMeshes ? 0x0fffffff : MIRROR_PROXY_MASK;
             this.rightMirrorCam.position.set(
@@ -1320,33 +1349,34 @@ export class M4CockpitRig {
             this.rightMirrorCam.setTarget(
               new Vector3(
                 input.vehicleX + rx * (leftHasLiveWorldMeshes ? 4.2 : 2.85) - fx * (leftHasLiveWorldMeshes ? 16.0 : 34),
-                input.vehicleY + (leftHasLiveWorldMeshes ? -0.8 : 1.44),
+                input.vehicleY + (leftHasLiveWorldMeshes ? -0.4 : 1.44),
                 input.vehicleZ + rz * (leftHasLiveWorldMeshes ? 4.2 : 2.85) - fz * (leftHasLiveWorldMeshes ? 16.0 : 34),
               ),
             );
             this.rightMirrorCam.fov = leftHasLiveWorldMeshes ? 0.92 : 0.72;
-            if (leftHasLiveWorldMeshes && this.mirrorRtt.renderList && this.mirrorRtt.renderList.length > 0) {
-              this.rightMirrorRtt.renderList = this.mirrorRtt.renderList.slice(0, 24);
-              this.rightMirrorRtt.clearColor.set(0.62, 0.76, 0.88, 1);
+            if (leftHasLiveWorldMeshes && effectiveAaList && effectiveAaList.length > 0) {
+              this.rightMirrorRtt.renderList = effectiveAaList.slice(0, 22);
+              this.rightMirrorRtt.clearColor.set(0.64, 0.77, 0.88, 1);
             }
           }
           if (IS_AA_MODE && this.curbMirrorRtt && this.curbMirrorCam) {
             this.curbMirrorCam.layerMask = leftHasLiveWorldMeshes ? 0x0fffffff : MIRROR_PROXY_MASK;
             this.curbMirrorCam.position.set(
-              input.vehicleX + rx * 1.38 + fx * 1.05,
+              input.vehicleX + rx * 1.42 + fx * 1.05,
               input.vehicleY + 1.92,
-              input.vehicleZ + rz * 1.38 + fz * 1.05,
+              input.vehicleZ + rz * 1.42 + fz * 1.05,
             );
+            // Aim slightly outward/downward along the right curb & apron
             this.curbMirrorCam.setTarget(
               new Vector3(
-                input.vehicleX + rx * 2.10 - fx * 3.8,
-                input.vehicleY + 0.08,
-                input.vehicleZ + rz * 2.10 - fz * 3.8,
+                input.vehicleX + rx * 2.95 - fx * 4.5,
+                input.vehicleY + 0.14,
+                input.vehicleZ + rz * 2.95 - fz * 4.5,
               ),
             );
-            if (leftHasLiveWorldMeshes && this.mirrorRtt.renderList && this.mirrorRtt.renderList.length > 0) {
-              this.curbMirrorRtt.renderList = this.mirrorRtt.renderList.slice(0, 24);
-              this.curbMirrorRtt.clearColor.set(0.58, 0.70, 0.80, 1);
+            if (leftHasLiveWorldMeshes && effectiveAaList && effectiveAaList.length > 0) {
+              this.curbMirrorRtt.renderList = effectiveAaList.slice(0, 22);
+              this.curbMirrorRtt.clearColor.set(0.60, 0.72, 0.82, 1);
             }
           }
           if (!IS_AA_MODE) {

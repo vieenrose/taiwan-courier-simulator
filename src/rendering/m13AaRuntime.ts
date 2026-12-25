@@ -244,7 +244,7 @@ export function applyAaCsmConfig(
 export function boostAaEmissivesForBloom(scene: Scene): number {
   const st = getOrCreateAaSceneState(scene);
   let count = 0;
-  const emissiveRe = /brake|tail|headlight|beacon|lamp|signal|glow|emissive|mfd|cluster|led|strip|lantern|neon|indicator/i;
+  const emissiveRe = /brake|tail|headlight|beacon|lamp|signal|glow|emissive|mfd|cluster|led|strip|lantern|neon|indicator|signage_atlas/i;
   for (const mat of scene.materials) {
     if (!mat || !emissiveRe.test(mat.name)) continue;
     const meta = (mat.metadata ?? {}) as Record<string, unknown>;
@@ -418,18 +418,14 @@ export class M13TriplanarCoastalPlugin extends MaterialPluginBase {
       float m13Up = clamp(m13N.y, 0.0, 1.0);
       float m13GullyNoise = clamp(0.5 + 0.5 * sin(vPositionW.x * 0.055 + cos(vPositionW.z * 0.048)), 0.0, 1.0);
       float m13GullyMoisture = clamp((1.0 - smoothstep(4.0, 95.0, vPositionW.y)) * 0.55 + m13GullyNoise * 0.45, 0.0, 1.0);
-      // Road-cut coastal slope band: highway embankment cuts show East-Taiwan 護坡格梁 concrete lattice & basalt strata
-      float m13CutBand = smoothstep(0.5, 5.0, vPositionW.y) * (1.0 - smoothstep(20.0, 34.0, vPositionW.y));
-      float m13SlopeFactor = smoothstep(0.98, 0.80, m13Up);
-      float m13CutActive = clamp(m13SlopeFactor * m13CutBand, 0.0, 1.0);
-      float m13RoadCutDistM = mix(18.0, uM13LatticeBiasDistM, m13CutActive);
-      #if defined(VERTEXCOLOR) && defined(VERTEXALPHA)
-        m13RoadCutDistM = mix(m13RoadCutDistM, 3.0, clamp(vColor.a * 1.4, 0.0, 1.0));
-      #endif
-      // Map sloped coastal embankments cleanly into triplanar basalt (>42 deg) & 護坡格梁 lattice domain while keeping hilltops lush grass
-      float m13SteepBoost = mix(1.0, 2.9, m13CutActive);
-      vec3 m13EvalN = normalize(vec3(m13N.x * m13SteepBoost, max(0.30, m13N.y * mix(1.0, 0.60, m13CutActive)), m13N.z * m13SteepBoost));
-      vec4 m13Coastal = evaluateTriplanarCoastalLayers(vPositionW, m13EvalN, m13GullyMoisture, m13RoadCutDistM);
+      // Gate 護坡格梁 strictly on genuinely steep lower road-cut embankments (worldNormal.y ~ 0.42..0.72, low road-cut elevation, <115m)
+      // so flat grass, grassy bluffs, and distant mountains stay 100% lush subtropical green & natural basalt rock!
+      float m13CutElevBand = smoothstep(1.2, 3.6, vPositionW.y) * (1.0 - smoothstep(10.5, 16.0, vPositionW.y));
+      float m13SteepCutMask = smoothstep(0.36, 0.44, m13Up) * (1.0 - smoothstep(0.68, 0.74, m13Up));
+      float m13DistMask = 1.0 - smoothstep(68.0, 115.0, length(vPositionW - uCameraWorldPos));
+      float m13CutActive = clamp(m13SteepCutMask * m13CutElevBand * m13DistMask, 0.0, 1.0);
+      float m13RoadCutDistM = mix(uRoadCutMaxDistM + 6.0, uM13LatticeBiasDistM, m13CutActive);
+      vec4 m13Coastal = evaluateTriplanarCoastalLayers(vPositionW, m13N, m13GullyMoisture, m13RoadCutDistM);
     `;
 
     if (isPbr) {

@@ -1008,7 +1008,7 @@ export class Crucible400Controller {
     edgeLineProto.receiveShadows = true;
     edgeLineProto.parent = this.rootNode;
     const centerLineProto = CreateBox('crucible_road_centerline', { width: 0.11, height: 0.028, depth: 5.8 }, this.scene);
-    applyVertexTint(centerLineProto, '#EAB308');
+    applyVertexTint(centerLineProto, '#9E7F24');
     centerLineProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_vertexPaint');
     centerLineProto.receiveShadows = true;
     centerLineProto.parent = this.rootNode;

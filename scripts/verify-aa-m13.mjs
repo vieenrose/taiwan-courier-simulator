@@ -550,9 +550,9 @@ async function main() {
           lx * e[2] + ly * e[6] + lz * e[10] + e[14],
         ];
       };
-      // Pull inside cab right behind the wheel & stalks, angled slightly right to show wheel, stalks, bezels & GPS!
-      const [ex, ey, ez] = tr(-0.14, 0.04, 0.04);
-      const [tx, ty, tz] = tr(0.11, -0.15, 0.48);
+      // Pull inside cab right behind the lowered wheel & stalks, angled slightly right to show smooth horn hub, stalks, bezels & GPS!
+      const [ex, ey, ez] = tr(-0.14, 0.01, 0.04);
+      const [tx, ty, tz] = tr(0.10, -0.19, 0.48);
       t.setCamOverride(ex, ey, ez, tx, ty, tz, 0.88);
     });
 
@@ -657,6 +657,7 @@ async function main() {
       const yaw = anc.yaw;
       const fx = Math.sin(yaw), fz = Math.cos(yaw);
       const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+      await t.m13Aa.stageTaimaliPostYard(anc.x, anc.y + 0.16, anc.z, yaw);
       const vx = anc.x + fx * 2.5 - rx * 1.4, vz = anc.z + fz * 2.5 - rz * 1.4, vy = anc.y + 0.16;
       t.truck.physics.setPose(vx, vz, yaw, () => vy, true);
       t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = yaw;
@@ -849,6 +850,7 @@ async function main() {
     });
 
     // STILL 8: m13-aa-08-crucible-beat3-wet-bloom.jpg
+    // Positioned at s=228m (42m ahead of oncoming sedan at s=270m) so sedan + HDR blooming twin headlamps & warm wet-asphalt reflection track sit cleanly ABOVE binnacle!
     await captureCrucibleStill('m13-aa-08-crucible-beat3-wet-bloom.jpg', () => {
       window.__gfProbe.configureScenario({
         hudVisible: false,
@@ -856,12 +858,12 @@ async function main() {
         tier: 'T2A',
         payloadRatio: 0.8,
         weather: 'wet',
-        stationM: 212,
+        stationM: 228,
         gear: 'D',
         speedKmh: 28,
       });
       window.__tts.m4Cockpit?.forceWiperMidSweep('high', 0.88);
-      window.__gfProbe.injectControl({ throttle: 0.25, brake: 0, steer: 0.55, steps: 6 });
+      window.__gfProbe.injectControl({ throttle: 0.15, brake: 0, steer: 0.06, steps: 3 });
     });
 
     // STILL 9: m13-aa-09-crucible-beat5-reverse-dual-rtt.jpg

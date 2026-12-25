@@ -1,57 +1,57 @@
 {
-  "verifiedAtIso": "2026-12-25T05:36:26.702Z",
+  "verifiedAtIso": "2026-12-25T06:22:45.572Z",
   "glRenderer": "ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)",
   "angleBackend": "gl-egl",
   "bootTimings": {
-    "stage1ColdInPageMs": 858.6,
-    "stage1ColdWallMs": 1677.3,
-    "stage2ColdInPageMs": 2214.6,
-    "stage2ColdWallMs": 2661,
-    "stage1WarmInPageMs": 743.5,
-    "stage1WarmWallMs": 793.9,
-    "stage2WarmInPageMs": 1606.9,
-    "stage2WarmWallMs": 1975.7,
+    "stage1ColdInPageMs": 790.7,
+    "stage1ColdWallMs": 1531.3,
+    "stage2ColdInPageMs": 2057,
+    "stage2ColdWallMs": 2521.3,
+    "stage1WarmInPageMs": 808.1,
+    "stage1WarmWallMs": 820.7,
+    "stage2WarmInPageMs": 1677.1,
+    "stage2WarmWallMs": 1881.6,
     "bootStages": {
       "lightingAndSkyBeforeWorld": true,
       "m13WorkerStreaming": true,
       "aaMode": true,
-      "importsMs": 702,
-      "pipelineLightingSkyMs": 721.1,
-      "litSkyCsmHavokReadyMs": 743.5,
-      "workerPackMs": 479.1,
-      "workerDecodeMs": 60.7,
+      "importsMs": 747.2,
+      "pipelineLightingSkyMs": 766.4,
+      "litSkyCsmHavokReadyMs": 808.1,
+      "workerPackMs": 480.9,
+      "workerDecodeMs": 63.5,
       "workerTiles": 36,
       "workerImmediate5kmTiles": 16,
-      "gisDtmReadyMs": 864.1,
-      "gisDtmDurationMs": 161.3,
-      "worldBuildDurationMs": 243.5,
-      "worldReadyMs": 1107.6,
-      "world_mapMs": 27.5,
-      "world_fieldMs": 2.2,
-      "world_oceanMs": 17.3,
-      "world_chunkCtorMs": 177.3,
+      "gisDtmReadyMs": 862.9,
+      "gisDtmDurationMs": 114.9,
+      "worldBuildDurationMs": 295.5,
+      "worldReadyMs": 1158.5,
+      "world_mapMs": 28.7,
+      "world_fieldMs": 2,
+      "world_oceanMs": 12.1,
+      "world_chunkCtorMs": 223.2,
       "world_poiMs": 0,
       "world_spawnChunksMs": 0,
-      "world_trafficAndConesMs": 19.2,
-      "post_hudMs": 16.7,
-      "post_truckMs": 5.7,
-      "post_heroMs": 12.1,
-      "post_mirrorMs": 1.4,
-      "post_sessionMs": 182.5,
+      "world_trafficAndConesMs": 29.3,
+      "post_hudMs": 19.2,
+      "post_truckMs": 5.8,
+      "post_heroMs": 12.5,
+      "post_mirrorMs": 1.3,
+      "post_sessionMs": 182.7,
       "post_courierMs": 6,
-      "preRenderLoopMs": 1341.8,
-      "frame1_sessionMs": 228.1,
-      "frame1_courierMs": 5.5,
-      "frame1_renderMs": 28,
-      "fullCareerWorldReadyMs": 1606.9,
-      "shaderCompileFirstFramesMs": 265.1
+      "preRenderLoopMs": 1396.2,
+      "frame1_sessionMs": 4.8,
+      "frame1_courierMs": 5.4,
+      "frame1_renderMs": 24.1,
+      "fullCareerWorldReadyMs": 1677.1,
+      "shaderCompileFirstFramesMs": 280.9
     }
   },
   "budgets": {
     "maxDraws": 683,
-    "maxMats": 136,
-    "glbPayloadMB": 25.61,
-    "maxVramMB": 365.5,
+    "maxMats": 144,
+    "glbPayloadMB": 26.431,
+    "maxVramMB": 365.7,
     "caps": {
       "maxColdBootMs": 3200,
       "maxActiveDraws": 1400,
@@ -64,17 +64,17 @@
     "left": {
       "name": "m4_leftMirrorRtt",
       "draws": 24,
-      "darkPct": 0.2
+      "darkPct": 0.21
     },
     "right": {
       "name": "m4_rightMirrorRtt",
-      "draws": 24,
+      "draws": 22,
       "darkPct": 0.01
     },
     "curb": {
       "name": "m4_curbMirrorRtt",
-      "draws": 24,
-      "darkPct": 0
+      "draws": 22,
+      "darkPct": 0.01
     },
     "m13Audit": {
       "heavyCoeRigCount": 0,
@@ -99,22 +99,22 @@
         "T0": {
           "loaded": true,
           "activeLod": 0,
-          "vertexCount": 36701
-        },
-        "T2A": {
-          "loaded": true,
-          "activeLod": 0,
-          "vertexCount": 47079
-        },
-        "T2B": {
-          "loaded": true,
-          "activeLod": 0,
-          "vertexCount": 46902
+          "vertexCount": 36950
         },
         "T1": {
           "loaded": true,
           "activeLod": 0,
-          "vertexCount": 43118
+          "vertexCount": 43658
+        },
+        "T2A": {
+          "loaded": true,
+          "activeLod": 0,
+          "vertexCount": 51185
+        },
+        "T2B": {
+          "loaded": true,
+          "activeLod": 0,
+          "vertexCount": 45600
         }
       },
       "streetscapes": {},
@@ -145,25 +145,37 @@
       "T0": {
         "loaded": true,
         "activeLod": 0,
-        "vertexCount": 36701
-      },
-      "T2A": {
-        "loaded": true,
-        "activeLod": 0,
-        "vertexCount": 47079
-      },
-      "T2B": {
-        "loaded": true,
-        "activeLod": 0,
-        "vertexCount": 46902
+        "vertexCount": 36950
       },
       "T1": {
         "loaded": true,
         "activeLod": 0,
-        "vertexCount": 43118
+        "vertexCount": 43658
+      },
+      "T2A": {
+        "loaded": true,
+        "activeLod": 0,
+        "vertexCount": 51185
+      },
+      "T2B": {
+        "loaded": true,
+        "activeLod": 0,
+        "vertexCount": 45600
       }
     },
     "streetscapes": {
+      "taimali_post_scooters": {
+        "totalInstances": 0,
+        "totalMatrixFloats": 0,
+        "countsByArchetype": {},
+        "catenarySpanCount": 0,
+        "minCatenarySagM": 0,
+        "maxCatenarySagM": 0,
+        "prunedObstacleCount": 0,
+        "minObservedClearanceMarginM": null,
+        "pg05Compliant": true,
+        "thinMeshCount": 4
+      },
       "career_qilou_town": {
         "totalInstances": 175,
         "totalMatrixFloats": 2800,
@@ -189,7 +201,7 @@
         "prunedObstacleCount": 0,
         "minObservedClearanceMarginM": 0.8600000000001091,
         "pg05Compliant": true,
-        "thinMeshCount": 35
+        "thinMeshCount": 25
       },
       "career_coastal_verge": {
         "totalInstances": 21,
@@ -209,7 +221,9 @@
       }
     },
     "pending": [],
-    "failed": {}
+    "failed": {
+      "streetkit_career_qilou_town_m13_tw_streetkit_props.glb": "RangeError: Offset is outside the bounds of the DataView"
+    }
   },
   "crucibleAudit": {
     "heavyCoeRigCount": 0,
@@ -234,22 +248,22 @@
       "T2A": {
         "loaded": true,
         "activeLod": 0,
-        "vertexCount": 47079
+        "vertexCount": 51185
       },
       "T0": {
         "loaded": true,
         "activeLod": 0,
-        "vertexCount": 36701
+        "vertexCount": 36950
       },
       "T1": {
         "loaded": true,
         "activeLod": 0,
-        "vertexCount": 43118
+        "vertexCount": 43658
       },
       "T2B": {
         "loaded": true,
         "activeLod": 0,
-        "vertexCount": 46902
+        "vertexCount": 45600
       }
     },
     "streetscapes": {
@@ -271,7 +285,7 @@
         "prunedObstacleCount": 0,
         "minObservedClearanceMarginM": 0.674902889853028,
         "pg05Compliant": true,
-        "thinMeshCount": 34
+        "thinMeshCount": 38
       }
     },
     "pending": [],
@@ -280,11 +294,11 @@
   "manifestAudit": {
     "valid": true,
     "totalGlbCount": 10,
-    "totalGlbPayloadMB": 25.61,
+    "totalGlbPayloadMB": 26.431,
     "heroCab": {
       "file": "m13_hero_cab_1p.glb",
-      "mb": 5.206,
-      "tris": 62776,
+      "mb": 5.566,
+      "tris": 63304,
       "hasUv2Ao": true,
       "matchedPivots": 13,
       "requiredPivots": 13,
@@ -307,10 +321,10 @@
         "brandLabel": null,
         "isHeavyCoeRig": false,
         "hasUv2Ao": true,
-        "lod0Tris": 36438,
-        "lod1Tris": 13350,
-        "lod2Tris": 5016,
-        "mb": 3.747
+        "lod0Tris": 36418,
+        "lod1Tris": 13366,
+        "lod2Tris": 5130,
+        "mb": 3.765
       },
       {
         "tier": "T1",
@@ -318,10 +332,10 @@
         "brandLabel": null,
         "isHeavyCoeRig": false,
         "hasUv2Ao": true,
-        "lod0Tris": 38832,
-        "lod1Tris": 15072,
-        "lod2Tris": 5744,
-        "mb": 4.987
+        "lod0Tris": 40882,
+        "lod1Tris": 13506,
+        "lod2Tris": 5386,
+        "mb": 5.031
       },
       {
         "tier": "T2A",
@@ -329,10 +343,10 @@
         "brandLabel": "東榮貨運",
         "isHeavyCoeRig": false,
         "hasUv2Ao": true,
-        "lod0Tris": 41852,
-        "lod1Tris": 15288,
-        "lod2Tris": 5668,
-        "mb": 4.74
+        "lod0Tris": 48382,
+        "lod1Tris": 14930,
+        "lod2Tris": 5106,
+        "mb": 5.103
       },
       {
         "tier": "T2B",
@@ -340,25 +354,25 @@
         "brandLabel": "山貓宅急送",
         "isHeavyCoeRig": false,
         "hasUv2Ao": true,
-        "lod0Tris": 42876,
-        "lod1Tris": 16744,
-        "lod2Tris": 5844,
-        "mb": 5.347
+        "lod0Tris": 42832,
+        "lod1Tris": 15352,
+        "lod2Tris": 4840,
+        "mb": 5.25
       }
     ],
     "streetscapeCount": 23,
     "streetscapeFiles": [
       {
         "file": "m13_tw_streetkit_buildings.glb",
-        "mb": 0.758,
-        "totalTris": 2688,
+        "mb": 0.748,
+        "totalTris": 2664,
         "hasUv2": true,
         "hasColor0": true
       },
       {
         "file": "m13_tw_streetkit_props.glb",
-        "mb": 0.256,
-        "totalTris": 3320,
+        "mb": 0.398,
+        "totalTris": 3588,
         "hasUv2": true,
         "hasColor0": true
       },
@@ -389,73 +403,73 @@
   "shotMetrics": [
     {
       "shot": "m13-aa-01-hero-cab-1p-jinlun.jpg",
-      "kb": 569.1,
-      "draws": 667,
-      "mats": 121,
-      "vramMB": 364.5
+      "kb": 535.5,
+      "draws": 673,
+      "mats": 126,
+      "vramMB": 364.6
     },
     {
       "shot": "m13-aa-02-hero-cab-stalks-detail.jpg",
-      "kb": 580.2,
-      "draws": 653,
-      "mats": 121,
-      "vramMB": 364.5
+      "kb": 521.4,
+      "draws": 661,
+      "mats": 126,
+      "vramMB": 364.6
     },
     {
       "shot": "m13-aa-03-fleet-t2a-jinlun-3p.jpg",
-      "kb": 463.2,
-      "draws": 385,
-      "mats": 121,
-      "vramMB": 363.4
+      "kb": 464.7,
+      "draws": 393,
+      "mats": 126,
+      "vramMB": 363.7
     },
     {
       "shot": "m13-aa-04-fleet-t2b-dawu-harbor.jpg",
-      "kb": 671,
-      "draws": 283,
-      "mats": 121,
+      "kb": 663.5,
+      "draws": 291,
+      "mats": 126,
       "vramMB": 364.6
     },
     {
       "shot": "m13-aa-05-fleet-t1-blue-pickup.jpg",
-      "kb": 527.7,
-      "draws": 368,
-      "mats": 121,
-      "vramMB": 365.1
+      "kb": 556.5,
+      "draws": 421,
+      "mats": 132,
+      "vramMB": 365.4
     },
     {
       "shot": "m13-aa-06-tw-qilou-streetscape-3p.jpg",
-      "kb": 805.9,
-      "draws": 564,
-      "mats": 135,
-      "vramMB": 365.5
+      "kb": 812.1,
+      "draws": 524,
+      "mats": 143,
+      "vramMB": 365.7
     },
     {
       "shot": "m13-aa-10-career-coastal-vista-haze.jpg",
-      "kb": 546.1,
-      "draws": 586,
-      "mats": 136,
-      "vramMB": 363.8
+      "kb": 544.3,
+      "draws": 533,
+      "mats": 144,
+      "vramMB": 364.1
     },
     {
       "shot": "m13-aa-07-crucible-beat4-qilou-1p.jpg",
-      "kb": 543,
-      "draws": 589,
-      "mats": 90,
-      "vramMB": 234.4
+      "kb": 546.8,
+      "draws": 613,
+      "mats": 100,
+      "vramMB": 234.7
     },
     {
       "shot": "m13-aa-08-crucible-beat3-wet-bloom.jpg",
-      "kb": 558.3,
+      "kb": 525.4,
       "draws": 683,
-      "mats": 90,
-      "vramMB": 234.4
+      "mats": 100,
+      "vramMB": 234.7
     },
     {
       "shot": "m13-aa-09-crucible-beat5-reverse-dual-rtt.jpg",
-      "kb": 620.9,
-      "draws": 495,
-      "mats": 90,
-      "vramMB": 234.4
+      "kb": 589,
+      "draws": 507,
+      "mats": 100,
+      "vramMB": 234.7
     }
   ],
   "externalCdnViolations": [],
@@ -481,17 +495,17 @@
     {
       "gateId": "G0_M13_GLB_PAYLOAD",
       "passed": true,
-      "detail": "10/10 GLBs, payload=25.61 MB (<=110 MB)"
+      "detail": "10/10 GLBs, payload=26.431 MB (<=110 MB)"
     },
     {
       "gateId": "G0_MANIFEST_CONTRACT_VALID",
       "passed": true,
-      "detail": "10/10 GLBs validated, cab=62776 tris, 23 streetscape archetypes"
+      "detail": "10/10 GLBs validated, cab=63304 tris, 23 streetscape archetypes"
     },
     {
       "gateId": "PG-01_AA_BOOT",
       "passed": true,
-      "detail": "stage1Cold=858.6ms (wall=1677.3ms), stage2Cold=2214.6ms (wall=2661ms) | stage1Warm=743.5ms, stage2Warm=1606.9ms | gpu=ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)"
+      "detail": "stage1Cold=790.7ms (wall=1531.3ms), stage2Cold=2057ms (wall=2521.3ms) | stage1Warm=808.1ms, stage2Warm=1677.1ms | gpu=ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)"
     },
     {
       "gateId": "G0_HEAVY_COE_ZERO",
@@ -506,7 +520,7 @@
     {
       "gateId": "PG-11_TRIPLE_RTT_MIRRORS",
       "passed": true,
-      "detail": "L=24d/0.2%dark, R=24d/0.01%dark, Curb=24d/0%dark"
+      "detail": "L=24d/0.21%dark, R=22d/0.01%dark, Curb=22d/0.01%dark"
     },
     {
       "gateId": "PG-05_CAREER_STREETSCAPE_CLEARANCE",
@@ -521,7 +535,7 @@
     {
       "gateId": "PG-10_AA_BUDGETS",
       "passed": true,
-      "detail": "maxDraws=683/1400, maxMats=136/240, glbPayload=25.61/110MB, estVram=365.5/384MB"
+      "detail": "maxDraws=683/1400, maxMats=144/240, glbPayload=26.431/110MB, estVram=365.7/384MB"
     },
     {
       "gateId": "G0_ZERO_ERRORS_AND_CDN",

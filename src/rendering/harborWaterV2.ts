@@ -109,27 +109,27 @@ export class HarborWaterV2 {
       ],
       0.012,
     );
-    this.bumpA.uScale = 8.0;
-    this.bumpA.vScale = 8.0;
-    this.bumpB.uScale = 11.0;
-    this.bumpB.vScale = 11.0;
+    this.bumpA.uScale = 78.0;
+    this.bumpA.vScale = 78.0;
+    this.bumpB.uScale = 132.0;
+    this.bumpB.vScale = 132.0;
 
     const m = new PBRMaterial("pbrV2_harborWaterFresnel", scene);
-    // WP20.5c-1: Silky isotropic coastal-teal Fresnel swells (ZERO diagonal white zebra-stripes!)
-    m.albedoColor = new Color3(0.020, 0.128, 0.175);
+    // M13.4: Fine wind-rippled Pacific coastal water with smooth Fresnel horizon fade (zero macro horizontal banding!)
+    m.albedoColor = new Color3(0.018, 0.118, 0.168);
     m.metallic = 0.0;
-    m.roughness = 0.15;
-    m.environmentIntensity = 1.22;
-    m.directIntensity = 1.05;
+    m.roughness = 0.22;
+    m.environmentIntensity = 1.12;
+    m.directIntensity = 0.95;
     m.bumpTexture = this.bumpA;
-    m.bumpTexture.level = 0.34;
+    m.bumpTexture.level = 0.20;
     m.invertNormalMapY = true;
     m.clearCoat.isEnabled = true;
-    m.clearCoat.intensity = 0.82;
-    m.clearCoat.roughness = 0.09;
+    m.clearCoat.intensity = 0.72;
+    m.clearCoat.roughness = 0.16;
     m.clearCoat.indexOfRefraction = 1.33;
     m.clearCoat.bumpTexture = this.bumpB;
-    m.clearCoat.bumpTexture.level = 0.24;
+    m.clearCoat.bumpTexture.level = 0.14;
     m.useRadianceOcclusion = false;
     m.useHorizonOcclusion = true;
     m.maxSimultaneousLights = 4;

@@ -517,14 +517,90 @@ export class M13AaAssetsManager {
           }
 
           const P_mat = new Matrix();
+          // M13.4 P0-5: Break up neon-green scooter clone army with realistic Taiwanese commuter colors + ±12° yaw jitter!
+          // Split scooter body across 4 cloned PBRMaterials (zero thinInstance color-buffer WebGL2 shader issues!).
+          const isScooter = aid === "parked_scooter_125cc";
+          const scooterPalette: readonly Color3[] = [
+            Color3.FromHexString("#363C44"), // charcoal metallic
+            Color3.FromHexString("#DDE2E6"), // pearl white
+            Color3.FromHexString("#7E242E"), // burgundy red
+            Color3.FromHexString("#243C5A"), // commuter navy
+          ];
+          const rotJitter = new Matrix();
+          // Pre-compute jittered world matrices once so all scooter sub-meshes align identically!
+          const jitteredMats = new Float32Array(totalCount * 16);
+          for (let i = 0; i < totalCount; i++) {
+            Matrix.FromArrayToRef(combined, i * 16, P_mat);
+            if (isScooter) {
+              const h = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
+              const frac = h - Math.floor(h);
+              const yawJ = (frac - 0.5) * 0.42; // ±12°
+              Matrix.RotationYToRef(yawJ, rotJitter);
+              const tx = P_mat.m[12]!, ty = P_mat.m[13]!, tz = P_mat.m[14]!;
+              P_mat.setTranslationFromFloats(0, 0, 0);
+              rotJitter.multiplyToRef(P_mat, P_mat);
+              P_mat.setTranslationFromFloats(tx, ty, tz);
+            }
+            P_mat.copyToArray(jitteredMats, i * 16);
+          }
+
           for (const m of subMeshes) {
             m.setEnabled(true);
             m.computeWorldMatrix(true);
             const L = m.getWorldMatrix().multiply(rootInv);
             const Linv = L.clone().invert();
+            const isScooterBody = isScooter && /mat_tw_scooter_body/i.test(m.material?.name ?? "");
+
+            if (isScooterBody && totalCount > 1 && m.material instanceof PBRMaterial) {
+              // Distribute scooters round-robin across 4 realistic Taiwanese commuter paint buckets.
+              // IMPORTANT: Clone & makeGeometryUnique() BEFORE calling thinInstanceSetBuffer() on ANY mesh
+              // so Babylon.js never shares _thinInstanceDataStorage across color buckets!
+              const buckets: number[][] = [[], [], [], []];
+              for (let i = 0; i < totalCount; i++) buckets[i % 4]!.push(i);
+              const baseMat = m.material;
+              const bucketMeshes: (Mesh | null)[] = [m, null, null, null];
+              for (let bi = 1; bi < 4; bi++) {
+                if (buckets[bi]!.length > 0) {
+                  const cl = m.clone(`${m.name}_c${bi}`, m.parent);
+                  if (cl) {
+                    cl.makeGeometryUnique();
+                    bucketMeshes[bi] = cl;
+                  }
+                }
+              }
+              m.setEnabled(false);
+              for (let bi = 0; bi < 4; bi++) {
+                const idxs = buckets[bi]!;
+                const targetM = bucketMeshes[bi];
+                if (idxs.length === 0 || !targetM) continue;
+                targetM.setEnabled(true);
+                const matClone = baseMat.clone(`${baseMat.name}_c${bi}`);
+                if (matClone instanceof PBRMaterial) {
+                  matClone.albedoColor = scooterPalette[bi]!;
+                  targetM.material = matClone;
+                }
+                const thinBuf = new Float32Array(idxs.length * 16);
+                for (let k = 0; k < idxs.length; k++) {
+                  Matrix.FromArrayToRef(jitteredMats, idxs[k]! * 16, P_mat);
+                  L.multiply(P_mat).multiply(Linv).copyToArray(thinBuf, k * 16);
+                }
+                targetM.thinInstanceSetBuffer("matrix", thinBuf, 16, true);
+                targetM.thinInstanceRefreshBoundingInfo(false);
+                targetM.isPickable = false;
+                targetM.checkCollisions = false;
+                this.tuneEmbeddedPbrMaterials([targetM], 1.08);
+                if (!spec.isGroundDecal && opts?.castShadows !== false) {
+                  registerShadowCasterV2(this.scene, targetM);
+                }
+                enableReceiveShadowsV2(targetM);
+                thinMeshCount++;
+              }
+              continue;
+            }
+
             const thinBuf = new Float32Array(totalCount * 16);
             for (let i = 0; i < totalCount; i++) {
-              Matrix.FromArrayToRef(combined, i * 16, P_mat);
+              Matrix.FromArrayToRef(jitteredMats, i * 16, P_mat);
               L.multiply(P_mat).multiply(Linv).copyToArray(thinBuf, i * 16);
             }
             m.thinInstanceSetBuffer("matrix", thinBuf, 16, true);

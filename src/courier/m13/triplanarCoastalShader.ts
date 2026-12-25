@@ -172,9 +172,9 @@ export function buildTriplanarCoastalUniforms(
       clampFinite(overrides?.uBasaltRockAlbedo?.[2], 0.3, 0, 1),
     ] as const),
     uLatticeConcreteAlbedo: Object.freeze([
-      clampFinite(overrides?.uLatticeConcreteAlbedo?.[0], 0.56, 0, 1),
-      clampFinite(overrides?.uLatticeConcreteAlbedo?.[1], 0.57, 0, 1),
-      clampFinite(overrides?.uLatticeConcreteAlbedo?.[2], 0.55, 0, 1),
+      clampFinite(overrides?.uLatticeConcreteAlbedo?.[0], 0.24, 0, 1),
+      clampFinite(overrides?.uLatticeConcreteAlbedo?.[1], 0.25, 0, 1),
+      clampFinite(overrides?.uLatticeConcreteAlbedo?.[2], 0.24, 0, 1),
     ] as const),
     uTriplanarTileScalePerM: clampFinite(overrides?.uTriplanarTileScalePerM, 0.22, 0.01, 4.0),
     uTriplanarSharpness: clampFinite(overrides?.uTriplanarSharpness, 4.5, 1.0, 16.0),
@@ -292,7 +292,9 @@ vec4 evaluateTriplanarCoastalLayers(
   vec3 layer2Basalt = uBasaltRockAlbedo * (0.78 + 0.38 * rockStrata);
   vec3 naturalTerrain = mix(vegetatedBase, layer2Basalt, rockWeight);
 
-  // Layer 3: Taiwanese 護坡格梁 concrete slope-protection lattice near engineered road cuts
+  // Layer 3: Taiwanese 護坡格梁 weathered dark-grey concrete lattice with mossy pockets & <120m distance fade
+  float camDistM = length(worldPos - uCameraWorldPos);
+  float latticeDistFade = 1.0 - smoothstep(75.0, 120.0, camDistM);
   float latticeMask = computeSlopeLatticeMask(
     worldPos,
     upDot,
@@ -301,9 +303,9 @@ vec4 evaluateTriplanarCoastalLayers(
     uLatticeRibHalfWidthM,
     uRoadCutMaxDistM,
     uLatticeSlopeCosRange
-  );
-  vec3 layer3Concrete = uLatticeConcreteAlbedo * (0.90 + 0.16 * macroDetail);
-  vec3 finalAlbedo = mix(naturalTerrain, layer3Concrete, latticeMask);
+  ) * latticeDistFade;
+  vec3 weatheredBeam = mix(uLatticeConcreteAlbedo * (0.84 + 0.20 * macroDetail), uMossSoilAlbedo, 0.22 * moistureMask);
+  vec3 finalAlbedo = mix(naturalTerrain, weatheredBeam, latticeMask);
 
   // Return linear RGB + roughness in alpha (grass/rock/wet-moss/concrete)
   float baseRough = mix(0.86, 0.72, moistureMask);
