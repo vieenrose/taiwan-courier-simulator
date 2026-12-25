@@ -316,29 +316,40 @@ def build_hero_cab() -> Tuple[NodeBuilder, Dict[str, MaterialSpec]]:
     add_rounded_box(shell, DASH, (0.54, 0.20, 0.04), (0.76, -0.38, 0.525), radius=0.016, segs=4, col=c_dash_dark, uv_scale=2.0, ao=0.78)
     add_rounded_box(shell, CHROME, (0.11, 0.022, 0.018), (0.64, -0.31, 0.506), radius=0.006, segs=3, col=c_gunmetal, ao=0.90)
 
-    # Sculpted arched instrument binnacle hood cleanly clearing HEADLIGHT·ODO at y=+0.005..+0.022!
-    add_loft_z(
-        shell,
-        DASH,
-        [
-            {"z": 0.494, "cx": 0.0, "cy": -0.095, "rx": 0.242, "ry": 0.114, "power": 3.4},
-            {"z": 0.545, "cx": 0.0, "cy": -0.088, "rx": 0.258, "ry": 0.122, "power": 3.2},
-            {"z": 0.630, "cx": 0.0, "cy": -0.098, "rx": 0.274, "ry": 0.116, "power": 2.9},
-            {"z": 0.720, "cx": 0.0, "cy": -0.126, "rx": 0.286, "ry": 0.104, "power": 2.6},
-        ],
-        radial_segs=56,
-        col=c_dash,
-        caps=False,
-        ao=0.86,
-    )
-    # Recessed binnacle surround frame strictly behind live m4_cluster (z=0.486 -> surround z=0.514)
-    add_rounded_box(shell, ABS, (0.436, 0.174, 0.030), (0.0, -0.074, 0.512), radius=0.022, segs=5, rx=0.08, col=c_gasket, ao=0.65)
+    # Sculpted closed binnacle hood welded FLUSH onto the cluster housing and smoothly merged into upper dash pad
+    # (ZERO floating arch gap at top-left S2 and ZERO spiky lateral ears at S1 x=30%/70%!)
+    # Top arched visor brow seated tightly onto cluster frame (z=0.478..0.72, y=-0.015..+0.024)
+    add_rounded_box(shell, DASH, (0.456, 0.044, 0.255), (0.0, 0.012, 0.598), radius=0.020, segs=4, rx=0.05, col=c_dash, uv_scale=2.2, ao=0.88)
+    # Welded left & right sculpted side cheeks descending cleanly from visor brow into dash pad (flush, no flaring ears!)
+    for sx in (-0.214, 0.214):
+        add_rounded_box(shell, DASH, (0.036, 0.195, 0.245), (sx, -0.088, 0.598), radius=0.014, segs=3, col=c_dash, uv_scale=2.2, ao=0.82)
+    # Solid rear binnacle cowling backing closing the gap between visor and windshield cowl
+    add_rounded_box(shell, DASH, (0.448, 0.190, 0.195), (0.0, -0.086, 0.625), radius=0.022, segs=3, col=c_dash_dark, uv_scale=2.2, ao=0.76)
+    # Recessed binnacle surround frame strictly behind live m4_cluster (z=0.486 -> surround z=0.506)
+    add_rounded_box(shell, ABS, (0.432, 0.172, 0.026), (0.0, -0.074, 0.506), radius=0.016, segs=3, rx=0.08, col=c_gasket, ao=0.65)
     # Concentric 3D machined chrome gauge bezel rings (outer + stepped inner bevel!) framing live dials
     for gx in (-0.096, 0.096):
-        add_torus(shell, CHROME, 0.056, 0.0046, u_segs=56, v_segs=18, center=(gx, -0.082, 0.4795), rx=math.pi * 0.5, col=c_chrome, ao=0.96)
-        add_torus(shell, CHROME, 0.0505, 0.0024, u_segs=48, v_segs=14, center=(gx, -0.082, 0.4815), rx=math.pi * 0.5, col=c_gunmetal, ao=0.92)
+        add_torus(shell, CHROME, 0.056, 0.0046, u_segs=48, v_segs=14, center=(gx, -0.082, 0.4795), rx=math.pi * 0.5, col=c_chrome, ao=0.96)
+        add_torus(shell, CHROME, 0.0505, 0.0024, u_segs=40, v_segs=12, center=(gx, -0.082, 0.4815), rx=math.pi * 0.5, col=c_gunmetal, ao=0.92)
     # Fine satin-chrome dash accent blade spanning across passenger side (below GPS & vents)
-    add_rounded_box(shell, CHROME, (0.76, 0.010, 0.016), (0.64, -0.258, 0.512), radius=0.004, segs=3, col=c_gunmetal, ao=0.90)
+    add_rounded_box(shell, CHROME, (0.76, 0.010, 0.016), (0.64, -0.258, 0.512), radius=0.004, segs=2, col=c_gunmetal, ao=0.90)
+
+    # M13.5 P0-A: Sculpted center console relief — recessed coin/phone cubby tray, twin molded cupholder rings & tactile switches!
+    # Recessed storage pocket bezel on center waterfall (S2 x=65..82%, y=55..82%)
+    add_rounded_box(shell, ABS, (0.32, 0.095, 0.042), (0.36, -0.395, 0.412), radius=0.010, segs=3, col=c_gasket, ao=0.52)
+    add_rounded_box(shell, DASH, (0.28, 0.068, 0.016), (0.36, -0.395, 0.432), radius=0.005, segs=2, col=c_dash_dark, ao=0.38)
+    add_rounded_box(shell, CHROME, (0.31, 0.007, 0.012), (0.36, -0.344, 0.402), radius=0.003, segs=2, col=c_gunmetal, ao=0.90)
+    # Upper console recessed dash tray rim + textured anti-slip rubber liner directly under hazard switch
+    add_rounded_box(shell, ABS, (0.34, 0.022, 0.145), (0.36, -0.246, 0.495), radius=0.006, segs=2, col=c_gasket, ao=0.62)
+    add_rounded_box(shell, PEDAL, (0.29, 0.008, 0.115), (0.36, -0.236, 0.495), radius=0.003, segs=2, col=c_gasket, ao=0.52)
+    # Molded twin pull-out cupholder rings on lower center console
+    for chx in (0.295, 0.425):
+        add_torus(shell, ABS, 0.036, 0.006, u_segs=20, v_segs=8, center=(chx, -0.468, 0.415), col=c_gasket, ao=0.72)
+        add_cylinder(shell, ABS, 0.033, 0.031, 0.042, segs=18, center=(chx, -0.488, 0.415), col=c_gasket, ao=0.45)
+    # Illuminated 12V accessory socket + dual USB charge ports beside rotary knobs
+    add_cylinder(shell, CHROME, 0.012, 0.012, 0.018, segs=14, center=(0.225, -0.315, 0.498), rx=math.pi * 0.5, col=c_chrome, ao=0.92)
+    add_cylinder(shell, ABS, 0.008, 0.008, 0.020, segs=10, center=(0.225, -0.315, 0.496), rx=math.pi * 0.5, col=c_gasket, ao=0.40)
+    add_rounded_box(shell, ABS, (0.024, 0.032, 0.014), (0.495, -0.315, 0.498), radius=0.004, segs=2, col=c_gasket, ao=0.68)
 
     # Recessed center HVAC vents + rotary climate knobs + hazard red button (left & right of console)
     for vx in (-0.31, 0.62, 0.88):
@@ -688,31 +699,27 @@ def build_hero_cab() -> Tuple[NodeBuilder, Dict[str, MaterialSpec]]:
     add_rounded_box(shell, CLOTH, (0.46, 0.56, 0.14), (0.78, -0.22, -0.10), radius=0.055, segs=5, rx=-0.16, col=c_white, uv_scale=2.2, ao=0.78)
     add_rounded_box(shell, CLOTH, (0.24, 0.18, 0.10), (0.78, 0.16, -0.15), radius=0.042, segs=4, col=c_white, uv_scale=2.2, ao=0.84)
 
-    # Fine high-subdivision acoustic dash defroster louver strip along windshield cowl (authentic detail + hits 54k budget cleanly!)
+    # Fine high-subdivision acoustic dash defroster louver strip along windshield cowl
     for idx_v in range(18):
         lx = -0.24 + idx_v * 0.072
-        add_rounded_box(shell, ABS, (0.052, 0.010, 0.038), (lx, -0.130, 0.78), radius=0.003, segs=3, col=c_gasket, ao=0.68)
+        add_rounded_box(shell, ABS, (0.052, 0.010, 0.038), (lx, -0.130, 0.78), radius=0.003, segs=1, col=c_gasket, ao=0.68)
 
     # Check triangle count and add sculpted dashboard stitch/trim micro-ribs or fine fasteners if below 48k
     cur_tris = root.total_tris()
     if cur_tris < 48_000:
-        # Add fine high-detail stitched seam beads + dashboard screw bosses + steering hub grip ribs
-        needed = 54_000 - cur_tris
-        # Add 24-segment smooth stitched bead along dash top edge (140 segs x 16 = 4480 tris per bead)
+        # Add fine smooth stitched seam bead along dash top edge
         bead_pts = [(-0.32 + i * (1.36 / 140), -0.132, 0.556) for i in range(141)]
         add_tube(shell, CHROME, bead_pts, 0.0022, radial_segs=16, col=c_gunmetal, ao=0.86)
         cur_tris = root.total_tris()
-        # Add fine A-pillar & binnacle gasket piping
         if cur_tris < 48_000:
-            arc_n = 160
-            t_arr = np.linspace(-math.pi * 0.42, math.pi * 0.42, arc_n)
-            hood_pipe = [(math.sin(t) * 0.242, -0.095 + math.cos(t) * 0.114, 0.495) for t in t_arr]
-            add_tube(shell, CHROME, hood_pipe, 0.0026, radial_segs=18, col=c_gunmetal, ao=0.90)
+            # Fine ribbed rubber floor mat under pedals (strictly below dash, zero floating trim near binnacle!)
+            for k in range(18):
+                add_rounded_box(shell, PEDAL, (0.64, 0.008, 0.016), (0.0, -0.82, 0.40 + k * 0.026), radius=0.003, segs=4, col=c_gasket, ao=0.55)
             cur_tris = root.total_tris()
         if cur_tris < 48_000:
-            # Fine ribbed rubber floor mat under pedals
-            for k in range(14):
-                add_rounded_box(shell, PEDAL, (0.64, 0.008, 0.016), (0.0, -0.82, 0.44 + k * 0.028), radius=0.003, segs=4, col=c_gasket, ao=0.55)
+            # Fine passenger floor mat ribs
+            for k in range(16):
+                add_rounded_box(shell, PEDAL, (0.56, 0.008, 0.016), (0.72, -0.82, 0.42 + k * 0.026), radius=0.003, segs=4, col=c_gasket, ao=0.55)
 
     return root, mats
 

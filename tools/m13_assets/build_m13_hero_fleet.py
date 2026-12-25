@@ -360,14 +360,338 @@ def make_shanmao_reefer_material(ao_png: Tuple[bytes, str]) -> MaterialSpec:
     )
 
 
+def make_window_glass_material(name: str, ao_png: Tuple[bytes, str]) -> MaterialSpec:
+    """High-specularity tinted Fresnel automotive glass (IOR 1.52, roughness 0.06, translucent over 3P interior shell!)."""
+    return MaterialSpec(
+        name=name,
+        base_color=(0.11, 0.19, 0.27, 0.68),
+        metallic=0.14,
+        roughness=0.06,
+        alpha_mode="BLEND",
+        double_sided=True,
+        occlusion_img=ao_png,
+        occlusion_strength=0.25,
+    )
+
+
+def make_wheel_rim_material(name: str, hex_col: str, ao_png: Tuple[bytes, str], metallic: float = 0.65, roughness: float = 0.38) -> MaterialSpec:
+    """Readable satin gunmetal-silver or bright silver stamped-steel commercial wheel rim (zero black crush!)."""
+    c = hex_to_linear(hex_col)
+    return MaterialSpec(
+        name=name,
+        base_color=(c[0], c[1], c[2], 1.0),
+        metallic=metallic,
+        roughness=roughness,
+        occlusion_img=ao_png,
+        occlusion_strength=0.65,
+    )
+
+
+def _add_3p_cab_interior_shell(
+    node: NodeBuilder,
+    interior_mat: str,
+    lod: int,
+    z_back: float,
+    z_front: float,
+    half_w: float,
+    cab_cy: float,
+    glass_mat: str,
+) -> None:
+    """~600-tri dark 3P cab interior shell visible through translucent Fresnel automotive glass:
+    dual contoured seats with headrests, LHD steering wheel + column, sculpted dash cowl & rear bulkhead."""
+    if lod > 1:
+        return
+    seat_col = hex_to_linear("#262D38")
+    dash_col = hex_to_linear("#1E242E")
+    head_col = hex_to_linear("#343D4B")
+    z_mid = (z_back + z_front) * 0.50
+    # Dark interior cab tub (rear bulkhead, floor, lower side trim, dark headliner)
+    add_box(node, interior_mat, (half_w * 1.66, 1.18, 0.06), (0.0, cab_cy + 0.08, z_back + 0.14), col=dash_col, ao=0.55)
+    add_box(node, interior_mat, (half_w * 1.68, 0.06, (z_front - z_back) * 0.78), (0.0, cab_cy + 0.72, z_mid), col=head_col, ao=0.65)
+    # Sculpted dashboard cowl + instrument binnacle visible through windshield
+    add_box(node, interior_mat, (half_w * 1.64, 0.28, 0.42), (0.0, cab_cy + 0.02, z_front - 0.36), col=dash_col, ao=0.62)
+    add_box(node, interior_mat, (0.44, 0.14, 0.24), (-half_w * 0.44, cab_cy + 0.18, z_front - 0.38), col=head_col, ao=0.68)
+    # LHD tilted steering wheel + column silhouette visible cleanly from front 3/4 view!
+    sw_x = -half_w * 0.44
+    add_cylinder(node, interior_mat, 0.036, 0.044, 0.34, segs=10, center=(sw_x, cab_cy + 0.12, z_front - 0.50), rx=math.pi * 0.5 + 0.32, col=dash_col, ao=0.64)
+    add_torus(node, interior_mat, 0.18, 0.020, u_segs=18 if lod == 0 else 10, v_segs=6, center=(sw_x, cab_cy + 0.20, z_front - 0.62), rx=math.pi * 0.5 + 0.32, col=head_col, ao=0.72)
+    # Dual commercial bucket seats + headrests + backrests (clearly silhouetted through windshield & side glass!)
+    for sx in (-half_w * 0.44, half_w * 0.44):
+        add_box(node, interior_mat, (0.46, 0.12, 0.44), (sx, cab_cy - 0.18, z_back + 0.46), col=seat_col, ao=0.58)
+        add_box(node, interior_mat, (0.44, 0.56, 0.12), (sx, cab_cy + 0.14, z_back + 0.28), rx=-0.16, col=seat_col, ao=0.66)
+        add_box(node, interior_mat, (0.22, 0.18, 0.09), (sx, cab_cy + 0.50, z_back + 0.24), rx=-0.08, col=head_col, ao=0.72)
+    # Subtle rear-view mirror hanging inside windshield top center
+    add_box(node, interior_mat, (0.20, 0.06, 0.03), (0.0, cab_cy + 0.58, z_front - 0.28), col=dash_col, ao=0.70)
+    _ = glass_mat
+
+
+def _add_parabolic_headlamp_pair(
+    node: NodeBuilder,
+    chassis_mat: str,
+    lights_mat: str,
+    glass_mat: str,
+    lod: int,
+    half_w: float,
+    hy: float,
+    z_front: float,
+    segs: int,
+    rad: int,
+    tube_s: int,
+) -> None:
+    """Multi-chamber parabolic headlamp reflector bowls with sculpted chrome bezel, bright halogen projectors & amber corner signal."""
+    dark = hex_to_linear("#141920")
+    chrome = hex_to_linear("#EDF2F7")
+    lamp_w = hex_to_linear("#FFFBE6")
+    amber = hex_to_linear("#F59E0B")
+    for sx in (-1.0, 1.0):
+        hx = sx * half_w * 0.74
+        if lod <= 1:
+            # Deep dark housing bucket + crisp outer chrome trim frame
+            add_rounded_box(node, chassis_mat, (0.35, 0.21, 0.068), (hx, hy, z_front - 0.016), radius=0.018, segs=max(1, segs - 1), col=dark, ao=0.58)
+            add_box(node, chassis_mat, (0.34, 0.018, 0.022), (hx, hy + 0.095, z_front + 0.012), col=chrome, ao=0.96)
+            add_box(node, chassis_mat, (0.34, 0.018, 0.022), (hx, hy - 0.095, z_front + 0.012), col=chrome, ao=0.92)
+            # Multi-chamber bright polished chrome parabolic reflector bowls (main beam + high beam, fully visible!)
+            add_lathe(
+                node,
+                lights_mat,
+                [(0.014, -0.022), (0.040, -0.014), (0.064, 0.002), (0.072, 0.016)],
+                segs=max(10, rad // 2),
+                center=(sx * half_w * 0.64, hy, z_front + 0.010),
+                rx=math.pi * 0.5,
+                col=chrome,
+                ao=0.98,
+            )
+            add_lathe(
+                node,
+                lights_mat,
+                [(0.010, -0.018), (0.030, -0.010), (0.048, 0.002), (0.054, 0.014)],
+                segs=max(10, rad // 2),
+                center=(sx * half_w * 0.78, hy, z_front + 0.010),
+                rx=math.pi * 0.5,
+                col=chrome,
+                ao=0.98,
+            )
+            # Glowing inner projector halogen bulb cores + crisp amber corner turn-signal prism!
+            add_cylinder(node, lights_mat, 0.028, 0.022, 0.026, segs=max(8, tube_s), center=(sx * half_w * 0.64, hy, z_front + 0.014), rx=math.pi * 0.5, col=lamp_w, ao=1.0)
+            add_cylinder(node, lights_mat, 0.020, 0.016, 0.022, segs=max(8, tube_s), center=(sx * half_w * 0.78, hy, z_front + 0.014), rx=math.pi * 0.5, col=lamp_w, ao=1.0)
+            add_rounded_box(node, lights_mat, (0.070, 0.155, 0.036), (sx * half_w * 0.895, hy, z_front + 0.012), radius=0.012, segs=1, col=amber, ao=0.98)
+            void_glass = glass_mat
+            _ = void_glass
+        else:
+            add_box(node, lights_mat, (0.28, 0.16, 0.05), (hx, hy, z_front + 0.006), col=lamp_w, ao=0.96)
+
+
+def _add_3d_windshield_wipers(
+    node: NodeBuilder,
+    chassis_mat: str,
+    lod: int,
+    base_y: float,
+    z_glass: float,
+    rx_glass: float,
+    span_w: float,
+) -> None:
+    """Crisp 3D twin commercial windshield wipers proud in front of glass with pivot caps & rubber blades."""
+    if lod > 1:
+        return
+    dark = hex_to_linear("#14181F")
+    steel = hex_to_linear("#262D38")
+    for wx in (-span_w * 0.34, span_w * 0.12):
+        # Pivot shaft cap at cowl base
+        add_cylinder(node, chassis_mat, 0.018, 0.014, 0.036, segs=8, center=(wx, base_y, z_glass + 0.012), rx=math.pi * 0.5 + rx_glass, col=dark, ao=0.72)
+        # Articulated metal arm angled up onto windshield glass
+        arm_dx = span_w * 0.26
+        arm_dy = 0.085
+        arm_dz = arm_dy * math.tan(rx_glass) + 0.024
+        add_tube(
+            node,
+            chassis_mat,
+            [(wx, base_y + 0.008, z_glass + 0.026), (wx + arm_dx * 0.55, base_y + arm_dy * 0.65, z_glass + arm_dz), (wx + arm_dx, base_y + arm_dy, z_glass + arm_dz - 0.004)],
+            0.0085,
+            radial_segs=6,
+            col=steel,
+            ao=0.78,
+        )
+        # Long rubber wiper blade squeegee resting crisply across lower windshield
+        add_box(node, chassis_mat, (span_w * 0.34, 0.018, 0.022), (wx + arm_dx + span_w * 0.06, base_y + arm_dy + 0.012, z_glass + arm_dz - 0.002), rx=rx_glass, rz=0.14, col=dark, ao=0.70)
+
+
+def _add_recessed_door_handle(
+    node: NodeBuilder,
+    chassis_mat: str,
+    sx: float,
+    x_surf: float,
+    hy: float,
+    hz: float,
+    lod: int,
+) -> None:
+    """Recessed door-handle cavity with dark pocket surround + proud sculpted pull bar + keyhole boss."""
+    dark = hex_to_linear("#12161C")
+    handle_col = hex_to_linear("#2E3744")
+    chrome = hex_to_linear("#C4CDD6")
+    if lod <= 1:
+        # Molded recessed handle surround pocket frame
+        add_rounded_box(node, chassis_mat, (0.018, 0.095, 0.195), (x_surf + sx * 0.003, hy, hz), radius=0.008, segs=1, col=dark, ao=0.45)
+        # Sculpted horizontal pull grip bar proud of recess with twin end-posts
+        add_rounded_box(node, chassis_mat, (0.024, 0.028, 0.145), (x_surf + sx * 0.018, hy + 0.014, hz), radius=0.008, segs=1, col=handle_col, ao=0.82)
+        for dz in (-0.065, 0.065):
+            add_box(node, chassis_mat, (0.020, 0.024, 0.022), (x_surf + sx * 0.008, hy + 0.014, hz + dz), col=handle_col, ao=0.72)
+        # Small silver lock cylinder below grip
+        add_cylinder(node, chassis_mat, 0.011, 0.011, 0.012, segs=8, center=(x_surf + sx * 0.010, hy - 0.024, hz - 0.055), rz=math.pi * 0.5, col=chrome, ao=0.90)
+    else:
+        add_box(node, chassis_mat, (0.020, 0.042, 0.14), (x_surf + sx * 0.010, hy, hz), col=dark, ao=0.68)
+
+
 # ---------------------------------------------------------------------------
-# Shared Commercial Cab-Forward & Undercarriage Builder (T2A / T2B / T1)
+# Dedicated Semi-Bonnet T1 發財車 Light Pickup Cab (Veryca / Delica class — ZERO 3.5t COE clone!)
+# ---------------------------------------------------------------------------
+def _add_t1_veryca_cab_aa(
+    node: NodeBuilder,
+    cab_mat: str,
+    chassis_mat: str,
+    lights_mat: str,
+    glass_mat: str,
+    lod: int,
+    cab_col: Tuple[float, float, float],
+    stripe_col: Tuple[float, float, float],
+) -> None:
+    """Authentic Taiwanese 1.2-1.5L semi-bonnet 發財車 light pickup cab:
+    - Stepped short protruding nose hood (z=1.74..2.18) ahead of strongly raked windshield!
+    - Compact lower roofline (y=1.82m) with ZERO 3.5t amber roof clearance lights!
+    - Real translucent Fresnel glazing over a dark 3P interior shell (seats + steering wheel + dash)!
+    - 3D twin wipers, recessed door-handle cavities, parabolic headlamps, lower bumper intake + BLD-7712 plate!"""
+    cfg = LOD_CFG[lod]
+    segs = cfg["segs"]
+    rad = cfg["rad"]
+    tube_s = cfg["tube"]
+    dark = hex_to_linear("#192028")
+    charcoal = hex_to_linear("#262E38")
+    chrome = hex_to_linear("#CFD8E2")
+    lamp_w = hex_to_linear("#FFF6D8")
+
+    z_back = 0.50
+    z_cowl = 1.72
+    z_nose = 2.16
+    half_w = 0.78
+    cab_cy = 1.08
+
+    # 1. Lower cab body & distinct stepped short semi-bonnet nose hood (y=0.58..1.20, z=0.50..2.16)!
+    lower_sections = [
+        {"z": z_back, "cy": 0.90, "rx": half_w, "ry": 0.34, "power": 7.0},
+        {"z": z_cowl, "cy": 0.91, "rx": half_w, "ry": 0.35, "power": 6.8},
+        {"z": z_cowl + 0.22, "cy": 0.87, "rx": half_w - 0.02, "ry": 0.31, "power": 6.4},
+        {"z": z_nose - 0.06, "cy": 0.81, "rx": half_w - 0.04, "ry": 0.25, "power": 6.2},
+        {"z": z_nose, "cy": 0.78, "rx": half_w - 0.06, "ry": 0.22, "power": 5.8},
+    ]
+    add_loft_z(node, cab_mat, lower_sections, radial_segs=rad, col=cab_col, ao=0.86)
+
+    # 2. Compact upper greenhouse pillars & lower roof cap (y=1.22..1.84, raked front A-pillars, NO roof clearance lights!)
+    # Rear cab back wall (solid behind seats)
+    add_rounded_box(node, cab_mat, (half_w * 1.94, 0.64, 0.14), (0.0, 1.50, z_back + 0.07), radius=0.022, segs=max(1, segs - 1), col=cab_col, ao=0.88)
+    # Compact contoured roof panel (clean, ZERO 3.5t amber marker lamps!)
+    add_rounded_box(node, cab_mat, (half_w * 1.84, 0.085, 0.96), (0.0, 1.82, 0.98), radius=0.026, segs=max(1, segs - 1), col=cab_col, ao=0.95)
+    # Swept raked A-pillars & vertical B-pillars framing real open glazing!
+    for sx in (-1.0, 1.0):
+        px = sx * (half_w - 0.04)
+        add_tube(node, cab_mat, [(px, 1.18, z_cowl + 0.02), (px * 0.96, 1.80, 1.40)], 0.044, radial_segs=max(8, tube_s), col=cab_col, ao=0.86)
+        add_box(node, cab_mat, (0.09, 0.64, 0.12), (px, 1.50, z_back + 0.12), col=cab_col, ao=0.84)
+        # Upper roof drip rail
+        add_box(node, cab_mat, (0.07, 0.07, 0.88), (px * 0.96, 1.78, 0.98), col=cab_col, ao=0.90)
+        # Crisp black door shut lines
+        add_box(node, chassis_mat, (0.012, 0.92, 0.012), (sx * (half_w + 0.004), 0.98, z_back + 0.16), col=dark, ao=0.62)
+        add_box(node, chassis_mat, (0.012, 0.70, 0.012), (sx * (half_w + 0.004), 0.94, z_cowl - 0.04), col=dark, ao=0.62)
+
+    # 3. 3P Cab Interior Shell visible right through the Fresnel tinted glazing!
+    _add_3p_cab_interior_shell(node, chassis_mat, lod, z_back, z_cowl + 0.06, half_w, cab_cy, glass_mat)
+
+    # 4. Strongly raked translucent Fresnel windshield + EPDM rubber gasket + 3D twin wipers!
+    # Windshield spans from cowl (y=1.22, z=1.70) to roof header (y=1.78, z=1.40) -> angle ~ -0.49 rad!
+    ws_y = 1.50
+    ws_z = 1.55
+    ws_rx = -0.49
+    # Molded rubber top/bottom/side windshield gasket frame
+    add_box(node, chassis_mat, (half_w * 1.82, 0.042, 0.042), (0.0, 1.77, 1.41), rx=ws_rx, col=dark, ao=0.70)
+    add_box(node, chassis_mat, (half_w * 1.86, 0.042, 0.042), (0.0, 1.22, 1.71), rx=ws_rx, col=dark, ao=0.70)
+    # Translucent high-specularity Fresnel windshield glass quad
+    add_quad(
+        node,
+        glass_mat,
+        [
+            (half_w - 0.07, 1.23, 1.70),
+            (-(half_w - 0.07), 1.23, 1.70),
+            (-(half_w - 0.10), 1.77, 1.41),
+            (half_w - 0.10, 1.77, 1.41),
+        ],
+        (0.0, 0.47, 0.88),
+        [(0, 1), (1, 1), (1, 0), (0, 0)],
+        col=(1.0, 1.0, 1.0),
+        ao=1.0,
+    )
+    _add_3d_windshield_wipers(node, chassis_mat, lod, 1.25, 1.71, ws_rx, half_w * 1.65)
+
+    # Translucent Fresnel side door windows + gaskets + recessed door handles + compact Veryca side mirrors!
+    for sx in (-1.0, 1.0):
+        # Side window rubber trim bar & translucent trapezoidal glass pane
+        wx = sx * (half_w - 0.02)
+        add_box(node, chassis_mat, (0.036, 0.032, 1.05), (wx, 1.23, 1.12), col=dark, ao=0.72)
+        if sx > 0:
+            pts_sw = [(wx, 1.24, 0.62), (wx, 1.24, 1.64), (wx * 0.96, 1.75, 1.38), (wx * 0.96, 1.75, 0.62)]
+        else:
+            pts_sw = [(wx, 1.24, 1.64), (wx, 1.24, 0.62), (wx * 0.96, 1.75, 0.62), (wx * 0.96, 1.75, 1.38)]
+        add_quad(node, glass_mat, pts_sw, (sx, 0.08, 0.0), [(0, 1), (1, 1), (1, 0), (0, 0)], col=(1.0, 1.0, 1.0), ao=1.0)
+        # Recessed door-handle cavity
+        _add_recessed_door_handle(node, chassis_mat, sx, sx * half_w, 1.02, 0.80, lod)
+        # Wheel-arch cutout flare (clean 5-lug 14" wheel clearance!)
+        if lod <= 1:
+            add_torus(node, chassis_mat, 0.355, 0.040, u_segs=max(14, rad), v_segs=max(6, tube_s // 2), center=(sx * (half_w - 0.03), 0.305, 1.28), rz=math.pi * 0.5, a0=-math.pi * 0.52, a1=math.pi * 0.52, col=dark, ao=0.68)
+            # Compact stalk-mounted passenger/light-truck wing mirrors (distinct from 3.5t C-brackets!)
+            add_tube(node, chassis_mat, [(sx * (half_w - 0.01), 1.24, 1.48), (sx * (half_w + 0.14), 1.28, 1.50)], 0.012, radial_segs=max(6, tube_s // 2), col=dark, ao=0.78)
+            add_rounded_box(node, chassis_mat, (0.068, 0.21, 0.115), (sx * (half_w + 0.16), 1.34, 1.50), radius=0.018, segs=max(1, segs - 1), col=dark, ao=0.82)
+        else:
+            add_box(node, chassis_mat, (0.064, 0.20, 0.11), (sx * (half_w + 0.15), 1.34, 1.50), col=dark, ao=0.82)
+
+    # 5. Stepped nose hood shut crease + subtle silver hood stripe + compact Veryca radiator grille!
+    add_box(node, cab_mat, (half_w * 1.32, 0.06, 0.020), (0.0, 1.02, z_nose - 0.04), col=stripe_col, ao=0.92)
+    hy = 0.84
+    bumper_y = 0.52
+    add_box(node, chassis_mat, (half_w * 0.96, 0.21, 0.056), (0.0, hy, z_nose - 0.015), col=dark, ao=0.52)
+    n_louvers = 3 if lod <= 1 else 2
+    for k in range(n_louvers):
+        t = (k / max(1, n_louvers - 1)) * 2.0 - 1.0
+        add_box(node, chassis_mat, (half_w * 0.88, 0.018, 0.026), (0.0, hy + t * 0.068, z_nose + 0.014), col=chrome, ao=0.92)
+
+    # 6. Multi-chamber parabolic headlamp reflector bowls behind glossy clear lens!
+    _add_parabolic_headlamp_pair(node, chassis_mat, lights_mat, glass_mat, lod, half_w, hy, z_nose - 0.01, segs, rad, tube_s)
+
+    # 7. Contoured Front Bumper with dark lower air-dam intake + fog recesses + BLD-7712 front plate!
+    if lod <= 1:
+        add_rounded_box(node, chassis_mat, (half_w * 2.04, 0.22, 0.24), (0.0, bumper_y, z_nose + 0.02), radius=0.028, segs=max(1, segs - 1), col=charcoal, ao=0.72)
+        # Recessed lower central air-dam intake slot
+        add_box(node, chassis_mat, (half_w * 1.18, 0.088, 0.06), (0.0, bumper_y - 0.055, z_nose + 0.12), col=dark, ao=0.45)
+        for sx in (-half_w * 0.72, half_w * 0.72):
+            add_rounded_box(node, lights_mat, (0.11, 0.062, 0.032), (sx, bumper_y - 0.02, z_nose + 0.128), radius=0.010, segs=1, col=lamp_w, ao=0.96)
+    else:
+        add_box(node, chassis_mat, (half_w * 2.02, 0.22, 0.22), (0.0, bumper_y, z_nose + 0.02), col=charcoal, ao=0.70)
+    pw, ph, pz_p = 0.195, 0.086, z_nose + 0.148
+    add_quad(
+        node,
+        "mat_fleet_front_plate",
+        [(pw, bumper_y + 0.01 - ph, pz_p), (-pw, bumper_y + 0.01 - ph, pz_p), (-pw, bumper_y + 0.01 + ph, pz_p), (pw, bumper_y + 0.01 + ph, pz_p)],
+        (0, 0, 1),
+        [(0.01, 0.99), (0.99, 0.99), (0.99, 0.01), (0.01, 0.01)],
+        col=(1.0, 1.0, 1.0),
+        ao=0.98,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Shared Commercial 3.5t Cab-Forward Builder (T2A / T2B)
 # ---------------------------------------------------------------------------
 def _add_commercial_cab_aa(
     node: NodeBuilder,
     cab_mat: str,
     chassis_mat: str,
     lights_mat: str,
+    glass_mat: str,
     lod: int,
     cab_col: Tuple[float, float, float],
     stripe_col: Tuple[float, float, float],
@@ -383,50 +707,69 @@ def _add_commercial_cab_aa(
     dark = hex_to_linear("#1B212A")
     charcoal = hex_to_linear("#29313C")
     chrome = hex_to_linear("#CBD5E1")
-    glass_dark = hex_to_linear("#162230")
     amber = hex_to_linear("#F59E0B")
     lamp_w = hex_to_linear("#FFF6D8")
 
-    # Crisp Isuzu Elf / Fuso Canter / CMC Veryca commercial cab-over shell (sharp 2-4 cm chamfers, zero puffy marshmallow rounding!)
+    # Crisp 3.5t commercial cab-over lower body + open greenhouse pillars (so translucent Fresnel glazing shows real 3P interior!)
     z_span = z_front - z_back
     cab_cy = cab_top_y - 0.84
-    sections = [
-        {"z": z_back, "cy": cab_cy, "rx": half_w, "ry": 0.84, "power": 8.0},
-        {"z": z_back + z_span * 0.10, "cy": cab_cy, "rx": half_w + 0.005, "ry": 0.85, "power": 7.5},
-        {"z": z_back + z_span * 0.74, "cy": cab_cy - 0.01, "rx": half_w, "ry": 0.84, "power": 7.2},
-        {"z": z_back + z_span * 0.90, "cy": cab_cy - 0.05, "rx": half_w - 0.025, "ry": 0.79, "power": 6.8},
-        {"z": z_back + z_span * 0.96, "cy": cab_cy - 0.38, "rx": half_w - 0.025, "ry": 0.48, "power": 7.0},
-        {"z": z_front, "cy": cab_cy - 0.44, "rx": half_w - 0.045, "ry": 0.42, "power": 6.8},
+    # Lower cab waist shell (y = cab_cy-0.84 .. cab_cy+0.12)
+    lower_sections = [
+        {"z": z_back, "cy": cab_cy - 0.36, "rx": half_w, "ry": 0.48, "power": 8.0},
+        {"z": z_back + z_span * 0.10, "cy": cab_cy - 0.36, "rx": half_w + 0.005, "ry": 0.48, "power": 7.5},
+        {"z": z_back + z_span * 0.86, "cy": cab_cy - 0.36, "rx": half_w, "ry": 0.48, "power": 7.2},
+        {"z": z_front - 0.06, "cy": cab_cy - 0.38, "rx": half_w - 0.025, "ry": 0.46, "power": 7.0},
+        {"z": z_front, "cy": cab_cy - 0.41, "rx": half_w - 0.045, "ry": 0.42, "power": 6.8},
     ]
-    add_loft_z(node, cab_mat, sections, radial_segs=rad, col=cab_col, ao=0.88)
+    add_loft_z(node, cab_mat, lower_sections, radial_segs=rad, col=cab_col, ao=0.88)
 
-    # Crisply chamfered roof cap + wind deflector brow + amber roof clearance markers
+    # Rear cab wall + upper A/B-pillars + roof cap enclosing the 3P interior shell!
+    add_rounded_box(node, cab_mat, (half_w * 1.98, 0.78, 0.16), (0.0, cab_cy + 0.44, z_back + 0.08), radius=0.022, segs=max(1, segs - 1), col=cab_col, ao=0.88)
+    for sx in (-1.0, 1.0):
+        px = sx * (half_w - 0.045)
+        add_tube(node, cab_mat, [(px, cab_cy + 0.08, z_front - 0.06), (px * 0.98, cab_top_y - 0.02, z_front - 0.22)], 0.056, radial_segs=max(8, tube_s), col=cab_col, ao=0.86)
+        add_box(node, cab_mat, (0.10, 0.74, 0.16), (px, cab_cy + 0.44, z_back + 0.16), col=cab_col, ao=0.86)
+        add_box(node, cab_mat, (0.09, 0.10, z_span * 0.84), (px * 0.98, cab_top_y - 0.05, (z_back + z_front) * 0.48), col=cab_col, ao=0.90)
+
+    # Crisply chamfered roof cap + wind deflector brow + 3.5t amber roof clearance markers
     if lod <= 1:
-        add_rounded_box(node, cab_mat, (half_w * 1.82, 0.10, z_span * 0.84), (0, cab_top_y, (z_back + z_front) * 0.48), radius=0.024, segs=max(1, segs - 1), col=cab_col, ao=0.95)
+        add_rounded_box(node, cab_mat, (half_w * 1.94, 0.11, z_span * 0.88), (0, cab_top_y, (z_back + z_front) * 0.47), radius=0.024, segs=max(1, segs - 1), col=cab_col, ao=0.95)
         add_rounded_box(node, chassis_mat, (half_w * 1.66, 0.044, 0.14), (0, cab_top_y + 0.045, z_front - 0.34), radius=0.012, segs=max(1, segs - 2), col=charcoal, ao=0.86)
         for sx in (-half_w * 0.62, half_w * 0.62):
             add_rounded_box(node, lights_mat, (0.12, 0.040, 0.050), (sx, cab_top_y + 0.055, z_front - 0.29), radius=0.008, segs=max(1, segs - 2), col=amber, ao=0.96)
     else:
-        add_box(node, cab_mat, (half_w * 1.78, 0.09, z_span * 0.82), (0, cab_top_y, (z_back + z_front) * 0.48), col=cab_col, ao=0.95)
+        add_box(node, cab_mat, (half_w * 1.90, 0.10, z_span * 0.86), (0, cab_top_y, (z_back + z_front) * 0.47), col=cab_col, ao=0.95)
 
     # Accent stripe across cab brow & crisp black door shut-line creases
     add_box(node, cab_mat, (half_w * 1.56, 0.13, 0.022), (0, cab_cy - 0.09, z_front + 0.006), col=stripe_col, ao=0.92)
     for sx in (-1.0, 1.0):
         add_box(node, chassis_mat, (0.014, 1.32, 0.014), (sx * (half_w + 0.004), cab_cy - 0.02, z_back + 0.16), col=dark, ao=0.65)
-        add_box(node, chassis_mat, (0.014, 1.10, 0.014), (sx * (half_w + 0.004), cab_cy - 0.12, z_front - 0.24), col=dark, ao=0.65)
+        add_box(node, chassis_mat, (0.014, 1.02, 0.014), (sx * (half_w + 0.004), cab_cy - 0.16, z_front - 0.22), col=dark, ao=0.65)
 
-    # Raked curved Fresnel-tinted automotive windshield + black EPDM rubber gasket + crisp twin wiper blades
-    if lod <= 1:
-        add_rounded_box(node, chassis_mat, (half_w * 1.76, 0.69, 0.09), (0, cab_cy + 0.41, z_front - 0.115), radius=0.018, segs=max(1, segs - 1), rx=-0.20, col=dark, ao=0.72)
-        add_rounded_box(node, lights_mat, (half_w * 1.62, 0.58, 0.105), (0, cab_cy + 0.41, z_front - 0.102), radius=0.014, segs=max(1, segs - 1), rx=-0.20, col=hex_to_linear("#1E3246"), ao=0.92)
-        for wx in (-0.46, 0.14):
-            add_rounded_box(node, chassis_mat, (0.48, 0.022, 0.024), (wx + 0.18, cab_cy + 0.14, z_front - 0.014), radius=0.005, segs=1, rz=0.14, col=dark, ao=0.75)
-            add_cylinder(node, chassis_mat, 0.016, 0.016, 0.026, segs=8, center=(wx - 0.06, cab_cy + 0.10, z_front - 0.018), rx=math.pi * 0.5, col=dark, ao=0.70)
-    else:
-        add_box(node, lights_mat, (half_w * 1.64, 0.58, 0.105), (0, cab_cy + 0.41, z_front - 0.104), rx=-0.20, col=hex_to_linear("#1E3246"), ao=0.92)
+    # 3P Cab Interior Shell visible through translucent Fresnel glazing!
+    _add_3p_cab_interior_shell(node, chassis_mat, lod, z_back, z_front, half_w, cab_cy, glass_mat)
+
+    # Raked translucent Fresnel automotive windshield + black EPDM rubber gasket + 3D twin wiper blades!
+    ws_rx = -0.22
+    add_box(node, chassis_mat, (half_w * 1.88, 0.048, 0.048), (0.0, cab_cy + 0.74, z_front - 0.19), rx=ws_rx, col=dark, ao=0.70)
+    add_box(node, chassis_mat, (half_w * 1.90, 0.048, 0.048), (0.0, cab_cy + 0.11, z_front - 0.05), rx=ws_rx, col=dark, ao=0.70)
+    add_quad(
+        node,
+        glass_mat,
+        [
+            (half_w - 0.08, cab_cy + 0.12, z_front - 0.05),
+            (-(half_w - 0.08), cab_cy + 0.12, z_front - 0.05),
+            (-(half_w - 0.09), cab_cy + 0.74, z_front - 0.19),
+            (half_w - 0.09, cab_cy + 0.74, z_front - 0.19),
+        ],
+        (0.0, 0.22, 0.975),
+        [(0, 1), (1, 1), (1, 0), (0, 0)],
+        col=(1.0, 1.0, 1.0),
+        ao=1.0,
+    )
+    _add_3d_windshield_wipers(node, chassis_mat, lod, cab_cy + 0.14, z_front - 0.04, ws_rx, half_w * 1.65)
 
     # 3D Louvered Commercial Radiator Grille (recessed dark cavity + 5 sculpted chrome/charcoal louvers!)
-    # Keep grille/headlamps cleanly above the front bumper even on compact lower-cab T1 pickup!
     hy = max(0.84, cab_cy - 0.48)
     bumper_y = min(0.58, hy - 0.28)
     add_box(node, chassis_mat, (half_w * 1.08, 0.28, 0.070), (0, hy, z_front - 0.012), col=dark, ao=0.52)
@@ -435,24 +778,22 @@ def _add_commercial_cab_aa(
         t = (k / max(1, n_louvers - 1)) * 2.0 - 1.0
         add_box(node, chassis_mat, (half_w * 1.00, 0.020, 0.032), (0, hy + t * 0.095, z_front + 0.024), col=chrome, ao=0.92)
 
-    # Recessed Multi-Reflector Headlamp Housings + Chrome Bowls + Amber Turn Corners
-    for sx in (-1.0, 1.0):
-        hx = sx * half_w * 0.75
-        if lod <= 1:
-            add_rounded_box(node, chassis_mat, (0.33, 0.20, 0.076), (hx, hy, z_front - 0.022), radius=0.024, segs=max(1, segs - 1), col=dark, ao=0.58)
-            add_torus(node, chassis_mat, 0.044, 0.007, u_segs=rad // 2, v_segs=max(6, tube_s // 2), center=(sx * half_w * 0.65, hy, z_front + 0.010), rx=math.pi * 0.5, col=chrome, ao=0.95)
-            add_torus(node, chassis_mat, 0.032, 0.006, u_segs=rad // 2, v_segs=max(6, tube_s // 2), center=(sx * half_w * 0.78, hy, z_front + 0.010), rx=math.pi * 0.5, col=chrome, ao=0.95)
-            add_rounded_box(node, lights_mat, (0.15, 0.11, 0.028), (sx * half_w * 0.70, hy, z_front + 0.014), radius=0.015, segs=max(1, segs - 2), col=lamp_w, ao=0.98)
-            add_rounded_box(node, lights_mat, (0.072, 0.13, 0.030), (sx * half_w * 0.88, hy, z_front + 0.008), radius=0.012, segs=max(1, segs - 2), col=amber, ao=0.96)
-        else:
-            add_box(node, lights_mat, (0.28, 0.16, 0.05), (hx, hy, z_front + 0.006), col=lamp_w, ao=0.96)
+    # Recessed Multi-Chamber Parabolic Headlamp Reflector Bowls behind Glossy Translucent Lens Covers!
+    _add_parabolic_headlamp_pair(node, chassis_mat, lights_mat, glass_mat, lod, half_w, hy, z_front, segs, rad, tube_s)
 
-        # Flush side cab windows, door handles, steps, wheel-arch flares & 3-piece tubular commercial wing mirrors!
+    for sx in (-1.0, 1.0):
+        # Translucent Fresnel side door windows + EPDM gaskets + recessed door handles + tubular mirrors!
         z_mid = (z_back + z_front) * 0.50
+        wx = sx * (half_w - 0.02)
+        add_box(node, chassis_mat, (0.040, 0.036, z_span * 0.72), (wx, cab_cy + 0.12, z_mid), col=dark, ao=0.72)
+        if sx > 0:
+            pts_sw = [(wx, cab_cy + 0.13, z_back + 0.24), (wx, cab_cy + 0.13, z_front - 0.12), (wx * 0.98, cab_cy + 0.72, z_front - 0.24), (wx * 0.98, cab_cy + 0.72, z_back + 0.24)]
+        else:
+            pts_sw = [(wx, cab_cy + 0.13, z_front - 0.12), (wx, cab_cy + 0.13, z_back + 0.24), (wx * 0.98, cab_cy + 0.72, z_back + 0.24), (wx * 0.98, cab_cy + 0.72, z_front - 0.24)]
+        add_quad(node, glass_mat, pts_sw, (sx, 0.04, 0.0), [(0, 1), (1, 1), (1, 0), (0, 0)], col=(1.0, 1.0, 1.0), ao=1.0)
+        # Recessed door-handle cavity
+        _add_recessed_door_handle(node, chassis_mat, sx, sx * half_w, cab_cy - 0.06, z_back + 0.36, lod)
         if lod <= 1:
-            add_rounded_box(node, chassis_mat, (0.068, 0.60, z_span * 0.52), (sx * (half_w - 0.012), cab_cy + 0.39, z_mid), radius=0.016, segs=max(1, segs - 1), rz=-sx * 0.06, col=dark, ao=0.72)
-            add_rounded_box(node, lights_mat, (0.078, 0.51, z_span * 0.45), (sx * (half_w - 0.004), cab_cy + 0.39, z_mid), radius=0.014, segs=max(1, segs - 1), rz=-sx * 0.06, col=glass_dark, ao=0.90)
-            add_rounded_box(node, chassis_mat, (0.04, 0.052, 0.16), (sx * (half_w + 0.015), cab_cy - 0.06, z_back + 0.36), radius=0.010, segs=1, col=dark, ao=0.78)
             add_rounded_box(node, chassis_mat, (0.09, 0.10, 0.44), (sx * (half_w - 0.02), 0.60, z_mid), radius=0.018, segs=max(1, segs - 2), col=charcoal, ao=0.62)
             # Sculpted wheel arch flare
             add_torus(node, chassis_mat, 0.43, 0.052, u_segs=max(14, rad), v_segs=max(6, tube_s // 2), center=(sx * (half_w - 0.04), 0.37, z_mid + 0.04), rz=math.pi * 0.5, a0=-math.pi * 0.52, a1=math.pi * 0.52, col=dark, ao=0.68)
@@ -473,7 +814,6 @@ def _add_commercial_cab_aa(
             )
             add_rounded_box(node, chassis_mat, (0.082, 0.35, 0.155), (sx * (half_w + 0.24), cab_cy + 0.37, z_front - 0.34), radius=0.024, segs=max(1, segs - 1), col=dark, ao=0.82)
         else:
-            add_box(node, lights_mat, (0.050, 0.52, z_span * 0.46), (sx * (half_w - 0.028), cab_cy + 0.38, z_mid), rz=-sx * 0.07, col=glass_dark, ao=0.90)
             add_box(node, chassis_mat, (0.080, 0.34, 0.150), (sx * (half_w + 0.22), cab_cy + 0.37, z_front - 0.34), col=dark, ao=0.82)
 
     # Sculpted Front Bumper + Intake + Recessed Fog Lamps + Crisp Front Taiwanese License Plate!
@@ -615,6 +955,7 @@ def build_t0_cargo_trike() -> Dict[str, object]:
             emissive=(0.85, 0.78, 0.55),
             occlusion_img=ao_png,
         ),
+        "mat_fleet_window_glass": make_window_glass_material("mat_fleet_window_glass", ao_png),
         "mat_fleet_shared_tire_rubber": make_tire_material(ao_png),
     }
 
@@ -651,7 +992,9 @@ def build_t0_cargo_trike() -> Dict[str, object]:
         for sx in (-0.42, 0.42):
             add_tube(grp, "mat_t0_frame_powdercoat", [(sx, 0.72, 0.84), (sx, 1.48, 0.62), (sx, 1.62, 0.18), (sx, 1.60, -0.20), (sx, 0.88, -0.22)], 0.020, radial_segs=tube_s, col=dark, ao=0.82)
         add_rounded_box(grp, "mat_t0_frame_powdercoat", (0.94, 0.06, 0.96), (0, 1.64, 0.22), radius=0.025, segs=max(1, segs - 1), col=teal, ao=0.95)
-        add_rounded_box(grp, "mat_t0_lights_emissive", (0.76, 0.56, 0.025), (0, 1.24, 0.75), radius=0.012, segs=max(1, segs - 2), rx=-0.34, col=hex_to_linear("#26384C"), ao=0.90)
+        add_rounded_box(grp, "mat_fleet_window_glass", (0.76, 0.56, 0.018), (0, 1.24, 0.75), radius=0.008, segs=max(1, segs - 2), rx=-0.34, col=(1.0, 1.0, 1.0), ao=1.0)
+        if lod <= 1:
+            add_box(grp, "mat_t0_frame_powdercoat", (0.38, 0.016, 0.018), (0.04, 1.08, 0.83), rx=-0.34, rz=0.14, col=dark, ao=0.72)
 
         # Flat ribbed floorboard + padded rider seat + battery pack under seat
         add_rounded_box(grp, "mat_t0_frame_powdercoat", (0.72, 0.08, 0.64), (0, 0.28, 0.46), radius=0.025, segs=max(1, segs - 1), col=dark, ao=0.72)
@@ -725,7 +1068,8 @@ def build_t1_blue_pickup() -> Dict[str, object]:
         "mat_t1_bed_wood_slats": make_wood_slats_material(ao_png),
         "mat_t1_canvas_tarp_olive": make_olive_tarp_material(ao_png),
         "mat_t1_lights_glass": make_paint_material("mat_t1_lights_glass", "#E2EEF8", ao_png, metallic=0.14, roughness=0.07, seed=22),
-        "mat_t1_wheel_steel": MaterialSpec(name="mat_t1_wheel_steel", base_color=(0.74, 0.78, 0.82, 1.0), metallic=0.72, roughness=0.38, occlusion_img=ao_png, occlusion_strength=0.72),
+        "mat_fleet_window_glass": make_window_glass_material("mat_fleet_window_glass", ao_png),
+        "mat_t1_wheel_steel": make_wheel_rim_material("mat_t1_wheel_steel", "#CBD3DC", ao_png, metallic=0.72, roughness=0.34),
         "mat_fleet_front_plate": make_front_plate_material("mat_fleet_front_plate", "BLD-7712", ao_png),
         "mat_fleet_shared_tire_rubber": make_tire_material(ao_png),
     }
@@ -745,19 +1089,16 @@ def build_t1_blue_pickup() -> Dict[str, object]:
         steel = hex_to_linear("#3C4654")
         galv = hex_to_linear("#9EA8B4")
 
-        # Classic Taiwan Blue 發財車 cab-forward mini pickup cab (width 1.62 m)
-        _add_commercial_cab_aa(
+        # Authentic compact semi-bonnet Taiwanese 發財車 light pickup cab (Veryca/Delica class — NO 3.5t roof lights!)
+        _add_t1_veryca_cab_aa(
             grp,
             cab_mat="mat_t1_cab_taiwan_blue",
             chassis_mat="mat_t1_cab_taiwan_blue",
             lights_mat="mat_t1_lights_glass",
+            glass_mat="mat_fleet_window_glass",
             lod=lod,
             cab_col=tw_blue,
             stripe_col=hex_to_linear("#E2E8F0"),
-            z_back=0.52,
-            z_front=2.04,
-            half_w=0.81,
-            cab_top_y=1.94,
         )
 
         # Steel flatbed deck + drop-sides painted Taiwan Blue
@@ -806,11 +1147,12 @@ def build_t1_blue_pickup() -> Dict[str, object]:
         for cx, cz, c_hex in ((-0.36, -1.45, "#2563EB"), (0.32, -1.45, "#D97706"), (-0.18, -0.82, "#0F766E")):
             add_rounded_box(grp, "mat_t1_bed_wood_slats", (0.52, 0.36, 0.48), (cx, 0.98, cz), radius=0.02, segs=max(1, segs - 2), col=hex_to_linear(c_hex), ao=0.72)
 
-        # Undercarriage & 4 realistic stamped-steel commercial wheels (clean front wheel-arch clearance!)
-        _add_commercial_undercarriage(grp, "mat_t1_cab_taiwan_blue", "mat_fleet_shared_tire_rubber", lod, z_rear=-1.92, z_front=1.88, z_axle_f=1.28, z_axle_r=-1.21, half_track=0.74)
-        for nm, pos in (("wheel_fl", (-0.76, 0.305, 1.28)), ("wheel_fr", (0.76, 0.305, 1.28)), ("wheel_rl", (-0.76, 0.305, -1.21)), ("wheel_rr", (0.76, 0.305, -1.21))):
+        # Undercarriage & 4 realistic 14" silver 5-lug steel wheels (clean front wheel-arch clearance!)
+        _add_commercial_undercarriage(grp, "mat_t1_cab_taiwan_blue", "mat_fleet_shared_tire_rubber", lod, z_rear=-1.92, z_front=1.92, z_axle_f=1.28, z_axle_r=-1.21, half_track=0.73)
+        t1_lugs = 5 if cfg["lugs"] > 0 else 0
+        for nm, pos in (("wheel_fl", (-0.75, 0.295, 1.28)), ("wheel_fr", (0.75, 0.295, 1.28)), ("wheel_rl", (-0.75, 0.295, -1.21)), ("wheel_rr", (0.75, 0.295, -1.21))):
             w = grp.child(nm, translation=pos)
-            add_wheel(w, "mat_fleet_shared_tire_rubber", "mat_t1_wheel_steel", 0.305, 0.21, radial_segs=cfg["wheel"], lug_count=cfg["lugs"])
+            add_wheel(w, "mat_fleet_shared_tire_rubber", "mat_t1_wheel_steel", 0.295, 0.195, radial_segs=cfg["wheel"], lug_count=t1_lugs)
 
         # Rear taillights
         for sx in (-0.64, 0.64):
@@ -841,6 +1183,8 @@ def build_t2a_dongrong_box() -> Dict[str, object]:
         "mat_t2a_corrugated_alu_box": make_dongrong_box_material(ao_png),
         "mat_t2a_chassis_steel": make_paint_material("mat_t2a_chassis_steel", "#36404A", ao_png, metallic=0.68, roughness=0.44, seed=32),
         "mat_t2a_lights_glass": make_paint_material("mat_t2a_lights_glass", "#E8F0F8", ao_png, metallic=0.14, roughness=0.07, seed=33),
+        "mat_fleet_window_glass": make_window_glass_material("mat_fleet_window_glass", ao_png),
+        "mat_t2a_wheel_rim": make_wheel_rim_material("mat_t2a_wheel_rim", "#8C949E", ao_png, metallic=0.65, roughness=0.38),
         "mat_fleet_front_plate": make_front_plate_material("mat_fleet_front_plate", "KLC-2035", ao_png),
         "mat_fleet_shared_tire_rubber": make_tire_material(ao_png),
     }
@@ -866,6 +1210,7 @@ def build_t2a_dongrong_box() -> Dict[str, object]:
             cab_mat="mat_t2a_cab_dongrong_white_green",
             chassis_mat="mat_t2a_chassis_steel",
             lights_mat="mat_t2a_lights_glass",
+            glass_mat="mat_fleet_window_glass",
             lod=lod,
             cab_col=cab_white,
             stripe_col=dr_green,
@@ -965,7 +1310,7 @@ def build_t2a_dongrong_box() -> Dict[str, object]:
             ("wheel_rr", (0.74, 0.365, -1.05), True),
         ):
             w = grp.child(nm, translation=pos)
-            add_wheel(w, "mat_fleet_shared_tire_rubber", "mat_t2a_chassis_steel", 0.365, 0.215, radial_segs=cfg["wheel"], lug_count=cfg["lugs"], dual_rear=dual)
+            add_wheel(w, "mat_fleet_shared_tire_rubber", "mat_t2a_wheel_rim", 0.365, 0.215, radial_segs=cfg["wheel"], lug_count=cfg["lugs"], dual_rear=dual)
 
         _pad_lod_to_budget(grp, "mat_t2a_chassis_steel", budgets[lod][0], budgets[lod][1], z_pos=-0.2, y_pos=0.62)
 
@@ -994,6 +1339,8 @@ def build_t2b_shanmao_reefer() -> Dict[str, object]:
         "mat_t2b_evaporator_face": make_reefer_evaporator_face_material(ao_png),
         "mat_t2b_chassis_steel": make_paint_material("mat_t2b_chassis_steel", "#343E48", ao_png, metallic=0.68, roughness=0.44, seed=43),
         "mat_t2b_lights_glass": make_paint_material("mat_t2b_lights_glass", "#E8F2FA", ao_png, metallic=0.14, roughness=0.07, seed=44),
+        "mat_fleet_window_glass": make_window_glass_material("mat_fleet_window_glass", ao_png),
+        "mat_t2b_wheel_rim": make_wheel_rim_material("mat_t2b_wheel_rim", "#8C949E", ao_png, metallic=0.65, roughness=0.38),
         "mat_fleet_front_plate": make_front_plate_material("mat_fleet_front_plate", "KLC-2038", ao_png),
         "mat_fleet_shared_tire_rubber": make_tire_material(ao_png),
     }
@@ -1020,6 +1367,7 @@ def build_t2b_shanmao_reefer() -> Dict[str, object]:
             cab_mat="mat_t2b_cab_shanmao_amber_cream",
             chassis_mat="mat_t2b_chassis_steel",
             lights_mat="mat_t2b_lights_glass",
+            glass_mat="mat_fleet_window_glass",
             lod=lod,
             cab_col=cab_cream,
             stripe_col=amber_gold,
@@ -1122,7 +1470,7 @@ def build_t2b_shanmao_reefer() -> Dict[str, object]:
             ("wheel_rr", (0.75, 0.365, -1.05), True),
         ):
             w = grp.child(nm, translation=pos)
-            add_wheel(w, "mat_fleet_shared_tire_rubber", "mat_t2b_chassis_steel", 0.365, 0.215, radial_segs=cfg["wheel"], lug_count=cfg["lugs"], dual_rear=dual)
+            add_wheel(w, "mat_fleet_shared_tire_rubber", "mat_t2b_wheel_rim", 0.365, 0.215, radial_segs=cfg["wheel"], lug_count=cfg["lugs"], dual_rear=dual)
 
         _pad_lod_to_budget(grp, "mat_t2b_chassis_steel", budgets[lod][0], budgets[lod][1], z_pos=-0.2, y_pos=0.62)
 
