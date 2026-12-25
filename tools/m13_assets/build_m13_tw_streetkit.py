@@ -93,20 +93,31 @@ def build_streetkit_buildings() -> Dict[str, object]:
     sg = Image.new("RGB", (W, H), (240, 236, 224))
     sd = ImageDraw.Draw(sg)
 
-    # Quadrant 0 (x: 0..512, y: 0..256): 77-PLUS Convenience Store fascia + glowing window
+    # Quadrant 0 (x: 0..512, y: 0..256): 77-PLUS Convenience Store fascia + realistic glass sliding doors & subtle shelves
     sd.rectangle([0, 0, 511, 108], fill=(248, 250, 252))
     sd.rectangle([0, 0, 511, 22], fill=(234, 96, 24))    # bright orange top bar
     sd.rectangle([0, 22, 511, 40], fill=(16, 138, 72))   # vibrant green mid bar
     sd.rectangle([0, 88, 511, 108], fill=(214, 34, 42))  # crisp red lower bar
     sd.text((150, 64), "77-PLUS", fill=(14, 110, 58), font=load_cjk_font(44, "sans"), anchor="mm")
     sd.text((374, 64), "24H 便利超商", fill=(214, 34, 42), font=load_cjk_font(30, "sans"), anchor="mm")
-    # Warm lit convenience store interior shelves (y: 112..255)
-    sd.rectangle([0, 112, 511, 255], fill=(246, 234, 198))
-    for sy in (148, 186, 224):
-        sd.rectangle([16, sy, 496, sy + 10], fill=(176, 186, 196))
-        for bx in range(28, 480, 34):
-            col_item = [(210, 62, 52), (42, 138, 210), (235, 178, 36), (48, 158, 92)][(bx // 34 + sy) % 4]
-            sd.rectangle([bx, sy - 24, bx + 24, sy], fill=col_item)
+    # Realistic convenience-store glass automatic sliding doors + silver mullions + subtle warm interior shelving
+    sd.rectangle([0, 112, 511, 255], fill=(212, 222, 226))
+    sd.rectangle([16, 122, 496, 248], fill=(176, 188, 190))
+    for sy in (162, 200, 232):
+        sd.rectangle([28, sy, 484, sy + 6], fill=(140, 150, 156))
+        for bx in range(38, 468, 44):
+            col_item = [(154, 138, 122), (132, 148, 158), (168, 156, 134), (126, 146, 138)][(bx // 44 + sy) % 4]
+            sd.rectangle([bx, sy - 16, bx + 30, sy], fill=col_item)
+    # Crisp clean horizontal 77-PLUS frosted safety stripe across sliding glass doors
+    sd.rectangle([16, 178, 496, 184], fill=(234, 96, 24))
+    sd.rectangle([16, 184, 496, 190], fill=(16, 138, 72))
+    sd.rectangle([16, 190, 496, 195], fill=(214, 34, 42))
+    # Brushed aluminum sliding door vertical & horizontal mullions + center chrome push-handles
+    sd.rectangle([10, 114, 502, 252], outline=(168, 176, 184), width=8)
+    for mx in (136, 256, 376):
+        sd.rectangle([mx - 5, 116, mx + 5, 250], fill=(164, 172, 180))
+    sd.rectangle([238, 166, 244, 214], fill=(218, 224, 230))
+    sd.rectangle([268, 166, 274, 214], fill=(218, 224, 230))
 
     # Quadrant 1 (x: 512..1024, y: 0..256): 好鄰居智取店 Unmanned Parcel Locker Storefront
     ox = 512
@@ -133,10 +144,16 @@ def build_streetkit_buildings() -> Dict[str, object]:
     for rx in range(64, 512, 128):
         sd.text((rx, 448), "福", fill=(252, 212, 74), font=load_cjk_font(56, "calligraphy"), anchor="mm")
 
-    # Quadrant 3 (x: 512..1024, y: 256..512): Taiwanese 騎樓 warm shop interior + aluminum 2F window
-    sd.rectangle([ox, 256, W - 1, 384], fill=(224, 198, 152))
-    sd.rectangle([ox + 16, 272, W - 16, 372], fill=(244, 224, 182), outline=(92, 72, 52), width=6)
-    sd.text((ox + 256, 318), "古早味麵店 · 在地百貨", fill=(122, 42, 28), font=load_cjk_font(34, "serif"), anchor="mm")
+    # Quadrant 3 (x: 512..1024, y: 256..512): Taiwanese 騎樓 warm recessed glass shop door (clean, zero shutter-sliced text!)
+    sd.rectangle([ox, 256, W - 1, 384], fill=(182, 166, 144))
+    sd.rectangle([ox + 16, 266, W - 16, 378], fill=(218, 202, 174), outline=(82, 68, 54), width=6)
+    for px_d in (ox + 140, ox + 256, ox + 372):
+        sd.line([(px_d, 268), (px_d, 376)], fill=(86, 74, 62), width=6)
+    sd.rectangle([ox + 18, 342, W - 18, 376], fill=(138, 122, 102))
+    sd.rectangle([ox + 28, 282, ox + 128, 334], fill=(238, 224, 192), outline=(110, 96, 80), width=3)
+    sd.rectangle([ox + 152, 282, ox + 246, 334], fill=(238, 224, 192), outline=(110, 96, 80), width=3)
+    sd.rectangle([ox + 266, 282, ox + 362, 334], fill=(238, 224, 192), outline=(110, 96, 80), width=3)
+    sd.rectangle([ox + 384, 282, W - 28, 334], fill=(238, 224, 192), outline=(110, 96, 80), width=3)
     # Recessed 2F sliding aluminum window with steel security grille (鐵窗!)
     sd.rectangle([ox, 384, W - 1, 511], fill=(32, 46, 62))
     sd.rectangle([ox + 8, 392, W - 8, 503], outline=(186, 196, 206), width=8)
@@ -174,12 +191,12 @@ def build_streetkit_buildings() -> Dict[str, object]:
             name="mat_tw_signage_atlas",
             metallic=1.0,
             roughness=1.0,
-            emissive=(0.32, 0.28, 0.22),
+            emissive=(0.38, 0.35, 0.30),
             base_color_img=sign_alb,
             emissive_img=sign_alb,
             mr_img=sign_mr,
             occlusion_img=ao_png,
-            occlusion_strength=0.30,
+            occlusion_strength=0.28,
         ),
         "mat_tw_corrugated_green": MaterialSpec(
             name="mat_tw_corrugated_green",
@@ -278,9 +295,6 @@ def build_streetkit_buildings() -> Dict[str, object]:
         col=white,
         ao=0.92,
     )
-    # Side projecting Taiwanese vertical signboard bracket on 2F
-    add_box(n_qilou, SHUTTER, (0.10, 0.10, 0.75), (2.28, 5.80, 2.55), col=dark_trim, ao=0.80)
-    add_box(n_qilou, SHUTTER, (0.10, 0.10, 0.75), (2.28, 4.40, 2.55), col=dark_trim, ao=0.80)
 
     # 2. sm_iron_shutter_half_rolled (<= 680 tris)
     n_shutter = root.child("sm_iron_shutter_half_rolled")
@@ -423,12 +437,27 @@ def build_streetkit_props() -> Dict[str, object]:
     prop_alb = encode_image(pr, "PNG")
     prop_mr = make_metallic_roughness_png(np.full((512, 512), 0.36, dtype=np.float32), 0.45)
 
+    # Genuine brushed stainless-steel hairline grain texture (reads as real commercial stainless, NOT flat white cube!)
+    st_sz = 256
+    syy, sxx = np.mgrid[0:st_sz, 0:st_sz]
+    st_n = fbm_noise_2d(st_sz, st_sz, seed=555, octaves=4)
+    hairline = (np.sin(syy * 1.8 + st_n * 3.0) * 0.5 + 0.5) * 0.25 + st_n * 0.75
+    st_v = np.clip(126 + hairline * 36, 108, 174).astype(np.uint8)
+    st_rgb = np.stack([st_v, np.clip(st_v * 1.02, 0, 255).astype(np.uint8), np.clip(st_v * 1.05, 0, 255).astype(np.uint8)], axis=-1)
+    st_alb = encode_image(Image.fromarray(st_rgb), "JPEG", 92)
+    st_nrm = height_to_normal_png(hairline, strength=1.2)
+    st_mr = make_metallic_roughness_png(np.clip(0.32 + (0.5 - hairline) * 0.10, 0.24, 0.42), 0.78)
+
     mats = {
         "mat_tw_props_steel": MaterialSpec(
             name="mat_tw_props_steel",
-            base_color=(0.82, 0.85, 0.88, 1.0),
-            metallic=0.78,
-            roughness=0.28,
+            base_color=(1.0, 1.0, 1.0, 1.0),
+            metallic=1.0,
+            roughness=1.0,
+            base_color_img=st_alb,
+            normal_img=st_nrm,
+            normal_scale=0.65,
+            mr_img=st_mr,
             occlusion_img=ao_png,
             occlusion_strength=0.72,
         ),
@@ -439,6 +468,14 @@ def build_streetkit_props() -> Dict[str, object]:
             roughness=0.42,
             occlusion_img=ao_png,
             occlusion_strength=0.75,
+        ),
+        "mat_tw_scooter_body": MaterialSpec(
+            name="mat_tw_scooter_body",
+            base_color=(1.0, 1.0, 1.0, 1.0),
+            metallic=0.22,
+            roughness=0.28,
+            occlusion_img=ao_png,
+            occlusion_strength=0.72,
         ),
         "mat_tw_props_atlas": MaterialSpec(
             name="mat_tw_props_atlas",
@@ -453,6 +490,7 @@ def build_streetkit_props() -> Dict[str, object]:
 
     STEEL = "mat_tw_props_steel"
     PAINT = "mat_tw_props_paint"
+    SCOOT_BODY = "mat_tw_scooter_body"
     ATLAS = "mat_tw_props_atlas"
     white = (1.0, 1.0, 1.0)
     ac_beige = hex_to_linear("#DEDCD4")
@@ -460,32 +498,38 @@ def build_streetkit_props() -> Dict[str, object]:
     red_stool = hex_to_linear("#D62828")
     blue_crate = hex_to_linear("#1D62B8")
     yellow_crate = hex_to_linear("#E2A818")
-    teal_scoot = hex_to_linear("#147864")
 
     root = NodeBuilder("m13_tw_streetkit_props", include_uv2=True)
 
-    # 1. sm_split_ac_condenser (<= 540 tris)
+    # 1. sm_split_ac_condenser (<= 540 tris) — flush wall-seated L-brackets + insulated white refrigerant pipe loop
     n_ac = root.child("sm_split_ac_condenser")
-    add_box(n_ac, PAINT, (0.82, 0.58, 0.32), (0, 0.32, 0.18), col=ac_beige, ao=0.84)
+    add_box(n_ac, PAINT, (0.82, 0.58, 0.32), (0, 0.32, 0.17), col=ac_beige, ao=0.84)
     add_quad(
         n_ac,
         ATLAS,
-        [(0.39, 0.05, 0.345), (-0.39, 0.05, 0.345), (-0.39, 0.59, 0.345), (0.39, 0.59, 0.345)],
+        [(0.39, 0.05, 0.335), (-0.39, 0.05, 0.335), (-0.39, 0.59, 0.335), (0.39, 0.59, 0.335)],
         (0, 0, 1),
         [(0.02, 0.98), (0.98, 0.98), (0.98, 0.52), (0.02, 0.52)],
         col=white,
         ao=0.90,
     )
-    # Galvanized L-brackets + insulated refrigerant conduit
+    # Galvanized L-brackets seated FLUSH against rear wall (z=0.0) + white insulated refrigerant pipe loop
     for sx in (-0.30, 0.30):
-        add_box(n_ac, STEEL, (0.04, 0.04, 0.38), (sx, 0.01, 0.18), col=hex_to_linear("#9EA8B4"), ao=0.72)
-        add_box(n_ac, STEEL, (0.04, 0.34, 0.04), (sx, -0.14, 0.01), col=hex_to_linear("#9EA8B4"), ao=0.72)
+        add_box(n_ac, STEEL, (0.04, 0.04, 0.34), (sx, 0.01, 0.17), col=hex_to_linear("#9EA8B4"), ao=0.72)
+        add_box(n_ac, STEEL, (0.04, 0.38, 0.04), (sx, -0.16, 0.02), col=hex_to_linear("#9EA8B4"), ao=0.72)
+    add_tube(n_ac, PAINT, [(0.42, 0.14, 0.16), (0.50, 0.14, 0.14), (0.50, 0.36, 0.03), (0.42, 0.42, 0.01)], 0.022, radial_segs=8, col=hex_to_linear("#E4E6E2"), ao=0.88)
 
-    # 2. sm_stainless_breakfast_bento_cart (<= 1,450 tris)
+    # 2. sm_stainless_breakfast_bento_cart (<= 1,450 tris) — brushed stainless steel, griddle, trays, sneeze-guard & casters!
     n_cart = root.child("sm_stainless_breakfast_bento_cart")
-    add_box(n_cart, STEEL, (1.42, 0.78, 0.74), (0, 0.56, 0.0), col=white, ao=0.82)
-    add_box(n_cart, STEEL, (1.48, 0.06, 0.80), (0, 0.96, 0.0), col=white, ao=0.92)
-    # Canopy posts & menu header signboard (+X is viewer left!)
+    add_box(n_cart, STEEL, (1.42, 0.72, 0.74), (0, 0.54, 0.0), col=hex_to_linear("#C4CCD4"), uv_scale=1.2, ao=0.80)
+    add_box(n_cart, STEEL, (1.34, 0.04, 0.76), (0, 0.22, 0.0), col=dark, ao=0.62)
+    add_box(n_cart, STEEL, (1.50, 0.06, 0.82), (0, 0.93, 0.0), col=white, uv_scale=1.2, ao=0.92)
+    # Dark cast-iron griddle plate (left) + twin stainless bento steamer trays (right) + sneeze guard + push handle
+    add_box(n_cart, PAINT, (0.58, 0.045, 0.56), (-0.34, 0.985, -0.02), col=hex_to_linear("#2A3038"), ao=0.76)
+    for tx in (0.18, 0.48):
+        add_box(n_cart, STEEL, (0.24, 0.055, 0.48), (tx, 0.985, -0.02), col=hex_to_linear("#D6DEE6"), ao=0.90)
+    add_box(n_cart, STEEL, (1.44, 0.28, 0.02), (0, 1.10, 0.36), col=hex_to_linear("#9AA6B2"), ao=0.86)
+    add_tube(n_cart, STEEL, [(-0.74, 0.92, -0.26), (-0.82, 0.96, -0.26), (-0.82, 0.96, 0.26), (-0.74, 0.92, 0.26)], 0.015, radial_segs=8, col=white, ao=0.88)
     for sx in (-0.68, 0.68):
         for sz in (-0.34, 0.34):
             add_cylinder(n_cart, STEEL, 0.018, 0.018, 1.05, segs=8, center=(sx, 1.48, sz), col=white, ao=0.88)
@@ -499,9 +543,9 @@ def build_streetkit_props() -> Dict[str, object]:
         col=white,
         ao=0.98,
     )
-    # 4 rubber caster wheels
     for sx in (-0.58, 0.58):
         for sz in (-0.28, 0.28):
+            add_box(n_cart, STEEL, (0.06, 0.10, 0.06), (sx, 0.14, sz), col=hex_to_linear("#8E98A4"), ao=0.72)
             add_cylinder(n_cart, PAINT, 0.085, 0.085, 0.045, segs=10, center=(sx, 0.085, sz), rz=math.pi * 0.5, col=dark, ao=0.68)
 
     # 3. sm_plastic_crates_red_stools (<= 820 tris)
@@ -531,13 +575,13 @@ def build_streetkit_props() -> Dict[str, object]:
         add_cylinder(n_wt, STEEL, 0.032, 0.032, 0.56, segs=6, center=(math.cos(a) * 0.48, 0.28, math.sin(a) * 0.48), col=hex_to_linear("#9EA8B4"), ao=0.72)
 
     # 5. sm_parked_scooter_125cc (<= 2,400 tris) — Fictional Taiwanese 125cc scooter
+    # Body panels use dedicated mat_tw_scooter_body (white vertex tint) so per-instance color varies realistic commuter paints!
     n_sc = root.child("sm_parked_scooter_125cc")
-    # Front legshield, flat floorboard, rear fairing, sculpted seat, handlebars, mirrors, 2 wheels!
-    add_rounded_box(n_sc, PAINT, (0.44, 0.62, 0.34), (0, 0.62, 0.56), radius=0.08, segs=2, rx=-0.16, col=teal_scoot, ao=0.86)
+    add_rounded_box(n_sc, SCOOT_BODY, (0.44, 0.62, 0.34), (0, 0.62, 0.56), radius=0.06, segs=2, rx=-0.16, col=white, ao=0.86)
     add_rounded_box(n_sc, PAINT, (0.40, 0.07, 0.48), (0, 0.25, 0.14), radius=0.02, segs=1, col=dark, ao=0.68)
-    add_rounded_box(n_sc, PAINT, (0.44, 0.36, 0.72), (0, 0.54, -0.42), radius=0.07, segs=2, col=teal_scoot, ao=0.84)
-    add_rounded_box(n_sc, PAINT, (0.34, 0.14, 0.62), (0, 0.76, -0.36), radius=0.05, segs=2, col=dark, ao=0.82)
-    add_rounded_box(n_sc, PAINT, (0.32, 0.13, 0.18), (0, 0.98, 0.50), radius=0.04, segs=1, col=teal_scoot, ao=0.92)
+    add_rounded_box(n_sc, SCOOT_BODY, (0.44, 0.36, 0.72), (0, 0.54, -0.42), radius=0.055, segs=2, col=white, ao=0.84)
+    add_rounded_box(n_sc, PAINT, (0.34, 0.14, 0.62), (0, 0.76, -0.36), radius=0.045, segs=2, col=dark, ao=0.82)
+    add_rounded_box(n_sc, SCOOT_BODY, (0.32, 0.13, 0.18), (0, 0.98, 0.50), radius=0.035, segs=1, col=white, ao=0.92)
     add_cylinder(n_sc, PAINT, 0.018, 0.018, 0.66, segs=8, center=(0, 0.96, 0.44), rz=math.pi * 0.5, col=dark, ao=0.86)
     # Dual mirrors + headlamp + taillight
     for sx in (-0.28, 0.28):

@@ -55,9 +55,9 @@ OUT_DIR = REPO_ROOT / "public" / "assets" / "m13"
 
 # LOD tessellation profiles calibrated to hit exact [35k..50k], [12k..18k], [4k..6k]
 LOD_CFG = {
-    0: {"segs": 5, "rad": 36, "wheel": 44, "tube": 16, "lugs": 6, "corrug_ribs": 22, "undercarriage": True, "rivets": True},
-    1: {"segs": 2, "rad": 16, "wheel": 18, "tube": 8, "lugs": 4, "corrug_ribs": 0, "undercarriage": True, "rivets": False},
-    2: {"segs": 0, "rad": 8, "wheel": 7, "tube": 4, "lugs": 0, "corrug_ribs": 0, "undercarriage": False, "rivets": False},
+    0: {"segs": 5, "rad": 36, "wheel": 40, "tube": 16, "lugs": 6, "corrug_ribs": 22, "undercarriage": True, "rivets": True},
+    1: {"segs": 2, "rad": 14, "wheel": 14, "tube": 8, "lugs": 0, "corrug_ribs": 0, "undercarriage": True, "rivets": False},
+    2: {"segs": 0, "rad": 8, "wheel": 6, "tube": 4, "lugs": 0, "corrug_ribs": 0, "undercarriage": False, "rivets": False},
 }
 
 
@@ -175,30 +175,74 @@ def make_olive_tarp_material(ao_png: Tuple[bytes, str]) -> MaterialSpec:
     )
 
 
+def make_front_plate_material(name: str, plate_text: str, ao_png: Tuple[bytes, str]) -> MaterialSpec:
+    """256x128 crisp Taiwanese commercial white/black front bumper license plate."""
+    W, H = 256, 128
+    img = Image.new("RGB", (W, H), (246, 248, 250))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([6, 6, W - 7, H - 7], fill=(248, 250, 252), outline=(24, 30, 38), width=6)
+    draw.text((W // 2, H // 2), plate_text, fill=(16, 22, 30), font=load_cjk_font(44, "sans"), anchor="mm")
+    alb = encode_image(img, "PNG")
+    return MaterialSpec(
+        name=name,
+        metallic=0.08,
+        roughness=0.36,
+        base_color_img=alb,
+        occlusion_img=ao_png,
+        occlusion_strength=0.35,
+    )
+
+
+def make_reefer_evaporator_face_material(ao_png: Tuple[bytes, str]) -> MaterialSpec:
+    """512x256 realistic commercial Thermo-King / Taiwanese cold-chain condenser front nameplate + louver backing."""
+    W, H = 512, 256
+    img = Image.new("RGB", (W, H), (236, 242, 246))
+    draw = ImageDraw.Draw(img)
+    # Metallic brushed top vent strip
+    draw.rectangle([14, 12, W - 14, 42], fill=(166, 176, 186))
+    # Recessed dark louvered condenser intake grille with subtle dark fan rotors behind mesh
+    draw.rectangle([24, 52, W - 24, 176], fill=(24, 30, 38), outline=(92, 102, 114), width=4)
+    for fx_c in (154, 358):
+        draw.ellipse([fx_c - 44, 66, fx_c + 44, 162], fill=(34, 42, 52), outline=(48, 56, 68), width=3)
+    for ly in range(62, 172, 14):
+        draw.line([(28, ly), (W - 28, ly)], fill=(54, 62, 72), width=5)
+    # Crisp parody nameplate FROSTLINK · 極凍冷機 + tiny green & amber status LEDs
+    draw.rectangle([24, 188, W - 24, 244], fill=(14, 66, 102))
+    draw.text((224, 216), "FROSTLINK · 極凍冷機", fill=(238, 248, 255), font=load_cjk_font(28, "sans"), anchor="mm")
+    draw.ellipse([432, 208, 446, 222], fill=(34, 220, 96))   # green operating LED
+    draw.ellipse([454, 208, 468, 222], fill=(248, 180, 32))  # amber defrost/standby LED
+    alb = encode_image(img, "PNG")
+    return MaterialSpec(
+        name="mat_t2b_evaporator_face",
+        metallic=0.16,
+        roughness=0.28,
+        base_color_img=alb,
+        occlusion_img=ao_png,
+        occlusion_strength=0.45,
+    )
+
+
 def make_dongrong_box_material(ao_png: Tuple[bytes, str]) -> MaterialSpec:
-    """1024x512 crisp corrugated aluminum box livery for T2A 東榮貨運 / DONGRONG FREIGHT."""
+    """1024x512 crisp satin corrugated aluminum box livery for T2A 東榮貨運 / DONGRONG FREIGHT.
+    Zero center-seam text/plate bisection: split glyphs cleanly left/right of door seam & KLC-2035 on lower-left leaf!"""
     W, H = 1024, 512
-    img = Image.new("RGB", (W, H), (222, 228, 232))
+    img = Image.new("RGB", (W, H), (226, 232, 236))
     draw = ImageDraw.Draw(img)
 
-    # Subtle vertical aluminum corrugation shading across entire sheet
-    for x in range(0, W, 16):
-        draw.rectangle([x, 0, x + 5, H], fill=(208, 215, 222))
-        draw.rectangle([x + 6, 0, x + 9, H], fill=(234, 238, 242))
+    # Gentle satin aluminum corrugation shading (clean soft light/shadow ribs — zero harsh black barcode dashes!)
+    for x in range(0, 512, 16):
+        draw.rectangle([x, 0, x + 5, H], fill=(218, 225, 230))
+        draw.rectangle([x + 6, 0, x + 9, H], fill=(234, 239, 243))
 
     # --- LEFT HALF (u: 0..0.5): Side wall livery ---
-    # Top & bottom brushed aluminum rail borders
-    draw.rectangle([0, 0, 511, 24], fill=(184, 194, 204))
-    draw.rectangle([0, 486, 511, 511], fill=(162, 172, 182))
-    # Iconic 東榮貨運 forest-green & gold lower speed stripe
-    draw.rectangle([0, 384, 511, 474], fill=(16, 108, 72))
-    draw.rectangle([0, 360, 511, 382], fill=(232, 182, 34))
-    # Subtle side panel rivet line
+    draw.rectangle([0, 0, 511, 22], fill=(196, 204, 212))
+    draw.rectangle([0, 488, 511, 511], fill=(176, 184, 192))
+    draw.rectangle([0, 384, 511, 476], fill=(16, 108, 72))
+    draw.rectangle([0, 360, 511, 382], fill=(228, 178, 36))
     for rx in range(20, 500, 32):
-        draw.ellipse([rx - 2, 30, rx + 2, 34], fill=(130, 140, 150))
-        draw.ellipse([rx - 2, 476, rx + 2, 480], fill=(130, 140, 150))
-    # Circular emblem + bold 東榮貨運 + DONGRONG FREIGHT
-    draw.ellipse([74, 158, 164, 248], fill=(16, 108, 72), outline=(232, 182, 34), width=6)
+        draw.ellipse([rx - 1, 28, rx + 1, 30], fill=(162, 170, 178))
+        draw.ellipse([rx - 1, 478, rx + 1, 480], fill=(162, 170, 178))
+    draw.ellipse([74, 158, 164, 248], fill=(16, 108, 72), outline=(228, 178, 36), width=6)
     f_icon = load_cjk_font(48, "sans")
     f_zh = load_cjk_font(56, "sans")
     f_en = load_cjk_font(22, "sans")
@@ -208,28 +252,34 @@ def make_dongrong_box_material(ao_png: Tuple[bytes, str]) -> MaterialSpec:
     draw.text((188, 236), "DONGRONG FREIGHT", fill=(16, 108, 72), font=f_en, anchor="lm")
     draw.text((256, 428), "東台灣專線物流 · 3.5T 鋁合金廂式貨車", fill=(242, 248, 244), font=f_sub, anchor="mm")
 
-    # --- RIGHT HALF (u: 0.5..1.0): Clean split two-leaf rear doors ---
+    # --- RIGHT HALF (u: 0.5..1.0): Clean split two-leaf rear doors (ZERO bisected characters or plate!) ---
     ox = 512
-    draw.rectangle([ox, 0, W - 1, H - 1], fill=(226, 232, 236))
-    # Subtle perimeter aluminum door trim & vertical center rubber gasket (x=768)
-    draw.rectangle([ox + 4, 4, W - 5, H - 5], outline=(168, 178, 188), width=8)
-    draw.rectangle([ox + 253, 0, ox + 259, H], fill=(48, 56, 66))
-    # Top green header band
+    draw.rectangle([ox, 0, W - 1, H - 1], fill=(230, 235, 239))
+    draw.rectangle([ox + 4, 4, W - 5, H - 5], outline=(176, 184, 192), width=8)
+    # Top green header band split cleanly left & right of center gasket
     draw.rectangle([ox + 8, 8, W - 9, 64], fill=(16, 108, 72))
-    draw.text((ox + 256, 36), "3.5T 營業用小貨車 · 東部配送", fill=(248, 252, 250), font=f_sub, anchor="mm")
-    # Center emblem + unclipped 東榮貨運 / DONGRONG FREIGHT (strictly inside middle 66% -> clear of outer lock rods!)
-    draw.ellipse([ox + 216, 94, ox + 296, 174], fill=(16, 108, 72), outline=(232, 182, 34), width=5)
-    draw.text((ox + 256, 134), "東", fill=(255, 255, 255), font=load_cjk_font(42, "sans"), anchor="mm")
-    draw.text((ox + 256, 224), "東榮貨運", fill=(18, 42, 36), font=load_cjk_font(54, "sans"), anchor="mm")
-    draw.text((ox + 256, 274), "DONGRONG FREIGHT", fill=(16, 108, 72), font=load_cjk_font(22, "sans"), anchor="mm")
-    # Gold & green lower stripe + Taiwan plate KLC-2035 + MOTC red/white reflective bar
-    draw.rectangle([ox + 8, 336, W - 9, 356], fill=(232, 182, 34))
+    draw.text((ox + 132, 36), "3.5T 營業用小貨車", fill=(248, 252, 250), font=f_sub, anchor="mm")
+    draw.text((ox + 380, 36), "花東冷鏈與常溫配送", fill=(248, 252, 250), font=f_sub, anchor="mm")
+    # Left leaf: (東) crest + 「東榮」 + 「DONGRONG」 | Right leaf: 「貨運」 + 「FREIGHT」 + 3.5T badge
+    draw.ellipse([ox + 92, 96, ox + 172, 176], fill=(16, 108, 72), outline=(228, 178, 36), width=5)
+    draw.text((ox + 132, 136), "東", fill=(255, 255, 255), font=load_cjk_font(42, "sans"), anchor="mm")
+    draw.rounded_rectangle([ox + 314, 110, ox + 446, 162], radius=8, fill=(238, 244, 241), outline=(16, 108, 72), width=4)
+    draw.text((ox + 380, 136), "專線 3.5T", fill=(16, 108, 72), font=load_cjk_font(22, "sans"), anchor="mm")
+    draw.text((ox + 150, 224), "東榮", fill=(18, 42, 36), font=load_cjk_font(56, "sans"), anchor="mm")
+    draw.text((ox + 362, 224), "貨運", fill=(18, 42, 36), font=load_cjk_font(56, "sans"), anchor="mm")
+    draw.text((ox + 148, 274), "DONGRONG", fill=(16, 108, 72), font=load_cjk_font(22, "sans"), anchor="mm")
+    draw.text((ox + 362, 274), "FREIGHT", fill=(16, 108, 72), font=load_cjk_font(22, "sans"), anchor="mm")
+    # Gold & green lower stripe + INTACT KLC-2035 plate on LOWER-LEFT DOOR LEAF (zero seam bisection!)
+    draw.rectangle([ox + 8, 336, W - 9, 356], fill=(228, 178, 36))
     draw.rectangle([ox + 8, 356, W - 9, 466], fill=(16, 108, 72))
-    draw.rectangle([ox + 168, 378, ox + 344, 444], fill=(248, 250, 252), outline=(24, 32, 42), width=4)
-    draw.text((ox + 256, 411), "KLC-2035", fill=(15, 23, 42), font=load_cjk_font(30, "sans"), anchor="mm")
+    draw.rectangle([ox + 44, 382, ox + 224, 444], fill=(248, 250, 252), outline=(24, 32, 42), width=4)
+    draw.text((ox + 134, 413), "KLC-2035", fill=(15, 23, 42), font=load_cjk_font(30, "sans"), anchor="mm")
+    draw.text((ox + 378, 413), "總重 3.49 噸", fill=(236, 246, 240), font=load_cjk_font(22, "sans"), anchor="mm")
     for k in range(10):
         c_bar = (214, 34, 38) if k % 2 == 0 else (244, 248, 250)
         draw.rectangle([ox + 16 + k * 48, 474, ox + 16 + (k + 1) * 48, 498], fill=c_bar)
+    # Crisp narrow vertical rubber door gasket at exact center (never crosses a single glyph or plate!)
+    draw.rectangle([ox + 254, 4, ox + 258, H - 5], fill=(56, 64, 72))
 
     alb = encode_image(img, "PNG")
     # Normal map from corrugation ribs
@@ -337,39 +387,43 @@ def _add_commercial_cab_aa(
     amber = hex_to_linear("#F59E0B")
     lamp_w = hex_to_linear("#FFF6D8")
 
-    # Lofted cab-over shell with tumblehome taper & beveled A-pillar shoulders
+    # Crisp Isuzu Elf / Fuso Canter / CMC Veryca commercial cab-over shell (sharp 2-4 cm chamfers, zero puffy marshmallow rounding!)
     z_span = z_front - z_back
     cab_cy = cab_top_y - 0.84
     sections = [
-        {"z": z_back, "cy": cab_cy, "rx": half_w, "ry": 0.84, "power": 5.5},
-        {"z": z_back + z_span * 0.12, "cy": cab_cy, "rx": half_w + 0.01, "ry": 0.86, "power": 5.0},
-        {"z": z_back + z_span * 0.72, "cy": cab_cy - 0.02, "rx": half_w, "ry": 0.84, "power": 4.5},
-        {"z": z_back + z_span * 0.88, "cy": cab_cy - 0.06, "rx": half_w - 0.03, "ry": 0.78, "power": 4.0},
-        {"z": z_back + z_span * 0.96, "cy": cab_cy - 0.40, "rx": half_w - 0.03, "ry": 0.46, "power": 4.2},
-        {"z": z_front, "cy": cab_cy - 0.46, "rx": half_w - 0.06, "ry": 0.38, "power": 4.0},
+        {"z": z_back, "cy": cab_cy, "rx": half_w, "ry": 0.84, "power": 8.0},
+        {"z": z_back + z_span * 0.10, "cy": cab_cy, "rx": half_w + 0.005, "ry": 0.85, "power": 7.5},
+        {"z": z_back + z_span * 0.74, "cy": cab_cy - 0.01, "rx": half_w, "ry": 0.84, "power": 7.2},
+        {"z": z_back + z_span * 0.90, "cy": cab_cy - 0.05, "rx": half_w - 0.025, "ry": 0.79, "power": 6.8},
+        {"z": z_back + z_span * 0.96, "cy": cab_cy - 0.38, "rx": half_w - 0.025, "ry": 0.48, "power": 7.0},
+        {"z": z_front, "cy": cab_cy - 0.44, "rx": half_w - 0.045, "ry": 0.42, "power": 6.8},
     ]
     add_loft_z(node, cab_mat, sections, radial_segs=rad, col=cab_col, ao=0.88)
 
-    # Crowned roof cap + wind deflector brow + amber roof clearance markers
+    # Crisply chamfered roof cap + wind deflector brow + amber roof clearance markers
     if lod <= 1:
-        add_rounded_box(node, cab_mat, (half_w * 1.78, 0.12, z_span * 0.82), (0, cab_top_y, (z_back + z_front) * 0.48), radius=0.05, segs=max(1, segs - 1), col=cab_col, ao=0.95)
-        add_rounded_box(node, chassis_mat, (half_w * 1.62, 0.048, 0.14), (0, cab_top_y + 0.05, z_front - 0.34), radius=0.016, segs=max(1, segs - 2), col=charcoal, ao=0.86)
+        add_rounded_box(node, cab_mat, (half_w * 1.82, 0.10, z_span * 0.84), (0, cab_top_y, (z_back + z_front) * 0.48), radius=0.024, segs=max(1, segs - 1), col=cab_col, ao=0.95)
+        add_rounded_box(node, chassis_mat, (half_w * 1.66, 0.044, 0.14), (0, cab_top_y + 0.045, z_front - 0.34), radius=0.012, segs=max(1, segs - 2), col=charcoal, ao=0.86)
         for sx in (-half_w * 0.62, half_w * 0.62):
-            add_rounded_box(node, lights_mat, (0.12, 0.042, 0.052), (sx, cab_top_y + 0.06, z_front - 0.29), radius=0.01, segs=max(1, segs - 2), col=amber, ao=0.96)
+            add_rounded_box(node, lights_mat, (0.12, 0.040, 0.050), (sx, cab_top_y + 0.055, z_front - 0.29), radius=0.008, segs=max(1, segs - 2), col=amber, ao=0.96)
     else:
-        add_box(node, cab_mat, (half_w * 1.74, 0.10, z_span * 0.80), (0, cab_top_y, (z_back + z_front) * 0.48), col=cab_col, ao=0.95)
+        add_box(node, cab_mat, (half_w * 1.78, 0.09, z_span * 0.82), (0, cab_top_y, (z_back + z_front) * 0.48), col=cab_col, ao=0.95)
 
-    # Accent stripe across cab brow & doors
-    add_box(node, cab_mat, (half_w * 1.56, 0.14, 0.025), (0, cab_cy - 0.10, z_front + 0.005), col=stripe_col, ao=0.92)
+    # Accent stripe across cab brow & crisp black door shut-line creases
+    add_box(node, cab_mat, (half_w * 1.56, 0.13, 0.022), (0, cab_cy - 0.09, z_front + 0.006), col=stripe_col, ao=0.92)
+    for sx in (-1.0, 1.0):
+        add_box(node, chassis_mat, (0.014, 1.32, 0.014), (sx * (half_w + 0.004), cab_cy - 0.02, z_back + 0.16), col=dark, ao=0.65)
+        add_box(node, chassis_mat, (0.014, 1.10, 0.014), (sx * (half_w + 0.004), cab_cy - 0.12, z_front - 0.24), col=dark, ao=0.65)
 
-    # Raked curved windshield + black EPDM rubber gasket + dual articulated wiper arms (proud of loft nose!)
+    # Raked curved Fresnel-tinted automotive windshield + black EPDM rubber gasket + crisp twin wiper blades
     if lod <= 1:
-        add_rounded_box(node, chassis_mat, (half_w * 1.72, 0.68, 0.10), (0, cab_cy + 0.42, z_front - 0.125), radius=0.028, segs=max(1, segs - 1), rx=-0.20, col=dark, ao=0.72)
-        add_rounded_box(node, lights_mat, (half_w * 1.56, 0.56, 0.115), (0, cab_cy + 0.42, z_front - 0.110), radius=0.022, segs=max(1, segs - 1), rx=-0.20, col=glass_dark, ao=0.90)
-        for wx in (-0.44, 0.16):
-            add_rounded_box(node, chassis_mat, (0.46, 0.020, 0.024), (wx + 0.18, cab_cy + 0.15, z_front - 0.018), radius=0.006, segs=1, rz=0.14, col=dark, ao=0.75)
+        add_rounded_box(node, chassis_mat, (half_w * 1.76, 0.69, 0.09), (0, cab_cy + 0.41, z_front - 0.115), radius=0.018, segs=max(1, segs - 1), rx=-0.20, col=dark, ao=0.72)
+        add_rounded_box(node, lights_mat, (half_w * 1.62, 0.58, 0.105), (0, cab_cy + 0.41, z_front - 0.102), radius=0.014, segs=max(1, segs - 1), rx=-0.20, col=hex_to_linear("#1E3246"), ao=0.92)
+        for wx in (-0.46, 0.14):
+            add_rounded_box(node, chassis_mat, (0.48, 0.022, 0.024), (wx + 0.18, cab_cy + 0.14, z_front - 0.014), radius=0.005, segs=1, rz=0.14, col=dark, ao=0.75)
+            add_cylinder(node, chassis_mat, 0.016, 0.016, 0.026, segs=8, center=(wx - 0.06, cab_cy + 0.10, z_front - 0.018), rx=math.pi * 0.5, col=dark, ao=0.70)
     else:
-        add_box(node, lights_mat, (half_w * 1.60, 0.58, 0.110), (0, cab_cy + 0.42, z_front - 0.112), rx=-0.20, col=glass_dark, ao=0.90)
+        add_box(node, lights_mat, (half_w * 1.64, 0.58, 0.105), (0, cab_cy + 0.41, z_front - 0.104), rx=-0.20, col=hex_to_linear("#1E3246"), ao=0.92)
 
     # 3D Louvered Commercial Radiator Grille (recessed dark cavity + 5 sculpted chrome/charcoal louvers!)
     # Keep grille/headlamps cleanly above the front bumper even on compact lower-cab T1 pickup!
@@ -422,14 +476,25 @@ def _add_commercial_cab_aa(
             add_box(node, lights_mat, (0.050, 0.52, z_span * 0.46), (sx * (half_w - 0.028), cab_cy + 0.38, z_mid), rz=-sx * 0.07, col=glass_dark, ao=0.90)
             add_box(node, chassis_mat, (0.080, 0.34, 0.150), (sx * (half_w + 0.22), cab_cy + 0.37, z_front - 0.34), col=dark, ao=0.82)
 
-    # Sculpted Front Bumper + Intake + Recessed Fog Lamps
+    # Sculpted Front Bumper + Intake + Recessed Fog Lamps + Crisp Front Taiwanese License Plate!
     if lod <= 1:
-        add_rounded_box(node, chassis_mat, (half_w * 2.04, 0.21, 0.25), (0, bumper_y, z_front + 0.01), radius=0.048, segs=max(1, segs - 1), col=charcoal, ao=0.72)
-        add_rounded_box(node, chassis_mat, (half_w * 1.96, 0.11, 0.21), (0, bumper_y - 0.15, z_front - 0.02), radius=0.034, segs=max(1, segs - 2), col=dark, ao=0.60)
+        add_rounded_box(node, chassis_mat, (half_w * 2.04, 0.21, 0.25), (0, bumper_y, z_front + 0.01), radius=0.024, segs=max(1, segs - 1), col=charcoal, ao=0.72)
+        add_rounded_box(node, chassis_mat, (half_w * 1.96, 0.11, 0.21), (0, bumper_y - 0.15, z_front - 0.02), radius=0.018, segs=max(1, segs - 2), col=dark, ao=0.60)
         for sx in (-half_w * 0.72, half_w * 0.72):
-            add_rounded_box(node, lights_mat, (0.13, 0.078, 0.036), (sx, bumper_y - 0.03, z_front + 0.122), radius=0.015, segs=1, col=lamp_w, ao=0.96)
+            add_rounded_box(node, lights_mat, (0.13, 0.078, 0.036), (sx, bumper_y - 0.03, z_front + 0.122), radius=0.012, segs=1, col=lamp_w, ao=0.96)
     else:
         add_box(node, chassis_mat, (half_w * 2.02, 0.24, 0.23), (0, bumper_y - 0.02, z_front + 0.01), col=charcoal, ao=0.70)
+    # Crisp front Taiwanese license plate quad (+Z facing: +X is viewer-left -> u0!)
+    pw, ph, pz_p = 0.21, 0.092, z_front + 0.142
+    add_quad(
+        node,
+        "mat_fleet_front_plate",
+        [(pw, bumper_y - ph, pz_p), (-pw, bumper_y - ph, pz_p), (-pw, bumper_y + ph, pz_p), (pw, bumper_y + ph, pz_p)],
+        (0, 0, 1),
+        [(0.01, 0.99), (0.99, 0.99), (0.99, 0.01), (0.01, 0.01)],
+        col=(1.0, 1.0, 1.0),
+        ao=0.98,
+    )
 
 
 def _add_commercial_undercarriage(
@@ -659,7 +724,9 @@ def build_t1_blue_pickup() -> Dict[str, object]:
         "mat_t1_cab_taiwan_blue": make_paint_material("mat_t1_cab_taiwan_blue", "#1E5CA8", ao_png, metallic=0.22, roughness=0.26, seed=21),
         "mat_t1_bed_wood_slats": make_wood_slats_material(ao_png),
         "mat_t1_canvas_tarp_olive": make_olive_tarp_material(ao_png),
-        "mat_t1_lights_glass": make_paint_material("mat_t1_lights_glass", "#E2EEF8", ao_png, metallic=0.12, roughness=0.10, seed=22),
+        "mat_t1_lights_glass": make_paint_material("mat_t1_lights_glass", "#E2EEF8", ao_png, metallic=0.14, roughness=0.07, seed=22),
+        "mat_t1_wheel_steel": MaterialSpec(name="mat_t1_wheel_steel", base_color=(0.74, 0.78, 0.82, 1.0), metallic=0.72, roughness=0.38, occlusion_img=ao_png, occlusion_strength=0.72),
+        "mat_fleet_front_plate": make_front_plate_material("mat_fleet_front_plate", "BLD-7712", ao_png),
         "mat_fleet_shared_tire_rubber": make_tire_material(ao_png),
     }
 
@@ -739,11 +806,11 @@ def build_t1_blue_pickup() -> Dict[str, object]:
         for cx, cz, c_hex in ((-0.36, -1.45, "#2563EB"), (0.32, -1.45, "#D97706"), (-0.18, -0.82, "#0F766E")):
             add_rounded_box(grp, "mat_t1_bed_wood_slats", (0.52, 0.36, 0.48), (cx, 0.98, cz), radius=0.02, segs=max(1, segs - 2), col=hex_to_linear(c_hex), ao=0.72)
 
-        # Undercarriage & 4 wheels (wheelbase 2.43 m -> z_f=1.22, z_r=-1.21)
-        _add_commercial_undercarriage(grp, "mat_t1_cab_taiwan_blue", "mat_fleet_shared_tire_rubber", lod, z_rear=-1.92, z_front=1.88, z_axle_f=1.22, z_axle_r=-1.21, half_track=0.74)
-        for nm, pos in (("wheel_fl", (-0.75, 0.305, 1.22)), ("wheel_fr", (0.75, 0.305, 1.22)), ("wheel_rl", (-0.75, 0.305, -1.21)), ("wheel_rr", (0.75, 0.305, -1.21))):
+        # Undercarriage & 4 realistic stamped-steel commercial wheels (clean front wheel-arch clearance!)
+        _add_commercial_undercarriage(grp, "mat_t1_cab_taiwan_blue", "mat_fleet_shared_tire_rubber", lod, z_rear=-1.92, z_front=1.88, z_axle_f=1.28, z_axle_r=-1.21, half_track=0.74)
+        for nm, pos in (("wheel_fl", (-0.76, 0.305, 1.28)), ("wheel_fr", (0.76, 0.305, 1.28)), ("wheel_rl", (-0.76, 0.305, -1.21)), ("wheel_rr", (0.76, 0.305, -1.21))):
             w = grp.child(nm, translation=pos)
-            add_wheel(w, "mat_fleet_shared_tire_rubber", "mat_t1_cab_taiwan_blue", 0.305, 0.21, radial_segs=cfg["wheel"], lug_count=cfg["lugs"])
+            add_wheel(w, "mat_fleet_shared_tire_rubber", "mat_t1_wheel_steel", 0.305, 0.21, radial_segs=cfg["wheel"], lug_count=cfg["lugs"])
 
         # Rear taillights
         for sx in (-0.64, 0.64):
@@ -773,7 +840,8 @@ def build_t2a_dongrong_box() -> Dict[str, object]:
         "mat_t2a_cab_dongrong_white_green": make_paint_material("mat_t2a_cab_dongrong_white_green", "#E2E8E6", ao_png, metallic=0.20, roughness=0.24, seed=31),
         "mat_t2a_corrugated_alu_box": make_dongrong_box_material(ao_png),
         "mat_t2a_chassis_steel": make_paint_material("mat_t2a_chassis_steel", "#36404A", ao_png, metallic=0.68, roughness=0.44, seed=32),
-        "mat_t2a_lights_glass": make_paint_material("mat_t2a_lights_glass", "#E8F0F8", ao_png, metallic=0.14, roughness=0.08, seed=33),
+        "mat_t2a_lights_glass": make_paint_material("mat_t2a_lights_glass", "#E8F0F8", ao_png, metallic=0.14, roughness=0.07, seed=33),
+        "mat_fleet_front_plate": make_front_plate_material("mat_fleet_front_plate", "KLC-2035", ao_png),
         "mat_fleet_shared_tire_rubber": make_tire_material(ao_png),
     }
 
@@ -846,13 +914,14 @@ def build_t2a_dongrong_box() -> Dict[str, object]:
                 col=white,
                 ao=0.94,
             )
-            # Physical 3D vertical aluminum corrugation ribs along upper & lower margins (LOD0/LOD1)
+            # Subtle satin-painted aluminum vertical corrugation ribs (gentle satin sheen — ZERO black barcode dashes!)
             n_ribs = cfg["corrug_ribs"]
             if n_ribs > 0:
+                satin_rib = hex_to_linear("#D6DFE4")
                 for k in range(n_ribs):
                     rz = -2.56 + k * (3.18 / max(1, n_ribs - 1))
-                    add_rounded_box(grp, "mat_t2a_chassis_steel", (0.014, 0.42, 0.022), (sx * 0.998, 2.74, rz), radius=0.004, segs=1, col=alu_trim, ao=0.92)
-                    add_rounded_box(grp, "mat_t2a_chassis_steel", (0.014, 0.34, 0.022), (sx * 0.998, 1.06, rz), radius=0.004, segs=1, col=alu_trim, ao=0.80)
+                    add_rounded_box(grp, "mat_t2a_cab_dongrong_white_green", (0.010, 0.36, 0.018), (sx * 0.996, 2.74, rz), radius=0.004, segs=1, col=satin_rib, ao=0.94)
+                    add_rounded_box(grp, "mat_t2a_cab_dongrong_white_green", (0.010, 0.28, 0.018), (sx * 0.996, 1.06, rz), radius=0.004, segs=1, col=satin_rib, ao=0.88)
 
         # Clean Split Two-Leaf Rear Doors (u in 0.504..0.996) — ZERO LOCK-BAR GLYPH CLIPPING!
         # Left leaf: x in [-0.94, -0.008], Right leaf: x in [+0.008, +0.94]
@@ -921,9 +990,11 @@ def build_t2b_shanmao_reefer() -> Dict[str, object]:
     mats = {
         "mat_t2b_cab_shanmao_amber_cream": make_paint_material("mat_t2b_cab_shanmao_amber_cream", "#F4EAD2", ao_png, metallic=0.18, roughness=0.24, seed=41),
         "mat_t2b_insulated_reefer_body": make_shanmao_reefer_material(ao_png),
-        "mat_t2b_nose_evaporator_unit": make_paint_material("mat_t2b_nose_evaporator_unit", "#DCE4EC", ao_png, metallic=0.32, roughness=0.30, seed=42),
+        "mat_t2b_nose_evaporator_unit": make_paint_material("mat_t2b_nose_evaporator_unit", "#E4ECF2", ao_png, metallic=0.20, roughness=0.28, seed=42),
+        "mat_t2b_evaporator_face": make_reefer_evaporator_face_material(ao_png),
         "mat_t2b_chassis_steel": make_paint_material("mat_t2b_chassis_steel", "#343E48", ao_png, metallic=0.68, roughness=0.44, seed=43),
-        "mat_t2b_lights_glass": make_paint_material("mat_t2b_lights_glass", "#E8F2FA", ao_png, metallic=0.14, roughness=0.08, seed=44),
+        "mat_t2b_lights_glass": make_paint_material("mat_t2b_lights_glass", "#E8F2FA", ao_png, metallic=0.14, roughness=0.07, seed=44),
+        "mat_fleet_front_plate": make_front_plate_material("mat_fleet_front_plate", "KLC-2038", ao_png),
         "mat_fleet_shared_tire_rubber": make_tire_material(ao_png),
     }
 
@@ -958,21 +1029,33 @@ def build_t2b_shanmao_reefer() -> Dict[str, object]:
             cab_top_y=2.28,
         )
 
-        # 2. Nose-Mounted Dual-Zone Condenser / Evaporator Refrigeration Pod (above cab roof!)
+        # 2. Realistic Commercial Thermo-King / Taiwanese Cold-Chain Nose Condenser Shroud (ZERO cartoon OO eyes!)
         if lod <= 1:
-            add_rounded_box(grp, "mat_t2b_nose_evaporator_unit", (1.36, 0.58, 0.62), (0, 2.74, 1.12), radius=0.09, segs=max(2, segs), col=hex_to_linear("#E4ECF2"), ao=0.92)
+            add_rounded_box(grp, "mat_t2b_nose_evaporator_unit", (1.42, 0.54, 0.60), (0, 2.72, 1.12), radius=0.042, segs=max(2, segs), col=hex_to_linear("#E8EEF4"), ao=0.92)
+            # Brushed metallic top exhaust vent seam + chamfered upper cowl
+            add_rounded_box(grp, "mat_t2b_chassis_steel", (1.24, 0.045, 0.36), (0, 3.00, 1.06), radius=0.012, segs=max(1, segs - 2), col=stainless, ao=0.88)
         else:
-            add_box(grp, "mat_t2b_nose_evaporator_unit", (1.36, 0.58, 0.62), (0, 2.74, 1.12), col=hex_to_linear("#E4ECF2"), ao=0.92)
-        # Recessed dark condenser intake grille + twin louvered fan shrouds + blades
-        add_rounded_box(grp, "mat_t2b_chassis_steel", (0.98, 0.34, 0.08), (0, 2.74, 1.40), radius=0.02, segs=max(1, segs - 2), col=dark, ao=0.58)
-        for fx in (-0.28, 0.28):
-            add_torus(grp, "mat_t2b_nose_evaporator_unit", 0.135, 0.016, u_segs=max(14, rad // 2), v_segs=max(6, tube_s // 2), center=(fx, 2.74, 1.445), rx=math.pi * 0.5, col=stainless, ao=0.92)
-            if lod <= 1:
-                for b in range(5):
-                    ang = b * (2.0 * math.pi / 5.0)
-                    add_rounded_box(grp, "mat_t2b_chassis_steel", (0.11, 0.026, 0.012), (fx + math.cos(ang) * 0.055, 2.74 + math.sin(ang) * 0.055, 1.43), radius=0.004, segs=1, rz=ang, col=hex_to_linear("#475569"), ao=0.78)
-        # Cold-chain status blue/amber accent band on condenser unit
-        add_rounded_box(grp, "mat_t2b_nose_evaporator_unit", (1.38, 0.06, 0.42), (0, 2.52, 1.12), radius=0.015, segs=1, col=cold_blue, ao=0.90)
+            add_box(grp, "mat_t2b_nose_evaporator_unit", (1.42, 0.54, 0.60), (0, 2.72, 1.12), col=hex_to_linear("#E8EEF4"), ao=0.92)
+        # Crisp front condenser faceplate quad (recessed louver mesh + FROSTLINK · 極凍冷機 + green/amber status LEDs!)
+        add_quad(
+            grp,
+            "mat_t2b_evaporator_face",
+            [(0.64, 2.48, 1.425), (-0.64, 2.48, 1.425), (-0.64, 2.95, 1.425), (0.64, 2.95, 1.425)],
+            (0, 0, 1),
+            [(0.01, 0.99), (0.99, 0.99), (0.99, 0.01), (0.01, 0.01)],
+            col=white,
+            ao=0.96,
+        )
+        # 3D physical horizontal dark louvered condenser grille slats over subtle recessed dark fan blades
+        if lod <= 1:
+            n_slats = 7 if lod == 0 else 4
+            for k in range(n_slats):
+                sy = 2.62 + (k / max(1, n_slats - 1)) * 0.22
+                add_box(grp, "mat_t2b_chassis_steel", (1.12, 0.014, 0.022), (0, sy, 1.432), col=hex_to_linear("#262E38"), ao=0.72)
+            for sx_v in (-0.56, 0.0, 0.56):
+                add_box(grp, "mat_t2b_chassis_steel", (0.018, 0.24, 0.024), (sx_v, 2.73, 1.430), col=hex_to_linear("#38424E"), ao=0.76)
+        # Cold-chain side trim accent
+        add_rounded_box(grp, "mat_t2b_chassis_steel", (1.44, 0.055, 0.44), (0, 2.50, 1.10), radius=0.012, segs=1, col=cold_blue, ao=0.88)
 
         # 3. Thick Insulated FRP Cold-Chain Reefer Box (width 2.04 m, height 2.24 m, z=-2.76..+0.82)
         box_w, box_h, box_d = 2.02, 2.24, 3.58

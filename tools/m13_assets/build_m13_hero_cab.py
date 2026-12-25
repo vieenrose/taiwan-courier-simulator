@@ -56,27 +56,34 @@ OUT_GLB = REPO_ROOT / "public" / "assets" / "m13" / "m13_hero_cab_1p.glb"
 def build_cab_materials() -> Dict[str, MaterialSpec]:
     ao_png = make_uv2_ao_gradient_png(128)
 
-    # 1. mat_cab_dash_vinyl_grain — fine pebble-grain charcoal vinyl (lifted for crisp ACES readability)
+    # 1. mat_cab_dash_vinyl_grain — rich dark-charcoal automotive pebble-grain vinyl (#22262C, zero coarse grey blotches!)
     sz = 512
-    n_coarse = fbm_noise_2d(sz, sz, seed=101, octaves=4)
-    n_pebble = fbm_noise_2d(sz, sz, seed=202, octaves=6)
-    grain = 0.35 * n_coarse + 0.65 * n_pebble
-    albedo_v = np.clip(68 + grain * 36, 56, 118).astype(np.uint8)
-    dash_rgb = np.stack([albedo_v, np.clip(albedo_v * 1.03, 0, 255).astype(np.uint8), np.clip(albedo_v * 1.10, 0, 255).astype(np.uint8)], axis=-1)
-    dash_img = Image.fromarray(dash_rgb, mode="RGB")
-    dash_alb = encode_image(dash_img, "JPEG", quality=92)
-    dash_nrm = height_to_normal_png(grain, strength=2.6)
-    dash_mr = make_metallic_roughness_png(np.clip(0.52 + (0.5 - grain) * 0.16, 0.38, 0.72), 0.04)
-
-    # 2. mat_cab_trim_charcoal_abs — brushed micro-textured charcoal ABS
     yy, xx = np.mgrid[0:sz, 0:sz]
-    brush = fbm_noise_2d(sz, sz, seed=303, octaves=5)
-    streak = np.sin(yy * 0.45 + brush * 4.0) * 0.08 + brush * 0.92
-    abs_v = np.clip(74 + streak * 34, 60, 122).astype(np.uint8)
-    abs_rgb = np.stack([abs_v, np.clip(abs_v * 1.04, 0, 255).astype(np.uint8), np.clip(abs_v * 1.12, 0, 255).astype(np.uint8)], axis=-1)
-    abs_alb = encode_image(Image.fromarray(abs_rgb, mode="RGB"), "JPEG", quality=92)
-    abs_nrm = height_to_normal_png(streak, strength=1.4)
-    abs_mr = make_metallic_roughness_png(np.clip(0.38 + (0.5 - streak) * 0.12, 0.28, 0.54), 0.10)
+    # High-frequency fine uniform micro-pebble grain (zero low-freq concrete clouds)
+    rng_g = np.random.default_rng(101)
+    fine_pebble = rng_g.normal(0.5, 0.14, size=(sz, sz)).astype(np.float32)
+    fine_pebble = np.clip(fine_pebble, 0.0, 1.0)
+    micro_tex = np.asarray(Image.fromarray((fine_pebble * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius=0.7)), dtype=np.float32) / 255.0
+    albedo_r = np.clip(31 + micro_tex * 10, 26, 46).astype(np.uint8)
+    albedo_g = np.clip(35 + micro_tex * 11, 30, 50).astype(np.uint8)
+    albedo_b = np.clip(41 + micro_tex * 12, 35, 56).astype(np.uint8)
+    dash_rgb = np.stack([albedo_r, albedo_g, albedo_b], axis=-1)
+    dash_img = Image.fromarray(dash_rgb, mode="RGB")
+    dash_alb = encode_image(dash_img, "JPEG", quality=94)
+    dash_nrm = height_to_normal_png(micro_tex, strength=2.2)
+    dash_mr = make_metallic_roughness_png(np.clip(0.68 + (0.5 - micro_tex) * 0.08, 0.60, 0.76), 0.03)
+
+    # 2. mat_cab_trim_charcoal_abs — satin-matte dark-charcoal automotive ABS (uniform fine grain, zero blotches!)
+    rng_a = np.random.default_rng(303)
+    abs_fine = np.clip(rng_a.normal(0.5, 0.10, size=(sz, sz)).astype(np.float32), 0.0, 1.0)
+    abs_smooth = np.asarray(Image.fromarray((abs_fine * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius=0.6)), dtype=np.float32) / 255.0
+    abs_r = np.clip(36 + abs_smooth * 9, 30, 50).astype(np.uint8)
+    abs_g = np.clip(40 + abs_smooth * 10, 34, 54).astype(np.uint8)
+    abs_b = np.clip(46 + abs_smooth * 11, 40, 62).astype(np.uint8)
+    abs_rgb = np.stack([abs_r, abs_g, abs_b], axis=-1)
+    abs_alb = encode_image(Image.fromarray(abs_rgb, mode="RGB"), "JPEG", quality=94)
+    abs_nrm = height_to_normal_png(abs_smooth, strength=1.1)
+    abs_mr = make_metallic_roughness_png(np.clip(0.62 + (0.5 - abs_smooth) * 0.08, 0.54, 0.70), 0.06)
 
     # 3. mat_cab_seat_woven_cloth — commercial woven truck seat fabric (subtle grey-navy tweed)
     weave_x = ((xx // 4) % 2).astype(np.float32)
@@ -281,12 +288,12 @@ def build_hero_cab() -> Tuple[NodeBuilder, Dict[str, MaterialSpec]]:
     root = NodeBuilder("m13_hero_cab_1p", include_uv2=True)
     shell = root.child("cab_shell_sculpted")
 
-    c_dash = hex_to_linear("#DCE4EC")
-    c_dash_dark = hex_to_linear("#BCC6D2")
-    c_abs = hex_to_linear("#CFD8E2")
-    c_gasket = hex_to_linear("#78828E")
-    c_visor = hex_to_linear("#D6DDE4")
-    c_headliner = hex_to_linear("#C6CED6")
+    c_dash = hex_to_linear("#ECEFF2")
+    c_dash_dark = hex_to_linear("#C8CED6")
+    c_abs = hex_to_linear("#DCE2E8")
+    c_gasket = hex_to_linear("#88909A")
+    c_visor = hex_to_linear("#8A929C")
+    c_headliner = hex_to_linear("#9EA6B0")
     c_chrome = hex_to_linear("#E4EAF0")
     c_gunmetal = hex_to_linear("#96A0AC")
     c_white = (1.0, 1.0, 1.0)
@@ -444,8 +451,12 @@ def build_hero_cab() -> Tuple[NodeBuilder, Dict[str, MaterialSpec]]:
         add_rounded_box(shell, ABS, (0.016, 0.082, 0.020), (sx - sgn * 0.056, -0.305, 0.50), radius=0.006, segs=2, col=c_abs, ao=0.78)
         add_cylinder(shell, ABS, 0.012, 0.014, 0.032, segs=16, center=(sx - sgn * 0.072, -0.268, 0.50), rz=math.pi * 0.5, col=c_gasket, ao=0.80)
 
-    # Subtle windshield side-edge glass frame strips (leaves center windshield 100% crisp & clear!)
-    add_rounded_box(shell, GLASS, (1.42, 0.024, 0.008), (0.36, 0.365, 0.72), radius=0.003, segs=2, col=c_white, ao=0.95)
+    # Seamless A-pillar-to-A-pillar windshield top sun-tint band (extends cleanly behind both A-pillars!)
+    add_rounded_box(shell, GLASS, (1.68, 0.046, 0.008), (0.36, 0.376, 0.738), radius=0.003, segs=2, col=c_white, ao=0.95)
+    # Visible parked commercial windshield wiper blades resting neatly at lower windshield cowl base
+    for wx_p in (-0.22, 0.34):
+        add_rounded_box(shell, ABS, (0.44, 0.014, 0.016), (wx_p + 0.18, -0.118, 0.775), radius=0.004, segs=2, rz=0.035, col=c_gasket, ao=0.72)
+        add_cylinder(shell, ABS, 0.011, 0.011, 0.016, segs=12, center=(wx_p - 0.04, -0.128, 0.778), rx=math.pi * 0.5, col=c_gasket, ao=0.68)
 
     # -----------------------------------------------------------------------
     # 6. Required Node: cab_charm_pivot — Sculpted Red-and-Gold Brocade 平安符
@@ -514,13 +525,13 @@ def build_hero_cab() -> Tuple[NodeBuilder, Dict[str, MaterialSpec]]:
         add_rounded_box(mirror_r, ABS, (0.014, 0.150, 0.018), (dx, 0.0, 0.004), radius=0.005, segs=3, col=c_gasket, ao=0.76)
 
     # PASSENGER CURB CONVEX MIRROR (mirror_curb_convex) — circular wide-angle scooter/curb mirror
-    # mounted on an arched upper tubular arm cleanly ABOVE mirror_R (zero GPS or mirror_R occlusion!)
-    add_tube(shell, ABS, [(0.86, 0.17, 0.76), (0.81, 0.245, 0.78), (0.71, 0.235, 0.77), (0.65, 0.205, 0.765)], 0.009, radial_segs=14, col=c_gasket, ao=0.80)
+    # Mounting arm routed strictly BEHIND housing (z=0.785..0.812) so zero black tube crosses mirror glass!
+    add_tube(shell, ABS, [(0.86, 0.17, 0.78), (0.81, 0.252, 0.812), (0.71, 0.246, 0.812), (0.64, 0.205, 0.796)], 0.0085, radial_segs=14, col=c_gasket, ao=0.80)
     mirror_curb = root.child("mirror_curb_convex", translation=(0.64, 0.195, 0.76), rotation=quat_from_euler_xyz(-0.14, -0.34, 0.0))
     add_lathe(
         mirror_curb,
         ABS,
-        [(0.001, 0.030), (0.048, 0.026), (0.064, 0.014), (0.066, 0.002), (0.060, -0.002), (0.056, 0.002)],
+        [(0.001, 0.032), (0.048, 0.028), (0.064, 0.014), (0.066, 0.002), (0.060, -0.002), (0.056, 0.002)],
         segs=36,
         rx=math.pi * 0.5,
         col=c_abs,
@@ -530,6 +541,7 @@ def build_hero_cab() -> Tuple[NodeBuilder, Dict[str, MaterialSpec]]:
 
     # -----------------------------------------------------------------------
     # 8. Sculpted Steering Column Shroud, 3 Animated Stalks & Steering Wheel Hub
+    #    Lowered -0.048m Y so top wheel rim clears 100% of circular dials & FUEL 100%!
     # -----------------------------------------------------------------------
     # Tapered ribbed steering column shroud sitting behind wheel hub
     add_lathe(
@@ -537,17 +549,17 @@ def build_hero_cab() -> Tuple[NodeBuilder, Dict[str, MaterialSpec]]:
         ABS,
         [(0.054, 0.0), (0.064, 0.055), (0.072, 0.135), (0.078, 0.210), (0.001, 0.210)],
         segs=36,
-        center=(0.0, -0.258, 0.398),
+        center=(0.0, -0.306, 0.398),
         rx=math.pi * 0.5 + 0.26,
         col=c_abs,
         ao=0.72,
     )
     # Ignition key cylinder + key fob on right side of column shroud
-    add_cylinder(shell, CHROME, 0.014, 0.014, 0.024, segs=20, center=(0.062, -0.270, 0.430), rz=-0.45, col=c_chrome, ao=0.86)
-    add_rounded_box(shell, ABS, (0.032, 0.012, 0.026), (0.082, -0.280, 0.425), radius=0.004, segs=2, rz=-0.45, col=c_gasket, ao=0.82)
+    add_cylinder(shell, CHROME, 0.014, 0.014, 0.024, segs=20, center=(0.062, -0.318, 0.430), rz=-0.45, col=c_chrome, ao=0.86)
+    add_rounded_box(shell, ABS, (0.032, 0.012, 0.026), (0.082, -0.328, 0.425), radius=0.004, segs=2, rz=-0.45, col=c_gasket, ao=0.82)
 
     # Required Node: sw_stalk_turn (right-side column turn-signal & headlamp rotary stalk)
-    stalk_turn = root.child("sw_stalk_turn", translation=(0.056, -0.228, 0.410))
+    stalk_turn = root.child("sw_stalk_turn", translation=(0.056, -0.276, 0.410))
     add_tube(stalk_turn, ABS, [(0.0, 0.0, 0.0), (0.055, 0.014, -0.006), (0.125, 0.028, -0.010)], lambda t: 0.0095 - t * 0.0012, radial_segs=18, col=c_gasket, ao=0.82)
     # Sculpted rotary headlamp collar + chrome ring + ergonomic paddle tip
     add_cylinder(stalk_turn, ABS, 0.0125, 0.0135, 0.034, segs=24, center=(0.138, 0.031, -0.011), rz=math.pi * 0.5 - 0.22, col=c_abs, ao=0.86)
@@ -555,22 +567,22 @@ def build_hero_cab() -> Tuple[NodeBuilder, Dict[str, MaterialSpec]]:
     add_rounded_box(stalk_turn, ABS, (0.022, 0.024, 0.020), (0.158, 0.035, -0.012), radius=0.008, segs=3, rz=0.22, col=c_gasket, ao=0.88)
 
     # Required Node: sw_stalk_wiper (left-side multi-detent windshield wiper & washer stalk)
-    stalk_wiper = root.child("sw_stalk_wiper", translation=(-0.056, -0.228, 0.410))
+    stalk_wiper = root.child("sw_stalk_wiper", translation=(-0.056, -0.276, 0.410))
     add_tube(stalk_wiper, ABS, [(0.0, 0.0, 0.0), (-0.055, 0.014, -0.006), (-0.125, 0.028, -0.010)], lambda t: 0.0095 - t * 0.0012, radial_segs=18, col=c_gasket, ao=0.82)
     add_cylinder(stalk_wiper, ABS, 0.0125, 0.0135, 0.036, segs=24, center=(-0.138, 0.031, -0.011), rz=-math.pi * 0.5 + 0.22, col=c_abs, ao=0.86)
     add_torus(stalk_wiper, CHROME, 0.0132, 0.0018, u_segs=24, v_segs=10, center=(-0.122, 0.027, -0.010), rz=-math.pi * 0.5 + 0.22, col=c_chrome, ao=0.95)
     add_rounded_box(stalk_wiper, ABS, (0.022, 0.024, 0.020), (-0.158, 0.035, -0.012), radius=0.008, segs=3, rz=-0.22, col=c_gasket, ao=0.88)
 
     # Required Node: sw_stalk_exhaust (lower-left commercial 2-stage exhaust brake / retarder stalk)
-    stalk_exhaust = root.child("sw_stalk_exhaust", translation=(-0.056, -0.258, 0.422))
+    stalk_exhaust = root.child("sw_stalk_exhaust", translation=(-0.056, -0.306, 0.422))
     add_tube(stalk_exhaust, ABS, [(0.0, 0.0, 0.0), (-0.052, -0.012, -0.008), (-0.112, -0.020, -0.014)], lambda t: 0.0085 - t * 0.0008, radial_segs=16, col=c_gasket, ao=0.80)
     add_rounded_box(stalk_exhaust, CHROME, (0.030, 0.018, 0.016), (-0.126, -0.023, -0.015), radius=0.006, segs=3, rz=-0.16, col=c_gunmetal, ao=0.90)
 
-    # Required Node: steering_wheel_hub — High-detail 4-spoke commercial steering wheel
-    # Seated at (0, -0.278, 0.365) with rx=0.28 so top rim cleanly frames the MFD gauges unclipped!
+    # Required Node: steering_wheel_hub — High-detail commercial steering wheel
+    # Seated at (0, -0.326, 0.365) with rx=0.28 so top rim clears 100% of circular dials & FUEL 100%!
     sw_hub = root.child(
         "steering_wheel_hub",
-        translation=(0.0, -0.278, 0.365),
+        translation=(0.0, -0.326, 0.365),
         rotation=quat_from_euler_xyz(0.28, 0.0, 0.0),
     )
     # Sculpted contoured leather/urethane wheel rim with 10-and-2 ergonomic thumb swells (high-res smooth!)
@@ -617,18 +629,21 @@ def build_hero_cab() -> Tuple[NodeBuilder, Dict[str, MaterialSpec]]:
     add_rounded_box(sw_hub, CHROME, (0.092, 0.014, 0.008), (-0.112, -0.018, -0.008), radius=0.004, segs=3, rz=-0.12, col=c_chrome, ao=0.94)
     add_rounded_box(sw_hub, CHROME, (0.092, 0.014, 0.008), (0.112, -0.018, -0.008), radius=0.004, segs=3, rz=0.12, col=c_chrome, ao=0.94)
     add_rounded_box(sw_hub, CHROME, (0.018, 0.088, 0.008), (0.0, -0.115, -0.008), radius=0.004, segs=3, col=c_chrome, ao=0.94)
-    # Sculpted center airbag/horn boss + brushed crest bezel + inner emblem disc
+    # Sculpted smooth matte-grained dark charcoal ABS center horn boss (NO perforated dots on horn pad!)
     add_lathe(
         sw_hub,
-        STEER,
+        ABS,
         [(0.001, -0.028), (0.052, -0.026), (0.068, -0.016), (0.072, 0.012), (0.062, 0.024), (0.001, 0.026)],
         segs=44,
         rx=math.pi * 0.5,
-        col=c_dash,
-        ao=0.88,
+        col=c_abs,
+        ao=0.86,
     )
-    add_torus(sw_hub, CHROME, 0.036, 0.0042, u_segs=40, v_segs=14, center=(0.0, 0.0, -0.027), rx=math.pi * 0.5, col=c_chrome, ao=0.96)
-    add_torus(sw_hub, CHROME, 0.022, 0.0024, u_segs=32, v_segs=10, center=(0.0, 0.0, -0.028), rx=math.pi * 0.5, col=c_gunmetal, ao=0.96)
+    # Subtle embossed center horn emblem pad + slim satin-chrome accent ring
+    add_cylinder(sw_hub, ABS, 0.028, 0.030, 0.004, segs=32, center=(0.0, 0.0, -0.029), rx=math.pi * 0.5, col=c_gasket, ao=0.82)
+    add_rounded_box(sw_hub, CHROME, (0.024, 0.005, 0.003), (0.0, 0.003, -0.031), radius=0.0015, segs=2, col=c_gunmetal, ao=0.92)
+    add_rounded_box(sw_hub, CHROME, (0.014, 0.005, 0.003), (0.0, -0.006, -0.031), radius=0.0015, segs=2, col=c_gunmetal, ao=0.92)
+    add_torus(sw_hub, CHROME, 0.035, 0.0026, u_segs=40, v_segs=12, center=(0.0, 0.0, -0.0285), rx=math.pi * 0.5, col=c_chrome, ao=0.95)
 
     # -----------------------------------------------------------------------
     # 9. Required Foot Pedal Nodes: pedal_accel, pedal_brake, pedal_clutch

@@ -860,45 +860,77 @@ def add_wheel(
             col=hex_to_linear("#262A30"),
             ao=0.78,
         )
-        # Dishec commercial steel wheel rim
+        # Stamped-steel commercial wheel rim dish (symmetric double-faced so both L & R wheels show crisp hub depth!)
         rim_prof = [
-            (0.01, -hw * 0.42),
-            (rim_r * 0.98, -hw * 0.42),
+            (0.01, -hw * 0.56),
+            (rim_r * 0.30, -hw * 0.56),
+            (rim_r * 0.38, -hw * 0.40),
+            (rim_r * 0.74, -hw * 0.24),
+            (rim_r * 0.92, -hw * 0.78),
             (rim_r * 1.02, -hw * 0.84),
             (rim_r * 1.02, hw * 0.84),
             (rim_r * 0.92, hw * 0.78),
-            (rim_r * 0.72, hw * 0.28),
-            (rim_r * 0.38, hw * 0.42),
-            (rim_r * 0.32, hw * 0.52),
-            (0.01, hw * 0.52),
+            (rim_r * 0.74, hw * 0.24),
+            (rim_r * 0.38, hw * 0.40),
+            (rim_r * 0.30, hw * 0.56),
+            (0.01, hw * 0.56),
         ]
         add_lathe(
             node,
             rim_mat,
             rim_prof,
-            segs=max(16, radial_segs // 2),
+            segs=max(8, radial_segs // 2),
             center=(ox, 0.0, 0.0),
             rz=math.pi * 0.5,
-            col=hex_to_linear("#AEB7C2"),
-            ao=0.86,
+            col=hex_to_linear("#9EA8B4"),
+            ao=0.84,
         )
-        # Lug nuts + cooling slots on outer face
-        if lug_count > 0 and ox >= 0:
-            lug_r = rim_r * 0.52
-            for k in range(lug_count):
-                a = (k / lug_count) * 2.0 * math.pi
+        # Stamped-steel dark cooling slots & raised lug nuts on BOTH outer wheel faces!
+        if lug_count > 0:
+            lug_r = rim_r * 0.48
+            slot_r = rim_r * 0.76
+            face_sides = [-1.0, 1.0] if not dual_rear else ([-1.0] if ox < 0 else [1.0])
+            for fs in face_sides:
+                # Center hub cap boss
                 add_cylinder(
                     node,
                     rim_mat,
-                    radius * 0.038,
-                    radius * 0.032,
+                    rim_r * 0.26,
+                    rim_r * 0.22,
                     width * 0.14,
-                    segs=6,
-                    center=(ox + hw * 0.44, math.sin(a) * lug_r, math.cos(a) * lug_r),
+                    segs=max(10, radial_segs // 3),
+                    center=(ox + fs * hw * 0.54, 0.0, 0.0),
                     rz=math.pi * 0.5,
-                    col=hex_to_linear("#CBD5E1"),
-                    ao=0.90,
+                    col=hex_to_linear("#646E7A"),
+                    ao=0.80,
                 )
+                for k in range(lug_count):
+                    a = (k / lug_count) * 2.0 * math.pi
+                    add_cylinder(
+                        node,
+                        rim_mat,
+                        radius * 0.036,
+                        radius * 0.030,
+                        width * 0.14,
+                        segs=6,
+                        center=(ox + fs * hw * 0.46, math.sin(a) * lug_r, math.cos(a) * lug_r),
+                        rz=math.pi * 0.5,
+                        col=hex_to_linear("#D2DAE2"),
+                        ao=0.92,
+                    )
+                    sa = a + math.pi / lug_count
+                    add_cylinder(
+                        node,
+                        tire_mat,
+                        radius * 0.056,
+                        radius * 0.056,
+                        width * 0.08,
+                        segs=8,
+                        center=(ox + fs * hw * 0.40, math.sin(sa) * slot_r, math.cos(sa) * slot_r),
+                        rz=math.pi * 0.5,
+                        col=hex_to_linear("#181C22"),
+                        ao=0.52,
+                    )
 
 
 # ---------------------------------------------------------------------------
