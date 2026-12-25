@@ -273,7 +273,7 @@ export function initPbrLightingV2(
 
   // Slightly balance directional sun vs hemi fill so cast shadows read crisply against sky bounce
   sun.shadowMinZ = 1;
-  sun.shadowMaxZ = 160;
+  sun.shadowMaxZ = IS_AA_MODE ? 260 : 160;
 
   // 3. ACES Filmic tone mapping + balanced exposure/contrast
   const ip = scene.imageProcessingConfiguration;
@@ -289,13 +289,16 @@ export function initPbrLightingV2(
     bundle.defaultPipeline.imageProcessing.contrast = 1.08;
   }
 
-  // 4. SSAO2 behind WebGL2 capability guard (subtle crevice AO, tuned to avoid banding/black halos)
+  // 4. SSAO2 behind WebGL2 capability guard (P0-E.2: tight contact AO radius=0.35m, totalStrength=1.05 in AA mode!)
+  const ssaoRadius = IS_AA_MODE ? 0.35 : 0.72;
+  const ssaoStrength = IS_AA_MODE ? 1.05 : 0.46;
+  const ssaoSamples = IS_AA_MODE ? 16 : 12;
   if (bundle.ssaoPipeline) {
     rec.ssaoPipeline = bundle.ssaoPipeline;
-    bundle.ssaoPipeline.radius = 0.72;
-    bundle.ssaoPipeline.totalStrength = 0.46;
-    bundle.ssaoPipeline.samples = 12;
-    bundle.ssaoPipeline.maxZ = 120;
+    bundle.ssaoPipeline.radius = ssaoRadius;
+    bundle.ssaoPipeline.totalStrength = ssaoStrength;
+    bundle.ssaoPipeline.samples = ssaoSamples;
+    bundle.ssaoPipeline.maxZ = IS_AA_MODE ? 95 : 120;
     bundle.ssaoPipeline.minZAspect = 0.42;
     bundle.ssaoPipeline.expensiveBlur = true;
   } else if (!opts?.disableSSAO && isWebGL2 && scene.activeCamera) {
@@ -307,10 +310,10 @@ export function initPbrLightingV2(
         [scene.activeCamera],
         true,
       );
-      ssao.radius = 0.72;
-      ssao.totalStrength = 0.46;
-      ssao.samples = 12;
-      ssao.maxZ = 120;
+      ssao.radius = ssaoRadius;
+      ssao.totalStrength = ssaoStrength;
+      ssao.samples = ssaoSamples;
+      ssao.maxZ = IS_AA_MODE ? 95 : 120;
       ssao.minZAspect = 0.42;
       ssao.expensiveBlur = true;
       rec.ssaoPipeline = ssao;

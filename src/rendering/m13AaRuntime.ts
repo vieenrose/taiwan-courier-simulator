@@ -13,13 +13,17 @@ import {
   CascadedShadowGenerator,
   Color3,
   DefaultRenderingPipeline,
+  Effect,
   ImageProcessingConfiguration,
   Material,
   MaterialDefines,
   MaterialPluginBase,
+  Mesh,
+  MeshBuilder,
   PBRMaterial,
   RenderTargetTexture,
   Scene,
+  ShaderMaterial,
   ShadowGenerator,
   StandardMaterial,
   TransformNode,
@@ -221,9 +225,11 @@ export function applyAaCsmConfig(
   csm.cascadeBlendPercentage = 0.12;
   csm.shadowMaxZ = csmCfg.shadowMaxZ;
   csm.autoCalcDepthBounds = false;
-  csm.depthClamp = false;
+  // M13.5 P0-E: Enable depthClamp so buildings/lockers/gantries behind or beside the 1P frustum
+  // still project full crisp directional shadows onto the concrete pier & road ahead!
+  csm.depthClamp = true;
   csm.bias = csmCfg.depthBias;
-  csm.normalBias = csmCfg.normalBias;
+  csm.normalBias = Math.max(csmCfg.normalBias, 0.012);
   csm.usePercentageCloserFiltering = true;
   csm.filteringQuality =
     csmCfg.filteringQuality === "PCF_HIGH"
@@ -231,7 +237,7 @@ export function applyAaCsmConfig(
       : csmCfg.filteringQuality === "PCF_MEDIUM"
         ? ShadowGenerator.QUALITY_MEDIUM
         : ShadowGenerator.QUALITY_LOW;
-  csm.darkness = 0.05;
+  csm.darkness = 0.04;
   csm.setTransparencyShadow(true);
   return preset;
 }
@@ -239,12 +245,14 @@ export function applyAaCsmConfig(
 /**
  * Elevate genuine light-emitting materials (brake/tail lamps, beacons, cluster glow,
  * tunnel lights, streetlamp lenses) into HDR (> 1.5) in AA mode so selective HDR bloom
- * (`threshold = 1.15, weight = 0.35`) halos only real light sources without washing matte paint.
+ * (`threshold = 1.15, weight = 0.35`) halos only real light sources without washing matte paint
+ * or clipping white acrylic convenience-store signbox typography (P0-D.2!).
  */
 export function boostAaEmissivesForBloom(scene: Scene): number {
   const st = getOrCreateAaSceneState(scene);
   let count = 0;
-  const emissiveRe = /brake|tail|headlight|beacon|lamp|signal|glow|emissive|mfd|cluster|led|strip|lantern|neon|indicator|signage_atlas/i;
+  // Intentionally EXCLUDE signage_atlas so white signbox backing stays <= 0.88 * bloomThreshold (crisp text!)
+  const emissiveRe = /brake|tail|headlight|beacon|lamp|signal|glow|emissive|mfd|cluster|led|strip|lantern|neon|indicator/i;
   for (const mat of scene.materials) {
     if (!mat || !emissiveRe.test(mat.name)) continue;
     const meta = (mat.metadata ?? {}) as Record<string, unknown>;
@@ -282,12 +290,19 @@ export class M13TriplanarCoastalPlugin extends MaterialPluginBase {
   private readonly sceneRef: Scene;
   private readonly blendWeight: number;
   private readonly latticeBiasDistM: number;
+  private readonly disableLattice: boolean;
+  private readonly forceRockStrata: boolean;
   private uniformsCache: TriplanarCoastalUniformValues;
 
   constructor(
     scene: Scene,
     material: PBRMaterial | StandardMaterial,
-    opts?: { readonly blendWeight?: number; readonly latticeBiasDistM?: number },
+    opts?: {
+      readonly blendWeight?: number;
+      readonly latticeBiasDistM?: number;
+      readonly disableLattice?: boolean;
+      readonly forceRockStrata?: boolean;
+    },
   ) {
     super(
       material,
@@ -300,6 +315,8 @@ export class M13TriplanarCoastalPlugin extends MaterialPluginBase {
     this.sceneRef = scene;
     this.blendWeight = opts?.blendWeight ?? 0.68;
     this.latticeBiasDistM = opts?.latticeBiasDistM ?? 6.0;
+    this.disableLattice = Boolean(opts?.disableLattice);
+    this.forceRockStrata = Boolean(opts?.forceRockStrata);
     this.uniformsCache = buildTriplanarCoastalUniforms();
     this.markAllDefinesAsDirty();
     material.markAsDirty(Material.AllDirtyFlag);
@@ -379,6 +396,11 @@ export class M13TriplanarCoastalPlugin extends MaterialPluginBase {
       uFogSeaLevelM: fog.uFogSeaLevelM,
       uFogAerialStartM: fog.uFogAerialStartM,
       uFogMaxOpacity: fog.uFogMaxOpacity,
+      // Strict slope >= 38 deg (cos 38 = 0.788 -> tight 0.42..0.72) & lateralRoadDist <= 14 m
+      uRoadCutMaxDistM: 14.0,
+      uLatticeSlopeCosRange: [0.42, 0.72],
+      // On pure rock cliffs (forceRockStrata), lower rock threshold so basalt strata project seamlessly across cliff faces!
+      ...(this.forceRockStrata ? { uRockSlopeThresholdCos: 0.94, uRockSlopeFeather: 0.06 } : {}),
     });
     this.uniformsCache = u;
 
@@ -413,18 +435,23 @@ export class M13TriplanarCoastalPlugin extends MaterialPluginBase {
     if (shaderType !== "fragment") return null;
     const isPbr = this._material instanceof PBRMaterial;
     const helpers = buildTriplanarHelperFunctionsGlsl();
+    const latticeExpr = this.disableLattice
+      ? `float m13RoadCutDistM = uRoadCutMaxDistM + 10.0;`
+      : `
+      // P0-C.1: Gate 護坡格梁 strictly to slope >= 38 deg (m13Up <= 0.72, steep road-cut band) && near-road elevation (y=4.2..13.5m) && lateral dist <= 14m!
+      // Eliminates low-angle striped bleed on flat aprons (S10 bottom-left) and distant hillsides!
+      float m13CutElevBand = smoothstep(4.2, 6.2, vPositionW.y) * (1.0 - smoothstep(11.0, 14.2, vPositionW.y));
+      float m13SteepCutMask = smoothstep(0.40, 0.46, m13Up) * (1.0 - smoothstep(0.66, 0.72, m13Up));
+      float m13DistMask = 1.0 - smoothstep(42.0, 72.0, length(vPositionW - uCameraWorldPos));
+      float m13CutActive = clamp(m13SteepCutMask * m13CutElevBand * m13DistMask, 0.0, 1.0);
+      float m13RoadCutDistM = mix(uRoadCutMaxDistM + 6.0, uM13LatticeBiasDistM, m13CutActive);
+      `;
     const evalSnippet = `
       vec3 m13N = normalize(normalW);
       float m13Up = clamp(m13N.y, 0.0, 1.0);
       float m13GullyNoise = clamp(0.5 + 0.5 * sin(vPositionW.x * 0.055 + cos(vPositionW.z * 0.048)), 0.0, 1.0);
       float m13GullyMoisture = clamp((1.0 - smoothstep(4.0, 95.0, vPositionW.y)) * 0.55 + m13GullyNoise * 0.45, 0.0, 1.0);
-      // Gate 護坡格梁 strictly on genuinely steep lower road-cut embankments (worldNormal.y ~ 0.42..0.72, low road-cut elevation, <115m)
-      // so flat grass, grassy bluffs, and distant mountains stay 100% lush subtropical green & natural basalt rock!
-      float m13CutElevBand = smoothstep(1.2, 3.6, vPositionW.y) * (1.0 - smoothstep(10.5, 16.0, vPositionW.y));
-      float m13SteepCutMask = smoothstep(0.36, 0.44, m13Up) * (1.0 - smoothstep(0.68, 0.74, m13Up));
-      float m13DistMask = 1.0 - smoothstep(68.0, 115.0, length(vPositionW - uCameraWorldPos));
-      float m13CutActive = clamp(m13SteepCutMask * m13CutElevBand * m13DistMask, 0.0, 1.0);
-      float m13RoadCutDistM = mix(uRoadCutMaxDistM + 6.0, uM13LatticeBiasDistM, m13CutActive);
+      ${latticeExpr}
       vec4 m13Coastal = evaluateTriplanarCoastalLayers(vPositionW, m13N, m13GullyMoisture, m13RoadCutDistM);
     `;
 
@@ -474,7 +501,12 @@ export class M13TriplanarCoastalPlugin extends MaterialPluginBase {
 export function attachM13TriplanarCoastalToMaterial(
   scene: Scene,
   material: Material | null | undefined,
-  opts?: { readonly blendWeight?: number; readonly latticeBiasDistM?: number },
+  opts?: {
+    readonly blendWeight?: number;
+    readonly latticeBiasDistM?: number;
+    readonly disableLattice?: boolean;
+    readonly forceRockStrata?: boolean;
+  },
 ): M13TriplanarCoastalPlugin | null {
   if (!IS_AA_MODE || !material) return null;
   if (!(material instanceof PBRMaterial) && !(material instanceof StandardMaterial)) return null;
@@ -483,6 +515,178 @@ export function attachM13TriplanarCoastalToMaterial(
   const plugin = new M13TriplanarCoastalPlugin(scene, material, opts);
   material.metadata = { ...meta, m13TriplanarAttached: true };
   return plugin;
+}
+
+// ---------------------------------------------------------------------------
+// 3b. P0-D.3 — 0 MB Texture-VRAM Procedural Rayleigh/Mie Pacific Coastal Sky Dome
+// ---------------------------------------------------------------------------
+let m13SkyShaderRegistered = false;
+
+export interface M13ProceduralSkyDomeHandle {
+  readonly mesh: Mesh;
+  readonly material: ShaderMaterial;
+  update(params: {
+    readonly sunDirToSky: Vector3;
+    readonly dayFactor: number;
+    readonly twilightFactor: number;
+    readonly rainIntensity: number;
+  }): void;
+}
+
+export function buildM13ProceduralCoastalSkyDome(scene: Scene): M13ProceduralSkyDomeHandle {
+  if (!m13SkyShaderRegistered) {
+    m13SkyShaderRegistered = true;
+    Effect.ShadersStore["m13PacificSkyVertexShader"] = `
+      precision highp float;
+      attribute vec3 position;
+      uniform mat4 worldViewProjection;
+      varying vec3 vDir;
+      void main(void) {
+        vDir = normalize(position);
+        gl_Position = worldViewProjection * vec4(position, 1.0);
+      }
+    `;
+    Effect.ShadersStore["m13PacificSkyFragmentShader"] = `
+      precision highp float;
+      varying vec3 vDir;
+      uniform vec3 uSunDir;
+      uniform float uDayFactor;
+      uniform float uTwilightFactor;
+      uniform float uRainFactor;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.52;
+        mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+        for (int i = 0; i < 4; i++) {
+          v += a * vnoise(p);
+          p = rot * p * 2.04 + vec2(7.3, 4.1);
+          a *= 0.48;
+        }
+        return v;
+      }
+
+      void main(void) {
+        vec3 d = normalize(vDir);
+        vec3 s = normalize(uSunDir);
+        float elev = max(d.y, 0.0);
+        float sunDot = max(dot(d, s), 0.0);
+
+        // Rayleigh atmospheric scattering gradient: deep Pacific subtropical azure zenith -> crisp sunlit coastal horizon
+        vec3 dayZenith = vec3(0.08, 0.28, 0.62);
+        vec3 dayMid    = vec3(0.26, 0.52, 0.80);
+        vec3 dayHoriz  = vec3(0.68, 0.81, 0.90);
+        vec3 skyDay = mix(dayHoriz, dayMid, smoothstep(0.0, 0.24, elev));
+        skyDay = mix(skyDay, dayZenith, smoothstep(0.18, 0.85, elev));
+
+        // Subtle golden-hour / morning warmth on solar azimuth side
+        vec3 warmHoriz = vec3(0.95, 0.72, 0.48);
+        float horizonSunGlow = pow(sunDot, 3.0) * exp(-elev * 5.2);
+        skyDay = mix(skyDay, warmHoriz, clamp(horizonSunGlow * (0.28 + 0.50 * uTwilightFactor), 0.0, 0.78));
+
+        // Mie forward scattering solar aureole + soft disc halo aligned to CSM sun vector!
+        float mieWide = pow(sunDot, 8.0) * 0.26;
+        float mieTight = pow(sunDot, 96.0) * 0.75;
+        float sunCore = smoothstep(0.9985, 0.9996, sunDot) * 1.35;
+        vec3 sunTint = mix(vec3(1.0, 0.95, 0.84), vec3(1.0, 0.72, 0.45), uTwilightFactor);
+        skyDay += sunTint * (mieWide + mieTight + sunCore) * (1.0 - uRainFactor * 0.88);
+
+        // Layered East-Taiwan Pacific cumulus towers & maritime horizon cloud bands (projected on curved sky dome)
+        if (d.y > -0.02) {
+          float projY = max(d.y, 0.045) + 0.12;
+          vec2 cloudUv = d.xz / projY;
+          float cBase = fbm(cloudUv * 0.82 + vec2(1.4, -2.1));
+          float cTowardSun = fbm((cloudUv + s.xz * 0.065) * 0.82 + vec2(1.4, -2.1));
+          float cFine = fbm(cloudUv * 2.15 + vec2(-3.2, 5.4));
+          float cloudDensity = smoothstep(0.46 - uRainFactor * 0.14, 0.76 - uRainFactor * 0.10, cBase * 0.74 + cFine * 0.26);
+          float cloudBand = smoothstep(0.015, 0.14, elev) * (1.0 - smoothstep(0.58, 0.95, elev));
+          float mask = cloudDensity * cloudBand * mix(0.86, 0.94, uRainFactor);
+
+          float litTop = clamp(0.52 + (cBase - cTowardSun) * 3.4 + sunDot * 0.35 + elev * 0.25, 0.0, 1.0);
+          vec3 cloudShadow = mix(vec3(0.48, 0.58, 0.70), vec3(0.28, 0.33, 0.40), uRainFactor);
+          vec3 cloudLit = mix(vec3(0.98, 0.98, 0.96), vec3(0.62, 0.67, 0.73), uRainFactor);
+          cloudLit = mix(cloudLit, vec3(1.0, 0.86, 0.68), uTwilightFactor * 0.55);
+          vec3 cloudCol = mix(cloudShadow, cloudLit, litTop) + sunTint * pow(sunDot, 12.0) * 0.24 * (1.0 - uRainFactor * 0.8);
+          skyDay = mix(skyDay, cloudCol, mask);
+
+          // Soft low maritime horizon mist bank blending cleanly into sea & distant mountains
+          float mistBand = exp(-elev * 13.5);
+          vec3 mistCol = mix(vec3(0.72, 0.82, 0.89), vec3(0.42, 0.49, 0.55), uRainFactor);
+          skyDay = mix(skyDay, mistCol, mistBand * 0.58);
+        }
+
+        // Overcast rain/storm atmosphere blend (humid luminous East-Taiwan coastal drizzle, never pitch black!)
+        vec3 rainSky = mix(vec3(0.52, 0.60, 0.68), vec3(0.36, 0.43, 0.52), smoothstep(0.0, 0.7, elev));
+        vec3 col = mix(skyDay, rainSky, uRainFactor * 0.56);
+
+        // Night darkening & below-horizon ocean reflection floor
+        vec3 nightSky = mix(vec3(0.04, 0.07, 0.13), vec3(0.015, 0.03, 0.07), elev);
+        col = mix(nightSky, col, clamp(uDayFactor, 0.0, 1.0));
+        if (d.y < 0.0) {
+          vec3 seaFloor = mix(col, vec3(0.18, 0.32, 0.42) * max(0.2, uDayFactor), smoothstep(0.0, -0.18, d.y));
+          col = seaFloor;
+        }
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `;
+  }
+
+  const mat = new ShaderMaterial(
+    "m13ProceduralPacificSkyMat",
+    scene,
+    { vertex: "m13PacificSky", fragment: "m13PacificSky" },
+    {
+      attributes: ["position"],
+      uniforms: ["worldViewProjection", "uSunDir", "uDayFactor", "uTwilightFactor", "uRainFactor"],
+      needAlphaBlending: false,
+    },
+  );
+  mat.backFaceCulling = false;
+  mat.disableDepthWrite = true;
+
+  const mesh = MeshBuilder.CreateSphere("m13SkyDome", { diameter: 2400, segments: 24 }, scene);
+  mesh.material = mat;
+  mesh.isPickable = false;
+  mesh.infiniteDistance = true;
+  mesh.alwaysSelectAsActiveMesh = true;
+  mesh.applyFog = false;
+  mesh.receiveShadows = false;
+  (mesh as unknown as { __skyDome: boolean }).__skyDome = true;
+
+  const update = (params: {
+    readonly sunDirToSky: Vector3;
+    readonly dayFactor: number;
+    readonly twilightFactor: number;
+    readonly rainIntensity: number;
+  }) => {
+    mat.setVector3("uSunDir", params.sunDirToSky);
+    mat.setFloat("uDayFactor", params.dayFactor);
+    mat.setFloat("uTwilightFactor", params.twilightFactor);
+    mat.setFloat("uRainFactor", params.rainIntensity);
+  };
+  update({
+    sunDirToSky: new Vector3(0.72, 0.59, -0.365).normalize(),
+    dayFactor: 1.0,
+    twilightFactor: 0.05,
+    rainIntensity: 0.0,
+  });
+
+  return { mesh, material: mat, update };
 }
 
 // ---------------------------------------------------------------------------

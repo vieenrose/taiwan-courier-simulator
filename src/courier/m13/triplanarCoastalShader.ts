@@ -275,12 +275,19 @@ vec4 evaluateTriplanarCoastalLayers(
   vec3 triW = computeTriplanarAxisWeights(n, uTriplanarSharpness);
 
   float macroDetail = sampleTriplanarDetail(worldPos, triW, uTriplanarTileScalePerM);
+  float fineDetail = sampleTriplanarDetail(worldPos * 2.85 + vec3(13.7, 5.2, 9.1), triW, uTriplanarTileScalePerM * 2.4);
+  float scrubPatch = sampleTriplanarDetail(worldPos * 0.24 + vec3(4.1, 0.0, 17.3), triW, uTriplanarTileScalePerM * 0.55);
   float rockStrata = sampleTriplanarDetail(worldPos * vec3(0.65, 1.45, 0.65), triW, uTriplanarTileScalePerM * 1.8);
 
-  // Layer 0 -> Layer 1: subtropical grass into damp gully moss/soil
-  vec3 layer0Grass = uGrassAlbedo * (0.86 + 0.28 * macroDetail);
-  vec3 layer1MossSoil = uMossSoilAlbedo * (0.82 + 0.30 * macroDetail);
-  float moistureMask = clamp(gullyMoisture, 0.0, 1.0);
+  // Layer 0 -> Layer 1: 2-octave subtropical coastal grass, dark fern scrub & warm talus/soil breakup across 0-38 deg hills
+  vec3 deepCanopy = uGrassAlbedo * vec3(0.72, 0.84, 0.70);
+  vec3 sunlitScrub = uGrassAlbedo * vec3(1.18, 1.12, 0.82);
+  vec3 talusLoam = mix(uMossSoilAlbedo, uBasaltRockAlbedo, 0.35);
+  vec3 grassMix = mix(deepCanopy, sunlitScrub, smoothstep(0.28, 0.74, scrubPatch));
+  vec3 layer0Grass = grassMix * (0.80 + 0.24 * macroDetail + 0.14 * fineDetail);
+  vec3 layer1MossSoil = mix(uMossSoilAlbedo, talusLoam, 0.40 * fineDetail) * (0.78 + 0.32 * macroDetail);
+  float slopeSoilCue = smoothstep(0.94, 0.78, upDot) * smoothstep(0.45, 0.82, fineDetail) * 0.42;
+  float moistureMask = clamp(gullyMoisture * 0.65 + slopeSoilCue, 0.0, 1.0);
   vec3 vegetatedBase = mix(layer0Grass, layer1MossSoil, moistureMask);
 
   // Layer 2: weathered Taroko basalt cliff face on slopes > 42 deg (upDot < cos 42 deg)
@@ -289,7 +296,7 @@ vec4 evaluateTriplanarCoastalLayers(
     uRockSlopeThresholdCos + uRockSlopeFeather,
     upDot
   );
-  vec3 layer2Basalt = uBasaltRockAlbedo * (0.78 + 0.38 * rockStrata);
+  vec3 layer2Basalt = uBasaltRockAlbedo * (0.70 + 0.34 * rockStrata + 0.18 * fineDetail);
   vec3 naturalTerrain = mix(vegetatedBase, layer2Basalt, rockWeight);
 
   // Layer 3: Taiwanese 護坡格梁 weathered dark-grey concrete lattice with mossy pockets & <120m distance fade

@@ -114,7 +114,18 @@ export class M13AaAssetsManager {
       const mat = m.material;
       if (mat instanceof PBRMaterial) {
         mat.environmentIntensity = envIntensity;
-        if (mat.name === "mat_tw_foliage_wind") {
+        if (mat.name === "mat_fleet_window_glass") {
+          // P0-A.2: High-specularity tinted Fresnel automotive glass (IOR 1.52, roughness 0.06) over 3P interior shell!
+          mat.roughness = 0.06;
+          mat.metallic = 0.14;
+          mat.alpha = 0.72;
+          mat.environmentIntensity = 1.58;
+          mat.clearCoat.isEnabled = true;
+          mat.clearCoat.intensity = 1.0;
+          mat.clearCoat.roughness = 0.04;
+          mat.clearCoat.indexOfRefraction = 1.52;
+          mat.backFaceCulling = false;
+        } else if (mat.name === "mat_tw_foliage_wind") {
           mat.backFaceCulling = false;
           mat.twoSidedLighting = true;
           attachM13FoliageWindToMaterial(this.scene, mat, { windScale: 1.0, useVertexColorWind: true });
@@ -251,7 +262,7 @@ export class M13AaAssetsManager {
             lod2?.setEnabled(false);
             // Register LOD0 solid body meshes for crisp 3-cascade 2048px PCF CSM shadows
             const casters = (lod0 ? lod0.getChildMeshes(false) : h.meshes).filter(
-              (m) => !/lights_glass|lights_emissive/i.test(m.material?.name ?? ""),
+              (m) => !/lights_glass|lights_emissive|window_glass/i.test(m.material?.name ?? ""),
             );
             registerShadowCasterV2(this.scene, casters);
             enableReceiveShadowsV2(h.meshes);
@@ -517,17 +528,26 @@ export class M13AaAssetsManager {
           }
 
           const P_mat = new Matrix();
-          // M13.4 P0-5: Break up neon-green scooter clone army with realistic Taiwanese commuter colors + ±12° yaw jitter!
-          // Split scooter body across 4 cloned PBRMaterials (zero thinInstance color-buffer WebGL2 shader issues!).
+          // M13.4/M13.5: Diversify parked 125cc scooters across 4 commuter paint buckets AND
+          // diversify 騎樓 shophouse facades across 4 authentic Taiwanese finishes (抿石子, 2-tone tile, concrete, warm brick)!
+          // IMPORTANT: Never call makeGeometryUnique() on glTF meshes (shared bufferView byteOffset causes DataView RangeError!).
+          // Cloning `m.clone()` BEFORE `thinInstanceSetBuffer()` creates independent Mesh instances with separate
+          // `_thinInstanceDataStorage` while cleanly sharing the exact same GPU Geometry (zero crash + zero extra VRAM!).
           const isScooter = aid === "parked_scooter_125cc";
+          const isQilouBay = aid === "qilou_arcade_bay_3d";
           const scooterPalette: readonly Color3[] = [
-            Color3.FromHexString("#363C44"), // charcoal metallic
-            Color3.FromHexString("#DDE2E6"), // pearl white
-            Color3.FromHexString("#7E242E"), // burgundy red
-            Color3.FromHexString("#243C5A"), // commuter navy
+            Color3.FromHexString("#343A42"), // charcoal metallic
+            Color3.FromHexString("#DFE4E8"), // pearl white
+            Color3.FromHexString("#842430"), // burgundy red
+            Color3.FromHexString("#223C5C"), // commuter navy
+          ];
+          const qilouPalette: readonly Color3[] = [
+            Color3.FromHexString("#9EAAB8"), // 抿石子 washed-pebble cool slate grey
+            Color3.FromHexString("#EFE2C8"), // 2-tone warm ivory ceramic tile
+            Color3.FromHexString("#B8C6B8"), // weathered coastal sage-concrete plaster
+            Color3.FromHexString("#D49678"), // warm Taiwanese terracotta / brick
           ];
           const rotJitter = new Matrix();
-          // Pre-compute jittered world matrices once so all scooter sub-meshes align identically!
           const jitteredMats = new Float32Array(totalCount * 16);
           for (let i = 0; i < totalCount; i++) {
             Matrix.FromArrayToRef(combined, i * 16, P_mat);
@@ -550,33 +570,30 @@ export class M13AaAssetsManager {
             const L = m.getWorldMatrix().multiply(rootInv);
             const Linv = L.clone().invert();
             const isScooterBody = isScooter && /mat_tw_scooter_body/i.test(m.material?.name ?? "");
+            const isQilouTile = isQilouBay && /mat_tw_qilou_tile/i.test(m.material?.name ?? "");
+            const activePalette = isScooterBody ? scooterPalette : isQilouTile ? qilouPalette : null;
 
-            if (isScooterBody && totalCount > 1 && m.material instanceof PBRMaterial) {
-              // Distribute scooters round-robin across 4 realistic Taiwanese commuter paint buckets.
-              // IMPORTANT: Clone & makeGeometryUnique() BEFORE calling thinInstanceSetBuffer() on ANY mesh
-              // so Babylon.js never shares _thinInstanceDataStorage across color buckets!
-              const buckets: number[][] = [[], [], [], []];
-              for (let i = 0; i < totalCount; i++) buckets[i % 4]!.push(i);
+            if (activePalette && totalCount > 1 && m.material instanceof PBRMaterial) {
+              const nBuckets = activePalette.length;
+              const buckets: number[][] = Array.from({ length: nBuckets }, () => []);
+              for (let i = 0; i < totalCount; i++) buckets[i % nBuckets]!.push(i);
               const baseMat = m.material;
-              const bucketMeshes: (Mesh | null)[] = [m, null, null, null];
-              for (let bi = 1; bi < 4; bi++) {
+              const bucketMeshes: (Mesh | null)[] = Array.from({ length: nBuckets }, () => null);
+              for (let bi = 0; bi < nBuckets; bi++) {
                 if (buckets[bi]!.length > 0) {
                   const cl = m.clone(`${m.name}_c${bi}`, m.parent);
-                  if (cl) {
-                    cl.makeGeometryUnique();
-                    bucketMeshes[bi] = cl;
-                  }
+                  if (cl) bucketMeshes[bi] = cl;
                 }
               }
               m.setEnabled(false);
-              for (let bi = 0; bi < 4; bi++) {
+              for (let bi = 0; bi < nBuckets; bi++) {
                 const idxs = buckets[bi]!;
                 const targetM = bucketMeshes[bi];
                 if (idxs.length === 0 || !targetM) continue;
                 targetM.setEnabled(true);
-                const matClone = baseMat.clone(`${baseMat.name}_c${bi}`);
+                const matClone = baseMat.clone(`${baseMat.name}_${corridorName}_c${bi}`);
                 if (matClone instanceof PBRMaterial) {
-                  matClone.albedoColor = scooterPalette[bi]!;
+                  matClone.albedoColor = activePalette[bi]!;
                   targetM.material = matClone;
                 }
                 const thinBuf = new Float32Array(idxs.length * 16);
@@ -585,7 +602,8 @@ export class M13AaAssetsManager {
                   L.multiply(P_mat).multiply(Linv).copyToArray(thinBuf, k * 16);
                 }
                 targetM.thinInstanceSetBuffer("matrix", thinBuf, 16, true);
-                targetM.thinInstanceRefreshBoundingInfo(false);
+                targetM.thinInstanceRefreshBoundingInfo(true);
+                targetM.alwaysSelectAsActiveMesh = true;
                 targetM.isPickable = false;
                 targetM.checkCollisions = false;
                 this.tuneEmbeddedPbrMaterials([targetM], 1.08);
@@ -604,7 +622,8 @@ export class M13AaAssetsManager {
               L.multiply(P_mat).multiply(Linv).copyToArray(thinBuf, i * 16);
             }
             m.thinInstanceSetBuffer("matrix", thinBuf, 16, true);
-            m.thinInstanceRefreshBoundingInfo(false);
+            m.thinInstanceRefreshBoundingInfo(true);
+            m.alwaysSelectAsActiveMesh = true;
             m.isPickable = false;
             m.checkCollisions = false;
             this.tuneEmbeddedPbrMaterials([m], 1.08);
@@ -667,6 +686,95 @@ export class M13AaAssetsManager {
     };
     this.streetscapeMounts.set(corridorName, mountRes);
     return mountRes;
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. P0-C.2 — Multi-Species East-Taiwan Coastal Foliage ThinInstance Scatter
+  //    (coastal banyan, screwpine/shrub cluster, coastal palm from m13_tw_streetkit_foliage.glb)
+  // -------------------------------------------------------------------------
+  async mountCoastalFoliageClusters(
+    clusterName: string,
+    placementsByNode: Readonly<
+      Partial<
+        Record<
+          "sm_foliage_coastal_banyan" | "sm_foliage_screwpine_shrub" | "sm_foliage_coastal_palm" | "sm_foliage_silvergrass_clump",
+          readonly { readonly x: number; readonly y: number; readonly z: number; readonly yawRad: number; readonly scale?: number }[]
+        >
+      >
+    >,
+    opts?: { readonly parent?: TransformNode; readonly castShadows?: boolean },
+  ): Promise<TransformNode | null> {
+    const existing = this.scene.getTransformNodeByName(`m13_foliage_${clusterName}`);
+    if (existing) {
+      existing.setEnabled(true);
+      return existing;
+    }
+    const key = `foliage_cluster_${clusterName}`;
+    this.pending.add(key);
+    try {
+      const container = await this.glb.loadContainer("assets/m13/m13_tw_streetkit_foliage.glb");
+      this.pending.delete(key);
+      const root = new TransformNode(`m13_foliage_${clusterName}`, this.scene);
+      if (opts?.parent) root.parent = opts.parent;
+      root.computeWorldMatrix(true);
+      const instantiated = container.instantiateModelsToScene((n) => `${clusterName}_${n}`, false);
+      for (const rn of instantiated.rootNodes) {
+        rn.parent = root;
+        rn.computeWorldMatrix(true);
+      }
+      const allNodes = instantiated.rootNodes.flatMap((r) => [
+        r,
+        ...(r instanceof TransformNode ? r.getChildTransformNodes(false) : []),
+        ...(r instanceof TransformNode ? r.getChildMeshes(false) : []),
+      ]);
+      for (const n of allNodes) {
+        if (n instanceof AbstractMesh && n.getTotalVertices() > 0) n.setEnabled(false);
+      }
+      const rootInv = root.getWorldMatrix().clone().invert();
+      const P_mat = new Matrix();
+
+      for (const [nodeName, list] of Object.entries(placementsByNode)) {
+        if (!list || list.length === 0) continue;
+        const targetNode = allNodes.find((n) => n.name === `${clusterName}_${nodeName}` || n.name.endsWith(`_${nodeName}`));
+        if (!targetNode) continue;
+        const subMeshes: Mesh[] = [];
+        if (targetNode instanceof Mesh && targetNode.getTotalVertices() > 0) subMeshes.push(targetNode);
+        for (const cm of targetNode.getChildMeshes(false)) {
+          if (cm instanceof Mesh && cm.getTotalVertices() > 0) subMeshes.push(cm);
+        }
+        for (const m of subMeshes) {
+          m.setEnabled(true);
+          m.computeWorldMatrix(true);
+          const L = m.getWorldMatrix().multiply(rootInv);
+          const Linv = L.clone().invert();
+          const thinBuf = new Float32Array(list.length * 16);
+          for (let i = 0; i < list.length; i++) {
+            const it = list[i]!;
+            const sc = it.scale ?? 1.0;
+            const cy = Math.cos(it.yawRad), sy = Math.sin(it.yawRad);
+            Matrix.FromArrayToRef(
+              [cy * sc, 0, -sy * sc, 0, 0, sc, 0, 0, sy * sc, 0, cy * sc, 0, it.x, it.y, it.z, 1],
+              0,
+              P_mat,
+            );
+            L.multiply(P_mat).multiply(Linv).copyToArray(thinBuf, i * 16);
+          }
+          m.thinInstanceSetBuffer("matrix", thinBuf, 16, true);
+          m.thinInstanceRefreshBoundingInfo(false);
+          m.isPickable = false;
+          m.checkCollisions = false;
+          this.tuneEmbeddedPbrMaterials([m], 1.06);
+          if (opts?.castShadows !== false) registerShadowCasterV2(this.scene, m);
+          enableReceiveShadowsV2(m);
+        }
+      }
+      return root;
+    } catch (err) {
+      this.pending.delete(key);
+      this.failed.set(key, String(err));
+      console.warn(`[M13.5] Coastal foliage cluster mount failed (${clusterName}):`, err);
+      return null;
+    }
   }
 
   async waitAll(timeoutMs = 25000): Promise<{ pending: string[]; failed: string[] }> {

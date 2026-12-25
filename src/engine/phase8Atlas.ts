@@ -146,20 +146,19 @@ export function getPhase8AtlasMaterial(scene: Scene, atlas: Phase8AtlasName): Ph
 
   const reg = MaterialRegistry.forScene(scene);
   const key = `phase8AtlasMat_${atlas}`;
-  // M13.3 AA VRAM budget: in AA Courier mode (HEAVY_COE_RIG_COUNT === 0), heavy semi-trailers
-  // are unused and Hero Fleet / Hero 1P Cab use dedicated M13 GLBs, so skip heavy 2048² legacy
-  // trailer maps (-63.8 MB) and legacy vehicle/interior normal+ORM maps (-42.6 MB).
-  if (IS_AA_MODE && atlas === "trailer") {
-    const tiny = new DynamicTexture("phase8_trailer_aaStub", { width: 4, height: 4 }, scene, false);
+  // M13.5 AA VRAM budget: in AA Courier mode (HEAVY_COE_RIG_COUNT === 0), Hero Fleet (T0/T1/T2A/T2B)
+  // and Hero 1P Cab use dedicated M13 GLBs, so skip heavy 2048² legacy vehicle/trailer/interior maps (-90.4 MB VRAM).
+  if (IS_AA_MODE) {
+    const tiny = new DynamicTexture(`phase8_${atlas}_aaStub`, { width: 4, height: 4 }, scene, false);
     const ctx = tiny.getContext() as CanvasRenderingContext2D;
-    ctx.fillStyle = "#9ea8b2";
+    ctx.fillStyle = atlas === "interior" ? "#30363e" : "#b8c0c8";
     ctx.fillRect(0, 0, 4, 4);
     tiny.update(false);
     const mat = new PBRMaterial(key, scene);
-    mat.albedoColor = new Color3(0.68, 0.72, 0.76);
-    mat.metallic = 0.18;
-    mat.roughness = 0.62;
-    mat.environmentIntensity = 0.85;
+    mat.albedoColor = atlas === "interior" ? new Color3(0.22, 0.25, 0.29) : new Color3(0.72, 0.76, 0.80);
+    mat.metallic = atlas === "vehicle" ? 0.16 : 0.08;
+    mat.roughness = atlas === "vehicle" ? 0.44 : 0.68;
+    mat.environmentIntensity = atlas === "interior" ? 0.62 : 0.95;
     mat.maxSimultaneousLights = 4;
     mat.backFaceCulling = true;
     const set: Phase8AtlasMaterialSet = { albedo: tiny, material: mat };

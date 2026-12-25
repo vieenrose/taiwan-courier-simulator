@@ -2,6 +2,8 @@ import {
   Scene, MeshBuilder, StandardMaterial, PBRMaterial, DynamicTexture, Color3, Texture,
   RawCubeTexture, Constants, Mesh, Vector3, VertexData,
 } from "@babylonjs/core";
+import { IS_AA_MODE } from "./quality";
+import { buildM13ProceduralCoastalSkyDome } from "./rendering/m13AaRuntime";
 
 /**
  * Default East Taiwan morning coastal sun (~10:15 AM, ~36 deg elevation over ESE Pacific).
@@ -527,6 +529,43 @@ function buildFastCloudSkyTexture(scene: Scene): DynamicTexture {
 }
 
 export function buildSkyRig(scene: Scene, opts?: { readonly fast?: boolean }): SkyRig {
+  // P0-D.3 + P0-E VRAM: In AA mode, use 0 MB texture-VRAM GLSL Rayleigh/Mie coastal sky dome + sunlit cumulus
+  // clouds aligned directly to the CSM sun azimuth/elevation (eliminates flat grey sky AND reclaims 2.67-10.64 MB VRAM!).
+  if (IS_AA_MODE) {
+    const procSky = buildM13ProceduralCoastalSkyDome(scene);
+    const dummyMat = new PBRMaterial("skyPacificMat", scene);
+    dummyMat.unlit = true;
+    dummyMat.disableLighting = true;
+    const sun = buildOrbBillboard(scene, "sunDisc", 185, "rgba(255,255,252,1)", "rgba(255,248,224,0.96)", "rgba(255,232,178,0.34)");
+    sun.mesh.setEnabled(false); // Mie solar corona & crisp sun core rendered directly in GLSL sky shader!
+    const moon = buildOrbBillboard(scene, "moonDisc", 92, "rgba(232,242,255,0.92)", "rgba(188,210,242,0.68)", "rgba(130,162,210,0.12)");
+    moon.mesh.position.copyFrom(SUN_POS.scale(-1050));
+    moon.mesh.setEnabled(false);
+    const stars = buildStarDome(scene);
+
+    const update = (hours: number, rainIntensity: number, precomputed?: SkyAtmosphereState) => {
+      const atmo = precomputed ?? computeSkyAtmosphere(hours, rainIntensity);
+      const rain = Math.max(0, Math.min(1, rainIntensity));
+      procSky.update({
+        sunDirToSky: atmo.sunDirToSky,
+        dayFactor: atmo.dayFactor,
+        twilightFactor: atmo.twilightFactor,
+        rainIntensity: rain,
+      });
+      const nightVis = Math.max(0, 1 - atmo.dayFactor * 1.45) * (1 - rain * 0.82);
+      moon.mesh.setEnabled(nightVis > 0.02);
+      if (nightVis > 0.02) {
+        const moonDir = new Vector3(-atmo.sunDirToSky.x * 0.75, Math.max(0.28, -atmo.sunDirToSky.y * 0.85 + 0.15), -atmo.sunDirToSky.z * 0.75).normalize();
+        moon.mesh.position.copyFrom(moonDir.scale(1050));
+        moon.mat.alpha = nightVis * 0.92;
+      }
+      stars.mesh.setEnabled(nightVis > 0.04);
+      stars.mat.alpha = nightVis * 0.88;
+    };
+    update(10.25, 0);
+    return { dome: procSky.mesh, sunDisc: sun.mesh, moonDisc: moon.mesh, starDome: stars.mesh, material: dummyMat, update };
+  }
+
   const tex = opts?.fast ? buildFastCloudSkyTexture(scene) : buildCloudSkyTexture(scene);
   // Use unlit PBRMaterial so albedoColor truly MULTIPLIES albedoTexture (StandardMaterial adds emissiveColor!)
   const mat = new PBRMaterial("skyPacificMat", scene);

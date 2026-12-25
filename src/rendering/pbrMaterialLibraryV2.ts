@@ -690,18 +690,19 @@ export class PbrMaterialLibraryV2 {
       const ctx = dt.getContext() as CanvasRenderingContext2D;
       ctx.clearRect(0, 0, 1024, 512);
       dt.update(false);
-      mat.albedoColor = new Color3(0.82, 0.90, 0.96);
+      mat.albedoColor = new Color3(0.92, 0.96, 1.0);
       mat.albedoTexture = dt;
       mat.opacityTexture = dt;
       mat.useAlphaFromAlbedoTexture = true;
       mat.emissiveTexture = dt;
-      mat.emissiveColor = new Color3(0.28, 0.34, 0.42);
-      mat.metallic = 0.08;
-      mat.roughness = 0.06;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.78;
-      mat.clearCoat.roughness = 0.04;
-      mat.alpha = 0.82;
+      mat.emissiveColor = new Color3(0.62, 0.72, 0.82);
+      mat.unlit = true;
+      mat.disableDepthWrite = true;
+      mat.metallic = 0.0;
+      mat.roughness = 0.14;
+      mat.clearCoat.isEnabled = false;
+      mat.alpha = 0.55;
+      mat.alphaMode = 1; // ALPHA_ADD: pure specular raindrop highlights, ZERO dark windshield dimming!
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
       mat.backFaceCulling = false;
     } else if (spec.procKind === "fleetLivery") {

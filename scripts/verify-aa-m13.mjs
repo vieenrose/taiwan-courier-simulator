@@ -834,7 +834,7 @@ async function main() {
       return stats;
     };
 
-    // STILL 7: m13-aa-07-crucible-beat4-qilou-1p.jpg
+    // STILL 7: m13-aa-07-crucible-beat4-qilou-1p.jpg (stationM=300 clear of S8 oncoming sedan at s=295!)
     await captureCrucibleStill('m13-aa-07-crucible-beat4-qilou-1p.jpg', () => {
       window.__gfProbe.configureScenario({
         hudVisible: false,
@@ -842,7 +842,7 @@ async function main() {
         tier: 'T1',
         payloadRatio: 0.7,
         weather: 'dry',
-        stationM: 282,
+        stationM: 300,
         gear: 'D',
         speedKmh: 24,
       });
@@ -850,7 +850,8 @@ async function main() {
     });
 
     // STILL 8: m13-aa-08-crucible-beat3-wet-bloom.jpg
-    // Positioned at s=228m (42m ahead of oncoming sedan at s=270m) so sedan + HDR blooming twin headlamps & warm wet-asphalt reflection track sit cleanly ABOVE binnacle!
+    // P0-D.1: Positioned at s=272m (aligned straight down the wet coastal corridor, 23m ahead of oncoming sedan at s=295m!)
+    // so BOTH twin HDR headlamp bloom halos AND elongated warm golden specular wet-asphalt streaks sit DEAD-CENTER ABOVE dash cowl!
     await captureCrucibleStill('m13-aa-08-crucible-beat3-wet-bloom.jpg', () => {
       window.__gfProbe.configureScenario({
         hudVisible: false,
@@ -858,12 +859,12 @@ async function main() {
         tier: 'T2A',
         payloadRatio: 0.8,
         weather: 'wet',
-        stationM: 228,
+        stationM: 272,
         gear: 'D',
         speedKmh: 28,
       });
       window.__tts.m4Cockpit?.forceWiperMidSweep('high', 0.88);
-      window.__gfProbe.injectControl({ throttle: 0.15, brake: 0, steer: 0.06, steps: 3 });
+      window.__gfProbe.injectControl({ throttle: 0.15, brake: 0, steer: 0.0, steps: 2 });
     });
 
     // STILL 9: m13-aa-09-crucible-beat5-reverse-dual-rtt.jpg

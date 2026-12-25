@@ -327,19 +327,20 @@ export class M11SouthLinkCorridorCraft {
     // Row 4: Caopu overhead gantries
     drawCard(0, 4, "#FFFFFF", "#DC2626", "隧道速限規定 · SPEED LIMIT", "#DC2626", "速限 70", "最高速限 70 km/h · 請保持車距", 72);
     drawCard(1, 4, "#15803D", "#FACC15", "TUNNEL SAFETY MANDATE", "#D97706", "請開頭燈", "進入隧道全程開啟頭燈 · 0.91 混響區", 66);
-    // Row 5: Anshuo relay + MOTC Blue Shield 台9線
+    // Row 5: Anshuo relay + MOTC Provincial Highway Green Panel w/ Blue 台9 Shield (P0-B.2!)
     drawCard(0, 5, "#FFF7ED", "#EA580C", "ORANGE-PEEL SMART LOCKER", "#EA580C", "橘皮智取店 安朔南迴聯運站", "達仁鄉安朔村復興路66號", 46);
     {
       const cw = W / 2;
       const ch = H / 6;
       const x = cw;
       const y = 5 * ch;
-      ctx.fillStyle = "#1E3A8A";
+      // Authentic Taiwan MOTC provincial-highway green (#006B3F) directional gantry panel carrying the blue 台9 shield!
+      ctx.fillStyle = "#006B3F";
       ctx.fillRect(x, y, cw, ch);
       ctx.strokeStyle = "#FFFFFF";
       ctx.lineWidth = 10;
       ctx.strokeRect(x + 8, y + 8, cw - 16, ch - 16);
-      const sx = x + 150;
+      const sx = x + 148;
       const sy = y + ch / 2;
       ctx.fillStyle = "#1D4ED8";
       ctx.beginPath();
@@ -360,7 +361,7 @@ export class M11SouthLinkCorridorCraft {
       ctx.fillText("台9", sx, sy - 4);
       ctx.font = "bold 52px 'Noto Sans TC','PingFang TC',sans-serif";
       ctx.fillText("台9線 南迴公路", x + cw * 0.62, sy - 22, cw * 0.62);
-      ctx.fillStyle = "#DBEAFE";
+      ctx.fillStyle = "#DCFCE7";
       ctx.font = "600 26px 'Noto Sans TC','PingFang TC',sans-serif";
       ctx.fillText("台東 — 太麻里 — 金崙 — 大武 — 草埔", x + cw * 0.62, sy + 36, cw * 0.64);
     }
@@ -625,16 +626,80 @@ export class M11SouthLinkCorridorCraft {
         { position: [-14.2, TOP, -1.8], rotationY: Math.PI, tint: "#F3F4F6", tint2: "#15803D" },
       ]);
       placeContactAoQuadV2(this.scene, { name: "m11_tm_postAO", width: 7.2, depth: 10.2, x: -14.2, y: TOP, z: 0.5, parent: node });
-      this.makeSign("m11_tm_signPost", "taimali_post", 6.2, 1.72, node, -11.8, TOP + 5.1, -3.9, 0);
 
-      // M13.4 P0-5: Cantilevered 台9線 南迴公路 shield gantry post moved off driving lane onto right sidewalk curb (x=5.2),
-      // with cantilevered horizontal arm seated cleanly BEHIND sign face so zero pole pierces or obscures 「麻」!
-      const shieldPost = MeshBuilder.CreateCylinder("m11_tm_shPost", { diameter: 0.22, height: 5.5, tessellation: 10 }, this.scene);
-      shieldPost.position.set(5.2, TOP + 2.75, 16.72);
-      const shieldArm = box(this.scene, "m11_tm_shArm", 4.6, 0.16, 0.16, 3.0, TOP + 5.18, 16.72);
-      const shieldBrace = box(this.scene, "m11_tm_shBrace", 1.35, 0.11, 0.11, 4.65, TOP + 4.65, 16.72, 0, 0, 0.72);
-      mergePbrParts([shieldPost, shieldArm, shieldBrace], "m11_tm_shieldPost", pbr.get("pbrV2_weatheredSteel"), node, 1.8, this.scene, true, true);
-      this.makeSign("m11_tm_signTa9", "ta9_shield", 4.4, 1.22, node, 2.5, TOP + 5.12, 16.52, 0);
+      // M13.5 P0-B.1: Enclose the hollow Taimali Post Office portico back with a solid 3D storefront volume facing +X (EAST)
+      // toward the parking bays, T1 pickup & green/red postboxes!
+      // Concrete west back wall (-X), south/north end walls, solid storefront interior counter & flush east parapet fascia!
+      const postWallParts: Mesh[] = [
+        // Solid concrete enclosure sealing west (-X), south (-Z) & north (+Z) portico back so ZERO green hillside bleeds through!
+        box(this.scene, "m11_tm_postWestWall", 0.42, 4.2, 10.6, -16.85, TOP + 2.10, 0.50),
+        box(this.scene, "m11_tm_postSouthWall", 5.8, 4.2, 0.40, -14.10, TOP + 2.10, -4.60),
+        box(this.scene, "m11_tm_postNorthWall", 5.8, 4.2, 0.40, -14.10, TOP + 2.10, 5.60),
+        // Upper east-facing parapet mounting fascia backing cleanly behind 東華郵務 太麻里支局 sign (x=-11.42, flush on facade!)
+        box(this.scene, "m11_tm_postParapetBack", 0.36, 1.54, 5.4, -11.42, TOP + 4.68, 0.50),
+      ];
+      mergePbrParts(postWallParts, "m11_tm_postEnclosure", pbr.get("pbrV2_concreteWall"), node, 3.5, this.scene, true, true);
+
+      // Aluminum door mullions, recessed ATM surround & structural steel sign mounting brackets facing +X (EAST)!
+      const postTrimParts: Mesh[] = [
+        // Aluminum sliding door frame facing +X entrance (at x = -12.35, spanning z = -1.7 .. +2.9)
+        box(this.scene, "m11_tm_doorTop", 0.14, 0.14, 4.7, -12.35, TOP + 2.86, 0.60),
+        box(this.scene, "m11_tm_doorMullS", 0.14, 2.86, 0.12, -12.35, TOP + 1.43, -1.72),
+        box(this.scene, "m11_tm_doorMullC1", 0.14, 2.86, 0.10, -12.35, TOP + 1.43, -0.20),
+        box(this.scene, "m11_tm_doorMullC2", 0.14, 2.86, 0.10, -12.35, TOP + 1.43, 1.40),
+        box(this.scene, "m11_tm_doorMullN", 0.14, 2.86, 0.12, -12.35, TOP + 1.43, 2.92),
+        box(this.scene, "m11_tm_doorMidBar", 0.12, 0.08, 4.7, -12.35, TOP + 1.08, 0.60),
+        // Recessed ATM enclosure bezel on north end of portico
+        box(this.scene, "m11_tm_atmBezel", 0.24, 1.55, 0.96, -12.28, TOP + 1.25, 3.68),
+        // Twin structural steel truss brackets bolting the signboard solidly into the east concrete parapet
+        box(this.scene, "m11_tm_signBrkS", 0.42, 0.16, 0.16, -11.30, TOP + 4.68, -1.20),
+        box(this.scene, "m11_tm_signBrkN", 0.42, 0.16, 0.16, -11.30, TOP + 4.68, 2.20),
+      ];
+      mergePbrParts(postTrimParts, "m11_tm_postDoorMullions", pbr.get("pbrV2_weatheredSteel"), node, 1.8, this.scene, true, true);
+
+      // Dark-tinted reflective glass sliding doors + green 東華郵務 transom band + warm interior counter wall + ATM screen (all facing +X!)
+      const postGlass = box(this.scene, "m11_tm_postDoorGlass", 0.06, 2.74, 4.56, -12.35, TOP + 1.40, 0.60);
+      postGlass.material = pbr.get("pbrV2_glassRefl");
+      postGlass.parent = node;
+      const postAccents: Mesh[] = [
+        vtx(box(this.scene, "m11_tm_postTransom", 0.16, 0.52, 4.9, -12.30, TOP + 3.18, 0.60), "#15803D"),
+        vtx(box(this.scene, "m11_tm_postTransomStripe", 0.17, 0.08, 4.9, -12.29, TOP + 2.94, 0.60), "#86EFAC"),
+        vtx(box(this.scene, "m11_tm_postInteriorWarm", 0.10, 3.40, 8.6, -13.65, TOP + 1.70, 0.60), "#E6D8BC"),
+        vtx(box(this.scene, "m11_tm_postCounterDesk", 0.60, 0.92, 4.0, -13.25, TOP + 0.46, 0.60), "#166534"),
+        vtx(box(this.scene, "m11_tm_atmScreen", 0.04, 0.36, 0.46, -12.14, TOP + 1.46, 3.68), "#38BDF8"),
+      ];
+      mergeParts(postAccents, "m11_tm_postInteriorAccents", solidMat, node, { receiveShadows: true, castShadows: false });
+
+      // Signboard mounted FLUSH onto the EAST (+X) concrete parapet fascia (rotY=-PI/2 faces +X squarely toward S5 camera — ZERO floating overhang!)
+      this.makeSign("m11_tm_signPost", "taimali_post", 5.2, 1.42, node, -11.08, TOP + 4.68, 0.50, -Math.PI * 0.5);
+
+      // M13.5 P0-B.2: Curb-mounted galvanized steel F-cantilever 台9線 gantry!
+      // Vertical Ø 0.32m tubular column rooted solidly on right sidewalk curb (x=4.35, shZ=13.2 clear of 77-PLUS signbox behind it!)
+      // Twin horizontal steel truss arms + web diagonals carry the green 台9線 panel at >= 4.7 m clearance (NOT wall-glued into brick!)
+      const shColX = 4.35;
+      const shZ = 13.20;
+      const shieldFoot = MeshBuilder.CreateCylinder("m11_tm_shFoot", { diameter: 0.56, height: 0.32, tessellation: 12 }, this.scene);
+      shieldFoot.position.set(shColX, TOP + 0.16, shZ);
+      const shieldPost = MeshBuilder.CreateCylinder("m11_tm_shPost", { diameter: 0.32, height: 5.95, tessellation: 12 }, this.scene);
+      shieldPost.position.set(shColX, TOP + 3.05, shZ);
+      const shieldArmTop = box(this.scene, "m11_tm_shArmTop", 4.55, 0.14, 0.14, shColX - 2.15, TOP + 5.65, shZ);
+      const shieldArmBot = box(this.scene, "m11_tm_shArmBot", 4.55, 0.14, 0.14, shColX - 2.15, TOP + 4.92, shZ);
+      const shieldStrut1 = box(this.scene, "m11_tm_shStrut1", 1.15, 0.10, 0.10, shColX - 0.52, TOP + 4.46, shZ, 0, 0, 0.72);
+      const shieldStrut2 = box(this.scene, "m11_tm_shStrut2", 0.10, 0.74, 0.10, shColX - 1.45, TOP + 5.28, shZ);
+      const shieldStrut3 = box(this.scene, "m11_tm_shStrut3", 0.10, 0.74, 0.10, shColX - 2.95, TOP + 5.28, shZ);
+      const shieldStrut4 = box(this.scene, "m11_tm_shStrut4", 0.96, 0.08, 0.08, shColX - 2.20, TOP + 5.28, shZ, 0, 0, 0.62);
+      mergePbrParts(
+        [shieldFoot, shieldPost, shieldArmTop, shieldArmBot, shieldStrut1, shieldStrut2, shieldStrut3, shieldStrut4],
+        "m11_tm_shieldPost",
+        pbr.get("pbrV2_weatheredSteel"),
+        node,
+        1.8,
+        this.scene,
+        true,
+        true,
+      );
+      placeContactAoQuadV2(this.scene, { name: "m11_tm_shFootAO", width: 1.1, depth: 1.1, x: shColX, y: TOP, z: shZ, parent: node });
+      this.makeSign("m11_tm_signTa9", "ta9_shield", 4.4, 1.24, node, shColX - 2.25, TOP + 5.30, shZ - 0.18, 0);
 
       // 3. Iconic 太麻里平交道太平洋觀海意象 (elevated crossing deck overlooking unified Fresnel Pacific ocean!)
       const deckParts: Mesh[] = [];
@@ -748,6 +813,7 @@ export class M11SouthLinkCorridorCraft {
       const DECK_W = 12.6;
       const SEG_COUNT = 16;
       const ARC_LEN = 225.0;
+      const segLen = ARC_LEN / SEG_COUNT;
       const curvePoint = (s: number) => {
         const u = s / ARC_LEN - 0.5;
         const z = u * ARC_LEN;
@@ -761,48 +827,90 @@ export class M11SouthLinkCorridorCraft {
       const steelParts: Mesh[] = [];
       const markParts: Mesh[] = [];
 
-      const segLen = ARC_LEN / SEG_COUNT;
-      for (let i = 0; i < SEG_COUNT; i++) {
+      // M13.5 P0-C.1: Continuous vertex-welded stitched ribbons for Jinlun viaduct road deck, parapets & edge lines!
+      // Eliminates 100% of overlapping coplanar box z-fighting cracks across chunk/segment seams (S1 73%,52% & S10 43%,69%)!
+      const TOTAL_SEGS = SEG_COUNT + 3;
+      const roadL: Vector3[] = [];
+      const roadR: Vector3[] = [];
+      const parLIn: Vector3[] = [];
+      const parLTopIn: Vector3[] = [];
+      const parLTopOut: Vector3[] = [];
+      const parLOut: Vector3[] = [];
+      const parRIn: Vector3[] = [];
+      const parRTopIn: Vector3[] = [];
+      const parRTopOut: Vector3[] = [];
+      const parROut: Vector3[] = [];
+      const edgeLL: Vector3[] = [];
+      const edgeLR: Vector3[] = [];
+      const edgeRL: Vector3[] = [];
+      const edgeRR: Vector3[] = [];
+      const ribbonSamples = 44;
+      const totalArc = ARC_LEN + 3 * segLen;
+      const hwRd = (DECK_W - 0.56) * 0.5;
+      const hwParIn = DECK_W * 0.5 - 0.62;
+      const hwParOut = DECK_W * 0.5;
+      const hwEdge = DECK_W * 0.5 - 0.95;
+
+      for (let i = 0; i <= ribbonSamples; i++) {
+        const s = (i / ribbonSamples) * totalArc;
+        const p = curvePoint(s);
+        const pNext = curvePoint(s + 0.5);
+        const pPrev = curvePoint(s - 0.5);
+        const dx = pNext.x - pPrev.x;
+        const dz = pNext.z - pPrev.z;
+        const invL = 1 / Math.max(1e-5, Math.hypot(dx, dz));
+        const rx = dz * invL;
+        const rz = -dx * invL;
+        const yDeck = DECK_Y + 0.22;
+
+        roadL.push(new Vector3(p.x - rx * hwRd, yDeck, p.z - rz * hwRd));
+        roadR.push(new Vector3(p.x + rx * hwRd, yDeck, p.z + rz * hwRd));
+
+        parLIn.push(new Vector3(p.x - rx * hwParIn, DECK_Y - 0.10, p.z - rz * hwParIn));
+        parLTopIn.push(new Vector3(p.x - rx * hwParIn, DECK_Y + 1.06, p.z - rz * hwParIn));
+        parLTopOut.push(new Vector3(p.x - rx * hwParOut, DECK_Y + 1.06, p.z - rz * hwParOut));
+        parLOut.push(new Vector3(p.x - rx * hwParOut, DECK_Y - 0.18, p.z - rz * hwParOut));
+
+        parRIn.push(new Vector3(p.x + rx * hwParIn, DECK_Y - 0.10, p.z + rz * hwParIn));
+        parRTopIn.push(new Vector3(p.x + rx * hwParIn, DECK_Y + 1.06, p.z + rz * hwParIn));
+        parRTopOut.push(new Vector3(p.x + rx * hwParOut, DECK_Y + 1.06, p.z + rz * hwParOut));
+        parROut.push(new Vector3(p.x + rx * hwParOut, DECK_Y - 0.18, p.z + rz * hwParOut));
+
+        edgeLL.push(new Vector3(p.x - rx * (hwEdge + 0.07), yDeck + 0.012, p.z - rz * (hwEdge + 0.07)));
+        edgeLR.push(new Vector3(p.x - rx * (hwEdge - 0.07), yDeck + 0.012, p.z - rz * (hwEdge - 0.07)));
+        edgeRL.push(new Vector3(p.x + rx * (hwEdge - 0.07), yDeck + 0.012, p.z + rz * (hwEdge - 0.07)));
+        edgeRR.push(new Vector3(p.x + rx * (hwEdge + 0.07), yDeck + 0.012, p.z + rz * (hwEdge + 0.07)));
+      }
+
+      const roadRibbon = MeshBuilder.CreateRibbon("m11_jl_roadRibbon", { pathArray: [roadL, roadR], sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+      asphaltParts.push(roadRibbon);
+      const parLRibbon = MeshBuilder.CreateRibbon("m11_jl_parLRibbon", { pathArray: [parLOut, parLTopOut, parLTopIn, parLIn], sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+      const parRRibbon = MeshBuilder.CreateRibbon("m11_jl_parRRibbon", { pathArray: [parRIn, parRTopIn, parRTopOut, parROut], sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+      concParts.push(parLRibbon, parRRibbon);
+      markParts.push(
+        vtx(MeshBuilder.CreateRibbon("m11_jl_edgeLRib", { pathArray: [edgeLL, edgeLR], sideOrientation: Mesh.DOUBLESIDE }, this.scene), "#CFCBC2"),
+        vtx(MeshBuilder.CreateRibbon("m11_jl_edgeRRib", { pathArray: [edgeRL, edgeRR], sideOrientation: Mesh.DOUBLESIDE }, this.scene), "#CFCBC2"),
+      );
+
+      for (let i = 0; i < TOTAL_SEGS; i++) {
         const p0 = curvePoint(i * segLen);
         const p1 = curvePoint((i + 1) * segLen);
         const mid = Vector3.Lerp(p0, p1, 0.5);
         const dir = p1.subtract(p0);
-        const len = dir.length() + 0.45;
+        const len = dir.length() + 0.25;
         const segYaw = Math.atan2(dir.x, dir.z);
+        const rx = Math.cos(segYaw);
+        const rz = -Math.sin(segYaw);
 
-        // M12.7b: widen asphalt deck + seat parapet footing solidly into slab so zero sky/ocean hairline seam bleeds along parapet base.
-        asphaltParts.push(box(this.scene, `m11_jl_rd_${i}`, DECK_W - 0.50, 0.30, len, mid.x, DECK_Y + 0.07, mid.z, 0, segYaw, 0));
         concParts.push(box(this.scene, `m11_jl_slab_${i}`, DECK_W, 0.86, len, mid.x, DECK_Y - 0.44, mid.z, 0, segYaw, 0));
-        concParts.push(box(this.scene, `m11_jl_girder_${i}`, 6.8, 2.25, len, mid.x, DECK_Y - 1.98, mid.z, 0, segYaw, 0));
-        const rx = Math.cos(segYaw);
-        const rz = -Math.sin(segYaw);
-        concParts.push(box(this.scene, `m11_jl_parL_${i}`, 0.62, 1.24, len, mid.x - rx * (DECK_W * 0.5 - 0.31), DECK_Y + 0.44, mid.z - rz * (DECK_W * 0.5 - 0.31), 0, segYaw, 0));
-        concParts.push(box(this.scene, `m11_jl_parR_${i}`, 0.62, 1.24, len, mid.x + rx * (DECK_W * 0.5 - 0.31), DECK_Y + 0.44, mid.z + rz * (DECK_W * 0.5 - 0.31), 0, segYaw, 0));
-        steelParts.push(box(this.scene, `m11_jl_railL_${i}`, 0.09, 0.08, len, mid.x - rx * (DECK_W * 0.5 - 0.29), DECK_Y + 1.38, mid.z - rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
-        steelParts.push(box(this.scene, `m11_jl_railR_${i}`, 0.09, 0.08, len, mid.x + rx * (DECK_W * 0.5 - 0.29), DECK_Y + 1.38, mid.z + rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
-        if (i % 2 === 0) {
-          // Weathered matte Taiwanese thermoplastic road yellow (#9E7F24 — never triggers HDR bloom!)
-          markParts.push(vtx(box(this.scene, `m11_jl_cl_${i}`, 0.16, 0.03, len * 0.55, mid.x, DECK_Y + 0.24, mid.z, 0, segYaw, 0), "#9E7F24"));
+        if (i < SEG_COUNT) {
+          concParts.push(box(this.scene, `m11_jl_girder_${i}`, 6.8, 2.25, len, mid.x, DECK_Y - 1.98, mid.z, 0, segYaw, 0));
+          steelParts.push(box(this.scene, `m11_jl_railL_${i}`, 0.09, 0.08, len, mid.x - rx * (DECK_W * 0.5 - 0.29), DECK_Y + 1.38, mid.z - rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
+          steelParts.push(box(this.scene, `m11_jl_railR_${i}`, 0.09, 0.08, len, mid.x + rx * (DECK_W * 0.5 - 0.29), DECK_Y + 1.38, mid.z + rz * (DECK_W * 0.5 - 0.29), 0, segYaw, 0));
         }
-        markParts.push(vtx(box(this.scene, `m11_jl_el_${i}`, 0.14, 0.03, len, mid.x - rx * (DECK_W * 0.5 - 0.95), DECK_Y + 0.24, mid.z - rz * (DECK_W * 0.5 - 0.95), 0, segYaw, 0), "#CFCBC2"));
-        markParts.push(vtx(box(this.scene, `m11_jl_er_${i}`, 0.14, 0.03, len, mid.x + rx * (DECK_W * 0.5 - 0.95), DECK_Y + 0.24, mid.z + rz * (DECK_W * 0.5 - 0.95), 0, segYaw, 0), "#CFCBC2"));
-      }
-
-      // Three final low approach segments curve INTO the coastal headland (never a floating far-end stub).
-      for (let i = 0; i < 3; i++) {
-        const p0 = curvePoint(ARC_LEN + i * segLen);
-        const p1 = curvePoint(ARC_LEN + (i + 1) * segLen);
-        const mid = Vector3.Lerp(p0, p1, 0.5);
-        const dir = p1.subtract(p0);
-        const len = dir.length() + 0.55;
-        const segYaw = Math.atan2(dir.x, dir.z);
-        const rx = Math.cos(segYaw);
-        const rz = -Math.sin(segYaw);
-        asphaltParts.push(box(this.scene, `m11_jl_landRd_${i}`, DECK_W - 0.50, 0.30, len, mid.x, DECK_Y + 0.07, mid.z, 0, segYaw, 0));
-        concParts.push(box(this.scene, `m11_jl_landSlab_${i}`, DECK_W, 0.86, len, mid.x, DECK_Y - 0.44, mid.z, 0, segYaw, 0));
-        concParts.push(box(this.scene, `m11_jl_landParL_${i}`, 0.62, 1.24, len, mid.x - rx * (DECK_W * 0.5 - 0.31), DECK_Y + 0.44, mid.z - rz * (DECK_W * 0.5 - 0.31), 0, segYaw, 0));
-        concParts.push(box(this.scene, `m11_jl_landParR_${i}`, 0.62, 1.24, len, mid.x + rx * (DECK_W * 0.5 - 0.31), DECK_Y + 0.44, mid.z + rz * (DECK_W * 0.5 - 0.31), 0, segYaw, 0));
-        markParts.push(vtx(box(this.scene, `m11_jl_landCenter_${i}`, 0.16, 0.03, len * 0.65, mid.x, DECK_Y + 0.24, mid.z, 0, segYaw, 0), "#9E7F24"));
+        if (i % 2 === 0 || i >= SEG_COUNT) {
+          markParts.push(vtx(box(this.scene, `m11_jl_cl_${i}`, 0.16, 0.016, len * 0.52, mid.x, DECK_Y + 0.232, mid.z, 0, segYaw, 0), "#9E7F24"));
+        }
       }
 
       // Tapered elliptical concrete bridge piers grounded on the coastal beach/cobble slope every 45 m!
@@ -810,7 +918,8 @@ export class M11SouthLinkCorridorCraft {
         const p = curvePoint(s);
         const pNext = curvePoint(Math.min(ARC_LEN, s + 2.0));
         const pYaw = Math.atan2(pNext.x - p.x, pNext.z - p.z);
-        steelParts.push(box(this.scene, `m11_jl_joint_${s}`, DECK_W - 1.1, 0.05, 0.42, p.x, DECK_Y + 0.22, p.z, 0, pYaw, 0));
+        // Seat expansion joint strip flush & cleanly above the stitched road ribbon (zero coplanar z-fighting!)
+        steelParts.push(box(this.scene, `m11_jl_joint_${s}`, DECK_W - 1.24, 0.018, 0.28, p.x, DECK_Y + 0.231, p.z, 0, pYaw, 0));
         pierParts.push(box(this.scene, `m11_jl_cap_${s}`, 8.6, 1.35, 3.0, p.x, DECK_Y - 3.65, p.z, 0, pYaw, 0));
         const col = MeshBuilder.CreateCylinder(
           `m11_jl_pier_${s}`,
@@ -840,13 +949,13 @@ export class M11SouthLinkCorridorCraft {
       mergeParts(markParts, "m11_jl_laneMarks", pbr.get("pbrV2_vertexPaint"), node, { receiveShadows: true, castShadows: false });
 
       // Smooth sloped coastal cobble beach descending gently into Pacific waves under the viaduct piers!
-      const beach = MeshBuilder.CreateGround("m11_jl_beachSlope", { width: 92.0, height: 340.0, subdivisions: 8 }, this.scene);
+      const beach = MeshBuilder.CreateGround("m11_jl_beachSlope", { width: 92.0, height: 340.0, subdivisions: 12 }, this.scene);
       {
         const pos = beach.getVerticesData("position")!;
         for (let i = 0; i < pos.length; i += 3) {
-          const lx = pos[i]!; // -46..+46
+          const lx = pos[i]!;
           const lz = pos[i + 2]!;
-          const t = Math.max(0, Math.min(1, (-lx + 18) / 64)); // 0 seaward -> 1 landward
+          const t = Math.max(0, Math.min(1, (-lx + 18) / 64));
           const wave = Math.sin(lz * 0.04) * 0.25;
           pos[i + 1] = -1.6 + t * 5.2 + wave;
         }
@@ -854,7 +963,8 @@ export class M11SouthLinkCorridorCraft {
         beach.createNormals(false);
         beach.position.set(-22.0, 0.0, 0.0);
       }
-      mergePbrParts([beach], "m11_jl_cobbleBeach", pbr.get("pbrV2_gravelShoulder"), node, 7.0, this.scene, false, true);
+      const cobbleMesh = mergePbrParts([beach], "m11_jl_cobbleBeach", pbr.get("pbrV2_gravelShoulder"), node, 9.0, this.scene, false, true);
+      paintSlopeVariation(cobbleMesh, "#5A6058", 0.9);
 
       // Gentle rolling green coastal hillside on landward (-X) side (zero flat boxy walls!)
       const hill = MeshBuilder.CreateGround("m11_jl_hillSlope", { width: 120.0, height: 420.0, subdivisions: 12 }, this.scene);
@@ -880,57 +990,81 @@ export class M11SouthLinkCorridorCraft {
 
       // Organically undulating headland rises beneath the final deck, then swallows the land approach.
       const headlandHeightAt = (x: number, z: number): number => {
-        const transverse = Math.exp(-Math.pow((x + 38.0) / 70.0, 2));
-        const longitudinal = Math.exp(-Math.pow((z - 140.0) / 94.0, 2));
+        const transverse = Math.exp(-Math.pow((x + 38.0) / 74.0, 2));
+        const longitudinal = Math.exp(-Math.pow((z - 125.0) / 118.0, 2));
         const eastFade = smooth01(0, 28, 23 - x);
         const farFade = smooth01(0, 38, 220 - z);
-        const nearFade = smooth01(0, 20, z - 60);
+        const nearFade = smooth01(0, 28, z - 10);
         const shelf = -1.2 + 13.0 * transverse * longitudinal * eastFade * farFade * nearFade
           + Math.sin(x * 0.11 + z * 0.035) * 0.65 * transverse * farFade;
         return Math.max(hillHeightAt(x, z), shelf);
       };
-      const headland = MeshBuilder.CreateGround("m11_jl_headlandTerrain", { width: 170, height: 160, subdivisions: 28 }, this.scene);
+      const headland = MeshBuilder.CreateGround("m11_jl_headlandTerrain", { width: 185, height: 210, subdivisions: 32 }, this.scene);
       {
         const pos = headland.getVerticesData("position")!;
         for (let i = 0; i < pos.length; i += 3) {
           const x = pos[i]! - 55.0;
-          const z = pos[i + 2]! + 140.0;
+          const z = pos[i + 2]! + 115.0;
           pos[i + 1] = headlandHeightAt(x, z);
         }
         headland.updateVerticesData("position", pos);
         headland.createNormals(false);
-        headland.position.set(-55.0, 0, 140.0);
+        headland.position.set(-55.0, 0, 115.0);
       }
       const headlandMesh = mergePbrParts([headland], "m11_jl_coastalHeadland", pbr.get("pbrV2_grassSlope"), node, 11.0, this.scene, true, true);
       paintSlopeVariation(headlandMesh, "#78934F", 1.7);
-      // M13.4 P0-6: Weathered concrete coastal retaining curb along the z=60 gravel-to-grass border + organic jagged basalt shoreline boulders along east bluff!
-      const jlCurbParts = [
-        box(this.scene, "m11_jl_borderCurb", 42.0, 1.15, 0.78, -33.0, 2.55, 60.2, 0, -0.02, 0),
-        box(this.scene, "m11_jl_borderCurbCap", 42.4, 0.16, 0.96, -33.0, 3.16, 60.2, 0, -0.02, 0),
-      ];
-      mergePbrParts(jlCurbParts, "m11_jl_headlandRetainingCurb", pbr.get("pbrV2_concreteWall"), node, 4.0, this.scene, true, true);
+      // M13.5 P0-C.1 & P0-C.3:
+      // 1. Replace the bare flat grey-striped triangular apron at z < 60 with organic grassy coastal embankment
+      //    (no hard horizontal beam cutting across a ruled-stripe apron at S10 15%,87%!)
+      // 2. Add a wide 7.0 m dark wet basalt-gravel shoreline apron + continuous white surf-foam rim + smooth-shaded
+      //    rounded weathered dark basalt coastal boulders deeply sunk into gravel along east bluff waterline (S10 79%,75%)!
+      const shelfL: Vector3[] = [];
+      const shelfR: Vector3[] = [];
+      const foamIn: Vector3[] = [];
+      const foamOut: Vector3[] = [];
       const ripParts: Mesh[] = [];
-      for (let ri = 0; ri < 11; ri++) {
-        const rz = 64 + ri * 8.2;
-        const rx = 20.8 - ri * 0.95 + Math.sin(ri * 2.1) * 1.6;
-        const bld = MeshBuilder.CreateIcoSphere(`m11_jl_rip_${ri}`, { radius: 2.6 + (ri % 3) * 0.75, subdivisions: 2, flat: true }, this.scene);
+      for (let ri = 0; ri < 18; ri++) {
+        const rz = 40 + ri * 7.0;
+        const rx = 23.0 - ri * 0.68 + Math.sin(ri * 1.2) * 1.2;
+        shelfL.push(new Vector3(rx - 4.4, 1.55, rz));
+        shelfR.push(new Vector3(rx + 3.4, -0.95, rz));
+        foamIn.push(new Vector3(rx + 0.8, -0.44, rz));
+        foamOut.push(new Vector3(rx + 4.2, -0.48, rz));
+
+        const radBase = 2.1 + (ri % 3) * 0.72;
+        // Smooth-shaded rounded weathered sea boulders (NO harsh low-poly facets!)
+        const bld = MeshBuilder.CreateIcoSphere(`m11_jl_rip_${ri}`, { radius: radBase, subdivisions: 3, flat: false }, this.scene);
         const pos = bld.getVerticesData("position");
         if (pos) {
           for (let vi = 0; vi < pos.length; vi += 3) {
             const px = pos[vi]!, py = pos[vi + 1]!, pz = pos[vi + 2]!;
-            const n = 0.78 + 0.36 * Math.sin(px * 1.7 + ri * 1.3) * Math.cos(pz * 1.5 - py * 1.1);
-            pos[vi] = px * n * 1.25;
-            pos[vi + 1] = py * n * 0.56;
-            pos[vi + 2] = pz * n * 1.15;
+            const n = 0.84 + 0.22 * Math.sin(px * 1.4 + ri * 1.1) * Math.cos(pz * 1.3 - py * 0.9);
+            pos[vi] = px * n * 1.38;
+            pos[vi + 1] = py * n * 0.48;
+            pos[vi + 2] = pz * n * 1.22;
           }
           bld.updateVerticesData("position", pos);
           bld.createNormals(false);
         }
-        bld.position.set(rx, 1.05 + (ri % 3) * 0.25, rz);
-        bld.rotation.set((ri % 3 - 1) * 0.15, ri * 1.1, (ri % 2 - 0.5) * 0.14);
+        // Sink boulders deeply (-0.52 m) into the dark wet basalt-gravel shoreline apron!
+        bld.position.set(rx - 0.6 + (ri % 2) * 0.9, -0.18 + (ri % 3) * 0.16, rz);
+        bld.rotation.set((ri % 3 - 1) * 0.10, ri * 1.1, (ri % 2 - 0.5) * 0.10);
         ripParts.push(bld);
+        // Secondary submerged tidal cobble rock nestled along surf line
+        const sub = MeshBuilder.CreateIcoSphere(`m11_jl_ripSub_${ri}`, { radius: radBase * 0.58, subdivisions: 2, flat: false }, this.scene);
+        sub.scaling.set(1.25, 0.46, 1.10);
+        sub.position.set(rx + 1.25 - (ri % 2) * 0.45, -0.42, rz + 2.8);
+        sub.rotation.set(0.12, ri * 2.1, -0.08);
+        ripParts.push(sub);
       }
-      mergePbrParts(ripParts, "m11_jl_shorelineRiprap", pbr.get("pbrV2_rockCliff"), node, 4.5, this.scene, true, true);
+      const gravelShelf = MeshBuilder.CreateRibbon("m11_jl_wetGravelShelf", { pathArray: [shelfL, shelfR], sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+      const shelfMerged = mergePbrParts([gravelShelf], "m11_jl_shorelineGravelShelf", pbr.get("pbrV2_gravelShoulder"), node, 4.5, this.scene, false, true);
+      setUniformVertexColor(shelfMerged, "#34393E");
+      const surfFoam = MeshBuilder.CreateRibbon("m11_jl_surfFoamRim", { pathArray: [foamIn, foamOut], sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+      vtx(surfFoam, "#DCECF2");
+      mergeParts([surfFoam], "m11_jl_shorelineSurfFoam", pbr.get("pbrV2_vertexPaint"), node, { receiveShadows: false, castShadows: false });
+      const ripMerged = mergePbrParts(ripParts, "m11_jl_shorelineRiprap", pbr.get("pbrV2_rockCliff"), node, 4.5, this.scene, true, true);
+      setUniformVertexColor(ripMerged, "#383E43");
       const endP = curvePoint(ARC_LEN);
       const endNext = curvePoint(ARC_LEN + 2);
       const endYaw = Math.atan2(endNext.x - endP.x, endNext.z - endP.z);

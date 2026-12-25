@@ -9,6 +9,7 @@
 import {
   Scene,
   Texture,
+  DynamicTexture,
   PBRMaterial,
   StandardMaterial,
   Color3,
@@ -75,6 +76,32 @@ export function getPhase9FacadeMaterial(scene: Scene): Phase9FacadeMaterialSet {
   if (cached) return cached;
   const reg = MaterialRegistry.forScene(scene);
   const key = "phase9FacadeAtlasMat";
+  if (IS_AA_MODE) {
+    // M13.5 AA VRAM budget: foreground 騎樓 & storefronts use M13 Streetscape Kit GLBs,
+    // so distant chunk facades use a compact 256² procedural Taiwanese mosaic tile (-21.3 MB VRAM!).
+    const tiny = new DynamicTexture("phase9_facade_aaTile", { width: 128, height: 128 }, scene, true);
+    const ctx = tiny.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = "#c8c2b6";
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = "#9c968a";
+    ctx.lineWidth = 2;
+    for (let y = 0; y < 128; y += 16) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(128, y); ctx.stroke();
+    }
+    tiny.update(true);
+    const mat = new PBRMaterial(key, scene);
+    mat.albedoTexture = tiny;
+    mat.albedoColor = new Color3(0.92, 0.90, 0.86);
+    mat.metallic = 0.04;
+    mat.roughness = 0.84;
+    mat.environmentIntensity = 0.78;
+    mat.maxSimultaneousLights = 4;
+    mat.backFaceCulling = false;
+    if (!reg.has(key)) reg.getOrCreate(key, () => mat);
+    const set: Phase9FacadeMaterialSet = { albedo: tiny, material: mat };
+    CACHE.set(scene, set);
+    return set;
+  }
   const albedo = loadTex(scene, atlasUrl("albedo"), "phase9_facade_albedo", true);
   if (IS_LOW) {
     const mat = new StandardMaterial(key, scene);
@@ -87,22 +114,6 @@ export function getPhase9FacadeMaterial(scene: Scene): Phase9FacadeMaterialSet {
     const set: Phase9FacadeMaterialSet = { albedo, material: mat };
     CACHE.set(scene, set);
     if (!reg.has(key)) reg.getOrCreate(key, () => mat);
-    return set;
-  }
-  if (IS_AA_MODE) {
-    // M13.3 AA VRAM budget: foreground 騎樓 & storefronts use M13 Streetscape Kit GLBs,
-    // so distant chunk facades keep crisp albedo without 2×2048² normal+ORM (-42.6 MB VRAM).
-    const mat = new PBRMaterial(key, scene);
-    mat.albedoTexture = albedo;
-    mat.albedoColor = new Color3(1, 1, 1);
-    mat.metallic = 0.04;
-    mat.roughness = 0.84;
-    mat.environmentIntensity = 0.78;
-    mat.maxSimultaneousLights = 4;
-    mat.backFaceCulling = false;
-    if (!reg.has(key)) reg.getOrCreate(key, () => mat);
-    const set: Phase9FacadeMaterialSet = { albedo, material: mat };
-    CACHE.set(scene, set);
     return set;
   }
   const normal = loadTex(scene, atlasUrl("normal"), "phase9_facade_normal", false);

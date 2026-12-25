@@ -109,27 +109,28 @@ export class HarborWaterV2 {
       ],
       0.012,
     );
-    this.bumpA.uScale = 78.0;
-    this.bumpA.vScale = 78.0;
-    this.bumpB.uScale = 132.0;
-    this.bumpB.vScale = 132.0;
+    // Asymmetric non-harmonic UV scales destroy periodic grid/checkerboard moiré across grazing Pacific vistas!
+    this.bumpA.uScale = 28.0;
+    this.bumpA.vScale = 19.5;
+    this.bumpB.uScale = 51.3;
+    this.bumpB.vScale = 73.7;
 
     const m = new PBRMaterial("pbrV2_harborWaterFresnel", scene);
-    // M13.4: Fine wind-rippled Pacific coastal water with smooth Fresnel horizon fade (zero macro horizontal banding!)
-    m.albedoColor = new Color3(0.018, 0.118, 0.168);
-    m.metallic = 0.0;
-    m.roughness = 0.22;
-    m.environmentIntensity = 1.12;
-    m.directIntensity = 0.95;
+    // M13.5 P0-C.3: Deep wind-rippled Pacific coastal water with crisp Fresnel sky reflection & zero flat cyan look!
+    m.albedoColor = new Color3(0.014, 0.072, 0.124);
+    m.metallic = 0.04;
+    m.roughness = 0.17;
+    m.environmentIntensity = 1.44;
+    m.directIntensity = 1.12;
     m.bumpTexture = this.bumpA;
-    m.bumpTexture.level = 0.20;
+    m.bumpTexture.level = 0.24;
     m.invertNormalMapY = true;
     m.clearCoat.isEnabled = true;
-    m.clearCoat.intensity = 0.72;
-    m.clearCoat.roughness = 0.16;
+    m.clearCoat.intensity = 0.90;
+    m.clearCoat.roughness = 0.11;
     m.clearCoat.indexOfRefraction = 1.33;
     m.clearCoat.bumpTexture = this.bumpB;
-    m.clearCoat.bumpTexture.level = 0.14;
+    m.clearCoat.bumpTexture.level = 0.18;
     m.useRadianceOcclusion = false;
     m.useHorizonOcclusion = true;
     m.maxSimultaneousLights = 4;
