@@ -23,6 +23,11 @@ import {
   getOrCreateAaSceneState,
 } from "./rendering/m13AaRuntime";
 import { M13AaAssetsManager } from "./rendering/m13AaAssetsManager";
+import { M14AaAtmosphereController } from "./rendering/m14AaAtmosphereRuntime";
+import { installWindowM14AudioProbe } from "./audio/m14WebAudioEngine";
+import type { M14WeatherRegimeId } from "./courier/m14/weather_regime_director";
+import type { WiperModeM14 } from "./courier/m14/wiper_rain_fbo_contract";
+import type { DispatchCalloutId } from "./courier/m14/dispatch_reverse_cues";
 import type { CorridorCenterlineSample } from "./courier/m13/streetscapeScatterPlanner";
 import {
   type Crucible400Controller,
@@ -50,6 +55,7 @@ import type { VehicleTierId, WeatherRegimeId } from "./courier/m12/steeringRespo
 type RenderPipelineBundleT = Awaited<ReturnType<typeof import("./engine/renderPipeline").createRenderPipeline>>;
 
 const bootEntryMs = performance.now();
+installWindowM14AudioProbe();
 const params = new URLSearchParams(location.search);
 const crucibleUrlConfig = parseCrucibleUrlConfig(location.search);
 // M13.2: Launch off-thread Career Corridor Worker immediately at module evaluation (before WebGL context creation!).
@@ -521,6 +527,7 @@ async function init(): Promise<void> {
   let fpsTimer = 0;
   let frameSeq = 0;
   let lastFrameStats = { draws: 0, mats: 0, frame: 0, activeMeshes: 0, hook: "post-warmup-render-frame" };
+  const m14AaCareer = IS_AA_MODE ? M14AaAtmosphereController.forScene(scene) : null;
   engine.runRenderLoop(() => {
     const tf0 = frameSeq === 0 ? performance.now() : 0;
     const rawDt = Math.min(engine.getDeltaTime() / 1000, 0.05);
@@ -535,6 +542,40 @@ async function init(): Promise<void> {
     }
     const tf2 = frameSeq === 0 ? performance.now() : 0;
     syncPbrLightingV2Atmosphere(scene, renderPipeline);
+    if (m14AaCareer) {
+      const cApi = courier.getDebugApi();
+      const rig = cApi.m4.getRig();
+      const persp = rig?.isActive() ? "1P_CAB" : "3P_EXTERIOR";
+      const spdKmh = (truck.speed ?? 0) * 3.6;
+      const gearRaw = (m14AaCareer as unknown as { __forcedGear?: "P" | "R" | "N" | "D" }).__forcedGear;
+      const gearCode = gearRaw ?? (spdKmh < -0.5 ? "R" : Math.abs(spdKmh) < 0.3 ? "N" : "D");
+      const frame = m14AaCareer.step({
+        dtSec: rawDt,
+        vehicleX: truck.x,
+        vehicleY: truck.y,
+        vehicleZ: truck.z,
+        vehicleYaw: truck.yaw,
+        speedKmh: Math.abs(spdKmh),
+        rpm: Math.max(750, 780 + Math.abs(spdKmh) * 32),
+        throttle01: Math.abs(spdKmh) > 1 ? 0.45 : 0.0,
+        gear: gearCode,
+        perspective: persp,
+        externalTodHours: renderPipeline.getTimeOfDay(),
+        externalRain01: renderPipeline.getRainIntensity(),
+        externalWetness01: renderPipeline.getWetness(),
+        externalTunnel01: renderPipeline.getTunnelFactor(),
+        sunLight: renderPipeline.sun,
+        hemiLight: renderPipeline.hemi,
+        csm: renderPipeline.csm,
+        exposureTarget: renderPipeline.defaultPipeline?.imageProcessing ?? scene.imageProcessingConfiguration,
+        cab1pRoot: rig?.cab1pRoot ?? null,
+        windshieldGlassMesh: rig?.raindropGlassMesh ?? null,
+      });
+      if (m14AaCareer.isDirectorActive()) {
+        const aaSt = getOrCreateAaSceneState(scene, AA_PRESET_ID);
+        aaSt.windSpeedMps = frame.windSpeedMps * (frame.regimeId === "TYPHOON_SQUALL" ? 1.25 : 1.0);
+      }
+    }
 
     fpsFrames++;
     fpsTimer += rawDt;
@@ -1128,6 +1169,46 @@ async function init(): Promise<void> {
         }
       : null,
     heavyCoeRigCount: () => truck.heavyCoeRigCount,
+    m14Aa: m14AaCareer
+      ? {
+          controller: m14AaCareer,
+          audit: () => m14AaCareer.getAudit(),
+          setRegime: (
+            regime: M14WeatherRegimeId,
+            opts?: {
+              immediate?: boolean;
+              todHoursOverride?: number | null;
+              wiperOverride?: WiperModeM14 | null;
+              wetnessOverride?: number | null;
+              rainOverride?: number | null;
+              gearOverride?: "P" | "R" | "N" | "D" | null;
+            },
+          ) => {
+            (m14AaCareer as unknown as { __forcedGear?: string | null }).__forcedGear = opts?.gearOverride ?? undefined;
+            const st = m14AaCareer.setWeatherRegime(regime, opts);
+            renderPipeline.setTimeOfDay(st.todHours);
+            renderPipeline.setRainIntensity(st.rainIntensity01);
+            renderPipeline.setWetness(st.wetness01);
+            return st;
+          },
+          lockWiperSweepDeg: (deg: number | null, rain01 = 0.95) => {
+            const rig = courier.getDebugApi().m4.getRig();
+            if (rig) {
+              m14AaCareer.ensureWiperFbo(rig.cab1pRoot, rig.raindropGlassMesh);
+            }
+            m14AaCareer.lockShowcaseWiperSweepDeg(deg, rain01);
+          },
+          mountVehicleNightLights: (tier: "T1" | "T2A" | "T2B") =>
+            m14AaCareer.mountVehicleNightLightAccents(truck.tractorRoot, tier),
+          stageQilouNightNeonStreet: (ax: number, ay: number, az: number, yaw: number, withOncomingCar = false) =>
+            m14AaCareer.stageQilouNightNeonStreet(ax, ay, az, yaw, withOncomingCar),
+          stageCaopuTunnelInterior: (ax: number, ay: number, az: number, yaw: number) =>
+            m14AaCareer.stageCaopuTunnelInterior(ax, ay, az, yaw),
+          stageWetPuddleCrownCloseUp: (ax: number, ay: number, az: number, yaw: number) =>
+            m14AaCareer.stageWetPuddleCrownCloseUp(ax, ay, az, yaw),
+          triggerDispatchCallout: (id: DispatchCalloutId) => m14AaCareer.audioEngine.triggerDispatchCallout(id),
+        }
+      : null,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,
   };
   (window as unknown as { __ttsCourierDebug?: unknown }).__ttsCourierDebug = courier.getDebugApi();
@@ -2456,6 +2537,7 @@ async function initCrucible400Mode(): Promise<void> {
     syncVehicleVisibility();
     courierHud.render(buildCrucibleHudSnapshot(activeCrucible.getRuntimeState()));
 
+    const m14AaCrucible = IS_AA_MODE ? M14AaAtmosphereController.forScene(scene) : null;
     (window as unknown as Record<string, unknown>).__tts = {
       version: 2,
       mode: "crucible400",
@@ -2470,6 +2552,34 @@ async function initCrucible400Mode(): Promise<void> {
         ? {
             audit: () => M13AaAssetsManager.forScene(scene).getAudit(),
             waitAll: (ms = 25000) => M13AaAssetsManager.forScene(scene).waitAll(ms),
+          }
+        : null,
+      m14Aa: m14AaCrucible
+        ? {
+            controller: m14AaCrucible,
+            audit: () => m14AaCrucible.getAudit(),
+            setRegime: (
+              regime: M14WeatherRegimeId,
+              opts?: {
+                immediate?: boolean;
+                todHoursOverride?: number | null;
+                wiperOverride?: WiperModeM14 | null;
+                wetnessOverride?: number | null;
+                rainOverride?: number | null;
+              },
+            ) => {
+              const st = m14AaCrucible.setWeatherRegime(regime, opts);
+              renderPipeline?.setTimeOfDay(st.todHours);
+              renderPipeline?.setRainIntensity(st.rainIntensity01);
+              renderPipeline?.setWetness(st.wetness01);
+              return st;
+            },
+            mountVehicleNightLights: (tier: "T1" | "T2A" | "T2B") =>
+              truck ? m14AaCrucible.mountVehicleNightLightAccents(truck.tractorRoot, tier) : null,
+            registerDockLights: (candidates: readonly { x: number; y: number; z: number; colorRgb: readonly [number, number, number]; intensity: number; rangeM: number }[]) =>
+              m14AaCrucible.registerAnalyticLightCandidates(candidates),
+            stageNightReverseDockProps: (bx: number, by: number, bz: number, bYaw: number) =>
+              m14AaCrucible.stageNightReverseDockProps(bx, by, bz, bYaw),
           }
         : null,
     };
@@ -2544,10 +2654,14 @@ async function initCrucible400Mode(): Promise<void> {
         const targetFov = in1p ? 1.14 : 0.88;
         if (Math.abs(activeVisualCamera.fov - targetFov) > 0.001) activeVisualCamera.fov = targetFov;
       }
-      if (rs.weather === "dry") {
-        scene.clearColor.set(0.64, 0.78, 0.90, 1);
-      } else {
-        scene.clearColor.set(0.36, 0.44, 0.52, 1);
+      const m14CtrlCruc = IS_AA_MODE ? M14AaAtmosphereController.peekForScene(scene) : null;
+      const m14OwnsCrucAtmo = Boolean(m14CtrlCruc?.isDirectorActive());
+      if (!m14OwnsCrucAtmo) {
+        if (rs.weather === "dry") {
+          scene.clearColor.set(0.64, 0.78, 0.90, 1);
+        } else {
+          scene.clearColor.set(0.36, 0.44, 0.52, 1);
+        }
       }
       const liveGearLabel =
         rs.gear === "R" ? "R" : rs.speedKmh < 0.4 ? "N" : rs.speedKmh < 18 ? "D1" : rs.speedKmh < 34 ? "D2" : rs.speedKmh < 56 ? "D3" : "D4";
@@ -2601,8 +2715,28 @@ async function initCrucible400Mode(): Promise<void> {
       // P0-C.3 + P0-E.1: Sync calibrated PBR v2 environmentIntensity (~0.82 clear day) so Crucible Fresnel Pacific
       // ocean reflects the directional sky instead of flat cyan, AND maintain crisp CSM shadow darkness!
       syncAtmosphereRuntime?.(scene, renderPipeline);
+      if (m14CtrlCruc && m14OwnsCrucAtmo) {
+        m14CtrlCruc.step({
+          dtSec: dt,
+          vehicleX: rs.pose.x,
+          vehicleY: rs.pose.y,
+          vehicleZ: rs.pose.z,
+          vehicleYaw: rs.pose.yawRad,
+          speedKmh: Math.abs(rs.speedKmh),
+          rpm: liveRpm,
+          throttle01: Math.abs(rs.speedKmh) > 0.5 ? 0.25 : 0.0,
+          gear: rs.gear === "R" ? "R" : "D",
+          perspective: in1p ? "1P_CAB" : "3P_EXTERIOR",
+          sunLight: renderPipeline.sun,
+          hemiLight: renderPipeline.hemi,
+          csm: renderPipeline.csm,
+          exposureTarget: renderPipeline.defaultPipeline?.imageProcessing ?? scene.imageProcessingConfiguration,
+          cab1pRoot: m4Cockpit.cab1pRoot,
+          windshieldGlassMesh: m4Cockpit.raindropGlassMesh,
+        });
+      }
       // P0-D.1: Modulate BOTH Crucible asphalt materials (pbrV2_asphalt & pbrV2_asphaltApron) for genuine wet sheen!
-      if (IS_AA_MODE) {
+      if (IS_AA_MODE && !m14OwnsCrucAtmo) {
         const isWet = rs.weather === "wet" || rs.weather === "typhoon";
         for (const matName of ["pbrV2_asphalt", "pbrV2_asphaltApron"] as const) {
           const asp = scene.getMaterialByName(matName);

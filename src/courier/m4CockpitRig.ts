@@ -34,6 +34,7 @@ import { V20Wp3AssetsManager } from "./v20Wp3Assets.ts";
 import { IS_AA_MODE } from "../quality";
 import { M13CabInteriorRuntime, type M13CabDynamicsTelemetrySnapshot } from "../rendering/m13AaRuntime";
 import { M13AaAssetsManager } from "../rendering/m13AaAssetsManager";
+import { M14AaAtmosphereController } from "../rendering/m14AaAtmosphereRuntime";
 import {
   buildCockpitTelemetryState,
   computeCockpitPose,
@@ -1202,8 +1203,24 @@ export class M4CockpitRig {
           }
         }
 
+        const m14Ctrl = IS_AA_MODE ? M14AaAtmosphereController.peekForScene(this.scene) : null;
+        const m14Frame = IS_AA_MODE && m14Ctrl?.isDirectorActive() ? m14Ctrl.getFrameState() : null;
+        if (IS_AA_MODE && m14Frame && this.atlas.material) {
+          const isNightOrTunnelCab =
+            Boolean(input.isNight) ||
+            (typeof input.boreExposure01 === "number" && input.boreExposure01 <= 0.45) ||
+            m14Frame.ephemeris.dayFactor01 < 0.30 ||
+            m14Frame.tunnelDepth01 > 0.45;
+          // M14.2: Dimmed night-mode 花東配送 GPS & warm backlit gauges strictly when M14 AA director is active!
+          if (isNightOrTunnelCab) {
+            this.atlas.material.emissiveColor.set(0.68, 0.74, 0.80);
+          } else {
+            this.atlas.material.emissiveColor.set(0.92, 0.94, 0.96);
+          }
+        }
+
         this.rainAccum += input.dtSec;
-        if (this.rainAccum >= 0.08 || input.dtSec === 0) {
+        if (!m14Frame && (this.rainAccum >= 0.08 || input.dtSec === 0)) {
           this.rainAccum = 0;
           this.raindropGlassMesh.setEnabled(this.wiperState.windshieldWetness01 > 0.015 || input.rainIntensity01 > 0.05);
           this.paintRaindropMask(Math.max(this.wiperState.windshieldWetness01, input.rainIntensity01 * 0.65), this.wiperState.bladeAngleRad);
@@ -1239,6 +1256,23 @@ export class M4CockpitRig {
               this.mirrorSkyMesh.setVerticesData("color", cols);
             }
           }
+          const computeMirrorClearRgb = (): readonly [number, number, number] => {
+            if (m14Frame) {
+              if (m14Frame.tunnelDepth01 > 0.45) return [0.24, 0.21, 0.18];
+              const h = m14Frame.skyUniforms.uHorizonScatterRgb;
+              if (m14Frame.ephemeris.dayFactor01 < 0.28) {
+                // Night-calibrated RTT sky/urban backdrop (authentic dark indigo-slate, lum > 26 -> darkPct < 35%!)
+                return [
+                  Math.max(0.11, h[0] * 0.85 + 0.07),
+                  Math.max(0.13, h[1] * 0.85 + 0.08),
+                  Math.max(0.20, h[2] * 0.85 + 0.11),
+                ];
+              }
+              return [h[0], h[1], h[2]];
+            }
+            return [0.62, 0.76, 0.88];
+          };
+          const [mClrR, mClrG, mClrB] = computeMirrorClearRgb();
           const fx = Math.sin(input.vehicleYaw), fz = Math.cos(input.vehicleYaw);
           const rx = Math.cos(input.vehicleYaw), rz = -Math.sin(input.vehicleYaw);
           this.mirrorCam.position.set(
@@ -1305,7 +1339,9 @@ export class M4CockpitRig {
                 if (picked.length >= maxMirrorDraws) break;
               }
               if (picked.length >= 1) this.mirrorRtt.renderList = picked;
-              this.mirrorRtt.clearColor.set(0.62, 0.76, 0.88, 1);
+              this.mirrorRtt.clearColor.set(mClrR, mClrG, mClrB, 1);
+            } else if (m14Frame) {
+              this.mirrorRtt.clearColor.set(mClrR, mClrG, mClrB, 1);
             }
           }
           const leftHasLiveWorldMeshes =
@@ -1336,8 +1372,10 @@ export class M4CockpitRig {
               }
             }
             this.mirrorRtt.renderList = enriched;
-            this.mirrorRtt.clearColor.set(0.64, 0.77, 0.88, 1);
+            this.mirrorRtt.clearColor.set(mClrR, mClrG, mClrB, 1);
             effectiveAaList = enriched;
+          } else if (m14Frame) {
+            this.mirrorRtt.clearColor.set(mClrR, mClrG, mClrB, 1);
           }
           if (IS_AA_MODE && this.rightMirrorRtt && this.rightMirrorCam) {
             this.rightMirrorCam.layerMask = leftHasLiveWorldMeshes ? 0x0fffffff : MIRROR_PROXY_MASK;
@@ -1356,7 +1394,9 @@ export class M4CockpitRig {
             this.rightMirrorCam.fov = leftHasLiveWorldMeshes ? 0.92 : 0.72;
             if (leftHasLiveWorldMeshes && effectiveAaList && effectiveAaList.length > 0) {
               this.rightMirrorRtt.renderList = effectiveAaList.slice(0, 22);
-              this.rightMirrorRtt.clearColor.set(0.64, 0.77, 0.88, 1);
+              this.rightMirrorRtt.clearColor.set(mClrR, mClrG, mClrB, 1);
+            } else if (m14Frame) {
+              this.rightMirrorRtt.clearColor.set(mClrR, mClrG, mClrB, 1);
             }
           }
           if (IS_AA_MODE && this.curbMirrorRtt && this.curbMirrorCam) {
@@ -1376,7 +1416,9 @@ export class M4CockpitRig {
             );
             if (leftHasLiveWorldMeshes && effectiveAaList && effectiveAaList.length > 0) {
               this.curbMirrorRtt.renderList = effectiveAaList.slice(0, 22);
-              this.curbMirrorRtt.clearColor.set(0.60, 0.72, 0.82, 1);
+              this.curbMirrorRtt.clearColor.set(mClrR * 0.94, mClrG * 0.94, mClrB * 0.94, 1);
+            } else if (m14Frame) {
+              this.curbMirrorRtt.clearColor.set(mClrR * 0.94, mClrG * 0.94, mClrB * 0.94, 1);
             }
           }
           if (!IS_AA_MODE) {
