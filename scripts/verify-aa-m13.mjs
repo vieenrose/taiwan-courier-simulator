@@ -834,7 +834,7 @@ async function main() {
       return stats;
     };
 
-    // STILL 7: m13-aa-07-crucible-beat4-qilou-1p.jpg (stationM=300 clear of S8 oncoming sedan at s=295!)
+    // STILL 7: m13-aa-07-crucible-beat4-qilou-1p.jpg (Beat 4 B4/5 dry 騎樓 squeeze, completely past Beat 3 sedan at s=283!)
     await captureCrucibleStill('m13-aa-07-crucible-beat4-qilou-1p.jpg', () => {
       window.__gfProbe.configureScenario({
         hudVisible: false,
@@ -842,7 +842,7 @@ async function main() {
         tier: 'T1',
         payloadRatio: 0.7,
         weather: 'dry',
-        stationM: 300,
+        stationM: 290,
         gear: 'D',
         speedKmh: 24,
       });
@@ -850,8 +850,9 @@ async function main() {
     });
 
     // STILL 8: m13-aa-08-crucible-beat3-wet-bloom.jpg
-    // P0-D.1: Positioned at s=272m (aligned straight down the wet coastal corridor, 23m ahead of oncoming sedan at s=295m!)
-    // so BOTH twin HDR headlamp bloom halos AND elongated warm golden specular wet-asphalt streaks sit DEAD-CENTER ABOVE dash cowl!
+    // M13.5b F3: Genuinely in Beat 3 (stationM=248 -> ~252m, B3/5 on GPS!), wet coastal curve approach with dense 4-species
+    // right hillside flora, stepped concrete retaining toe-wall, yellow/black curve chevrons, oncoming sedan 31m ahead (s=283)
+    // with twin HDR headlamp bloom halos + smooth organic feathered wet-asphalt specular streaks above dash cowl & in wet L/R mirrors!
     await captureCrucibleStill('m13-aa-08-crucible-beat3-wet-bloom.jpg', () => {
       window.__gfProbe.configureScenario({
         hudVisible: false,
@@ -859,7 +860,7 @@ async function main() {
         tier: 'T2A',
         payloadRatio: 0.8,
         weather: 'wet',
-        stationM: 272,
+        stationM: 248,
         gear: 'D',
         speedKmh: 28,
       });

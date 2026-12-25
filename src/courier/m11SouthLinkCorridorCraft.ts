@@ -673,11 +673,11 @@ export class M11SouthLinkCorridorCraft {
       // Signboard mounted FLUSH onto the EAST (+X) concrete parapet fascia (rotY=-PI/2 faces +X squarely toward S5 camera — ZERO floating overhang!)
       this.makeSign("m11_tm_signPost", "taimali_post", 5.2, 1.42, node, -11.08, TOP + 4.68, 0.50, -Math.PI * 0.5);
 
-      // M13.5 P0-B.2: Curb-mounted galvanized steel F-cantilever 台9線 gantry!
-      // Vertical Ø 0.32m tubular column rooted solidly on right sidewalk curb (x=4.35, shZ=13.2 clear of 77-PLUS signbox behind it!)
-      // Twin horizontal steel truss arms + web diagonals carry the green 台9線 panel at >= 4.7 m clearance (NOT wall-glued into brick!)
+      // M13.5 P0-B.2 / F4: Curb-mounted galvanized steel F-cantilever 台9線 gantry!
+      // Positioned at shZ=14.55 so its vertical steel column stands 100% clear of BOTH the 77-PLUS signbox (z=18)
+      // AND the brushed stainless breakfast cart (z=11.8) in S6!
       const shColX = 4.35;
-      const shZ = 13.20;
+      const shZ = 14.55;
       const shieldFoot = MeshBuilder.CreateCylinder("m11_tm_shFoot", { diameter: 0.56, height: 0.32, tessellation: 12 }, this.scene);
       shieldFoot.position.set(shColX, TOP + 0.16, shZ);
       const shieldPost = MeshBuilder.CreateCylinder("m11_tm_shPost", { diameter: 0.32, height: 5.95, tessellation: 12 }, this.scene);
@@ -918,8 +918,8 @@ export class M11SouthLinkCorridorCraft {
         const p = curvePoint(s);
         const pNext = curvePoint(Math.min(ARC_LEN, s + 2.0));
         const pYaw = Math.atan2(pNext.x - p.x, pNext.z - p.z);
-        // Seat expansion joint strip flush & cleanly above the stitched road ribbon (zero coplanar z-fighting!)
-        steelParts.push(box(this.scene, `m11_jl_joint_${s}`, DECK_W - 1.24, 0.018, 0.28, p.x, DECK_Y + 0.231, p.z, 0, pYaw, 0));
+        // M13.5b F1: Sub-deck expansion joint bearing plate tucked beneath continuous asphalt wearing course (eliminates dark S10 road seam!)
+        steelParts.push(box(this.scene, `m11_jl_joint_${s}`, DECK_W - 1.24, 0.04, 0.30, p.x, DECK_Y + 0.14, p.z, 0, pYaw, 0));
         pierParts.push(box(this.scene, `m11_jl_cap_${s}`, 8.6, 1.35, 3.0, p.x, DECK_Y - 3.65, p.z, 0, pYaw, 0));
         const col = MeshBuilder.CreateCylinder(
           `m11_jl_pier_${s}`,
@@ -988,7 +988,8 @@ export class M11SouthLinkCorridorCraft {
       const mtn = mergePbrParts([hill], "m11_jl_coastalMountain", pbr.get("pbrV2_grassSlope"), node, 14.0, this.scene, true, true);
       paintSlopeVariation(mtn, "#80A054", 0.3);
 
-      // Organically undulating headland rises beneath the final deck, then swallows the land approach.
+      // Organically undulating headland rises beneath the final deck, cleanly depressed below the viaduct road corridor
+      // so ZERO green grass ever bulges over the left concrete parapet or onto the asphalt lane in S1/S3/S10 (M13.5b F1)!
       const headlandHeightAt = (x: number, z: number): number => {
         const transverse = Math.exp(-Math.pow((x + 38.0) / 74.0, 2));
         const longitudinal = Math.exp(-Math.pow((z - 125.0) / 118.0, 2));
@@ -997,7 +998,18 @@ export class M11SouthLinkCorridorCraft {
         const nearFade = smooth01(0, 28, z - 10);
         const shelf = -1.2 + 13.0 * transverse * longitudinal * eastFade * farFade * nearFade
           + Math.sin(x * 0.11 + z * 0.035) * 0.65 * transverse * farFade;
-        return Math.max(hillHeightAt(x, z), shelf);
+        const rawH = Math.max(hillHeightAt(x, z), shelf);
+        // Depress terrain cleanly beneath viaduct deck & left parapet corridor (dist < DECK_W*0.5 + 3.2m)!
+        const sApprox = Math.max(0, Math.min(totalArc, z + ARC_LEN * 0.5));
+        const rp = curvePoint(sApprox);
+        const distToRoad = Math.hypot(x - rp.x, z - rp.z);
+        const roadClearance = DECK_W * 0.5 + 2.6;
+        if (distToRoad < roadClearance + 5.5) {
+          const blend = smooth01(roadClearance, roadClearance + 5.5, distToRoad);
+          const safeDeckUnderY = DECK_Y - 0.95;
+          return Math.min(rawH, safeDeckUnderY + (rawH - safeDeckUnderY) * blend);
+        }
+        return rawH;
       };
       const headland = MeshBuilder.CreateGround("m11_jl_headlandTerrain", { width: 185, height: 210, subdivisions: 32 }, this.scene);
       {

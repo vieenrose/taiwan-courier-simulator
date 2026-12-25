@@ -94,12 +94,13 @@ def make_paint_material(
     metallic: float = 0.18,
     roughness: float = 0.26,
     seed: int = 10,
+    ao_strength: float = 0.42,
 ) -> MaterialSpec:
     sz = 256
     n = fbm_noise_2d(sz, sz, seed=seed, octaves=4)
     h_hex = hex_col.lstrip("#")
     r0, g0, b0 = int(h_hex[0:2], 16), int(h_hex[2:4], 16), int(h_hex[4:6], 16)
-    mod = 0.94 + n * 0.10
+    mod = 0.96 + n * 0.07
     rgb = np.stack(
         [
             np.clip(r0 * mod, 0, 255).astype(np.uint8),
@@ -109,18 +110,18 @@ def make_paint_material(
         axis=-1,
     )
     alb = encode_image(Image.fromarray(rgb), "JPEG", 92)
-    nrm = height_to_normal_png(n, strength=0.45)
-    mr = make_metallic_roughness_png(np.clip(roughness + (0.5 - n) * 0.08, 0.12, 0.92), metallic)
+    nrm = height_to_normal_png(n, strength=0.32)
+    mr = make_metallic_roughness_png(np.clip(roughness + (0.5 - n) * 0.06, 0.12, 0.92), metallic)
     return MaterialSpec(
         name=name,
         metallic=1.0,
         roughness=1.0,
         base_color_img=alb,
         normal_img=nrm,
-        normal_scale=0.35,
+        normal_scale=0.28,
         mr_img=mr,
         occlusion_img=ao_png,
-        occlusion_strength=0.65,
+        occlusion_strength=ao_strength,
     )
 
 
@@ -374,6 +375,20 @@ def make_window_glass_material(name: str, ao_png: Tuple[bytes, str]) -> Material
     )
 
 
+def make_headlamp_lens_material(name: str, ao_png: Tuple[bytes, str]) -> MaterialSpec:
+    """Crystal-clear glossy polycarbonate headlamp cover lens (subtle Fresnel sheen over multi-element parabolic reflectors!)."""
+    return MaterialSpec(
+        name=name,
+        base_color=(0.94, 0.97, 1.0, 0.24),
+        metallic=0.08,
+        roughness=0.04,
+        alpha_mode="BLEND",
+        double_sided=False,
+        occlusion_img=ao_png,
+        occlusion_strength=0.10,
+    )
+
+
 def make_wheel_rim_material(name: str, hex_col: str, ao_png: Tuple[bytes, str], metallic: float = 0.65, roughness: float = 0.38) -> MaterialSpec:
     """Readable satin gunmetal-silver or bright silver stamped-steel commercial wheel rim (zero black crush!)."""
     c = hex_to_linear(hex_col)
@@ -438,47 +453,62 @@ def _add_parabolic_headlamp_pair(
     rad: int,
     tube_s: int,
 ) -> None:
-    """Multi-chamber parabolic headlamp reflector bowls with sculpted chrome bezel, bright halogen projectors & amber corner signal."""
-    dark = hex_to_linear("#141920")
-    chrome = hex_to_linear("#EDF2F7")
-    lamp_w = hex_to_linear("#FFFBE6")
-    amber = hex_to_linear("#F59E0B")
+    """Multi-chamber warm glossy parabolic headlamp reflector bowls behind crystal-clear polycarbonate lenses (ZERO stark pinpoint dots!)."""
+    housing_satin = hex_to_linear("#687482")
+    chrome = hex_to_linear("#DCE4EE")
+    warm_diffuser = hex_to_linear("#F6E6BC")
+    amber = hex_to_linear("#E89312")
     for sx in (-1.0, 1.0):
         hx = sx * half_w * 0.74
         if lod <= 1:
-            # Deep dark housing bucket + crisp outer chrome trim frame
-            add_rounded_box(node, chassis_mat, (0.35, 0.21, 0.068), (hx, hy, z_front - 0.016), radius=0.018, segs=max(1, segs - 1), col=dark, ao=0.58)
-            add_box(node, chassis_mat, (0.34, 0.018, 0.022), (hx, hy + 0.095, z_front + 0.012), col=chrome, ao=0.96)
-            add_box(node, chassis_mat, (0.34, 0.018, 0.022), (hx, hy - 0.095, z_front + 0.012), col=chrome, ao=0.92)
-            # Multi-chamber bright polished chrome parabolic reflector bowls (main beam + high beam, fully visible!)
+            # Sculpted satin-metallic reflector housing bucket + crisp chrome bezel trim
+            add_rounded_box(node, chassis_mat, (0.35, 0.20, 0.064), (hx, hy, z_front - 0.016), radius=0.018, segs=max(1, segs - 1), col=housing_satin, ao=0.84)
+            add_box(node, chassis_mat, (0.35, 0.016, 0.024), (hx, hy + 0.094, z_front + 0.010), col=chrome, ao=0.96)
+            add_box(node, chassis_mat, (0.35, 0.016, 0.024), (hx, hy - 0.094, z_front + 0.010), col=chrome, ao=0.94)
+            # Multi-chamber polished satin-chrome parabolic reflector dishes (main low-beam + high-beam)
             add_lathe(
                 node,
-                lights_mat,
-                [(0.014, -0.022), (0.040, -0.014), (0.064, 0.002), (0.072, 0.016)],
-                segs=max(10, rad // 2),
-                center=(sx * half_w * 0.64, hy, z_front + 0.010),
+                chassis_mat,
+                [(0.018, -0.020), (0.044, -0.012), (0.068, 0.002), (0.076, 0.014)],
+                segs=max(12, rad // 2),
+                center=(sx * half_w * 0.64, hy, z_front + 0.006),
                 rx=math.pi * 0.5,
                 col=chrome,
                 ao=0.98,
             )
             add_lathe(
                 node,
-                lights_mat,
-                [(0.010, -0.018), (0.030, -0.010), (0.048, 0.002), (0.054, 0.014)],
-                segs=max(10, rad // 2),
-                center=(sx * half_w * 0.78, hy, z_front + 0.010),
+                chassis_mat,
+                [(0.014, -0.016), (0.034, -0.008), (0.052, 0.002), (0.058, 0.012)],
+                segs=max(12, rad // 2),
+                center=(sx * half_w * 0.78, hy, z_front + 0.006),
                 rx=math.pi * 0.5,
                 col=chrome,
                 ao=0.98,
             )
-            # Glowing inner projector halogen bulb cores + crisp amber corner turn-signal prism!
-            add_cylinder(node, lights_mat, 0.028, 0.022, 0.026, segs=max(8, tube_s), center=(sx * half_w * 0.64, hy, z_front + 0.014), rx=math.pi * 0.5, col=lamp_w, ao=1.0)
-            add_cylinder(node, lights_mat, 0.020, 0.016, 0.022, segs=max(8, tube_s), center=(sx * half_w * 0.78, hy, z_front + 0.014), rx=math.pi * 0.5, col=lamp_w, ao=1.0)
-            add_rounded_box(node, lights_mat, (0.070, 0.155, 0.036), (sx * half_w * 0.895, hy, z_front + 0.012), radius=0.012, segs=1, col=amber, ao=0.98)
-            void_glass = glass_mat
-            _ = void_glass
+            # Broad soft-diffused warm halogen Fresnel lens discs (fills reflector bowls naturally — no pinpoint dots!)
+            add_rounded_box(node, lights_mat, (0.115, 0.115, 0.022), (sx * half_w * 0.64, hy, z_front + 0.012), radius=0.046, segs=1, col=warm_diffuser, ao=0.96)
+            add_rounded_box(node, lights_mat, (0.088, 0.088, 0.020), (sx * half_w * 0.78, hy, z_front + 0.012), radius=0.034, segs=1, col=warm_diffuser, ao=0.96)
+            # Ribbed amber corner turn-signal reflector housing
+            add_rounded_box(node, lights_mat, (0.070, 0.155, 0.032), (sx * half_w * 0.895, hy, z_front + 0.010), radius=0.014, segs=1, col=amber, ao=0.96)
+            # Crystal-clear low-opacity polycarbonate outer lens cover (glossy reflection without hiding reflectors!)
+            add_quad(
+                node,
+                "mat_fleet_headlamp_lens",
+                [
+                    (hx + 0.17, hy - 0.092, z_front + 0.028),
+                    (hx - 0.17, hy - 0.092, z_front + 0.028),
+                    (hx - 0.17, hy + 0.092, z_front + 0.028),
+                    (hx + 0.17, hy + 0.092, z_front + 0.028),
+                ],
+                (0, 0, 1),
+                [(0, 1), (1, 1), (1, 0), (0, 0)],
+                col=(1.0, 1.0, 1.0),
+                ao=1.0,
+            )
+            _ = glass_mat
         else:
-            add_box(node, lights_mat, (0.28, 0.16, 0.05), (hx, hy, z_front + 0.006), col=lamp_w, ao=0.96)
+            add_box(node, lights_mat, (0.28, 0.16, 0.05), (hx, hy, z_front + 0.006), col=warm_diffuser, ao=0.96)
 
 
 def _add_3d_windshield_wipers(
@@ -710,18 +740,35 @@ def _add_commercial_cab_aa(
     amber = hex_to_linear("#F59E0B")
     lamp_w = hex_to_linear("#FFF6D8")
 
-    # Crisp 3.5t commercial cab-over lower body + open greenhouse pillars (so translucent Fresnel glazing shows real 3P interior!)
+    # Crisp 3.5t commercial cab-over lower body with clean split-normal bevels (ZERO loft cap-collapse dark shading bands!)
     z_span = z_front - z_back
     cab_cy = cab_top_y - 0.84
-    # Lower cab waist shell (y = cab_cy-0.84 .. cab_cy+0.12)
-    lower_sections = [
-        {"z": z_back, "cy": cab_cy - 0.36, "rx": half_w, "ry": 0.48, "power": 8.0},
-        {"z": z_back + z_span * 0.10, "cy": cab_cy - 0.36, "rx": half_w + 0.005, "ry": 0.48, "power": 7.5},
-        {"z": z_back + z_span * 0.86, "cy": cab_cy - 0.36, "rx": half_w, "ry": 0.48, "power": 7.2},
-        {"z": z_front - 0.06, "cy": cab_cy - 0.38, "rx": half_w - 0.025, "ry": 0.46, "power": 7.0},
-        {"z": z_front, "cy": cab_cy - 0.41, "rx": half_w - 0.045, "ry": 0.42, "power": 6.8},
-    ]
-    add_loft_z(node, cab_mat, lower_sections, radial_segs=rad, col=cab_col, ao=0.88)
+    z_mid_cab = (z_back + z_front) * 0.50
+    # Lower cab waist shell built from clean chamfered rounded-box (mathematically exact outward normals on doors & front!)
+    if lod <= 1:
+        add_rounded_box(
+            node,
+            cab_mat,
+            (half_w * 2.0, 0.94, z_span),
+            (0.0, cab_cy - 0.36, z_mid_cab),
+            radius=0.048,
+            segs=max(2, segs),
+            col=cab_col,
+            ao=0.96,
+        )
+        # Sculpted upper front cowl fascia panel cleanly flush behind the brow accent stripe
+        add_rounded_box(
+            node,
+            cab_mat,
+            (half_w * 1.92, 0.22, 0.12),
+            (0.0, cab_cy + 0.03, z_front - 0.085),
+            radius=0.024,
+            segs=1,
+            col=cab_col,
+            ao=0.96,
+        )
+    else:
+        add_box(node, cab_mat, (half_w * 2.0, 0.94, z_span), (0.0, cab_cy - 0.36, z_mid_cab), col=cab_col, ao=0.95)
 
     # Rear cab wall + upper A/B-pillars + roof cap enclosing the 3P interior shell!
     add_rounded_box(node, cab_mat, (half_w * 1.98, 0.78, 0.16), (0.0, cab_cy + 0.44, z_back + 0.08), radius=0.022, segs=max(1, segs - 1), col=cab_col, ao=0.88)
@@ -1064,11 +1111,12 @@ def build_t0_cargo_trike() -> Dict[str, object]:
 def build_t1_blue_pickup() -> Dict[str, object]:
     ao_png = make_uv2_ao_gradient_png(128)
     mats = {
-        "mat_t1_cab_taiwan_blue": make_paint_material("mat_t1_cab_taiwan_blue", "#1E5CA8", ao_png, metallic=0.22, roughness=0.26, seed=21),
+        "mat_t1_cab_taiwan_blue": make_paint_material("mat_t1_cab_taiwan_blue", "#1E5CA8", ao_png, metallic=0.22, roughness=0.26, seed=21, ao_strength=0.28),
         "mat_t1_bed_wood_slats": make_wood_slats_material(ao_png),
         "mat_t1_canvas_tarp_olive": make_olive_tarp_material(ao_png),
-        "mat_t1_lights_glass": make_paint_material("mat_t1_lights_glass", "#E2EEF8", ao_png, metallic=0.14, roughness=0.07, seed=22),
+        "mat_t1_lights_glass": make_paint_material("mat_t1_lights_glass", "#E2EEF8", ao_png, metallic=0.14, roughness=0.07, seed=22, ao_strength=0.18),
         "mat_fleet_window_glass": make_window_glass_material("mat_fleet_window_glass", ao_png),
+        "mat_fleet_headlamp_lens": make_headlamp_lens_material("mat_fleet_headlamp_lens", ao_png),
         "mat_t1_wheel_steel": make_wheel_rim_material("mat_t1_wheel_steel", "#CBD3DC", ao_png, metallic=0.72, roughness=0.34),
         "mat_fleet_front_plate": make_front_plate_material("mat_fleet_front_plate", "BLD-7712", ao_png),
         "mat_fleet_shared_tire_rubber": make_tire_material(ao_png),
@@ -1179,11 +1227,12 @@ def build_t1_blue_pickup() -> Dict[str, object]:
 def build_t2a_dongrong_box() -> Dict[str, object]:
     ao_png = make_uv2_ao_gradient_png(128)
     mats = {
-        "mat_t2a_cab_dongrong_white_green": make_paint_material("mat_t2a_cab_dongrong_white_green", "#E2E8E6", ao_png, metallic=0.20, roughness=0.24, seed=31),
+        "mat_t2a_cab_dongrong_white_green": make_paint_material("mat_t2a_cab_dongrong_white_green", "#E2E8E6", ao_png, metallic=0.20, roughness=0.24, seed=31, ao_strength=0.26),
         "mat_t2a_corrugated_alu_box": make_dongrong_box_material(ao_png),
-        "mat_t2a_chassis_steel": make_paint_material("mat_t2a_chassis_steel", "#36404A", ao_png, metallic=0.68, roughness=0.44, seed=32),
-        "mat_t2a_lights_glass": make_paint_material("mat_t2a_lights_glass", "#E8F0F8", ao_png, metallic=0.14, roughness=0.07, seed=33),
+        "mat_t2a_chassis_steel": make_paint_material("mat_t2a_chassis_steel", "#36404A", ao_png, metallic=0.68, roughness=0.44, seed=32, ao_strength=0.45),
+        "mat_t2a_lights_glass": make_paint_material("mat_t2a_lights_glass", "#E8F0F8", ao_png, metallic=0.14, roughness=0.07, seed=33, ao_strength=0.18),
         "mat_fleet_window_glass": make_window_glass_material("mat_fleet_window_glass", ao_png),
+        "mat_fleet_headlamp_lens": make_headlamp_lens_material("mat_fleet_headlamp_lens", ao_png),
         "mat_t2a_wheel_rim": make_wheel_rim_material("mat_t2a_wheel_rim", "#8C949E", ao_png, metallic=0.65, roughness=0.38),
         "mat_fleet_front_plate": make_front_plate_material("mat_fleet_front_plate", "KLC-2035", ao_png),
         "mat_fleet_shared_tire_rubber": make_tire_material(ao_png),
@@ -1333,13 +1382,14 @@ def build_t2a_dongrong_box() -> Dict[str, object]:
 def build_t2b_shanmao_reefer() -> Dict[str, object]:
     ao_png = make_uv2_ao_gradient_png(128)
     mats = {
-        "mat_t2b_cab_shanmao_amber_cream": make_paint_material("mat_t2b_cab_shanmao_amber_cream", "#F4EAD2", ao_png, metallic=0.18, roughness=0.24, seed=41),
+        "mat_t2b_cab_shanmao_amber_cream": make_paint_material("mat_t2b_cab_shanmao_amber_cream", "#F4EAD2", ao_png, metallic=0.16, roughness=0.26, seed=41, ao_strength=0.22),
         "mat_t2b_insulated_reefer_body": make_shanmao_reefer_material(ao_png),
-        "mat_t2b_nose_evaporator_unit": make_paint_material("mat_t2b_nose_evaporator_unit", "#E4ECF2", ao_png, metallic=0.20, roughness=0.28, seed=42),
+        "mat_t2b_nose_evaporator_unit": make_paint_material("mat_t2b_nose_evaporator_unit", "#EBF1F6", ao_png, metallic=0.16, roughness=0.28, seed=42, ao_strength=0.22),
         "mat_t2b_evaporator_face": make_reefer_evaporator_face_material(ao_png),
-        "mat_t2b_chassis_steel": make_paint_material("mat_t2b_chassis_steel", "#343E48", ao_png, metallic=0.68, roughness=0.44, seed=43),
-        "mat_t2b_lights_glass": make_paint_material("mat_t2b_lights_glass", "#E8F2FA", ao_png, metallic=0.14, roughness=0.07, seed=44),
+        "mat_t2b_chassis_steel": make_paint_material("mat_t2b_chassis_steel", "#343E48", ao_png, metallic=0.68, roughness=0.44, seed=43, ao_strength=0.45),
+        "mat_t2b_lights_glass": make_paint_material("mat_t2b_lights_glass", "#E8F2FA", ao_png, metallic=0.14, roughness=0.07, seed=44, ao_strength=0.18),
         "mat_fleet_window_glass": make_window_glass_material("mat_fleet_window_glass", ao_png),
+        "mat_fleet_headlamp_lens": make_headlamp_lens_material("mat_fleet_headlamp_lens", ao_png),
         "mat_t2b_wheel_rim": make_wheel_rim_material("mat_t2b_wheel_rim", "#8C949E", ao_png, metallic=0.65, roughness=0.38),
         "mat_fleet_front_plate": make_front_plate_material("mat_fleet_front_plate", "KLC-2038", ao_png),
         "mat_fleet_shared_tire_rubber": make_tire_material(ao_png),
@@ -1379,11 +1429,11 @@ def build_t2b_shanmao_reefer() -> Dict[str, object]:
 
         # 2. Realistic Commercial Thermo-King / Taiwanese Cold-Chain Nose Condenser Shroud (ZERO cartoon OO eyes!)
         if lod <= 1:
-            add_rounded_box(grp, "mat_t2b_nose_evaporator_unit", (1.42, 0.54, 0.60), (0, 2.72, 1.12), radius=0.042, segs=max(2, segs), col=hex_to_linear("#E8EEF4"), ao=0.92)
+            add_rounded_box(grp, "mat_t2b_nose_evaporator_unit", (1.42, 0.54, 0.60), (0, 2.72, 1.12), radius=0.042, segs=max(2, segs), col=hex_to_linear("#EDF2F7"), ao=0.98)
             # Brushed metallic top exhaust vent seam + chamfered upper cowl
-            add_rounded_box(grp, "mat_t2b_chassis_steel", (1.24, 0.045, 0.36), (0, 3.00, 1.06), radius=0.012, segs=max(1, segs - 2), col=stainless, ao=0.88)
+            add_rounded_box(grp, "mat_t2b_chassis_steel", (1.24, 0.045, 0.36), (0, 3.00, 1.06), radius=0.012, segs=max(1, segs - 2), col=stainless, ao=0.90)
         else:
-            add_box(grp, "mat_t2b_nose_evaporator_unit", (1.42, 0.54, 0.60), (0, 2.72, 1.12), col=hex_to_linear("#E8EEF4"), ao=0.92)
+            add_box(grp, "mat_t2b_nose_evaporator_unit", (1.42, 0.54, 0.60), (0, 2.72, 1.12), col=hex_to_linear("#EDF2F7"), ao=0.98)
         # Crisp front condenser faceplate quad (recessed louver mesh + FROSTLINK · 極凍冷機 + green/amber status LEDs!)
         add_quad(
             grp,

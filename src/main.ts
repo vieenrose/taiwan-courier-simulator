@@ -816,7 +816,7 @@ async function init(): Promise<void> {
                 { archetypeId: "fudeci_temple_eaves_lanterns", x: ax + fx * 36 + rx * 6.8, y: ay, z: az + fz * 36 + rz * 6.8, yawRad: rightInwardYaw },
                 { archetypeId: "qilou_arcade_bay_3d", x: ax + fx * 10 + rx * 6.8, y: ay, z: az + fz * 10 + rz * 6.8, yawRad: rightInwardYaw },
                 { archetypeId: "rolling_shutter_half", x: ax + fx * 10 + rx * 6.1, y: ay + 0.05, z: az + fz * 10 + rz * 6.1, yawRad: rightInwardYaw },
-                { archetypeId: "stainless_bento_cart", x: ax + fx * 14 + rx * 5.2, y: ay, z: az + fz * 14 + rz * 5.2, yawRad: rightInwardYaw },
+                { archetypeId: "stainless_bento_cart", x: ax + fx * 11.8 + rx * 5.2, y: ay, z: az + fz * 11.8 + rz * 5.2, yawRad: rightInwardYaw },
                 { archetypeId: "plastic_crates_stools_cluster", x: ax + fx * 22 + rx * 5.1, y: ay, z: az + fz * 22 + rz * 5.1, yawRad: rightInwardYaw },
                 { archetypeId: "storefront_77_plus", x: ax + fx * 24 - rx * 6.8, y: ay, z: az + fz * 24 - rz * 6.8, yawRad: leftInwardYaw },
                 { archetypeId: "qilou_arcade_bay_3d", x: ax + fx * 15 - rx * 6.8, y: ay, z: az + fz * 15 - rz * 6.8, yawRad: leftInwardYaw },
@@ -873,7 +873,7 @@ async function init(): Promise<void> {
                 mkPaint(`m13_town_grateL_${zGr}`, 0.48, 0.72, -3.72, zGr, "#2C333B");
               }
               // Contact-AO grounding decals beneath breakfast cart, crates & curbside parked scooters!
-              placeContactAoQuadV2(scene, { name: "m13_town_cartAO", width: 2.1, depth: 1.4, x: ax + fx * 14 + rx * 5.2, y: ay + 0.04, z: az + fz * 14 + rz * 5.2, parent: mount.root, alpha: 0.85 });
+              placeContactAoQuadV2(scene, { name: "m13_town_cartAO", width: 2.1, depth: 1.4, x: ax + fx * 11.8 + rx * 5.2, y: ay + 0.04, z: az + fz * 11.8 + rz * 5.2, parent: mount.root, alpha: 0.85 });
               placeContactAoQuadV2(scene, { name: "m13_town_cratesAO", width: 1.4, depth: 1.2, x: ax + fx * 22 + rx * 5.1, y: ay + 0.04, z: az + fz * 22 + rz * 5.1, parent: mount.root, alpha: 0.85 });
               placeContactAoQuadV2(scene, { name: "m13_town_curbAO", width: 0.9, depth: 8.4, x: ax + fx * 20 + rx * 4.1, y: ay + 0.04, z: az + fz * 20 + rz * 4.1, parent: mount.root, alpha: 0.72 });
 
@@ -2010,55 +2010,56 @@ async function initCrucible400Mode(): Promise<void> {
         const cShrubs: { x: number; y: number; z: number; yawRad: number; scale: number }[] = [];
         const cPalms: { x: number; y: number; z: number; yawRad: number; scale: number }[] = [];
         const cGrass: { x: number; y: number; z: number; yawRad: number; scale: number }[] = [];
-        for (let s = 178; s <= 274; s += 8.5) {
+        for (let s = 178; s <= 274; s += 7.2) {
           const smp = sampleCenter(s);
-          // Keep nearest banyans >= 14.5m off-centerline around Beat 3 camera (s=230..255) so foliage frames hillside without blocking windshield!
-          const latB = (s >= 228 && s <= 258 ? 15.2 : 11.8) + ((Math.round(s) % 3) * 4.8);
+          // F3: Densely clothe Beat 3 right hillside (55..100%, 10..48%) with layered coastal banyans while keeping
+          // >= 12.6m clearance near S8 camera (s=238..268) so lush canopy frames hillside without overhanging windshield!
+          const latB = (s >= 238 && s <= 268 ? 13.0 : 11.4) + ((Math.round(s) % 3) * 4.4);
           cBanyans.push({
             x: smp.x + smp.dz * latB,
             y: hillGroundY(s, latB) - 0.55,
             z: smp.z - smp.dx * latB,
             yawRad: s * 0.27,
-            scale: 0.92 + (Math.round(s) % 3) * 0.14,
+            scale: 0.96 + (Math.round(s) % 3) * 0.16,
           });
-          const latB2 = 22.0 + ((Math.round(s) % 2) * 6.5);
+          const latB2 = 21.5 + ((Math.round(s) % 2) * 5.8);
           cBanyans.push({
             x: smp.x + smp.dz * latB2,
             y: hillGroundY(s, latB2) - 0.65,
             z: smp.z - smp.dx * latB2,
             yawRad: s * 0.43 + 1.2,
-            scale: 1.15 + (Math.round(s) % 2) * 0.18,
+            scale: 1.18 + (Math.round(s) % 2) * 0.18,
           });
         }
-        for (let s = 182; s <= 272; s += 4.2) {
+        for (let s = 182; s <= 272; s += 3.8) {
           const smp = sampleCenter(s);
-          for (const latS of [7.6 + (Math.round(s) % 3) * 1.4, 15.2 + (Math.round(s) % 4) * 2.2]) {
+          for (const latS of [7.2 + (Math.round(s) % 3) * 1.4, 14.2 + (Math.round(s) % 4) * 2.2]) {
             cShrubs.push({
               x: smp.x + smp.dz * latS,
               y: hillGroundY(s, latS) - 0.35,
               z: smp.z - smp.dx * latS,
               yawRad: s * 0.51 + latS,
-              scale: 0.92 + (Math.round(s + latS) % 3) * 0.24,
+              scale: 0.96 + (Math.round(s + latS) % 3) * 0.24,
             });
           }
-          const latG = 6.6 + (Math.round(s) % 2) * 1.1;
+          const latG = 6.2 + (Math.round(s) % 2) * 1.1;
           cGrass.push({
             x: smp.x + smp.dz * latG,
             y: hillGroundY(s, latG) - 0.18,
             z: smp.z - smp.dx * latG,
             yawRad: s * 0.7,
-            scale: 1.15,
+            scale: 1.18,
           });
         }
-        for (let s = 192; s <= 264; s += 14.0) {
+        for (let s = 188; s <= 268; s += 11.5) {
           const smp = sampleCenter(s);
-          const latP = 14.8 + (Math.round(s) % 2) * 4.5;
+          const latP = 13.8 + (Math.round(s) % 2) * 4.2;
           cPalms.push({
             x: smp.x + smp.dz * latP,
             y: hillGroundY(s, latP) - 0.45,
             z: smp.z - smp.dx * latP,
             yawRad: s * 0.31,
-            scale: 0.95 + (Math.round(s) % 2) * 0.14,
+            scale: 0.98 + (Math.round(s) % 2) * 0.16,
           });
         }
         await m13Mgr.mountCoastalFoliageClusters(
@@ -2072,13 +2073,13 @@ async function initCrucible400Mode(): Promise<void> {
           { parent: envRoot, castShadows: true },
         );
 
-        // Weathered stepped concrete toe-wall blending the Beat 4 building abutment into Beat 3's vegetated hillside!
-        for (let ti = 0; ti < 3; ti++) {
-          const ts = 264.0 - ti * 4.8;
+        // Weathered stepped concrete retaining toe-wall cleanly meeting the Beat 4 building abutment (F3 S8 65%,45%)!
+        for (let ti = 0; ti < 6; ti++) {
+          const ts = 266.0 - ti * 4.8;
           const smp = sampleCenter(ts);
           const hw = halfWidthAt(ts);
           const bYaw = Math.atan2(smp.dx, smp.dz);
-          const toeH = 3.2 - ti * 0.65;
+          const toeH = Math.max(1.35, 3.4 - ti * 0.36);
           const toe = CreateBox(`crucible_beat3_toeWall_${ti}`, { width: 1.6, height: toeH, depth: 5.2 }, scene);
           toe.material = pbrLib.get("pbrV2_concreteWall");
           toe.position.set(smp.x + smp.dz * (hw + 2.35), smp.y + toeH * 0.5 - 0.15, smp.z - smp.dx * (hw + 2.35));
@@ -2098,12 +2099,13 @@ async function initCrucible400Mode(): Promise<void> {
         }
       }
 
-      // Beat 3 shophouse-to-hill masonry abutments (in AA mode roof the far Beat 4 end shed cleanly so no flat dark-grey cube!)
+      // Beat 3 shophouse-to-hill masonry abutments (in AA mode keep Beat 3 entry toe-wall low 3.4m so lush hillside
+      // foliage flows smoothly into Beat 4 without a giant grey tower, and roof the far Beat 4 end shed cleanly!)
       for (const as of [268.2, 342.4]) {
         const smp = sampleCenter(as);
         const hw = halfWidthAt(as);
         const bYaw = Math.atan2(smp.dx, smp.dz);
-        const abH = IS_AA_MODE && as > 300 ? 5.6 : 8.2;
+        const abH = IS_AA_MODE ? (as > 300 ? 5.6 : 3.4) : 8.2;
         const ab = CreateBox(`crucible_s3_abutment_${as.toFixed(0)}`, { width: 3.0, height: abH, depth: 3.4 }, scene);
         ab.material = pbrLib.get("pbrV2_concreteWall");
         ab.position.set(smp.x + smp.dz * (hw + 1.6), smp.y + abH * 0.5 - 0.3, smp.z - smp.dx * (hw + 1.6));
@@ -2122,12 +2124,13 @@ async function initCrucible400Mode(): Promise<void> {
         }
       }
 
-      // Beat 3/4 wet oncoming sedan: staged 21 m straight ahead of S8 truck (s=295 vs s=274, flat straightaway!) so BOTH twin
-      // HDR headlamp bloom halos AND elongated warm golden specular wet-asphalt reflection streaks sit DEAD-CENTER ABOVE dash cowl!
+      // M13.5b F3: Beat 3 oncoming sedan staged at s=283m (31m ahead of S8 truck at s=248->252m, B3/5!)
+      // squarely on the flat curve exit so BOTH twin HDR headlamp bloom halos AND smooth organic Gaussian-feathered,
+      // ripple-modulated wet-asphalt specular reflection ribbon sit 100% ABOVE the dash cowl & in wet L/R RTT mirrors!
       {
-        const sedanStation = IS_AA_MODE ? 295 : 244;
+        const sedanStation = IS_AA_MODE ? 283 : 244;
         const smp = sampleCenter(sedanStation);
-        const latSedan = IS_AA_MODE ? -0.78 : -1.12;
+        const latSedan = IS_AA_MODE ? -0.95 : -1.12;
         const x = smp.x + smp.dz * latSedan;
         const z = smp.z - smp.dx * latSedan;
         const y = smp.y + 0.02;
@@ -2148,7 +2151,6 @@ async function initCrucible400Mode(): Promise<void> {
             if (/glassRefl/i.test(mesh.name)) mesh.material = pbrLib.get("pbrV2_glassRefl");
           }
           const lampMatE = pbrLib.get("pbrV2_vertexEmissive");
-          // Brighten the GLB's own emissive light-band mesh on its front (+Z local) half (HDR warm lamp output).
           for (const mesh of sedanHandle.meshes) {
             if (mesh.material?.name === "pbrV2_vertexEmissive") {
               const posData = mesh.getVerticesData("position");
@@ -2159,9 +2161,9 @@ async function initCrucible400Mode(): Promise<void> {
                 for (let k = 0; k < posData.length; k += 3) {
                   const isFront = posData[k + 2]! > 1.5;
                   const cIdx = (k / 3) * stride;
-                  cols[cIdx] = isFront ? 10.5 : 0.85;
-                  cols[cIdx + 1] = isFront ? 9.6 : 0.08;
-                  cols[cIdx + 2] = isFront ? 6.8 : 0.05;
+                  cols[cIdx] = isFront ? 9.0 : 0.85;
+                  cols[cIdx + 1] = isFront ? 8.2 : 0.08;
+                  cols[cIdx + 2] = isFront ? 5.6 : 0.05;
                   if (stride === 4) cols[cIdx + 3] = 1;
                 }
                 mesh.setVerticesData("color", cols);
@@ -2170,11 +2172,11 @@ async function initCrucible400Mode(): Promise<void> {
             }
           }
           for (const side of [-1, 1] as const) {
-            const lamp = CreateBox(`crucible_beat3_headlamp_${side < 0 ? "L" : "R"}`, { width: 0.44, height: 0.24, depth: 0.10 }, scene);
+            const lamp = CreateBox(`crucible_beat3_headlamp_${side < 0 ? "L" : "R"}`, { width: 0.42, height: 0.22, depth: 0.09 }, scene);
             const posData = lamp.getVerticesData("position");
             if (posData) {
               const cols = new Float32Array((posData.length / 3) * 4);
-              const lum = IS_AA_MODE ? 20.0 : 12.0;
+              const lum = IS_AA_MODE ? 24.0 : 12.0;
               for (let k = 0; k < cols.length; k += 4) { cols[k] = lum; cols[k + 1] = lum * 0.88; cols[k + 2] = lum * 0.56; cols[k + 3] = 1; }
               lamp.setVerticesData("color", cols);
             }
@@ -2184,51 +2186,116 @@ async function initCrucible400Mode(): Promise<void> {
             lamp.position.set(x + rightX * side * 0.58 + fwdX * 2.36, y + 0.72, z + rightZ * side * 0.58 + fwdZ * 2.36);
             lamp.rotation.y = yaw;
             lamp.parent = envRoot;
-
-            // M13.5 P0-D.1: Elongated segmented warm wet-asphalt specular reflection streaks following road toward camera!
-            if (IS_AA_MODE) {
-              for (let seg = 0; seg < 7; seg++) {
-                const st = sedanStation - 2.2 - seg * 2.2;
-                const sSmp = sampleCenter(st);
-                const sYaw = Math.atan2(sSmp.dx, sSmp.dz);
-                const fade = Math.pow(1.0 - seg / 7.5, 1.35) * 3.2;
-                const refl = CreateBox(`crucible_beat3_headlamp_wetRefl_${side < 0 ? "L" : "R"}_${seg}`, { width: 0.40 + seg * 0.06, height: 0.016, depth: 2.35 }, scene);
-                const rPos = refl.getVerticesData("position");
-                if (rPos) {
-                  const rCols = new Float32Array((rPos.length / 3) * 4);
-                  for (let k = 0; k < rPos.length; k += 3) {
-                    const ci = (k / 3) * 4;
-                    rCols[ci] = 1.95 * fade; rCols[ci + 1] = 1.48 * fade; rCols[ci + 2] = 0.72 * fade; rCols[ci + 3] = 1;
-                  }
-                  refl.setVerticesData("color", rCols);
-                }
-                refl.material = lampMatE;
-                const latOff = latSedan + side * 0.58;
-                refl.position.set(sSmp.x + sSmp.dz * latOff, sSmp.y + 0.036, sSmp.z - sSmp.dx * latOff);
-                refl.rotation.y = sYaw;
-                refl.parent = envRoot;
-              }
-            }
           }
-          // Bright wet specular sheen streaks behind S8 truck (s=246..262) visible inside L/R RTT mirrors!
+
           if (IS_AA_MODE) {
-            for (const stM of [246, 254, 261]) {
-              const sSmp = sampleCenter(stM);
-              const sYaw = Math.atan2(sSmp.dx, sSmp.dz);
-              for (const sideM of [-1.25, 1.25]) {
-                const puddle = CreateBox(`crucible_beat3_mirrorWetSheen_${stM}_${sideM > 0 ? "R" : "L"}`, { width: 1.15, height: 0.016, depth: 7.5 }, scene);
-                const pPos = puddle.getVerticesData("position");
-                if (pPos) {
-                  const pCols = new Float32Array((pPos.length / 3) * 4);
-                  for (let k = 0; k < pCols.length; k += 4) { pCols[k] = 1.05; pCols[k + 1] = 1.14; pCols[k + 2] = 1.24; pCols[k + 3] = 1; }
-                  puddle.setVerticesData("color", pCols);
-                }
-                puddle.material = lampMatE;
-                puddle.position.set(sSmp.x + sSmp.dz * sideM, sSmp.y + 0.030, sSmp.z - sSmp.dx * sideM);
-                puddle.rotation.y = sYaw;
-                puddle.parent = envRoot;
+            const [{ CreateRibbon }, { DynamicTexture }, { StandardMaterial }] = await Promise.all([
+              import("@babylonjs/core/Meshes/Builders/ribbonBuilder"),
+              import("@babylonjs/core/Materials/Textures/dynamicTexture"),
+              import("@babylonjs/core/Materials/standardMaterial"),
+            ]);
+            // 1. Organic feathered + wet-asphalt ripple-modulated golden headlamp specular reflection ribbon!
+            const streakTex = new DynamicTexture("crucible_wetHeadlampStreakTex", { width: 256, height: 512 }, scene, true);
+            streakTex.hasAlpha = true;
+            const sCtx = streakTex.getContext() as CanvasRenderingContext2D;
+            const img = sCtx.createImageData(256, 512);
+            for (let py = 0; py < 512; py++) {
+              const v = py / 511; // 0 = near sedan headlamps, 1 = fading smoothly toward viewer!
+              const axial = Math.pow(1.0 - v, 1.55) * Math.min(1.0, v * 14.0);
+              // Realistic wet-asphalt micro-ripple specular breakup along longitudinal streak
+              const rip = 0.68 + 0.32 * Math.sin(py * 0.34 + Math.sin(py * 0.09) * 2.4) * Math.cos(py * 0.13);
+              for (let px = 0; px < 256; px++) {
+                const u = px / 255;
+                // Twin Gaussian headlamp beams centered at u = 0.31 & u = 0.69 (soft widening with distance v)
+                const sig = 0.055 + v * 0.052;
+                const gL = Math.exp(-Math.pow((u - 0.31) / sig, 2));
+                const gR = Math.exp(-Math.pow((u - 0.69) / sig, 2));
+                const beam = Math.min(1.0, (gL + gR) * (0.82 + 0.18 * Math.sin(px * 0.21 + py * 0.11)));
+                const a = Math.max(0, Math.min(1, beam * axial * rip * 0.92));
+                const idx = (py * 256 + px) * 4;
+                img.data[idx] = Math.round(255 * Math.min(1, 0.95 + beam * 0.05));
+                img.data[idx + 1] = Math.round(212 * (0.82 + beam * 0.18));
+                img.data[idx + 2] = Math.round(126 * (0.68 + beam * 0.32));
+                img.data[idx + 3] = Math.round(a * 255);
               }
             }
+            sCtx.putImageData(img, 0, 0);
+            streakTex.update(false);
+
+            const streakMat = new StandardMaterial("crucible_wetHeadlampStreakMat", scene);
+            streakMat.emissiveTexture = streakTex;
+            streakMat.opacityTexture = streakTex;
+            streakMat.diffuseColor = Color3.Black();
+            streakMat.specularColor = Color3.Black();
+            streakMat.emissiveColor = new Color3(2.8, 2.25, 1.45); // HDR warm specular sheen with soft bloom!
+            streakMat.disableLighting = true;
+            streakMat.disableDepthWrite = true;
+            streakMat.alphaMode = 1; // ALPHA_ADD
+            streakMat.backFaceCulling = false;
+
+            const pathL: Vector3[] = [];
+            const pathR: Vector3[] = [];
+            const halfBeamSpan = 1.55;
+            for (let k = 0; k <= 20; k++) {
+              const st = sedanStation - 1.6 - (k / 20) * 26.0;
+              const ss = sampleCenter(st);
+              const lL = latSedan - halfBeamSpan;
+              const lR = latSedan + halfBeamSpan;
+              pathL.push(new Vector3(ss.x + ss.dz * lL, ss.y + 0.038, ss.z - ss.dx * lL));
+              pathR.push(new Vector3(ss.x + ss.dz * lR, ss.y + 0.038, ss.z - ss.dx * lR));
+            }
+            const wetStreakRibbon = CreateRibbon("crucible_beat3_headlamp_wetRefl_ribbon", { pathArray: [pathL, pathR] }, scene);
+            wetStreakRibbon.material = streakMat;
+            wetStreakRibbon.isPickable = false;
+            wetStreakRibbon.parent = envRoot;
+
+            // 2. Soft feathered cool-sky wet-asphalt reflection sheen behind Beat 3 camera (s=214..249) for wet L/R RTT mirrors!
+            const mirTex = new DynamicTexture("crucible_wetMirrorSheenTex", { width: 128, height: 256 }, scene, true);
+            mirTex.hasAlpha = true;
+            const mCtx = mirTex.getContext() as CanvasRenderingContext2D;
+            const mImg = mCtx.createImageData(128, 256);
+            for (let py = 0; py < 256; py++) {
+              const v = py / 255;
+              const fadeV = Math.sin(v * Math.PI);
+              const rip = 0.72 + 0.28 * Math.sin(py * 0.28);
+              for (let px = 0; px < 128; px++) {
+                const u = px / 127;
+                const trackL = Math.exp(-Math.pow((u - 0.28) / 0.16, 2));
+                const trackR = Math.exp(-Math.pow((u - 0.72) / 0.16, 2));
+                const a = Math.max(0, Math.min(1, (trackL + trackR) * fadeV * rip * 0.56));
+                const idx = (py * 128 + px) * 4;
+                mImg.data[idx] = 192;
+                mImg.data[idx + 1] = 214;
+                mImg.data[idx + 2] = 234;
+                mImg.data[idx + 3] = Math.round(a * 255);
+              }
+            }
+            mCtx.putImageData(mImg, 0, 0);
+            mirTex.update(false);
+
+            const mirMat = new StandardMaterial("crucible_wetMirrorSheenMat", scene);
+            mirMat.emissiveTexture = mirTex;
+            mirMat.opacityTexture = mirTex;
+            mirMat.diffuseColor = Color3.Black();
+            mirMat.specularColor = Color3.Black();
+            mirMat.emissiveColor = new Color3(1.35, 1.48, 1.62);
+            mirMat.disableLighting = true;
+            mirMat.disableDepthWrite = true;
+            mirMat.alphaMode = 1; // ALPHA_ADD
+            mirMat.backFaceCulling = false;
+
+            const mPathL: Vector3[] = [];
+            const mPathR: Vector3[] = [];
+            for (let k = 0; k <= 14; k++) {
+              const st = 214 + (k / 14) * 35;
+              const ss = sampleCenter(st);
+              mPathL.push(new Vector3(ss.x - ss.dz * 2.5, ss.y + 0.032, ss.z + ss.dx * 2.5));
+              mPathR.push(new Vector3(ss.x + ss.dz * 2.5, ss.y + 0.032, ss.z - ss.dx * 2.5));
+            }
+            const mirRibbon = CreateRibbon("crucible_beat3_mirrorWetSheen_ribbon", { pathArray: [mPathL, mPathR] }, scene);
+            mirRibbon.material = mirMat;
+            mirRibbon.isPickable = false;
+            mirRibbon.parent = envRoot;
           }
         }
       }
@@ -2300,14 +2367,45 @@ async function initCrucible400Mode(): Promise<void> {
         enableReceiveShadowsV2(bayDockHandle.root);
         registerShadowCasterV2(scene, bayDockHandle.root);
         realCrucible.registerBeat5MirrorMeshes(bayDockHandle.meshes);
-        // M13.4 P0-5: Cap the Beat 5 dock building silhouette (visible dead ahead at end of Beat 4 Still 07) with a pitched harbor tin roof!
+        // M13.5b F2: Center & flush-seat a watertight symmetric pitched gable roof directly from live building bounds!
         if (IS_AA_MODE) {
-          const dockCapRoof = CreateBox("crucible_beat5_dock_pitchedRoof", { width: 10.6, height: 0.35, depth: 11.4 }, scene);
-          dockCapRoof.material = pbrLib.get("pbrV2_corrugatedRoof");
-          dockCapRoof.position.set(DOCK_BAY_POSE.x - 2.1, 8.25, DOCK_BAY_POSE.z - 4.6);
-          dockCapRoof.rotation.z = 0.14;
-          dockCapRoof.receiveShadows = true;
-          dockCapRoof.parent = envRoot;
+          bayDockHandle.root.computeWorldMatrix(true);
+          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, maxY = -Infinity;
+          for (const m of bayDockHandle.meshes) {
+            if (!m.isEnabled() || m.getTotalVertices() === 0) continue;
+            m.computeWorldMatrix(true);
+            const bb = m.getBoundingInfo().boundingBox;
+            if (bb.minimumWorld.x < minX) minX = bb.minimumWorld.x;
+            if (bb.maximumWorld.x > maxX) maxX = bb.maximumWorld.x;
+            if (bb.minimumWorld.z < minZ) minZ = bb.minimumWorld.z;
+            if (bb.maximumWorld.z > maxZ) maxZ = bb.maximumWorld.z;
+            if (bb.maximumWorld.y > maxY) maxY = bb.maximumWorld.y;
+          }
+          if (Number.isFinite(minX) && Number.isFinite(maxY)) {
+            const cx = (minX + maxX) * 0.5;
+            const cz = (minZ + maxZ) * 0.5;
+            const spanW = Math.max(4.0, maxX - minX) + 0.50;
+            const spanD = Math.max(4.0, maxZ - minZ) + 0.50;
+            const halfW = spanW * 0.5;
+            const slopeAng = 0.14;
+            const slopeW = halfW / Math.cos(slopeAng) + 0.12;
+            const rise = Math.tan(slopeAng) * halfW;
+            const roofMat = pbrLib.get("pbrV2_corrugatedRoof");
+            for (const side of [-1, 1] as const) {
+              const slope = CreateBox(`crucible_beat5_dock_roofSlope_${side < 0 ? "L" : "R"}`, { width: slopeW, height: 0.22, depth: spanD }, scene);
+              slope.material = roofMat;
+              slope.position.set(cx + side * halfW * 0.5, maxY + rise * 0.5 - 0.04, cz);
+              slope.rotation.z = -side * slopeAng;
+              slope.receiveShadows = true;
+              slope.parent = envRoot;
+              registerShadowCasterV2(scene, slope);
+            }
+            const ridge = CreateBox("crucible_beat5_dock_roofRidge", { width: 0.42, height: 0.24, depth: spanD + 0.08 }, scene);
+            ridge.material = pbrLib.get("pbrV2_weatheredSteel");
+            ridge.position.set(cx, maxY + rise + 0.02, cz);
+            ridge.receiveShadows = true;
+            ridge.parent = envRoot;
+          }
         }
       }
     } catch (err) {

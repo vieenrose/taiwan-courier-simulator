@@ -125,6 +125,17 @@ export class M13AaAssetsManager {
           mat.clearCoat.roughness = 0.04;
           mat.clearCoat.indexOfRefraction = 1.52;
           mat.backFaceCulling = false;
+        } else if (mat.name === "mat_fleet_headlamp_lens") {
+          // F4: Crystal-clear glossy polycarbonate headlamp cover lens over warm parabolic reflectors!
+          mat.roughness = 0.04;
+          mat.metallic = 0.08;
+          mat.alpha = 0.24;
+          mat.environmentIntensity = 1.65;
+          mat.clearCoat.isEnabled = true;
+          mat.clearCoat.intensity = 1.0;
+          mat.clearCoat.roughness = 0.03;
+          mat.clearCoat.indexOfRefraction = 1.52;
+          mat.disableDepthWrite = true;
         } else if (mat.name === "mat_tw_foliage_wind") {
           mat.backFaceCulling = false;
           mat.twoSidedLighting = true;
@@ -574,45 +585,39 @@ export class M13AaAssetsManager {
             const activePalette = isScooterBody ? scooterPalette : isQilouTile ? qilouPalette : null;
 
             if (activePalette && totalCount > 1 && m.material instanceof PBRMaterial) {
-              const nBuckets = activePalette.length;
-              const buckets: number[][] = Array.from({ length: nBuckets }, () => []);
-              for (let i = 0; i < totalCount; i++) buckets[i % nBuckets]!.push(i);
-              const baseMat = m.material;
-              const bucketMeshes: (Mesh | null)[] = Array.from({ length: nBuckets }, () => null);
-              for (let bi = 0; bi < nBuckets; bi++) {
-                if (buckets[bi]!.length > 0) {
-                  const cl = m.clone(`${m.name}_c${bi}`, m.parent);
-                  if (cl) bucketMeshes[bi] = cl;
-                }
+              // M13.5b: Hardware GPU per-instance `color` buffer directly on single mesh `m` (ZERO mesh cloning,
+              // 100% guaranteed all instances render with zero missing bucket-0 bays, and -6 draws!).
+              // Isolate material clone + strip static COLOR_0 so Babylon 7's vertexColorMixing never sees
+              // (VERTEXCOLOR && INSTANCESCOLOR && !INSTANCES) on shared glTF materials.
+              const instMat = m.material.clone(`${corridorName}_${spec.id}_${m.name}_instColMat`);
+              if (instMat) {
+                m.material = instMat;
               }
-              m.setEnabled(false);
-              for (let bi = 0; bi < nBuckets; bi++) {
-                const idxs = buckets[bi]!;
-                const targetM = bucketMeshes[bi];
-                if (idxs.length === 0 || !targetM) continue;
-                targetM.setEnabled(true);
-                const matClone = baseMat.clone(`${baseMat.name}_${corridorName}_c${bi}`);
-                if (matClone instanceof PBRMaterial) {
-                  matClone.albedoColor = activePalette[bi]!;
-                  targetM.material = matClone;
-                }
-                const thinBuf = new Float32Array(idxs.length * 16);
-                for (let k = 0; k < idxs.length; k++) {
-                  Matrix.FromArrayToRef(jitteredMats, idxs[k]! * 16, P_mat);
-                  L.multiply(P_mat).multiply(Linv).copyToArray(thinBuf, k * 16);
-                }
-                targetM.thinInstanceSetBuffer("matrix", thinBuf, 16, true);
-                targetM.thinInstanceRefreshBoundingInfo(true);
-                targetM.alwaysSelectAsActiveMesh = true;
-                targetM.isPickable = false;
-                targetM.checkCollisions = false;
-                this.tuneEmbeddedPbrMaterials([targetM], 1.08);
-                if (!spec.isGroundDecal && opts?.castShadows !== false) {
-                  registerShadowCasterV2(this.scene, targetM);
-                }
-                enableReceiveShadowsV2(targetM);
-                thinMeshCount++;
+              const thinBuf = new Float32Array(totalCount * 16);
+              const colBuf = new Float32Array(totalCount * 4);
+              const nPal = activePalette.length;
+              for (let i = 0; i < totalCount; i++) {
+                Matrix.FromArrayToRef(jitteredMats, i * 16, P_mat);
+                L.multiply(P_mat).multiply(Linv).copyToArray(thinBuf, i * 16);
+                const c = activePalette[i % nPal]!;
+                colBuf[i * 4 + 0] = c.r;
+                colBuf[i * 4 + 1] = c.g;
+                colBuf[i * 4 + 2] = c.b;
+                colBuf[i * 4 + 3] = 1.0;
               }
+              m.removeVerticesData("color");
+              m.thinInstanceSetBuffer("matrix", thinBuf, 16, true);
+              m.thinInstanceSetBuffer("color", colBuf, 4, true);
+              m.thinInstanceRefreshBoundingInfo(true);
+              m.alwaysSelectAsActiveMesh = true;
+              m.isPickable = false;
+              m.checkCollisions = false;
+              this.tuneEmbeddedPbrMaterials([m], 1.08);
+              if (!spec.isGroundDecal && opts?.castShadows !== false) {
+                registerShadowCasterV2(this.scene, m);
+              }
+              enableReceiveShadowsV2(m);
+              thinMeshCount++;
               continue;
             }
 
