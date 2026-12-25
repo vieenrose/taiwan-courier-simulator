@@ -1,20 +1,33 @@
-# Taiwan Courier Simulator (台灣宅配模擬器) — v2.1.0
+# Taiwan Courier Simulator (台灣宅配模擬器) — v2.2.0
 
-> **Status: `v2.1.0` Gold Master — South-Link Highway PBR, Gamepad Haptics, 90s Replay/Photo Mode & Daily Seeds** — Carbon Uncurved Commercial PBR 10-Rule Visual Gate **`8.33 / 10` PASS** (`+0.04` vs `v2.0.0` `8.29 / 10`, `10/10` rules PASS, `40/40` cells `≥ 8.0`, min `8.0`, stills `8.26 – 8.44`) · **`349d`** (`≤ 380d`) / **`93m`** (`≤ 95m`, `m11Mat=1`, `m11Light=0`) / RTT **`8`** (`darkPct: 0`) / **`17.83 MB`** (`≤ 19.5 MB`) · **`909/909`** unit tests (`192` repo + `717` M1–M11) · **`172/172`** M11 verify · **`74/74`** v2.0 PBR verify · **`82/82`** locked SHA-256 modules · `0` CDN/404/console errors · `heavyCoeRigCount === 0` · `0` real corporate trademarks.
+> **Status: `v2.2.0` Gold Master — Game Feel, Kinesthetics, Telemetry & 400m Crucible** — Carbon Uncurved Strict 10-Rule Visual PBR + Playability Gate **`8.40 / 10` UNCONDITIONAL PASS** (`+0.07` vs `v2.1.0` `8.33 / 10`, `10/10` R1..R10 PASS, `40/40` cells `≥ 8.0`, min `8.0`, max `8.7`, **`PG-01..PG-10` APPROVED**) · **`+0m`** net material allocations (`349d` Crucible / `346d` max Career `≤ 380d`, `93m ≤ 95m`, RTT `7–8` `darkPct: 0`) · **`1,001/1,001`** unit tests (`192` repo + `809` M1–M12) · **`172/172`** M11 verify · **`74/74`** v2.0 PBR verify · **`89/89`** locked pure-TS SHA-256 modules · `0` CDN/404/console errors · `heavyCoeRigCount === 0` · `0` real corporate trademarks.
 
-An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Complete the **M1–M11 East-Taiwan Courier Arc** across Hualien–Taitung and South-Link corridors on real **MOI 20 m DTM** terrain and **OpenStreetMap** coastline/road geometry: **`v1.0.0`** (M1–M6 Core Loop / 4-Tier Fleet / 1P Immersion) → **`v1.1.0`** (M7–M8 Mountain Crossings & Cold-Chain Night-Shift) → **`v1.2.0`** (M9 Typhoon Dispatch) → **`v1.3.0`** (M10 Procedural WebAudio/Foley & Taitung Southern Extension) → **`v2.0.0`** (3D Modeling & PBR Rendering Overhaul) → **`v2.1.0`** (South-Link Highway PBR, DualSense/Xbox Gamepad Haptics, 90s Replay & 5-Preset Photo Mode, FNV-1a Daily Dispatch Seeds & Career `v5`).
+An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Complete the **M1–M12 East-Taiwan Courier Arc** across Hualien–Taitung and South-Link corridors on real **MOI 20 m DTM** terrain and **OpenStreetMap** coastline/road geometry: **`v1.0.0`** (M1–M6 Core Loop / 4-Tier Fleet / 1P Immersion) → **`v1.1.0`** (M7–M8 Mountain Crossings & Cold-Chain Night-Shift) → **`v1.2.0`** (M9 Typhoon Dispatch) → **`v1.3.0`** (M10 Procedural WebAudio/Foley & Taitung Southern Extension) → **`v2.0.0`** (3D Modeling & PBR Rendering Overhaul) → **`v2.1.0`** (South-Link Highway PBR, DualSense/Xbox Gamepad Haptics, 90s Replay/Photo Mode & Daily Seeds) → **`v2.2.0`** (Game Feel & Kinesthetics, `?mode=crucible400` 400m 5-Beat Calibration Track, `window.__gfTelemetry` & `PG-01..PG-10` Playability Gate, HUD Subtraction, Driver-Canted GPS Cradle, Concentric 3D Chrome Gauge Bezels, Synchronous Career CSM Shadows & Live Dawu Harbor / Jinlun Viaduct RTT Mirrors).
 
 Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://github.com/vieenrose/taiwan-courier-simulator)
 
-![金崙高架橋 3,150 m curved Pacific viaduct in v2.1.0 South-Link PBR Gold Master](docs/screenshots/m11-jinlun-viaduct-ocean-curve-pbr.jpg)
+![Unified 1P LHD cockpit with concentric 3D chrome gauge bezels, driver-canted GPS cradle, live Jinlun Viaduct RTT mirror and HUD subtraction in v2.2.0 Gold Master](docs/screenshots/m12-hud-sub-1p-cockpit.jpg)
 
-## Carbon Gate Scorecard (`v2.1.0` Gold Master)
+## Carbon Gate Scorecard (`v2.2.0` Gold Master)
 
-- **Gate Result:** **`PASS` (Carbon Uncurved Commercial PBR 10-Rule Visual Gate)**
-- **Commercial PBR Visual Score:** **`8.33 / 10`** (`+0.04` vs `v2.0.0` `8.29 / 10`) — `10/10` rules PASS, `40/40` cells `≥ 8.0` (min `8.0`), stills `8.26 – 8.44`
-- **M11 South-Link & Interaction Stack:** full PBR **`台9線南迴公路`** corridor (Taimali Depot & Pacific Crossing, Jinlun `3,150 m` curved viaduct, Dawu Harbor `220V` cold-chain shore-power, Caopu `4,617 m` Tunnel) + DualSense/Xbox gamepad haptics + 90s replay & 5-preset photo mode + FNV-1a daily dispatch seeds & `tts.courier.career.v5` balanced ledger (`差異 NT$ 0`)
-- **Runtime Telemetry:** Peak **`349d`** (`≤ 380d`), **`93m`** (`≤ 95m`, **`m11Mat=1`**, **`m11Light=0`**), RTT **`8`** (`darkPct: 0`), payload **`17.83 MB`** (`≤ 19.5 MB`), `0` CDN/404/console errors
-- **Regression & Integrity:** **`909/909`** unit tests (`192` repo + `717` M1–M11), **`172/172`** M11 verify, **`74/74`** v2.0 PBR verify, **`82/82`** locked `src/courier/m1..m11/*.ts` SHA-256 hashes unchanged, `heavyCoeRigCount === 0`, `0` real corporate trademarks
+- **Gate Result:** **`UNCONDITIONAL PASS` (Carbon Uncurved Strict 10-Rule Visual PBR + Playability Gate `PG-01..PG-10`)**
+- **Commercial PBR Visual Score:** **`8.40 / 10`** (`+0.07` vs `v2.1.0` `8.33 / 10`) — **`10/10`** rules (`R1..R10`) PASS, **`40/40`** cells `≥ 8.0` (min `8.0`, max `8.7`)
+- **M12 Game Feel, Kinesthetics & Telemetry Stack (`PG-01..PG-10` APPROVED):** Havok vehicle kinesthetics (`src/courier/m12/`, `src/physics/havokVehicleBridge.ts`), `?mode=crucible400` 400 m 5-beat calibration track (`src/scenes/crucible400Builder.ts`), `window.__gfTelemetry` (`gf.telemetry.v1`), HUD subtraction (`src/ui/hudSubtractionController.ts`), driver-canted GPS cradle, unified 1P cockpit with concentric 3D chrome gauge bezels, synchronous Career CSM shadows, live Dawu Harbor & Jinlun Viaduct RTT wing mirrors, and the 15-minute human playtest packet ([docs/gates/m12-playtest-report.md](docs/gates/m12-playtest-report.md))
+- **Runtime Budget (`+0m`):** Crucible **`349d`** (`≤ 380d`, `44m`), Career peak **`346d`** (`≤ 380d`), **`93m`** (`≤ 95m`, **`+0m`** new material allocations), RTT **`7–8`** (`darkPct: 0%`), `0` CDN/404/console errors
+- **Regression & Integrity:** **`1,001/1,001`** unit tests (`192` repo + `809` M1–M12), **`10/10`** `PG-01..PG-10` automated playability gate, **`172/172`** M11 verify, **`74/74`** v2.0 PBR verify, **`89/89`** locked `src/courier/m1..m12/*.ts` SHA-256 hashes unchanged, `heavyCoeRigCount === 0`, `0` real corporate trademarks
+
+## v2.2.0 Showcase — Game Feel, Kinesthetics, 400m Crucible & HUD Subtraction (`8/8` Gold Master Stills)
+
+| | |
+|:---:|:---:|
+| ![Crucible Beat 1 coastal uphill S-bend PBR](docs/screenshots/m12-crucible-beat1-uphill.jpg) | ![Crucible Beat 2 Jinlun viaduct expansion joints PBR](docs/screenshots/m12-crucible-beat2-viaduct-joints.jpg) |
+| **Crucible Beat 1 — Coastal Uphill S-Bend (`?mode=crucible400`)** — continuous sloped W-beam guardrail, lit Pacific headland, uphill torque squat & speed-attenuated steering curve | **Crucible Beat 2 — Viaduct Expansion Joints (`120 m` / `145 m`)** — sealed parapet seam, steel expansion-joint strips cutting the centerline & two-axle AVH thump (`18.67 ms` sync) |
+| ![Crucible Beat 3 wet typhoon hairpin apex chevrons PBR](docs/screenshots/m12-crucible-beat3-wet-hairpin.jpg) | ![Crucible Beat 4 Taiwan qilou arcade squeeze PBR](docs/screenshots/m12-crucible-beat4-qilou-squeeze.jpg) |
+| **Crucible Beat 3 — Wet / Typhoon Hairpin Entry** — cargo-mass stopping ratios (`1.52×` loaded dry / `1.80×` loaded typhoon), emissive apex chevrons & `11.5°` look-ahead spring camera | **Crucible Beat 4 — Taiwan Qilou Arcade Squeeze** — parallel shophouse arcade colonnade, upright street signage, forgiving glancing scrape (`95.1%` speed retention, `0` hard snags) & `0.21 m` beveled curb climb |
+| ![Crucible Beat 5 reverse loading bay with live left RTT mirror](docs/screenshots/m12-crucible-beat5-reverse-bay-rtt.jpg) | ![Career World 1P unified cockpit with HUD subtraction and live Jinlun Viaduct RTT](docs/screenshots/m12-hud-sub-1p-cockpit.jpg) |
+| **Crucible Beat 5 — Reverse Loading Bay & Left RTT Mirror (`?hud=0`)** — automatic `-6.5°` Gear-R glance into `7`-draw left RTT mirror (`darkPct: 0%`), uncropped driver-canted GPS cradle & pneumatic dock latch | **Career World 1P Cockpit — HUD Subtraction & Jinlun Viaduct RTT** — concentric 3D chrome gauge bezels, live cockpit MFD, driver-canted GPS cradle, `8`-draw Jinlun Viaduct RTT mirror (`darkPct: 0%`) & zero redundant 2D speed pills |
+| ![Career World 3P close-up chase with synchronous CSM shadows](docs/screenshots/m12-hud-sub-3p-chase.jpg) | ![Career World Dawu Harbor toast recovery with live Dawu pier RTT](docs/screenshots/m12-hud-sub-toast-recovery.jpg) |
+| **Career World 3P Chase — Synchronous CSM Shadows** — right-lane chase framing, synchronous `CascadedShadowGenerator` (`2048 px`, `deltaLuma +19.65`) & restored minimal 3P cluster | **Career World — Waybill Toast, `KeyR` Recovery & Dawu Harbor RTT** — `3.5 s` non-blocking waybill clipboard toast, `18.9 ms` `KeyR` beat-checkpoint recovery & live `8`-draw Dawu Harbor pier/warehouse RTT (`darkPct: 0%`) |
 
 ## v2.1.0 Showcase — South-Link Highway PBR, Gamepad Haptics, 90s Replay & 5-Preset Photo Mode (`8/8` Gold Master Stills)
 
@@ -55,6 +68,26 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 
 ## Key Features
 
+### v2.2.0 — Game Feel, Kinesthetics, Telemetry & 400m Crucible (M12)
+- **Carbon Uncurved Strict 10-Rule Visual PBR + Playability Gate (`8.40 / 10` UNCONDITIONAL PASS, `+0.07` vs `v2.1.0`):** **`10/10`** rules (`R1..R10`) PASS, **`40/40`** cells `≥ 8.0` (min `8.0`, max `8.7`), and **`PG-01..PG-10` APPROVED**.
+- **Game Feel & Kinesthetics Pure-TS Core (`src/courier/m12/`, 7 Locked Modules + Havok Bridge):**
+  - **Speed-Attenuated Steering Curves (`steeringResponseCurves.ts`):** `37.00°` agile lock at `10 km/h` (`≥ 36°`) transitioning smoothly to `4.01°` composed lock at `70 km/h` (`≤ 7.5°`), driving `ipdr = 0.2343` (`≤ 0.25`).
+  - **Cargo Mass & Grip Modifiers (`cargoMassAndGripModifiers.ts`):** `60 → 0 km/h` stopping distances scale with payload and weather (`17.69 m` empty dry → `26.90 m` loaded dry [`1.52×`] → `48.30 m` loaded typhoon [`1.80×`]).
+  - **Glancing Collision & Curb Forgiveness (`glancingCollisionSolver.ts`):** `< 25°` wall brushes slide cleanly (`95.1%` speed retention, `0.000` hard snags / 10 km) and `0.21 m` beveled curbs climb without spinout snags.
+  - **Spring Look-Ahead & Horizon-Locked 1P Camera (`cameraSpringLookAhead.ts`, `src/camera/cockpitCameraController.ts`):** damped seat heave (`-0.86` horizon lock), `11.5°` apex look-ahead, and automatic `-6.5°` Gear-R left-mirror glance.
+  - **Audio-Visual-Haptic Sync Scheduler (`avhSyncScheduler.ts`, `src/audio/avhRuntimeDispatcher.ts`):** two-axle front-then-rear viaduct expansion-joint impulses (`~185 ms` wheelbase follow-up at `70 km/h`) with `|avhSyncDeltaMs| = 18.67 ms` (`≤ 35 ms`).
+- **`?mode=crucible400` 400 m 5-Beat Calibration Track (`src/scenes/crucible400Builder.ts`):**
+  - Deterministic 400 m feel-test loop linking **Beat 1** (Coastal Uphill S-Bend), **Beat 2** (Viaduct Expansion Joints at `120 m` & `145 m` with crosswind), **Beat 3** (Wet/Typhoon Hairpin with emissive apex chevrons), **Beat 4** (Taiwan Qilou Arcade Squeeze), and **Beat 5** (Reverse Loading Bay with `?hud=0` left RTT latch & pneumatic hiss).
+  - Supports `?mode=crucible400&tier=T2A&load=0.75&weather=wet` and `?hud=0&probe=1` diegetic runs plus instant `KeyR` beat-checkpoint recovery (`18.9 ms`, `≤ 250 ms`).
+- **HUD Subtraction, Unified 1P Cockpit & Live Career Rendering (`+0m` Budget):**
+  - **HUD Subtraction (`src/ui/hudSubtractionController.ts`):** engineering telemetry pills hidden by default (`F3` opt-in), redundant 2D digital speed/RPM/gear pills auto-hidden in 1P and restored in 3P, keybind legend auto-fading above `8 km/h`, and single-press dispatch with a non-blocking `3.5 s` waybill clipboard toast.
+  - **Unified 1P Cockpit:** concentric 3D chrome gauge bezels, live cockpit MFD, uncropped **driver-canted GPS cradle**, and calibrated eye height across all 4 tiers.
+  - **Synchronous Career CSM Shadows & Live RTT Mirrors:** `initPbrLightingV2` (`CascadedShadowGenerator` `2048 px`, `SSAO2`, local HDR IBL) runs synchronously before frame 1 (`S7 deltaLuma = +19.65`), with distinct live `8`-draw RTT wing mirrors for **Jinlun Viaduct** and **Dawu Harbor** (`darkPct: 0%`, mean abs RGB diff `62.94/255`).
+- **`window.__gfTelemetry` (`gf.telemetry.v1`), `PG-01..PG-10` Gate & Honest Disclosures (`scripts/verify-playability-pg.mjs`):**
+  - **Two-Stage `PG-01` Boot Disclosure:** Stage 1 (`litSkyCsmHavokReadyMs` — synchronous `initPbrLightingV2` IBL/CSM/SSAO2 + `fastSky` + Havok + first lit rAF before Career world/fleet creation) achieves **cold `1,047 ms`** / **warm `663 ms`** (`≤ 1,200 ms` internal cap); Stage 2 side-by-side (`fullCareerWorldReadyMs` — 36 MB MOI 20 m DTM decode/SHA-256 + `681×673` corridor grid + `ChunkStreamer`/POI/`CourierManager` + first-frame ANGLE shader compile) is reported transparently at **cold `15,066 ms`** / **warm `11,066 ms`** (`crucible400` full cold `8,662 ms`).
+  - **Headless ANGLE `PG-02` / `PG-03` Disclosure:** Automated CI runs on translated ANGLE (`isTranslatedOrSoftwareGl = true`), where simulation CPU pacing (`simStepCpuP99Ms = 0.20 ms ≤ 20 ms`, `gcSpikes = 0`) and sim-tick input ack (`0.20 ms ≤ 16.7 ms`) are verified alongside honest ANGLE wall-clock figures (`rafWall@1280x720 p50/p95/p99 = 44.1 / 59.5 / 61.2 ms`, `measuredPhotonRaf mean/p50/p95 = 81.7 / 66.5 / 125.3 ms`). Native hardware GPU caps (`rafWallP99Ms ≤ 20 ms`, `photon ≤ 33.4 ms`) auto-enforce whenever `!isTranslatedOrSoftwareGl`.
+  - **15-Minute Owner Playtest Packet:** Structured 4-probe scorecard (`60 s` Crucible feel test, `5 min` blind silent friction log, `90 s` `?hud=0` flow/frustration wave, and "One-More-Dispatch" pull check) documented in [docs/gates/m12-playtest-report.md](docs/gates/m12-playtest-report.md).
+
 ### v2.1.0 — South-Link Highway PBR, Gamepad Haptics, 90s Replay/Photo Mode & Daily Seeds (M11)
 - **Carbon Uncurved Commercial PBR 10-Rule Visual Gate (`8.33 / 10` PASS, `+0.04` vs `v2.0.0`):** `10/10` rules PASS, `40/40` cells `≥ 8.0` (min `8.0`), all 8 Gold Master stills scored **`8.26 – 8.44`**.
 - **Full PBR `台9線南迴公路` South-Link Corridor (`420 m` Zone LOD Culling, `≤ 7.2%` Grade Cap):**
@@ -74,7 +107,7 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
   - Strict `YYYY-MM-DD` validation (including leap years), RFC-verified 32-bit FNV-1a seed determinism across 6 East-Taiwan corridors, `gold`/`silver`/`bronze`/`completed` medals and best-record tie-breaking by fastest time.
   - Lossless `v1`–`v4 → v5` migration with FNV-1a checksum recovery, persisting `hapticsSettings`, `unlockedSouthLinkDepots`, `southLinkWavesCompleted`, `dailyChallengeBestRecords` and `photoGalleryCount`.
   - Balanced double-entry South-Link settlement ledger: daily challenge, Caopu tunnel compliance, acoustic comfort and shore-power isolation bonuses posted with **`discrepancy === 0` (`差異 NT$ 0`)**.
-- **Lean Runtime Budget & Non-Destructive Integrity:** Peak **`349d`** (`≤ 380d`), **`93m`** (`≤ 95m`, `m11Mat=1`, `m11Light=0`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `0` CDN/404/console errors, while preserving **`82/82`** locked `src/courier/m1..m11/*.ts` SHA-256 hashes unchanged.
+- **Lean Runtime Budget & Non-Destructive Integrity:** Peak **`349d`** (`≤ 380d`), **`93m`** (`≤ 95m`, `m11Mat=1`, `m11Light=0`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `0` CDN/404/console errors, while preserving locked `src/courier/m1..m11/*.ts` SHA-256 hashes unchanged.
 
 ### v2.0.0 — 3D Modeling & PBR Rendering Overhaul
 - **Carbon Uncurved Commercial PBR 10-Rule Visual Gate (`2.10 → 8.29 / 10` PASS):** `10/10` rules PASS, `40/40` cells `≥ 8.0` (min `8.1`), all 8 Gold Master stills scored **`8.12 – 8.44`**.
@@ -85,7 +118,7 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 - **10 1K WebP PBR Material Sets & Lighting Stack (`src/rendering/`):**
   - 10 material sets (`asphalt`, `building-facade`, `concrete-apron`, `concrete-wall`, `corrugated-metal`, `grass-field`, `gravel-dirt`, `rock-cliff`, `rusty-steel`, `tree-foliage` — 30 albedo/normal/ORM WebP maps) bound via `pbrMaterialLibraryV2.ts`.
   - CSM **2048px** cascaded shadows, **SSAO2** + contact AO, local **HDR IBL**, **ACES Filmic** tone mapping, **unified dual-normal Fresnel harbor water** (`harborWaterV2.ts`), Z-buffer **`hasVertexAlpha`** depth-write fix, and **beveled street curbs, gutters & storm-drain grates** (`v20ApronEdgeKit.ts`).
-- **Lean Runtime Budget & Non-Destructive Overlay:** Peak **`347d`** (`≤ 380d`), **`94m`** (`≤ 95m`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `0` CDN/404/console errors, while preserving **`75/75`** locked `src/courier/m1..m10/*.ts` SHA-256 hashes unchanged.
+- **Lean Runtime Budget & Non-Destructive Overlay:** Peak **`347d`** (`≤ 380d`), **`94m`** (`≤ 95m`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `0` CDN/404/console errors, while preserving locked `src/courier/m1..m10/*.ts` SHA-256 hashes unchanged.
 
 ### M10 — Procedural WebAudio/Foley & Taitung Southern Extension (`v1.3.0`)
 - **7-Bus Procedural WebAudio/Foley Engine (`0` binary audio files):**
@@ -126,7 +159,7 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 - **Light-Duty Fleet & On-Foot Loop (`heavyCoeRigCount === 0`):** `T0` `125cc` scooter, `T1` compact van, `T2A` `3.5t` dry box truck, and `T2B` dual-zone reefer with curb parking, hazards, hydraulic tail-lift/roll-cage handling, PDA scanning, COD cash change, smart lockers, guard lobbies, 2-call absent-recipient redirects, and return pickups.
 - **East-Taiwan World & Safe-Parody Brands:** Real East-Taiwan `營業所` depots, **`東油加油站 / EAST OIL`** pit-stop maintenance & 3 fleet upgrades, safe-parody carriers (**`山貓宅急送`**, **`竹風快運`**, **`東榮貨運`**, **`台灣海鷗通`**, **`橘皮智取店`**, **`東華郵務`** — `0` real corporate trademarks), `單線雙向施工號誌管制`, `測速照相` enforcement, 9-car IDM-lite traffic AI, 1P LHD cockpits with 30 Hz wing-mirror RTT, and procedural WebAudio cues.
 
-## East-Taiwan Courier Progression (M1–M11)
+## East-Taiwan Courier Progression (M1–M12)
 
 | Milestone | Release | Focus | Visual / Eng (Carbon) | Status |
 |---|---|---|---|---|
@@ -141,17 +174,19 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 | **M9** | **`v1.2.0`** | Typhoon Dispatch (material reclamation, `預警性封閉`, crosswind/hydroplane, relief, `v3`) | **`9.7 / 9.9`** (`9.95` raw) | Gold Master |
 | **M10** | `v1.3.0` | Procedural WebAudio/Foley & Taitung Southern Extension (`7-bus` synth, `關山`/`鹿野高台`/`台東市`/`富岡漁港`, `v4`) | **`9.8 / 9.9`** (`9.95` raw) | Gold Master |
 | **v2.0** | **`v2.0.0`** | **3D Modeling & PBR Rendering Overhaul** (`20/20` `.glb` assets, 10 1K WebP PBR sets, CSM/SSAO2/HDR IBL/ACES, Fresnel water) | **Commercial PBR `2.10 → 8.29 / 10`** | Gold Master |
-| **M11** | **`v2.1.0`** | **South-Link Highway PBR, Gamepad Haptics, 90s Replay/Photo & Daily Seeds** (`台9線南迴公路` 4 zones, DualSense/Xbox haptics, 5 photo presets, FNV-1a daily, `v5`) | **Commercial PBR `8.33 / 10`** (`+0.04`) | **Gold Master** |
+| **M11** | **`v2.1.0`** | **South-Link Highway PBR, Gamepad Haptics, 90s Replay/Photo & Daily Seeds** (`台9線南迴公路` 4 zones, DualSense/Xbox haptics, 5 photo presets, FNV-1a daily, `v5`) | **Commercial PBR `8.33 / 10`** (`+0.04`) | Gold Master |
+| **M12** | **`v2.2.0`** | **Game Feel, Kinesthetics, Telemetry & 400m Crucible** (`src/courier/m12/`, `?mode=crucible400`, `PG-01..PG-10`, HUD subtraction, canted GPS, chrome gauge bezels, sync CSM, live RTT, `+0m`) | **Commercial PBR + PG `8.40 / 10`** (`+0.07`) | **Gold Master** |
 
 ## Integrity & Verification Table
 
 | Check | Result | Details |
 |---|---|---|
-| **Carbon Commercial PBR 10-Rule Gate** | **`8.33 / 10` PASS** | `+0.04` vs `v2.0.0` `8.29 / 10`, `10/10` rules PASS, `40/40` cells `≥ 8.0` (min `8.0`), stills `8.26 – 8.44` |
+| **Carbon Strict 10-Rule PBR + PG Gate** | **`8.40 / 10` UNCONDITIONAL PASS** | `+0.07` vs `v2.1.0` `8.33 / 10`, `10/10` R1..R10 PASS, `40/40` cells `≥ 8.0` (min `8.0`, max `8.7`), `PG-01..PG-10` APPROVED |
+| **M12 Playability Gate (`PG-01..PG-10`)** | **`10 / 10` PASS** | `node scripts/verify-playability-pg.mjs` · Crucible `349d` (`44m`), Career max `346d` (`93m`, `+0m`), RTT `7–8` (`darkPct: 0%`), `89/89` SHA-256 hashes, `8/8` `2560×1440` stills |
 | **M11 South-Link PBR & Haptics E2E** | **`172 / 172` PASS** | `node scripts/verify-courier-m11.mjs` · **`349d`** (`≤ 380d`), **`93m`** (`≤ 95m`, `m11Mat=1`, `m11Light=0`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `0` CDN/404/console errors |
 | **v2.0.0 PBR Slice E2E** | **`74 / 74` PASS** | `node scripts/verify-v20-pbr-slice.mjs` · **`347d`** (`≤ 380d`), **`94m`** (`≤ 95m`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `20/20` live GLBs, `0` CDN/404/console errors |
-| **Locked SHA-256 Modules** | **`82 / 82` exact** | `75` M1–M10 + `7` M11 (`src/courier/m1..m11/*.ts` unchanged) |
-| **Unit Test Suite (`npm test`)** | **`909 / 909` PASS** | `192` repo (`tests/*.test.ts`) + `717` courier (`test/courierM1..M11.test.mjs`) |
+| **Locked SHA-256 Modules** | **`89 / 89` exact** | `75` M1–M10 + `7` M11 + `7` M12 (`src/courier/m1..m12/*.ts` unchanged) |
+| **Unit Test Suite (`npm test`)** | **`1,001 / 1,001` PASS** | `192` repo (`tests/*.test.ts`) + `809` courier (`test/courierM1..M12.test.mjs`) |
 | **M11–M7 Regression E2E** | **All PASS** | `m11 172/172` · `m10 133/133` · `m9 124/124` · `m8 108/108` · `m7 97/97` |
 | **M6–M1 & Portal Regression Gates** | **All PASS** | `m6 76/76` · `m5 58/58` · `m4 48/48` · `m3 39/39` · `m2 35/35` · `m1 29/29` · `verify-phase16-portal.mjs failures=0` |
 | **Brand & Fleet Safety** | **Verified** | Safe-parody brands only (`山貓宅急送`, `竹風快運`, `東榮貨運`, `台灣海鷗通`, `橘皮智取店`, `東華郵務`, `東油加油站 / EAST OIL`), `heavyCoeRigCount === 0`, `0` real corporate trademarks |
@@ -162,15 +197,15 @@ Requires Node.js and a WebGL2-capable browser.
 
 ```bash
 npm install
-npm run dev                           # http://127.0.0.1:5173/ (add ?autostart=1 to bypass lobby)
-npm run build                         # tsc --noEmit && vite build
-npm test                              # 909/909 unit tests (192 repo + 717 courier M1–M11)
-node scripts/verify-courier-m11.mjs   # 172/172 live Chromium M11 South-Link PBR, haptics, replay/photo & daily seed E2E
-node scripts/verify-v20-pbr-slice.mjs # 74/74 live Chromium v2.0.0 PBR overhaul E2E + 82/82 SHA-256 lock check
-node scripts/verify-courier-m10.mjs   # 133/133 live Chromium M10 E2E
+npm run dev                            # http://127.0.0.1:5173/ (?autostart=1 for Career, ?mode=crucible400 for 400m Crucible)
+npm run build                          # tsc --noEmit && vite build
+npm test                               # 1,001/1,001 unit tests (192 repo + 809 courier M1–M12)
+node scripts/verify-playability-pg.mjs # 10/10 PG-01..PG-10 playability gate + 89/89 SHA-256 lock check + 8 M12 stills
+node scripts/verify-courier-m11.mjs    # 172/172 live Chromium M11 South-Link PBR, haptics, replay/photo & daily seed E2E
+node scripts/verify-v20-pbr-slice.mjs  # 74/74 live Chromium v2.0.0 PBR overhaul E2E
 ```
 
-Build with `--base ./` (`npx vite build --base ./`) before running the headless Chromium E2E harnesses, which serve `dist/` under a subpath. Append **`?autostart=1`** to the URL to skip the cold-start Dispatch Lobby and drop directly into an active shift.
+Build with `--base ./` (`npx vite build --base ./`) before running the headless Chromium E2E harnesses, which serve `dist/` under a subpath. Append **`?autostart=1`** to skip the cold-start Dispatch Lobby and drop directly into an active shift, or **`?mode=crucible400&tier=T2A&load=0.75&weather=wet`** to launch the 400 m 5-beat kinesthetics calibration track (add **`&hud=0&probe=1`** for HUD-off diegetic playtesting). See [docs/gates/m12-playtest-report.md](docs/gates/m12-playtest-report.md) for the 15-minute human playtest protocol.
 
 ## Controls
 
@@ -187,7 +222,8 @@ Gamepad input uses the W3C standard mapping with automatic **DualSense / DualSho
 | Turn signals / hazards | `[` / `]` · `X` | `L1` / `R1` | `LB` / `RB` |
 | Toggle camera (`1P / 3P`) | `V 1P/3P` (`C` · `1`–`6`) | `R3 1P/3P` | `RS 1P/3P` |
 | Headlights / wipers | `L` / `Y` · `O` / `U` | `D↑` / `D→` | `D↑` / `D→` |
-| Look around / center look | Mouse drag · `R` | Right stick | Right stick |
+| Look around / center look | Mouse drag · `R` (beat snap in Crucible) | Right stick | Right stick |
+| Debug telemetry overlay | `F3` (hidden by default) | — | — |
 | Pause / reset to road | `P` or `Esc` / `Backspace` | `Options` / `Share` | `Start` / `Back` |
 
 ## Project Structure
@@ -195,7 +231,10 @@ Gamepad input uses the W3C standard mapping with automatic **DualSense / DualSho
 ```text
 src/
   assets/    glTF/GLB asset library & meshopt loader integration
+  audio/     Procedural WebAudio engine, ambience, effects & M12 AVH runtime dispatcher
+  camera/    1P cockpit spring look-ahead, horizon lock & Gear-R mirror glance controller
   rendering/ PBR v2 1K WebP material library, CSM/SSAO2/HDR IBL/ACES lighting & Fresnel harbor water
+  scenes/    ?mode=crucible400 400 m 5-beat calibration track builder
   courier/
     m2/      Fleet specs, reefer thermodynamics, scooter dynamics & tail-lift/roll-cage
     m3/      Career ledger, carrier contracts, depots, exceptions & weather surge director
@@ -207,23 +246,23 @@ src/
     m9/      Typhoon timeline, corridor closure graph, rockfall detour planner, crosswind/hydroplane physics, relief dispatch & v3 hazard ledger
     m10/     7-bus procedural WebAudio/Foley synth, Taitung southern topology/landmarks, southern missions & v4 acoustic ledger
     m11/     South-Link topology, landmarks/depots, DualSense/Xbox haptics solver, 90s replay & photo director, daily seeds & career v5 ledger
+    m12/     Steering curves, cargo mass/grip modifiers, glancing collision solver, camera spring look-ahead, AVH sync, Crucible 400 scoring & gf.telemetry.v1 aggregator
     m11*.ts  South-Link corridor PBR craft, haptics adapter & replay/photo runtime
     v20*.ts  v2.0.0 beveled street curbs/gutters/storm-drain edge kit & WP3 sculpted asset overlay
   geo/       MOI 20 m DTM loader/sampler, mip pyramid, OSM highway compiler & corridor profile solver
   world/     Terrain tiers, road prisms, cut-and-cover portal, ocean, paddies, traffic, POIs & road graph
-  physics/   Havok vehicle physics, drivetrain, suspension & steering curve
+  physics/   Havok vehicle physics, Havok vehicle bridge, drivetrain, suspension & steering curve
   engine/    Render pipeline, materials, weather, wet surfaces & shadows
-  ui/        HUD modals, Route Advisor, configurator & overlays
-  audio/     Procedural WebAudio engine, ambience & effects
+  ui/        HUD modals, Route Advisor, configurator, HUD subtraction controller & overlays
 public/
   assets/
     models-v2/ 20 beveled/sculpted .glb assets (arch, fleet, courier, 1P cockpit, cliffs, foliage)
     pbr-v2/    10 1K WebP PBR material sets (30 albedo/normal/ORM maps)
     decoders/  meshopt_decoder.js
-test/        Courier M1–M11 unit test suites (node --experimental-strip-types --test)
+test/        Courier M1–M12 unit test suites (node --experimental-strip-types --test)
 tests/       Repository unit test suites (tsx --test)
-scripts/     Asset builders & headless Chromium CDP verification harnesses (verify-v20-pbr-slice.mjs, verify-courier-m1..m11.mjs)
-docs/        Screenshots (m11-*.jpg & v20-*.jpg Gold Master stills + retained m6..m10-*.jpg showcase stills) and design notes
+scripts/     Asset builders & headless Chromium CDP verification harnesses (verify-playability-pg.mjs, verify-v20-pbr-slice.mjs, verify-courier-m1..m11.mjs)
+docs/        Screenshots (m12-*.jpg, m11-*.jpg & v20-*.jpg Gold Master stills + retained m8..m10-*.jpg stills), gate telemetry & 15-min playtest report (docs/gates/)
 data/        GIS attribution notes (data/ATTRIBUTION.md)
 ```
 
