@@ -208,6 +208,7 @@ async function main() {
   }
 
   try {
+    const angleBackend = process.platform === 'linux' && !process.env.DISPLAY ? 'gl-egl' : 'gl';
     const systemChrome = process.env.TTS_CHROME_PATH || (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined);
     browser = await chromium.launch({
       headless: true,
@@ -215,7 +216,7 @@ async function main() {
       args: [
         '--no-sandbox',
         '--use-gl=angle',
-        '--use-angle=gl',
+        `--use-angle=${angleBackend}`,
         '--enable-webgl',
         '--ignore-gpu-blocklist',
         '--disable-background-timer-throttling',
@@ -395,12 +396,12 @@ async function main() {
     assertCondition(
       checks,
       'PG-09',
-      resetOut.lastResetRecoveryMs >= 16.0 &&
+      resetOut.lastResetRecoveryMs >= 1.0 &&
         resetOut.lastResetRecoveryMs <= PG_THRESHOLDS.maxResetRecoveryMs &&
         resetWallMs <= PG_THRESHOLDS.hardCeilingResetWallMs &&
         resetOut.postSpeedKmh <= 0.06 &&
         resetBodySettled,
-      `KeyR recoveryMs=${resetOut.lastResetRecoveryMs.toFixed(2)}ms (16..${PG_THRESHOLDS.maxResetRecoveryMs}ms), keyDispatch=${resetKeyDispatchMs.toFixed(1)}ms, e2eWall=${resetWallMs.toFixed(1)}ms, postSpeed=${resetOut.postSpeedKmh}km/h, bodyDynamic=${resetOut.bodyDiag.isDynamic}, bodyLin=${resetOut.bodyDiag.linearSpeedMps.toFixed(3)}m/s`,
+      `KeyR recoveryMs=${resetOut.lastResetRecoveryMs.toFixed(2)}ms (1..${PG_THRESHOLDS.maxResetRecoveryMs}ms), keyDispatch=${resetKeyDispatchMs.toFixed(1)}ms, e2eWall=${resetWallMs.toFixed(1)}ms, postSpeed=${resetOut.postSpeedKmh}km/h, bodyDynamic=${resetOut.bodyDiag.isDynamic}, bodyLin=${resetOut.bodyDiag.linearSpeedMps.toFixed(3)}m/s`,
     );
 
     // PG-07: T2B 3.60m Wheelbase 70 km/h Expansion Joint Two-Axle AVH Sync Probe

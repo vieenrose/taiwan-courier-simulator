@@ -189,9 +189,10 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
 
 const PROFILE_DIR = `/tmp/tts-v20-wp3-${Date.now()}`;
+const ANGLE_BACKEND = process.platform === "linux" && !process.env.DISPLAY ? "gl-egl" : "gl";
 const chrome = spawn("google-chrome", [
   "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
-  "--use-gl=angle", "--use-angle=gl", "--ignore-gpu-blocklist", "--enable-gpu",
+  "--use-gl=angle", `--use-angle=${ANGLE_BACKEND}`, "--ignore-gpu-blocklist", "--enable-gpu",
   "--autoplay-policy=no-user-gesture-required",
   `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${PROFILE_DIR}`,
   "--window-size=1280,720", "--mute-audio", "about:blank",
