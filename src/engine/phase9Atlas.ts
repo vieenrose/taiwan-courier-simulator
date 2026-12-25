@@ -18,7 +18,7 @@ import {
 } from "@babylonjs/core";
 import { MaterialRegistry } from "./materialRegistry";
 import { resolveAssetUrl } from "./assetManager";
-import { IS_LOW, IS_HIGH } from "../quality";
+import { IS_LOW, IS_HIGH, IS_AA_MODE } from "../quality";
 
 export type Phase9FacadeRegion =
   | "tileWarm" | "tileCool" | "tileTerracotta"
@@ -87,6 +87,22 @@ export function getPhase9FacadeMaterial(scene: Scene): Phase9FacadeMaterialSet {
     const set: Phase9FacadeMaterialSet = { albedo, material: mat };
     CACHE.set(scene, set);
     if (!reg.has(key)) reg.getOrCreate(key, () => mat);
+    return set;
+  }
+  if (IS_AA_MODE) {
+    // M13.3 AA VRAM budget: foreground 騎樓 & storefronts use M13 Streetscape Kit GLBs,
+    // so distant chunk facades keep crisp albedo without 2×2048² normal+ORM (-42.6 MB VRAM).
+    const mat = new PBRMaterial(key, scene);
+    mat.albedoTexture = albedo;
+    mat.albedoColor = new Color3(1, 1, 1);
+    mat.metallic = 0.04;
+    mat.roughness = 0.84;
+    mat.environmentIntensity = 0.78;
+    mat.maxSimultaneousLights = 4;
+    mat.backFaceCulling = false;
+    if (!reg.has(key)) reg.getOrCreate(key, () => mat);
+    const set: Phase9FacadeMaterialSet = { albedo, material: mat };
+    CACHE.set(scene, set);
     return set;
   }
   const normal = loadTex(scene, atlasUrl("normal"), "phase9_facade_normal", false);

@@ -1,0 +1,537 @@
+{
+  "verifiedAtIso": "2026-12-25T05:36:26.702Z",
+  "glRenderer": "ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)",
+  "angleBackend": "gl-egl",
+  "bootTimings": {
+    "stage1ColdInPageMs": 858.6,
+    "stage1ColdWallMs": 1677.3,
+    "stage2ColdInPageMs": 2214.6,
+    "stage2ColdWallMs": 2661,
+    "stage1WarmInPageMs": 743.5,
+    "stage1WarmWallMs": 793.9,
+    "stage2WarmInPageMs": 1606.9,
+    "stage2WarmWallMs": 1975.7,
+    "bootStages": {
+      "lightingAndSkyBeforeWorld": true,
+      "m13WorkerStreaming": true,
+      "aaMode": true,
+      "importsMs": 702,
+      "pipelineLightingSkyMs": 721.1,
+      "litSkyCsmHavokReadyMs": 743.5,
+      "workerPackMs": 479.1,
+      "workerDecodeMs": 60.7,
+      "workerTiles": 36,
+      "workerImmediate5kmTiles": 16,
+      "gisDtmReadyMs": 864.1,
+      "gisDtmDurationMs": 161.3,
+      "worldBuildDurationMs": 243.5,
+      "worldReadyMs": 1107.6,
+      "world_mapMs": 27.5,
+      "world_fieldMs": 2.2,
+      "world_oceanMs": 17.3,
+      "world_chunkCtorMs": 177.3,
+      "world_poiMs": 0,
+      "world_spawnChunksMs": 0,
+      "world_trafficAndConesMs": 19.2,
+      "post_hudMs": 16.7,
+      "post_truckMs": 5.7,
+      "post_heroMs": 12.1,
+      "post_mirrorMs": 1.4,
+      "post_sessionMs": 182.5,
+      "post_courierMs": 6,
+      "preRenderLoopMs": 1341.8,
+      "frame1_sessionMs": 228.1,
+      "frame1_courierMs": 5.5,
+      "frame1_renderMs": 28,
+      "fullCareerWorldReadyMs": 1606.9,
+      "shaderCompileFirstFramesMs": 265.1
+    }
+  },
+  "budgets": {
+    "maxDraws": 683,
+    "maxMats": 136,
+    "glbPayloadMB": 25.61,
+    "maxVramMB": 365.5,
+    "caps": {
+      "maxColdBootMs": 3200,
+      "maxActiveDraws": 1400,
+      "maxActiveMaterials": 240,
+      "maxGlbPayloadMB": 110,
+      "maxVramMB": 384
+    }
+  },
+  "cabMirrorAudit": {
+    "left": {
+      "name": "m4_leftMirrorRtt",
+      "draws": 24,
+      "darkPct": 0.2
+    },
+    "right": {
+      "name": "m4_rightMirrorRtt",
+      "draws": 24,
+      "darkPct": 0.01
+    },
+    "curb": {
+      "name": "m4_curbMirrorRtt",
+      "draws": 24,
+      "darkPct": 0
+    },
+    "m13Audit": {
+      "heavyCoeRigCount": 0,
+      "heroCabLoaded": true,
+      "heroCabMatchedPivots": [
+        "sw_stalk_turn",
+        "sw_stalk_wiper",
+        "sw_stalk_exhaust",
+        "cab_charm_pivot",
+        "mirror_L",
+        "mirror_R",
+        "mirror_curb_convex",
+        "gps_cradle_root",
+        "mfd_screen_quad",
+        "steering_wheel_hub",
+        "pedal_accel",
+        "pedal_brake",
+        "pedal_clutch"
+      ],
+      "heroCabMissingPivots": [],
+      "heroFleet": {
+        "T0": {
+          "loaded": true,
+          "activeLod": 0,
+          "vertexCount": 36701
+        },
+        "T2A": {
+          "loaded": true,
+          "activeLod": 0,
+          "vertexCount": 47079
+        },
+        "T2B": {
+          "loaded": true,
+          "activeLod": 0,
+          "vertexCount": 46902
+        },
+        "T1": {
+          "loaded": true,
+          "activeLod": 0,
+          "vertexCount": 43118
+        }
+      },
+      "streetscapes": {},
+      "pending": [],
+      "failed": {}
+    }
+  },
+  "careerAudit": {
+    "heavyCoeRigCount": 0,
+    "heroCabLoaded": true,
+    "heroCabMatchedPivots": [
+      "sw_stalk_turn",
+      "sw_stalk_wiper",
+      "sw_stalk_exhaust",
+      "cab_charm_pivot",
+      "mirror_L",
+      "mirror_R",
+      "mirror_curb_convex",
+      "gps_cradle_root",
+      "mfd_screen_quad",
+      "steering_wheel_hub",
+      "pedal_accel",
+      "pedal_brake",
+      "pedal_clutch"
+    ],
+    "heroCabMissingPivots": [],
+    "heroFleet": {
+      "T0": {
+        "loaded": true,
+        "activeLod": 0,
+        "vertexCount": 36701
+      },
+      "T2A": {
+        "loaded": true,
+        "activeLod": 0,
+        "vertexCount": 47079
+      },
+      "T2B": {
+        "loaded": true,
+        "activeLod": 0,
+        "vertexCount": 46902
+      },
+      "T1": {
+        "loaded": true,
+        "activeLod": 0,
+        "vertexCount": 43118
+      }
+    },
+    "streetscapes": {
+      "career_qilou_town": {
+        "totalInstances": 175,
+        "totalMatrixFloats": 2800,
+        "countsByArchetype": {
+          "fudeci_temple_eaves_lanterns": 2,
+          "parked_scooter_125cc": 18,
+          "qilou_arcade_bay_3d": 27,
+          "rolling_shutter_half": 27,
+          "split_ac_outdoor_unit": 27,
+          "corrugated_rooftop_green": 19,
+          "stainless_water_tower": 27,
+          "road_marking_scooter_priority_lane": 4,
+          "corrugated_rooftop_blue": 8,
+          "taipower_pole_transformer": 8,
+          "road_marking_slow_man": 1,
+          "storefront_77_plus": 2,
+          "storefront_good_neighbor_locker": 3,
+          "road_marking_stop_ting": 2
+        },
+        "catenarySpanCount": 6,
+        "minCatenarySagM": 0.728,
+        "maxCatenarySagM": 0.728,
+        "prunedObstacleCount": 0,
+        "minObservedClearanceMarginM": 0.8600000000001091,
+        "pg05Compliant": true,
+        "thinMeshCount": 35
+      },
+      "career_coastal_verge": {
+        "totalInstances": 21,
+        "totalMatrixFloats": 336,
+        "countsByArchetype": {
+          "foliage_silvergrass_clump": 8,
+          "foliage_giant_taro_patch": 6,
+          "road_marking_slow_man": 7
+        },
+        "catenarySpanCount": 0,
+        "minCatenarySagM": 0,
+        "maxCatenarySagM": 0,
+        "prunedObstacleCount": 0,
+        "minObservedClearanceMarginM": 1.13568461720818,
+        "pg05Compliant": true,
+        "thinMeshCount": 5
+      }
+    },
+    "pending": [],
+    "failed": {}
+  },
+  "crucibleAudit": {
+    "heavyCoeRigCount": 0,
+    "heroCabLoaded": true,
+    "heroCabMatchedPivots": [
+      "sw_stalk_turn",
+      "sw_stalk_wiper",
+      "sw_stalk_exhaust",
+      "cab_charm_pivot",
+      "mirror_L",
+      "mirror_R",
+      "mirror_curb_convex",
+      "gps_cradle_root",
+      "mfd_screen_quad",
+      "steering_wheel_hub",
+      "pedal_accel",
+      "pedal_brake",
+      "pedal_clutch"
+    ],
+    "heroCabMissingPivots": [],
+    "heroFleet": {
+      "T2A": {
+        "loaded": true,
+        "activeLod": 0,
+        "vertexCount": 47079
+      },
+      "T0": {
+        "loaded": true,
+        "activeLod": 0,
+        "vertexCount": 36701
+      },
+      "T1": {
+        "loaded": true,
+        "activeLod": 0,
+        "vertexCount": 43118
+      },
+      "T2B": {
+        "loaded": true,
+        "activeLod": 0,
+        "vertexCount": 46902
+      }
+    },
+    "streetscapes": {
+      "crucible400_streetkit": {
+        "totalInstances": 82,
+        "totalMatrixFloats": 1312,
+        "countsByArchetype": {
+          "foliage_giant_taro_patch": 23,
+          "road_marking_slow_man": 15,
+          "foliage_silvergrass_clump": 20,
+          "taipower_pole_transformer": 10,
+          "parked_scooter_125cc": 10,
+          "road_marking_scooter_priority_lane": 3,
+          "road_marking_two_stage_turn_box": 1
+        },
+        "catenarySpanCount": 9,
+        "minCatenarySagM": 0.6463659090638985,
+        "maxCatenarySagM": 0.8322057056619148,
+        "prunedObstacleCount": 0,
+        "minObservedClearanceMarginM": 0.674902889853028,
+        "pg05Compliant": true,
+        "thinMeshCount": 34
+      }
+    },
+    "pending": [],
+    "failed": {}
+  },
+  "manifestAudit": {
+    "valid": true,
+    "totalGlbCount": 10,
+    "totalGlbPayloadMB": 25.61,
+    "heroCab": {
+      "file": "m13_hero_cab_1p.glb",
+      "mb": 5.206,
+      "tris": 62776,
+      "hasUv2Ao": true,
+      "matchedPivots": 13,
+      "requiredPivots": 13,
+      "materials": [
+        "mat_cab_dash_vinyl_grain",
+        "mat_cab_trim_charcoal_abs",
+        "mat_cab_cluster_emissive",
+        "mat_cab_charm_brocade_gold",
+        "mat_cab_seat_woven_cloth",
+        "mat_cab_windshield_glass",
+        "mat_cab_steering_urethane",
+        "mat_cab_mfd_lcd_panel",
+        "mat_cab_pedals_steel_rubber"
+      ]
+    },
+    "heroFleet": [
+      {
+        "tier": "T0",
+        "assetId": "m13_fleet_t0_cargo_trike",
+        "brandLabel": null,
+        "isHeavyCoeRig": false,
+        "hasUv2Ao": true,
+        "lod0Tris": 36438,
+        "lod1Tris": 13350,
+        "lod2Tris": 5016,
+        "mb": 3.747
+      },
+      {
+        "tier": "T1",
+        "assetId": "m13_fleet_t1_blue_pickup",
+        "brandLabel": null,
+        "isHeavyCoeRig": false,
+        "hasUv2Ao": true,
+        "lod0Tris": 38832,
+        "lod1Tris": 15072,
+        "lod2Tris": 5744,
+        "mb": 4.987
+      },
+      {
+        "tier": "T2A",
+        "assetId": "m13_fleet_t2a_dongrong_box",
+        "brandLabel": "東榮貨運",
+        "isHeavyCoeRig": false,
+        "hasUv2Ao": true,
+        "lod0Tris": 41852,
+        "lod1Tris": 15288,
+        "lod2Tris": 5668,
+        "mb": 4.74
+      },
+      {
+        "tier": "T2B",
+        "assetId": "m13_fleet_t2b_shanmao_reefer",
+        "brandLabel": "山貓宅急送",
+        "isHeavyCoeRig": false,
+        "hasUv2Ao": true,
+        "lod0Tris": 42876,
+        "lod1Tris": 16744,
+        "lod2Tris": 5844,
+        "mb": 5.347
+      }
+    ],
+    "streetscapeCount": 23,
+    "streetscapeFiles": [
+      {
+        "file": "m13_tw_streetkit_buildings.glb",
+        "mb": 0.758,
+        "totalTris": 2688,
+        "hasUv2": true,
+        "hasColor0": true
+      },
+      {
+        "file": "m13_tw_streetkit_props.glb",
+        "mb": 0.256,
+        "totalTris": 3320,
+        "hasUv2": true,
+        "hasColor0": true
+      },
+      {
+        "file": "m13_tw_streetkit_utility.glb",
+        "mb": 0.399,
+        "totalTris": 1372,
+        "hasUv2": true,
+        "hasColor0": true
+      },
+      {
+        "file": "m13_tw_streetkit_road.glb",
+        "mb": 0.135,
+        "totalTris": 82,
+        "hasUv2": false,
+        "hasColor0": true
+      },
+      {
+        "file": "m13_tw_streetkit_foliage.glb",
+        "mb": 0.036,
+        "totalTris": 240,
+        "hasUv2": false,
+        "hasColor0": true
+      }
+    ],
+    "violations": []
+  },
+  "shotMetrics": [
+    {
+      "shot": "m13-aa-01-hero-cab-1p-jinlun.jpg",
+      "kb": 569.1,
+      "draws": 667,
+      "mats": 121,
+      "vramMB": 364.5
+    },
+    {
+      "shot": "m13-aa-02-hero-cab-stalks-detail.jpg",
+      "kb": 580.2,
+      "draws": 653,
+      "mats": 121,
+      "vramMB": 364.5
+    },
+    {
+      "shot": "m13-aa-03-fleet-t2a-jinlun-3p.jpg",
+      "kb": 463.2,
+      "draws": 385,
+      "mats": 121,
+      "vramMB": 363.4
+    },
+    {
+      "shot": "m13-aa-04-fleet-t2b-dawu-harbor.jpg",
+      "kb": 671,
+      "draws": 283,
+      "mats": 121,
+      "vramMB": 364.6
+    },
+    {
+      "shot": "m13-aa-05-fleet-t1-blue-pickup.jpg",
+      "kb": 527.7,
+      "draws": 368,
+      "mats": 121,
+      "vramMB": 365.1
+    },
+    {
+      "shot": "m13-aa-06-tw-qilou-streetscape-3p.jpg",
+      "kb": 805.9,
+      "draws": 564,
+      "mats": 135,
+      "vramMB": 365.5
+    },
+    {
+      "shot": "m13-aa-10-career-coastal-vista-haze.jpg",
+      "kb": 546.1,
+      "draws": 586,
+      "mats": 136,
+      "vramMB": 363.8
+    },
+    {
+      "shot": "m13-aa-07-crucible-beat4-qilou-1p.jpg",
+      "kb": 543,
+      "draws": 589,
+      "mats": 90,
+      "vramMB": 234.4
+    },
+    {
+      "shot": "m13-aa-08-crucible-beat3-wet-bloom.jpg",
+      "kb": 558.3,
+      "draws": 683,
+      "mats": 90,
+      "vramMB": 234.4
+    },
+    {
+      "shot": "m13-aa-09-crucible-beat5-reverse-dual-rtt.jpg",
+      "kb": 620.9,
+      "draws": 495,
+      "mats": 90,
+      "vramMB": 234.4
+    }
+  ],
+  "externalCdnViolations": [],
+  "pageErrors": [],
+  "httpErrors": [],
+  "missingShots": [],
+  "checks": [
+    {
+      "gateId": "G0_LOCKED_HASHES_89",
+      "passed": true,
+      "detail": "89/89 locked m1..m12 pure-TS SHA-256 hashes intact"
+    },
+    {
+      "gateId": "G0_M13_PURE_TS_LOCK",
+      "passed": true,
+      "detail": "files=7, noIndex=true, zeroBabylonDomNode=true"
+    },
+    {
+      "gateId": "G0_PROTECTED_FILES_UNTOUCHED",
+      "passed": true,
+      "detail": "LICENSE, README.md, package-lock.json clean"
+    },
+    {
+      "gateId": "G0_M13_GLB_PAYLOAD",
+      "passed": true,
+      "detail": "10/10 GLBs, payload=25.61 MB (<=110 MB)"
+    },
+    {
+      "gateId": "G0_MANIFEST_CONTRACT_VALID",
+      "passed": true,
+      "detail": "10/10 GLBs validated, cab=62776 tris, 23 streetscape archetypes"
+    },
+    {
+      "gateId": "PG-01_AA_BOOT",
+      "passed": true,
+      "detail": "stage1Cold=858.6ms (wall=1677.3ms), stage2Cold=2214.6ms (wall=2661ms) | stage1Warm=743.5ms, stage2Warm=1606.9ms | gpu=ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)"
+    },
+    {
+      "gateId": "G0_HEAVY_COE_ZERO",
+      "passed": true,
+      "detail": "heavyCoeRigCount=0"
+    },
+    {
+      "gateId": "PG-11_HERO_CAB_PIVOTS_13",
+      "passed": true,
+      "detail": "loaded=true, matched=13/13"
+    },
+    {
+      "gateId": "PG-11_TRIPLE_RTT_MIRRORS",
+      "passed": true,
+      "detail": "L=24d/0.2%dark, R=24d/0.01%dark, Curb=24d/0%dark"
+    },
+    {
+      "gateId": "PG-05_CAREER_STREETSCAPE_CLEARANCE",
+      "passed": true,
+      "detail": "instances=175, catenarySpans=6, minMargin=0.86m"
+    },
+    {
+      "gateId": "PG-05_CRUCIBLE_STREETKIT_CLEARANCE",
+      "passed": true,
+      "detail": "instances=82, catenarySpans=9"
+    },
+    {
+      "gateId": "PG-10_AA_BUDGETS",
+      "passed": true,
+      "detail": "maxDraws=683/1400, maxMats=136/240, glbPayload=25.61/110MB, estVram=365.5/384MB"
+    },
+    {
+      "gateId": "G0_ZERO_ERRORS_AND_CDN",
+      "passed": true,
+      "detail": "cdn=0, pageErrors=0, http404=0"
+    },
+    {
+      "gateId": "G0_10_STILLS_CAPTURED",
+      "passed": true,
+      "detail": "10/10 stills"
+    }
+  ]
+}

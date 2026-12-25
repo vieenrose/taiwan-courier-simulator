@@ -18,6 +18,8 @@ import { GlbAssetLibrary, type GlbInstanceHandle, type ThinPlacement } from "../
 import { PbrMaterialLibraryV2 } from "../rendering/pbrMaterialLibraryV2";
 import { placeContactAoQuadV2, registerShadowCasterV2 } from "../rendering/pbrLightingV2";
 import { applyWorldBoxUv } from "../rendering/pbrMaterialLibraryV2";
+import { IS_AA_MODE } from "../quality";
+import { M13AaAssetsManager } from "../rendering/m13AaAssetsManager";
 
 export const WP203_REQUIRED_GLBS = [
   "fleet_t0_scooter.glb",
@@ -149,6 +151,10 @@ export class V20Wp3AssetsManager {
     reefer2BRoot?: TransformNode | null;
     syncVisibility?: () => void;
   }): Promise<void> {
+    if (IS_AA_MODE) {
+      await M13AaAssetsManager.forScene(this.scene).mountHeroFleetAa(targets);
+      return;
+    }
     const hideBoxyChildren = (root: TransformNode, keepRe: RegExp) => {
       for (const m of root.getChildMeshes(false)) {
         if (m.name.startsWith("wp3_") || m.name.startsWith("contactShadow_")) continue;

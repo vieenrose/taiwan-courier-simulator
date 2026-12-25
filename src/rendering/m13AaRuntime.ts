@@ -495,11 +495,12 @@ export function attachM13TriplanarCoastalToMaterial(
 export class M13FoliageWindPlugin extends MaterialPluginBase {
   private readonly sceneRef: Scene;
   private readonly windScale: number;
+  private readonly useVertexColorWind: boolean;
 
   constructor(
     scene: Scene,
     material: PBRMaterial | StandardMaterial,
-    opts?: { readonly windScale?: number },
+    opts?: { readonly windScale?: number; readonly useVertexColorWind?: boolean },
   ) {
     super(
       material,
@@ -511,6 +512,7 @@ export class M13FoliageWindPlugin extends MaterialPluginBase {
     );
     this.sceneRef = scene;
     this.windScale = opts?.windScale ?? 1.0;
+    this.useVertexColorWind = Boolean(opts?.useVertexColorWind);
     this.markAllDefinesAsDirty();
     material.markAsDirty(Material.AllDirtyFlag);
     getOrCreateAaSceneState(scene).foliageWindPlugins.push(this);
@@ -575,6 +577,30 @@ export class M13FoliageWindPlugin extends MaterialPluginBase {
   getCustomCode(shaderType: string): { [pointName: string]: string } | null {
     if (shaderType !== "vertex") return null;
     const windFn = buildFoliageWindFunctionGlsl();
+    if (this.useVertexColorWind) {
+      return {
+        CUSTOM_VERTEX_DEFINITIONS: `
+          #ifdef M13_FOLIAGE_WIND
+            ${windFn}
+          #endif
+        `,
+        CUSTOM_VERTEX_UPDATE_WORLDPOS: `
+          #ifdef M13_FOLIAGE_WIND
+            #ifdef VERTEXCOLOR
+              vec3 m13WindWeights = color.rgb;
+            #else
+              vec3 m13WindWeights = vec3(clamp((positionUpdated.y - 0.1) * 0.65, 0.0, 1.0), 0.6, 0.25);
+            #endif
+            worldPos.xyz += computeM13FoliageWindOffset(worldPos.xyz, m13WindWeights);
+          #endif
+        `,
+        CUSTOM_VERTEX_MAIN_END: `
+          #if defined(M13_FOLIAGE_WIND) && defined(VERTEXCOLOR)
+            vColor = vec4(1.0);
+          #endif
+        `,
+      };
+    }
     return {
       CUSTOM_VERTEX_DEFINITIONS: `
         #ifdef M13_FOLIAGE_WIND
@@ -596,7 +622,7 @@ export class M13FoliageWindPlugin extends MaterialPluginBase {
 export function attachM13FoliageWindToMaterial(
   scene: Scene,
   material: Material | null | undefined,
-  opts?: { readonly windScale?: number },
+  opts?: { readonly windScale?: number; readonly useVertexColorWind?: boolean },
 ): M13FoliageWindPlugin | null {
   if (!IS_AA_MODE || !material) return null;
   if (!(material instanceof PBRMaterial) && !(material instanceof StandardMaterial)) return null;
@@ -662,6 +688,10 @@ export class M13CabInteriorRuntime {
   private turnStalkNode: TransformNode | null = null;
   private wiperStalkNode: TransformNode | null = null;
   private exhaustStalkNode: TransformNode | null = null;
+  private steeringWheelNode: TransformNode | null = null;
+  private pedalAccelNode: TransformNode | null = null;
+  private pedalBrakeNode: TransformNode | null = null;
+  private pedalClutchNode: TransformNode | null = null;
 
   constructor() {
     this.controlsPose = solveCabControlsPose({
@@ -682,11 +712,19 @@ export class M13CabInteriorRuntime {
     readonly turnStalk?: TransformNode | null;
     readonly wiperStalk?: TransformNode | null;
     readonly exhaustStalk?: TransformNode | null;
+    readonly steeringWheelHub?: TransformNode | null;
+    readonly pedalAccel?: TransformNode | null;
+    readonly pedalBrake?: TransformNode | null;
+    readonly pedalClutch?: TransformNode | null;
   }): void {
     if (nodes.charmPivot !== undefined) this.charmPivotNode = nodes.charmPivot;
     if (nodes.turnStalk !== undefined) this.turnStalkNode = nodes.turnStalk;
     if (nodes.wiperStalk !== undefined) this.wiperStalkNode = nodes.wiperStalk;
     if (nodes.exhaustStalk !== undefined) this.exhaustStalkNode = nodes.exhaustStalk;
+    if (nodes.steeringWheelHub !== undefined) this.steeringWheelNode = nodes.steeringWheelHub;
+    if (nodes.pedalAccel !== undefined) this.pedalAccelNode = nodes.pedalAccel;
+    if (nodes.pedalBrake !== undefined) this.pedalBrakeNode = nodes.pedalBrake;
+    if (nodes.pedalClutch !== undefined) this.pedalClutchNode = nodes.pedalClutch;
   }
 
   step(
@@ -736,17 +774,37 @@ export class M13CabInteriorRuntime {
 
     // Apply live kinematics to any bound Hero 1P Cab pivot nodes
     if (this.charmPivotNode && !this.charmPivotNode.isDisposed()) {
+      this.charmPivotNode.rotationQuaternion = null;
       this.charmPivotNode.rotation.x = this.charmState.pitchRad;
       this.charmPivotNode.rotation.z = this.charmState.rollRad;
     }
     if (this.turnStalkNode && !this.turnStalkNode.isDisposed()) {
+      this.turnStalkNode.rotationQuaternion = null;
       this.turnStalkNode.rotation.z = this.controlsPose.sw_stalk_turn.primaryAngleRad;
     }
     if (this.wiperStalkNode && !this.wiperStalkNode.isDisposed()) {
+      this.wiperStalkNode.rotationQuaternion = null;
       this.wiperStalkNode.rotation.z = this.controlsPose.sw_stalk_wiper.primaryAngleRad;
     }
     if (this.exhaustStalkNode && !this.exhaustStalkNode.isDisposed()) {
+      this.exhaustStalkNode.rotationQuaternion = null;
       this.exhaustStalkNode.rotation.x = this.controlsPose.sw_stalk_exhaust.primaryAngleRad;
+    }
+    if (this.steeringWheelNode && !this.steeringWheelNode.isDisposed()) {
+      this.steeringWheelNode.rotationQuaternion = null;
+      this.steeringWheelNode.rotation.set(0.28, 0, (this.controlsPose.steeringWheelDeg * Math.PI) / 180);
+    }
+    if (this.pedalAccelNode && !this.pedalAccelNode.isDisposed()) {
+      this.pedalAccelNode.rotationQuaternion = null;
+      this.pedalAccelNode.rotation.x = (this.controlsPose.pedalAccelDeg * Math.PI) / 180;
+    }
+    if (this.pedalBrakeNode && !this.pedalBrakeNode.isDisposed()) {
+      this.pedalBrakeNode.rotationQuaternion = null;
+      this.pedalBrakeNode.rotation.x = (this.controlsPose.pedalBrakeDeg * Math.PI) / 180;
+    }
+    if (this.pedalClutchNode && !this.pedalClutchNode.isDisposed()) {
+      this.pedalClutchNode.rotationQuaternion = null;
+      this.pedalClutchNode.rotation.x = (this.controlsPose.pedalClutchDeg * Math.PI) / 180;
     }
 
     // Alternating-frame Dual L+R RTT mirror scheduler (only refresh targets active on this frame parity)

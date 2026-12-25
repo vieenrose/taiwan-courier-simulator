@@ -5743,6 +5743,10 @@ export class CourierManager {
         forceWiperMidSweep: (mode: WiperSpeedMode = "high", wetness01 = 0.88) =>
           this.ensureM4Cockpit()?.forceWiperMidSweep(mode, wetness01) ?? null,
         parkWipers: () => this.ensureM4Cockpit()?.parkWipers() ?? null,
+        setAaShowcaseOverride: (
+          ov: Parameters<M4CockpitRig["setAaShowcaseOverride"]>[0],
+        ) => this.ensureM4Cockpit()?.setAaShowcaseOverride(ov),
+        getRig: () => this.ensureM4Cockpit(),
         getCockpitCameraPose: () => {
           const rig = this.ensureM4Cockpit();
           if (!rig) return null;

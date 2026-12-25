@@ -21,6 +21,8 @@ import {
   boostAaEmissivesForBloom,
   getOrCreateAaSceneState,
 } from "./rendering/m13AaRuntime";
+import { M13AaAssetsManager } from "./rendering/m13AaAssetsManager";
+import type { CorridorCenterlineSample } from "./courier/m13/streetscapeScatterPlanner";
 import {
   type Crucible400Controller,
   LIVE_PBR_V2_SINGLETONS,
@@ -774,6 +776,121 @@ async function init(): Promise<void> {
     truck, jobs: session.jobs, world, scene, engine,
     waitWorldGlbsReady: () => { startWorldGlbLoad(); return worldGlbPropsPromise; },
     courier: courier.getDebugApi(),
+    m13Aa: IS_AA_MODE
+      ? {
+          audit: () => M13AaAssetsManager.forScene(scene).getAudit(),
+          waitAll: (ms = 25000) => M13AaAssetsManager.forScene(scene).waitAll(ms),
+          stageTownStreetscape: async (ax: number, ay: number, az: number, yaw: number) => {
+            const fx = Math.sin(yaw);
+            const fz = Math.cos(yaw);
+            const rx = Math.cos(yaw);
+            const rz = -Math.sin(yaw);
+            const samples: CorridorCenterlineSample[] = [];
+            for (let s = -24; s <= 112; s += 8) {
+              samples.push({
+                x: ax + fx * s,
+                y: ay,
+                z: az + fz * s,
+                drivableHalfWidthM: 3.6,
+                zone: "urban_arcade",
+                isIntersectionApproach: s === 40 || s === 88,
+              });
+            }
+            const rightInwardYaw = yaw - Math.PI * 0.5;
+            const leftInwardYaw = yaw + Math.PI * 0.5;
+            const mount = await M13AaAssetsManager.forScene(scene).mountStreetscapeCorridor("career_qilou_town", samples, {
+              seed: 1337,
+              minClearanceM: 0.48,
+              poleSpacingM: 28,
+              arcadeBaySpacingM: 8,
+              scooterSpacingM: 6.5,
+              foliageSpacingM: 16,
+            }, {
+              extraPlacements: [
+                { archetypeId: "storefront_77_plus", x: ax + fx * 18 + rx * 6.8, y: ay, z: az + fz * 18 + rz * 6.8, yawRad: rightInwardYaw },
+                { archetypeId: "storefront_good_neighbor_locker", x: ax + fx * 27 + rx * 6.8, y: ay, z: az + fz * 27 + rz * 6.8, yawRad: rightInwardYaw },
+                { archetypeId: "fudeci_temple_eaves_lanterns", x: ax + fx * 36 + rx * 6.8, y: ay, z: az + fz * 36 + rz * 6.8, yawRad: rightInwardYaw },
+                { archetypeId: "qilou_arcade_bay_3d", x: ax + fx * 10 + rx * 6.8, y: ay, z: az + fz * 10 + rz * 6.8, yawRad: rightInwardYaw },
+                { archetypeId: "rolling_shutter_half", x: ax + fx * 10 + rx * 6.1, y: ay + 0.05, z: az + fz * 10 + rz * 6.1, yawRad: rightInwardYaw },
+                { archetypeId: "stainless_bento_cart", x: ax + fx * 14 + rx * 5.2, y: ay, z: az + fz * 14 + rz * 5.2, yawRad: rightInwardYaw },
+                { archetypeId: "plastic_crates_stools_cluster", x: ax + fx * 22 + rx * 5.1, y: ay, z: az + fz * 22 + rz * 5.1, yawRad: rightInwardYaw },
+                { archetypeId: "storefront_77_plus", x: ax + fx * 24 - rx * 6.8, y: ay, z: az + fz * 24 - rz * 6.8, yawRad: leftInwardYaw },
+                { archetypeId: "qilou_arcade_bay_3d", x: ax + fx * 15 - rx * 6.8, y: ay, z: az + fz * 15 - rz * 6.8, yawRad: leftInwardYaw },
+                { archetypeId: "curb_painted_red_no_stopping", x: ax + fx * 16 + rx * 4.1, y: ay, z: az + fz * 16 + rz * 4.1, yawRad: yaw },
+                { archetypeId: "curb_painted_yellow_loading", x: ax + fx * 24 + rx * 4.1, y: ay, z: az + fz * 24 + rz * 4.1, yawRad: yaw },
+                { archetypeId: "utility_manhole_cover", x: ax + fx * 14 + rx * 1.4, y: ay + 0.02, z: az + fz * 14 + rz * 1.4, yawRad: yaw },
+              ],
+            });
+            // Continuous paved town avenue deck beneath the 騎樓 streetscape (no ocean gap down the road!)
+            if (!scene.getMeshByName("m13_career_qilou_roadDeck")) {
+              const roadDeck = CreateBox("m13_career_qilou_roadDeck", { width: 16.5, height: 0.24, depth: 150 }, scene);
+              roadDeck.position.set(ax + fx * 44, ay - 0.11, az + fz * 44);
+              roadDeck.rotation.y = yaw;
+              roadDeck.material = pbrLibV2.get("pbrV2_asphaltApron");
+              roadDeck.receiveShadows = true;
+              roadDeck.parent = mount.root;
+            }
+            return mount;
+          },
+          stageCoastalVerge: async (ax: number, ay: number, az: number, yaw: number) => {
+            const fx = Math.sin(yaw);
+            const fz = Math.cos(yaw);
+            const rx = Math.cos(yaw);
+            const rz = -Math.sin(yaw);
+            const samples: CorridorCenterlineSample[] = [];
+            for (let s = -16; s <= 112; s += 8) {
+              samples.push({
+                x: ax + fx * s,
+                y: ay,
+                z: az + fz * s,
+                drivableHalfWidthM: 4.8,
+                zone: "coastal_highway",
+              });
+            }
+            // Raycast directly onto visible coastal terrain / Jinlun headland hillside so every
+            // giant taro, silvergrass clump, and inland Taipower pole sits flush with ZERO floating!
+            const sampleHillsideY = (x: number, z: number, fallbackY: number, aid: string): number => {
+              if (aid.startsWith("road_marking")) return fallbackY;
+              const ray = new Ray(new Vector3(x, fallbackY + 28, z), new Vector3(0, -1, 0), 70);
+              const hit = scene.pickWithRay(
+                ray,
+                (m) =>
+                  m.isEnabled() &&
+                  m.getTotalVertices() > 0 &&
+                  /terrain|Headland|Mountain|slope|Chunk|grass|rock|apron|m11_jl/i.test(m.name) &&
+                  !/m13_|pole|foliage|tree|banyan|truck|fleet/i.test(m.name),
+              );
+              if (hit?.hit && hit.pickedPoint) {
+                return hit.pickedPoint.y - (aid.startsWith("foliage_") ? 0.14 : 0.08);
+              }
+              return fallbackY - 0.12;
+            };
+            // Grounded inland Taipower utility poles + catenary wires along left highway verge
+            const extraPoles = [6, 38, 70, 102].map((s) => {
+              const px = ax + fx * s - rx * 6.4;
+              const pz = az + fz * s - rz * 6.4;
+              return {
+                archetypeId: "taipower_pole_transformer" as const,
+                x: px,
+                y: ay,
+                z: pz,
+                yawRad: yaw,
+                scale: 1.0,
+              };
+            });
+            return M13AaAssetsManager.forScene(scene).mountStreetscapeCorridor("career_coastal_verge", samples, {
+              seed: 2026,
+              minClearanceM: 0.65,
+              poleSpacingM: 34,
+              foliageSpacingM: 9,
+            }, {
+              allowSideSign: -1, // Inland coastal hillside only (keeps sea-side viaduct parapet 100% clean!)
+              groundY: sampleHillsideY,
+              extraPlacements: extraPoles,
+            });
+          },
+        }
+      : null,
     heavyCoeRigCount: () => truck.heavyCoeRigCount,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,
   };
@@ -796,7 +913,7 @@ async function init(): Promise<void> {
     const heroList: AbstractMesh[] = [];
     for (const m of scene.meshes) {
       if (!m.isEnabled() || m.getTotalVertices() === 0) continue;
-      if (/wp3_hero_|fleet_t2a_box35t|fleet_t2b_reefer/.test(m.name) && !/glass|emissive|cockpit|mirror|wheel/i.test(m.name)) {
+      if (/wp3_hero_|m13_fleet_|fleet_t2a_box35t|fleet_t2b_reefer/.test(m.name) && !/glass|emissive|cockpit|mirror|wheel/i.test(m.name)) {
         heroList.push(m);
       }
       if (IS_AA_MODE && /m11_jl_coastal(Headland|Mountain)|m11_tm_coastal/i.test(m.name) && m.material) {
@@ -1515,14 +1632,106 @@ async function initCrucible400Mode(): Promise<void> {
         }
       } catch (err) { console.warn("[crucible400] cliff thin mount failed:", err); }
 
-      // Beat 4 qilou street row: flush 4.6 m bay spacing, open colonnade & shutters facing the 3.2 m lane.
-      for (let i = 0; i < 16; i++) {
-        const s = 270.6 + i * 4.6;
-        const smp = sampleCenter(s);
-        const hw = halfWidthAt(s);
-        const lat = hw + 1.28;
-        const yaw = Math.atan2(smp.dx, smp.dz) - Math.PI * 0.5;
-        await placeGlb(`crucible_qilou_${i}`, "taiwan_shophouse_qilou.glb", smp.x + smp.dz * lat, smp.y + 0.03, smp.z - smp.dx * lat, yaw, 1.0);
+      // Beat 4 qilou street row: in AA mode (`?aa=1`), replace flat wallpaper with true 3D recessed Taiwanese Streetscape Kit
+      // (`m13_tw_streetkit_*.glb` via `streetscapeScatterPlanner.ts` + PG-05 clearance + catenary wires)!
+      if (IS_AA_MODE) {
+        // Hide legacy flat storefront wallpaper & legacy qilou billboards in Beat 4
+        for (const m of scene.meshes) {
+          if (/crucible_qilou_(interior|sign)_/.test(m.name)) m.setEnabled(false);
+        }
+        const m13Mgr = M13AaAssetsManager.forScene(scene);
+        // Mount AA Hero Fleet (T0/T1/T2A/T2B) onto Crucible vehicle roots
+        await m13Mgr.mountHeroFleetAa({
+          scooterRoot: fleetVisuals?.scooter.root,
+          vanRoot: compactVan?.root,
+          box2ARoot: fleetVisuals?.boxTruck2A.root,
+          reefer2BRoot: fleetVisuals?.reeferTruck2B.root,
+          syncVisibility: syncVehicleVisibility,
+        });
+        // Build Crucible 400 centerline samples for coastal Beats 1-3 + Beat 4 騎樓 squeeze
+        const cSamples: CorridorCenterlineSample[] = [];
+        for (let s = 12; s <= 338; s += 6) {
+          const smp = sampleCenter(s);
+          const hw = halfWidthAt(s);
+          const zone =
+            s >= 266 && s <= 340
+              ? "urban_arcade"
+              : s >= 170 && s < 266
+                ? "mountain_gorge"
+                : "coastal_highway";
+          cSamples.push({
+            x: smp.x,
+            y: smp.y,
+            z: smp.z,
+            drivableHalfWidthM: hw,
+            zone,
+            isIntersectionApproach: Math.abs(s - 270) < 4 || Math.abs(s - 332) < 4,
+          });
+        }
+        // Curated Beat 4 hero 騎樓 row (flush 4.6m recessed arcade bays, 77-PLUS, 好鄰居智取店, 福德祠, 鐵捲門, bento cart, crates)
+        const beat4Extras: {
+          archetypeId: import("./courier/m13/m13AssetContracts").StreetscapeArchetypeId;
+          x: number;
+          y: number;
+          z: number;
+          yawRad: number;
+          scale?: number;
+        }[] = [];
+        for (let i = 0; i < 14; i++) {
+          const s = 272.0 + i * 4.6;
+          const smp = sampleCenter(s);
+          const hw = halfWidthAt(s);
+          const bYaw = Math.atan2(smp.dx, smp.dz);
+          const inwardYaw = bYaw - Math.PI * 0.5;
+          const lat = hw + 2.85;
+          const bx = smp.x + smp.dz * lat;
+          const bz = smp.z - smp.dx * lat;
+          const bType =
+            i === 3 || i === 10
+              ? "storefront_77_plus"
+              : i === 6
+                ? "storefront_good_neighbor_locker"
+                : i === 8
+                  ? "fudeci_temple_eaves_lanterns"
+                  : "qilou_arcade_bay_3d";
+          beat4Extras.push({ archetypeId: bType, x: bx, y: smp.y, z: bz, yawRad: inwardYaw });
+          if (bType === "qilou_arcade_bay_3d") {
+            beat4Extras.push({ archetypeId: "rolling_shutter_half", x: bx - smp.dz * 0.2, y: smp.y + 0.04, z: bz + smp.dx * 0.2, yawRad: inwardYaw });
+            beat4Extras.push({ archetypeId: "split_ac_outdoor_unit", x: bx - smp.dz * 2.15, y: smp.y + 3.45, z: bz + smp.dx * 2.15, yawRad: inwardYaw });
+            beat4Extras.push({ archetypeId: i % 2 === 0 ? "corrugated_rooftop_green" : "corrugated_rooftop_blue", x: bx, y: smp.y + 10.2, z: bz, yawRad: inwardYaw });
+            if (i % 3 === 0) {
+              beat4Extras.push({ archetypeId: "stainless_water_tower", x: bx + smp.dz * 0.6, y: smp.y + 12.9, z: bz - smp.dx * 0.6, yawRad: inwardYaw });
+            }
+          }
+          if (i === 4) {
+            beat4Extras.push({ archetypeId: "stainless_bento_cart", x: smp.x + smp.dz * (hw + 2.05), y: smp.y, z: smp.z - smp.dx * (hw + 2.05), yawRad: inwardYaw });
+          }
+          if (i === 5 || i === 9) {
+            beat4Extras.push({ archetypeId: "plastic_crates_stools_cluster", x: smp.x + smp.dz * (hw + 1.55), y: smp.y, z: smp.z - smp.dx * (hw + 1.55), yawRad: inwardYaw });
+          }
+        }
+        await m13Mgr.mountStreetscapeCorridor(
+          "crucible400_streetkit",
+          cSamples,
+          {
+            seed: 40013,
+            minClearanceM: 0.48,
+            poleSpacingM: 32,
+            arcadeBaySpacingM: 999, // explicit curated Beat 4 bays above so zero overlap with harbor water on left!
+            scooterSpacingM: 12,
+            foliageSpacingM: 6,
+          },
+          { parent: envRoot, allowSideSign: 1, extraPlacements: beat4Extras },
+        );
+      } else {
+        for (let i = 0; i < 16; i++) {
+          const s = 270.6 + i * 4.6;
+          const smp = sampleCenter(s);
+          const hw = halfWidthAt(s);
+          const lat = hw + 1.28;
+          const yaw = Math.atan2(smp.dx, smp.dz) - Math.PI * 0.5;
+          await placeGlb(`crucible_qilou_${i}`, "taiwan_shophouse_qilou.glb", smp.x + smp.dz * lat, smp.y + 0.03, smp.z - smp.dx * lat, yaw, 1.0);
+        }
       }
 
       // Beat 3 shophouse-to-hill masonry abutments (cap row ends into hillside instead of raw wall slicing grass).
@@ -1705,6 +1914,12 @@ async function initCrucible400Mode(): Promise<void> {
       hudController,
       courierHud,
       m4Cockpit,
+      m13Aa: IS_AA_MODE
+        ? {
+            audit: () => M13AaAssetsManager.forScene(scene).getAudit(),
+            waitAll: (ms = 25000) => M13AaAssetsManager.forScene(scene).waitAll(ms),
+          }
+        : null,
     };
     hydrated = true;
     pendingRenderFrames = 2;

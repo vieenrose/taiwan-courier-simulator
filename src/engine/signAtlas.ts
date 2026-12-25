@@ -1,6 +1,7 @@
 import {
   Scene, DynamicTexture, StandardMaterial, Color3, Mesh, VertexBuffer,
 } from "@babylonjs/core";
+import { IS_AA_MODE } from "../quality";
 
 const ATLAS_BY_SCENE = new WeakMap<Scene, SignAtlas>();
 
@@ -18,10 +19,11 @@ export class SignAtlas {
   private nightGlow01 = 0;
   private readonly cols = 8;
   private readonly rows = 16;
-  private readonly texW = 2048;
-  private readonly texH = 2048;
-  private readonly cellW = 256;
-  private readonly cellH = 128;
+  private readonly texW = IS_AA_MODE ? 1024 : 2048;
+  private readonly texH = IS_AA_MODE ? 1024 : 2048;
+  private readonly cellW = IS_AA_MODE ? 128 : 256;
+  private readonly cellH = IS_AA_MODE ? 64 : 128;
+  private readonly drawScale = IS_AA_MODE ? 0.5 : 1.0;
   private readonly slots = new Map<string, number>();
   private nextSlot = 0;
   private dirty = false;
@@ -82,7 +84,8 @@ export class SignAtlas {
     ctx.rect(ox, oy, this.cellW, this.cellH);
     ctx.clip();
     ctx.translate(ox, oy);
-    draw(ctx, this.cellW, this.cellH);
+    if (this.drawScale !== 1.0) ctx.scale(this.drawScale, this.drawScale);
+    draw(ctx, 256, 128);
     ctx.restore();
     this.dirty = true;
     return slot;

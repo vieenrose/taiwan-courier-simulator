@@ -2,7 +2,7 @@ import {
   DynamicTexture, Scene, Texture, StandardMaterial, PBRMaterial, Color3,
   Mesh, VertexData, Vector3,
 } from "@babylonjs/core";
-import { USE_PBR, USE_DENSE_SCENERY } from "./quality";
+import { USE_PBR, USE_DENSE_SCENERY, IS_AA_MODE } from "./quality";
 import { MaterialRegistry } from "./engine/materialRegistry";
 import { resolveAssetUrl } from "./engine/assetManager";
 import { registerWetSurface, WET_PROFILES } from "./engine/wetSurfaces";
@@ -1384,7 +1384,8 @@ export function roofMaterial(scene: Scene, name: string, base = "#8f8c84"): Surf
  */
 export function depotApronMaterial(scene: Scene, name = "depotApronA"): SurfaceMaterial {
   const r = rng(22101 + name.length * 97);
-  const albedo = canvasTexture(scene, name, 1024, 1024, (ctx, w, h) => {
+  const apronSz = IS_AA_MODE ? 512 : 1024;
+  const albedo = canvasTexture(scene, name, apronSz, apronSz, (ctx, w, h) => {
     ctx.fillStyle = "#a2a29b";
     ctx.fillRect(0, 0, w, h);
     for (let i = 0; i < 26000; i++) {

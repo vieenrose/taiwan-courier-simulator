@@ -11,6 +11,7 @@
 import {
   Scene,
   Texture,
+  DynamicTexture,
   PBRMaterial,
   StandardMaterial,
   Material,
@@ -20,7 +21,7 @@ import {
 } from "@babylonjs/core";
 import { MaterialRegistry } from "./materialRegistry";
 import { resolveAssetUrl } from "./assetManager";
-import { IS_LOW, IS_HIGH } from "../quality";
+import { IS_LOW, IS_HIGH, IS_AA_MODE } from "../quality";
 
 export type Phase8AtlasName = "interior" | "trailer" | "vehicle";
 
@@ -145,6 +146,27 @@ export function getPhase8AtlasMaterial(scene: Scene, atlas: Phase8AtlasName): Ph
 
   const reg = MaterialRegistry.forScene(scene);
   const key = `phase8AtlasMat_${atlas}`;
+  // M13.3 AA VRAM budget: in AA Courier mode (HEAVY_COE_RIG_COUNT === 0), heavy semi-trailers
+  // are unused and Hero Fleet / Hero 1P Cab use dedicated M13 GLBs, so skip heavy 2048² legacy
+  // trailer maps (-63.8 MB) and legacy vehicle/interior normal+ORM maps (-42.6 MB).
+  if (IS_AA_MODE && atlas === "trailer") {
+    const tiny = new DynamicTexture("phase8_trailer_aaStub", { width: 4, height: 4 }, scene, false);
+    const ctx = tiny.getContext() as CanvasRenderingContext2D;
+    ctx.fillStyle = "#9ea8b2";
+    ctx.fillRect(0, 0, 4, 4);
+    tiny.update(false);
+    const mat = new PBRMaterial(key, scene);
+    mat.albedoColor = new Color3(0.68, 0.72, 0.76);
+    mat.metallic = 0.18;
+    mat.roughness = 0.62;
+    mat.environmentIntensity = 0.85;
+    mat.maxSimultaneousLights = 4;
+    mat.backFaceCulling = true;
+    const set: Phase8AtlasMaterialSet = { albedo: tiny, material: mat };
+    byScene.set(atlas, set);
+    if (!reg.has(key)) reg.getOrCreate(key, () => mat);
+    return set;
+  }
   const albedo = loadAtlasTexture(scene, atlasUrl(atlas, "albedo"), `phase8_${atlas}_albedo`, true);
   if (IS_LOW) {
     const mat = new StandardMaterial(key, scene);
@@ -152,6 +174,20 @@ export function getPhase8AtlasMaterial(scene: Scene, atlas: Phase8AtlasName): Ph
     mat.diffuseColor = new Color3(1, 1, 1);
     mat.specularColor = new Color3(0.22, 0.23, 0.24);
     mat.specularPower = 36;
+    const set: Phase8AtlasMaterialSet = { albedo, material: mat };
+    byScene.set(atlas, set);
+    if (!reg.has(key)) reg.getOrCreate(key, () => mat);
+    return set;
+  }
+  if (IS_AA_MODE) {
+    const mat = new PBRMaterial(key, scene);
+    mat.albedoTexture = albedo;
+    mat.albedoColor = new Color3(1, 1, 1);
+    mat.metallic = atlas === "vehicle" ? 0.16 : 0.08;
+    mat.roughness = atlas === "vehicle" ? 0.44 : 0.72;
+    mat.environmentIntensity = atlas === "interior" ? 0.62 : 1.05;
+    mat.maxSimultaneousLights = 4;
+    mat.backFaceCulling = true;
     const set: Phase8AtlasMaterialSet = { albedo, material: mat };
     byScene.set(atlas, set);
     if (!reg.has(key)) reg.getOrCreate(key, () => mat);

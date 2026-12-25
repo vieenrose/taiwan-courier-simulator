@@ -20,6 +20,7 @@ import {
   VertexBuffer,
 } from "@babylonjs/core";
 import { resolveAssetUrl } from "../engine/assetManager";
+import { IS_AA_MODE } from "../quality";
 
 export type PbrV2MaterialId =
   | "pbrV2_asphaltApron"
@@ -525,14 +526,6 @@ export class PbrMaterialLibraryV2 {
         spec.vScale,
         `${spec.id}_normal`,
       );
-      const orm = this.loadTex(
-        `assets/pbr-v2/${spec.baseName}_orm.webp`,
-        false,
-        spec.uScale,
-        spec.vScale,
-        `${spec.id}_orm`,
-      );
-
       mat.albedoTexture = albedo;
       mat.bumpTexture = normal;
       mat.bumpTexture.level = spec.bumpLevel;
@@ -542,16 +535,35 @@ export class PbrMaterialLibraryV2 {
       mat.invertNormalMapX = false;
       mat.invertNormalMapY = true;
 
-      // CRITICAL: Babylon multiplies metallicTexture B & G by `metallic` & `roughness`.
-      // Keeping both at 1.0 preserves the exact calibrated values packed in *_orm.webp!
-      mat.metallicTexture = orm;
-      mat.useAmbientOcclusionFromMetallicTextureRed = true;
-      mat.useRoughnessFromMetallicTextureGreen = true;
-      mat.useMetallnessFromMetallicTextureBlue = true;
-      mat.useRoughnessFromMetallicTextureAlpha = false;
-      mat.metallic = 1.0;
-      mat.roughness = 1.0;
-      mat.ambientTextureStrength = 0.85;
+      // M13.3 AA VRAM budget: keep full 1024² albedo+normal on every PBR set; skip redundant
+      // 1024² ORM maps on purely dielectric sets in AA mode (-47.9 MB VRAM, zero visual loss).
+      const skipDielectricOrmInAa = IS_AA_MODE && spec.id !== "pbrV2_weatheredSteel";
+      if (skipDielectricOrmInAa) {
+        mat.metallic = 0.0;
+        mat.roughness =
+          spec.id === "pbrV2_asphaltApron" ? 0.78
+          : spec.id === "pbrV2_corrugatedRoof" ? 0.56
+          : spec.id === "pbrV2_foliageAlpha" ? 0.72
+          : 0.86;
+      } else {
+        const orm = this.loadTex(
+          `assets/pbr-v2/${spec.baseName}_orm.webp`,
+          false,
+          spec.uScale,
+          spec.vScale,
+          `${spec.id}_orm`,
+        );
+        // CRITICAL: Babylon multiplies metallicTexture B & G by `metallic` & `roughness`.
+        // Keeping both at 1.0 preserves the exact calibrated values packed in *_orm.webp!
+        mat.metallicTexture = orm;
+        mat.useAmbientOcclusionFromMetallicTextureRed = true;
+        mat.useRoughnessFromMetallicTextureGreen = true;
+        mat.useMetallnessFromMetallicTextureBlue = true;
+        mat.useRoughnessFromMetallicTextureAlpha = false;
+        mat.metallic = 1.0;
+        mat.roughness = 1.0;
+        mat.ambientTextureStrength = 0.85;
+      }
 
       // Prevent vertex colors from washing out textured PBR unless explicitly authored
       if (spec.alphaCutout) {

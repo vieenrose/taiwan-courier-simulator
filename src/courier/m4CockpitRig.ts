@@ -33,6 +33,7 @@ import { PbrMaterialLibraryV2 } from "../rendering/pbrMaterialLibraryV2.ts";
 import { V20Wp3AssetsManager } from "./v20Wp3Assets.ts";
 import { IS_AA_MODE } from "../quality";
 import { M13CabInteriorRuntime, type M13CabDynamicsTelemetrySnapshot } from "../rendering/m13AaRuntime";
+import { M13AaAssetsManager } from "../rendering/m13AaAssetsManager";
 import {
   buildCockpitTelemetryState,
   computeCockpitPose,
@@ -101,10 +102,22 @@ export class M4CockpitRig {
 
   readonly mirrorRtt: RenderTargetTexture;
   readonly rightMirrorRtt: RenderTargetTexture | null = null;
+  readonly curbMirrorRtt: RenderTargetTexture | null = null;
   private readonly rightMirrorCam: FreeCamera | null = null;
   private readonly rightMirrorMat: StandardMaterial | null = null;
   private readonly rightMirrorQuadMesh: Mesh | null = null;
+  private readonly curbMirrorCam: FreeCamera | null = null;
+  private readonly curbMirrorMat: StandardMaterial | null = null;
+  private readonly curbMirrorDiscMesh: Mesh | null = null;
   private readonly cabCharmPivot: TransformNode | null = null;
+  private aaShowcaseOverride: {
+    turnSignal?: "off" | "left" | "right" | "hazard";
+    wiperMode?: "off" | "intermittent" | "low" | "high";
+    exhaustBrake?: "off" | "stage1_exhaust" | "stage2_retarder";
+    steeringWheelDeg?: number;
+    longitudinalG?: number;
+    lateralG?: number;
+  } | null = null;
   readonly m13CabDynamics = new M13CabInteriorRuntime();
   private lastCabDynamicsSnapshot: M13CabDynamicsTelemetrySnapshot | null = null;
   private prevSpeedMpsForG = 0;
@@ -189,12 +202,12 @@ export class M4CockpitRig {
     this.atlas.applyUvFrontZ(cluster, "cab_cluster_gauges", 0.39, 0.142);
     displayParts.push(cluster);
 
-    // M12.7 P0-A addendum: GPS display quad rigidly canted +16.0 deg yaw & +5.7 deg pitch toward the LHD driver eye,
-    // seated cleanly inside the co-rotated 3D cradle bezel (0.84x scale, 12 mm clear in front of dash cowling, zero notch/crop).
-    const gps = MeshBuilder.CreateBox("m4_gps", { width: 0.198, height: 0.136, depth: 0.008 }, scene);
-    gps.position.set(0.381, -0.123, 0.467);
+    // M12.7 P0-A addendum / M13.3 AA: GPS display quad rigidly canted +16.0 deg yaw & +5.7 deg pitch toward the LHD driver eye.
+    // In AA mode, seated flush inside `gps_cradle_root` (0.355, -0.100, 0.488) cleanly clear of `mirror_R` & `mirror_curb_convex`.
+    const gps = MeshBuilder.CreateBox("m4_gps", { width: IS_AA_MODE ? 0.194 : 0.198, height: IS_AA_MODE ? 0.132 : 0.136, depth: 0.008 }, scene);
+    gps.position.set(IS_AA_MODE ? 0.355 : 0.381, IS_AA_MODE ? -0.126 : -0.123, IS_AA_MODE ? 0.484 : 0.467);
     gps.rotation.set(0.10, 0.28, 0);
-    this.atlas.applyUvFrontZ(gps, "gps_mini_map", 0.198, 0.136);
+    this.atlas.applyUvFrontZ(gps, "gps_mini_map", IS_AA_MODE ? 0.194 : 0.198, IS_AA_MODE ? 0.132 : 0.136);
     displayParts.push(gps);
     for (const dp of displayParts) {
       const n = dp.getTotalVertices();
@@ -381,13 +394,32 @@ export class M4CockpitRig {
     this.raindropMat = rainMat;
     this.raindropTex = (rainMat.albedoTexture as DynamicTexture);
 
-    // WP20.3: asynchronously mount sculpted beveled cockpit_lhd_v2.glb over legacy boxy shell!
-    void V20Wp3AssetsManager.forScene(scene).mountCockpit1P(this.cab1pRoot, [
-      cabShell,
-      this.steeringWheelPivot,
-      this.wiperLeftPivot,
-      this.wiperRightPivot,
-    ]);
+    // WP20.3 / M13.3: Mount AA Hero 1P Cab (`m13_hero_cab_1p.glb`) in `?aa=1` mode, else legacy `cockpit_lhd_v2.glb`.
+    if (IS_AA_MODE) {
+      void M13AaAssetsManager.forScene(scene).mountHeroCab1P(
+        this.cab1pRoot,
+        [cabShell, this.steeringWheelPivot, this.wiperLeftPivot, this.wiperRightPivot],
+        (pivots) => {
+          this.m13CabDynamics.bindPivotNodes({
+            charmPivot: pivots.get("cab_charm_pivot") ?? null,
+            turnStalk: pivots.get("sw_stalk_turn") ?? null,
+            wiperStalk: pivots.get("sw_stalk_wiper") ?? null,
+            exhaustStalk: pivots.get("sw_stalk_exhaust") ?? null,
+            steeringWheelHub: pivots.get("steering_wheel_hub") ?? null,
+            pedalAccel: pivots.get("pedal_accel") ?? null,
+            pedalBrake: pivots.get("pedal_brake") ?? null,
+            pedalClutch: pivots.get("pedal_clutch") ?? null,
+          });
+        },
+      );
+    } else {
+      void V20Wp3AssetsManager.forScene(scene).mountCockpit1P(this.cab1pRoot, [
+        cabShell,
+        this.steeringWheelPivot,
+        this.wiperLeftPivot,
+        this.wiperRightPivot,
+      ]);
+    }
 
     // WP20.5c-1 / M12.7: Keep raindrop glass extending cleanly above the raised visor aperture (no mid-sky top seam).
     this.raindropGlassMesh = MeshBuilder.CreatePlane("m4_windshieldRaindrops", { width: 1.56, height: 0.80 }, scene);
@@ -595,15 +627,19 @@ export class M4CockpitRig {
     this.mirrorMat.disableLighting = true;
     this.mirrorMat.backFaceCulling = false;
 
-    this.mirrorQuadMesh = MeshBuilder.CreatePlane("m4_leftMirrorGlass", { width: 0.24, height: 0.132 }, scene);
-    this.mirrorQuadMesh.position.set(-0.57, -0.04, 0.63);
+    this.mirrorQuadMesh = MeshBuilder.CreatePlane(
+      "m4_leftMirrorGlass",
+      IS_AA_MODE ? { width: 0.242, height: 0.142 } : { width: 0.24, height: 0.132 },
+      scene,
+    );
+    this.mirrorQuadMesh.position.set(-0.57, IS_AA_MODE ? 0.02 : -0.04, IS_AA_MODE ? 0.642 : 0.63);
     this.mirrorQuadMesh.rotation.y = Math.PI + 0.26;
     this.mirrorQuadMesh.material = this.mirrorMat;
     this.mirrorQuadMesh.parent = this.cab1pRoot;
     this.mirrorQuadMesh.isPickable = false;
 
-    // M13.2 AA mode: Dual L+R alternating-frame RTT mirrors (<= 24d each, darkPct === 0)
-    // + overhead 平安符 charm pendulum pivot (`cab_charm_pivot`) driven by `cabInteriorDynamics.ts`.
+    // M13.3 AA mode: Matching tubular L+R mirrors (`mirror_L`, `mirror_R`) + passenger curb convex RTT mirror (`mirror_curb_convex`)
+    // positioned cleanly ABOVE & CLEAR of the +16 deg driver-canted GPS cradle!
     if (IS_AA_MODE) {
       this.rightMirrorCam = new FreeCamera("m4_rightMirrorRttCam", new Vector3(0, 2, 0), scene);
       this.rightMirrorCam.fov = 0.72;
@@ -643,42 +679,59 @@ export class M4CockpitRig {
       this.rightMirrorMat.disableLighting = true;
       this.rightMirrorMat.backFaceCulling = false;
 
-      const rightMirrorBezelMat = new StandardMaterial("m4_rightMirrorBezelMat", scene);
-      rightMirrorBezelMat.diffuseColor = new Color3(0.11, 0.13, 0.16);
-      rightMirrorBezelMat.specularColor = new Color3(0.08, 0.09, 0.11);
-      const rightMirrorHousing = MeshBuilder.CreateBox("m4_rightMirrorHousing", { width: 0.252, height: 0.152, depth: 0.036 }, scene);
-      rightMirrorHousing.position.set(0.628, -0.04, 0.674);
-      rightMirrorHousing.rotation.y = Math.PI - 0.32;
-      rightMirrorHousing.material = rightMirrorBezelMat;
-      rightMirrorHousing.parent = this.cab1pRoot;
-      rightMirrorHousing.isPickable = false;
-
-      this.rightMirrorQuadMesh = MeshBuilder.CreatePlane("m4_rightMirrorGlass", { width: 0.22, height: 0.125 }, scene);
-      this.rightMirrorQuadMesh.position.set(0.62, -0.04, 0.65);
+      // Seated inside m13_hero_cab_1p.glb `mirror_R` housing at (0.68, 0.055, 0.74) — 100% clear above GPS!
+      this.rightMirrorQuadMesh = MeshBuilder.CreatePlane("m4_rightMirrorGlass", { width: 0.224, height: 0.136 }, scene);
+      this.rightMirrorQuadMesh.position.set(0.68, 0.055, 0.732);
       this.rightMirrorQuadMesh.rotation.y = Math.PI - 0.32;
       this.rightMirrorQuadMesh.material = this.rightMirrorMat;
       this.rightMirrorQuadMesh.parent = this.cab1pRoot;
       this.rightMirrorQuadMesh.isPickable = false;
 
-      // Overhead 平安符 charm pendulum pivot tucked cleanly at top rearview mirror mount (ready for M13.3 Hero 1P Cab GLB swap)
-      this.cabCharmPivot = new TransformNode("cab_charm_pivot", scene);
-      this.cabCharmPivot.parent = this.cab1pRoot;
-      this.cabCharmPivot.position.set(0.18, 0.35, 0.58);
-      const charmMat = new StandardMaterial("m13_cabCharmMat", scene);
-      charmMat.diffuseColor = new Color3(0.72, 0.10, 0.12);
-      charmMat.emissiveColor = new Color3(0.18, 0.04, 0.02);
-      charmMat.specularColor = new Color3(0.55, 0.42, 0.15);
-      const charmCord = MeshBuilder.CreateCylinder("m13_cabCharmCord", { diameter: 0.0025, height: 0.045, tessellation: 6 }, scene);
-      charmCord.position.set(0, -0.022, 0);
-      charmCord.material = charmMat;
-      charmCord.parent = this.cabCharmPivot;
-      charmCord.isPickable = false;
-      const charmPouch = MeshBuilder.CreateBox("m13_cabCharmPouch", { width: 0.024, height: 0.036, depth: 0.007 }, scene);
-      charmPouch.position.set(0, -0.058, 0);
-      charmPouch.material = charmMat;
-      charmPouch.parent = this.cabCharmPivot;
-      charmPouch.isPickable = false;
-      this.m13CabDynamics.bindPivotNodes({ charmPivot: this.cabCharmPivot });
+      // Passenger Curb Convex RTT Mirror (`mirror_curb_convex`) at (0.64, 0.195, 0.76) — wide-angle downward curb view!
+      this.curbMirrorCam = new FreeCamera("m4_curbMirrorRttCam", new Vector3(0, 2, 0), scene);
+      this.curbMirrorCam.fov = 1.04;
+      this.curbMirrorCam.minZ = 0.25;
+      this.curbMirrorCam.maxZ = 95;
+      this.curbMirrorCam.layerMask = MIRROR_PROXY_MASK;
+
+      this.curbMirrorRtt = new RenderTargetTexture(
+        "m4_curbMirrorRtt",
+        { width: 512, height: 384 },
+        scene,
+        false,
+        true,
+      );
+      this.curbMirrorRtt.activeCamera = this.curbMirrorCam;
+      this.curbMirrorRtt.clearColor = new Color4(0.58, 0.70, 0.80, 1);
+      this.curbMirrorRtt.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
+      this.curbMirrorRtt.renderList = [...this.mirrorProxyMeshes];
+      let prevFogC = true;
+      let prevEnvC = 1.0;
+      this.curbMirrorRtt.onBeforeRenderObservable.add(() => {
+        prevFogC = scene.fogEnabled;
+        prevEnvC = scene.environmentIntensity;
+        scene.fogEnabled = false;
+        scene.environmentIntensity = Math.max(prevEnvC, 2.75);
+      });
+      this.curbMirrorRtt.onAfterRenderObservable.add(() => {
+        scene.fogEnabled = prevFogC;
+        scene.environmentIntensity = prevEnvC;
+      });
+      scene.customRenderTargets.push(this.curbMirrorRtt);
+
+      this.curbMirrorMat = new StandardMaterial("m4_curbMirrorMat", scene);
+      this.curbMirrorMat.diffuseTexture = this.curbMirrorRtt;
+      this.curbMirrorMat.emissiveTexture = this.curbMirrorRtt;
+      this.curbMirrorMat.emissiveColor = new Color3(0.95, 0.97, 1.0);
+      this.curbMirrorMat.disableLighting = true;
+      this.curbMirrorMat.backFaceCulling = false;
+
+      this.curbMirrorDiscMesh = MeshBuilder.CreateDisc("m4_curbMirrorGlass", { radius: 0.055, tessellation: 28 }, scene);
+      this.curbMirrorDiscMesh.position.set(0.64, 0.195, 0.752);
+      this.curbMirrorDiscMesh.rotation.set(-0.14, Math.PI - 0.34, 0);
+      this.curbMirrorDiscMesh.material = this.curbMirrorMat;
+      this.curbMirrorDiscMesh.parent = this.cab1pRoot;
+      this.curbMirrorDiscMesh.isPickable = false;
     }
 
     // -----------------------------------------------------------------------
@@ -1253,8 +1306,12 @@ export class M4CockpitRig {
               this.mirrorRtt.clearColor.set(0.62, 0.76, 0.88, 1);
             }
           }
+          const leftHasLiveWorldMeshes =
+            useLiveMirrorNow ||
+            (Boolean(this.mirrorRtt.renderList && this.mirrorRtt.renderList.length > 0) &&
+              !this.mirrorRtt.renderList!.some((m) => this.mirrorProxyMeshes.includes(m as Mesh)));
           if (IS_AA_MODE && this.rightMirrorRtt && this.rightMirrorCam) {
-            this.rightMirrorCam.layerMask = useLiveMirrorNow ? 0x0fffffff : MIRROR_PROXY_MASK;
+            this.rightMirrorCam.layerMask = leftHasLiveWorldMeshes ? 0x0fffffff : MIRROR_PROXY_MASK;
             this.rightMirrorCam.position.set(
               input.vehicleX + rx * 1.48 + fx * 0.68,
               input.vehicleY + 1.56,
@@ -1262,15 +1319,34 @@ export class M4CockpitRig {
             );
             this.rightMirrorCam.setTarget(
               new Vector3(
-                input.vehicleX + rx * (useLiveMirrorNow ? 8.8 : 2.85) - fx * (useLiveMirrorNow ? 18.0 : 34),
-                input.vehicleY + (useLiveMirrorNow ? -2.7 : 1.44),
-                input.vehicleZ + rz * (useLiveMirrorNow ? 8.8 : 2.85) - fz * (useLiveMirrorNow ? 18.0 : 34),
+                input.vehicleX + rx * (leftHasLiveWorldMeshes ? 4.2 : 2.85) - fx * (leftHasLiveWorldMeshes ? 16.0 : 34),
+                input.vehicleY + (leftHasLiveWorldMeshes ? -0.8 : 1.44),
+                input.vehicleZ + rz * (leftHasLiveWorldMeshes ? 4.2 : 2.85) - fz * (leftHasLiveWorldMeshes ? 16.0 : 34),
               ),
             );
-            this.rightMirrorCam.fov = useLiveMirrorNow ? 0.98 : 0.72;
-            if (useLiveMirrorNow && this.mirrorRtt.renderList && this.mirrorRtt.renderList.length > 0) {
+            this.rightMirrorCam.fov = leftHasLiveWorldMeshes ? 0.92 : 0.72;
+            if (leftHasLiveWorldMeshes && this.mirrorRtt.renderList && this.mirrorRtt.renderList.length > 0) {
               this.rightMirrorRtt.renderList = this.mirrorRtt.renderList.slice(0, 24);
               this.rightMirrorRtt.clearColor.set(0.62, 0.76, 0.88, 1);
+            }
+          }
+          if (IS_AA_MODE && this.curbMirrorRtt && this.curbMirrorCam) {
+            this.curbMirrorCam.layerMask = leftHasLiveWorldMeshes ? 0x0fffffff : MIRROR_PROXY_MASK;
+            this.curbMirrorCam.position.set(
+              input.vehicleX + rx * 1.38 + fx * 1.05,
+              input.vehicleY + 1.92,
+              input.vehicleZ + rz * 1.38 + fz * 1.05,
+            );
+            this.curbMirrorCam.setTarget(
+              new Vector3(
+                input.vehicleX + rx * 2.10 - fx * 3.8,
+                input.vehicleY + 0.08,
+                input.vehicleZ + rz * 2.10 - fz * 3.8,
+              ),
+            );
+            if (leftHasLiveWorldMeshes && this.mirrorRtt.renderList && this.mirrorRtt.renderList.length > 0) {
+              this.curbMirrorRtt.renderList = this.mirrorRtt.renderList.slice(0, 24);
+              this.curbMirrorRtt.clearColor.set(0.58, 0.70, 0.80, 1);
             }
           }
           if (!IS_AA_MODE) {
@@ -1280,24 +1356,26 @@ export class M4CockpitRig {
       }
     }
 
-    // M13.2: Step cabInteriorDynamics (平安符 pendulum + stalks + alternating L+R mirror scheduler)
+    // M13.3: Step cabInteriorDynamics (平安符 pendulum + stalks + steering + pedals + 3-mirror RTT scheduler)
     {
       const speedMps = (input.speedKmh ?? 0) / 3.6;
       const safeDt = Math.max(1 / 120, Math.min(0.1, input.dtSec || 1 / 60));
-      const longG = Math.max(-1.5, Math.min(1.5, (speedMps - this.prevSpeedMpsForG) / (safeDt * 9.81)));
+      const ov = this.aaShowcaseOverride;
+      const longG = ov?.longitudinalG ?? Math.max(-1.5, Math.min(1.5, (speedMps - this.prevSpeedMpsForG) / (safeDt * 9.81)));
       const dYaw = Math.atan2(Math.sin(input.vehicleYaw - this.prevYawForG), Math.cos(input.vehicleYaw - this.prevYawForG));
       const yawRate = dYaw / safeDt;
-      const latG = Math.max(-1.5, Math.min(1.5, (speedMps * yawRate) / 9.81));
+      const latG = ov?.lateralG ?? Math.max(-1.5, Math.min(1.5, (speedMps * yawRate) / 9.81));
       this.prevSpeedMpsForG = speedMps;
       this.prevYawForG = input.vehicleYaw;
       const wiperDetent =
-        this.wiperState.mode === "high"
+        ov?.wiperMode ??
+        (this.wiperState.mode === "high"
           ? "high"
           : this.wiperState.mode === "low"
             ? "low"
             : this.wiperState.mode === "intermittent"
               ? "intermittent"
-              : "off";
+              : "off");
       this.lastCabDynamicsSnapshot = this.m13CabDynamics.step(
         {
           dtSeconds: safeDt,
@@ -1305,16 +1383,18 @@ export class M4CockpitRig {
           lateralG: latG,
           verticalBumpImpulseMps: 0,
           speedKmh: input.speedKmh ?? 0,
-          turnSignal: input.blinkerLeftOn && input.blinkerRightOn ? "hazard" : input.blinkerLeftOn ? "left" : input.blinkerRightOn ? "right" : "off",
+          turnSignal:
+            ov?.turnSignal ??
+            (input.blinkerLeftOn && input.blinkerRightOn ? "hazard" : input.blinkerLeftOn ? "left" : input.blinkerRightOn ? "right" : "off"),
           wiperMode: wiperDetent,
-          exhaustBrake: "off",
+          exhaustBrake: ov?.exhaustBrake ?? "off",
           gear: input.speedKmh < -0.5 ? "R" : input.speedKmh < 0.4 ? "N" : "D",
-          steeringWheelDeg: (-pose.wheelVisualAngleRad * 180) / Math.PI,
+          steeringWheelDeg: ov?.steeringWheelDeg ?? (-pose.wheelVisualAngleRad * 180) / Math.PI,
           throttle01: input.speedKmh > 1 ? 0.35 : 0,
           brake01: longG < -0.1 ? Math.min(1, -longG) : 0,
         },
         IS_AA_MODE && input.perspective === "cockpit_1p"
-          ? { left: this.mirrorRtt, right: this.rightMirrorRtt }
+          ? { left: this.mirrorRtt, right: this.rightMirrorRtt, curb: this.curbMirrorRtt }
           : undefined,
       );
       if (typeof window !== "undefined") {
@@ -1376,6 +1456,20 @@ export class M4CockpitRig {
     return this.wiperState;
   }
 
+  /** M13.3: Override stalk/charm pose deterministically for showcase & close-up verification. */
+  setAaShowcaseOverride(
+    override: {
+      turnSignal?: "off" | "left" | "right" | "hazard";
+      wiperMode?: "off" | "intermittent" | "low" | "high";
+      exhaustBrake?: "off" | "stage1_exhaust" | "stage2_retarder";
+      steeringWheelDeg?: number;
+      longitudinalG?: number;
+      lateralG?: number;
+    } | null,
+  ): void {
+    this.aaShowcaseOverride = override;
+  }
+
   dispose(): void {
     this.cab1pRoot.dispose(false, true);
     this.scooter1pRoot.dispose(false, true);
@@ -1386,6 +1480,9 @@ export class M4CockpitRig {
     this.rightMirrorRtt?.dispose();
     this.rightMirrorCam?.dispose();
     this.rightMirrorMat?.dispose();
+    this.curbMirrorRtt?.dispose();
+    this.curbMirrorCam?.dispose();
+    this.curbMirrorMat?.dispose();
     this.cabCharmPivot?.dispose(false, true);
     this.raindropMat.dispose();
     this.raindropTex.dispose();
