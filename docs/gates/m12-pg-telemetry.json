@@ -1,14 +1,102 @@
 {
-  "verifiedAtIso": "2026-12-24T18:19:00.307Z",
+  "verifiedAtIso": "2026-12-25T01:23:50.783Z",
   "buildVersion": "2.2.0-dev",
   "schemaVersion": "gf.telemetry.v1",
+  "glRenderer": "ANGLE (Intel, Mesa Intel(R) Arc(tm) Graphics (MTL), OpenGL ES 3.2)",
+  "isTranslatedOrSoftwareGl": true,
+  "rafWallP50Ms": 55.7,
+  "rafWallP95Ms": 70.1,
+  "rafWallP99Ms": 88.4,
   "ttfiDetails": {
-    "measuredColdTtfiMs": 1077,
-    "outerColdWallMs": 2014.2,
-    "inPageColdMs": 1077,
-    "measuredWarmTtfiMs": 598.4,
-    "outerWarmWallMs": 1487.9,
-    "inPageWarmMs": 598.4
+    "litSkyCsmHavokColdMs": 1518.9,
+    "outerLitSkyColdWallMs": 1857.1,
+    "litSkyCsmHavokWarmMs": 837.8,
+    "outerLitSkyWarmWallMs": 1001.1,
+    "fullCareerWorldColdMs": 22230.8,
+    "outerFullCareerColdWallMs": 22622.8,
+    "fullCareerWorldWarmMs": 18084.2,
+    "outerFullCareerWarmWallMs": 18266.9,
+    "crucible400FullReadyColdMs": 10652.3,
+    "bootStagesCold": {
+      "lightingAndSkyBeforeWorld": true,
+      "importsMs": 805.8,
+      "pipelineLightingSkyMs": 889.8,
+      "litSkyCsmHavokReadyMs": 1518.9,
+      "gisDtmReadyMs": 3564.7,
+      "gisDtmDurationMs": 2757.5,
+      "worldBuildDurationMs": 13568.4,
+      "worldReadyMs": 17133.1,
+      "preRenderLoopMs": 18128.5,
+      "fullCareerWorldReadyMs": 22230.8,
+      "shaderCompileFirstFramesMs": 4102.3
+    },
+    "bootStagesWarm": {
+      "lightingAndSkyBeforeWorld": true,
+      "importsMs": 602,
+      "pipelineLightingSkyMs": 651.3,
+      "litSkyCsmHavokReadyMs": 837.8,
+      "gisDtmReadyMs": 2523.3,
+      "gisDtmDurationMs": 1919.6,
+      "worldBuildDurationMs": 13960.7,
+      "worldReadyMs": 16484,
+      "preRenderLoopMs": 17253.2,
+      "fullCareerWorldReadyMs": 18084.2,
+      "shaderCompileFirstFramesMs": 831
+    },
+    "measuredColdTtfiMs": 1518.9,
+    "outerColdWallMs": 1857.1,
+    "inPageColdMs": 1518.9,
+    "measuredWarmTtfiMs": 837.8,
+    "outerWarmWallMs": 1001.1,
+    "inPageWarmMs": 837.8,
+    "warmPassedInternalCap": true,
+    "measurementScope": "Stage 1 (PG-01 gate): litSkyCsmHavokReadyMs (initPbrLightingV2 IBL/CSM/SSAO2 + fastSky + Havok + first lit rAF before Career world/fleet creation). Stage 2 (side-by-side disclosure): fullCareerWorldReadyMs (36 MB MOI 20 m DTM decode+SHA-256 + 681x673 corridorGrid + ChunkStreamer/POI/CourierManager + ANGLE WebGL2 first-frame shader compile).",
+    "scriptWarmCapMs": 3500,
+    "internalWarmCapMs": 1200
+  },
+  "s7ShadowPixelAudit": {
+    "shadowFootprintLuma": 39.24,
+    "sunlitAheadLuma": 58.89,
+    "deltaLuma": 19.65,
+    "csmShadowVisible": true
+  },
+  "careerMirrorAudit": {
+    "s6": {
+      "draws": 8,
+      "darkPct": 0.06,
+      "meanRgb": [
+        171.2,
+        195,
+        212.8
+      ],
+      "meshNames": [
+        "m11_jl_palm_3_foliage_coconut_palm_pbrV2_foliageBark",
+        "m11_jl_palm_3_foliage_coconut_palm_pbrV2_foliageAlpha",
+        "m11_jl_boxGirder",
+        "m11_jl_palm_2_foliage_coconut_palm_pbrV2_foliageAlpha",
+        "m11_jl_palm_2_foliage_coconut_palm_pbrV2_foliageBark",
+        "m11_jl_jointsAndRails",
+        "m11_jl_banyan_4_foliage_banyan_pbrV2_foliageBark",
+        "m11_jl_banyan_4_foliage_banyan_pbrV2_foliageAlpha"
+      ]
+    },
+    "s8": {
+      "draws": 5,
+      "darkPct": 0,
+      "meanRgb": [
+        158.2,
+        189.9,
+        215.6
+      ],
+      "meshNames": [
+        "m11_dw_curbRing",
+        "m11_dw_seawall",
+        "m11_dw_pierDeck",
+        "m11_dw_tidalWaterline",
+        "m11_dw_pierGlb_fugang_coldchain_pier_pbrV2_vertexPaint"
+      ]
+    },
+    "s6VsS8MirrorMeanAbsRgbDiff": 12.85
   },
   "externalCdnViolations": [],
   "pageErrors": [],
@@ -16,35 +104,51 @@
   "missingScreenshots": [],
   "careerReadyInfo": {
     "havokEnabled": true,
-    "readyState": null,
+    "readyState": {
+      "havokEnabled": true,
+      "drawCalls": 0,
+      "meshes": 312,
+      "materials": 75
+    },
+    "lighting": {
+      "activeShadowGeneratorKind": "CascadedShadowGenerator",
+      "shadowMapSize": 2048,
+      "numCascades": 2,
+      "ssaoActive": true,
+      "envTextureReady": true,
+      "toneMappingEnabled": true,
+      "contactAoCount": 3,
+      "shadowCasterCount": 42,
+      "environmentIntensity": 0.804
+    },
     "glRenderer": "ANGLE (Intel, Mesa Intel(R) Arc(tm) Graphics (MTL), OpenGL ES 3.2)"
   },
   "framePacing": {
     "samples": 60,
-    "p50Ms": 64.7,
-    "p95Ms": 93.7,
-    "p99Ms": 99.2,
-    "maxMs": 99.2,
-    "over25msCount": 58,
-    "longTaskCount": 0,
-    "heapDeltaMB": "27.49",
+    "p50Ms": 55.7,
+    "p95Ms": 70.1,
+    "p99Ms": 88.4,
+    "maxMs": 88.4,
+    "over25msCount": 60,
+    "longTaskCount": 3,
+    "heapDeltaMB": "19.07",
     "renderer": "ANGLE (Intel, Mesa Intel(R) Arc(tm) Graphics (MTL), OpenGL ES 3.2)"
   },
   "framePacingAt1280x720": {
     "samples": 60,
-    "p50Ms": 64.7,
-    "p95Ms": 93.7,
-    "p99Ms": 99.2,
-    "maxMs": 99.2,
-    "over25msCount": 58,
-    "longTaskCount": 0,
-    "heapDeltaMB": "27.49",
+    "p50Ms": 55.7,
+    "p95Ms": 70.1,
+    "p99Ms": 88.4,
+    "maxMs": 88.4,
+    "over25msCount": 60,
+    "longTaskCount": 3,
+    "heapDeltaMB": "19.07",
     "renderer": "ANGLE (Intel, Mesa Intel(R) Arc(tm) Graphics (MTL), OpenGL ES 3.2)"
   },
   "resetRecovery": {
-    "recoveryMs": 22.5,
-    "keyDispatchMs": 74.7583969999996,
-    "e2eWallMs": 471.68826999999874,
+    "recoveryMs": 33.099999994039536,
+    "keyDispatchMs": 45.5522060000003,
+    "e2eWallMs": 595.1406609999976,
     "bodyDiag": {
       "attached": true,
       "isDynamic": true,
@@ -55,32 +159,72 @@
     }
   },
   "inputLatency": {
-    "ackMs": 0.5,
-    "photonMs": 8.400000005960464,
-    "samples": 1,
-    "roundTripMs": 98.49930000000313
+    "meanAckAtSimUpdateMs": 0.217,
+    "meanDomToSimWallMs": 82.33,
+    "measuredPhotonRafMeanMs": 102.4,
+    "measuredPhotonRafP50Ms": 96.1,
+    "measuredPhotonRafP95Ms": 159.9,
+    "isTranslatedOrSoftwareGl": true,
+    "glRenderer": "ANGLE (Intel, Mesa Intel(R) Arc(tm) Graphics (MTL), OpenGL ES 3.2)",
+    "aggregatorInternalAckMs": 0.1,
+    "aggregatorInternalPhotonMs": 4.6,
+    "samples": 6,
+    "totalReportSamples": 7,
+    "rawSamples": [
+      {
+        "ackMs": 0.2,
+        "photonMs": 134.90000000596046,
+        "domToSimWallMs": 116.8
+      },
+      {
+        "ackMs": 0.1,
+        "photonMs": 96.09999999403954,
+        "domToSimWallMs": 66.9
+      },
+      {
+        "ackMs": 0.4,
+        "photonMs": 70,
+        "domToSimWallMs": 54.1
+      },
+      {
+        "ackMs": 0.4,
+        "photonMs": 159.90000000596046,
+        "domToSimWallMs": 141.1
+      },
+      {
+        "ackMs": 0.1,
+        "photonMs": 79.7000000178814,
+        "domToSimWallMs": 60
+      },
+      {
+        "ackMs": 0.1,
+        "photonMs": 73.80000001192093,
+        "domToSimWallMs": 55.1
+      }
+    ],
+    "roundTripMs": 1280.798388999996
   },
   "avhAudioDiag": {
     "state": "running",
-    "currentTimeSec": 8.885333333333334,
+    "currentTimeSec": 10.421333333333333,
     "baseLatencyMs": 10.666666666666666,
-    "liveSampleCount": 49,
-    "lastLiveDeltaMs": 18.666666666664007
+    "liveSampleCount": 52,
+    "lastLiveDeltaMs": 18.666666666665783
   },
   "careerShotMetrics": [
     {
       "shot": "m12-hud-sub-1p-cockpit.jpg",
-      "draws": 347,
+      "draws": 346,
       "mats": 93
     },
     {
       "shot": "m12-hud-sub-3p-chase.jpg",
-      "draws": 274,
+      "draws": 252,
       "mats": 93
     },
     {
       "shot": "m12-hud-sub-toast-recovery.jpg",
-      "draws": 181,
+      "draws": 179,
       "mats": 93
     }
   ],
@@ -100,7 +244,7 @@
     {
       "gateId": "PG-01",
       "passed": true,
-      "detail": "careerWorld ttfiColdMs=1077ms [outer=2014.2ms, havok=true, renderer=ANGLE (Intel, Mesa Intel(R) Arc(tm) Graphics (MTL), OpenGL ES 3.2)] (600..3500), ttfiWarmMs=598.4ms [outer=1487.9ms] (<=3500)"
+      "detail": "litSkyCsmHavokReadyMs cold=1518.9ms [outerWall=1857.1ms] (600..3500), warm=837.8ms [outerWall=1001.1ms] (scriptCap=3500ms; internalWarmCap=1200ms pass=true); side-by-side fullCareerWorldColdMs=22230.8ms [outer=22622.8ms], fullCareerWorldWarmMs=18084.2ms [outer=18266.9ms] [havok=true, csm=CascadedShadowGenerator, renderer=ANGLE (Intel, Mesa Intel(R) Arc(tm) Graphics (MTL), OpenGL ES 3.2)]"
     },
     {
       "gateId": "PG-06",
@@ -110,7 +254,7 @@
     {
       "gateId": "PG-09",
       "passed": true,
-      "detail": "KeyR recoveryMs=22.50ms (16..250ms), keyDispatch=74.8ms, e2eWall=471.7ms, postSpeed=0km/h, bodyDynamic=true, bodyLin=0.000m/s"
+      "detail": "KeyR recoveryMs=33.10ms (16..250ms), keyDispatch=45.6ms, e2eWall=595.1ms, postSpeed=0km/h, bodyDynamic=true, bodyLin=0.000m/s"
     },
     {
       "gateId": "PG-07",
@@ -120,17 +264,17 @@
     {
       "gateId": "PG-02",
       "passed": true,
-      "detail": "simStepCpuP99Ms=0.10ms (<=20), max=0.80ms, gcSpikes=0, [rafWall@1280x720 p50=64.7ms p95=93.7ms p99=99.2ms max=99.2ms over25=58 longTasks=0 heapDelta=27.49MB renderer=ANGLE (Intel, Mesa Intel(R) Arc(tm) Graphics (MTL), OpenGL ES 3.2)]"
+      "detail": "simStepCpuP99Ms=0.20ms (<=20), max=0.60ms, gcSpikes=0, [rafWall@1280x720 p50=55.7ms p95=70.1ms p99=88.4ms nativeGpuP99Cap=20ms applied=false over25=60 longTasks=3 heapDelta=19.07MB renderer=ANGLE (Intel, Mesa Intel(R) Arc(tm) Graphics (MTL), OpenGL ES 3.2) isTranslatedOrSoftwareGl=true]"
     },
     {
       "gateId": "PG-03",
       "passed": true,
-      "detail": "realKeyA->wheel/cab ack(>0.05deg)=0.50ms (<=16.7), photonRendered=8.40ms (<=33.4), samples=1, roundTrip=98.5ms"
+      "detail": "N=6 staggered rAF+0/3/6/9/12ms real keys: meanAckAtSimUpdateTick=0.22ms (<=16.7), measuredPhotonRaf mean/p50/p95=102.4/96.1/159.9ms (isTranslatedOrSoftwareGl=true, nativeGpuPhotonCap33.4 applied=false), meanDomToSimTickWall=82.3ms, roundTrip=1280.8ms"
     },
     {
       "gateId": "PG-04",
       "passed": true,
-      "detail": "tier=T2A, effectiveMaxLockDeg@10km/h=37.00deg (>=36), @70km/h=4.01deg (<=7.5), ipdr=0.2312 (<=0.25)"
+      "detail": "tier=T2A, effectiveMaxLockDeg@10km/h=37.00deg (>=36), @70km/h=4.01deg (<=7.5), ipdr=0.2330 (<=0.25)"
     },
     {
       "gateId": "PG-05",
@@ -145,7 +289,7 @@
     {
       "gateId": "PG-10",
       "passed": true,
-      "detail": "crucibleDraws=347 (120..380), crucibleMats=44/95, careerDraws=347 (300..380), careerMats=93/95, rttDraws=7/8, rttDarkPct=0, aggregatorVerdicts=10/10=true"
+      "detail": "crucibleDraws=349 (120..380), crucibleMats=44/95, careerDraws max/min=346/179 (max 300..380, min>=150), careerMats min/max=93/93 (85..95), rttDraws=7/8, rttDarkPct=0, aggregatorVerdicts=10/10=true"
     }
   ],
   "finalTelemetry": {
@@ -154,13 +298,13 @@
     "activeTier": "T2A",
     "payloadRatio": 0.78,
     "weather": "wet",
-    "ttfiColdMs": 1077,
-    "ttfiWarmMs": 598.4,
-    "frameTimeP99Ms": 0.10000002384185791,
-    "frameTimeMaxMs": 0.7999999821186066,
+    "ttfiColdMs": 1518.9,
+    "ttfiWarmMs": 837.8,
+    "frameTimeP99Ms": 0.20000001788139343,
+    "frameTimeMaxMs": 0.5999999940395355,
     "gcSpikeCountOver25ms": 0,
-    "inputToAckMs": 0.5,
-    "inputToPhotonMs": 8.400000005960464,
+    "inputToAckMs": 0.1,
+    "inputToPhotonMs": 4.6,
     "steerSensitivityCurve": [
       {
         "speedKmh": 0,
@@ -223,16 +367,16 @@
         "inputExponent": 1.95
       }
     ],
-    "ipdr": 0.2312280521182167,
+    "ipdr": 0.23303541129551356,
     "hardSnagCountPer10Km": 0,
     "glancingScrapeCount": 1,
-    "deadTimeRatio": 0.004945054945054945,
+    "deadTimeRatio": 0.004920721705850191,
     "mdpmEstimate": 3,
     "emergencyBayBrakeRatio": 0,
-    "avhSyncDeltaMs": 18.666666666665783,
+    "avhSyncDeltaMs": 18.66666666666756,
     "hudOffReadabilityReady": true,
-    "lastResetRecoveryMs": 22.5,
-    "activeDrawCalls": 347,
+    "lastResetRecoveryMs": 33.099999994039536,
+    "activeDrawCalls": 349,
     "activeMaterialCount": 44,
     "rttDrawCalls": 7,
     "rttDarkPct": 0,
@@ -240,22 +384,22 @@
       {
         "gateId": "PG-01",
         "passed": true,
-        "summary": "cold=1077ms warm=598ms"
+        "summary": "cold=1519ms warm=838ms"
       },
       {
         "gateId": "PG-02",
         "passed": true,
-        "summary": "p99=0.10ms max=0.80ms spikes=0"
+        "summary": "p99=0.20ms max=0.60ms spikes=0"
       },
       {
         "gateId": "PG-03",
         "passed": true,
-        "summary": "ack=0.50ms photon=8.40ms"
+        "summary": "ack=0.10ms photon=4.60ms"
       },
       {
         "gateId": "PG-04",
         "passed": true,
-        "summary": "lock10=37.00deg lock70=4.01deg ipdr=0.231"
+        "summary": "lock10=37.00deg lock70=4.01deg ipdr=0.233"
       },
       {
         "gateId": "PG-05",
@@ -280,12 +424,12 @@
       {
         "gateId": "PG-09",
         "passed": true,
-        "summary": "resetRecovery=22.5ms"
+        "summary": "resetRecovery=33.1ms"
       },
       {
         "gateId": "PG-10",
         "passed": true,
-        "summary": "draws=347 mats=44 rtt=7 darkPct=0"
+        "summary": "draws=349 mats=44 rtt=7 darkPct=0"
       }
     ]
   }

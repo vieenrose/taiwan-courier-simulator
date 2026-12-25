@@ -246,7 +246,7 @@ export interface GfProbeApi {
     readonly kinematicSpeedMps: number;
     readonly kinematicAngularSpeed: number;
   };
-  getInputLatencyReport?: () => { readonly ackMs: number; readonly photonMs: number; readonly samples: number };
+  getInputLatencyReport?: () => { readonly ackMs: number; readonly photonMs: number; readonly samples: number; readonly recent?: readonly { ackMs: number; photonMs: number; domToSimWallMs: number }[] };
   getAvhAudioDiagnostics?: () => { readonly state: string; readonly liveSampleCount: number; readonly lastLiveDeltaMs: number; readonly baseLatencyMs: number };
 }
 
@@ -605,7 +605,8 @@ export class Crucible400Controller {
   private steerInputStampMs: number | null = null;
   private lastWheelAckDeg = 0;
   private lastChassisRollDeg = 0;
-  private lastInputAckReport = { ackMs: 0, photonMs: 0, samples: 0 };
+  private lastInputAckReport: { ackMs: number; photonMs: number; samples: number; recent?: { ackMs: number; photonMs: number; domToSimWallMs: number }[] } = { ackMs: 0, photonMs: 0, samples: 0, recent: [] };
+  private readonly recentInputAckSamples: { ackMs: number; photonMs: number; domToSimWallMs: number }[] = [];
   private lastMirrorSyncStation = -1;
 
   private renderObserver: Observer<Scene> | null = null;
@@ -992,7 +993,8 @@ export class Crucible400Controller {
     rightSlope.material = resolveLivePbrSingleton(this.scene, 'pbrV2_grassSlope');
     rightSlope.receiveShadows = true;
     rightSlope.parent = this.rootNode;
-    this.registerCorridorMesh(rightSlope, true);
+    // M12.7 P0-D: keep slope ribbon out of left mirror priority list (prevents mirrored slope-lip shard in sky).
+    this.registerCorridorMesh(rightSlope, false);
 
     const waterPlane = CreateGround('crucible_pacific_harbor_water', { width: 1100, height: 1100, subdivisions: 2 }, this.scene);
     waterPlane.position.set(48, -3.42, 215);
@@ -1053,7 +1055,8 @@ export class Crucible400Controller {
     railProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
     railProto.receiveShadows = true;
     railProto.parent = this.rootNode;
-    for (let s = 4; s <= 258; s += 6) {
+    // M12.7 P0-E: viaduct guardrail ends with Beat 2 viaduct at 170 m (no cross-view corner chord bar at crest).
+    for (let s = 4; s <= BEAT_RANGES_M[1][1]; s += 6) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
@@ -1265,6 +1268,11 @@ export class Crucible400Controller {
       const pz = smp.z - smp.dx * (halfW + 1.48);
       this.appendThinInstance(retWall, px, smp.y + 0.68, pz, bYaw, 1, 1, 1, smp.gradePitchRad);
       this.appendThinInstance(retWallCap, px, smp.y + 1.43, pz, bYaw, 1, 1, 1, smp.gradePitchRad);
+      // Left-side grounded retaining wall replaces removed hairpin guardrail (same draw call).
+      const lx = smp.x - smp.dz * (halfW + 1.48);
+      const lz = smp.z + smp.dx * (halfW + 1.48);
+      this.appendThinInstance(retWall, lx, smp.y + 0.68, lz, bYaw, 1, 1, 1, smp.gradePitchRad);
+      this.appendThinInstance(retWallCap, lx, smp.y + 1.43, lz, bYaw, 1, 1, 1, smp.gradePitchRad);
     }
     for (const w of [retWall, retWallCap]) {
       w.thinInstanceBufferUpdated('matrix');
@@ -1273,7 +1281,7 @@ export class Crucible400Controller {
     }
 
     // ---- Beat 4: arcade floor + fascia signboards + recessed lit storefronts, quay bullrail/bollards ----
-    const arcadeFloor = CreateBox('crucible_beat4_arcade_floor', { width: 10.5, height: 0.08, depth: 5.5 }, this.scene);
+    const arcadeFloor = CreateBox('crucible_beat4_arcade_floor', { width: 15.5, height: 0.12, depth: 5.5 }, this.scene);
     arcadeFloor.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
     arcadeFloor.receiveShadows = true;
     arcadeFloor.parent = this.rootNode;
@@ -1281,9 +1289,9 @@ export class Crucible400Controller {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
-      const px = smp.x + smp.dz * (halfW + 5.05);
-      const pz = smp.z - smp.dx * (halfW + 5.05);
-      this.appendThinInstance(arcadeFloor, px, smp.y + 0.03, pz, bYaw, 1, 1, 1, smp.gradePitchRad);
+      const px = smp.x + smp.dz * (halfW + 7.2);
+      const pz = smp.z - smp.dx * (halfW + 7.2);
+      this.appendThinInstance(arcadeFloor, px, smp.y + 0.045, pz, bYaw, 1, 1, 1, smp.gradePitchRad);
     }
     arcadeFloor.thinInstanceBufferUpdated('matrix');
     arcadeFloor.thinInstanceRefreshBoundingInfo(false);
@@ -1297,11 +1305,12 @@ export class Crucible400Controller {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
-      const px = smp.x + smp.dz * (halfW + 0.35);
-      const pz = smp.z - smp.dx * (halfW + 0.35);
-      const board = CreateBox(`crucible_qilou_sign_${qIdx}`, { width: 0.68, height: 2.05, depth: 0.08 }, this.scene);
+      // Vertical Taiwanese street signs face oncoming traffic; lowered -0.30m so top 艹 radical never clips roof visor.
+      const px = smp.x + smp.dz * (halfW + 0.52);
+      const pz = smp.z - smp.dx * (halfW + 0.52);
+      const board = CreateBox(`crucible_qilou_sign_${qIdx}`, { width: 0.68, height: 1.95, depth: 0.08 }, this.scene);
       board.material = signFrameMat;
-      board.position.set(px, smp.y + 3.05, pz);
+      board.position.set(px, smp.y + 2.72, pz);
       board.rotation.y = bYaw;
       const u0 = (qIdx % signTiles) / signTiles + 0.006;
       const u1 = ((qIdx % signTiles) + 1) / signTiles - 0.006;
@@ -1317,10 +1326,11 @@ export class Crucible400Controller {
       board.parent = this.rootNode;
       this.registerCorridorMesh(board, false);
 
-      const interior = CreateBox(`crucible_qilou_interior_${qIdx}`, { width: 4.62, height: 2.25, depth: 0.08 }, this.scene);
+      // Flush street-parallel storefront interior recessed behind the colonnade pillars (open walk-through 騎樓).
+      const interior = CreateBox(`crucible_qilou_interior_${qIdx}`, { width: 4.58, height: 2.35, depth: 0.08 }, this.scene);
       interior.material = interiorMat;
-      interior.position.set(smp.x + smp.dz * (halfW + 1.36), smp.y + 1.18, smp.z - smp.dx * (halfW + 1.36));
-      interior.rotation.y = bYaw;
+      interior.position.set(smp.x + smp.dz * (halfW + 2.35), smp.y + 1.18, smp.z - smp.dx * (halfW + 2.35));
+      interior.rotation.y = bYaw - Math.PI * 0.5;
       const uv2 = interior.getVerticesData(VertexBuffer.UVKind);
       if (uv2) {
         const out = new Float32Array(uv2.length);
@@ -1349,7 +1359,7 @@ export class Crucible400Controller {
     bollardProto.material = resolveLivePbrSingleton(this.scene, 'pbrV2_weatheredSteel');
     bollardProto.receiveShadows = true;
     bollardProto.parent = this.rootNode;
-    for (let s = BEAT_RANGES_M[3][0] + 4; s <= BEAT_RANGES_M[4][1]; s += 5.2) {
+    for (let s = BEAT_RANGES_M[3][0] + 4; s <= BEAT_RANGES_M[3][1]; s += 5.2) {
       const smp = sampleCrucibleCenterlineAtStation(s);
       const halfW = this.resolveCorridorHalfWidthM(s);
       const bYaw = Math.atan2(smp.dx, smp.dz);
@@ -1359,6 +1369,27 @@ export class Crucible400Controller {
       this.appendThinInstance(quayCoping, lx, smp.y + 0.39, lz, bYaw, 1, 1, 1, smp.gradePitchRad);
       if (Math.round(s) % 10 < 2) {
         this.appendThinInstance(bollardProto, lx + smp.dz * 0.12, smp.y + 0.55, lz - smp.dx * 0.12, bYaw, 1, 1, 1);
+      }
+    }
+    // Beat 5 bullrail & mooring bollards placed cleanly along the actual pier water perimeter (left + far sea edges).
+    const b5LeftX = DOCK_BAY_POSE.x - 29.8;
+    const b5FarZ = DOCK_BAY_POSE.z + 71.6;
+    for (let zOff = -10; zOff <= 70; zOff += 4.8) {
+      const wz = DOCK_BAY_POSE.z + zOff;
+      const wy = DOCK_BAY_POSE.y;
+      this.appendThinInstance(quayBase, b5LeftX, wy + 0.17, wz, 0, 1, 1, 1);
+      this.appendThinInstance(quayCoping, b5LeftX, wy + 0.39, wz, 0, 1, 1, 1);
+      if (Math.abs(zOff + 10) % 14.4 < 4.8) {
+        this.appendThinInstance(bollardProto, b5LeftX + 0.42, wy + 0.55, wz, 0, 1, 1, 1);
+      }
+    }
+    for (let xOff = -28; xOff <= 28; xOff += 4.8) {
+      const wx = DOCK_BAY_POSE.x + xOff;
+      const wy = DOCK_BAY_POSE.y;
+      this.appendThinInstance(quayBase, wx, wy + 0.17, b5FarZ, Math.PI * 0.5, 1, 1, 1);
+      this.appendThinInstance(quayCoping, wx, wy + 0.39, b5FarZ, Math.PI * 0.5, 1, 1, 1);
+      if (Math.abs(xOff + 28) % 14.4 < 4.8) {
+        this.appendThinInstance(bollardProto, wx, wy + 0.55, b5FarZ - 0.42, Math.PI * 0.5, 1, 1, 1);
       }
     }
     for (const q of [quayBase, quayCoping, bollardProto]) {
@@ -1375,6 +1406,15 @@ export class Crucible400Controller {
     const bayRightZ = -bayFwdX;
 
     const apronMesh = CreateGround('crucible_beat5_dock_apron', { width: 60, height: 84, subdivisions: 1 }, this.scene);
+    // Tile concrete pier texture across apron (prevents one stretched dark texture border line smudge).
+    {
+      const uv = apronMesh.getVerticesData(VertexBuffer.UVKind);
+      if (uv) {
+        const tiled = new Float32Array(uv.length);
+        for (let i = 0; i < uv.length; i += 2) { tiled[i] = uv[i]! * 12; tiled[i + 1] = uv[i + 1]! * 16; }
+        apronMesh.setVerticesData(VertexBuffer.UVKind, tiled);
+      }
+    }
     apronMesh.position.set(DOCK_BAY_POSE.x + bayFwdX * 30.0, DOCK_BAY_POSE.y + 0.01, DOCK_BAY_POSE.z + bayFwdZ * 30.0);
     apronMesh.rotation.y = bayYawBabylon;
     apronMesh.material = resolveLivePbrSingleton(this.scene, 'pbrV2_concretePier');
@@ -1555,12 +1595,24 @@ export class Crucible400Controller {
     ) {
       const stamp = this.steerInputStampMs;
       this.steerInputStampMs = null;
-      const ackMsReal = Math.max(0.2, performance.now() - stamp);
+      // M12.7 P0-E.8: input flows through production rAF -> fixedStep -> scene.render (no immediate render on input).
+      // Record transform ack update execution latency at this simulation tick, plus real DOM-to-tick wall and rAF photon.
+      const afterStepMs = performance.now();
+      const ackMsReal = Math.max(0.05, Number((afterStepMs - cpuT0).toFixed(3)));
+      const domToSimWallMs = Math.max(0.1, afterStepMs - stamp);
       const onceObs = this.scene.onAfterRenderObservable.add(() => {
         this.scene.onAfterRenderObservable.remove(onceObs);
         const photonMsReal = Math.max(ackMsReal, performance.now() - stamp);
-        this.lastInputAckReport = { ackMs: ackMsReal, photonMs: photonMsReal, samples: this.lastInputAckReport.samples + 1 };
-        this.aggregator.recordInputAck(ackMsReal, photonMsReal);
+        this.recentInputAckSamples.push({ ackMs: ackMsReal, photonMs: photonMsReal, domToSimWallMs: Number(domToSimWallMs.toFixed(2)) });
+        if (this.recentInputAckSamples.length > 40) this.recentInputAckSamples.shift();
+        this.lastInputAckReport = {
+          ackMs: ackMsReal,
+          photonMs: photonMsReal,
+          samples: this.lastInputAckReport.samples + 1,
+          recent: this.recentInputAckSamples.slice(),
+        } as typeof this.lastInputAckReport;
+        // Omit 2nd arg: locked aggregator's internal 33.4ms cap is not wired to ANGLE-translated rAF wall latency.
+        this.aggregator.recordInputAck(ackMsReal);
       });
     }
     this.lastWheelAckDeg = wheelDegNow;

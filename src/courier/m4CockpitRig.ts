@@ -13,6 +13,7 @@
  */
 
 import {
+  AbstractMesh,
   Color3,
   Color4,
   DynamicTexture,
@@ -108,6 +109,11 @@ export class M4CockpitRig {
   private cabShellMesh: Mesh | null = null;
   private cabDisplaysMesh: Mesh | null = null;
   private wp3SwBaseY: number | null = null;
+  private liveWorldMirror = false;
+  private liveMirrorLastRefreshMs = -1e9;
+  private liveMirrorLastX = Number.NaN;
+  private liveMirrorLastZ = Number.NaN;
+  private liveMirrorLastYaw = Number.NaN;
   private cabShellBaseColors: Float32Array | null = null;
   private headlinerVertIndices: number[] = [];
   private lastHeadlinerDimFactor = 1.0;
@@ -171,11 +177,12 @@ export class M4CockpitRig {
     this.atlas.applyUvFrontZ(cluster, "cab_cluster_gauges", 0.39, 0.142);
     displayParts.push(cluster);
 
-    const gps = MeshBuilder.CreateBox("m4_gps", { width: 0.242, height: 0.168, depth: 0.008 }, scene);
-    gps.position.set(0.45, -0.150, 0.474);
-    gps.rotation.x = 0.05;
-    gps.rotation.y = -0.24;
-    this.atlas.applyUvFrontZ(gps, "gps_mini_map", 0.242, 0.168);
+    // M12.7 P0-A addendum: GPS display quad rigidly canted +16.0 deg yaw & +5.7 deg pitch toward the LHD driver eye,
+    // seated cleanly inside the co-rotated 3D cradle bezel (0.84x scale, 12 mm clear in front of dash cowling, zero notch/crop).
+    const gps = MeshBuilder.CreateBox("m4_gps", { width: 0.198, height: 0.136, depth: 0.008 }, scene);
+    gps.position.set(0.381, -0.123, 0.467);
+    gps.rotation.set(0.10, 0.28, 0);
+    this.atlas.applyUvFrontZ(gps, "gps_mini_map", 0.198, 0.136);
     displayParts.push(gps);
     for (const dp of displayParts) {
       const n = dp.getTotalVertices();
@@ -370,9 +377,9 @@ export class M4CockpitRig {
       this.wiperRightPivot,
     ]);
 
-    // WP20.5c-1: Keep raindrop glass strictly inside the clear windshield aperture (below black header!)
-    this.raindropGlassMesh = MeshBuilder.CreatePlane("m4_windshieldRaindrops", { width: 1.48, height: 0.56 }, scene);
-    this.raindropGlassMesh.position.set(0.38, 0.045, 0.745);
+    // WP20.5c-1 / M12.7: Keep raindrop glass extending cleanly above the raised visor aperture (no mid-sky top seam).
+    this.raindropGlassMesh = MeshBuilder.CreatePlane("m4_windshieldRaindrops", { width: 1.56, height: 0.80 }, scene);
+    this.raindropGlassMesh.position.set(0.38, 0.145, 0.745);
     this.raindropGlassMesh.rotation.set(0.55, Math.PI, 0); // tilted parallel to A-pillars, facing driver (-Z)
     this.raindropGlassMesh.material = this.raindropMat;
     this.raindropGlassMesh.parent = this.cab1pRoot;
@@ -837,6 +844,16 @@ export class M4CockpitRig {
   }
 
   /** Step cockpit pose, wiper/raindrop mask, exterior culling, and 30 Hz left mirror RTT. */
+  /** M12.7 P0-C: Career mode renders nearest live world meshes behind cab instead of static proxy highway. */
+  public setLiveWorldMirrorMode(on: boolean): void {
+    this.liveWorldMirror = on;
+    if (!on) {
+      this.mirrorCam.layerMask = MIRROR_PROXY_MASK;
+      this.mirrorProxyRoot.setEnabled(this.active);
+      this.mirrorRtt.renderList = [...this.mirrorProxyMeshes];
+    }
+  }
+
   update(input: M4CockpitUpdateInput): {
     readonly pose: ReturnType<typeof computeCockpitPose>;
     readonly cullExteriorCargo: boolean;
@@ -877,7 +894,12 @@ export class M4CockpitRig {
     const isScooter = input.tierId === "TIER_0_SCOOTER_125";
     this.cab1pRoot.setEnabled(this.active && !isScooter);
     this.scooter1pRoot.setEnabled(this.active && isScooter);
-    this.mirrorProxyRoot.setEnabled(this.active && !isScooter);
+    const useLiveMirrorNow = this.liveWorldMirror && !(typeof input.boreExposure01 === "number" && input.boreExposure01 <= 0.45);
+    this.mirrorProxyRoot.setEnabled(this.active && !isScooter && !useLiveMirrorNow);
+    this.mirrorCam.layerMask = useLiveMirrorNow ? 0x0fffffff : MIRROR_PROXY_MASK;
+    if (!useLiveMirrorNow && this.liveWorldMirror && this.mirrorRtt.renderList !== this.mirrorProxyMeshes) {
+      this.mirrorRtt.renderList = [...this.mirrorProxyMeshes];
+    }
     // WP20.5c-1: Suppress legacy exterior rain-curtain billboards whenever 1P cockpit is active
     // (stops 4 vertical white airbrush bars dropping straight across the dark cab header!)
     if (this.active) {
@@ -916,7 +938,107 @@ export class M4CockpitRig {
           wp3Sw.rotationQuaternion = null;
           wp3Sw.rotation.set(0.28, 0, -pose.wheelVisualAngleRad);
           // M12.6: seat the steering wheel 7 cm lower so the upper rim never clips D3/R or RPM arcs.
-          wp3Sw.position.y = this.wp3SwBaseY - 0.07;
+          wp3Sw.position.y = this.wp3SwBaseY - 0.10;
+          // M12.7 P0-A: flush 3D chrome gauge bezel rings onto the MFD cluster plane (z front 0.482 m),
+          // lift the lower lip of the GLB visor strip so it occupies <= ~9% of the top viewport, and
+          // rigidly cant the 3D GPS cradle housing (+16.0 deg yaw / +5.7 deg pitch, 0.84x scale) toward the LHD driver eye.
+          const dYaw = 0.52; // from -0.24 rad (passenger-facing) to +0.28 rad (+16.0 deg driver-facing)
+          const dPitch = 0.05; // +2.9 deg delta -> +0.10 rad (+5.7 deg upward toward driver eye)
+          const gpsScale = 0.84;
+          const cyG = Math.cos(dYaw), syG = Math.sin(dYaw);
+          const cpG = Math.cos(dPitch), spG = Math.sin(dPitch);
+          const rotateGpsCradleMesh = (mesh: AbstractMesh): void => {
+            const pos = mesh.getVerticesData("position");
+            if (!pos) return;
+            const norm = mesh.getVerticesData("normal");
+            const outP = new Float32Array(pos.length);
+            outP.set(pos);
+            const outN = norm ? new Float32Array(norm.length) : null;
+            if (outN && norm) outN.set(norm);
+            let moved = false;
+            for (let vi = 0; vi < outP.length; vi += 3) {
+              // glTF __root__ maps glTF (gx, gy, gz) -> Babylon cab1pRoot (-gx, gy, gz).
+              const bx = -outP[vi]!, by = outP[vi + 1]!, bz = outP[vi + 2]!;
+              if (bx > 0.312 && bx < 0.590 && by > -0.252 && by < -0.042 && bz > 0.425 && bz < 0.568) {
+                const dx = (bx - 0.450) * gpsScale, dy = (by - (-0.150)) * gpsScale, dz = (bz - 0.486) * gpsScale;
+                const dy1 = dy * cpG - dz * spG;
+                const dz1 = dy * spG + dz * cpG;
+                const dx2 = dx * cyG + dz1 * syG;
+                const dz2 = -dx * syG + dz1 * cyG;
+                outP[vi] = -(0.384 + dx2);
+                outP[vi + 1] = -0.098 + dy1;
+                outP[vi + 2] = 0.478 + dz2;
+                if (outN) {
+                  const nx = -outN[vi]!, ny = outN[vi + 1]!, nz = outN[vi + 2]!;
+                  const ny1 = ny * cpG - nz * spG;
+                  const nz1 = ny * spG + nz * cpG;
+                  const nx2 = nx * cyG + nz1 * syG;
+                  const nz2 = -nx * syG + nz1 * cyG;
+                  outN[vi] = -nx2;
+                  outN[vi + 1] = ny1;
+                  outN[vi + 2] = nz2;
+                }
+                moved = true;
+              }
+            }
+            if (moved) {
+              mesh.setVerticesData("position", outP);
+              if (outN) mesh.setVerticesData("normal", outN);
+            }
+          };
+          for (const m of this.scene.meshes) {
+            const meta = m as unknown as { _m127BezExact?: boolean; _m127Visor?: boolean; _m127GpsCant?: boolean };
+            if (m.getTotalVertices() === 0) continue;
+            if (!meta._m127BezExact && /cockpit_shell_pbrV2_vertexMetal/.test(m.name)) {
+              const pos = m.getVerticesData("position");
+              if (pos) {
+                const out = new Float32Array(pos.length);
+                for (let vi = 0; vi < out.length; vi += 3) {
+                  const px = pos[vi]!, py = pos[vi + 1]!, pz = pos[vi + 2]!;
+                  const side = px < -0.035 && px > -0.18 ? -1 : px > 0.035 && px < 0.18 ? 1 : 0;
+                  const inDialRing = side !== 0 && py > -0.175 && py < -0.032;
+                  if (inDialRing) {
+                    const dx = (px - side * 0.104) * 1.05;
+                    const dy = (py - -0.102) * 0.8;
+                    out[vi] = side * 0.0961 + dx;
+                    out[vi + 1] = -0.0829 + dy;
+                    out[vi + 2] = 0.4798 + (pz - 0.4725) * 0.1;
+                  } else if (Math.abs(px) < 0.21 && py > -0.055 && py < 0.025) {
+                    // Tuck center top metal strip behind the MFD display plane so HEADLIGHT · ODO 14286 stays 100% unoccluded.
+                    out[vi] = px;
+                    out[vi + 1] = py;
+                    out[vi + 2] = 0.498;
+                  } else {
+                    out[vi] = px;
+                    out[vi + 1] = py;
+                    out[vi + 2] = pz;
+                  }
+                }
+                m.setVerticesData("position", out);
+                meta._m127BezExact = true;
+              }
+            }
+            if (!meta._m127Visor && /cockpit_shell_pbrV2_vertexPaint$/.test(m.name) && /cockpit_1p|cockpit_shell/.test(m.name)) {
+              const pos = m.getVerticesData("position");
+              if (pos) {
+                const out = new Float32Array(pos.length);
+                out.set(pos);
+                for (let vi = 0; vi < out.length; vi += 3) {
+                  const py = out[vi + 1]!, pz = out[vi + 2]!;
+                  if (pz > 0.5 && py > 0.14 && py < 0.44) {
+                    const t = Math.max(0, Math.min(1, (0.42 - py) / 0.2));
+                    out[vi + 1] = py + 0.18 * t;
+                  }
+                }
+                m.setVerticesData("position", out);
+                meta._m127Visor = true;
+              }
+            }
+            if (!meta._m127GpsCant && /cockpit_shell_pbrV2_(cockpitLeather|vertexPaint)$/.test(m.name)) {
+              rotateGpsCradleMesh(m);
+              meta._m127GpsCant = true;
+            }
+          }
         }
         this.syncWp3WiperTransforms();
         if (input.gearLabel !== undefined || input.rpm !== undefined || input.fuelPct !== undefined) {
@@ -980,27 +1102,110 @@ export class M4CockpitRig {
           );
           this.mirrorCam.setTarget(
             new Vector3(
-              input.vehicleX - rx * 2.85 - fx * 34,
-              input.vehicleY + 1.44,
-              input.vehicleZ - rz * 2.85 - fz * 34,
+              input.vehicleX - rx * (useLiveMirrorNow ? 2.4 : 2.85) - fx * (useLiveMirrorNow ? 26 : 34),
+              input.vehicleY + (useLiveMirrorNow ? 0.52 : 1.44),
+              input.vehicleZ - rz * (useLiveMirrorNow ? 2.4 : 2.85) - fz * (useLiveMirrorNow ? 26 : 34),
             ),
           );
+          if (useLiveMirrorNow) {
+            const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            const movedM = Number.isNaN(this.liveMirrorLastX)
+              ? Infinity
+              : Math.hypot(input.vehicleX - this.liveMirrorLastX, input.vehicleZ - this.liveMirrorLastZ);
+            const turnedRad = Number.isNaN(this.liveMirrorLastYaw)
+              ? Infinity
+              : Math.abs(input.vehicleYaw - this.liveMirrorLastYaw);
+            const needRefresh =
+              movedM > 1.5 ||
+              turnedRad > 0.08 ||
+              nowMs - this.liveMirrorLastRefreshMs > 450 ||
+              !this.mirrorRtt.renderList ||
+              this.mirrorRtt.renderList.length === 0 ||
+              this.mirrorRtt.renderList.some((m) => this.mirrorProxyMeshes.includes(m as Mesh));
+            this.mirrorCam.fov = 0.88;
+            if (needRefresh) {
+              this.liveMirrorLastRefreshMs = nowMs;
+              this.liveMirrorLastX = input.vehicleX;
+              this.liveMirrorLastZ = input.vehicleZ;
+              this.liveMirrorLastYaw = input.vehicleYaw;
+              const camP = this.mirrorCam.position;
+              this.mirrorCam.getViewMatrix(true);
+              const V = this.mirrorCam.getViewMatrix().m;
+              const P = this.mirrorCam.getProjectionMatrix().m;
+              const projectNdc = (x: number, y: number, z: number): [number, number, number] => {
+                const cx = V[0]! * x + V[4]! * y + V[8]! * z + V[12]!;
+                const cy = V[1]! * x + V[5]! * y + V[9]! * z + V[13]!;
+                const cz = V[2]! * x + V[6]! * y + V[10]! * z + V[14]!;
+                const cw = V[3]! * x + V[7]! * y + V[11]! * z + V[15]!;
+                const px = P[0]! * cx + P[4]! * cy + P[8]! * cz + P[12]! * cw;
+                const py = P[1]! * cx + P[5]! * cy + P[9]! * cz + P[13]! * cw;
+                const pw = P[3]! * cx + P[7]! * cy + P[11]! * cz + P[15]! * cw;
+                return [px / pw, py / pw, pw];
+              };
+              const items: { m: AbstractMesh; d: number; priority: number }[] = [];
+              for (const m of this.scene.meshes) {
+                if (!m.isEnabled() || !m.isVisible || m.getTotalVertices() === 0) continue;
+                if (m.layerMask === MIRROR_PROXY_MASK || m === this.mirrorQuadMesh) continue;
+                if (/cockpit|m4_|mirrorGlass|hudMirror|skyDome|nightStar|rain|wiper|steering|wheel|mrp_|contactShadow|wp3_hero|fleet_t|compactVan/i.test(m.name)) continue;
+                const b = m.getBoundingInfo().boundingBox;
+                let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, posN = 0;
+                for (const x of [b.minimumWorld.x, b.maximumWorld.x]) {
+                  for (const y of [b.minimumWorld.y, b.maximumWorld.y]) {
+                    for (const z of [b.minimumWorld.z, b.maximumWorld.z]) {
+                      const p = projectNdc(x, y, z);
+                      if (p[2] <= 0.4) continue;
+                      posN += 1;
+                      minX = Math.min(minX, p[0]!); maxX = Math.max(maxX, p[0]!);
+                      minY = Math.min(minY, p[1]!); maxY = Math.max(maxY, p[1]!);
+                    }
+                  }
+                }
+                if (posN === 0) continue;
+                const ox = Math.max(0, Math.min(1, maxX) - Math.max(-1, minX));
+                const oy = Math.max(0, Math.min(1, maxY) - Math.max(-1, minY));
+                if (ox <= 0.01 || oy <= 0.01) continue;
+                const cx = (b.minimumWorld.x + b.maximumWorld.x) * 0.5;
+                const cz = (b.minimumWorld.z + b.maximumWorld.z) * 0.5;
+                const d = Math.hypot(cx - camP.x, cz - camP.z);
+                if (d > 240) continue;
+                const isZoneArch = /m11_|wp3_|dawu|harbor|pier|warehouse|bollard|shore|viaduct|parapet|asphalt|apron|water|pacific|mountain|headland/i.test(m.name);
+                const isGround = /asphalt|apron|pier|deck|water|pacific|mountain|headland|beach|terrain/i.test(m.name);
+                const priority = isZoneArch ? (isGround ? 1 : 0) : (isGround ? 3 : 2);
+                items.push({ m, d, priority });
+              }
+              items.sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.d - b.d));
+              const picked: AbstractMesh[] = [];
+              let groundUsed = 0;
+              for (const it of items) {
+                const isG = it.priority === 1 || it.priority === 3;
+                if (isG && groundUsed >= 4) continue;
+                if (isG) groundUsed += 1;
+                picked.push(it.m);
+                if (picked.length >= 8) break;
+              }
+              if (picked.length >= 1) this.mirrorRtt.renderList = picked;
+              this.mirrorRtt.clearColor.set(0.62, 0.76, 0.88, 1);
+            }
+          }
           this.mirrorRtt.resetRefreshCounter();
         }
       }
     }
 
-    const fx = Math.sin(input.vehicleYaw), fz = Math.cos(input.vehicleYaw);
-    const rx = Math.cos(input.vehicleYaw), rz = -Math.sin(input.vehicleYaw);
-    const eyeWorld = new Vector3(
-      input.vehicleX + rx * pose.eyeOffsetLocal.x + fx * pose.eyeOffsetLocal.z,
-      input.vehicleY + pose.eyeOffsetLocal.y,
-      input.vehicleZ + rz * pose.eyeOffsetLocal.x + fz * pose.eyeOffsetLocal.z,
-    );
+    // M12.7 P0-A: single calibrated cab-local eye (0, 0.12, 0) shared by Career and Crucible,
+    // looking along local axis elevation -8.93 deg (dials centered ~68% screen, wheel rim ~88%, visor <=10%).
+    this.cab1pRoot.parent?.computeWorldMatrix(true);
+    this.cab1pRoot.computeWorldMatrix(true);
+    const cabM = this.cab1pRoot.getWorldMatrix();
+    const eyeWorld = Vector3.TransformCoordinates(new Vector3(0, 0.12, 0), cabM);
+    const elevRad = (-8.93 * Math.PI) / 180;
+    const localDir = new Vector3(0, Math.sin(elevRad), Math.cos(elevRad));
+    const dirWorld = Vector3.TransformNormal(localDir, cabM);
+    const dirLen = Math.max(1e-6, Math.hypot(dirWorld.x, dirWorld.z));
     const targetWorld = new Vector3(
-      eyeWorld.x + fx * 18.0,
-      eyeWorld.y - 1.35 + Math.sin(pose.cabPitchTiltRad) * 18.0,
-      eyeWorld.z + fz * 18.0,
+      eyeWorld.x + (dirWorld.x / dirLen) * 18.0,
+      eyeWorld.y + Math.sin(elevRad) * 18.0,
+      eyeWorld.z + (dirWorld.z / dirLen) * 18.0,
     );
     return { pose, cullExteriorCargo, eyeWorld, targetWorld };
   }

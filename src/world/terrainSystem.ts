@@ -132,13 +132,9 @@ function createCoastalCobbleTexture(scene: Scene): DynamicTexture {
       for (const oy of [-S, 0, S]) {
         const px = cx + ox, py = cy + oy;
         if (px + rx < 0 || px - rx > S || py + ry < 0 || py - ry > S) continue;
-        ctx.save();
-        ctx.translate(px, py);
-        ctx.rotate(ang);
         ctx.beginPath();
-        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.ellipse(px, py, rx, ry, ang, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
       }
     }
   };
@@ -196,9 +192,13 @@ function createRockNormalTexture(scene: Scene, name: string, seed: number, strat
     const rad = strata ? 6 + r() * 30 : 1.5 + r() * 5;
     const v = 70 + Math.round(r() * 115);
     hctx.fillStyle = `rgba(${v},${v},${v},${strata ? 0.30 : 0.55})`;
+    const ry = rad * (0.45 + r() * 0.5);
+    const ang = r() * Math.PI;
     wrapped((ox, oy) => {
+      const px = cx + ox, py = cy + oy;
+      if (px + rad < 0 || px - rad > S || py + rad < 0 || py - rad > S) return;
       hctx.beginPath();
-      hctx.ellipse(cx + ox, cy + oy, rad, rad * (0.45 + r() * 0.5), r() * Math.PI, 0, Math.PI * 2);
+      hctx.ellipse(px, py, rad, ry, ang, 0, Math.PI * 2);
       hctx.fill();
     });
   }

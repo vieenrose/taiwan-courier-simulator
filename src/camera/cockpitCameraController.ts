@@ -33,7 +33,7 @@ export type CameraViewMode = '1p_cockpit' | '3p_chase';
 export const LEFT_MIRROR_MAX_RTT_DRAWS = 8;
 const DEG_TO_RAD = Math.PI / 180;
 /** M12.6: Raises the neutral 1P sightline so the steering-wheel rim never clips D3/R or gauge arcs. */
-const NEUTRAL_1P_BASE_PITCH_RAD = 1.8 * DEG_TO_RAD;
+const NEUTRAL_1P_BASE_PITCH_RAD = 8.93 * DEG_TO_RAD;
 
 interface EyeMountOffset {
   readonly x: number;
@@ -42,10 +42,10 @@ interface EyeMountOffset {
 }
 
 const TIER_LHD_CAB_EYE_OFFSET_M: Readonly<Record<VehicleTierId, EyeMountOffset>> = {
-  T0: { x: 0.0, y: 1.44, z: 0.12 },
-  T1: { x: -0.44, y: 1.66, z: 0.96 },
-  T2A: { x: -0.56, y: 2.025, z: 1.38 },
-  T2B: { x: -0.56, y: 2.065, z: 1.44 },
+  T0: { x: 0.0, y: 1.46, z: 0.12 },
+  T1: { x: -0.38, y: 1.54, z: 0.68 },
+  T2A: { x: -0.52, y: 1.98, z: 1.24 },
+  T2B: { x: -0.54, y: 2.02, z: 1.26 },
 };
 
 const TIER_CHASE_OFFSET_M: Readonly<Record<VehicleTierId, EyeMountOffset>> = {

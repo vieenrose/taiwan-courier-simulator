@@ -136,6 +136,20 @@ Paste the verified `gf.telemetry.v1` JSON snapshot from the session below:
 
 ---
 
+## M12.7 Automated Playability Gate & Telemetry Snapshot (`docs/gates/m12-pg-telemetry.json`)
+
+Latest verified headless ANGLE CI run (`ANGLE (Intel, Mesa Intel(R) Arc(tm) Graphics (MTL), OpenGL ES 3.2)`, `isTranslatedOrSoftwareGl = true`):
+
+- **PG-01 Boot Hydration (Option A full phase disclosure)**:
+  - Stage 1 (`litSkyCsmHavokReadyMs`, `initPbrLightingV2` IBL/CSM/SSAO2 + `fastSky` synchronously before frame 1 and Career world/fleet creation): **cold `1518.9 ms`** (`outerWall = 1857.1 ms`, `<= 3500 ms`), **warm `837.8 ms`** (`outerWall = 1001.1 ms`, passes both script cap `3500 ms` and locked aggregator `internalWarmCap = 1200 ms`).
+  - Stage 2 side-by-side (`fullCareerWorldReadyMs`, 150 km Career World including 36 MB MOI 20 m DTM decode+SHA-256 `2.76 s`, `681x673 corridorGrid` + `ChunkStreamer`/`POI`/`CourierManager` `13.57 s`, ANGLE WebGL2 first-frame shader compile `4.10 s`): **cold `22230.8 ms`** (`outer = 22622.8 ms`), **warm `18084.2 ms`** (`outer = 18266.9 ms`; improved from `29.6 s / 21.9 s` at `b198480`).
+  - `crucible400FullReadyColdMs`: **`10652.3 ms`**.
+- **PG-02 Frame Pacing**: `simStepCpuP99Ms = 0.20 ms` (`<= 20 ms`), `max = 0.60 ms`, `gcSpikes = 0`, `heapDelta = 19.07 MB`; ANGLE `rafWall@1280x720` `p50 / p95 / p99 = 55.7 / 70.1 / 88.4 ms` (`nativeGpuP99Cap = 20 ms` auto-enforced when `!isTranslatedOrSoftwareGl`; verify native hardware GPU `rafWallP99Ms <= 20 ms` during human playtest).
+- **PG-03 Input Latency (N=6 staggered rAF+0/3/6/9/12ms real keys, no immediate-render hook on KeyA/KeyD)**: `meanAckAtSimUpdateTick = 0.22 ms` (`<= 16.7 ms`), `measuredPhotonRaf mean / p50 / p95 = 102.4 / 96.1 / 159.9 ms` (`isTranslatedOrSoftwareGl = true`; native GPU `<= 33.4 ms` auto-enforced when `!isTranslatedOrSoftwareGl`), `meanDomToSimTickWall = 82.3 ms`.
+- **PG-04..PG-10**: `lock@10 = 37.00 deg`, `lock@70 = 4.01 deg`, `ipdr = 0.2330`, `hardSnags = 0.000/10km`, `scrapeRetention = 95.1%`, `stopRatios = 1.521x / 1.796x`, `|avhSyncDeltaMs| = 18.67 ms`, `deadTimeRatio = 0.005`, `mdpm = 3.00`, `KeyR recoveryMs = 33.10 ms`, `crucibleDraws = 349/380`, `careerDraws max/min = 346/179`, `careerMats = 93/95`, `rttDraws = 7/8 (darkPct = 0%)`, `S7 CSM shadow deltaLuma = +19.65 (39.24 vs 58.89)`, `S6 vs S8 mirror diff = 12.85/255`.
+
+---
+
 ## Final Milestone 12 Release Gate Sign-Off Checklist
 
 - `[ ]` **89/89 Locked Pure-TS SHA-256 Manifest**: `src/courier/m1..m12/*.ts` verified intact (`909 + 92 = 1001` unit tests PASS).

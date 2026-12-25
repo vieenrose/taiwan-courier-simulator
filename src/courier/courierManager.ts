@@ -2220,6 +2220,7 @@ export class CourierManager {
     const cv = this.truck.compactVan;
     if (!cv?.materials[1]) return null;
     this.m4Cockpit = new M4CockpitRig(this.scene, this.truck.tractorRoot, cv.materials[1]);
+    this.m4Cockpit.setLiveWorldMirrorMode(true);
     return this.m4Cockpit;
   }
 
@@ -3115,12 +3116,11 @@ export class CourierManager {
         camera.position.x = cOut.eyeWorld.x;
         camera.position.y = cOut.eyeWorld.y;
         camera.position.z = cOut.eyeWorld.z;
-        // Apply persisted M6.2 cockpit FOV setting ([58..75])!
-        camera.fov = (this.careerSavePayloadV2.controlsSettings.cockpitFovDeg * Math.PI) / 180;
-        const hubRevealDropY = this.activeFleetTier === "TIER_0_SCOOTER_125" ? 0 : 1.35;
-        const targetVec = cOut.targetWorld.clone();
-        targetVec.y -= hubRevealDropY;
-        camera.setTarget(targetVec as never);
+        // M12.7 P0-A: unified calibrated 1P FOV & target matching Crucible (cab-local eye 0.12, axis -8.93 deg).
+        camera.fov = this.activeFleetTier === "TIER_0_SCOOTER_125"
+          ? (this.careerSavePayloadV2.controlsSettings.cockpitFovDeg * Math.PI) / 180
+          : 1.14;
+        camera.setTarget(cOut.targetWorld as never);
       }
     }
 

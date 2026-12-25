@@ -387,13 +387,13 @@ function paintLiveGpsTile(
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Header bar
+  // Header bar (clean +14px top breathing room inside driver-canted 3D bezel; zero slicing of 花東配送 GPS)
   ctx.fillStyle = guidance?.isOffRoute ? "#451A03" : "#08141F";
-  ctx.fillRect(0, 0, 256, 36);
+  ctx.fillRect(0, 0, 256, 52);
   ctx.fillStyle = guidance?.isOffRoute ? "#FCD34D" : "#E2F1F8";
   ctx.font = "bold 15px sans-serif";
   ctx.textAlign = "left";
-  ctx.fillText("花東配送 GPS", 12, 23);
+  ctx.fillText("花東配送 GPS", 12, 38);
   if (guidance) {
     const distTxt = guidance.tunnelRuleActive && guidance.nextManeuverDistanceM >= 1000
       ? `${Math.round(guidance.nextManeuverDistanceM).toLocaleString("en-US")}m`
@@ -403,14 +403,14 @@ function paintLiveGpsTile(
     ctx.fillStyle = guidance.tunnelRuleActive ? "#38BDF8" : guidance.isOffRoute ? "#FBBF24" : "#5EEAD4";
     ctx.font = "bold 13px monospace";
     ctx.textAlign = "right";
-    ctx.fillText(guidance.isOffRoute ? `偏離 ${Math.round(guidance.lateralDeviationM)}m` : distTxt, 244, 23);
+    ctx.fillText(guidance.isOffRoute ? `偏離 ${Math.round(guidance.lateralDeviationM)}m` : distTxt, 244, 38);
     ctx.textAlign = "left";
   }
 
-  // Shaded topographic map viewport [y: 36..206]
+  // Shaded topographic map viewport [y: 52..206]
   ctx.save();
   ctx.beginPath();
-  ctx.rect(0, 36, 256, 170);
+  ctx.rect(0, 52, 256, 154);
   ctx.clip();
 
   // Base terrain elevation bands (Central Mountain Range -> Rift Valley -> Coastal Range -> Pacific!)
@@ -1108,9 +1108,9 @@ export class M4CockpitLandmarkAtlas {
     ctx.beginPath(); ctx.moveTo(0, -15); ctx.lineTo(11, 11); ctx.lineTo(0, 6); ctx.lineTo(-11, 11); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.restore();
     // Header
-    ctx.fillStyle = "#08141F"; ctx.fillRect(0, 0, 256, 36);
-    ctx.fillStyle = "#E2F1F8"; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "left"; ctx.fillText("花東配送 GPS", 12, 23);
-    ctx.fillStyle = "#5EEAD4"; ctx.font = "bold 13px monospace"; ctx.textAlign = "right"; ctx.fillText(`${Math.round(st)} m`, 244, 23);
+    ctx.fillStyle = "#08141F"; ctx.fillRect(0, 0, 256, 52);
+    ctx.fillStyle = "#E2F1F8"; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "left"; ctx.fillText("花東配送 GPS", 12, 38);
+    ctx.fillStyle = "#5EEAD4"; ctx.font = "bold 13px monospace"; ctx.textAlign = "right"; ctx.fillText(`${Math.round(st)} m`, 244, 38);
     // Footer
     ctx.fillStyle = "#08121B"; ctx.fillRect(0, 206, 256, 50);
     ctx.fillStyle = "#2DD4BF"; ctx.fillRect(0, 206, 256, 2);

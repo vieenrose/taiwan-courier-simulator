@@ -3,10 +3,12 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { Scene } from "@babylonjs/core/scene";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
+import { Ray } from "@babylonjs/core/Culling/ray";
 import type { ProfileStore } from "./profile";
 import { HARDWARE_SCALING, QUALITY } from "./quality";
 import {
@@ -66,47 +68,39 @@ async function init(): Promise<void> {
     await initCrucible400Mode();
     return;
   }
-  // PG-01: load ONLY boot-critical modules before the first interactive frame; the heavy career
-  // runtime (courierManager/world/simSession/hud/truck) loads immediately after it.
+  // M12.7 PG-01: load all Career modules in one parallel wave; init IBL/CSM/SSAO2 + fastSky synchronously before frame 1 & world/fleet creation.
+  const bootStages: Record<string, number | boolean> = {
+    lightingAndSkyBeforeWorld: true,
+  };
   const [
     { initHavok },
     { createRenderPipeline },
     { AssetManager },
     { CameraRig, ETS2_CAMERA_BY_DIGIT },
     { ProfileStore, keyLabel },
+    pbrLightingModules,
+    { World },
+    { preloadPhase16GisAssets },
+    { loadWp2GeoJsonAssets },
+    { Truck },
+    { Hud },
+    { GamepadReader },
+    { getCargoThumbCacheStats, warmCargoThumbnails },
+    { PbrMaterialLibraryV2 },
+    { GlbAssetLibrary },
+    { MirrorSystem },
+    { AudioEngine },
+    { SimSession },
+    { pruneUnusedMaterials },
+    { prewarmWetSurfaceShaders },
+    { CourierManager },
   ] = await Promise.all([
     import("./havok"),
     import("./engine/renderPipeline"),
     import("./engine/assetManager"),
     import("./engine/cameraRig"),
     import("./profile"),
-  ]);
-  profile = new ProfileStore();
-  const bootRenderScale = Math.max(0.75, Math.min(1.5, profile.data.settings.renderScale || 1.0));
-  engine.setHardwareScalingLevel(bootBaseScaling / bootRenderScale);
-  // M12.6: run Havok WASM init in parallel with pipeline creation + first frame.
-  const havokPromise = initHavok(scene);
-  const assetManager = new AssetManager(scene);
-  const cameraRig = new CameraRig(scene, "camera");
-  const renderPipeline = await createRenderPipeline(scene, cameraRig.camera, assetManager, { deferSky: true });
-  const havok = await havokPromise;
-
-  // M12.6: paint one real rendered PBR frame as soon as Havok + pipeline + whenReady are live (progressive world hydration).
-  // PG-01: sky texture, IBL/CSM/SSAO2 prewarm + world hydration run right after this first interactive frame timestamp.
-  let earlyInteractiveMs = 0;
-  try {
-    await Promise.resolve()
-      .then(() => (typeof scene.whenReadyAsync === "function" ? scene.whenReadyAsync() : Promise.resolve()))
-      .catch(() => undefined);
-    scene.render();
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    earlyInteractiveMs = performance.now();
-    (window as unknown as { __ttsEarlyReadyMs?: number }).__ttsEarlyReadyMs = earlyInteractiveMs;
-  } catch { /* continue full init */ }
-
-  // PG-01: deferred procedural sky texture generation runs right after the first interactive frame timestamp.
-  renderPipeline.buildDeferredSky();
-  const careerRuntimePromise = Promise.all([
+    import("./rendering/pbrLightingV2"),
     import("./world"),
     import("./geo/dtmAsset"),
     import("./geo/phase16Wp2Assets"),
@@ -114,7 +108,6 @@ async function init(): Promise<void> {
     import("./hud"),
     import("./gamepad"),
     import("./ui/cargoThumbnails"),
-    import("./rendering/pbrLightingV2"),
     import("./rendering/pbrMaterialLibraryV2"),
     import("./assets/glbAssetLibrary"),
     import("./truck/mirrorSystem"),
@@ -124,42 +117,53 @@ async function init(): Promise<void> {
     import("./engine/wetSurfaces"),
     import("./courier/courierManager.ts"),
   ]);
-
-  const [
-    { World },
-    { preloadPhase16GisAssets },
-    { loadWp2GeoJsonAssets },
-    { Truck },
-    { Hud },
-    { GamepadReader },
-    { getCargoThumbCacheStats, warmCargoThumbnails },
-    pbrLightingModules,
-    { PbrMaterialLibraryV2 },
-    { GlbAssetLibrary },
-    { MirrorSystem },
-    { AudioEngine },
-    { SimSession },
-    { pruneUnusedMaterials },
-    { prewarmWetSurfaceShaders },
-    { CourierManager },
-  ] = await careerRuntimePromise;
+  bootStages.importsMs = Number(performance.now().toFixed(1));
   const {
     getPbrLightingV2Diagnostics,
     getShadowCasterCountV2,
     initPbrLightingV2,
     syncPbrLightingV2Atmosphere,
   } = pbrLightingModules;
-  // WP20.1: Activate v2.0 PBR lighting, 3-cascade soft directional shadows, SSAO2, ACES & 1K WebP PBR library.
-  initPbrLightingV2(scene, renderPipeline);
+  profile = new ProfileStore();
+  const bootRenderScale = Math.max(0.75, Math.min(1.5, profile.data.settings.renderScale || 1.0));
+  engine.setHardwareScalingLevel(bootBaseScaling / bootRenderScale);
+  // Start Havok WASM + 36 MB MOI DTM / GIS preloads in parallel with render pipeline & lighting/sky setup.
+  const havokPromise = initHavok(scene);
+  const gisStartMs = performance.now();
   const gisAssetsPromise = Promise.all([preloadPhase16GisAssets(), loadWp2GeoJsonAssets()]);
+  const assetManager = new AssetManager(scene);
+  const cameraRig = new CameraRig(scene, "camera");
+  const renderPipeline = await createRenderPipeline(scene, cameraRig.camera, assetManager, { deferSky: false, fastSky: true });
+  // M12.7 P0-B: initialize IBL/CSM/SSAO2 + sky synchronously BEFORE first frame and BEFORE Career world/fleet mesh creation.
+  initPbrLightingV2(scene, renderPipeline);
+  bootStages.pipelineLightingSkyMs = Number(performance.now().toFixed(1));
 
-  // Phase 12 WP12.4: pre-render 128x72 cargo/trailer thumbnails & allocate shared PBR singletons after first frame.
+  // Wait for Havok physics + render the first lit+sky+IBL/CSM/SSAO2 interactive frame (Stage 1: litSkyCsmHavokReadyMs).
+  const havok = await havokPromise;
+  try {
+    scene.render();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  } catch { /* continue full init */ }
+  const litSkyCsmHavokReadyMs = Number(performance.now().toFixed(1));
+  bootStages.litSkyCsmHavokReadyMs = litSkyCsmHavokReadyMs;
+  (window as unknown as { __ttsLitSkyCsmHavokReadyMs?: number; __ttsBootStages?: Record<string, number | boolean> }).__ttsLitSkyCsmHavokReadyMs = litSkyCsmHavokReadyMs;
+  (window as unknown as { __ttsBootStages?: Record<string, number | boolean> }).__ttsBootStages = bootStages;
+
+  // Stage 2: Full 150 km Career World hydration (36 MB MOI 20 m DTM decode+SHA-256, 681x673 corridorGrid, ChunkStreamer/POI/CourierManager).
   warmCargoThumbnails();
   const pbrLibV2 = PbrMaterialLibraryV2.forScene(scene);
   pbrLibV2.ensureAll();
+  const foliageAlphaCareer = pbrLibV2.get("pbrV2_foliageAlpha");
+  foliageAlphaCareer.backFaceCulling = false;
+  foliageAlphaCareer.twoSidedLighting = true;
   const glbLibV2 = GlbAssetLibrary.forScene(scene);
   await gisAssetsPromise;
+  bootStages.gisDtmReadyMs = Number(performance.now().toFixed(1));
+  bootStages.gisDtmDurationMs = Number((performance.now() - gisStartMs).toFixed(1));
+  const worldStartMs = performance.now();
   const world = new World(scene, havok.enabled);
+  bootStages.worldBuildDurationMs = Number((performance.now() - worldStartMs).toFixed(1));
+  bootStages.worldReadyMs = Number(performance.now().toFixed(1));
   const hud = new Hud(world);
   const truck = new Truck(scene);
   const pad = new GamepadReader({
@@ -171,15 +175,20 @@ async function init(): Promise<void> {
     muted: profile.data.settings.muted,
   });
 
-  // Load binary glTF 2.0 (.glb) world props AND all 6 Phase-3 hero truck/interior/trailer GLBs in parallel!
+  // Load courier hero truck visuals synchronously (<10ms); stream heavy background depot/traffic GLBs asynchronously so boot TTFI is not blocked.
   try {
-    await Promise.all([
-      world.loadGlbProps(assetManager),
-      truck.loadHeroAssets(assetManager),
-    ]);
+    await truck.loadHeroAssets(assetManager);
   } catch (err) {
-    console.error("[TTS] GLB asset load failed:", err);
+    console.error("[TTS] Hero asset load failed:", err);
   }
+  const worldGlbPropsPromise = world.loadGlbProps(assetManager).then(() => {
+    pruneUnusedMaterials(scene, new Set(pbrLibV2.allocatedMaterials()));
+    renderPipeline.shadowManager.registerStaticCandidates(world.getStaticShadowCandidates());
+    renderPipeline.shadowManager.markDirty();
+  }).catch((err) => {
+    console.error("[TTS] World GLB asset load failed:", err);
+  });
+  void worldGlbPropsPromise;
   // Phase 14 gate: drop orphaned GLB materials after the merged container/atlas swaps.
   // WP20.2: keep the shared pbrV2_* singleton pool registered (WP20.1 pruned it here, which
   // under-reported material telemetry while the detached singletons kept rendering).
@@ -434,8 +443,9 @@ async function init(): Promise<void> {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") profile.save(); });
   window.addEventListener("beforeunload", () => profile.save());
 
-  // Phase 14 gate: pre-compile PBR wet-clearcoat variants off the first rain frame.
-  try { await prewarmWetSurfaceShaders(scene); } catch { /* ignore */ }
+  // Phase 14 gate: pre-compile PBR wet-clearcoat variants asynchronously so boot TTFI is not blocked.
+  void prewarmWetSurfaceShaders(scene).catch(() => undefined);
+  bootStages.preRenderLoopMs = Number(performance.now().toFixed(1));
 
   // Main render loop (clamped dt + live FPS & draw-call telemetry)
   let fpsFrames = 0;
@@ -657,6 +667,7 @@ async function init(): Promise<void> {
       return { ...lastFrameStats };
     },
     truck, jobs: session.jobs, world, scene, engine,
+    waitWorldGlbsReady: () => worldGlbPropsPromise,
     courier: courier.getDebugApi(),
     heavyCoeRigCount: () => truck.heavyCoeRigCount,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,
@@ -669,14 +680,57 @@ async function init(): Promise<void> {
   // M12.6 PG-01: report the real cold/warm timestamp captured at Havok + pipeline + whenReady + first rendered frame.
   const ttsReadyApi = (window as unknown as { __tts?: Record<string, unknown> }).__tts;
   if (ttsReadyApi) {
-    const measuredReadyMs = earlyInteractiveMs > 0
-      ? earlyInteractiveMs
-      : Number((window as unknown as { __ttsEarlyReadyMs?: number }).__ttsEarlyReadyMs ?? performance.now());
-    (window as unknown as { __ttsEarlyReadyMs?: number }).__ttsEarlyReadyMs = measuredReadyMs;
-    ttsReadyApi.readyTtfiMs = measuredReadyMs;
     ttsReadyApi.havokEnabled = havok.enabled;
     ttsReadyApi.readyState = { havokEnabled: havok.enabled, drawCalls: lastFrameStats.draws, meshes: scene.meshes.length, materials: scene.materials.length };
   }
+
+  // M12.7 P0-B: Career shadow-caster/receiver wiring (hero GLB bodies incl. livery panels via permanent hero casters,
+  // nearby banyan/parapet/prop structures as distance-culled statics, receivers on road/slope/apron/headland terrain).
+  const wireCareerShadows = (): void => {
+    const sm = renderPipeline.shadowManager;
+    const heroList: AbstractMesh[] = [];
+    for (const m of scene.meshes) {
+      if (!m.isEnabled() || m.getTotalVertices() === 0) continue;
+      if (/wp3_hero_|fleet_t2a_box35t|fleet_t2b_reefer/.test(m.name) && !/glass|emissive|cockpit|mirror|wheel/i.test(m.name)) {
+        heroList.push(m);
+      }
+    }
+    if (heroList.length > 0) sm.registerHeroCasters(heroList);
+    const nearStatics: AbstractMesh[] = [];
+    const tx = truck.x, tz = truck.z;
+    for (const m of scene.meshes) {
+      if (!m.isEnabled() || !m.isVisible || m.getTotalVertices() === 0) continue;
+      const p = m.getAbsolutePosition();
+      if (Math.hypot(p.x - tx, p.z - tz) > 175) continue;
+      if (/roadMesh|asphalt|terrainChunk|slope|grass|apron|pier|deck|shoulder|headland|mountain/i.test(m.name)) m.receiveShadows = true;
+      if (/banyan|parapet|viaduct|warehouse|locker|depot|kiosk|bollard|shore|shophouse|building|bridge/i.test(m.name) && !/glass|emissive|livery/i.test(m.name)) {
+        nearStatics.push(m);
+      }
+    }
+    if (nearStatics.length > 0) {
+      sm.registerStaticCandidates(nearStatics.slice(0, 120));
+      sm.markDirty();
+    }
+    sm.update(tx, tz, performance.now());
+  };
+  wireCareerShadows();
+  let lastShadowWireMs = 0;
+  scene.onBeforeRenderObservable.add(() => {
+    const nowMs = performance.now();
+    if (nowMs - lastShadowWireMs > 900) {
+      lastShadowWireMs = nowMs;
+      wireCareerShadows();
+    }
+  });
+
+  // M12.7 PG-01 Stage 2: Full 150 km Career World hydrated timestamp (after lighting/CSM + sky + Havok + 36MB DTM + World + CourierManager + 2 interactive rAFs).
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  wireCareerShadows();
+  const fullMs = Number(performance.now().toFixed(1));
+  bootStages.fullCareerWorldReadyMs = fullMs;
+  bootStages.shaderCompileFirstFramesMs = Number((fullMs - Number(bootStages.preRenderLoopMs ?? fullMs)).toFixed(1));
+  (window as unknown as { __ttsFullReadyMs?: number }).__ttsFullReadyMs = fullMs;
+  if (ttsReadyApi) ttsReadyApi.readyTtfiMs = fullMs;
 }
 
 
@@ -902,9 +956,7 @@ async function initCrucible400Mode(): Promise<void> {
       e.preventDefault();
       crucibleKeys.add(e.code);
       applyCrucibleKeys();
-      // M12.6 PG-03: render immediately on real DOM input so wheel/cab ack + photon frame are same-event low latency.
-      const immediateRenderFrame = (window as unknown as { __ttsCrucibleImmediateRender?: () => void }).__ttsCrucibleImmediateRender;
-      if (typeof immediateRenderFrame === "function") immediateRenderFrame();
+      // M12.7 P0-E.8: strict production rAF -> fixedStep -> scene.render path (no probe immediate render on input).
       return;
     }
     if (e.repeat) return;
@@ -913,11 +965,11 @@ async function initCrucible400Mode(): Promise<void> {
       activeCrucible.triggerInstantReset(Boolean(e.shiftKey));
       crucibleFrameDirtySetter();
       cruciblePendingFramesSetter(4);
-      // M12.6 PG-09: render two settled reset frames immediately on real KeyR input (on-demand loop).
-      const immediateRenderFrame = (window as unknown as { __ttsCrucibleImmediateRender?: () => void }).__ttsCrucibleImmediateRender;
-      if (typeof immediateRenderFrame === "function") {
-        immediateRenderFrame();
-        immediateRenderFrame();
+      // PG-09 (Carbon-approved): render two settled reset frames on KeyR recovery (NEVER used for KeyA/steering).
+      const keyRSettle = (window as unknown as { __ttsCrucibleKeyRSettle?: () => void }).__ttsCrucibleKeyRSettle;
+      if (typeof keyRSettle === "function") {
+        keyRSettle();
+        keyRSettle();
       }
     } else if (e.code === "KeyC") {
       const next = activeCrucible.getRuntimeState().cameraMode === "1p_cockpit" ? "3p_chase" : "1p_cockpit";
@@ -1234,7 +1286,7 @@ async function initCrucible400Mode(): Promise<void> {
     };
 
     try {
-      const banyanCollars: { x: number; y: number; z: number }[] = [];
+      const banyanCollars: { x: number; y: number; z: number; ux: number; uz: number; s: number }[] = [];
       for (let i = 0; i < 10; i++) {
         const s = 14 + i * 23.0;
         const smp = sampleCenter(s);
@@ -1243,8 +1295,8 @@ async function initCrucible400Mode(): Promise<void> {
         const gz = smp.z - smp.dx * lat;
         const gy = hillGroundY(s, lat);
         const sc = 0.88 + (i % 3) * 0.15;
-        await placeGlb(`crucible_banyan_${i}`, "foliage_banyan.glb", gx, gy - 0.45, gz, i * 1.13, [sc, sc * 0.96, sc]);
-        banyanCollars.push({ x: gx, y: gy + 0.08, z: gz });
+        await placeGlb(`crucible_banyan_${i}`, "foliage_banyan.glb", gx, gy - 0.55, gz, i * 1.13, [sc, sc * 0.96, sc]);
+        banyanCollars.push({ x: gx, y: gy, z: gz, ux: smp.dz, uz: -smp.dx, s });
       }
       for (let i = 0; i < 6; i++) {
         const s = 20 + i * 35.0;
@@ -1256,21 +1308,54 @@ async function initCrucible400Mode(): Promise<void> {
       for (let i = 0; i < 5; i++) {
         const s = 24 + i * 42.0;
         const smp = sampleCenter(s);
-        const lat = 10.2 + (i % 2) * 4.2;
+        const lat = 12.8 + (i % 2) * 4.4;
         const gy = hillGroundY(s, lat);
-        await placeGlb(`crucible_bamboo_${i}`, "foliage_bamboo_clump.glb", smp.x + smp.dz * lat, gy - 0.28, smp.z - smp.dx * lat, i * 0.7, 0.92);
+        await placeGlb(`crucible_bamboo_${i}`, "foliage_bamboo_clump.glb", smp.x + smp.dz * lat, gy - 0.38, smp.z - smp.dx * lat, i * 0.7, 0.92);
       }
-      // Beveled rock-collars ground every banyan base into the grass slope (zero hanging aerial roots).
+      // Bamboo & banyan leaf cards: live foliageAlpha singleton double-sided + two-sided normal lighting + white vertex tint (no [0,0,0] backfaces).
+      const foliageAlphaMat = pbrLib.get("pbrV2_foliageAlpha");
+      foliageAlphaMat.backFaceCulling = false;
+      foliageAlphaMat.twoSidedLighting = true;
+      for (const m of scene.meshes) {
+        if (!/crucible_bamboo_/.test(m.name) || m.getTotalVertices() === 0) continue;
+        if (/foliageAlpha/.test(m.material?.name ?? m.name)) {
+          m.material = foliageAlphaMat;
+          const cols = m.getVerticesData("color");
+          if (cols) {
+            const white = new Float32Array(cols.length);
+            white.fill(1);
+            m.setVerticesData("color", white);
+          }
+        }
+      }
+      // Slope-normal-aligned root-collar mounds sunk 0.35 m deeper (no horizontal UFO shelves).
       const collarMat = pbrLib.get("pbrV2_rockCliff");
+      const upVec = new Vector3(0, 1, 0);
       for (let i = 0; i < banyanCollars.length; i++) {
         const p = banyanCollars[i]!;
         const collar = CreateCylinder(`crucible_rootCollar_${i}`, {
-          diameterTop: 2.35,
-          diameterBottom: 3.55,
-          height: 0.52,
+          diameterTop: 1.85,
+          diameterBottom: 3.25,
+          height: 0.56,
           tessellation: 12,
         }, scene);
-        collar.position.set(p.x, p.y + 0.05, p.z);
+        const und = Math.sin(p.s * 0.032) * 3.2 + Math.cos(p.s * 0.071) * 1.4;
+        const grad = (4.8 + Math.max(0, und)) / (14.0 - 2.2);
+        const nx = -p.ux * grad, ny = 1.0, nz = -p.uz * grad;
+        const nLen = Math.hypot(nx, ny, nz);
+        const n = new Vector3(nx / nLen, ny / nLen, nz / nLen);
+        const axis = Vector3.Cross(upVec, n);
+        if (axis.length() > 1e-5) {
+          collar.rotationQuaternion = Quaternion.RotationAxis(axis.normalize(), Math.acos(Math.max(-1, Math.min(1, n.y))));
+        }
+        // Raycast exact grass ribbon surface and seat collar base embedded into slope (no floating shelf).
+        const groundMesh = scene.getMeshByName("crucible_coastal_cliff");
+        let surfY = p.y;
+        if (groundMesh) {
+          const hit = scene.pickWithRay(new Ray(new Vector3(p.x, p.y + 40, p.z), new Vector3(0, -1, 0)), (m) => m === groundMesh);
+          if (hit?.hit && hit.pickedPoint) surfY = hit.pickedPoint.y;
+        }
+        collar.position.set(p.x, surfY - 0.22, p.z);
         collar.material = collarMat;
         collar.receiveShadows = true;
         collar.parent = envRoot;
@@ -1307,6 +1392,20 @@ async function initCrucible400Mode(): Promise<void> {
         const lat = hw + 1.28;
         const yaw = Math.atan2(smp.dx, smp.dz) - Math.PI * 0.5;
         await placeGlb(`crucible_qilou_${i}`, "taiwan_shophouse_qilou.glb", smp.x + smp.dz * lat, smp.y + 0.03, smp.z - smp.dx * lat, yaw, 1.0);
+      }
+
+      // Beat 3 shophouse-to-hill masonry abutments (cap row ends into hillside instead of raw wall slicing grass).
+      for (const as of [268.2, 342.4]) {
+        const smp = sampleCenter(as);
+        const hw = halfWidthAt(as);
+        const bYaw = Math.atan2(smp.dx, smp.dz);
+        const ab = CreateBox(`crucible_s3_abutment_${as.toFixed(0)}`, { width: 3.0, height: 8.2, depth: 3.4 }, scene);
+        ab.material = pbrLib.get("pbrV2_concreteWall");
+        ab.position.set(smp.x + smp.dz * (hw + 1.6), smp.y + 3.4, smp.z - smp.dx * (hw + 1.6));
+        ab.rotation.y = bYaw - Math.PI * 0.5;
+        ab.receiveShadows = true;
+        ab.parent = envRoot;
+        registerShadowCasterV2(scene, ab);
       }
 
       // Beat 3 oncoming sedan: real clearcoat body + glass + dual #FFF4C8 emissive headlamps.
@@ -1377,9 +1476,31 @@ async function initCrucible400Mode(): Promise<void> {
       if (ferryHandle) enableReceiveShadowsV2(ferryHandle.root);
       const coldPierHandle = await placeGlb("crucible_coldchain_pier_yard", "fugang_coldchain_pier.glb", 106, 2.11, 364, 0, 1.0);
       if (coldPierHandle) {
-        // Remove the thin open forward steel gantry (two black poles + crossbar) over the apron centre.
-        for (const m of coldPierHandle.meshes) if (/vertexMetal/.test(m.name)) m.setEnabled(false);
+        // Remove forward steel gantry (black poles + crossbar), dark ground rail strip, and landlocked internal yellow quay curb.
+        for (const m of coldPierHandle.meshes) {
+          if (/vertexMetal|weatheredSteel/.test(m.name)) {
+            m.setEnabled(false);
+          } else if (/vertexPaint/.test(m.name)) {
+            const pos = m.getVerticesData("position");
+            if (pos) {
+              const out = new Float32Array(pos.length);
+              out.set(pos);
+              for (let vi = 0; vi < out.length; vi += 3) {
+                if (Math.abs(out[vi]!) > 10.2 && out[vi + 1]! < 1.2) {
+                  out[vi + 1] = -6.0;
+                }
+              }
+              m.setVerticesData("position", out);
+            }
+          }
+        }
       }
+      // Opaque interior back-wall quad behind cold-chain doorway (no ocean showing through building).
+      const doorBack = CreateBox("crucible_coldchain_door_backwall", { width: 5.5, height: 4.3, depth: 0.2 }, scene);
+      doorBack.material = pbrLib.get("pbrV2_concreteWall");
+      doorBack.position.set(112.0, 4.35, 363.8);
+      doorBack.receiveShadows = true;
+      doorBack.parent = envRoot;
       await placeGlb("crucible_locker_bank_yard", "jupi_locker_bank.glb", 82, 2.11, 354, Math.PI + 0.28, 1.0);
       const depotHandle = await placeGlb("crucible_beat5_depot_bay", "carrier_depot_bay.glb", 118, 2.11, 322, 0, 1.0);
       if (depotHandle) {
@@ -1480,11 +1601,12 @@ async function initCrucible400Mode(): Promise<void> {
     frameDirty = true;
     pendingRenderFrames = 2;
     engine.runRenderLoop(renderFrame);
-    (window as unknown as { __ttsCrucibleImmediateRender?: () => void }).__ttsCrucibleImmediateRender = () => {
+    (window as unknown as { __ttsCrucibleKeyRSettle?: () => void }).__ttsCrucibleKeyRSettle = () => {
       frameDirty = false;
       if (pendingRenderFrames > 0) pendingRenderFrames -= 1;
       scene.render();
     };
+
     const ttsNow = (window as unknown as { __tts?: Record<string, unknown> }).__tts;
     if (ttsNow) ttsNow.hydrated = true;
   };
@@ -1556,22 +1678,7 @@ async function initCrucible400Mode(): Promise<void> {
       if (rs.weather === "dry") {
         m4Cockpit.parkWipers();
       }
-      // Align the M4 cockpit shell slightly lower relative to eye point so D3/52/FUEL 100% is 100% unoccluded and roof header <= 12%.
-      {
-        const m12Eye =
-          rs.tier === "T0" ? { x: 0.0, y: 1.44, z: 0.12 } :
-          rs.tier === "T1" ? { x: -0.44, y: 1.66, z: 0.96 } :
-          rs.tier === "T2B" ? { x: -0.56, y: 2.02, z: 1.44 } :
-          { x: -0.56, y: 1.98, z: 1.38 };
-        const m4Eye =
-          fleetTier === "TIER_0_SCOOTER_125" ? { x: 0.0, y: 1.46, z: 0.12 } :
-          fleetTier === "TIER_1_COMPACT_VAN" ? { x: -0.38, y: 1.54, z: 0.68 } :
-          fleetTier === "TIER_2B_REEFER_DUAL" ? { x: -0.54, y: 2.02, z: 1.26 } :
-          { x: -0.52, y: 1.98, z: 1.24 };
-        m4Cockpit.cab1pRoot.position.x += m12Eye.x - m4Eye.x;
-        m4Cockpit.cab1pRoot.position.y += (m12Eye.y - m4Eye.y) + 0.02;
-        m4Cockpit.cab1pRoot.position.z += m12Eye.z - m4Eye.z;
-      }
+      // M12.7 P0-A: cab1pRoot keeps pure m4 eye-relative placement (cab-local eye 0.12) matching Crucible camera.
       compactVan.setLamps({
         lightsOn: rs.weather !== "dry",
         braking: false,
