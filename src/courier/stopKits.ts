@@ -156,7 +156,10 @@ function addSubtleRainDripAndBaseAo(ctx: CanvasRenderingContext2D, T: number, ao
 
 function paintCraftAtlas(tex: DynamicTexture): void {
   const ctx = tex.getContext() as CanvasRenderingContext2D;
-  const T = 256; // 8×4 grid = 2048×1024
+  const T = 256; // 8×4 logical grid = 2048×1024 (rendered scaled to canvas size)
+  const sz = tex.getSize();
+  ctx.save();
+  ctx.scale(sz.width / 2048, sz.height / 1024);
 
   const tile = (id: CraftTileId, fn: () => void) => {
     const [col, row] = CRAFT_TILE_COORDS[id];
@@ -712,6 +715,7 @@ function paintCraftAtlas(tex: DynamicTexture): void {
     ctx.strokeRect(4, 4, T - 8, T - 8);
   });
 
+  ctx.restore();
   tex.update(false);
 }
 
@@ -771,6 +775,7 @@ export class ModularCourierStopKits {
   readonly sharedGlowMat: StandardMaterial;
   readonly sharedCurbMat: StandardMaterial;
   private readonly signAtlasTex: DynamicTexture;
+  private signAtlasDirty = false;
   readonly signAtlasMat: StandardMaterial;
   readonly m3Atlas: M3WorldAtlas;
   private readonly SIGN_ATLAS_SLOTS = 8;
@@ -781,7 +786,7 @@ export class ModularCourierStopKits {
 
     this.craftAtlasTex = new DynamicTexture(
       "courierCraftAtlasTex",
-      { width: 2048, height: 1024 },
+      { width: 1024, height: 512 },
       scene,
       false,
     );
@@ -805,6 +810,12 @@ export class ModularCourierStopKits {
 
     this.signAtlasTex = new DynamicTexture("courierSignAtlasTex", { width: 1024, height: 1024 }, scene, false);
     this.signAtlasTex.hasAlpha = false;
+    scene.onBeforeRenderObservable.add(() => {
+      if (this.signAtlasDirty) {
+        this.signAtlasDirty = false;
+        this.signAtlasTex.update(false);
+      }
+    });
     this.signAtlasMat = new StandardMaterial("courierKit_signAtlasMat", scene);
     this.signAtlasMat.diffuseTexture = this.signAtlasTex;
     this.signAtlasMat.emissiveTexture = this.signAtlasTex;
@@ -898,7 +909,7 @@ export class ModularCourierStopKits {
       ctx.fillText(params.subZh, 512, 90, 920);
     }
     ctx.restore();
-    this.signAtlasTex.update(false);
+    this.signAtlasDirty = true;
 
     const vTop = slotIdx / this.SIGN_ATLAS_SLOTS + 0.004;
     const vBot = (slotIdx + 1) / this.SIGN_ATLAS_SLOTS - 0.004;

@@ -7,8 +7,13 @@ import {
 // Required side-effect import in Babylon ESM builds so shadow map render targets activate.
 import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent";
 import {
-  IS_LOW, IS_HIGH, USE_SHADOWS, USE_SSAO, USE_ENV, type Quality, QUALITY,
+  IS_LOW, IS_HIGH, USE_SHADOWS, USE_SSAO, USE_ENV, IS_AA_MODE, AA_PRESET_ID, type Quality, QUALITY,
 } from "../quality";
+import {
+  applyAaCsmConfig,
+  applyAaDefaultPipelineConfig,
+  updateAaSceneEnvironment,
+} from "../rendering/m13AaRuntime";
 import {
   SUN_TRAVEL, buildSkyRig, computeSkyAtmosphere, type SkyRig, type SkyAtmosphereState,
 } from "../sky";
@@ -416,6 +421,10 @@ export async function createRenderPipeline(
     csm.filteringQuality = 2;
     csm.darkness = P14_SHADOW_SPEC.darkness;
     csm.setTransparencyShadow(true);
+    if (IS_AA_MODE) {
+      applyAaCsmConfig(scene, csm, AA_PRESET_ID);
+      shadowDistanceM = csm.shadowMaxZ;
+    }
   }
 
   // Phase 14 gate: trim CSM to 19 active casters (hero 7 + global thin 9 + 3 nearest statics)
@@ -459,13 +468,17 @@ export async function createRenderPipeline(
       lutTexture = null;
     }
 
+    if (IS_AA_MODE) {
+      applyAaDefaultPipelineConfig(scene, defaultPipeline, AA_PRESET_ID);
+    }
+
     if (USE_SSAO && !opts?.skipSSAO) {
       const ssao = new SSAO2RenderingPipeline(
         "ssao2",
         scene,
         { ssaoRatio: 0.5, blurRatio: 0.5 },
         [camera],
-        false,
+        IS_AA_MODE ? true : false,
       );
       ssaoPipeline = ssao;
       // M2.0 detox: tighter radius, lower strength, higher samples & bilateral blur
@@ -548,14 +561,28 @@ export async function createRenderPipeline(
     hemi.groundColor.set(0.28 * gMul, 0.30 * gMul, 0.27 * gMul);
 
     // Fog color matches lower humid coastal sky horizon (rain + sea/mountain mist thickening)
-    scene.fogColor.copyFrom(curAtmo.fogColor);
-    const baseFog = IS_LOW ? 0.00056 : 0.00044;
-    scene.fogDensity = baseFog * (1 + rain * 2.8 + mist * 1.75) * (1 - tunnelBlend * 0.45);
-    scene.clearColor.set(curAtmo.horizonColor.r, curAtmo.horizonColor.g, curAtmo.horizonColor.b, 1);
+    if (IS_AA_MODE) {
+      const aaState = updateAaSceneEnvironment(scene, {
+        timeOfDayHours,
+        rainIntensity: rain,
+        mistIntensity: mist,
+      });
+      const fg = aaState.fogUniforms.uFogInscatterColor;
+      scene.fogColor.set(fg[0], fg[1], fg[2]);
+      scene.fogDensity = aaState.fogUniforms.uFogBaseDensity * 0.48 * (1 + rain * 1.4 + mist * 0.9) * (1 - tunnelBlend * 0.45);
+      scene.clearColor.set(curAtmo.horizonColor.r, curAtmo.horizonColor.g, curAtmo.horizonColor.b, 1);
+    } else {
+      scene.fogColor.copyFrom(curAtmo.fogColor);
+      const baseFog = IS_LOW ? 0.00056 : 0.00044;
+      scene.fogDensity = baseFog * (1 + rain * 2.8 + mist * 1.75) * (1 - tunnelBlend * 0.45);
+      scene.clearColor.set(curAtmo.horizonColor.r, curAtmo.horizonColor.g, curAtmo.horizonColor.b, 1);
+    }
 
     // Slight camera exposure lift in bright 5600K clear day; darker moody tone strictly during rain/typhoon!
     if (defaultPipeline) {
-      const targetExp = 1.13 + (1 - day) * 0.16 + tunnelBlend * 0.14 - rain * 0.18 - mist * 0.03;
+      const targetExp = IS_AA_MODE
+        ? 1.04 + (1 - day) * 0.14 + tunnelBlend * 0.12 - rain * 0.12 - mist * 0.02
+        : 1.13 + (1 - day) * 0.16 + tunnelBlend * 0.14 - rain * 0.18 - mist * 0.03;
       defaultPipeline.imageProcessing.exposure = immediate
         ? targetExp
         : defaultPipeline.imageProcessing.exposure + (targetExp - defaultPipeline.imageProcessing.exposure) * 0.15;

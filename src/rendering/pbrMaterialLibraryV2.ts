@@ -1129,6 +1129,7 @@ export class PbrMaterialLibraryV2 {
   }
 
   getReadinessAudit(): PbrV2ReadinessAudit {
+    this.ensureAll();
     const readyIds: string[] = [];
     const pendingIds: string[] = [];
     const failedIds: string[] = [];

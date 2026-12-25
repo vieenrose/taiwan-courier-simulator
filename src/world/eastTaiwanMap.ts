@@ -8,6 +8,7 @@ import {
 import type { Vec3 } from "../engine/coords";
 import { bindGameGisRegistration, getGameGisRegistration } from "../geo/gisRegistration";
 import { reseatRoadGraphWithOsmProfiles, type ReseatDepotAnchor } from "./roadReseat";
+import type { PrebakedCoastTable, PrebakedReseatPatch } from "../workers/careerStreamTypes";
 
 export interface TownZoneDef {
   readonly id: string;
@@ -649,6 +650,32 @@ const DEPOT_SPECS: DepotSpec[] = [
 ];
 
 let cachedMap: EastTaiwanMapData | null = null;
+let pendingPrebakedMapPatch: { readonly reseatPatch: PrebakedReseatPatch; readonly coastXTable: PrebakedCoastTable } | null = null;
+
+/**
+ * M13.2: Register pre-baked reseated road graph & OSM coastline lookup table from
+ * `careerStream.worker.ts` so `getEastTaiwanMap()` hydrates in ~10 ms without blocking
+ * on the 36 MB MOI DTM or 5.1 MB WP16.2 GeoJSON assets on the main thread.
+ */
+export function setPrebakedEastTaiwanMapData(
+  reseatPatch: PrebakedReseatPatch,
+  coastXTable: PrebakedCoastTable,
+): void {
+  pendingPrebakedMapPatch = { reseatPatch, coastXTable };
+  cachedMap = null;
+}
+
+function interpolateCoastTable(table: PrebakedCoastTable, z: number): number {
+  const vals = table.values;
+  if (vals.length === 0) return 1500;
+  const f = (z - table.zMin) / table.step;
+  if (f <= 0) return vals[0]!;
+  const maxIdx = vals.length - 1;
+  if (f >= maxIdx) return vals[maxIdx]!;
+  const i0 = Math.floor(f);
+  const t = f - i0;
+  return vals[i0]! * (1 - t) + vals[i0 + 1]! * t;
+}
 
 /**
  * Build (or return cached singleton of) the complete ~33 km East Taiwan road network:
@@ -659,44 +686,62 @@ let cachedMap: EastTaiwanMapData | null = null;
 export function getEastTaiwanMap(): EastTaiwanMapData {
   if (cachedMap) return cachedMap;
 
-  const baseGraph = new RoadGraph(NODE_INPUTS, EDGE_INPUTS);
-  // Phase 16 WP16.1b/WP16.2: the GIS registration transform is anchored once on the
-  // authored base graph so the 13.6x13.4 km compressed game frame, DTM pyramid
-  // projection, coastline and lateral Jacobian caps remain stable when the road
-  // graph is re-seated onto the solved OSM profiles below.
-  const baseReg = getGameGisRegistration(baseGraph);
-
-  // Compute authored depot anchor coordinates/heights (repo real coordinates/heights).
-  const baseDepotAnchors: ReseatDepotAnchor[] = DEPOT_SPECS.map((spec) => {
-    const edge = baseGraph.getEdge(spec.edgeId)!;
-    const samp = baseGraph.sampleEdgeAtS(edge, spec.edgeS);
-    return {
-      id: spec.id,
-      edgeId: spec.edgeId,
-      edgeS: spec.edgeS,
-      roadPoint: { x: samp.x, y: samp.y, z: samp.z },
-      elevation: samp.y,
-      corridor: spec.corridor,
-    };
-  });
-
-  let graph = baseGraph;
+  let graph: RoadGraph;
   let reseatTelemetry: Record<string, unknown> = { applied: false };
-  try {
-    const reseated = reseatRoadGraphWithOsmProfiles(baseGraph, NODE_INPUTS, EDGE_INPUTS, baseDepotAnchors, baseReg);
-    graph = reseated.graph;
-    bindGameGisRegistration(graph, baseReg);
-    reseatTelemetry = { ...reseated.telemetry, solved: reseated.solved?.telemetry ?? null };
-  } catch (err) {
-    // Assets unavailable outside browser/test boot: keep the authored graph (legacy tests).
-    if (typeof console !== "undefined") console.warn("[TTS] WP16.2 OSM road reseat unavailable:", (err as Error)?.message ?? err);
-    bindGameGisRegistration(graph, baseReg);
-  }
+  let coastXAtZ: (z: number) => number;
 
-  // Phase 16 WP16.1: coastline now comes from the real OSM natural=coastline
-  // surf_polyline transformed into game corridor space by the GIS registration
-  // (replaces the removed procedural coastXAtZ wave/inlet formula).
-  const coastXAtZ = (z: number): number => getGameGisRegistration(graph).coastXAtZ(z);
+  if (pendingPrebakedMapPatch) {
+    const { reseatPatch, coastXTable } = pendingPrebakedMapPatch;
+    const patchedNodes = NODE_INPUTS.map((n) => {
+      const pos = reseatPatch.nodePositions[n.id];
+      return pos ? { ...n, position: { x: pos.x, y: pos.y, z: pos.z } } : n;
+    });
+    const patchedEdges: RoadEdgeInput[] = EDGE_INPUTS.map((e) => {
+      const ov = reseatPatch.edgeOverrides[e.id];
+      return ov ? { ...e, waypoints: ov.waypoints, verticalProfile: ov.verticalProfile } : e;
+    });
+    graph = new RoadGraph(patchedNodes, patchedEdges);
+    reseatTelemetry = { ...reseatPatch.telemetry, prebakedWorker: true };
+    coastXAtZ = (z: number): number => interpolateCoastTable(coastXTable, z);
+  } else {
+    const baseGraph = new RoadGraph(NODE_INPUTS, EDGE_INPUTS);
+    // Phase 16 WP16.1b/WP16.2: the GIS registration transform is anchored once on the
+    // authored base graph so the 13.6x13.4 km compressed game frame, DTM pyramid
+    // projection, coastline and lateral Jacobian caps remain stable when the road
+    // graph is re-seated onto the solved OSM profiles below.
+    const baseReg = getGameGisRegistration(baseGraph);
+
+    // Compute authored depot anchor coordinates/heights (repo real coordinates/heights).
+    const baseDepotAnchors: ReseatDepotAnchor[] = DEPOT_SPECS.map((spec) => {
+      const edge = baseGraph.getEdge(spec.edgeId)!;
+      const samp = baseGraph.sampleEdgeAtS(edge, spec.edgeS);
+      return {
+        id: spec.id,
+        edgeId: spec.edgeId,
+        edgeS: spec.edgeS,
+        roadPoint: { x: samp.x, y: samp.y, z: samp.z },
+        elevation: samp.y,
+        corridor: spec.corridor,
+      };
+    });
+
+    graph = baseGraph;
+    try {
+      const reseated = reseatRoadGraphWithOsmProfiles(baseGraph, NODE_INPUTS, EDGE_INPUTS, baseDepotAnchors, baseReg);
+      graph = reseated.graph;
+      bindGameGisRegistration(graph, baseReg);
+      reseatTelemetry = { ...reseated.telemetry, solved: reseated.solved?.telemetry ?? null };
+    } catch (err) {
+      // Assets unavailable outside browser/test boot: keep the authored graph (legacy tests).
+      if (typeof console !== "undefined") console.warn("[TTS] WP16.2 OSM road reseat unavailable:", (err as Error)?.message ?? err);
+      bindGameGisRegistration(graph, baseReg);
+    }
+
+    // Phase 16 WP16.1: coastline now comes from the real OSM natural=coastline
+    // surf_polyline transformed into game corridor space by the GIS registration
+    // (replaces the removed procedural coastXAtZ wave/inlet formula).
+    coastXAtZ = (z: number): number => getGameGisRegistration(graph).coastXAtZ(z);
+  }
 
   // Build 8 depot placements strictly outside the highway shoulder
   const depots: DepotPlacement[] = DEPOT_SPECS.map((spec) => {

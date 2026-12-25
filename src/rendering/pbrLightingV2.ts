@@ -38,6 +38,8 @@ import {
 } from "@babylonjs/core";
 import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent";
 import type { RenderPipelineBundle } from "../engine/renderPipeline";
+import { AA_PRESET_ID, IS_AA_MODE } from "../quality";
+import { applyAaCsmConfig } from "./m13AaRuntime";
 
 export type ActiveShadowGeneratorKind = "CascadedShadowGenerator" | "ShadowGenerator" | "none";
 
@@ -211,23 +213,32 @@ export function initPbrLightingV2(
 
   if (activeGen instanceof CascadedShadowGenerator) {
     try {
-      // 2 tight high-res cascades keep peak draws well below <=380 while delivering crisp PCF shadows!
-      activeGen.numCascades = 2;
-      activeGen.stabilizeCascades = true;
-      activeGen.lambda = 0.80;
-      activeGen.cascadeBlendPercentage = 0.12;
-      activeGen.shadowMaxZ = 160;
-      activeGen.autoCalcDepthBounds = false;
-      activeGen.depthClamp = false;
-      activeGen.bias = 0.00065;
-      activeGen.normalBias = 0.018;
-      activeGen.usePercentageCloserFiltering = true;
-      activeGen.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-      activeGen.darkness = 0.06; // Babylon darkness=0 means full sun occlusion (hemi+IBL fills shadow naturally!)
-      activeGen.setTransparencyShadow(true);
-      kind = "CascadedShadowGenerator";
-      numCascades = 2;
-      console.info("[pbrLightingV2] Active shadow generator: CascadedShadowGenerator (2 cascades, 2048px, PCF MEDIUM).");
+      if (IS_AA_MODE) {
+        const preset = applyAaCsmConfig(scene, activeGen, AA_PRESET_ID);
+        kind = "CascadedShadowGenerator";
+        numCascades = preset.csm.numCascades;
+        console.info(
+          `[pbrLightingV2] Active AA shadow generator: CascadedShadowGenerator (${numCascades} cascades, ${preset.csm.shadowMapSizePx}px, ${preset.csm.filteringQuality}, maxZ=${preset.csm.shadowMaxZ}m).`,
+        );
+      } else {
+        // 2 tight high-res cascades keep peak draws well below <=380 while delivering crisp PCF shadows!
+        activeGen.numCascades = 2;
+        activeGen.stabilizeCascades = true;
+        activeGen.lambda = 0.80;
+        activeGen.cascadeBlendPercentage = 0.12;
+        activeGen.shadowMaxZ = 160;
+        activeGen.autoCalcDepthBounds = false;
+        activeGen.depthClamp = false;
+        activeGen.bias = 0.00065;
+        activeGen.normalBias = 0.018;
+        activeGen.usePercentageCloserFiltering = true;
+        activeGen.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+        activeGen.darkness = 0.06; // Babylon darkness=0 means full sun occlusion (hemi+IBL fills shadow naturally!)
+        activeGen.setTransparencyShadow(true);
+        kind = "CascadedShadowGenerator";
+        numCascades = 2;
+        console.info("[pbrLightingV2] Active shadow generator: CascadedShadowGenerator (2 cascades, 2048px, PCF MEDIUM).");
+      }
     } catch (err) {
       console.warn("[pbrLightingV2] CSM config failed, falling back to 2048 PCF ShadowGenerator:", err);
       activeGen = null;

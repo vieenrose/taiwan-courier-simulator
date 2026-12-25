@@ -282,7 +282,9 @@ export class SimSession {
     renderPipeline.setShadowDistance(profile.data.settings.shadowDistance);
     world.setTrafficDensity(profile.data.settings.trafficDensity);
     truck.physics.drivetrain.speedLimiterEnabled = profile.data.settings.speedLimiterEnabled;
-    renderPipeline.setWeatherState(profile.data.settings.weatherState, true);
+    if (profile.data.settings.weatherState !== "clear") {
+      renderPipeline.setWeatherState(profile.data.settings.weatherState, true);
+    }
     renderPipeline.setWeatherAutoCycle(profile.data.settings.weatherAutoCycle);
     this.lastWeatherStateId = profile.data.settings.weatherState;
 
@@ -298,9 +300,11 @@ export class SimSession {
     // Bind 3D ground elevation provider so Truck conforms to 3-8% mountain grades, bridges & tunnel!
     truck.setGroundHeightProvider((x, z) => world.getGroundHeight(x, z));
 
-    // Spawn at Hualien Port depot zone (first pickup)
+    // Spawn at Hualien Port depot zone (first pickup — boot spawn chunk already hydrated by World ctor!)
     const spawnDepot = world.depots[0];
-    world.ensureLoadedAround(spawnDepot.zoneCenter.x, spawnDepot.zoneCenter.z);
+    if (!world.terrainField.hasPrebakedCorridor()) {
+      world.ensureLoadedAround(spawnDepot.zoneCenter.x, spawnDepot.zoneCenter.z);
+    }
     truck.setPose(spawnDepot.zoneCenter.x, spawnDepot.zoneCenter.z, spawnDepot.yaw);
     cameraRig.snapChase(this.cameraAnchor());
 

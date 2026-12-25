@@ -11,7 +11,8 @@ import {
   MaterialDefines,
   VertexBuffer,
 } from "@babylonjs/core";
-import { IS_LOW } from "../quality";
+import { IS_LOW, IS_AA_MODE } from "../quality";
+import { attachM13TriplanarCoastalToMaterial } from "../rendering/m13AaRuntime";
 import { MaterialRegistry } from "../engine/materialRegistry";
 import { resolveAssetUrl } from "../engine/assetManager";
 import type { TerrainField } from "./terrainField";
@@ -34,8 +35,9 @@ function mulberry32(seed: number) {
 /** Generate seamless humid subtropical undergrowth / forest floor texture (512x512). */
 function createSubtropicalGrassTexture(scene: Scene): DynamicTexture {
   const S = 512;
-  const tex = new DynamicTexture("terrainSubtropicalGrassTex", { width: S, height: S }, scene, true);
+  const tex = new DynamicTexture("terrainSubtropicalGrassTex", { width: 256, height: 256 }, scene, true);
   const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.scale(0.5, 0.5);
   const r = mulberry32(42119);
 
   // Humid desaturated East Taiwan jungle foliage & undergrowth base (never neon lawn!)
@@ -88,8 +90,9 @@ function createSubtropicalGrassTexture(scene: Scene): DynamicTexture {
 /** Generate seamless red-brown Taiwanese laterite soil & weathered roadside earth (512x512). */
 function createLateriteSoilTexture(scene: Scene): DynamicTexture {
   const S = 512;
-  const tex = new DynamicTexture("terrainLateriteSoilTex", { width: S, height: S }, scene, true);
+  const tex = new DynamicTexture("terrainLateriteSoilTex", { width: 256, height: 256 }, scene, true);
   const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.scale(0.5, 0.5);
   const r = mulberry32(61543);
 
   ctx.fillStyle = "#6c523c";
@@ -116,8 +119,9 @@ function createLateriteSoilTexture(scene: Scene): DynamicTexture {
 /** Generate authentic dark grey East Taiwan coastal cobble & river gravel texture (512x512). */
 function createCoastalCobbleTexture(scene: Scene): DynamicTexture {
   const S = 512;
-  const tex = new DynamicTexture("terrainCoastalCobbleTex", { width: S, height: S }, scene, true);
+  const tex = new DynamicTexture("terrainCoastalCobbleTex", { width: 256, height: 256 }, scene, true);
   const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.scale(0.5, 0.5);
   const r = mulberry32(99103);
 
   // Dark basaltic Pacific sand & grey slate silt base (authentic Qixingtan / Shitiping / Donghe beaches!)
@@ -165,7 +169,7 @@ function createCoastalCobbleTexture(scene: Scene): DynamicTexture {
  * flat smooth normals, at zero extra draw calls.
  */
 function createRockNormalTexture(scene: Scene, name: string, seed: number, strata: boolean, strength: number): DynamicTexture {
-  const S = 512;
+  const S = 256;
   const r = mulberry32(seed);
   const hCanvas = document.createElement("canvas");
   hCanvas.width = S; hCanvas.height = S;
@@ -179,17 +183,17 @@ function createRockNormalTexture(scene: Scene, name: string, seed: number, strat
     // Sedimentary bedding: soft horizontal strata steps (tile-safe in Y by
     // using an integer number of sine periods across the tile).
     for (let y = 0; y < S; y++) {
-      const band = 0.5 + 0.5 * Math.sin((y / S) * Math.PI * 2 * 9 + Math.sin(y * 0.11) * 0.7);
+      const band = 0.5 + 0.5 * Math.sin((y / S) * Math.PI * 2 * 9 + Math.sin(y * 0.22) * 0.7);
       const v = 96 + Math.round(band * 64);
       hctx.fillStyle = `rgb(${v},${v},${v})`;
       hctx.fillRect(0, y, S, 1);
     }
   }
   // Fractured facets / aggregate blotches, drawn wrapped so the tile seams.
-  const blotches = strata ? 420 : 2600;
+  const blotches = strata ? 240 : 900;
   for (let i = 0; i < blotches; i++) {
     const cx = r() * S, cy = r() * S;
-    const rad = strata ? 6 + r() * 30 : 1.5 + r() * 5;
+    const rad = strata ? 3 + r() * 15 : 1.0 + r() * 3.0;
     const v = 70 + Math.round(r() * 115);
     hctx.fillStyle = `rgba(${v},${v},${v},${strata ? 0.30 : 0.55})`;
     const ry = rad * (0.45 + r() * 0.5);
@@ -732,6 +736,9 @@ export function getTerrainSplatMaterial(scene: Scene): StandardMaterial {
     const roadNormal = loadTiled("assets/pbr/terrain-road-normal.jpg", false);
 
     new TaiwanTerrainSplatPlugin(scene, mat, { grass, paddy, rock, road, rockNormal, rockOrm, roadNormal });
+    if (IS_AA_MODE) {
+      attachM13TriplanarCoastalToMaterial(scene, mat, { blendWeight: 0.45, latticeBiasDistM: 5.5 });
+    }
     mat.metadata = {
       ...(mat.metadata ?? {}),
       phase13TriplanarCliff: true,

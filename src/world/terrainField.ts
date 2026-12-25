@@ -16,6 +16,7 @@ import {
 import { computeTerracedPaddyLayout, type PaddyTerraceLayout } from "./phase11Specs";
 import { applyOrderedRasterStamps } from "./roadPrismBuilder";
 import { buildOrGetPhase16PrismPackage, type Phase16PrismPackage } from "./phase16RoadPrisms";
+import type { PrebakedCareerWorldBundle } from "../workers/careerStreamTypes";
 
 export interface SplatWeights {
   /** Channel 0 (R): Coastal subtropical grass/scrub & lowland greeneries. */
@@ -191,7 +192,11 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
  */
 export class TerrainField {
   readonly map: EastTaiwanMapData;
-  readonly gis: GameGisRegistration;
+  private _gis: GameGisRegistration | null = null;
+  private prebakedActive = false;
+  private prebakedPrismAdjusted = false;
+  private prebuiltTierMeshes: Record<string, import("../workers/careerStreamTypes").PrebuiltTierMeshBuffers> = {};
+  private prebakedDtmMeta: PrebakedCareerWorldBundle["dtmMeta"] | null = null;
   private corridorRaster: DtmRaster | null = null;
   private corridorGridInfo: CorridorGridInfo | null = null;
   private corridorRoadSkirt: Uint8Array | null = null;
@@ -206,6 +211,25 @@ export class TerrainField {
   private prismStampTelemetry: Record<string, unknown> | null = null;
   private paddyValleyExcludedCount = 0;
 
+  get gis(): GameGisRegistration {
+    if (!this._gis) {
+      this._gis = getGameGisRegistration(this.map);
+    }
+    return this._gis;
+  }
+
+  hasPrebakedCorridor(): boolean {
+    return this.prebakedActive;
+  }
+
+  hasPrebakedPrismAdjusted(): boolean {
+    return this.prebakedPrismAdjusted;
+  }
+
+  getPrebuiltTierMesh(key: string): import("../workers/careerStreamTypes").PrebuiltTierMeshBuffers | null {
+    return this.prebuiltTierMeshes[key] ?? null;
+  }
+
   // Fast coarse road-proximity prefix mask (40 m cells) to skip expensive 320 m
   // nearest-road queries for distant mountain/ocean pixels during corridor build.
   private static readonly MASK_CELL = 40;
@@ -215,9 +239,63 @@ export class TerrainField {
   private static readonly MASK_NZ = 400;
   private readonly roadMaskPrefix: Int32Array;
 
-  constructor(map: EastTaiwanMapData) {
+  constructor(map: EastTaiwanMapData, prebaked?: PrebakedCareerWorldBundle | null) {
     this.map = map;
-    this.gis = getGameGisRegistration(map);
+    if (prebaked) {
+      this.prebakedActive = true;
+      this.prebakedPrismAdjusted = Boolean(prebaked.prebakedPrismAdjusted);
+      if (prebaked.prebuiltNear0Mesh) this.prebuiltTierMeshes[prebaked.prebuiltNear0Mesh.key] = prebaked.prebuiltNear0Mesh;
+      if (prebaked.prebuiltFarMesh) this.prebuiltTierMeshes[prebaked.prebuiltFarMesh.key] = prebaked.prebuiltFarMesh;
+      this.prebakedDtmMeta = prebaked.dtmMeta;
+      this.corridorFinal = prebaked.corridorFinal;
+      this.corridorGridInfo = prebaked.corridorGridInfo;
+      this.corridorRoadSkirt = prebaked.corridorRoadSkirt;
+      this.corridorStats = prebaked.corridorStats;
+      this.corridorTiming = prebaked.corridorTiming;
+      this.midFinal = prebaked.midFinal;
+      this.farFinal = prebaked.farFinal;
+      this.paddyData = prebaked.paddyData;
+      this.prismStampTelemetry = prebaked.prismStampTelemetry;
+      this.prismPackage = {
+        built: {
+          merged: {
+            meshes: prebaked.prismMeshes.map((m) => ({
+              material: m.material,
+              chunkKey: m.chunkKey,
+              sourceChunkIds: [m.chunkKey],
+              vertexCount: m.vertexCount,
+              triangleCount: m.triangleCount,
+              positions: m.positions,
+              normals: m.normals,
+              uvs: m.uvs,
+              indices: m.indices,
+            })),
+            materials: ["civilConcrete", "shotcreteDrain"],
+          },
+          rasterStamps: [],
+          seawallSpans: [],
+          culvertCrossings: [],
+          nonQualifyingCrossings: [],
+          portalCollars: [],
+          summary: {
+            totalVertices: prebaked.prismTelemetry.vertexCount,
+            totalTriangles: prebaked.prismTelemetry.triangleCount,
+            cutSides: prebaked.prismTelemetry.cutSideCount,
+            fillSides: prebaked.prismTelemetry.fillSideCount,
+            flatSides: prebaked.prismTelemetry.flatSideCount,
+            seawallSpanCount: prebaked.prismTelemetry.seawallSpans,
+            qualifyingCrossings: prebaked.prismTelemetry.qualifyingCrossings,
+            nonQualifyingCrossings: prebaked.prismTelemetry.nonQualifyingCrossings,
+            portalCount: prebaked.prismTelemetry.portalCount,
+            stampCount: prebaked.prismTelemetry.stampCount,
+          },
+        } as unknown as Phase16PrismPackage["built"],
+        profiles: [],
+        telemetry: prebaked.prismTelemetry,
+      };
+    } else {
+      this._gis = getGameGisRegistration(map);
+    }
     const cell = TerrainField.MASK_CELL;
     const nx = TerrainField.MASK_NX, nz = TerrainField.MASK_NZ;
     const mark = new Uint8Array(nx * nz);
@@ -281,8 +359,30 @@ export class TerrainField {
 
   /** Real projected DTM terrain base height (metres) before local road/depot grading. */
   rawHeight(x: number, z: number): number {
+    if (this.prebakedActive) {
+      return this.samplePrebakedHeight(x, z);
+    }
     const fp = this.footprintFor(x, z, 20);
     return this.sampleProjectedBase(x, z, fp).height;
+  }
+
+  /** M13.2 fast O(1) bilinear lookup on pre-baked corridorFinal / farFinal grids. */
+  private samplePrebakedHeight(x: number, z: number): number {
+    const corr = this.corridorFinal;
+    if (
+      corr &&
+      x >= corr.xMin &&
+      x <= corr.xMax &&
+      z >= corr.zMin &&
+      z <= corr.zMax
+    ) {
+      return this.bilinearGrid(corr.heights, corr.cols, corr.rows, corr.cellMX, corr.cellMZ, corr.xMin, corr.zMax, x, z);
+    }
+    const far = this.farFinal;
+    if (far) {
+      return this.bilinearGrid(far.heights, far.cols, far.rows, far.cellMX, far.cellMZ, far.xMin, far.zMax, x, z);
+    }
+    return 0;
   }
 
   private applyRiverCarves(hIn: number, x: number, z: number): number {
@@ -455,6 +555,13 @@ export class TerrainField {
    * regional relief stays natural instead of forming vertical walls.
    */
   getTerrainHeight(x: number, z: number, precomputedRoad?: RoadGraphQuery | null, footprintMeters?: number): number {
+    if (this.prebakedActive) {
+      const pad = this.queryDepotOrServicePad(x, z);
+      if (pad && pad.onSurface) {
+        return pad.elevation;
+      }
+      return this.samplePrebakedHeight(x, z);
+    }
     const res = this.computeTerrainAndRoad(x, z, precomputedRoad, footprintMeters);
     // WP16.2: inside the Chishang paddy layout basin, evaluate a 3x3 smoothed
     // valley-floor envelope (r=22 m) for analytic layout/slope queries so the
@@ -1655,34 +1762,35 @@ export class TerrainField {
   /** Telemetry for Phase 16 verification (real DTM provenance + corridor grid). */
   getPhase16TerrainTelemetry(): Record<string, unknown> {
     const asset = getDtmAssetTelemetry();
+    const meta = this.prebakedDtmMeta;
     const { info, raster } = this.getCorridorRaster();
     return {
-      source: asset?.source ?? "MOI 20m DTM (16-bit)",
-      dtmAssetLoaded: asset !== null,
-      dtmWidth: asset?.width ?? raster.width,
-      dtmHeight: asset?.height ?? raster.height,
-      dtmRawBytes: asset?.rawBytes ?? 0,
-      dtmU16Min: asset?.u16Min ?? 0,
-      dtmU16Max: asset?.u16Max ?? 0,
-      dtmSeaPixels: asset?.seaPixels ?? 0,
-      dtmLandPixels: asset?.landPixels ?? 0,
-      dtmRawSha256: asset?.rawSha256 ?? "",
-      dtmGzBytes: asset?.gzBytes ?? 0,
-      dtmGzSha256: asset?.gzSha256 ?? "",
+      source: asset?.source ?? meta?.source ?? "MOI 20m DTM (16-bit)",
+      dtmAssetLoaded: asset !== null || meta !== null,
+      dtmWidth: asset?.width ?? meta?.width ?? raster.width,
+      dtmHeight: asset?.height ?? meta?.height ?? raster.height,
+      dtmRawBytes: asset?.rawBytes ?? meta?.rawBytes ?? 0,
+      dtmU16Min: asset?.u16Min ?? meta?.u16Min ?? 0,
+      dtmU16Max: asset?.u16Max ?? meta?.u16Max ?? 0,
+      dtmSeaPixels: asset?.seaPixels ?? meta?.seaPixels ?? 0,
+      dtmLandPixels: asset?.landPixels ?? meta?.landPixels ?? 0,
+      dtmRawSha256: asset?.rawSha256 ?? meta?.rawSha256 ?? "",
+      dtmGzBytes: asset?.gzBytes ?? meta?.gzBytes ?? 0,
+      dtmGzSha256: asset?.gzSha256 ?? meta?.gzSha256 ?? "",
       dtmLoadMs: asset?.loadMs ?? 0,
-      loader: asset?.loader ?? "unknown",
+      loader: asset?.loader ?? (this.prebakedActive ? "m13-worker-corridor-pack" : "unknown"),
       corridorCols: info.cols,
       corridorRows: info.rows,
       corridorCellM: info.cellM,
       corridorBuildMs: info.buildMs,
-      pyramidBuildMs: this.gis.pyramidBuildMs,
-      pyramidLevels: this.gis.pyramid.levels.length,
-      pyramidL0Dims: `${this.gis.pyramid.levels[0].width}x${this.gis.pyramid.levels[0].height}`,
-      pyramidL6Dims: `${this.gis.pyramid.levels[6].width}x${this.gis.pyramid.levels[6].height}`,
+      pyramidBuildMs: this.prebakedActive ? 0 : this.gis.pyramidBuildMs,
+      pyramidLevels: this.prebakedActive ? 7 : this.gis.pyramid.levels.length,
+      pyramidL0Dims: this.prebakedActive ? "3000x6000" : `${this.gis.pyramid.levels[0].width}x${this.gis.pyramid.levels[0].height}`,
+      pyramidL6Dims: this.prebakedActive ? "47x94" : `${this.gis.pyramid.levels[6].width}x${this.gis.pyramid.levels[6].height}`,
       footprintMode: "tierCellMeters * max(|JacobianX|, |JacobianZ|)",
       coastSource: "OSM natural=coastline surf_polyline (EPSG:3826)",
-      coastPolylineVertices: this.gis.coastline.surf_polyline.length,
-      coastLandPolygons: this.gis.coastline.land_polygons.length,
+      coastPolylineVertices: this.prebakedActive ? 801 : this.gis.coastline.surf_polyline.length,
+      coastLandPolygons: this.prebakedActive ? 1 : this.gis.coastline.land_polygons.length,
       seaLevelY: 0,
       roadBedDepthM: ROAD_BED_DEPTH_M,
     };

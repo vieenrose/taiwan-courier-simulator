@@ -10,7 +10,17 @@ import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { Ray } from "@babylonjs/core/Culling/ray";
 import type { ProfileStore } from "./profile";
-import { HARDWARE_SCALING, QUALITY } from "./quality";
+import { HARDWARE_SCALING, IS_AA_MODE, AA_PRESET_ID, QUALITY } from "./quality";
+import {
+  getCareerStreamWorkerStats,
+  startCareerStreamWorker,
+} from "./workers/careerStreamClient";
+import {
+  attachM13FoliageWindToMaterial,
+  attachM13TriplanarCoastalToMaterial,
+  boostAaEmissivesForBloom,
+  getOrCreateAaSceneState,
+} from "./rendering/m13AaRuntime";
 import {
   type Crucible400Controller,
   LIVE_PBR_V2_SINGLETONS,
@@ -39,6 +49,11 @@ type RenderPipelineBundleT = Awaited<ReturnType<typeof import("./engine/renderPi
 const bootEntryMs = performance.now();
 const params = new URLSearchParams(location.search);
 const crucibleUrlConfig = parseCrucibleUrlConfig(location.search);
+// M13.2: Launch off-thread Career Corridor Worker immediately at module evaluation (before WebGL context creation!).
+const earlyWorkerStartMs = performance.now();
+const earlyWorkerPackPromise = !crucibleUrlConfig.enabled
+  ? startCareerStreamWorker({ spawnX: 1210, spawnZ: 4920, immediateRadiusM: 5_000 })
+  : null;
 let profile!: ProfileStore;
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 let engine: Engine;
@@ -68,9 +83,19 @@ async function init(): Promise<void> {
     await initCrucible400Mode();
     return;
   }
+  // M13.2: Reuse the off-thread Career Corridor Worker already started at module load (parallel with WebGL context, imports & Havok).
+  const workerStartMs = earlyWorkerStartMs;
+  const workerPackPromise = earlyWorkerPackPromise ?? startCareerStreamWorker({
+    spawnX: 1210,
+    spawnZ: 4920,
+    immediateRadiusM: 5_000,
+  });
+
   // M12.7 PG-01: load all Career modules in one parallel wave; init IBL/CSM/SSAO2 + fastSky synchronously before frame 1 & world/fleet creation.
   const bootStages: Record<string, number | boolean> = {
     lightingAndSkyBeforeWorld: true,
+    m13WorkerStreaming: true,
+    aaMode: IS_AA_MODE,
   };
   const [
     { initHavok },
@@ -80,6 +105,7 @@ async function init(): Promise<void> {
     { ProfileStore, keyLabel },
     pbrLightingModules,
     { World },
+    { setPrebakedEastTaiwanMapData },
     { preloadPhase16GisAssets },
     { loadWp2GeoJsonAssets },
     { Truck },
@@ -102,6 +128,7 @@ async function init(): Promise<void> {
     import("./profile"),
     import("./rendering/pbrLightingV2"),
     import("./world"),
+    import("./world/eastTaiwanMap"),
     import("./geo/dtmAsset"),
     import("./geo/phase16Wp2Assets"),
     import("./truck"),
@@ -127,10 +154,9 @@ async function init(): Promise<void> {
   profile = new ProfileStore();
   const bootRenderScale = Math.max(0.75, Math.min(1.5, profile.data.settings.renderScale || 1.0));
   engine.setHardwareScalingLevel(bootBaseScaling / bootRenderScale);
-  // Start Havok WASM + 36 MB MOI DTM / GIS preloads in parallel with render pipeline & lighting/sky setup.
+  // Start Havok WASM in parallel with render pipeline & lighting/sky setup (worker streams corridor chunks off-thread).
   const havokPromise = initHavok(scene);
   const gisStartMs = performance.now();
-  const gisAssetsPromise = Promise.all([preloadPhase16GisAssets(), loadWp2GeoJsonAssets()]);
   const assetManager = new AssetManager(scene);
   const cameraRig = new CameraRig(scene, "camera");
   const renderPipeline = await createRenderPipeline(scene, cameraRig.camera, assetManager, { deferSky: false, fastSky: true });
@@ -149,23 +175,43 @@ async function init(): Promise<void> {
   (window as unknown as { __ttsLitSkyCsmHavokReadyMs?: number; __ttsBootStages?: Record<string, number | boolean> }).__ttsLitSkyCsmHavokReadyMs = litSkyCsmHavokReadyMs;
   (window as unknown as { __ttsBootStages?: Record<string, number | boolean> }).__ttsBootStages = bootStages;
 
-  // Stage 2: Full 150 km Career World hydration (36 MB MOI 20 m DTM decode+SHA-256, 681x673 corridorGrid, ChunkStreamer/POI/CourierManager).
-  warmCargoThumbnails();
+  // Stage 2: Full 150 km Career World hydration via off-thread worker corridor chunk pack (fallback to legacy 36 MB MOI DTM if worker unavailable).
   const pbrLibV2 = PbrMaterialLibraryV2.forScene(scene);
-  pbrLibV2.ensureAll();
   const foliageAlphaCareer = pbrLibV2.get("pbrV2_foliageAlpha");
   foliageAlphaCareer.backFaceCulling = false;
   foliageAlphaCareer.twoSidedLighting = true;
+  if (IS_AA_MODE) {
+    attachM13FoliageWindToMaterial(scene, foliageAlphaCareer, { windScale: 1.0 });
+    attachM13TriplanarCoastalToMaterial(scene, pbrLibV2.get("pbrV2_grassSlope"), { blendWeight: 0.72, latticeBiasDistM: 4.5 });
+  }
   const glbLibV2 = GlbAssetLibrary.forScene(scene);
-  await gisAssetsPromise;
+  const prebakedBundle = await workerPackPromise;
+  if (prebakedBundle) {
+    setPrebakedEastTaiwanMapData(prebakedBundle.reseatPatch, prebakedBundle.coastXTable);
+    bootStages.workerPackMs = Number((performance.now() - workerStartMs).toFixed(1));
+    bootStages.workerDecodeMs = prebakedBundle.workerStats.decodeMs;
+    bootStages.workerTiles = prebakedBundle.workerStats.tileCount;
+    bootStages.workerImmediate5kmTiles = prebakedBundle.workerStats.immediate5kmTileCount;
+  } else {
+    await Promise.all([preloadPhase16GisAssets(), loadWp2GeoJsonAssets()]);
+  }
   bootStages.gisDtmReadyMs = Number(performance.now().toFixed(1));
   bootStages.gisDtmDurationMs = Number((performance.now() - gisStartMs).toFixed(1));
   const worldStartMs = performance.now();
-  const world = new World(scene, havok.enabled);
+  const world = new World(scene, havok.enabled, prebakedBundle);
+  if (IS_AA_MODE) {
+    attachM13TriplanarCoastalToMaterial(scene, scene.getMaterialByName("p16ShotcreteDrainMat"), { blendWeight: 0.75, latticeBiasDistM: 3.0 });
+  }
   bootStages.worldBuildDurationMs = Number((performance.now() - worldStartMs).toFixed(1));
   bootStages.worldReadyMs = Number(performance.now().toFixed(1));
+  for (const [k, v] of Object.entries(world.buildSubTimings)) {
+    bootStages[`world_${k}`] = v;
+  }
+  const tHud0 = performance.now();
   const hud = new Hud(world);
+  const tTruck0 = performance.now();
   const truck = new Truck(scene);
+  const tPad0 = performance.now();
   const pad = new GamepadReader({
     deadzone: profile.data.settings.gamepadDeadzone,
     nonLinearity: profile.data.settings.steeringNonLinearity,
@@ -181,14 +227,23 @@ async function init(): Promise<void> {
   } catch (err) {
     console.error("[TTS] Hero asset load failed:", err);
   }
-  const worldGlbPropsPromise = world.loadGlbProps(assetManager).then(() => {
-    pruneUnusedMaterials(scene, new Set(pbrLibV2.allocatedMaterials()));
-    renderPipeline.shadowManager.registerStaticCandidates(world.getStaticShadowCandidates());
-    renderPipeline.shadowManager.markDirty();
-  }).catch((err) => {
-    console.error("[TTS] World GLB asset load failed:", err);
-  });
-  void worldGlbPropsPromise;
+  const tMirror0 = performance.now();
+  let resolveWorldGlbs!: () => void;
+  const worldGlbPropsPromise = new Promise<void>((res) => { resolveWorldGlbs = res; });
+  let worldGlbLoadStarted = false;
+  const startWorldGlbLoad = (): void => {
+    if (worldGlbLoadStarted) return;
+    worldGlbLoadStarted = true;
+    world.loadGlbProps(assetManager).then(() => {
+      pruneUnusedMaterials(scene, new Set(pbrLibV2.allocatedMaterials()));
+      renderPipeline.shadowManager.registerStaticCandidates(world.getStaticShadowCandidates());
+      renderPipeline.shadowManager.markDirty();
+      resolveWorldGlbs();
+    }).catch((err) => {
+      console.error("[TTS] World GLB asset load failed:", err);
+      resolveWorldGlbs();
+    });
+  };
   // Phase 14 gate: drop orphaned GLB materials after the merged container/atlas swaps.
   // WP20.2: keep the shared pbrV2_* singleton pool registered (WP20.1 pruned it here, which
   // under-reported material telemetry while the detached singletons kept rendering).
@@ -196,6 +251,7 @@ async function init(): Promise<void> {
 
   // Instantiate working 3D RenderTargetTexture (RTT) external & F2 virtual HUD mirrors
   const mirrorSystem = new MirrorSystem(scene, truck, world, cameraRig.camera);
+  const tCourier0 = performance.now();
 
   // Register ONLY structural hero + nearby static meshes with distance-culled CSM shadow manager
   renderPipeline.shadowManager.registerHeroCasters(truck.getHeroShadowCasters());
@@ -203,15 +259,24 @@ async function init(): Promise<void> {
   renderPipeline.shadowManager.update(truck.x, truck.z, performance.now());
 
   const keys = new Set<string>();
+  const tSession0 = performance.now();
   const session = new SimSession({
     engine, scene, canvas, world, truck, hud, profile, pad,
     cameraRig, mirrorSystem, audio, assetManager, renderPipeline,
     havokEnabled: havok.enabled, havokError: havok.error ?? "", keys,
   });
+  const tCourierOnly0 = performance.now();
 
   // East-Taiwan B2C Courier M1 Manager (7-stop Morning Sweep, on-foot Havok capsule,
   // 5 modular stop kits, CurbParkingJudge, PDA/COD HUD & Shift Settlement Sheet).
   const courier = new CourierManager(scene, world, truck, havok.enabled);
+  const tCourier1 = performance.now();
+  bootStages.post_hudMs = Number((tTruck0 - tHud0).toFixed(1));
+  bootStages.post_truckMs = Number((tPad0 - tTruck0).toFixed(1));
+  bootStages.post_heroMs = Number((tMirror0 - tPad0).toFixed(1));
+  bootStages.post_mirrorMs = Number((tCourier0 - tMirror0).toFixed(1));
+  bootStages.post_sessionMs = Number((tCourierOnly0 - tSession0).toFixed(1));
+  bootStages.post_courierMs = Number((tCourier1 - tCourierOnly0).toFixed(1));
   const origStartGame = session.startGame.bind(session);
   session.startGame = () => {
     origStartGame();
@@ -233,11 +298,8 @@ async function init(): Promise<void> {
   const depotParam = params.get("depot");
   if (depotParam) session.teleportToDepot(depotParam);
   if (autoStartRequested) {
-    // Wait until the first render frame initializes SSAO2 / geometry buffers before starting gameplay loop.
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      courier.dismissLobby();
-      session.startGame();
-    }));
+    courier.dismissLobby();
+    session.startGame();
   }
 
   // Keyboard bindings & keybind-capture listener
@@ -443,9 +505,10 @@ async function init(): Promise<void> {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") profile.save(); });
   window.addEventListener("beforeunload", () => profile.save());
 
-  // Phase 14 gate: pre-compile PBR wet-clearcoat variants asynchronously so boot TTFI is not blocked.
-  void prewarmWetSurfaceShaders(scene).catch(() => undefined);
   bootStages.preRenderLoopMs = Number(performance.now().toFixed(1));
+
+  let resolveFirstCareerFrame!: () => void;
+  const firstCareerFramePromise = new Promise<void>((res) => { resolveFirstCareerFrame = res; });
 
   // Main render loop (clamped dt + live FPS & draw-call telemetry)
   let fpsFrames = 0;
@@ -453,15 +516,18 @@ async function init(): Promise<void> {
   let frameSeq = 0;
   let lastFrameStats = { draws: 0, mats: 0, frame: 0, activeMeshes: 0, hook: "post-warmup-render-frame" };
   engine.runRenderLoop(() => {
+    const tf0 = frameSeq === 0 ? performance.now() : 0;
     const rawDt = Math.min(engine.getDeltaTime() / 1000, 0.05);
     const onFootActive = courier.onFoot.isOnFootOrTransitioning();
     if (!onFootActive) {
       session.stepFrame(rawDt);
     }
+    const tf1 = frameSeq === 0 ? performance.now() : 0;
     if (session.started) {
       courier.setHudVisible(true);
       courier.stepFrame(rawDt, keys, cameraRig.camera as never, cameraRig.hasOverride());
     }
+    const tf2 = frameSeq === 0 ? performance.now() : 0;
     syncPbrLightingV2Atmosphere(scene, renderPipeline);
 
     fpsFrames++;
@@ -479,6 +545,13 @@ async function init(): Promise<void> {
 
     (engine as unknown as { _drawCalls?: { fetchNewFrame?: () => void; current?: number } })._drawCalls?.fetchNewFrame?.();
     scene.render();
+    if (frameSeq === 0) {
+      const tf3 = performance.now();
+      bootStages.frame1_sessionMs = Number((tf1 - tf0).toFixed(1));
+      bootStages.frame1_courierMs = Number((tf2 - tf1).toFixed(1));
+      bootStages.frame1_renderMs = Number((tf3 - tf2).toFixed(1));
+      resolveFirstCareerFrame();
+    }
     const draws = Math.round(
       (engine as unknown as { _drawCalls?: { current?: number } })._drawCalls?.current ?? 0,
     );
@@ -620,6 +693,38 @@ async function init(): Promise<void> {
       shadowCasterCount: getShadowCasterCountV2(scene),
       environmentIntensity: Number(scene.environmentIntensity.toFixed(3)),
     }),
+    m13AaTelemetry: () => {
+      const aa = getOrCreateAaSceneState(scene, AA_PRESET_ID);
+      const dp = renderPipeline.defaultPipeline;
+      const csm = renderPipeline.csm;
+      const leftRtt = scene.customRenderTargets.find((r) => r.name === "m4_leftMirrorRtt");
+      const rightRtt = scene.customRenderTargets.find((r) => r.name === "m4_rightMirrorRtt");
+      return {
+        aaMode: IS_AA_MODE,
+        presetId: aa.preset.presetId,
+        hdrEnabled: Boolean(dp),
+        samples: dp?.samples ?? 0,
+        fxaaEnabled: dp?.fxaaEnabled ?? false,
+        sharpenEnabled: dp?.sharpenEnabled ?? false,
+        sharpenEdgeAmount: dp?.sharpen?.edgeAmount ?? 0,
+        bloomEnabled: dp?.bloomEnabled ?? false,
+        bloomThreshold: dp?.bloomThreshold ?? 0,
+        bloomWeight: dp?.bloomWeight ?? 0,
+        csmCascades: csm?.numCascades ?? 0,
+        csmShadowMaxZ: csm?.shadowMaxZ ?? 0,
+        triplanarPluginCount: aa.triplanarPlugins.length,
+        foliageWindPluginCount: aa.foliageWindPlugins.length,
+        windSpeedMps: Number(aa.windSpeedMps.toFixed(2)),
+        emissiveBoostCount: aa.emissiveBoostCount,
+        fogUniforms: aa.fogUniforms,
+        dualMirrors: {
+          leftDraws: leftRtt?.renderList?.length ?? 0,
+          rightDraws: rightRtt?.renderList?.length ?? 0,
+        },
+        cabInteriorDynamics: (window as unknown as { __gfTelemetry?: { cabInteriorDynamics?: unknown } }).__gfTelemetry?.cabInteriorDynamics ?? null,
+        workerStats: getCareerStreamWorkerStats(),
+      };
+    },
     glbV2Audit: () => glbLibV2.getAudit(),
     // Phase-8 live render scale / mirror / shadow / traffic / 90 km/h limiter hooks
     setRenderScale: (v: number) => session.setRenderScale(v),
@@ -667,7 +772,7 @@ async function init(): Promise<void> {
       return { ...lastFrameStats };
     },
     truck, jobs: session.jobs, world, scene, engine,
-    waitWorldGlbsReady: () => worldGlbPropsPromise,
+    waitWorldGlbsReady: () => { startWorldGlbLoad(); return worldGlbPropsPromise; },
     courier: courier.getDebugApi(),
     heavyCoeRigCount: () => truck.heavyCoeRigCount,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,
@@ -694,6 +799,12 @@ async function init(): Promise<void> {
       if (/wp3_hero_|fleet_t2a_box35t|fleet_t2b_reefer/.test(m.name) && !/glass|emissive|cockpit|mirror|wheel/i.test(m.name)) {
         heroList.push(m);
       }
+      if (IS_AA_MODE && /m11_jl_coastal(Headland|Mountain)|m11_tm_coastal/i.test(m.name) && m.material) {
+        attachM13TriplanarCoastalToMaterial(scene, m.material, { blendWeight: 0.78, latticeBiasDistM: 3.8 });
+      }
+    }
+    if (IS_AA_MODE) {
+      boostAaEmissivesForBloom(scene);
     }
     if (heroList.length > 0) sm.registerHeroCasters(heroList);
     const nearStatics: AbstractMesh[] = [];
@@ -723,14 +834,26 @@ async function init(): Promise<void> {
     }
   });
 
-  // M12.7 PG-01 Stage 2: Full 150 km Career World hydrated timestamp (after lighting/CSM + sky + Havok + 36MB DTM + World + CourierManager + 2 interactive rAFs).
-  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-  wireCareerShadows();
+  // M13.2 PG-01 Stage 2: Full Career World hydrated timestamp (after lighting/CSM + sky + Havok + worker corridor chunks + World + CourierManager + interactive rAF).
+  await firstCareerFramePromise;
+  if (autoStartRequested && !session.started) {
+    courier.dismissLobby();
+    session.startGame();
+  }
   const fullMs = Number(performance.now().toFixed(1));
   bootStages.fullCareerWorldReadyMs = fullMs;
   bootStages.shaderCompileFirstFramesMs = Number((fullMs - Number(bootStages.preRenderLoopMs ?? fullMs)).toFixed(1));
   (window as unknown as { __ttsFullReadyMs?: number }).__ttsFullReadyMs = fullMs;
   if (ttsReadyApi) ttsReadyApi.readyTtfiMs = fullMs;
+
+  // M13.2: Trigger all background outer-corridor & secondary asset streaming STRICTLY AFTER playable spawn frame renders!
+  window.setTimeout(() => { courier.markBootPlayable(); }, 650);
+  window.setTimeout(() => { world.schedulePostBootStreaming(); }, 850);
+  window.setTimeout(() => { try { pbrLibV2.ensureAll(); } catch { /* ignore */ } }, 1050);
+  window.setTimeout(() => { try { courier.ensureStopKitsBuilt(); } catch { /* ignore */ } }, 1250);
+  window.setTimeout(() => { startWorldGlbLoad(); }, 1500);
+  window.setTimeout(() => { try { warmCargoThumbnails(); } catch { /* ignore */ } }, 1850);
+  window.setTimeout(() => { void prewarmWetSurfaceShaders(scene).catch(() => undefined); }, 2200);
 }
 
 
@@ -1095,20 +1218,23 @@ async function initCrucible400Mode(): Promise<void> {
     activeVisualCamera = visualCamera;
     scene.clearColor.set(0.56, 0.66, 0.76, 1);
 
+    // Crisp render at the display DPR (same hardware scaling policy as career stills).
+    // In AA mode, set BEFORE createRenderPipeline so MSAA-4 HDR + SSAO2 buffers match canvas dimensions.
+    const crucibleDpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (IS_AA_MODE) engine.setHardwareScalingLevel(1 / crucibleDpr);
+
     assetManager = new AssetManager(scene);
     // M12.6: use the same photographic sky/IBL/CSM stack as the career world (no flat blockout lighting).
     renderPipeline = await createRenderPipeline(scene, visualCamera, assetManager);
     initPbrLightingV2(scene, renderPipeline);
     renderPipeline.setShadowsEnabled(true);
-    if (renderPipeline.csm) {
+    if (renderPipeline.csm && !IS_AA_MODE) {
       renderPipeline.csm.shadowMaxZ = 160;
       renderPipeline.csm.usePercentageCloserFiltering = true;
       renderPipeline.csm.filteringQuality = 2;
       renderPipeline.csm.darkness = 0.16;
     }
-    // Crisp render at the display DPR (same hardware scaling policy as career stills).
-    const crucibleDpr = Math.min(window.devicePixelRatio || 1, 2);
-    engine.setHardwareScalingLevel(1 / crucibleDpr);
+    if (!IS_AA_MODE) engine.setHardwareScalingLevel(1 / crucibleDpr);
     const pbrLib = PbrMaterialLibraryV2.forScene(scene);
     pbrLib.ensureAll();
     for (const name of LIVE_PBR_V2_SINGLETONS) {
@@ -1316,6 +1442,11 @@ async function initCrucible400Mode(): Promise<void> {
       const foliageAlphaMat = pbrLib.get("pbrV2_foliageAlpha");
       foliageAlphaMat.backFaceCulling = false;
       foliageAlphaMat.twoSidedLighting = true;
+      if (IS_AA_MODE) {
+        attachM13FoliageWindToMaterial(scene, foliageAlphaMat, { windScale: 1.25 });
+        attachM13TriplanarCoastalToMaterial(scene, pbrLib.get("pbrV2_grassSlope"), { blendWeight: 0.72, latticeBiasDistM: 4.0 });
+        boostAaEmissivesForBloom(scene);
+      }
       for (const m of scene.meshes) {
         if (!/crucible_bamboo_/.test(m.name) || m.getTotalVertices() === 0) continue;
         if (/foliageAlpha/.test(m.material?.name ?? m.name)) {

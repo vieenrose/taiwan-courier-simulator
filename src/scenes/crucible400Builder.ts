@@ -2116,7 +2116,11 @@ export class Crucible400Controller {
     Object.defineProperty(window, '__gfTelemetry', {
       configurable: true,
       enumerable: true,
-      get: () => this.syncAndEvaluateTelemetry(),
+      get: () => {
+        const snap = this.syncAndEvaluateTelemetry();
+        const cabDyn = (window as unknown as { __m13CabInteriorDynamics?: unknown }).__m13CabInteriorDynamics;
+        return cabDyn ? { ...snap, cabInteriorDynamics: cabDyn } : snap;
+      },
       set: (val: GfTelemetrySnapshot) => {
         this.cachedSnapshot = val;
       },

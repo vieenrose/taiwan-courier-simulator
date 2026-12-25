@@ -31,6 +31,8 @@ import {
 import { M4CockpitLandmarkAtlas } from "./m4CockpitLandmarkAtlas.ts";
 import { PbrMaterialLibraryV2 } from "../rendering/pbrMaterialLibraryV2.ts";
 import { V20Wp3AssetsManager } from "./v20Wp3Assets.ts";
+import { IS_AA_MODE } from "../quality";
+import { M13CabInteriorRuntime, type M13CabDynamicsTelemetrySnapshot } from "../rendering/m13AaRuntime";
 import {
   buildCockpitTelemetryState,
   computeCockpitPose,
@@ -98,6 +100,15 @@ export class M4CockpitRig {
   readonly raindropGlassMesh: Mesh;
 
   readonly mirrorRtt: RenderTargetTexture;
+  readonly rightMirrorRtt: RenderTargetTexture | null = null;
+  private readonly rightMirrorCam: FreeCamera | null = null;
+  private readonly rightMirrorMat: StandardMaterial | null = null;
+  private readonly rightMirrorQuadMesh: Mesh | null = null;
+  private readonly cabCharmPivot: TransformNode | null = null;
+  readonly m13CabDynamics = new M13CabInteriorRuntime();
+  private lastCabDynamicsSnapshot: M13CabDynamicsTelemetrySnapshot | null = null;
+  private prevSpeedMpsForG = 0;
+  private prevYawForG = 0;
   readonly mirrorCam: FreeCamera;
   readonly mirrorMat: StandardMaterial;
   readonly mirrorQuadMesh: Mesh;
@@ -554,7 +565,7 @@ export class M4CockpitRig {
 
     this.mirrorRtt = new RenderTargetTexture(
       "m4_leftMirrorRtt",
-      { width: 512, height: 256 },
+      IS_AA_MODE ? { width: 512, height: 384 } : { width: 512, height: 256 },
       scene,
       false,
       true,
@@ -569,7 +580,7 @@ export class M4CockpitRig {
       prevFogEnabled = scene.fogEnabled;
       prevEnvInt = scene.environmentIntensity;
       scene.fogEnabled = false;
-      scene.environmentIntensity = Math.max(prevEnvInt, 2.35);
+      scene.environmentIntensity = Math.max(prevEnvInt, IS_AA_MODE ? 2.75 : 2.35);
     });
     this.mirrorRtt.onAfterRenderObservable.add(() => {
       scene.fogEnabled = prevFogEnabled;
@@ -590,6 +601,85 @@ export class M4CockpitRig {
     this.mirrorQuadMesh.material = this.mirrorMat;
     this.mirrorQuadMesh.parent = this.cab1pRoot;
     this.mirrorQuadMesh.isPickable = false;
+
+    // M13.2 AA mode: Dual L+R alternating-frame RTT mirrors (<= 24d each, darkPct === 0)
+    // + overhead 平安符 charm pendulum pivot (`cab_charm_pivot`) driven by `cabInteriorDynamics.ts`.
+    if (IS_AA_MODE) {
+      this.rightMirrorCam = new FreeCamera("m4_rightMirrorRttCam", new Vector3(0, 2, 0), scene);
+      this.rightMirrorCam.fov = 0.72;
+      this.rightMirrorCam.minZ = 0.4;
+      this.rightMirrorCam.maxZ = 400;
+      this.rightMirrorCam.layerMask = MIRROR_PROXY_MASK;
+
+      this.rightMirrorRtt = new RenderTargetTexture(
+        "m4_rightMirrorRtt",
+        { width: 512, height: 384 },
+        scene,
+        false,
+        true,
+      );
+      this.rightMirrorRtt.activeCamera = this.rightMirrorCam;
+      this.rightMirrorRtt.clearColor = new Color4(0.62, 0.76, 0.88, 1);
+      this.rightMirrorRtt.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
+      this.rightMirrorRtt.renderList = [...this.mirrorProxyMeshes];
+      let prevFogR = true;
+      let prevEnvR = 1.0;
+      this.rightMirrorRtt.onBeforeRenderObservable.add(() => {
+        prevFogR = scene.fogEnabled;
+        prevEnvR = scene.environmentIntensity;
+        scene.fogEnabled = false;
+        scene.environmentIntensity = Math.max(prevEnvR, 2.75);
+      });
+      this.rightMirrorRtt.onAfterRenderObservable.add(() => {
+        scene.fogEnabled = prevFogR;
+        scene.environmentIntensity = prevEnvR;
+      });
+      scene.customRenderTargets.push(this.rightMirrorRtt);
+
+      this.rightMirrorMat = new StandardMaterial("m4_rightMirrorMat", scene);
+      this.rightMirrorMat.diffuseTexture = this.rightMirrorRtt;
+      this.rightMirrorMat.emissiveTexture = this.rightMirrorRtt;
+      this.rightMirrorMat.emissiveColor = new Color3(0.95, 0.97, 1.0);
+      this.rightMirrorMat.disableLighting = true;
+      this.rightMirrorMat.backFaceCulling = false;
+
+      const rightMirrorBezelMat = new StandardMaterial("m4_rightMirrorBezelMat", scene);
+      rightMirrorBezelMat.diffuseColor = new Color3(0.11, 0.13, 0.16);
+      rightMirrorBezelMat.specularColor = new Color3(0.08, 0.09, 0.11);
+      const rightMirrorHousing = MeshBuilder.CreateBox("m4_rightMirrorHousing", { width: 0.252, height: 0.152, depth: 0.036 }, scene);
+      rightMirrorHousing.position.set(0.628, -0.04, 0.674);
+      rightMirrorHousing.rotation.y = Math.PI - 0.32;
+      rightMirrorHousing.material = rightMirrorBezelMat;
+      rightMirrorHousing.parent = this.cab1pRoot;
+      rightMirrorHousing.isPickable = false;
+
+      this.rightMirrorQuadMesh = MeshBuilder.CreatePlane("m4_rightMirrorGlass", { width: 0.22, height: 0.125 }, scene);
+      this.rightMirrorQuadMesh.position.set(0.62, -0.04, 0.65);
+      this.rightMirrorQuadMesh.rotation.y = Math.PI - 0.32;
+      this.rightMirrorQuadMesh.material = this.rightMirrorMat;
+      this.rightMirrorQuadMesh.parent = this.cab1pRoot;
+      this.rightMirrorQuadMesh.isPickable = false;
+
+      // Overhead 平安符 charm pendulum pivot tucked cleanly at top rearview mirror mount (ready for M13.3 Hero 1P Cab GLB swap)
+      this.cabCharmPivot = new TransformNode("cab_charm_pivot", scene);
+      this.cabCharmPivot.parent = this.cab1pRoot;
+      this.cabCharmPivot.position.set(0.18, 0.35, 0.58);
+      const charmMat = new StandardMaterial("m13_cabCharmMat", scene);
+      charmMat.diffuseColor = new Color3(0.72, 0.10, 0.12);
+      charmMat.emissiveColor = new Color3(0.18, 0.04, 0.02);
+      charmMat.specularColor = new Color3(0.55, 0.42, 0.15);
+      const charmCord = MeshBuilder.CreateCylinder("m13_cabCharmCord", { diameter: 0.0025, height: 0.045, tessellation: 6 }, scene);
+      charmCord.position.set(0, -0.022, 0);
+      charmCord.material = charmMat;
+      charmCord.parent = this.cabCharmPivot;
+      charmCord.isPickable = false;
+      const charmPouch = MeshBuilder.CreateBox("m13_cabCharmPouch", { width: 0.024, height: 0.036, depth: 0.007 }, scene);
+      charmPouch.position.set(0, -0.058, 0);
+      charmPouch.material = charmMat;
+      charmPouch.parent = this.cabCharmPivot;
+      charmPouch.isPickable = false;
+      this.m13CabDynamics.bindPivotNodes({ charmPivot: this.cabCharmPivot });
+    }
 
     // -----------------------------------------------------------------------
     // 4. T0 125cc Handlebar / Instrument Cowl (`scooter1pRoot`, 1:1 ±32°)
@@ -1153,16 +1243,90 @@ export class M4CockpitRig {
                 items.push({ m, d, priority });
               }
               items.sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.d - b.d));
+              const maxMirrorDraws = IS_AA_MODE ? 24 : 8;
               const picked: AbstractMesh[] = [];
               for (const it of items) {
                 picked.push(it.m);
-                if (picked.length >= 8) break;
+                if (picked.length >= maxMirrorDraws) break;
               }
               if (picked.length >= 1) this.mirrorRtt.renderList = picked;
               this.mirrorRtt.clearColor.set(0.62, 0.76, 0.88, 1);
             }
           }
-          this.mirrorRtt.resetRefreshCounter();
+          if (IS_AA_MODE && this.rightMirrorRtt && this.rightMirrorCam) {
+            this.rightMirrorCam.layerMask = useLiveMirrorNow ? 0x0fffffff : MIRROR_PROXY_MASK;
+            this.rightMirrorCam.position.set(
+              input.vehicleX + rx * 1.48 + fx * 0.68,
+              input.vehicleY + 1.56,
+              input.vehicleZ + rz * 1.48 + fz * 0.68,
+            );
+            this.rightMirrorCam.setTarget(
+              new Vector3(
+                input.vehicleX + rx * (useLiveMirrorNow ? 8.8 : 2.85) - fx * (useLiveMirrorNow ? 18.0 : 34),
+                input.vehicleY + (useLiveMirrorNow ? -2.7 : 1.44),
+                input.vehicleZ + rz * (useLiveMirrorNow ? 8.8 : 2.85) - fz * (useLiveMirrorNow ? 18.0 : 34),
+              ),
+            );
+            this.rightMirrorCam.fov = useLiveMirrorNow ? 0.98 : 0.72;
+            if (useLiveMirrorNow && this.mirrorRtt.renderList && this.mirrorRtt.renderList.length > 0) {
+              this.rightMirrorRtt.renderList = this.mirrorRtt.renderList.slice(0, 24);
+              this.rightMirrorRtt.clearColor.set(0.62, 0.76, 0.88, 1);
+            }
+          }
+          if (!IS_AA_MODE) {
+            this.mirrorRtt.resetRefreshCounter();
+          }
+        }
+      }
+    }
+
+    // M13.2: Step cabInteriorDynamics (平安符 pendulum + stalks + alternating L+R mirror scheduler)
+    {
+      const speedMps = (input.speedKmh ?? 0) / 3.6;
+      const safeDt = Math.max(1 / 120, Math.min(0.1, input.dtSec || 1 / 60));
+      const longG = Math.max(-1.5, Math.min(1.5, (speedMps - this.prevSpeedMpsForG) / (safeDt * 9.81)));
+      const dYaw = Math.atan2(Math.sin(input.vehicleYaw - this.prevYawForG), Math.cos(input.vehicleYaw - this.prevYawForG));
+      const yawRate = dYaw / safeDt;
+      const latG = Math.max(-1.5, Math.min(1.5, (speedMps * yawRate) / 9.81));
+      this.prevSpeedMpsForG = speedMps;
+      this.prevYawForG = input.vehicleYaw;
+      const wiperDetent =
+        this.wiperState.mode === "high"
+          ? "high"
+          : this.wiperState.mode === "low"
+            ? "low"
+            : this.wiperState.mode === "intermittent"
+              ? "intermittent"
+              : "off";
+      this.lastCabDynamicsSnapshot = this.m13CabDynamics.step(
+        {
+          dtSeconds: safeDt,
+          longitudinalG: longG,
+          lateralG: latG,
+          verticalBumpImpulseMps: 0,
+          speedKmh: input.speedKmh ?? 0,
+          turnSignal: input.blinkerLeftOn && input.blinkerRightOn ? "hazard" : input.blinkerLeftOn ? "left" : input.blinkerRightOn ? "right" : "off",
+          wiperMode: wiperDetent,
+          exhaustBrake: "off",
+          gear: input.speedKmh < -0.5 ? "R" : input.speedKmh < 0.4 ? "N" : "D",
+          steeringWheelDeg: (-pose.wheelVisualAngleRad * 180) / Math.PI,
+          throttle01: input.speedKmh > 1 ? 0.35 : 0,
+          brake01: longG < -0.1 ? Math.min(1, -longG) : 0,
+        },
+        IS_AA_MODE && input.perspective === "cockpit_1p"
+          ? { left: this.mirrorRtt, right: this.rightMirrorRtt }
+          : undefined,
+      );
+      if (typeof window !== "undefined") {
+        (window as unknown as { __m13CabInteriorDynamics?: M13CabDynamicsTelemetrySnapshot }).__m13CabInteriorDynamics =
+          this.lastCabDynamicsSnapshot;
+        const gfTel = (window as unknown as { __gfTelemetry?: Record<string, unknown> }).__gfTelemetry;
+        if (gfTel && typeof gfTel === "object" && Object.isExtensible(gfTel)) {
+          gfTel.cabInteriorDynamics = this.lastCabDynamicsSnapshot;
+        } else if (!gfTel) {
+          (window as unknown as { __gfTelemetry?: Record<string, unknown> }).__gfTelemetry = {
+            cabInteriorDynamics: this.lastCabDynamicsSnapshot,
+          };
         }
       }
     }
@@ -1219,6 +1383,10 @@ export class M4CockpitRig {
     this.mirrorRtt.dispose();
     this.mirrorCam.dispose();
     this.mirrorMat.dispose();
+    this.rightMirrorRtt?.dispose();
+    this.rightMirrorCam?.dispose();
+    this.rightMirrorMat?.dispose();
+    this.cabCharmPivot?.dispose(false, true);
     this.raindropMat.dispose();
     this.raindropTex.dispose();
   }

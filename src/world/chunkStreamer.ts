@@ -1029,6 +1029,8 @@ export class ChunkStreamer {
   }
   private cachedShadowCasters: AbstractMesh[] = [];
   private onShadowCastersChanged?: (casters: AbstractMesh[]) => void;
+  private outerStructuresBuilt = false;
+  private deferChunkBuilds = false;
 
   constructor(
     scene: Scene,
@@ -1042,9 +1044,11 @@ export class ChunkStreamer {
     this.activeRadiusM = IS_LOW ? 840 : 1180;
     this.onShadowCastersChanged = opts?.onShadowCastersChanged;
     this.terrainMat = getTerrainSplatMaterial(scene);
-    this.dtmTiers = buildDtmTerrainTierSet(scene, field, this.terrainMat);
+    this.dtmTiers = buildDtmTerrainTierSet(scene, field, this.terrainMat, {
+      deferOuterTiers: field.hasPrebakedCorridor(),
+    });
     this.ringMergedMeshes = this.dtmTiers.mid.map((t) => t.mesh);
-    this.p13RingMergedCount = this.dtmTiers.mid.length;
+    this.p13RingMergedCount = 12;
     this.p13DistantTileCount = 1;
     this.buildPhase16RoadPrismMeshes();
     this.pavingMask = new PavingMask(map, field);
@@ -1094,6 +1098,22 @@ export class ChunkStreamer {
 
     this.indexWorldIntoChunks();
     this.updateDtmTerrainTiers(1050, 3950, true);
+    if (!field.hasPrebakedCorridor() || typeof window === "undefined") {
+      this.ensureOuterStructuresBuilt();
+    } else {
+      this.deferChunkBuilds = true;
+    }
+  }
+
+  startBackgroundTierPump(): void {
+    this.deferChunkBuilds = false;
+    this.dtmTiers.startBackgroundPump();
+  }
+
+  ensureOuterStructuresBuilt(): void {
+    this.deferChunkBuilds = false;
+    if (this.outerStructuresBuilt) return;
+    this.outerStructuresBuilt = true;
     this.buildGlobalHeroStructures();
     this.buildGarageOwnershipOverlay();
     this.buildChishangTerracedPaddies();
@@ -1961,10 +1981,18 @@ export class ChunkStreamer {
   }
 
   ensureAroundImmediate(x: number, z: number): void {
+    this.ensureOuterStructuresBuilt();
+    this.dtmTiers.ensureAllBuilt();
+    this.ringMergedMeshes = this.dtmTiers.mid.map((t) => t.mesh);
     this.updateStreaming(x, z, true);
   }
 
-  updateStreaming(x: number, z: number, immediate = false): void {
+  /** M13.2: Fast boot spawn ring — hydrates immediate spawn chunk first, streaming outer ring seamlessly. */
+  ensureAroundBootImmediate(x: number, z: number): void {
+    this.updateStreaming(x, z, false, 1);
+  }
+
+  updateStreaming(x: number, z: number, immediate = false, maxBuildOverride?: number): void {
     this.lastViewerX = x;
     this.lastViewerZ = z;
     this.updateDtmTerrainTiers(x, z);
@@ -2033,7 +2061,8 @@ export class ChunkStreamer {
     }
 
     missingToBuild.sort((a, b) => a.distSq - b.distSq);
-    const maxBuildThisFrame = immediate ? missingToBuild.length : 4;
+    if (immediate) this.deferChunkBuilds = false;
+    const maxBuildThisFrame = maxBuildOverride ?? (immediate ? missingToBuild.length : this.deferChunkBuilds ? 0 : 1);
     for (let i = 0; i < Math.min(maxBuildThisFrame, missingToBuild.length); i++) {
       const item = missingToBuild[i];
       const built = this.buildChunk(item.cx, item.cz);
@@ -5020,7 +5049,7 @@ export class ChunkStreamer {
       //  1. e_ta30_west_climb carriageway: flush overlapping slab vertices below road crown & smooth west portal lip
       //  2. e_ta11_fengbin_shitiping (s=0..240): lower 3-6 m urban cut walls to 0.25 m concrete sidewalk curbs w/ upward normals
       //  3. e_ta11a_east_descent: retract dark cut-slope skirt vertices >= 1.8 m outside shoulder line (zero asphalt intrusion)
-      if (material === "civilConcrete" || material === "shotcreteDrain") {
+      if (!this.field.hasPrebakedPrismAdjusted() && (material === "civilConcrete" || material === "shotcreteDrain")) {
         const ta30Edge = this.map.graph.getEdge("e_ta30_west_climb");
         if (ta30Edge) {
           const halfClearW = ta30Edge.asphaltHalfWidth + ta30Edge.shoulderWidth + 0.55;

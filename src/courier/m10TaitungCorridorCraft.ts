@@ -1294,7 +1294,13 @@ export class M10TaitungCorridorCraft {
   }
 
   /** Return keepout circles covering all southern aprons + the Hualien 騎樓 row (grass/tree/structure suppression). */
-  getKeepoutZones(world: World): { x: number; z: number; r: number }[] {
+  static computeKeepoutZones(world: World): { x: number; z: number; r: number }[] {
+    const sample = (edgeId: string, frac: number, latOffset: number) => {
+      const edge = world.graph.getEdge(edgeId);
+      if (!edge) return null;
+      const s = world.graph.sampleEdgeAtS(edge, edge.length * frac);
+      return { x: s.x + s.rx * latOffset, z: s.z + s.rz * latOffset };
+    };
     const out: { x: number; z: number; r: number }[] = [];
     const specs: readonly [string, number, number, number][] = [
       ["e_ta9_chishang_guanshan", 0.35, 17.5, 28],
@@ -1304,12 +1310,21 @@ export class M10TaitungCorridorCraft {
       ["e_ta30_east_descent",     0.04, 8.5, 11],
     ];
     for (const [edgeId, frac, lat, r] of specs) {
-      const a = this.sampleAnchor(world, edgeId, frac, lat);
+      const a = sample(edgeId, frac, lat);
       if (a) out.push({ x: a.x, z: a.z, r });
     }
-    const q = this.getQilouRowKeepout(world);
-    if (q) out.push(q);
+    const edge = world.graph.getEdge("e_conn_north_hualien");
+    if (edge) {
+      const e = edge as unknown as { asphaltHalfWidth?: number; shoulderWidth?: number };
+      const lateral = (e.asphaltHalfWidth ?? 3.5) + (e.shoulderWidth ?? 1.0) + 1.6;
+      const a = sample("e_conn_north_hualien", 0.33, lateral + 6.0);
+      if (a) out.push({ x: a.x, z: a.z, r: 19 });
+    }
     return out;
+  }
+
+  getKeepoutZones(world: World): { x: number; z: number; r: number }[] {
+    return M10TaitungCorridorCraft.computeKeepoutZones(world);
   }
 
   private getQilouRowKeepout(world: World): { x: number; z: number; r: number } | null {

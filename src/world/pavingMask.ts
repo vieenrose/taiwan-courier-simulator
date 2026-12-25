@@ -30,20 +30,39 @@ const CELL_M = 3;
 /** Extra conservative buffer stamped into the occupancy grid so no blade can overhang a kerb. */
 const STAMP_BUFFER_M = 1.1;
 
-function keyOf(ix: number, iz: number): string {
-  return `${ix},${iz}`;
+function keyOf(ix: number, iz: number): number {
+  return (ix + 131072) * 262144 + (iz + 131072);
 }
 
 export class PavingMask {
   readonly map: EastTaiwanMapData;
   readonly field: TerrainField;
   readonly cellSize = CELL_M;
-  private readonly grid = new Map<string, number>();
+  private readonly grid = new Map<number, number>();
+  private built = false;
+  private readonly pendingExternalRects: Array<[number, number, number, number, number, number, number]> = [];
+  private readonly pendingSightlines: Array<[number, number, number]> = [];
 
   constructor(map: EastTaiwanMapData, field: TerrainField) {
     this.map = map;
     this.field = field;
+    if (typeof window === "undefined") {
+      this.ensureBuilt();
+    }
+  }
+
+  private ensureBuilt(): void {
+    if (this.built) return;
+    this.built = true;
     this.build();
+    for (const r of this.pendingExternalRects) {
+      this.stampRotRect(r[0], r[1], r[2], r[3], r[4], r[5], r[6]);
+    }
+    this.pendingExternalRects.length = 0;
+    for (const s of this.pendingSightlines) {
+      this.stampDisc(s[0], s[1], s[2], PAVED_SIGHTLINE);
+    }
+    this.pendingSightlines.length = 0;
   }
 
   private stampDisc(cx: number, cz: number, radius: number, bit: number): void {
@@ -182,16 +201,25 @@ export class PavingMask {
 
   /** Public stamp for dynamic paved pads (night-market side streets, rest areas) created after boot. */
   stampExternalRect(cx: number, cz: number, axisX: number, axisZ: number, halfFwd: number, halfLat: number, bit = PAVED_TOWN): void {
+    if (!this.built) {
+      this.pendingExternalRects.push([cx, cz, axisX, axisZ, halfFwd, halfLat, bit]);
+      return;
+    }
     this.stampRotRect(cx, cz, axisX, axisZ, halfFwd, halfLat, bit);
   }
 
   /** Keep roadside foliage from overhanging signs, gantries, checkpoints & fuel totems. */
   stampClearSightline(cx: number, cz: number, radius: number): void {
+    if (!this.built) {
+      this.pendingSightlines.push([cx, cz, radius]);
+      return;
+    }
     this.stampDisc(cx, cz, radius, PAVED_SIGHTLINE);
   }
 
   /** Raw occupancy bitmask at cell containing `(x, z)` (0 = vegetated, non-zero = paved). */
   cellMask(x: number, z: number): number {
+    this.ensureBuilt();
     return this.grid.get(keyOf(Math.floor(x / CELL_M), Math.floor(z / CELL_M))) ?? 0;
   }
 
@@ -216,6 +244,7 @@ export class PavingMask {
   }
 
   get occupiedCellCount(): number {
+    this.ensureBuilt();
     return this.grid.size;
   }
 }

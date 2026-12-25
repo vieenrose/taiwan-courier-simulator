@@ -24,6 +24,7 @@ export class SignAtlas {
   private readonly cellH = 128;
   private readonly slots = new Map<string, number>();
   private nextSlot = 0;
+  private dirty = false;
 
   constructor(scene: Scene) {
     this.texture = new DynamicTexture("signAtlasTex", { width: this.texW, height: this.texH }, scene, true);
@@ -31,7 +32,13 @@ export class SignAtlas {
     const ctx = this.texture.getContext() as CanvasRenderingContext2D;
     ctx.fillStyle = "#042e17";
     ctx.fillRect(0, 0, this.texW, this.texH);
-    this.texture.update();
+    this.dirty = true;
+    scene.onBeforeRenderObservable.add(() => {
+      if (this.dirty) {
+        this.dirty = false;
+        this.texture.update();
+      }
+    });
 
     const mat = new StandardMaterial("signAtlasMat", scene);
     mat.diffuseTexture = this.texture;
@@ -77,7 +84,7 @@ export class SignAtlas {
     ctx.translate(ox, oy);
     draw(ctx, this.cellW, this.cellH);
     ctx.restore();
-    this.texture.update();
+    this.dirty = true;
     return slot;
   }
 

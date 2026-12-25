@@ -34,6 +34,7 @@ import { isGuardrailGapped } from "./world/roadMeshBuilder";
 import { setSurfaceWetness, getWetSurfaceTelemetry } from "./engine/wetSurfaces";
 import type { SkyAtmosphereState } from "./sky";
 import { TerrainField } from "./world/terrainField";
+import type { PrebakedCareerWorldBundle } from "./workers/careerStreamTypes";
 import { buildOceanSystem, type OceanSystem } from "./world/oceanSystem";
 import { ChunkStreamer } from "./world/chunkStreamer";
 import { TrafficSystem, type GraphTrafficVehicle, type PlayerObstacleInfo } from "./world/trafficSystem";
@@ -140,7 +141,9 @@ export class World implements IWorldMap {
   readonly chunkStreamer: ChunkStreamer;
   readonly trafficLights: TrafficLightSystem;
   readonly trafficSystem: TrafficSystem;
-  readonly poiSystem: PoiSystem;
+  poiSystem!: PoiSystem;
+  private poiHydrated = false;
+  private hydratePoiFn: (() => void) | null = null;
 
   readonly totalLength: number;
   readonly depots: DepotDef[] = [];
@@ -150,18 +153,24 @@ export class World implements IWorldMap {
   readonly warehouseObbs: Obb2D[] = [];
   readonly cones: ConeProp[] = [];
   readonly glbPropMeshes: Mesh[] = [];
+  readonly buildSubTimings: Record<string, number> = {};
 
   time = 0;
   private shadowCallback: ((casters: AbstractMesh[]) => void) | null = null;
   private glbShadowMeshes: AbstractMesh[] = [];
 
-  constructor(scene: Scene, havokEnabled: boolean) {
+  constructor(scene: Scene, havokEnabled: boolean, prebakedBundle?: PrebakedCareerWorldBundle | null) {
+    const wt0 = performance.now();
     this.scene = scene;
     this.havokEnabled = havokEnabled;
     this.map = getEastTaiwanMap();
+    const wtMap = performance.now();
     this.graph = this.map.graph;
     this.totalLength = this.graph.totalLengthM;
-    this.terrainField = new TerrainField(this.map);
+    this.terrainField = new TerrainField(this.map, prebakedBundle);
+    const wtField = performance.now();
+    this.buildSubTimings.mapMs = +(wtMap - wt0).toFixed(1);
+    this.buildSubTimings.fieldMs = +(wtField - wtMap).toFixed(1);
 
     // Populate DepotDefs (8 East Taiwan depots across both corridors)
     for (const d of this.map.depots) {
@@ -250,116 +259,147 @@ export class World implements IWorldMap {
     }
 
     // Animated custom GLSL Pacific Ocean + Xiuguluan Valley River
+    const wtOcean0 = performance.now();
     this.ocean = buildOceanSystem(scene, this.terrainField);
+    const wtOcean1 = performance.now();
 
     // 360 m Spatial Chunk Streamer + Distant Mountain Super-Chunks + Hero Bridges/Tunnel
     this.chunkStreamer = new ChunkStreamer(scene, this.map, this.terrainField, {
       onShadowCastersChanged: (casters) => this.emitShadowCasters(casters),
     });
+    const wtChunk1 = performance.now();
 
-    // Phase-6/7 POI layer: night markets, rest areas, tolls, police checkpoints
-    this.poiSystem = buildPoiSystem(scene, this.map, this.terrainField);
-    for (const ra of this.poiSystem.restAreas) {
-      this.servicePoints.push({
-        id: ra.id,
-        labelZh: `${ra.labelZh}（休息）`,
-        kind: "rest",
-        x: ra.x, y: ra.y, z: ra.z, radiusM: ra.radiusM, yaw: ra.yaw,
-      });
-      // Rest-area pads are paved (keep grass/trees off them)
-      this.chunkStreamer.pavingMask.stampExternalRect(ra.x, ra.z, Math.sin(ra.yaw), Math.cos(ra.yaw), 12, 11);
-    }
-    // Phase 7: night markets are rest/food fatigue-recovery points on paved side streets
-    for (const nm of this.poiSystem.nightMarkets) {
-      this.servicePoints.push({
-        id: `svc-${nm.id}`,
-        labelZh: `${nm.labelZh}（夜市美食・休息）`,
-        kind: "rest",
-        x: nm.x, y: nm.y, z: nm.z, radiusM: 26, yaw: nm.yaw,
-      });
-      const pad = nm.pad;
-      this.chunkStreamer.pavingMask.stampExternalRect(pad.cx, pad.cz, pad.tanX, pad.tanZ, pad.length * 0.5 + 3, pad.width * 0.5 + 3.2);
-    }
-    // Phase 9/11: night-market, gas-station & harbor-lot parked scooter clusters join the global GLB ThinInstance pool
-    {
-      const mats: number[] = [];
-      const pushScooter = (x: number, y: number, z: number, yaw: number, scale = 0.94) => {
-        const m = Matrix.Compose(
-          new Vector3(scale, scale, scale),
-          Quaternion.RotationYawPitchRoll(yaw, 0, 0),
-          new Vector3(x, y, z),
-        );
-        const arr = m.m;
-        for (let i = 0; i < 16; i++) mats.push(arr[i]);
+    // Phase-6/7 POI layer: night markets, rest areas, tolls, police checkpoints.
+    // M13.2: Stream heavy 3D POI meshes asynchronously right after spawn (hydrated synchronously on any teleport/ensureLoadedAround).
+    const hydratePoi = (): void => {
+      if (this.poiHydrated) return;
+      this.poiHydrated = true;
+      const realPoi = buildPoiSystem(scene, this.map, this.terrainField);
+      this.poiSystem = realPoi;
+      for (const ra of realPoi.restAreas) {
+        this.servicePoints.push({
+          id: ra.id,
+          labelZh: `${ra.labelZh}（休息）`,
+          kind: "rest",
+          x: ra.x, y: ra.y, z: ra.z, radiusM: ra.radiusM, yaw: ra.yaw,
+        });
+        this.chunkStreamer.pavingMask.stampExternalRect(ra.x, ra.z, Math.sin(ra.yaw), Math.cos(ra.yaw), 12, 11);
+      }
+      for (const nm of realPoi.nightMarkets) {
+        this.servicePoints.push({
+          id: `svc-${nm.id}`,
+          labelZh: `${nm.labelZh}（夜市美食・休息）`,
+          kind: "rest",
+          x: nm.x, y: nm.y, z: nm.z, radiusM: 26, yaw: nm.yaw,
+        });
+        const pad = nm.pad;
+        this.chunkStreamer.pavingMask.stampExternalRect(pad.cx, pad.cz, pad.tanX, pad.tanZ, pad.length * 0.5 + 3, pad.width * 0.5 + 3.2);
+      }
+      {
+        const mats: number[] = [];
+        const pushScooter = (x: number, y: number, z: number, yaw: number, scale = 0.94) => {
+          const m = Matrix.Compose(
+            new Vector3(scale, scale, scale),
+            Quaternion.RotationYawPitchRoll(yaw, 0, 0),
+            new Vector3(x, y, z),
+          );
+          const arr = m.m;
+          for (let i = 0; i < 16; i++) mats.push(arr[i]);
+        };
+        for (const sc of realPoi.nightMarketScooters) pushScooter(sc.x, sc.y, sc.z, sc.yaw);
+
+        for (const fs of this.map.fuelStations) {
+          const fx = Math.sin(fs.yaw), fz = Math.cos(fs.yaw);
+          const ox = fs.outward?.x ?? 0, oz = fs.outward?.z ?? 0;
+          for (let k = 0; k < 2; k++) {
+            const along = 17.2 + k * 1.15;
+            const out = 5.35 + (k % 2) * 0.55;
+            pushScooter(
+              fs.x + fx * along + ox * out,
+              fs.y + 0.075,
+              fs.z + fz * along + oz * out,
+              fs.yaw + Math.PI * 0.5 + k * 0.12,
+            );
+          }
+        }
+        const hualienDep = this.map.depots.find((d) => d.id === "hualien");
+        if (hualienDep) {
+          const tx = hualienDep.tangent.x, tz = hualienDep.tangent.z;
+          const ox = hualienDep.outward.x, oz = hualienDep.outward.z;
+          for (let k = 0; k < 5; k++) {
+            const f = -28.5 + k * 1.15;
+            const o = -8.65;
+            pushScooter(
+              hualienDep.zoneCenter.x + tx * f + ox * o,
+              hualienDep.elevation + 0.075,
+              hualienDep.zoneCenter.z + tz * f + oz * o,
+              hualienDep.yaw + Math.PI * 0.5,
+            );
+          }
+        }
+        this.chunkStreamer.setExternalScooters(mats);
+      }
+      {
+        const pm = this.chunkStreamer.pavingMask;
+        for (const sw of realPoi.speedWarnings) {
+          const camSpec = this.map.speedCameras.find((c) => c.id === sw.cameraId);
+          const edge = camSpec ? this.map.graph.getEdge(camSpec.edgeId) : undefined;
+          const sideOff = (edge ? edge.asphaltHalfWidth + edge.shoulderWidth : 7.2) + 1.15;
+          const signX = sw.x + Math.cos(sw.yaw) * sideOff;
+          const signZ = sw.z - Math.sin(sw.yaw) * sideOff;
+          pm.stampClearSightline(signX, signZ, 8.0);
+        }
+        for (const cp of realPoi.checkpoints) {
+          const rx = Math.cos(cp.yaw), rz = -Math.sin(cp.yaw);
+          const tx = Math.sin(cp.yaw), tz = Math.cos(cp.yaw);
+          pm.stampClearSightline(cp.x + rx * 10.5 + tx * 4, cp.z + rz * 10.5 + tz * 4, 12.0);
+        }
+        for (const az of realPoi.avgSpeedZones) {
+          pm.stampClearSightline(az.entryX, az.entryZ, 9.0);
+          pm.stampClearSightline(az.exitX, az.exitZ, 9.0);
+        }
+        for (const fs of this.map.fuelStations) {
+          const edge = this.map.graph.getEdge(fs.edgeId);
+          const shoulderLat = edge ? edge.asphaltHalfWidth + edge.shoulderWidth + 1.6 : 8.2;
+          const inward = Math.max(2.0, (fs.offsetM ?? 17.5) - shoulderLat);
+          const tx = Math.sin(fs.yaw), tz = Math.cos(fs.yaw);
+          pm.stampClearSightline(fs.x - fs.outward.x * inward + tx * 12, fs.z - fs.outward.z * inward + tz * 12, 6.0);
+        }
+      }
+    };
+    this.hydratePoiFn = hydratePoi;
+    if (this.terrainField.hasPrebakedCorridor() && typeof window !== "undefined") {
+      // Lightweight placeholder proxy until background POI hydration fires (~380 ms) or on-demand ensurePoiHydrated().
+      this.poiSystem = {
+        restAreas: [],
+        tolls: [],
+        checkpoints: [],
+        nightMarkets: [],
+        nightMarketScooters: [],
+        speedWarnings: [],
+        avgSpeedZones: [],
+        setPoliceAlert: (on: boolean) => { hydratePoi(); this.poiSystem.setPoliceAlert(on); },
+        setClockHours: (h: number) => { hydratePoi(); this.poiSystem.setClockHours(h); },
+        getState: () => { hydratePoi(); return this.poiSystem.getState(); },
+        update: (t: number) => { if (this.poiHydrated) this.poiSystem.update(t); },
+        loadPoliceCruiser: async (am) => { hydratePoi(); return this.poiSystem.loadPoliceCruiser(am); },
+        dispose: () => { if (this.poiHydrated) this.poiSystem.dispose(); },
       };
-      for (const sc of this.poiSystem.nightMarketScooters) pushScooter(sc.x, sc.y, sc.z, sc.yaw);
-
-      // Phase 11: properly scaled parked scooters in gas-station bays & harbor lots.
-      for (const fs of this.map.fuelStations) {
-        const fx = Math.sin(fs.yaw), fz = Math.cos(fs.yaw);
-        const ox = fs.outward?.x ?? 0, oz = fs.outward?.z ?? 0;
-        for (let k = 0; k < 2; k++) {
-          const along = 17.2 + k * 1.15;
-          const out = 5.35 + (k % 2) * 0.55;
-          pushScooter(
-            fs.x + fx * along + ox * out,
-            fs.y + 0.075,
-            fs.z + fz * along + oz * out,
-            fs.yaw + Math.PI * 0.5 + k * 0.12,
-          );
-        }
-      }
-      const hualienDep = this.map.depots.find((d) => d.id === "hualien");
-      if (hualienDep) {
-        const tx = hualienDep.tangent.x, tz = hualienDep.tangent.z;
-        const ox = hualienDep.outward.x, oz = hualienDep.outward.z;
-        for (let k = 0; k < 5; k++) {
-          const f = -28.5 + k * 1.15;
-          const o = -8.65;
-          pushScooter(
-            hualienDep.zoneCenter.x + tx * f + ox * o,
-            hualienDep.elevation + 0.075,
-            hualienDep.zoneCenter.z + tz * f + oz * o,
-            hualienDep.yaw + Math.PI * 0.5,
-          );
-        }
-      }
-      this.chunkStreamer.setExternalScooters(mats);
+    } else {
+      hydratePoi();
     }
+    const wtPoi1 = performance.now();
+    this.buildSubTimings.oceanMs = +(wtOcean1 - wtOcean0).toFixed(1);
+    this.buildSubTimings.chunkCtorMs = +(wtChunk1 - wtOcean1).toFixed(1);
+    this.buildSubTimings.poiMs = +(wtPoi1 - wtChunk1).toFixed(1);
 
-    // Phase 7: keep roadside vegetation from overhanging enforcement signs, police stops
-    // & fuel price totems so every key prop stays readable from the driving lane.
-    {
-      const pm = this.chunkStreamer.pavingMask;
-      for (const sw of this.poiSystem.speedWarnings) {
-        const camSpec = this.map.speedCameras.find((c) => c.id === sw.cameraId);
-        const edge = camSpec ? this.map.graph.getEdge(camSpec.edgeId) : undefined;
-        const sideOff = (edge ? edge.asphaltHalfWidth + edge.shoulderWidth : 7.2) + 1.15;
-        const signX = sw.x + Math.cos(sw.yaw) * sideOff;
-        const signZ = sw.z - Math.sin(sw.yaw) * sideOff;
-        pm.stampClearSightline(signX, signZ, 8.0);
-      }
-      for (const cp of this.poiSystem.checkpoints) {
-        const rx = Math.cos(cp.yaw), rz = -Math.sin(cp.yaw);
-        const tx = Math.sin(cp.yaw), tz = Math.cos(cp.yaw);
-        pm.stampClearSightline(cp.x + rx * 10.5 + tx * 4, cp.z + rz * 10.5 + tz * 4, 12.0);
-      }
-      for (const az of this.poiSystem.avgSpeedZones) {
-        pm.stampClearSightline(az.entryX, az.entryZ, 9.0);
-        pm.stampClearSightline(az.exitX, az.exitZ, 9.0);
-      }
-      for (const fs of this.map.fuelStations) {
-        const edge = this.map.graph.getEdge(fs.edgeId);
-        const shoulderLat = edge ? edge.asphaltHalfWidth + edge.shoulderWidth + 1.6 : 8.2;
-        const inward = Math.max(2.0, (fs.offsetM ?? 17.5) - shoulderLat);
-        const tx = Math.sin(fs.yaw), tz = Math.cos(fs.yaw);
-        pm.stampClearSightline(fs.x - fs.outward.x * inward + tx * 12, fs.z - fs.outward.z * inward + tz * 12, 6.0);
-      }
-    }
-
-    // Spawn initial chunks synchronously around Hualien Port depot so boot frame is 100% populated
+    // Spawn initial chunks around Hualien Port depot (progressive streaming in prebaked mode)
     const spawn = this.depots[0];
-    this.chunkStreamer.ensureAroundImmediate(spawn.zoneCenter.x, spawn.zoneCenter.z);
+    const wtSpawn0 = performance.now();
+    if (!this.terrainField.hasPrebakedCorridor()) {
+      this.chunkStreamer.ensureAroundImmediate(spawn.zoneCenter.x, spawn.zoneCenter.z);
+    }
+    const wtSpawn1 = performance.now();
 
     // Signalized Major Intersections (6 junctions, <= 4 ThinInstance draw calls!)
     this.trafficLights = new TrafficLightSystem(scene, this.graph);
@@ -370,6 +410,9 @@ export class World implements IWorldMap {
     // Safety cones at Hualien Port depot perimeter
     this.buildDepotSafetyCones();
     this.chunkStreamer.pruneUnusedMaterials();
+    const wtEnd = performance.now();
+    this.buildSubTimings.spawnChunksMs = +(wtSpawn1 - wtSpawn0).toFixed(1);
+    this.buildSubTimings.trafficAndConesMs = +(wtEnd - wtSpawn1).toFixed(1);
   }
 
   /** Phase 8: prune material cache entries baked away by chunk/merge passes. */
@@ -526,7 +569,18 @@ export class World implements IWorldMap {
 
   /** Ensure chunks around `(x, z)` are built immediately (called on teleport/reset!). */
   ensureLoadedAround(x: number, z: number): void {
+    this.hydratePoiFn?.();
+    this.chunkStreamer.ensureOuterStructuresBuilt();
     this.chunkStreamer.ensureAroundImmediate(x, z);
+    this.chunkStreamer.startBackgroundTierPump();
+  }
+
+  /** M13.2: Staggered post-boot background hydration strictly after frame 1 renders. */
+  schedulePostBootStreaming(): void {
+    if (typeof window === "undefined") return;
+    window.setTimeout(() => this.chunkStreamer.startBackgroundTierPump(), 80);
+    window.setTimeout(() => this.chunkStreamer.ensureOuterStructuresBuilt(), 260);
+    window.setTimeout(() => this.hydratePoiFn?.(), 440);
   }
 
   /**

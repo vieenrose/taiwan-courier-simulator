@@ -443,7 +443,22 @@ export class CourierManager {
   readonly world: World;
   readonly truck: Truck;
   readonly onFoot: OnFootController;
-  readonly stopKits: ModularCourierStopKits;
+  private _stopKits: ModularCourierStopKits | null = null;
+  private _buildAllStopVisualsFn: (() => void) | null = null;
+  private _bootReadyForHeavyCraft = typeof window === "undefined";
+
+  public markBootPlayable(): void {
+    this._bootReadyForHeavyCraft = true;
+  }
+  get stopKits(): ModularCourierStopKits {
+    if (!this._stopKits) {
+      this._stopKits = new ModularCourierStopKits(this.scene);
+    }
+    return this._stopKits;
+  }
+  ensureStopKitsBuilt(): void {
+    this._buildAllStopVisualsFn?.();
+  }
   readonly hud: CourierHud;
   fleetVisuals: FleetVisualManager | null = null;
   livingStreetscape: LivingStreetscapeSystem | null = null;
@@ -878,7 +893,6 @@ export class CourierManager {
       { x: truck.x, y: truck.y, z: truck.z },
       truck.yaw,
     );
-    this.stopKits = new ModularCourierStopKits(scene);
 
     let bay = createVehicleCargoBayState({
       installEutecticColdBox: true,
@@ -912,16 +926,15 @@ export class CourierManager {
     this.truck.setCargoBayState(bay);
 
     if (typeof world.chunkStreamer.setCourierApronKeepouts === "function") {
-      const tmpKeep = new M10TaitungCorridorCraft(scene);
-      const m10Keepouts = tmpKeep.getKeepoutZones(world);
-      tmpKeep.dispose();
+      const m10Keepouts = M10TaitungCorridorCraft.computeKeepoutZones(world);
       world.chunkStreamer.setCourierApronKeepouts([
         ...this.stops.map((st) => ({ x: st.position.x, z: st.position.z, r: 15.0 })),
         ...m10Keepouts,
       ]);
     }
 
-    for (const st of this.stops) {
+    const buildStopAt = (st: SnappedMorningStop): void => {
+      if (this.stopVisuals.has(st.stopId)) return;
       const bind = STOP_DEPOT_BINDINGS[st.sequenceIndex] ?? STOP_DEPOT_BINDINGS[0]!;
       const visYaw = st.roadYawRad + (bind.lateralOffsetM > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
       const vis = this.stopKits.buildStopVisual({
@@ -935,7 +948,14 @@ export class CourierManager {
         curbZoneType: st.curbZoneType,
       });
       this.stopVisuals.set(st.stopId, vis);
+    };
+    // M13.2: Defer stop kits until post-boot streaming (or immediately on non-browser tests / on-demand ensureStopKitsBuilt).
+    if (typeof window === "undefined") {
+      for (let i = 0; i < this.stops.length; i++) buildStopAt(this.stops[i]!);
     }
+    this._buildAllStopVisualsFn = () => {
+      for (let i = 0; i < this.stops.length; i++) buildStopAt(this.stops[i]!);
+    };
 
     this.hud = new CourierHud({
       onToggleHazard: () => this.truck.toggleBlinker("hazard"),
@@ -1180,8 +1200,10 @@ export class CourierManager {
     const flags = parseLaunchQueryFlags(typeof window !== "undefined" ? window.location.search : "");
     if (!flags.autostart && typeof window !== "undefined") {
       this.lobbyUi.setLobbyVisible(true);
+      this.syncLobbyUi();
+    } else if (typeof window === "undefined") {
+      this.syncLobbyUi();
     }
-    this.syncLobbyUi();
   }
 
   private getSafeLocalStorage(): Storage | null {
@@ -1240,6 +1262,7 @@ export class CourierManager {
   }
 
   private ensureM11Craft(): M11SouthLinkCorridorCraft | null {
+    this._bootReadyForHeavyCraft = true;
     if (this.m11Craft) return this.m11Craft;
     this.m11Craft = new M11SouthLinkCorridorCraft(this.scene);
     this.m11Craft.setTruckRoot(this.truck.tractorRoot);
@@ -3145,7 +3168,7 @@ export class CourierManager {
     }
 
     // 6e. M4.2: Diurnal weather, 420m-culled landmarks & NPC micro-interactions (+CVS sliding door!)
-    const m4w = this.ensureM4World();
+    const m4w = this._bootReadyForHeavyCraft || this.m4World ? this.ensureM4World() : null;
     if (m4w) {
       if (m4w.diurnalEnabled) {
         // Re-apply every frame after `session.stepFrame()` so renderPipeline doesn't overwrite dusk/night/golden-hour!
@@ -3173,7 +3196,7 @@ export class CourierManager {
     }
 
     // 6f. M3.2/M5.1 Living streetscape: 9-vehicle lane-aware IDM-lite traffic AI + warm tunnel headlight pool!
-    const ls = this.ensureLivingStreetscape();
+    const ls = this._bootReadyForHeavyCraft || this.livingStreetscape ? this.ensureLivingStreetscape() : null;
     if (ls) {
       const m4wNow = this.m4World;
       ls.stepTraffic(safeDt, {

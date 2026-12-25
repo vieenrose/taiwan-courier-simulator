@@ -12,7 +12,8 @@ import {
   Quaternion,
   Material,
 } from "@babylonjs/core";
-import { IS_LOW, USE_PBR } from "../quality";
+import { IS_LOW, IS_AA_MODE, USE_PBR } from "../quality";
+import { attachM13FoliageWindToMaterial } from "../rendering/m13AaRuntime";
 import { MaterialRegistry } from "../engine/materialRegistry";
 
 export type FoliageSpeciesId = "banyan" | "acacia" | "betelPalm" | "palm" | "screwpine" | "bamboo";
@@ -123,9 +124,12 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
   return MaterialRegistry.forScene(scene).getOrCreate(`eastTaiwanFoliageAtlas:${USE_PBR ? "pbr" : "std"}`, () => {
     const W = 1024;
     const H = 1024;
-    const tex = new DynamicTexture("foliageAtlasTex", { width: W, height: H }, scene, true);
+    const texS = 512;
+    const tex = new DynamicTexture("foliageAtlasTex", { width: texS, height: texS }, scene, true);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
-    ctx.clearRect(0, 0, W, H);
+    ctx.clearRect(0, 0, texS, texS);
+    ctx.save();
+    ctx.scale(texS / W, texS / H);
     const r = mulberry32(73319);
 
     // ---- Quadrant 1: Banyan (榕樹) dense glossy subtropical broadleaf cluster ----
@@ -148,7 +152,7 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
       const midCols  = ["#2b592b", "#336630", "#2f612d", "#3a6e32", "#295428"];
       const hiCols   = ["#477d38", "#558c3e", "#4e843a", "#629744"];
       for (let pass = 0; pass < 3; pass++) {
-        const count = pass === 0 ? 185 : pass === 1 ? 260 : 140;
+        const count = pass === 0 ? 110 : pass === 1 ? 150 : 85;
         const palette = pass === 0 ? darkCols : pass === 1 ? midCols : hiCols;
         for (let i = 0; i < count; i++) {
           const rad = Math.pow(r(), pass === 2 ? 0.85 : 0.6) * (pass === 0 ? 155 : 198);
@@ -156,8 +160,8 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
           const lx = cx + Math.cos(ang) * rad * (0.95 + r() * 0.18);
           const ly = cy + Math.sin(ang) * rad * (0.85 + r() * 0.18) - (pass === 2 ? 22 : 0);
           if (lx < 28 || lx > 476 || ly < 26 || ly > 426) continue;
-          const rx = 14 + r() * 14;
-          const ry = 7 + r() * 6.5;
+          const rx = 18 + r() * 15;
+          const ry = 9 + r() * 7;
           const la = ang + (r() - 0.5) * 1.4;
           paintLeaf(ctx, lx, ly, rx, ry, la, palette[Math.floor(r() * palette.length)], pass > 0 ? "rgba(180,210,130,0.22)" : undefined);
         }
@@ -179,15 +183,15 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
         ctx.stroke();
       }
       const cols = ["#264b28", "#315d2f", "#3d6b34", "#4b7939", "#5b8940", "#396432"];
-      for (let i = 0; i < 680; i++) {
+      for (let i = 0; i < 340; i++) {
         const rad = Math.pow(r(), 0.62) * 204;
         const ang = r() * TAU;
         const lx = cx + Math.cos(ang) * rad;
         const ly = cy + Math.sin(ang) * rad * 0.90;
         if (lx < 540 || lx > 1004 || ly < 24 || ly > 428) continue;
         // Narrow sickle-like acacia phyllode leaflets
-        const rx = 16 + r() * 15;
-        const ry = 3.2 + r() * 2.8;
+        const rx = 20 + r() * 16;
+        const ry = 4.2 + r() * 3.0;
         const la = ang + (r() - 0.5) * 1.1;
         paintLeaf(ctx, lx, ly, rx, ry, la, cols[Math.floor(r() * cols.length)]);
       }
@@ -339,6 +343,7 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
       ctx.fillRect(680, ry + 3, 344, 2);
     }
 
+    ctx.restore();
     tex.hasAlpha = true;
     tex.wrapU = Texture.CLAMP_ADDRESSMODE;
     tex.wrapV = Texture.CLAMP_ADDRESSMODE;
@@ -360,6 +365,7 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
       mat.environmentIntensity = 0.56;
       mat.emissiveColor = new Color3(0.042, 0.078, 0.035); // prevent #050a04 black crush (luma >= 0.06)
       mat.maxSimultaneousLights = 6;
+      if (IS_AA_MODE) attachM13FoliageWindToMaterial(scene, mat, { windScale: 1.0 });
       return mat;
     }
 
@@ -371,6 +377,7 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
     mat.emissiveColor = new Color3(0.042, 0.078, 0.035);
     mat.specularColor = new Color3(0.06, 0.08, 0.05);
     mat.maxSimultaneousLights = 6;
+    if (IS_AA_MODE) attachM13FoliageWindToMaterial(scene, mat, { windScale: 1.0 });
     return mat;
   });
 }
@@ -381,9 +388,12 @@ function createFoliageAtlasMaterial(scene: Scene): Material {
 function createDistantBillboardMaterial(scene: Scene): Material {
   return MaterialRegistry.forScene(scene).getOrCreate(`eastTaiwanFoliageBillboard:${USE_PBR ? "pbr" : "std"}`, () => {
     const S = 512;
-    const tex = new DynamicTexture("foliageBillboardTex", { width: S, height: S }, scene, true);
+    const texS = 256;
+    const tex = new DynamicTexture("foliageBillboardTex", { width: texS, height: texS }, scene, true);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
-    ctx.clearRect(0, 0, S, S);
+    ctx.clearRect(0, 0, texS, texS);
+    ctx.save();
+    ctx.scale(texS / S, texS / S);
     const r = mulberry32(91823);
 
     const drawBroadTree = (ox: number, oy: number, cols: string[], wide: number) => {
@@ -395,14 +405,14 @@ function createDistantBillboardMaterial(scene: Scene): Material {
       ctx.moveTo(ox + 128, oy + 170); ctx.lineTo(ox + 164, oy + 128); ctx.lineTo(ox + 152, oy + 128); ctx.lineTo(ox + 124, oy + 170);
       ctx.fill();
       // Ragged organic overlapping foliage clumps
-      for (let i = 0; i < 160; i++) {
+      for (let i = 0; i < 85; i++) {
         const a = r() * TAU;
         const rad = Math.pow(r(), 0.58) * wide;
         const px = ox + 128 + Math.cos(a) * rad;
         const py = oy + 112 + Math.sin(a) * rad * 0.78;
         if (px < ox + 12 || px > ox + 244 || py < oy + 12 || py > oy + 225) continue;
-        const rx = 10 + r() * 14;
-        const ry = 7 + r() * 10;
+        const rx = 13 + r() * 16;
+        const ry = 9 + r() * 11;
         const topBias = Math.max(0, Math.min(cols.length - 1, Math.floor(((oy + 190 - py) / 170) * cols.length + (r() - 0.5) * 1.2)));
         paintLeaf(ctx, px, py, rx, ry, r() * TAU, cols[topBias]);
       }
@@ -435,6 +445,7 @@ function createDistantBillboardMaterial(scene: Scene): Material {
     // Cell (1,1): Dense subtropical hillside thicket / bamboo clump
     drawBroadTree(256, 256, ["#19361b", "#244a24", "#33602c", "#487636"], 108);
 
+    ctx.restore();
     tex.hasAlpha = true;
     tex.wrapU = Texture.CLAMP_ADDRESSMODE;
     tex.wrapV = Texture.CLAMP_ADDRESSMODE;
@@ -975,11 +986,13 @@ interface ThinPool {
 }
 
 export class EastTaiwanFoliageSystem {
-  private readonly lod0: Record<FoliageSpeciesId, ThinPool>;
-  private readonly lod1: Record<FoliageSpeciesId, ThinPool>;
-  private readonly lod2: ThinPool;
-  private readonly tuftPool: ThinPool;
-  private readonly scrubPool: ThinPool;
+  private readonly scene: Scene;
+  private initialized = false;
+  private lod0!: Record<FoliageSpeciesId, ThinPool>;
+  private lod1!: Record<FoliageSpeciesId, ThinPool>;
+  private lod2!: ThinPool;
+  private tuftPool!: ThinPool;
+  private scrubPool!: ThinPool;
 
   private lastUpdateX = Number.NaN;
   private lastUpdateZ = Number.NaN;
@@ -996,6 +1009,16 @@ export class EastTaiwanFoliageSystem {
   private readonly scrubDistSq = (IS_LOW ? 80 : 150) ** 2;
 
   constructor(scene: Scene) {
+    this.scene = scene;
+    if (typeof window === "undefined") {
+      this.ensureInitialized();
+    }
+  }
+
+  ensureInitialized(): void {
+    if (this.initialized) return;
+    this.initialized = true;
+    const scene = this.scene;
     const atlasMat = createFoliageAtlasMaterial(scene);
     const billMat = createDistantBillboardMaterial(scene);
 
@@ -1024,11 +1047,13 @@ export class EastTaiwanFoliageSystem {
 
   /** Return ONLY LOD0 near-field trees for CSM shadow casting (5 thin-instanced draw calls!). */
   getShadowCasterMeshes(): Mesh[] {
+    if (!this.initialized) return [];
     return SPECIES_LIST.map((sp) => this.lod0[sp].mesh);
   }
 
   /** Return all foliage master meshes (for diagnostics / stats). */
   getAllMeshes(): Mesh[] {
+    if (!this.initialized) return [];
     return [
       ...SPECIES_LIST.map((sp) => this.lod0[sp].mesh),
       ...SPECIES_LIST.map((sp) => this.lod1[sp].mesh),
@@ -1053,6 +1078,9 @@ export class EastTaiwanFoliageSystem {
     force = false,
     tuftChunks?: readonly (readonly GrassTuftInstance[])[],
   ): void {
+    const hasAny = instanceChunks.length > 0 || (tuftChunks !== undefined && tuftChunks.length > 0);
+    if (!this.initialized && !hasAny) return;
+    this.ensureInitialized();
     const movedSq = Number.isNaN(this.lastUpdateX)
       ? Infinity
       : (viewerX - this.lastUpdateX) ** 2 + (viewerZ - this.lastUpdateZ) ** 2;
@@ -1160,6 +1188,9 @@ export class EastTaiwanFoliageSystem {
   }
 
   getStats(): { lod0Count: number; lod1Count: number; lod2Count: number; totalInstances: number; speciesCount: number; tuftCount: number } {
+    if (!this.initialized) {
+      return { lod0Count: 0, lod1Count: 0, lod2Count: 0, totalInstances: 0, speciesCount: SPECIES_LIST.length, tuftCount: 0 };
+    }
     let lod0Count = 0;
     let lod1Count = 0;
     for (const sp of SPECIES_LIST) {

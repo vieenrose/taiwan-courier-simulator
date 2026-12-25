@@ -6,13 +6,47 @@
 // no PBR materials, no environment reflections, no SSAO and a 2.2x
 // hardware scaling level. The headless verification suite boots with
 // `?lowfx=1` so it keeps exercising that path.
+import type { AaRenderPresetId } from "./courier/m13/aaRenderPipelineConfig";
+
 export type Quality = "low" | "medium" | "high";
+
+function resolveAaMode(): { enabled: boolean; presetId: AaRenderPresetId } {
+  let params: URLSearchParams | null = null;
+  try { params = new URLSearchParams(location.search); } catch { /* non-browser */ }
+  const aaParam = params?.get("aa");
+  const qp = params?.get("quality");
+  const presetParam = params?.get("aaPreset");
+  const enabled =
+    aaParam === "1" ||
+    aaParam === "true" ||
+    qp === "aa" ||
+    presetParam === "desktop_aa_1440p" ||
+    presetParam === "handheld_low_1080p" ||
+    presetParam === "headless_angle_ci";
+  let presetId: AaRenderPresetId = "desktop_aa_1440p";
+  if (
+    presetParam === "desktop_aa_1440p" ||
+    presetParam === "handheld_low_1080p" ||
+    presetParam === "headless_angle_ci"
+  ) {
+    presetId = presetParam;
+  } else if (qp === "low") {
+    presetId = "handheld_low_1080p";
+  }
+  return { enabled, presetId };
+}
+
+const AA_RESOLVED = resolveAaMode();
+/** M13.2: Opt-in AA (2A) Babylon.js 7 rendering stack (`?aa=1` or `?quality=aa`). */
+export const IS_AA_MODE: boolean = AA_RESOLVED.enabled;
+export const AA_PRESET_ID: AaRenderPresetId = AA_RESOLVED.presetId;
 
 function resolveQuality(): Quality {
   let params: URLSearchParams | null = null;
   try { params = new URLSearchParams(location.search); } catch { /* non-browser */ }
   const qp = params?.get("quality");
   if (qp === "low" || qp === "medium" || qp === "high") return qp;
+  if (IS_AA_MODE) return "high";
   const lowfxParam = params?.get("lowfx");
   if (lowfxParam !== null) return lowfxParam === "1" ? "low" : "high";
   try {

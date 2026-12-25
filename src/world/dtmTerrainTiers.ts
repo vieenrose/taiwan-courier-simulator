@@ -148,11 +148,13 @@ function buildTierMeshFromGrid(
   const cellMX = grid.cellMX, cellMZ = grid.cellMZ;
   const originGameX = grid.xMin + opts.originCol * cellMX;
   const originGameZ = grid.zMax - opts.originRow * cellMZ;
-  const positions = new Float32Array(cols * rows * 3);
-  const normals = new Float32Array(cols * rows * 3);
-  const uvs = new Float32Array(cols * rows * 2);
-  const colorArr = new Float32Array(cols * rows * 4);
-  const secondDiag: number[] = [];
+  const baseVerts = cols * rows;
+  const skirtVerts = opts.skirtDrop > 0 ? 2 * cols + 2 * rows : 0;
+  const totalVerts = baseVerts + skirtVerts;
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const colorArr = new Float32Array(totalVerts * 4);
 
   const portalObbs: PortalApertureOBB[] = opts.cutTunnelPortals
     ? getPortalCullOBBs(field.map.tunnelPortals)
@@ -207,30 +209,31 @@ function buildTierMeshFromGrid(
       colorArr[i * 4 + 2] = w.paddy;
       colorArr[i * 4 + 3] = w.road;
       if (h > 0.2) landCount++;
-      // shared-seam diagonal bookkeeping not needed (triangle order generated below)
-      secondDiag.push(0);
     }
   }
 
-  // Cut tunnel portal apertures out of near/mid terrain triangles (centroid test).
-  let indices: number[] = [];
+  // Cut tunnel portal apertures out of near/mid terrain triangles using pre-allocated Uint32Array.
+  const maxGridTris = (rows - 1) * (cols - 1) * 2;
+  const maxSkirtTris = opts.skirtDrop > 0 ? (2 * (cols - 1) + 2 * (rows - 1)) * 2 : 0;
+  const idxBuf = new Uint32Array((maxGridTris + maxSkirtTris) * 3);
+  let idxCursor = 0;
   const droppedSea = 0;
   let triangleCount = 0;
+  const hasPortals = opts.cutTunnelPortals && portalObbs.length > 0;
   for (let r = 0; r < rows - 1; r++) {
+    const rowOff = r * cols;
     for (let c = 0; c < cols - 1; c++) {
-      const a = r * cols + c;
+      const a = rowOff + c;
       const b = a + 1;
       const d = a + cols;
       const e = d + 1;
-      const tris: [number, number, number][] = [[a, b, d], [b, e, d]];
-      for (const tri of tris) {
+      const triPairs: readonly [number, number, number][] = [[a, b, d], [b, e, d]];
+      for (let t = 0; t < 2; t++) {
+        const tri = triPairs[t]!;
         if (opts.kind === "far") {
-          // Far shell is a background ring around the 13.6x13.44 km corridor:
-          // omit triangles whose centroid lies inside the corridor (near/mid tiers
-          // already cover it) so 300 m far triangles never poke through detailed coast.
-          const ax = positions[tri[0] * 3], az = positions[tri[0] * 3 + 2];
-          const bx = positions[tri[1] * 3], bz = positions[tri[1] * 3 + 2];
-          const cx = positions[tri[2] * 3], cz = positions[tri[2] * 3 + 2];
+          const ax = positions[tri[0] * 3]!, az = positions[tri[0] * 3 + 2]!;
+          const bx = positions[tri[1] * 3]!, bz = positions[tri[1] * 3 + 2]!;
+          const cx = positions[tri[2] * 3]!, cz = positions[tri[2] * 3 + 2]!;
           const wx = originGameX + (ax + bx + cx) / 3;
           const wz = originGameZ + (az + bz + cz) / 3;
           if (wx >= CORRIDOR_GRID.xMin && wx <= CORRIDOR_GRID.xMax && wz >= CORRIDOR_GRID.zMin && wz <= CORRIDOR_GRID.zMax) {
@@ -238,68 +241,81 @@ function buildTierMeshFromGrid(
           }
         }
         triangleCount++;
-        if (opts.cutTunnelPortals) {
-          // WP16.2 follow-up: strict 3D portal aperture OBB triangle culling.
-          // Only sub-triangles intersecting the clear opening OBB are removed;
-          // mountain overburden above roadY+archHeight+0.8 stays intact.
+        if (hasPortals) {
           let cut = false;
-          for (const obb of portalObbs) {
+          for (let pi = 0; pi < portalObbs.length; pi++) {
+            const obb = portalObbs[pi]!;
             if (triangleIntersectsOBB(
-              originGameX + positions[tri[0] * 3], positions[tri[0] * 3 + 1], originGameZ + positions[tri[0] * 3 + 2],
-              originGameX + positions[tri[1] * 3], positions[tri[1] * 3 + 1], originGameZ + positions[tri[1] * 3 + 2],
-              originGameX + positions[tri[2] * 3], positions[tri[2] * 3 + 1], originGameZ + positions[tri[2] * 3 + 2],
+              originGameX + positions[tri[0] * 3]!, positions[tri[0] * 3 + 1]!, originGameZ + positions[tri[0] * 3 + 2]!,
+              originGameX + positions[tri[1] * 3]!, positions[tri[1] * 3 + 1]!, originGameZ + positions[tri[1] * 3 + 2]!,
+              originGameX + positions[tri[2] * 3]!, positions[tri[2] * 3 + 1]!, originGameZ + positions[tri[2] * 3 + 2]!,
               obb,
             )) { cut = true; break; }
           }
           if (cut) continue;
         }
-        indices.push(tri[0], tri[1], tri[2]);
+        idxBuf[idxCursor++] = tri[0];
+        idxBuf[idxCursor++] = tri[1];
+        idxBuf[idxCursor++] = tri[2];
       }
     }
   }
 
-  // Border skirt to hide LOD T-junction seams (same winding style as legacy terrain).
-  const posList: number[] = Array.from(positions);
-  const normList: number[] = Array.from(normals);
-  const uvList: number[] = Array.from(uvs);
-  const colList: number[] = Array.from(colorArr);
+  // Border skirt to hide LOD T-junction seams (written directly into pre-allocated typed arrays).
+  let vCursor = baseVerts;
   const addSkirt = (edgeIndices: number[]) => {
     const drop = opts.skirtDrop;
     if (drop <= 0) return;
-    const base = posList.length / 3;
+    const base = vCursor;
     for (let k = 0; k < edgeIndices.length; k++) {
-      const vi = edgeIndices[k];
-      posList.push(positions[vi * 3], positions[vi * 3 + 1] - drop, positions[vi * 3 + 2]);
-      normList.push(normals[vi * 3], normals[vi * 3 + 1], normals[vi * 3 + 2]);
-      uvList.push(uvs[vi * 2], uvs[vi * 2 + 1]);
-      colList.push(colorArr[vi * 4], colorArr[vi * 4 + 1], colorArr[vi * 4 + 2], colorArr[vi * 4 + 3]);
+      const vi = edgeIndices[k]!;
+      const dst = vCursor++;
+      positions[dst * 3] = positions[vi * 3]!;
+      positions[dst * 3 + 1] = positions[vi * 3 + 1]! - drop;
+      positions[dst * 3 + 2] = positions[vi * 3 + 2]!;
+      normals[dst * 3] = normals[vi * 3]!;
+      normals[dst * 3 + 1] = normals[vi * 3 + 1]!;
+      normals[dst * 3 + 2] = normals[vi * 3 + 2]!;
+      uvs[dst * 2] = uvs[vi * 2]!;
+      uvs[dst * 2 + 1] = uvs[vi * 2 + 1]!;
+      colorArr[dst * 4] = colorArr[vi * 4]!;
+      colorArr[dst * 4 + 1] = colorArr[vi * 4 + 1]!;
+      colorArr[dst * 4 + 2] = colorArr[vi * 4 + 2]!;
+      colorArr[dst * 4 + 3] = colorArr[vi * 4 + 3]!;
     }
     for (let k = 0; k < edgeIndices.length - 1; k++) {
-      const t0i = edgeIndices[k], t1i = edgeIndices[k + 1];
+      const t0i = edgeIndices[k]!, t1i = edgeIndices[k + 1]!;
       const b0 = base + k, b1 = base + k + 1;
-      indices.push(t0i, b0, b1, t0i, b1, t1i);
+      idxBuf[idxCursor++] = t0i;
+      idxBuf[idxCursor++] = b0;
+      idxBuf[idxCursor++] = b1;
+      idxBuf[idxCursor++] = t0i;
+      idxBuf[idxCursor++] = b1;
+      idxBuf[idxCursor++] = t1i;
     }
   };
-  const botEdge: number[] = [];
-  const topEdge: number[] = [];
-  const leftEdge: number[] = [];
-  const rightEdge: number[] = [];
-  for (let c = 0; c < cols; c++) botEdge.push((rows - 1) * cols + c);
-  for (let c = cols - 1; c >= 0; c--) topEdge.push(c);
-  for (let r = rows - 1; r >= 0; r--) leftEdge.push(r * cols);
-  for (let r = 0; r < rows; r++) rightEdge.push(r * cols + (cols - 1));
-  addSkirt(botEdge);
-  addSkirt(topEdge);
-  addSkirt(leftEdge);
-  addSkirt(rightEdge);
+  if (opts.skirtDrop > 0) {
+    const botEdge: number[] = [];
+    const topEdge: number[] = [];
+    const leftEdge: number[] = [];
+    const rightEdge: number[] = [];
+    for (let c = 0; c < cols; c++) botEdge.push((rows - 1) * cols + c);
+    for (let c = cols - 1; c >= 0; c--) topEdge.push(c);
+    for (let r = rows - 1; r >= 0; r--) leftEdge.push(r * cols);
+    for (let r = 0; r < rows; r++) rightEdge.push(r * cols + (cols - 1));
+    addSkirt(botEdge);
+    addSkirt(topEdge);
+    addSkirt(leftEdge);
+    addSkirt(rightEdge);
+  }
 
   const mesh = new Mesh(opts.key, scene);
   const vd = new VertexData();
-  vd.positions = posList;
-  vd.normals = normList;
-  vd.uvs = uvList;
-  vd.colors = colList;
-  vd.indices = indices;
+  vd.positions = positions;
+  vd.normals = normals;
+  vd.uvs = uvs;
+  vd.colors = colorArr;
+  vd.indices = idxCursor === idxBuf.length ? idxBuf : idxBuf.subarray(0, idxCursor);
   vd.applyToMesh(mesh, false);
   mesh.material = material;
   mesh.useVertexColors = true;
@@ -342,41 +358,113 @@ export interface DtmTerrainTierSet {
   readonly mid: DtmTerrainTierMesh[];
   readonly far: DtmTerrainTierMesh;
   getActiveNear(centerZ: number): DtmTerrainTierMesh;
+  ensureAllBuilt(): void;
+  startBackgroundPump(): void;
   dispose(): void;
+}
+
+function applyPrebuiltTierMesh(
+  scene: Scene,
+  material: Material,
+  pre: import("../workers/careerStreamTypes").PrebuiltTierMeshBuffers,
+  opts: {
+    kind: TerrainTierKind;
+    originCol: number;
+    originRow: number;
+    receiveShadows: boolean;
+    footprintMode: string;
+  },
+): TileBuildResult {
+  const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const mesh = new Mesh(pre.key, scene);
+  const vd = new VertexData();
+  vd.positions = pre.positions;
+  vd.normals = pre.normals;
+  vd.uvs = pre.uvs;
+  vd.colors = pre.colors;
+  vd.indices = pre.indices;
+  vd.applyToMesh(mesh, false);
+  mesh.material = material;
+  mesh.useVertexColors = true;
+  mesh.hasVertexAlpha = false;
+  mesh.isPickable = true;
+  mesh.receiveShadows = opts.receiveShadows;
+  mesh.alwaysSelectAsActiveMesh = opts.kind !== "near";
+  mesh.position.set(pre.originGameX, 0, pre.originGameZ);
+  mesh.computeWorldMatrix(true);
+  mesh.freezeWorldMatrix();
+  mesh.removeVerticesData(VertexBuffer.TangentKind);
+  mesh.metadata = {
+    phase16TerrainTier: opts.kind,
+    dtmSource: "MOI 20m DTM pyramid footprint + anamorphic projection (M13 worker)",
+    stride: opts.kind === "near" ? 1 : opts.kind === "mid" ? 2 : 1,
+    spacingM: pre.cellMX,
+    originCol: opts.originCol,
+    originRow: opts.originRow,
+    cols: pre.cols,
+    rows: pre.rows,
+    droppedSeaTriangles: 0,
+    winding: "package (a,b,d)/(b,e,d) cross +Y; double-sided material",
+    skirtDropM: pre.skirtDrop,
+    footprintMode: opts.footprintMode,
+  };
+  const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
+  return {
+    mesh,
+    vertexCount: pre.cols * pre.rows,
+    triangleCount: pre.triangleCount,
+    droppedSeaTriangles: 0,
+    landVertexCount: pre.landVertexCount,
+    buildMs: +(t1 - t0).toFixed(1),
+    spacingM: pre.cellMX,
+  };
 }
 
 export function buildDtmTerrainTierSet(
   scene: Scene,
   field: TerrainField,
   material: Material,
+  opts?: { readonly deferOuterTiers?: boolean },
 ): DtmTerrainTierSet {
   const corridorGrid = field.getCorridorTierGrid();
   const midGrid = field.getMidTierGrid();
   const farGrid = field.getFarTierGrid();
+  const deferOuter = Boolean(opts?.deferOuterTiers);
   const near: DtmTerrainTierMesh[] = [];
-  for (const spec of NEAR_TIER_SPECS) {
-    const r = buildTierMeshFromGrid(scene, field, material, corridorGrid, {
-      kind: "near",
-      key: spec.key,
-      originCol: spec.originCol,
-      originRow: spec.originRow,
-      cols: spec.cols,
-      rows: spec.rows,
-      skirtDrop: 12,
-      receiveShadows: true,
-      cutTunnelPortals: true,
-    });
-    near.push({
+  const mid: DtmTerrainTierMesh[] = [];
+
+  const buildOneNear = (spec: NearTierSpec): DtmTerrainTierMesh => {
+    const pre = field.getPrebuiltTierMesh(spec.key);
+    const r = pre
+      ? applyPrebuiltTierMesh(scene, material, pre, {
+          kind: "near",
+          originCol: spec.originCol,
+          originRow: spec.originRow,
+          receiveShadows: true,
+          footprintMode: corridorGrid.footprintMode,
+        })
+      : buildTierMeshFromGrid(scene, field, material, corridorGrid, {
+          kind: "near",
+          key: spec.key,
+          originCol: spec.originCol,
+          originRow: spec.originRow,
+          cols: spec.cols,
+          rows: spec.rows,
+          skirtDrop: 12,
+          receiveShadows: true,
+          cutTunnelPortals: true,
+        });
+    return {
       kind: "near", key: spec.key, mesh: r.mesh,
       originCol: spec.originCol, originRow: spec.originRow,
       cols: spec.cols, rows: spec.rows, stride: spec.stride,
       vertexCount: r.vertexCount, triangleCount: r.triangleCount,
       droppedSeaTriangles: r.droppedSeaTriangles, centerZ: spec.centerZ,
       buildMs: r.buildMs, landVertexCount: r.landVertexCount, spacingM: r.spacingM,
-    });
-  }
-  const mid: DtmTerrainTierMesh[] = [];
-  for (const spec of MID_TIER_SPECS) {
+    };
+  };
+
+  const buildOneMid = (spec: (typeof MID_TIER_SPECS)[number]): DtmTerrainTierMesh => {
     const oCol = spec.originCol / 2;
     const oRow = spec.originRow / 2;
     const r = buildTierMeshFromGrid(scene, field, material, midGrid, {
@@ -390,26 +478,38 @@ export function buildDtmTerrainTierSet(
       receiveShadows: false,
       cutTunnelPortals: true,
     });
-    mid.push({
+    return {
       kind: "mid", key: spec.key, mesh: r.mesh,
       originCol: spec.originCol, originRow: spec.originRow,
       cols: spec.cols, rows: spec.rows, stride: spec.stride,
       vertexCount: r.vertexCount, triangleCount: r.triangleCount,
       droppedSeaTriangles: r.droppedSeaTriangles, centerZ: spec.centerZ,
       buildMs: r.buildMs, landVertexCount: r.landVertexCount, spacingM: r.spacingM,
-    });
-  }
-  const fr = buildTierMeshFromGrid(scene, field, material, farGrid, {
-    kind: "far",
-    key: FAR_TIER_SPEC.key,
-    originCol: 0,
-    originRow: 0,
-    cols: FAR_TIER_SPEC.cols,
-    rows: FAR_TIER_SPEC.rows,
-    skirtDrop: 140,
-    receiveShadows: false,
-    cutTunnelPortals: false,
-  });
+    };
+  };
+
+  // Always build spawn-active near tier (`near_n2000` covering Hualien Port) + far shell immediately.
+  near.push(buildOneNear(NEAR_TIER_SPECS[0]!));
+  const preFar = field.getPrebuiltTierMesh(FAR_TIER_SPEC.key);
+  const fr = preFar
+    ? applyPrebuiltTierMesh(scene, material, preFar, {
+        kind: "far",
+        originCol: 0,
+        originRow: 0,
+        receiveShadows: false,
+        footprintMode: farGrid.footprintMode,
+      })
+    : buildTierMeshFromGrid(scene, field, material, farGrid, {
+        kind: "far",
+        key: FAR_TIER_SPEC.key,
+        originCol: 0,
+        originRow: 0,
+        cols: FAR_TIER_SPEC.cols,
+        rows: FAR_TIER_SPEC.rows,
+        skirtDrop: 140,
+        receiveShadows: false,
+        cutTunnelPortals: false,
+      });
   const far: DtmTerrainTierMesh = {
     kind: "far", key: FAR_TIER_SPEC.key, mesh: fr.mesh,
     originCol: 0, originRow: 0,
@@ -418,20 +518,72 @@ export function buildDtmTerrainTierSet(
     droppedSeaTriangles: fr.droppedSeaTriangles, centerZ: FAR_TIER_SPEC.centerZ,
     buildMs: fr.buildMs, landVertexCount: fr.landVertexCount, spacingM: fr.spacingM,
   };
+
+  const pendingNear = NEAR_TIER_SPECS.slice(1);
+  const pendingMid = [...MID_TIER_SPECS];
+  let disposed = false;
+
+  const ensureAllBuilt = (): void => {
+    if (disposed) return;
+    while (pendingNear.length > 0) {
+      const spec = pendingNear.shift()!;
+      const built = buildOneNear(spec);
+      built.mesh.setEnabled(false);
+      near.push(built);
+    }
+    while (pendingMid.length > 0) {
+      const spec = pendingMid.shift()!;
+      mid.push(buildOneMid(spec));
+    }
+  };
+
+  let pumpStarted = false;
+  const startBackgroundPump = (): void => {
+    if (pumpStarted || disposed || !deferOuter || typeof window === "undefined") return;
+    pumpStarted = true;
+    const pump = () => {
+      if (disposed) return;
+      if (pendingNear.length > 0) {
+        const spec = pendingNear.shift()!;
+        const built = buildOneNear(spec);
+        built.mesh.setEnabled(false);
+        near.push(built);
+      } else if (pendingMid.length > 0) {
+        for (let k = 0; k < 2 && pendingMid.length > 0; k++) {
+          mid.push(buildOneMid(pendingMid.shift()!));
+        }
+      }
+      if (pendingNear.length > 0 || pendingMid.length > 0) {
+        window.setTimeout(pump, 100);
+      }
+    };
+    window.setTimeout(pump, 150);
+  };
+
+  if (!deferOuter) {
+    ensureAllBuilt();
+  }
+
   return {
     near,
     mid,
     far,
     getActiveNear(centerZ: number): DtmTerrainTierMesh {
-      let best = near[0];
+      if (centerZ < 0 && pendingNear.length > 0) {
+        ensureAllBuilt();
+      }
+      let best = near[0]!;
       let bestD = Math.abs(centerZ - best.centerZ);
       for (let i = 1; i < near.length; i++) {
-        const d = Math.abs(centerZ - near[i].centerZ);
-        if (d < bestD) { bestD = d; best = near[i]; }
+        const d = Math.abs(centerZ - near[i]!.centerZ);
+        if (d < bestD) { bestD = d; best = near[i]!; }
       }
       return best;
     },
+    ensureAllBuilt,
+    startBackgroundPump,
     dispose(): void {
+      disposed = true;
       for (const t of [...near, ...mid, far]) if (!t.mesh.isDisposed()) t.mesh.dispose(false, false);
     },
   };
