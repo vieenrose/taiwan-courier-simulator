@@ -987,6 +987,7 @@ export class M4CockpitLandmarkAtlas {
   private lastCrucibleGpsKey = "";
   private lastGpsKey = "";
   private lastGpsEtaSeconds = 0;
+  private m15SettlementPinned = false;
 
   constructor(scene: Scene) {
     this.texture = new DynamicTexture("m4_cockpit_landmark_atlas_tex", { width: TEX_W, height: TEX_H }, scene, true);
@@ -1025,6 +1026,79 @@ export class M4CockpitLandmarkAtlas {
   }
 
   /** M5.1/M5.2/M8.0/M8.2: Dynamically repaint 1P cab cluster ODO, gear, fuel %, dial needles & dual-zone temps. */
+  /** M15.2: Pin/clear the diegetic in-cab MFD + 花東配送 GPS settlement readout. */
+  setM15SettlementPinned(pinned: boolean): void {
+    this.m15SettlementPinned = pinned;
+  }
+
+  /** M15.2: Paint `準時送達 / 冷鏈完好 / COD 結算零誤差` settlement readout directly onto the 3D cab MFD + GPS atlas tiles. */
+  paintM15SettlementReadout(summaryZh: string, lines: readonly string[]): void {
+    this.m15SettlementPinned = true;
+    const ctx = this.texture.getContext() as CanvasRenderingContext2D;
+    // MFD cluster tile 512x256 at (0,0)
+    ctx.save();
+    ctx.translate(0, 0);
+    const g0 = ctx.createLinearGradient(0, 0, 512, 256);
+    g0.addColorStop(0, "#07131C");
+    g0.addColorStop(1, "#0C2028");
+    ctx.fillStyle = g0;
+    ctx.fillRect(0, 0, 512, 256);
+    ctx.strokeStyle = "#22D3EE";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(6, 6, 500, 244);
+    ctx.textAlign = "center";
+    // Layout avoids the two 3D chrome gauge bezel rings (left x 57..177, right x 317..437, y 53..173):
+    // top band (y < 46) + narrow centre column (x 180..332) + bottom band (y > 180).
+    ctx.fillStyle = "#FDE047";
+    ctx.font = "bold 27px sans-serif";
+    ctx.fillText("東榮貨運 · 花東配送 MFD", 256, 36);
+    ctx.fillStyle = "#A7F3D0";
+    ctx.font = "bold 25px sans-serif";
+    ctx.fillText("準時送達", 256, 86);
+    ctx.fillText("冷鏈完好", 256, 120);
+    ctx.fillStyle = "#FCA5A5";
+    ctx.font = "bold 19px sans-serif";
+    ctx.fillText("COD 結算", 256, 148);
+    ctx.fillText("零誤差", 256, 170);
+    ctx.fillStyle = "#F8FAFC";
+    ctx.font = "bold 18px sans-serif";
+    ctx.fillText(lines[0] ?? "5/5 站 全數完成", 256, 204);
+    ctx.fillStyle = "#67E8F9";
+    ctx.font = "bold 18px sans-serif";
+    ctx.fillText(lines[3] ?? "", 256, 234);
+    ctx.restore();
+    // 花東配送 GPS tile 256x256 at (768,256)
+    ctx.save();
+    ctx.translate(768, 256);
+    const g1 = ctx.createLinearGradient(0, 0, 256, 256);
+    g1.addColorStop(0, "#0A1E2A");
+    g1.addColorStop(1, "#07141C");
+    ctx.fillStyle = g1;
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = "#34D399";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, 248, 248);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#FDE047";
+    ctx.font = "bold 27px sans-serif";
+    ctx.fillText("花東配送 GPS", 128, 42);
+    ctx.fillStyle = "#A7F3D0";
+    ctx.font = "bold 25px sans-serif";
+    ctx.fillText("準時送達", 128, 96);
+    ctx.fillText("冷鏈完好", 128, 132);
+    ctx.fillStyle = "#FCA5A5";
+    ctx.font = "bold 21px sans-serif";
+    ctx.fillText("COD 結算零誤差", 128, 172);
+    ctx.fillStyle = "#F8FAFC";
+    ctx.font = "bold 18px sans-serif";
+    ctx.fillText("5/5 站 · 南迴王牌", 128, 212);
+    ctx.fillStyle = "#67E8F9";
+    ctx.font = "bold 16px sans-serif";
+    ctx.fillText("實領 NT$ 4,240", 128, 240);
+    ctx.restore();
+    this.texture.update(true);
+  }
+
   updateCabCluster(
     odoKm: number,
     gearLabel: string,
@@ -1033,6 +1107,7 @@ export class M4CockpitLandmarkAtlas {
     reeferTempText: string | null = null,
     rpm = 1500,
   ): void {
+    if (this.m15SettlementPinned) return;
     const odoInt = Math.max(0, Math.round(odoKm));
     const spdInt = Math.max(0, Math.min(120, Math.round(speedKmh)));
     const fuelInt = Math.max(0, Math.min(100, Math.round(fuelPct)));
@@ -1058,6 +1133,7 @@ export class M4CockpitLandmarkAtlas {
 
   /** M12.6: Live Crucible/GPS mini-map with moving station chevron & live gear/speed header. */
   updateCrucibleGpsTile(stationM: number, totalM: number, gearLabel: string, speedKmh: number, bearingDeg = 0): void {
+    if (this.m15SettlementPinned) return;
     const st = Math.max(0, Math.min(totalM, stationM));
     const key = `${Math.round(st)}|${gearLabel}|${Math.round(speedKmh)}|${Math.round(bearingDeg)}`;
     if (key === this.lastCrucibleGpsKey) return;

@@ -1038,21 +1038,24 @@ export class M11SouthLinkCorridorCraft {
       for (let ri = 0; ri < 18; ri++) {
         const rz = 40 + ri * 7.0;
         const rx = 23.0 - ri * 0.68 + Math.sin(ri * 1.2) * 1.2;
-        shelfL.push(new Vector3(rx - 4.4, 1.55, rz));
-        shelfR.push(new Vector3(rx + 3.4, -0.95, rz));
-        foamIn.push(new Vector3(rx + 0.8, -0.44, rz));
-        foamOut.push(new Vector3(rx + 4.2, -0.48, rz));
+        // M15 S2 Carbon: lower shoreline gravel/surf-foam berm spline ~0.18 m below the riprap rock crests
+        shelfL.push(new Vector3(rx - 4.4, 1.37, rz));
+        shelfR.push(new Vector3(rx + 3.4, -1.13, rz));
+        foamIn.push(new Vector3(rx + 0.8, -0.62, rz));
+        foamOut.push(new Vector3(rx + 4.2, -0.66, rz));
 
         const radBase = 2.1 + (ri % 3) * 0.72;
-        // Smooth-shaded rounded weathered sea boulders (NO harsh low-poly facets!)
-        const bld = MeshBuilder.CreateIcoSphere(`m11_jl_rip_${ri}`, { radius: radBase, subdivisions: 3, flat: false }, this.scene);
+        // M15 S2 Carbon: bevel/subdivide flat-topped coastal riprap rock clusters (subdiv 4 + rounded crown bevel profile)
+        const bld = MeshBuilder.CreateIcoSphere(`m11_jl_rip_${ri}`, { radius: radBase, subdivisions: 4, flat: false }, this.scene);
         const pos = bld.getVerticesData("position");
         if (pos) {
           for (let vi = 0; vi < pos.length; vi += 3) {
             const px = pos[vi]!, py = pos[vi + 1]!, pz = pos[vi + 2]!;
             const n = 0.84 + 0.22 * Math.sin(px * 1.4 + ri * 1.1) * Math.cos(pz * 1.3 - py * 0.9);
+            const rho = Math.min(1, Math.hypot(px, pz) / (radBase * 1.42));
+            const crownBevel = 1.0 - 0.24 * Math.pow(Math.max(0, (rho - 0.40) / 0.60), 1.5);
             pos[vi] = px * n * 1.38;
-            pos[vi + 1] = py * n * 0.48;
+            pos[vi + 1] = py * n * 0.48 * crownBevel + (py >= 0 ? 1 : -1) * (1.0 - crownBevel) * 0.10;
             pos[vi + 2] = pz * n * 1.22;
           }
           bld.updateVerticesData("position", pos);
@@ -1063,7 +1066,7 @@ export class M11SouthLinkCorridorCraft {
         bld.rotation.set((ri % 3 - 1) * 0.10, ri * 1.1, (ri % 2 - 0.5) * 0.10);
         ripParts.push(bld);
         // Secondary submerged tidal cobble rock nestled along surf line
-        const sub = MeshBuilder.CreateIcoSphere(`m11_jl_ripSub_${ri}`, { radius: radBase * 0.58, subdivisions: 2, flat: false }, this.scene);
+        const sub = MeshBuilder.CreateIcoSphere(`m11_jl_ripSub_${ri}`, { radius: radBase * 0.58, subdivisions: 3, flat: false }, this.scene);
         sub.scaling.set(1.25, 0.46, 1.10);
         sub.position.set(rx + 1.25 - (ri % 2) * 0.45, -0.42, rz + 2.8);
         sub.rotation.set(0.12, ri * 2.1, -0.08);

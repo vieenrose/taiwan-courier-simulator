@@ -193,6 +193,25 @@ export class M13AaAssetsManager {
     return this.heroCabPivots.get(name) ?? null;
   }
 
+  /**
+   * M15.2: Instantiate a raw M13 GLB container for thin-instanced Living-World traffic templates
+   * (`scooter_125cc`, `sedan`, `t1_flatbed`, `t2a_drybox`, `t2b_reefer`) without duplicating hero fleet mounts.
+   */
+  async instantiateM15TrafficContainer(
+    relativePath: string,
+    namePrefix: string,
+  ): Promise<{ rootNodes: TransformNode[]; dispose: () => void } | null> {
+    try {
+      const container = await this.glb.loadContainer(relativePath);
+      const instantiated = container.instantiateModelsToScene((n) => `${namePrefix}_${n}`, false);
+      const rootNodes = instantiated.rootNodes.filter((n): n is TransformNode => n instanceof TransformNode);
+      return { rootNodes, dispose: () => instantiated.dispose() };
+    } catch (err) {
+      console.warn(`[M15.2] Failed to instantiate M13 traffic template ${relativePath}:`, err);
+      return null;
+    }
+  }
+
   // -------------------------------------------------------------------------
   // 2. Hero Fleet (`m13_fleet_{t0,t1,t2a,t2b}*.glb`) with LOD0/LOD1/LOD2
   // -------------------------------------------------------------------------

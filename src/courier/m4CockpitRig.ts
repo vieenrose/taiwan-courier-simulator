@@ -119,6 +119,18 @@ export class M4CockpitRig {
     longitudinalG?: number;
     lateralG?: number;
   } | null = null;
+  private m15Cab6Dof: {
+    heaveM: number;
+    pitchRad: number;
+    rollRad: number;
+    surgeM: number;
+    swayM: number;
+    charmPitchRad: number;
+    charmRollRad: number;
+  } | null = null;
+  private m15CabSettlementPinned = false;
+  private m15CabViewTrimDeg = 0;
+  private m15CabEyeLiftM = 0;
   readonly m13CabDynamics = new M13CabInteriorRuntime();
   private lastCabDynamicsSnapshot: M13CabDynamicsTelemetrySnapshot | null = null;
   private prevSpeedMpsForG = 0;
@@ -1075,6 +1087,22 @@ export class M4CockpitRig {
           this.cabShellMesh.setVerticesData("color", outCols);
         }
         this.cab1pRoot.position.set(pose.eyeOffsetLocal.x, pose.eyeOffsetLocal.y - 0.12, pose.eyeOffsetLocal.z);
+        if (this.m15Cab6Dof) {
+          // M15.2: couple 6-DOF cab suspension (heave/pitch/roll/surge/sway) & 出入平安 secondary pendulum into 1P cab rig
+          const d = this.m15Cab6Dof;
+          this.cab1pRoot.position.x += d.swayM * 0.35;
+          this.cab1pRoot.position.y += d.heaveM * 0.62;
+          this.cab1pRoot.position.z += d.surgeM * 0.45;
+          this.cab1pRoot.rotation.x = -d.pitchRad * 0.55;
+          this.cab1pRoot.rotation.z = -d.rollRad * 0.55;
+          if (this.cabCharmPivot) {
+            this.cabCharmPivot.rotation.x = d.charmPitchRad;
+            this.cabCharmPivot.rotation.z = d.charmRollRad;
+          }
+        } else if (this.cab1pRoot.rotation.x !== 0 || this.cab1pRoot.rotation.z !== 0) {
+          this.cab1pRoot.rotation.x = 0;
+          this.cab1pRoot.rotation.z = 0;
+        }
         this.steeringWheelPivot.rotation.z = -pose.wheelVisualAngleRad;
         this.wiperLeftPivot.rotation.z = this.wiperState.bladeAngleRad;
         this.wiperRightPivot.rotation.z = this.wiperState.bladeAngleRad;
@@ -1188,7 +1216,7 @@ export class M4CockpitRig {
           }
         }
         this.syncWp3WiperTransforms();
-        if (input.gearLabel !== undefined || input.rpm !== undefined || input.fuelPct !== undefined) {
+        if (!this.m15CabSettlementPinned && (input.gearLabel !== undefined || input.rpm !== undefined || input.fuelPct !== undefined)) {
           const gearLbl = input.gearLabel ?? (input.speedKmh < 0.4 ? "N" : input.speedKmh < 18 ? "D1" : input.speedKmh < 34 ? "D2" : input.speedKmh < 56 ? "D3" : "D4");
           const rpmLive = input.rpm ?? Math.max(700, 760 + Math.abs(input.speedKmh) * 34);
           this.atlas.updateCabCluster(input.odometerKm ?? 14286, gearLbl, Math.abs(input.speedKmh), input.fuelPct ?? 78, null, rpmLive);
@@ -1488,8 +1516,8 @@ export class M4CockpitRig {
     this.cab1pRoot.parent?.computeWorldMatrix(true);
     this.cab1pRoot.computeWorldMatrix(true);
     const cabM = this.cab1pRoot.getWorldMatrix();
-    const eyeWorld = Vector3.TransformCoordinates(new Vector3(0, 0.12, 0), cabM);
-    const elevRad = (-8.93 * Math.PI) / 180;
+    const eyeWorld = Vector3.TransformCoordinates(new Vector3(0, 0.12 + this.m15CabEyeLiftM, 0), cabM);
+    const elevRad = ((-8.93 + this.m15CabViewTrimDeg) * Math.PI) / 180;
     const localDir = new Vector3(0, Math.sin(elevRad), Math.cos(elevRad));
     const dirWorld = Vector3.TransformNormal(localDir, cabM);
     const dirLen = Math.max(1e-6, Math.hypot(dirWorld.x, dirWorld.z));
@@ -1526,6 +1554,54 @@ export class M4CockpitRig {
     this.raindropGlassMesh.setEnabled(true);
     this.paintRaindropMask(wetness01, this.wiperState.bladeAngleRad);
     return this.wiperState;
+  }
+
+  /** M15.2: Public accessor for the 3D `出入平安` cab talisman node (`cab_charm_pivot`). */
+  getCabCharmPivot(): TransformNode | null {
+    return this.cabCharmPivot;
+  }
+
+  /** M15.2: Couple 6-DOF cab suspension & `出入平安` pendulum offsets into the 1P cab rig (null clears). */
+  setM15Cab6Dof(dof: {
+    heaveM: number;
+    pitchRad: number;
+    rollRad: number;
+    surgeM: number;
+    swayM: number;
+    charmPitchRad: number;
+    charmRollRad: number;
+  } | null): void {
+    this.m15Cab6Dof = dof;
+    if (!dof) {
+      this.cab1pRoot.rotation.x = 0;
+      this.cab1pRoot.rotation.z = 0;
+      if (this.cabCharmPivot) {
+        this.cabCharmPivot.rotation.x = 0;
+        this.cabCharmPivot.rotation.z = 0;
+      }
+    }
+  }
+
+  /** M15.2: Pin diegetic in-cab MFD/GPS atlas content (e.g., 準時送達 / 冷鏈完好 / COD 結算零誤差). */
+  setM15CabSettlementPinned(pinned: boolean): void {
+    this.m15CabSettlementPinned = pinned;
+    if (!pinned) {
+      this.atlas.updateCabCluster(14286, "D4", 48, 78, null, 1500);
+    }
+  }
+
+  getM15CabSettlementPinned(): boolean {
+    return this.m15CabSettlementPinned;
+  }
+
+  /** M15.2: Small vertical 1P camera trim (deg) for showcase framing (positive = up, negative = down). */
+  setM15CabViewTrim(trimDeg: number): void {
+    this.m15CabViewTrimDeg = Number.isFinite(trimDeg) ? trimDeg : 0;
+  }
+
+  /** M15.2: Small 1P eye-height lift (m) for showcase framing (reveals near road above the cowl). */
+  setM15CabEyeLift(liftM: number): void {
+    this.m15CabEyeLiftM = Number.isFinite(liftM) ? liftM : 0;
   }
 
   /** M13.3: Override stalk/charm pose deterministically for showcase & close-up verification. */

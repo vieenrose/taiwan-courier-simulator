@@ -242,7 +242,8 @@ export class M14WetPuddlePlugin extends MaterialPluginBase {
           // P0-4: Gate puddles strictly on uWetnessLevel (>0.32) so dry/Golden-Hour aprons (S1/S2/S3/S9) stay 100% puddle-free!
           float m14WetGateMR = smoothstep(0.32, 0.62, uWetnessLevel);
           vec4 m14CrownGate = evaluateM14WetPuddleState(vPositionW, 0.62);
-          float m14BasinSharp = smoothstep(0.14, 0.21, m14CrownGate.y) * m14WetGateMR;
+          // M15 S4/S5/S10 Carbon: widen Worley puddle roughness feather ramp +25% (0.07 -> 0.088) under grazing night lamps
+          float m14BasinSharp = smoothstep(0.131, 0.219, m14CrownGate.y) * m14WetGateMR;
           metallicRoughness.g = mix(max(0.58, metallicRoughness.g), 0.025, m14BasinSharp);
         #endif
       `,
@@ -255,8 +256,9 @@ export class M14WetPuddlePlugin extends MaterialPluginBase {
         #ifdef M14_WET_PUDDLE_ASPHALT
           float m14WetGate = smoothstep(0.32, 0.62, uWetnessLevel);
           vec4 m14FinalWet = evaluateM14WetPuddleState(vPositionW, 0.62);
-          float m14Basin = smoothstep(0.14, 0.21, m14FinalWet.y) * m14WetGate;
-          float m14CapillaryRim = smoothstep(0.06, 0.14, m14FinalWet.y) * (1.0 - m14Basin) * m14WetGate;
+          // M15 S4/S5/S10 Carbon: widened +25% Worley puddle edge feather ramp (0.131..0.219) + softer capillary rim
+          float m14Basin = smoothstep(0.131, 0.219, m14FinalWet.y) * m14WetGate;
+          float m14CapillaryRim = smoothstep(0.052, 0.131, m14FinalWet.y) * (1.0 - m14Basin) * m14WetGate;
           finalDiffuse *= (1.0 - m14CapillaryRim * 0.38);
           if (m14Basin > 0.01) {
             vec3 m14VD = normalize(vEyePosition.xyz - vPositionW);
@@ -471,10 +473,13 @@ function ensureM14WiperShadersRegistered(): void {
       if (bladeRad < -4.0) return 0.0;
       vec2 d = posM - pivM;
       float r = length(d);
-      float rMask = smoothstep(radRangeM.x - 0.01, radRangeM.x + 0.02, r) *
-                    (1.0 - smoothstep(radRangeM.y - 0.02, radRangeM.y + 0.015, r));
+      float rMask = smoothstep(radRangeM.x - 0.006, radRangeM.x + 0.014, r) *
+                    (1.0 - smoothstep(radRangeM.y - 0.016, radRangeM.y + 0.008, r));
       float theta = atan(d.y, d.x);
-      return rMask * exp(-abs(theta - bladeRad) * 68.0);
+      // M15 S7 Carbon: tightened water-push rim falloff so night glare reads as a crisp specular water bead line
+      float angDist = abs(theta - bladeRad);
+      float rimCore = exp(-angDist * 118.0) * (1.0 - smoothstep(0.010, 0.026, angDist));
+      return rMask * rimCore;
     }
 
     void main(void) {
@@ -661,15 +666,19 @@ export class M14WiperPingPongFboRuntime {
     this.simMat.setVector2("uWinSizeM", new Vector2(W, H));
     this.simMat.setVector2("uLeftPivotM", new Vector2(L.pivotUv[0] * W, L.pivotUv[1] * H));
     this.simMat.setVector2("uRightPivotM", new Vector2(R.pivotUv[0] * W, R.pivotUv[1] * H));
-    this.simMat.setVector2("uLeftRadiusRangeM", new Vector2(L.bladeInnerRadiusM, L.bladeOuterRadiusM));
-    this.simMat.setVector2("uRightRadiusRangeM", new Vector2(R.bladeInnerRadiusM, R.bladeOuterRadiusM));
+    // M15 S6/S7 Carbon: trim 256x128 ping-pong wiper FBO UV outer sweep radius by -3.8% so cleared arc apexes match 3D blade tips flush
+    const WIPER_OUTER_RADIUS_TRIM = 0.962;
+    const leftOuterTrimmedM = L.bladeOuterRadiusM * WIPER_OUTER_RADIUS_TRIM;
+    const rightOuterTrimmedM = R.bladeOuterRadiusM * WIPER_OUTER_RADIUS_TRIM;
+    this.simMat.setVector2("uLeftRadiusRangeM", new Vector2(L.bladeInnerRadiusM, leftOuterTrimmedM));
+    this.simMat.setVector2("uRightRadiusRangeM", new Vector2(R.bladeInnerRadiusM, rightOuterTrimmedM));
     this.simMat.setFloat("uResetClearMode", 0.0);
 
     this.glassCompositeMat.setVector2("uWinSizeM", new Vector2(W, H));
     this.glassCompositeMat.setVector2("uLeftPivotM", new Vector2(L.pivotUv[0] * W, L.pivotUv[1] * H));
     this.glassCompositeMat.setVector2("uRightPivotM", new Vector2(R.pivotUv[0] * W, R.pivotUv[1] * H));
-    this.glassCompositeMat.setVector2("uLeftRadiusRangeM", new Vector2(L.bladeInnerRadiusM, L.bladeOuterRadiusM));
-    this.glassCompositeMat.setVector2("uRightRadiusRangeM", new Vector2(R.bladeInnerRadiusM, R.bladeOuterRadiusM));
+    this.glassCompositeMat.setVector2("uLeftRadiusRangeM", new Vector2(L.bladeInnerRadiusM, leftOuterTrimmedM));
+    this.glassCompositeMat.setVector2("uRightRadiusRangeM", new Vector2(R.bladeInnerRadiusM, rightOuterTrimmedM));
     this.glassCompositeMat.setVector2("uActiveBladeAngles", new Vector2(-10, -10));
     this.glassCompositeMat.setTexture("uWiperStateFbo", this.rttA);
   }
@@ -1787,7 +1796,8 @@ export class M14AaAtmosphereController {
           params.vehicleZ + fz * 2.92 + rz * side,
         );
         sp.direction.set(fx * 0.972, isHigh ? -0.05 : -0.23, fz * 0.972);
-        sp.angle = isHigh ? 0.58 : 0.64;
+        // M15 S4 Carbon: narrow outer headlamp spot cone by ~6 deg (0.105 rad) ahead of the front bumper plane
+        sp.angle = isHigh ? 0.475 : 0.535;
         sp.exponent = 3.8;
         sp.range = isHigh ? 84 : 52;
         sp.diffuse.set(1.0, 0.87, 0.64);
@@ -2710,6 +2720,40 @@ export class M14AaAtmosphereController {
     lockerSign.position.copyFrom(toW(-9.65, 3.76, 15.65));
     lockerSign.rotation.y = bayYawRad + 0.28;
 
+    // M15 S10 Carbon: Boost emissive fill on upper `好鄰居智取店` rooftop lettering (oversized backlit rooftop signbox + warm fill bar)
+    let rooftopSignMat = this.scene.getMaterialByName("m14_gnRooftopFillMat") as PBRMaterial | null;
+    if (!rooftopSignMat) {
+      rooftopSignMat = new PBRMaterial("m14_gnRooftopFillMat", this.scene);
+      rooftopSignMat.unlit = true;
+      rooftopSignMat.albedoTexture = this.ensureM14SignageAtlas();
+      rooftopSignMat.albedoColor = new Color3(1.86, 1.82, 1.72);
+      rooftopSignMat.backFaceCulling = false;
+    }
+    const rooftopSign = MeshBuilder.CreatePlane("m14_beat5_rooftopSignGoodNeighbor", { width: 4.7, height: 1.58, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+    {
+      const uvR = rooftopSign.getVerticesData("uv");
+      if (uvR) {
+        const u0 = 514 / 1024, u1 = 768 / 1024;
+        const vTop = 1 - 172 / 512, vBot = 1 - 310 / 512;
+        for (let i = 0; i < uvR.length; i += 2) {
+          uvR[i] = u0 + uvR[i]! * (u1 - u0);
+          uvR[i + 1] = vBot + uvR[i + 1]! * (vTop - vBot);
+        }
+        rooftopSign.setVerticesData("uv", uvR);
+      }
+    }
+    rooftopSign.material = rooftopSignMat;
+    rooftopSign.position.copyFrom(toW(-9.7, 5.42, 15.15));
+    rooftopSign.rotation.y = bayYawRad + 0.28;
+    rooftopSign.parent = root;
+    rooftopSign.isPickable = false;
+    const rooftopFillBar = MeshBuilder.CreateBox("m14_beat5_rooftopFillBar", { width: 4.95, height: 0.18, depth: 0.14 }, this.scene);
+    rooftopFillBar.position.copyFrom(toW(-9.7, 6.34, 15.06));
+    rooftopFillBar.rotation.y = bayYawRad + 0.28;
+    rooftopFillBar.material = orangeCanopyMat;
+    rooftopFillBar.parent = root;
+    rooftopFillBar.isPickable = false;
+
     // Ensure all 3 RTT mirrors include the floodlit dock apron, dock shutter & yellow/black dock bumpers (<= 22 draws!)
     for (const rttName of ["m4_leftMirrorRtt", "m4_rightMirrorRtt", "m4_curbMirrorRtt"]) {
       const rtt = this.scene.customRenderTargets.find((r) => r.name === rttName);
@@ -2792,9 +2836,11 @@ export class M14AaAtmosphereController {
           float ndv = clamp(dot(N, V), 0.0, 1.0);
           float fresnel = 0.03 + 0.97 * pow(1.0 - ndv, 4.4);
 
+          // M15 S2 Carbon: low-frequency Perlin warp on the shallow-turquoise -> deep-cobalt bathymetry transition contour
+          float bathWarp = (jlFbm(vWorldPos.xz * 0.030 + vec2(3.7, -1.9)) - 0.5) * 9.4;
           // Subdued noon-calibrated (EV100 14.2 safe!) emerald-turquoise shoal -> deep Kuroshio cobalt Pacific water
-          float shoalT = smoothstep(2.0, 46.0, seaDist);
-          float deepT = smoothstep(32.0, 195.0, seaDist);
+          float shoalT = smoothstep(2.0, 46.0, seaDist + bathWarp);
+          float deepT = smoothstep(32.0, 195.0, seaDist + bathWarp * 1.35);
 
           vec3 noonWetShelf = vec3(0.018, 0.055, 0.072);
           vec3 noonTurquoise = vec3(0.014, 0.145, 0.215);

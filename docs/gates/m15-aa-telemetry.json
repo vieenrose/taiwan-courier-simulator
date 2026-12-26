@@ -1,0 +1,778 @@
+{
+  "verifiedAtIso": "2026-12-26T07:01:58.150Z",
+  "glRenderer": "ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)",
+  "angleBackend": "gl-egl",
+  "bootTimings": {
+    "stage1ColdInPageMs": 964.5,
+    "stage2ColdInPageMs": 2397.1,
+    "stage1WarmInPageMs": 1360.2,
+    "stage2WarmInPageMs": 2576
+  },
+  "budgets": {
+    "maxCareerVramMB": 349.3,
+    "maxCrucibleVramMB": 228.8,
+    "maxDraws": 740,
+    "maxMats": 176,
+    "glbPayloadMB": 26.825,
+    "caps": {
+      "maxStage2ColdMs": 3200,
+      "maxActiveDraws": 1100,
+      "maxActiveMaterials": 200,
+      "maxCareerVramMB": 365,
+      "hardCapCareerVramMB": 384,
+      "maxCrucibleVramMB": 245,
+      "maxGlbPayloadMB": 36,
+      "maxNightMirrorDarkPct": 35
+    }
+  },
+  "simProbes": {
+    "sim01Traffic": {
+      "scenario": "SIM-01_DAIZHUAN_SCOOTER_TURN_AND_YIELD",
+      "ticks": 300,
+      "mainGreenTicks": 210,
+      "crossGreenTicks": 90,
+      "containedAtGreen": 4,
+      "boxWaitCountAtGreen": 4,
+      "statesAtGreen": "DAIZHUAN_BOX_WAIT,DAIZHUAN_BOX_WAIT,DAIZHUAN_BOX_WAIT,DAIZHUAN_BOX_WAIT",
+      "diagonalLeftCutViolations": 0,
+      "obbOverlapsAtGreen": 0,
+      "releaseMaxSec": 0,
+      "releasedWithin350ms": 4,
+      "orthogonalReleaseDzM": 2.73,
+      "orthogonalReleaseDxM": 0,
+      "yieldState": "HAZARD_YIELD_TRUCK",
+      "yieldClearanceM": 2.144,
+      "yieldSpeedMps": 0,
+      "heavyCoeRigCount": 0,
+      "pass": true
+    },
+    "sim02Cab6Dof": {
+      "scenario": "SIM-02_CAB_6DOF_JOUNCE_DIVE_AND_CHARM_STEP",
+      "jointPeakHeaveMm": 8.66,
+      "diveSteadyDeg": 3.16,
+      "diveMaxDeg": 3.38,
+      "rollSteadyDeg": 3.4,
+      "rollMaxDeg": 3.68,
+      "residualEnergyPct": 0.009,
+      "charmLagMs": 130,
+      "charmPeakDeg": 31.93,
+      "nanCount": 0,
+      "pass": true
+    },
+    "sim03Haptics": {
+      "scenario": "SIM-03_GAMEPAD_RUMBLE_ENVELOPE_TELEMETRY",
+      "regimes": {
+        "EXPANSION_JOINT": {
+          "lowFreqHeavy": 0.85,
+          "highFreqCrisp": 0.247,
+          "peak": 0.85
+        },
+        "TUNNEL_RUMBLE_STRIP": {
+          "lowFreqHeavy": 0.167,
+          "highFreqCrisp": 0.668,
+          "peak": 0.668
+        },
+        "WET_PUDDLE_ABS": {
+          "absPulseHz": 12,
+          "peakLeftTrigger": 0.76
+        },
+        "CLIMB_2600_LOADED": {
+          "rightTriggerThrottleLoad": 0.61,
+          "lowFreqHeavy": 0.134,
+          "peak": 0.61
+        },
+        "ON_FOOT_CARRY": {
+          "lowFreqHeavy": 0,
+          "highFreqCrisp": 0,
+          "leftTriggerBrakeAbs": 0,
+          "rightTriggerThrottleLoad": 0,
+          "peak": 0
+        }
+      },
+      "thermalCapMax": 0.85,
+      "maxChannelObserved": 0.85,
+      "pausedZeroMax": 0,
+      "blurZeroMax": 0,
+      "pass": true
+    },
+    "sim04Delivery": {
+      "scenario": "SIM-04_CLOSED_LOOP_MULTISTOP_DELIVERY_SHIFT",
+      "manifest": {
+        "shiftId": "M15-SHIFT-000005E0",
+        "totalStops": 5,
+        "totalParcels": 6,
+        "totalMassKg": 103.4,
+        "expectedTotalCodNt": 4800,
+        "archetypes": [
+          "DEPOT_LOADOUT",
+          "TOUTIAN_DOORSTEP",
+          "POSTAL_COUNTER_BULK",
+          "SMART_LOCKER_BARCODE",
+          "HARBOR_FROSTLINK_COD"
+        ],
+        "locationNamesZh": [
+          "東榮貨運 台東營業所 第一裝卸月台",
+          "東台茶行 太麻里街區透天厝騎樓",
+          "東華郵務 太麻里支局 臨櫃交寄前庭",
+          "好鄰居智取店 24H 自助包裹智取櫃 (金崙站前店)",
+          "大武漁港 FROSTLINK 極凍冷鏈集貨碼頭"
+        ]
+      },
+      "parkingBrakeOffRejected": true,
+      "parkingBrakeOffBlockReason": "PARKING_BRAKE_OFF",
+      "smartLockerTransitions": [
+        "CLOSED->POPPED_OPEN->CLOSED_LOCKED"
+      ],
+      "lockerSlotIds": [
+        "C06"
+      ],
+      "codDiscrepancy": 0,
+      "codZeroDiscrepancy": true,
+      "expectedCodNt": 4800,
+      "collectedCodNt": 4800,
+      "earnedXp": 860,
+      "previousXp": 1450,
+      "newTotalXp": 2310,
+      "xpPositiveProgression": true,
+      "promoted": true,
+      "previousTier": "花東正職",
+      "newTier": "南迴王牌",
+      "stopsCompleted": 5,
+      "custodyConserved": true,
+      "finalPhase": "SHIFT_SETTLEMENT",
+      "diegeticSummaryZh": "準時送達 / 冷鏈完好 / COD 結算零誤差 · 實領 NT$4240 (南迴王牌)",
+      "diegeticBadgesOk": true,
+      "pass": true
+    },
+    "sim05ZeroGc": {
+      "scenario": "SIM-05_ZERO_GC_AND_M14_AUDIO_LOCK",
+      "frames": 600,
+      "warmupFrames": 90,
+      "heapSupported": true,
+      "heapGrowthMB": 0,
+      "heapStartMB": 349.584,
+      "heapEndMB": 349.584,
+      "activeAgents": 24,
+      "hapticsMaxChannel": 0.2249,
+      "nanCount": 0,
+      "pass": true
+    }
+  },
+  "offlineAudioDspProbes": {
+    "turboRiseDb": 40.37,
+    "exhRaspRiseDb": 14.78,
+    "tunnelHiDropDb": 42.48,
+    "revCabMufflingDb": 9.95,
+    "maxAudioPeakLinear": 0.5167,
+    "totalAudioNans": 0,
+    "regimes": {
+      "idle750": {
+        "regime": "IDLE_750",
+        "sampleRate": 48000,
+        "durationSec": 1.5,
+        "stereoFrames": 72000,
+        "usedOfflineAudioContext": true,
+        "nanCount": 0,
+        "dcMeanLeft": 0.0002217,
+        "dcMeanRight": 0.0002259,
+        "peakLinear": 0.18248,
+        "rmsLinear": 0.096893,
+        "rmsDbfs": -20.274,
+        "spectralCentroidHz": 28,
+        "dieselFundamentalHz": 25.14,
+        "band100To350HzDb": -45.917,
+        "band120To340HzDb": -52.41,
+        "turboBand2200To4200HzDb": -61.773,
+        "cicadaBand3800To5200HzDb": -61.195,
+        "highFreqAbove2500HzDb": -57.097,
+        "rt20TailSec": 0.08,
+        "reverseModulationHz": 0.48,
+        "reverseEnvelopeDepthDb": 6.43
+      },
+      "climb2600": {
+        "regime": "CLIMB_2600",
+        "sampleRate": 48000,
+        "durationSec": 1.5,
+        "stereoFrames": 72000,
+        "usedOfflineAudioContext": true,
+        "nanCount": 0,
+        "dcMeanLeft": -0.0002539,
+        "dcMeanRight": -0.0002536,
+        "peakLinear": 0.40561,
+        "rmsLinear": 0.155621,
+        "rmsDbfs": -16.159,
+        "spectralCentroidHz": 1294.2,
+        "dieselFundamentalHz": 86.81,
+        "band100To350HzDb": -20.794,
+        "band120To340HzDb": -26.319,
+        "turboBand2200To4200HzDb": -21.401,
+        "cicadaBand3800To5200HzDb": -21.395,
+        "highFreqAbove2500HzDb": -21.341,
+        "rt20TailSec": 0.08,
+        "reverseModulationHz": 2.42,
+        "reverseEnvelopeDepthDb": 2.65
+      },
+      "coast2400": {
+        "regime": "COAST_2400_NO_BRAKE",
+        "sampleRate": 48000,
+        "durationSec": 1.5,
+        "stereoFrames": 72000,
+        "usedOfflineAudioContext": true,
+        "nanCount": 0,
+        "dcMeanLeft": -0.0001928,
+        "dcMeanRight": -0.0001915,
+        "peakLinear": 0.18264,
+        "rmsLinear": 0.092006,
+        "rmsDbfs": -20.724,
+        "spectralCentroidHz": 117.3,
+        "dieselFundamentalHz": 79.85,
+        "band100To350HzDb": -28.674,
+        "band120To340HzDb": -31.918,
+        "turboBand2200To4200HzDb": -40.47,
+        "cicadaBand3800To5200HzDb": -60.888,
+        "highFreqAbove2500HzDb": -55.154,
+        "rt20TailSec": 0.08,
+        "reverseModulationHz": 2.4,
+        "reverseEnvelopeDepthDb": 1.43
+      },
+      "exhBrake2400": {
+        "regime": "EXHAUST_BRAKE_2400",
+        "sampleRate": 48000,
+        "durationSec": 1.5,
+        "stereoFrames": 72000,
+        "usedOfflineAudioContext": true,
+        "nanCount": 0,
+        "dcMeanLeft": -0.0001796,
+        "dcMeanRight": -0.0001813,
+        "peakLinear": 0.49722,
+        "rmsLinear": 0.184509,
+        "rmsDbfs": -14.68,
+        "spectralCentroidHz": 186.6,
+        "dieselFundamentalHz": 79.86,
+        "band100To350HzDb": -16.869,
+        "band120To340HzDb": -17.14,
+        "turboBand2200To4200HzDb": -39.935,
+        "cicadaBand3800To5200HzDb": -57.113,
+        "highFreqAbove2500HzDb": -50.865,
+        "rt20TailSec": 0.08,
+        "reverseModulationHz": 2.24,
+        "reverseEnvelopeDepthDb": 2.46
+      },
+      "openRain": {
+        "regime": "OPEN_RAIN_HIGHWAY",
+        "sampleRate": 48000,
+        "durationSec": 1.5,
+        "stereoFrames": 72000,
+        "usedOfflineAudioContext": true,
+        "nanCount": 0,
+        "dcMeanLeft": 0.0000928,
+        "dcMeanRight": 0.0000846,
+        "peakLinear": 0.51671,
+        "rmsLinear": 0.128043,
+        "rmsDbfs": -17.853,
+        "spectralCentroidHz": 3452.5,
+        "dieselFundamentalHz": 27.77,
+        "band100To350HzDb": -27.229,
+        "band120To340HzDb": -27.883,
+        "turboBand2200To4200HzDb": -26.222,
+        "cicadaBand3800To5200HzDb": -28.439,
+        "highFreqAbove2500HzDb": -21.917,
+        "rt20TailSec": 0.08,
+        "reverseModulationHz": 0.5,
+        "reverseEnvelopeDepthDb": 2.61
+      },
+      "caopuTunnel": {
+        "regime": "CAOPU_TUNNEL_INTERIOR",
+        "sampleRate": 48000,
+        "durationSec": 1.5,
+        "stereoFrames": 72000,
+        "usedOfflineAudioContext": true,
+        "nanCount": 0,
+        "dcMeanLeft": 0.0002192,
+        "dcMeanRight": 0.0000492,
+        "peakLinear": 0.49898,
+        "rmsLinear": 0.157176,
+        "rmsDbfs": -16.072,
+        "spectralCentroidHz": 144.2,
+        "dieselFundamentalHz": 132.57,
+        "band100To350HzDb": -19.276,
+        "band120To340HzDb": -19.389,
+        "turboBand2200To4200HzDb": -51.174,
+        "cicadaBand3800To5200HzDb": -73.012,
+        "highFreqAbove2500HzDb": -64.401,
+        "rt20TailSec": 1.699,
+        "reverseModulationHz": 1.38,
+        "reverseEnvelopeDepthDb": 12.14
+      },
+      "gearR3p": {
+        "regime": "GEAR_R_3P_EXTERIOR",
+        "sampleRate": 48000,
+        "durationSec": 1.5,
+        "stereoFrames": 72000,
+        "usedOfflineAudioContext": true,
+        "nanCount": 0,
+        "dcMeanLeft": -0.0000132,
+        "dcMeanRight": -0.0000139,
+        "peakLinear": 0.4121,
+        "rmsLinear": 0.170109,
+        "rmsDbfs": -15.385,
+        "spectralCentroidHz": 1091.7,
+        "dieselFundamentalHz": 30.53,
+        "band100To350HzDb": -27.803,
+        "band120To340HzDb": -27.806,
+        "turboBand2200To4200HzDb": -29.331,
+        "cicadaBand3800To5200HzDb": -68.481,
+        "highFreqAbove2500HzDb": -29.745,
+        "rt20TailSec": 0.08,
+        "reverseModulationHz": 1.04,
+        "reverseEnvelopeDepthDb": 28.13
+      },
+      "gearR1p": {
+        "regime": "GEAR_R_1P_CAB",
+        "sampleRate": 48000,
+        "durationSec": 1.5,
+        "stereoFrames": 72000,
+        "usedOfflineAudioContext": true,
+        "nanCount": 0,
+        "dcMeanLeft": -0.0000233,
+        "dcMeanRight": -0.0000243,
+        "peakLinear": 0.14031,
+        "rmsLinear": 0.054083,
+        "rmsDbfs": -25.339,
+        "spectralCentroidHz": 952.8,
+        "dieselFundamentalHz": 30.53,
+        "band100To350HzDb": -38.637,
+        "band120To340HzDb": -38.673,
+        "turboBand2200To4200HzDb": -49.011,
+        "cicadaBand3800To5200HzDb": -68.479,
+        "highFreqAbove2500HzDb": -50.021,
+        "rt20TailSec": 0.08,
+        "reverseModulationHz": 1.04,
+        "reverseEnvelopeDepthDb": 18.23
+      },
+      "clearNoon": {
+        "regime": "CLEAR_NOON",
+        "sampleRate": 48000,
+        "durationSec": 1.5,
+        "stereoFrames": 72000,
+        "usedOfflineAudioContext": true,
+        "nanCount": 0,
+        "dcMeanLeft": -0.0001973,
+        "dcMeanRight": -0.0001992,
+        "peakLinear": 0.34959,
+        "rmsLinear": 0.094531,
+        "rmsDbfs": -20.489,
+        "spectralCentroidHz": 910,
+        "dieselFundamentalHz": 56.02,
+        "band100To350HzDb": -30.517,
+        "band120To340HzDb": -31.723,
+        "turboBand2200To4200HzDb": -33.733,
+        "cicadaBand3800To5200HzDb": -34.599,
+        "highFreqAbove2500HzDb": -30.068,
+        "rt20TailSec": 0.08,
+        "reverseModulationHz": 0.56,
+        "reverseEnvelopeDepthDb": 4.03
+      },
+      "rainNight": {
+        "regime": "RAIN_NEON_NIGHT",
+        "sampleRate": 48000,
+        "durationSec": 1.5,
+        "stereoFrames": 72000,
+        "usedOfflineAudioContext": true,
+        "nanCount": 0,
+        "dcMeanLeft": -0.0001816,
+        "dcMeanRight": -0.0001888,
+        "peakLinear": 0.47179,
+        "rmsLinear": 0.118061,
+        "rmsDbfs": -18.558,
+        "spectralCentroidHz": 1823.7,
+        "dieselFundamentalHz": 56.26,
+        "band100To350HzDb": -27.826,
+        "band120To340HzDb": -29.085,
+        "turboBand2200To4200HzDb": -29.33,
+        "cicadaBand3800To5200HzDb": -31.993,
+        "highFreqAbove2500HzDb": -25.501,
+        "rt20TailSec": 0.08,
+        "reverseModulationHz": 0.6,
+        "reverseEnvelopeDepthDb": 3.81
+      }
+    }
+  },
+  "mirrorAudits": {
+    "still2DayCab": {
+      "left": {
+        "name": "m4_leftMirrorRtt",
+        "draws": 24,
+        "darkPct": 0.01,
+        "meanLum": 102.7
+      },
+      "right": {
+        "name": "m4_rightMirrorRtt",
+        "draws": 22,
+        "darkPct": 0.67,
+        "meanLum": 135.4
+      },
+      "curb": {
+        "name": "m4_curbMirrorRtt",
+        "draws": 22,
+        "darkPct": 0.6,
+        "meanLum": 112.2
+      }
+    },
+    "still6Tunnel": {
+      "left": {
+        "name": "m4_leftMirrorRtt",
+        "draws": 11,
+        "darkPct": 0,
+        "meanLum": 93.3
+      },
+      "right": {
+        "name": "m4_rightMirrorRtt",
+        "draws": 11,
+        "darkPct": 0,
+        "meanLum": 115.1
+      },
+      "curb": {
+        "name": "m4_curbMirrorRtt",
+        "draws": 11,
+        "darkPct": 0,
+        "meanLum": 113.3
+      }
+    },
+    "still10NightReverseDock": {
+      "left": {
+        "name": "m4_leftMirrorRtt",
+        "draws": 9,
+        "darkPct": 1.27,
+        "meanLum": 84
+      },
+      "right": {
+        "name": "m4_rightMirrorRtt",
+        "draws": 9,
+        "darkPct": 0.69,
+        "meanLum": 76.3
+      },
+      "curb": {
+        "name": "m4_curbMirrorRtt",
+        "draws": 9,
+        "darkPct": 1.3,
+        "meanLum": 65.9
+      }
+    }
+  },
+  "careerShotMetrics": [
+    {
+      "shot": "m15-aa-01-depot-morning-loadout-1p.jpg",
+      "kb": 529.8,
+      "draws": 492,
+      "mats": 147,
+      "vramMB": 338,
+      "regimeId": "PACIFIC_DAWN",
+      "todHours": 6.25,
+      "m15ActiveScooters": 0,
+      "m15ActiveCars": 0,
+      "m15ShowcaseStill": 1
+    },
+    {
+      "shot": "m15-aa-02-qilou-daizhuan-scooter-box-1p.jpg",
+      "kb": 657.3,
+      "draws": 740,
+      "mats": 161,
+      "vramMB": 343.5,
+      "regimeId": "CLEAR_NOON",
+      "todHours": 8.5,
+      "m15ActiveScooters": 7,
+      "m15ActiveCars": 0,
+      "m15ShowcaseStill": 2
+    },
+    {
+      "shot": "m15-aa-03-coastal-tai9-platoon-vista-3p.jpg",
+      "kb": 493,
+      "draws": 455,
+      "mats": 160,
+      "vramMB": 339.7,
+      "regimeId": "CLEAR_NOON",
+      "todHours": 12.333333,
+      "m15ActiveScooters": 4,
+      "m15ActiveCars": 2,
+      "m15ShowcaseStill": 3
+    },
+    {
+      "shot": "m15-aa-04-toutian-tea-shop-doorstep-1p.jpg",
+      "kb": 604.2,
+      "draws": 727,
+      "mats": 167,
+      "vramMB": 345.6,
+      "regimeId": "CLEAR_NOON",
+      "todHours": 14.166667,
+      "m15ActiveScooters": 0,
+      "m15ActiveCars": 0,
+      "m15ShowcaseStill": 4
+    },
+    {
+      "shot": "m15-aa-05-taimali-po-scooter-yield-3p.jpg",
+      "kb": 701.9,
+      "draws": 553,
+      "mats": 163,
+      "vramMB": 340.5,
+      "regimeId": "GOLDEN_HOUR",
+      "todHours": 16.583333,
+      "m15ActiveScooters": 4,
+      "m15ActiveCars": 0,
+      "m15ShowcaseStill": 5
+    },
+    {
+      "shot": "m15-aa-06-caopu-tunnel-rumble-6dof-1p.jpg",
+      "kb": 568,
+      "draws": 385,
+      "mats": 167,
+      "vramMB": 342.9,
+      "regimeId": "CAOPU_TUNNEL",
+      "todHours": 15.166667,
+      "m15ActiveScooters": 3,
+      "m15ActiveCars": 3,
+      "m15ShowcaseStill": 6
+    },
+    {
+      "shot": "m15-aa-07-typhoon-braking-dive-cab-1p.jpg",
+      "kb": 675.8,
+      "draws": 537,
+      "mats": 169,
+      "vramMB": 342.7,
+      "regimeId": "TYPHOON_SQUALL",
+      "todHours": 15.75,
+      "m15ActiveScooters": 3,
+      "m15ActiveCars": 3,
+      "m15ShowcaseStill": 7
+    },
+    {
+      "shot": "m15-aa-08-smart-locker-night-scan-1p.jpg",
+      "kb": 589.4,
+      "draws": 710,
+      "mats": 176,
+      "vramMB": 349.3,
+      "regimeId": "RAIN_NEON_NIGHT",
+      "todHours": 20.75,
+      "m15ActiveScooters": 0,
+      "m15ActiveCars": 0,
+      "m15ShowcaseStill": 8
+    },
+    {
+      "shot": "m15-aa-09-dawu-harbor-frostlink-cod-3p.jpg",
+      "kb": 548.8,
+      "draws": 396,
+      "mats": 173,
+      "vramMB": 347.3,
+      "regimeId": "PURPLE_DUSK",
+      "todHours": 18.583333,
+      "m15ActiveScooters": 5,
+      "m15ActiveCars": 1,
+      "m15ShowcaseStill": 9
+    }
+  ],
+  "crucibleShotMetrics": [
+    {
+      "shot": "m15-aa-10-night-depot-settlement-rtt-1p.jpg",
+      "kb": 329.8,
+      "draws": 655,
+      "mats": 128,
+      "vramMB": 228.8,
+      "regimeId": "RAIN_NEON_NIGHT",
+      "todHours": 22.083333,
+      "m15ShowcaseStill": 10
+    }
+  ],
+  "stillDimensionAudit": [
+    {
+      "shot": "m15-aa-01-depot-morning-loadout-1p.jpg",
+      "width": 2560,
+      "height": 1440,
+      "kb": 529.8
+    },
+    {
+      "shot": "m15-aa-02-qilou-daizhuan-scooter-box-1p.jpg",
+      "width": 2560,
+      "height": 1440,
+      "kb": 657.3
+    },
+    {
+      "shot": "m15-aa-03-coastal-tai9-platoon-vista-3p.jpg",
+      "width": 2560,
+      "height": 1440,
+      "kb": 493
+    },
+    {
+      "shot": "m15-aa-04-toutian-tea-shop-doorstep-1p.jpg",
+      "width": 2560,
+      "height": 1440,
+      "kb": 604.2
+    },
+    {
+      "shot": "m15-aa-05-taimali-po-scooter-yield-3p.jpg",
+      "width": 2560,
+      "height": 1440,
+      "kb": 701.9
+    },
+    {
+      "shot": "m15-aa-06-caopu-tunnel-rumble-6dof-1p.jpg",
+      "width": 2560,
+      "height": 1440,
+      "kb": 568
+    },
+    {
+      "shot": "m15-aa-07-typhoon-braking-dive-cab-1p.jpg",
+      "width": 2560,
+      "height": 1440,
+      "kb": 675.8
+    },
+    {
+      "shot": "m15-aa-08-smart-locker-night-scan-1p.jpg",
+      "width": 2560,
+      "height": 1440,
+      "kb": 589.4
+    },
+    {
+      "shot": "m15-aa-09-dawu-harbor-frostlink-cod-3p.jpg",
+      "width": 2560,
+      "height": 1440,
+      "kb": 548.8
+    },
+    {
+      "shot": "m15-aa-10-night-depot-settlement-rtt-1p.jpg",
+      "width": 2560,
+      "height": 1440,
+      "kb": 329.8
+    }
+  ],
+  "externalCdnViolations": [],
+  "pageErrors": [],
+  "httpErrors": [],
+  "missingShots": [],
+  "checks": [
+    {
+      "gateId": "G0_LOCKED_HASHES_104",
+      "passed": true,
+      "detail": "104/104 locked m1..m14 pure-TS SHA-256 hashes intact (89 m1..m12 + 7 m13 + 8 m14)"
+    },
+    {
+      "gateId": "G0_M15_PURE_TS_8_MODULES",
+      "passed": true,
+      "detail": "files=8/8, noIndex=true, zeroBabylonDomWebAudioNode=true"
+    },
+    {
+      "gateId": "G0_PROTECTED_FILES_UNTOUCHED",
+      "passed": true,
+      "detail": "LICENSE, README.md, package-lock.json clean"
+    },
+    {
+      "gateId": "G0_GLB_PAYLOAD_BUDGET",
+      "passed": true,
+      "detail": "payload=26.825 MB (cap <= 36 MB)"
+    },
+    {
+      "gateId": "PG-01_M15_COLD_BOOT",
+      "passed": true,
+      "detail": "stage1Cold=964.5ms, stage2Cold=2397.1ms (<=3200ms) | stage1Warm=1360.2ms, stage2Warm=2576ms | gpu=ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)"
+    },
+    {
+      "gateId": "G0_HEAVY_COE_ZERO",
+      "passed": true,
+      "detail": "heavyCoeRigCount=0"
+    },
+    {
+      "gateId": "G0_M15_PROBES_INSTALLED",
+      "passed": true,
+      "detail": "m15Probes=true, m14AudioProbe=true"
+    },
+    {
+      "gateId": "G0_M15_THIN_INSTANCE_TEMPLATES",
+      "passed": true,
+      "detail": "ready=true, archetypeCount=5/5, meshes=42"
+    },
+    {
+      "gateId": "SIM-01_DAIZHUAN_SCOOTER_TURN_AND_YIELD",
+      "passed": true,
+      "detail": "contained=4/4 (>=3), boxWait=4, overlaps=0, diagonalCut=0, releaseMax=0s (<=0.35s), orthoDz=2.73m, yield=HAZARD_YIELD_TRUCK clearance=2.144m (>=1.5m)"
+    },
+    {
+      "gateId": "SIM-02_CAB_6DOF_JOUNCE_DIVE_AND_CHARM_STEP",
+      "passed": true,
+      "detail": "jointHeave=8.66mm, dive=3.38deg [1.8..4.5], roll=3.68deg [2.0..5.2], residual=0.009% (<5%), charmLag=130ms [80..180], prettyCharm=31.93deg, nan=0"
+    },
+    {
+      "gateId": "SIM-03_GAMEPAD_RUMBLE_ENVELOPE_TELEMETRY",
+      "passed": true,
+      "detail": "EXPANSION low=0.85, TUNNEL high=0.668, WET_ABS=12Hz (12.0±1.0), CLIMB right=0.61, ON_FOOT=0 (===0.000), thermalCapMax=0.85 (<=0.85), maxObserved=0.85"
+    },
+    {
+      "gateId": "SIM-04_CLOSED_LOOP_MULTISTOP_DELIVERY_SHIFT",
+      "passed": true,
+      "detail": "seed=1504 stops=5/5 archetypes=DEPOT_LOADOUT+TOUTIAN_DOORSTEP+POSTAL_COUNTER_BULK+SMART_LOCKER_BARCODE+HARBOR_FROSTLINK_COD, parkingBrakeOff=true, locker=CLOSED->POPPED_OPEN->CLOSED_LOCKED, codDiscrepancy=0, xp=1450->2310 (花東正職->南迴王牌), custodyConserved=true"
+    },
+    {
+      "gateId": "DSP-01_DIESEL_IDLE_VS_LOADED_CLIMB_TURBO",
+      "passed": true,
+      "detail": "f0: 25.14Hz -> 86.81Hz | 2.2-4.2kHz turbo rise=+40.37 dB (>=+6.0 dB)"
+    },
+    {
+      "gateId": "DSP-02_EXHAUST_BRAKE_2400_RASP",
+      "passed": true,
+      "detail": "120-340 Hz rasp band: -31.918 -> -17.14 dBFS (delta=+14.78 dB >= +5.5 dB)"
+    },
+    {
+      "gateId": "DSP-03_CAOPU_TUNNEL_LPF_AND_SLAPBACK_RT20",
+      "passed": true,
+      "detail": ">2.5kHz rain/wind reduction=42.48 dB (>=9.5 dB) | RT20: 0.08s -> 1.699s"
+    },
+    {
+      "gateId": "DSP-04_GEAR_R_MODULATION_AND_1P_MUFFLING",
+      "passed": true,
+      "detail": "modHz=1.04 Hz (in [0.8,1.4] Hz), envDepth=28.13 dB | 1P vs 3P muffling=9.95 dB (>=8.0 dB)"
+    },
+    {
+      "gateId": "DSP-05_PEAK_HEADROOM_ALL_10_REGIMES",
+      "passed": true,
+      "detail": "maxPeakLinear=0.5167 (<=0.95 across all 10 OfflineAudioContext regimes), nanCount=0"
+    },
+    {
+      "gateId": "SIM-05_ZERO_GC_AND_M14_AUDIO_LOCK",
+      "passed": true,
+      "detail": "600-frame active loop heapGrowth=0 MB (<1.0 MB, heapSupported=true), activeAgents=24, hapticsMax=0.2249, nan=0 + M14 DSP 5/5 locked (maxPeak=0.5167, nan=0)"
+    },
+    {
+      "gateId": "M15-06_CAOPU_TUNNEL_LOW_BEAM_AND_6DOF",
+      "passed": true,
+      "detail": "headlampMode=LOW_BEAM, exteriorLpfHz=420Hz, m15still=6"
+    },
+    {
+      "gateId": "M15-10_NIGHT_REVERSE_DOCK_RTT_AND_SETTLEMENT",
+      "passed": true,
+      "detail": "reverseAlert=true, workLamps=true, settlementStill=10 | L=1.27%dark, R=0.69%dark, Curb=1.3%dark (<35%)"
+    },
+    {
+      "gateId": "M15_RTT_MIRRORS_DAY_NIGHT_DARK_PCT",
+      "passed": true,
+      "detail": "day(L=0.01%, R=0.67%, C=0.6%) | tunnel(L=0%, R=0%, C=0%) | night(L=1.27%, R=0.69%, C=1.3%) (<35%)"
+    },
+    {
+      "gateId": "G1_M15_RUNTIME_BUDGETS",
+      "passed": true,
+      "detail": "careerVram=349.3/365MB (hard cap 384MB), crucibleVram=228.8/245MB, maxDraws=740/1100, maxMats=176/200"
+    },
+    {
+      "gateId": "G0_ZERO_ERRORS_AND_CDN",
+      "passed": true,
+      "detail": "cdn=0, pageErrors=0, http404=0"
+    },
+    {
+      "gateId": "G0_10_M15_STILLS_CAPTURED",
+      "passed": true,
+      "detail": "10/10 untouched 2560x1440 stills"
+    },
+    {
+      "gateId": "G0_HUD_SUBTRACTED_CLEAN_CANVAS",
+      "passed": true,
+      "detail": "body > *:not(#renderCanvas){display:none!important} applied for all 10 stills"
+    }
+  ]
+}

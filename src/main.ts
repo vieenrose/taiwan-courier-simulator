@@ -24,6 +24,7 @@ import {
 } from "./rendering/m13AaRuntime";
 import { M13AaAssetsManager } from "./rendering/m13AaAssetsManager";
 import { M14AaAtmosphereController } from "./rendering/m14AaAtmosphereRuntime";
+import { M15LivingWorldRuntime, installWindowM15Probes } from "./rendering/m15LivingWorldRuntime";
 import { installWindowM14AudioProbe } from "./audio/m14WebAudioEngine";
 import type { M14WeatherRegimeId } from "./courier/m14/weather_regime_director";
 import type { WiperModeM14 } from "./courier/m14/wiper_rain_fbo_contract";
@@ -56,6 +57,7 @@ type RenderPipelineBundleT = Awaited<ReturnType<typeof import("./engine/renderPi
 
 const bootEntryMs = performance.now();
 installWindowM14AudioProbe();
+if (IS_AA_MODE) installWindowM15Probes();
 const params = new URLSearchParams(location.search);
 const crucibleUrlConfig = parseCrucibleUrlConfig(location.search);
 // M13.2: Launch off-thread Career Corridor Worker immediately at module evaluation (before WebGL context creation!).
@@ -528,6 +530,18 @@ async function init(): Promise<void> {
   let frameSeq = 0;
   let lastFrameStats = { draws: 0, mats: 0, frame: 0, activeMeshes: 0, hook: "post-warmup-render-frame" };
   const m14AaCareer = IS_AA_MODE ? M14AaAtmosphereController.forScene(scene) : null;
+  // M15.2 AA Living Taiwan World runtime (strictly gated behind ?aa=1 — zero non-AA meshes/materials/draws)
+  const m15AaCareer = IS_AA_MODE && m14AaCareer
+    ? M15LivingWorldRuntime.forScene(scene, {
+        m14: m14AaCareer,
+        truck,
+        getRig: () => courier.getDebugApi().m4.getRig(),
+        onFoot: courier.onFoot,
+        courierDebug: courier.getDebugApi() as unknown as { m8?: { setDoorState?: (opts: { rearOpen: boolean; sideOpen?: boolean }) => unknown } },
+        isPaused: () => session.paused,
+      })
+    : null;
+  if (m15AaCareer) void m15AaCareer.waitReady(30000);
   engine.runRenderLoop(() => {
     const tf0 = frameSeq === 0 ? performance.now() : 0;
     const rawDt = Math.min(engine.getDeltaTime() / 1000, 0.05);
@@ -574,6 +588,31 @@ async function init(): Promise<void> {
       if (m14AaCareer.isDirectorActive()) {
         const aaSt = getOrCreateAaSceneState(scene, AA_PRESET_ID);
         aaSt.windSpeedMps = frame.windSpeedMps * (frame.regimeId === "TYPHOON_SQUALL" ? 1.25 : 1.0);
+      }
+      if (m15AaCareer) {
+        const spdMps = Math.abs(truck.speed ?? 0);
+        const wetnessNow = renderPipeline.getWetness();
+        const tunnelFactor = renderPipeline.getTunnelFactor();
+        m15AaCareer.stepLiveFrame(rawDt, {
+          surfaceProfile:
+            frame.regimeId === "CAOPU_TUNNEL" || tunnelFactor > 0.5
+              ? "TUNNEL_PORTAL_RUMBLE_STRIP"
+              : frame.regimeId === "TYPHOON_SQUALL"
+                ? "HIGHWAY_SMOOTH_ASPHALT"
+                : "TOWNSHIP_PATCHED_QILOU",
+          longitudinalAccelMps2: 0,
+          lateralAccelMps2: 0,
+          crosswindMps: frame.windSpeedMps,
+          throttle01: spdMps > 0.5 ? 0.55 : 0,
+          brake01: 0,
+          engineRpm: Math.max(750, 780 + spdMps * 30),
+          gear: gearCode === "P" || gearCode === "N" ? gearCode : spdMps < -0.5 ? "R" : "D",
+          wetness01: wetnessNow,
+          wheelSlipRatio: wetnessNow > 0.5 && spdMps > 4 ? 0.22 : 0,
+          payloadMassKg: 700,
+          gradePct: 0,
+          dockBumperImpact01: 0,
+        });
       }
     }
 
@@ -1207,6 +1246,16 @@ async function init(): Promise<void> {
           stageWetPuddleCrownCloseUp: (ax: number, ay: number, az: number, yaw: number) =>
             m14AaCareer.stageWetPuddleCrownCloseUp(ax, ay, az, yaw),
           triggerDispatchCallout: (id: DispatchCalloutId) => m14AaCareer.audioEngine.triggerDispatchCallout(id),
+        }
+      : null,
+    m15Aa: m15AaCareer
+      ? {
+          runtime: m15AaCareer,
+          audit: () => m15AaCareer.getAudit(),
+          waitReady: (ms = 30000) => m15AaCareer.waitReady(ms),
+          stageStill: (stillId: number, opts?: import("./rendering/m15LivingWorldRuntime").M15StageOptions) =>
+            m15AaCareer.stageStill(stillId, opts),
+          clearShowcase: () => m15AaCareer.clearShowcase(),
         }
       : null,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,
@@ -2538,6 +2587,17 @@ async function initCrucible400Mode(): Promise<void> {
     courierHud.render(buildCrucibleHudSnapshot(activeCrucible.getRuntimeState()));
 
     const m14AaCrucible = IS_AA_MODE ? M14AaAtmosphereController.forScene(scene) : null;
+    const m15AaCrucible = IS_AA_MODE && m14AaCrucible
+      ? M15LivingWorldRuntime.forScene(scene, {
+          m14: m14AaCrucible,
+          truck,
+          getRig: () => m4Cockpit ?? null,
+          onFoot: null,
+          courierDebug: null,
+          isPaused: () => false,
+        })
+      : null;
+    if (m15AaCrucible) void m15AaCrucible.waitReady(30000);
     (window as unknown as Record<string, unknown>).__tts = {
       version: 2,
       mode: "crucible400",
@@ -2580,6 +2640,16 @@ async function initCrucible400Mode(): Promise<void> {
               m14AaCrucible.registerAnalyticLightCandidates(candidates),
             stageNightReverseDockProps: (bx: number, by: number, bz: number, bYaw: number) =>
               m14AaCrucible.stageNightReverseDockProps(bx, by, bz, bYaw),
+          }
+        : null,
+      m15Aa: m15AaCrucible
+        ? {
+            runtime: m15AaCrucible,
+            audit: () => m15AaCrucible.getAudit(),
+            waitReady: (ms = 30000) => m15AaCrucible.waitReady(ms),
+            stageStill: (stillId: number, opts?: import("./rendering/m15LivingWorldRuntime").M15StageOptions) =>
+              m15AaCrucible.stageStill(stillId, opts),
+            clearShowcase: () => m15AaCrucible.clearShowcase(),
           }
         : null,
     };
