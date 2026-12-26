@@ -1,17 +1,17 @@
 {
-  "verifiedAtIso": "2026-12-26T07:01:58.150Z",
+  "verifiedAtIso": "2026-12-26T08:40:16.977Z",
   "glRenderer": "ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)",
   "angleBackend": "gl-egl",
   "bootTimings": {
-    "stage1ColdInPageMs": 964.5,
-    "stage2ColdInPageMs": 2397.1,
-    "stage1WarmInPageMs": 1360.2,
-    "stage2WarmInPageMs": 2576
+    "stage1ColdInPageMs": 653,
+    "stage2ColdInPageMs": 2182.7,
+    "stage1WarmInPageMs": 1376.7,
+    "stage2WarmInPageMs": 2629.1
   },
   "budgets": {
-    "maxCareerVramMB": 349.3,
-    "maxCrucibleVramMB": 228.8,
-    "maxDraws": 740,
+    "maxCareerVramMB": 337.3,
+    "maxCrucibleVramMB": 216.7,
+    "maxDraws": 699,
     "maxMats": 176,
     "glbPayloadMB": 26.825,
     "caps": {
@@ -150,8 +150,8 @@
       "warmupFrames": 90,
       "heapSupported": true,
       "heapGrowthMB": 0,
-      "heapStartMB": 349.584,
-      "heapEndMB": 349.584,
+      "heapStartMB": 320.708,
+      "heapEndMB": 320.708,
       "activeAgents": 24,
       "hapticsMaxChannel": 0.2249,
       "nanCount": 0,
@@ -174,8 +174,8 @@
         "usedOfflineAudioContext": true,
         "nanCount": 0,
         "dcMeanLeft": 0.0002217,
-        "dcMeanRight": 0.0002259,
-        "peakLinear": 0.18248,
+        "dcMeanRight": 0.0002246,
+        "peakLinear": 0.18245,
         "rmsLinear": 0.096893,
         "rmsDbfs": -20.274,
         "spectralCentroidHz": 28,
@@ -219,8 +219,8 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": -0.0001928,
-        "dcMeanRight": -0.0001915,
+        "dcMeanLeft": -0.0001921,
+        "dcMeanRight": -0.0001923,
         "peakLinear": 0.18264,
         "rmsLinear": 0.092006,
         "rmsDbfs": -20.724,
@@ -242,9 +242,9 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": -0.0001796,
-        "dcMeanRight": -0.0001813,
-        "peakLinear": 0.49722,
+        "dcMeanLeft": -0.0001782,
+        "dcMeanRight": -0.0001795,
+        "peakLinear": 0.49721,
         "rmsLinear": 0.184509,
         "rmsDbfs": -14.68,
         "spectralCentroidHz": 186.6,
@@ -265,9 +265,9 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": 0.0000928,
-        "dcMeanRight": 0.0000846,
-        "peakLinear": 0.51671,
+        "dcMeanLeft": 0.0000945,
+        "dcMeanRight": 0.0000836,
+        "peakLinear": 0.5167,
         "rmsLinear": 0.128043,
         "rmsDbfs": -17.853,
         "spectralCentroidHz": 3452.5,
@@ -288,9 +288,9 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": 0.0002192,
-        "dcMeanRight": 0.0000492,
-        "peakLinear": 0.49898,
+        "dcMeanLeft": 0.0002177,
+        "dcMeanRight": 0.0000505,
+        "peakLinear": 0.49899,
         "rmsLinear": 0.157176,
         "rmsDbfs": -16.072,
         "spectralCentroidHz": 144.2,
@@ -311,9 +311,9 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": -0.0000132,
-        "dcMeanRight": -0.0000139,
-        "peakLinear": 0.4121,
+        "dcMeanLeft": -0.0000145,
+        "dcMeanRight": -0.0000137,
+        "peakLinear": 0.41211,
         "rmsLinear": 0.170109,
         "rmsDbfs": -15.385,
         "spectralCentroidHz": 1091.7,
@@ -334,8 +334,8 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": -0.0000233,
-        "dcMeanRight": -0.0000243,
+        "dcMeanLeft": -0.0000232,
+        "dcMeanRight": -0.0000232,
         "peakLinear": 0.14031,
         "rmsLinear": 0.054083,
         "rmsDbfs": -25.339,
@@ -357,9 +357,9 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": -0.0001973,
-        "dcMeanRight": -0.0001992,
-        "peakLinear": 0.34959,
+        "dcMeanLeft": -0.0001976,
+        "dcMeanRight": -0.0002023,
+        "peakLinear": 0.34958,
         "rmsLinear": 0.094531,
         "rmsDbfs": -20.489,
         "spectralCentroidHz": 910,
@@ -380,10 +380,10 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": -0.0001816,
-        "dcMeanRight": -0.0001888,
-        "peakLinear": 0.47179,
-        "rmsLinear": 0.118061,
+        "dcMeanLeft": -0.0001825,
+        "dcMeanRight": -0.0001862,
+        "peakLinear": 0.4718,
+        "rmsLinear": 0.11806,
         "rmsDbfs": -18.558,
         "spectralCentroidHz": 1823.7,
         "dieselFundamentalHz": 56.26,
@@ -402,21 +402,21 @@
     "still2DayCab": {
       "left": {
         "name": "m4_leftMirrorRtt",
-        "draws": 24,
-        "darkPct": 0.01,
-        "meanLum": 102.7
+        "draws": 22,
+        "darkPct": 0.08,
+        "meanLum": 180
       },
       "right": {
         "name": "m4_rightMirrorRtt",
         "draws": 22,
-        "darkPct": 0.67,
-        "meanLum": 135.4
+        "darkPct": 0.24,
+        "meanLum": 167.7
       },
       "curb": {
         "name": "m4_curbMirrorRtt",
         "draws": 22,
-        "darkPct": 0.6,
-        "meanLum": 112.2
+        "darkPct": 0.15,
+        "meanLum": 163.8
       }
     },
     "still6Tunnel": {
@@ -424,26 +424,26 @@
         "name": "m4_leftMirrorRtt",
         "draws": 11,
         "darkPct": 0,
-        "meanLum": 93.3
+        "meanLum": 93.2
       },
       "right": {
         "name": "m4_rightMirrorRtt",
         "draws": 11,
         "darkPct": 0,
-        "meanLum": 115.1
+        "meanLum": 115
       },
       "curb": {
         "name": "m4_curbMirrorRtt",
         "draws": 11,
         "darkPct": 0,
-        "meanLum": 113.3
+        "meanLum": 113.2
       }
     },
     "still10NightReverseDock": {
       "left": {
         "name": "m4_leftMirrorRtt",
         "draws": 9,
-        "darkPct": 1.27,
+        "darkPct": 1.29,
         "meanLum": 84
       },
       "right": {
@@ -463,10 +463,10 @@
   "careerShotMetrics": [
     {
       "shot": "m15-aa-01-depot-morning-loadout-1p.jpg",
-      "kb": 529.8,
-      "draws": 492,
-      "mats": 147,
-      "vramMB": 338,
+      "kb": 563.3,
+      "draws": 414,
+      "mats": 149,
+      "vramMB": 326.6,
       "regimeId": "PACIFIC_DAWN",
       "todHours": 6.25,
       "m15ActiveScooters": 0,
@@ -475,10 +475,10 @@
     },
     {
       "shot": "m15-aa-02-qilou-daizhuan-scooter-box-1p.jpg",
-      "kb": 657.3,
-      "draws": 740,
-      "mats": 161,
-      "vramMB": 343.5,
+      "kb": 647.8,
+      "draws": 679,
+      "mats": 162,
+      "vramMB": 330.9,
       "regimeId": "CLEAR_NOON",
       "todHours": 8.5,
       "m15ActiveScooters": 7,
@@ -487,10 +487,10 @@
     },
     {
       "shot": "m15-aa-03-coastal-tai9-platoon-vista-3p.jpg",
-      "kb": 493,
-      "draws": 455,
-      "mats": 160,
-      "vramMB": 339.7,
+      "kb": 508.6,
+      "draws": 487,
+      "mats": 161,
+      "vramMB": 327.6,
       "regimeId": "CLEAR_NOON",
       "todHours": 12.333333,
       "m15ActiveScooters": 4,
@@ -499,10 +499,10 @@
     },
     {
       "shot": "m15-aa-04-toutian-tea-shop-doorstep-1p.jpg",
-      "kb": 604.2,
-      "draws": 727,
-      "mats": 167,
-      "vramMB": 345.6,
+      "kb": 598.7,
+      "draws": 699,
+      "mats": 168,
+      "vramMB": 333.5,
       "regimeId": "CLEAR_NOON",
       "todHours": 14.166667,
       "m15ActiveScooters": 0,
@@ -511,34 +511,34 @@
     },
     {
       "shot": "m15-aa-05-taimali-po-scooter-yield-3p.jpg",
-      "kb": 701.9,
-      "draws": 553,
-      "mats": 163,
-      "vramMB": 340.5,
+      "kb": 688.7,
+      "draws": 550,
+      "mats": 164,
+      "vramMB": 328.4,
       "regimeId": "GOLDEN_HOUR",
       "todHours": 16.583333,
-      "m15ActiveScooters": 4,
+      "m15ActiveScooters": 3,
       "m15ActiveCars": 0,
       "m15ShowcaseStill": 5
     },
     {
       "shot": "m15-aa-06-caopu-tunnel-rumble-6dof-1p.jpg",
-      "kb": 568,
-      "draws": 385,
-      "mats": 167,
-      "vramMB": 342.9,
+      "kb": 566.8,
+      "draws": 400,
+      "mats": 169,
+      "vramMB": 330.7,
       "regimeId": "CAOPU_TUNNEL",
       "todHours": 15.166667,
-      "m15ActiveScooters": 3,
-      "m15ActiveCars": 3,
+      "m15ActiveScooters": 0,
+      "m15ActiveCars": 5,
       "m15ShowcaseStill": 6
     },
     {
       "shot": "m15-aa-07-typhoon-braking-dive-cab-1p.jpg",
-      "kb": 675.8,
-      "draws": 537,
-      "mats": 169,
-      "vramMB": 342.7,
+      "kb": 673.6,
+      "draws": 552,
+      "mats": 170,
+      "vramMB": 330.6,
       "regimeId": "TYPHOON_SQUALL",
       "todHours": 15.75,
       "m15ActiveScooters": 3,
@@ -547,10 +547,10 @@
     },
     {
       "shot": "m15-aa-08-smart-locker-night-scan-1p.jpg",
-      "kb": 589.4,
-      "draws": 710,
+      "kb": 558.9,
+      "draws": 683,
       "mats": 176,
-      "vramMB": 349.3,
+      "vramMB": 337.3,
       "regimeId": "RAIN_NEON_NIGHT",
       "todHours": 20.75,
       "m15ActiveScooters": 0,
@@ -559,13 +559,13 @@
     },
     {
       "shot": "m15-aa-09-dawu-harbor-frostlink-cod-3p.jpg",
-      "kb": 548.8,
-      "draws": 396,
-      "mats": 173,
-      "vramMB": 347.3,
+      "kb": 612.3,
+      "draws": 406,
+      "mats": 174,
+      "vramMB": 335.4,
       "regimeId": "PURPLE_DUSK",
       "todHours": 18.583333,
-      "m15ActiveScooters": 5,
+      "m15ActiveScooters": 4,
       "m15ActiveCars": 1,
       "m15ShowcaseStill": 9
     }
@@ -573,10 +573,10 @@
   "crucibleShotMetrics": [
     {
       "shot": "m15-aa-10-night-depot-settlement-rtt-1p.jpg",
-      "kb": 329.8,
-      "draws": 655,
+      "kb": 326.5,
+      "draws": 651,
       "mats": 128,
-      "vramMB": 228.8,
+      "vramMB": 216.7,
       "regimeId": "RAIN_NEON_NIGHT",
       "todHours": 22.083333,
       "m15ShowcaseStill": 10
@@ -587,61 +587,61 @@
       "shot": "m15-aa-01-depot-morning-loadout-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 529.8
+      "kb": 563.3
     },
     {
       "shot": "m15-aa-02-qilou-daizhuan-scooter-box-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 657.3
+      "kb": 647.8
     },
     {
       "shot": "m15-aa-03-coastal-tai9-platoon-vista-3p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 493
+      "kb": 508.6
     },
     {
       "shot": "m15-aa-04-toutian-tea-shop-doorstep-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 604.2
+      "kb": 598.7
     },
     {
       "shot": "m15-aa-05-taimali-po-scooter-yield-3p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 701.9
+      "kb": 688.7
     },
     {
       "shot": "m15-aa-06-caopu-tunnel-rumble-6dof-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 568
+      "kb": 566.8
     },
     {
       "shot": "m15-aa-07-typhoon-braking-dive-cab-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 675.8
+      "kb": 673.6
     },
     {
       "shot": "m15-aa-08-smart-locker-night-scan-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 589.4
+      "kb": 558.9
     },
     {
       "shot": "m15-aa-09-dawu-harbor-frostlink-cod-3p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 548.8
+      "kb": 612.3
     },
     {
       "shot": "m15-aa-10-night-depot-settlement-rtt-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 329.8
+      "kb": 326.5
     }
   ],
   "externalCdnViolations": [],
@@ -672,7 +672,7 @@
     {
       "gateId": "PG-01_M15_COLD_BOOT",
       "passed": true,
-      "detail": "stage1Cold=964.5ms, stage2Cold=2397.1ms (<=3200ms) | stage1Warm=1360.2ms, stage2Warm=2576ms | gpu=ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)"
+      "detail": "stage1Cold=653ms, stage2Cold=2182.7ms (<=3200ms) | stage1Warm=1376.7ms, stage2Warm=2629.1ms | gpu=ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)"
     },
     {
       "gateId": "G0_HEAVY_COE_ZERO",
@@ -687,7 +687,7 @@
     {
       "gateId": "G0_M15_THIN_INSTANCE_TEMPLATES",
       "passed": true,
-      "detail": "ready=true, archetypeCount=5/5, meshes=42"
+      "detail": "ready=true, archetypeCount=5/5, meshes=49"
     },
     {
       "gateId": "SIM-01_DAIZHUAN_SCOOTER_TURN_AND_YIELD",
@@ -747,17 +747,17 @@
     {
       "gateId": "M15-10_NIGHT_REVERSE_DOCK_RTT_AND_SETTLEMENT",
       "passed": true,
-      "detail": "reverseAlert=true, workLamps=true, settlementStill=10 | L=1.27%dark, R=0.69%dark, Curb=1.3%dark (<35%)"
+      "detail": "reverseAlert=true, workLamps=true, settlementStill=10 | L=1.29%dark, R=0.69%dark, Curb=1.3%dark (<35%)"
     },
     {
       "gateId": "M15_RTT_MIRRORS_DAY_NIGHT_DARK_PCT",
       "passed": true,
-      "detail": "day(L=0.01%, R=0.67%, C=0.6%) | tunnel(L=0%, R=0%, C=0%) | night(L=1.27%, R=0.69%, C=1.3%) (<35%)"
+      "detail": "day(L=0.08%, R=0.24%, C=0.15%) | tunnel(L=0%, R=0%, C=0%) | night(L=1.29%, R=0.69%, C=1.3%) (<35%)"
     },
     {
       "gateId": "G1_M15_RUNTIME_BUDGETS",
       "passed": true,
-      "detail": "careerVram=349.3/365MB (hard cap 384MB), crucibleVram=228.8/245MB, maxDraws=740/1100, maxMats=176/200"
+      "detail": "careerVram=337.3/365MB (hard cap 384MB), crucibleVram=216.7/245MB, maxDraws=699/1100, maxMats=176/200"
     },
     {
       "gateId": "G0_ZERO_ERRORS_AND_CDN",

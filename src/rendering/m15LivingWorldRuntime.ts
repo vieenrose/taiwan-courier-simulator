@@ -968,6 +968,7 @@ export interface M15StageOptions {
 interface ThinMeshEntry {
   readonly mesh: Mesh;
   readonly colorBound: boolean;
+  readonly visibilityMode: "all" | "riding" | "parked";
 }
 
 interface ThinArchetypeRecord {
@@ -990,6 +991,7 @@ interface TruckPose {
   readonly rz: number;
 }
 
+// M15.3 P0-1: glTF +Z forward with Babylon glTF __root__ scale(1,1,-1) maps to local +X (pool forward) at rotation.y = -PI/2.
 const ARCHETYPE_SOURCES: readonly {
   readonly kind: TrafficAgentKind;
   readonly name: string;
@@ -998,11 +1000,11 @@ const ARCHETYPE_SOURCES: readonly {
   readonly capacity: number;
   readonly baseYawRad: number;
 }[] = [
-  { kind: AGENT_KIND_SCOOTER_125CC, name: "scooter_125cc", glb: "assets/m13/m13_tw_streetkit_props.glb", nodeName: "sm_parked_scooter_125cc", capacity: 48, baseYawRad: Math.PI * 0.5 },
-  { kind: AGENT_KIND_SEDAN, name: "sedan", glb: "assets/m13/m13_fleet_t1_blue_pickup.glb", nodeName: "LOD0", capacity: 24, baseYawRad: Math.PI * 0.5 },
-  { kind: AGENT_KIND_COURIER_T1_FLATBED, name: "t1_flatbed", glb: "assets/m13/m13_fleet_t1_blue_pickup.glb", nodeName: "LOD0", capacity: 24, baseYawRad: Math.PI * 0.5 },
-  { kind: AGENT_KIND_COURIER_T2A_DRYBOX, name: "t2a_drybox", glb: "assets/m13/m13_fleet_t2a_dongrong_box.glb", nodeName: "LOD0", capacity: 24, baseYawRad: Math.PI * 0.5 },
-  { kind: AGENT_KIND_COURIER_T2B_REEFER, name: "t2b_reefer", glb: "assets/m13/m13_fleet_t2b_shanmao_reefer.glb", nodeName: "LOD0", capacity: 24, baseYawRad: Math.PI * 0.5 },
+  { kind: AGENT_KIND_SCOOTER_125CC, name: "scooter_125cc", glb: "assets/m13/m13_tw_streetkit_props.glb", nodeName: "sm_parked_scooter_125cc", capacity: 48, baseYawRad: -Math.PI * 0.5 },
+  { kind: AGENT_KIND_SEDAN, name: "sedan", glb: "assets/m13/m13_fleet_t1_blue_pickup.glb", nodeName: "LOD0", capacity: 24, baseYawRad: -Math.PI * 0.5 },
+  { kind: AGENT_KIND_COURIER_T1_FLATBED, name: "t1_flatbed", glb: "assets/m13/m13_fleet_t1_blue_pickup.glb", nodeName: "LOD0", capacity: 24, baseYawRad: -Math.PI * 0.5 },
+  { kind: AGENT_KIND_COURIER_T2A_DRYBOX, name: "t2a_drybox", glb: "assets/m13/m13_fleet_t2a_dongrong_box.glb", nodeName: "LOD0", capacity: 24, baseYawRad: -Math.PI * 0.5 },
+  { kind: AGENT_KIND_COURIER_T2B_REEFER, name: "t2b_reefer", glb: "assets/m13/m13_fleet_t2b_shanmao_reefer.glb", nodeName: "LOD0", capacity: 24, baseYawRad: -Math.PI * 0.5 },
 ];
 
 const HAZARD_YELLOW = "#F59E0B";
@@ -1099,13 +1101,145 @@ export class M15LivingWorldRuntime {
     ]);
   }
 
+  private getOrCreateSharedPbr(
+    name: string,
+    hex: string,
+    roughness: number,
+    metallic: number,
+    emissiveHex?: string,
+    emissiveIntensity = 0.0,
+  ): PBRMaterial {
+    const existing = this.scene.getMaterialByName(name) as PBRMaterial | null;
+    if (existing) return existing;
+    const mat = new PBRMaterial(name, this.scene);
+    // PBRMaterial.albedoColor is linear-space in Babylon; convert sRGB hex cleanly so dark rubber/vinyl/jackets stay rich dark charcoal!
+    mat.albedoColor = Color3.FromHexString(hex).toLinearSpace();
+    mat.roughness = roughness;
+    mat.metallic = metallic;
+    mat.environmentIntensity = 0.85;
+    if (emissiveHex && emissiveIntensity > 0) {
+      mat.emissiveColor = Color3.FromHexString(emissiveHex).toLinearSpace();
+      mat.emissiveIntensity = emissiveIntensity;
+    }
+    return mat;
+  }
+
+  private buildScooterRiderThinMeshes(
+    matricesRaw: Float32Array,
+    tireDarkMat: PBRMaterial,
+    seatVinylMat: PBRMaterial,
+    helmetMat: PBRMaterial,
+  ): ThinMeshEntry[] {
+    // Low-poly helmeted Taiwanese commuter rider in scooter-local coordinates (+X forward, +Y up, +Z left).
+    // Seat sits around X=-0.30..+0.05 Y=0.76, floorboard X=+0.05..+0.40 Y=0.25, grips X=+0.42 Y=0.96 Z=+-0.30.
+    const clothingParts: Mesh[] = [];
+    const darkParts: Mesh[] = [];
+    const helmetParts: Mesh[] = [];
+
+    const addBox = (
+      arr: Mesh[],
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      rx = 0,
+      ry = 0,
+      rz = 0,
+    ) => {
+      const m = MeshBuilder.CreateBox("m15_rp", { width: w, height: h, depth: d }, this.scene);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      arr.push(m);
+    };
+
+    // Pelvis + riding jacket torso leaning gently forward toward handlebars
+    addBox(clothingParts, 0.24, 0.16, 0.34, -0.18, 0.86, 0.0, 0, 0, -0.10);
+    addBox(clothingParts, 0.22, 0.46, 0.38, -0.11, 1.13, 0.0, 0, 0, -0.22);
+    // Shoulders collar
+    addBox(clothingParts, 0.16, 0.10, 0.42, -0.05, 1.34, 0.0, 0, 0, -0.18);
+    // Left & right arms reaching to grips + thighs/shins to floorboard
+    for (const side of [-1, 1]) {
+      // Upper arm
+      addBox(clothingParts, 0.28, 0.10, 0.10, 0.06, 1.22, side * 0.22, 0, -side * 0.22, -0.62);
+      // Forearm reaching grips
+      addBox(clothingParts, 0.28, 0.085, 0.085, 0.28, 1.05, side * 0.28, 0, -side * 0.14, -0.42);
+      // Gloves on grips
+      addBox(darkParts, 0.09, 0.075, 0.08, 0.41, 0.96, side * 0.30, 0, 0, 0);
+      // Thigh
+      addBox(darkParts, 0.34, 0.12, 0.13, -0.01, 0.75, side * 0.14, 0, side * 0.14, -0.34);
+      // Lower leg / shin
+      addBox(darkParts, 0.11, 0.38, 0.11, 0.16, 0.50, side * 0.16, 0, 0, 0.12);
+      // Boot on floorboard
+      addBox(darkParts, 0.22, 0.09, 0.11, 0.20, 0.29, side * 0.15, 0, 0, 0);
+    }
+
+    // Neck + 3/4 Taiwanese commuter helmet shell (smooth dome) + dark smoked flip-down visor
+    const neck = MeshBuilder.CreateCylinder("m15_rneck", { diameter: 0.10, height: 0.10, tessellation: 8 }, this.scene);
+    neck.position.set(-0.04, 1.40, 0);
+    darkParts.push(neck);
+
+    const dome = MeshBuilder.CreateSphere("m15_rhelm", { diameterX: 0.27, diameterY: 0.26, diameterZ: 0.24, segments: 10 }, this.scene);
+    dome.position.set(-0.02, 1.52, 0);
+    helmetParts.push(dome);
+    // Lower cheek wrap of 3/4 open-face helmet
+    const cheek = MeshBuilder.CreateCylinder("m15_rcheek", { diameterTop: 0.24, diameterBottom: 0.21, height: 0.11, tessellation: 10 }, this.scene);
+    cheek.position.set(-0.04, 1.44, 0);
+    helmetParts.push(cheek);
+    // Dark smoked polycarbonate visor facing +X forward
+    const visor = MeshBuilder.CreateCylinder("m15_rvisor", { diameter: 0.255, height: 0.12, tessellation: 10, arc: 0.42 }, this.scene);
+    visor.position.set(0.01, 1.49, 0);
+    visor.rotation.y = -Math.PI * 0.42;
+    darkParts.push(visor);
+
+    const out: ThinMeshEntry[] = [];
+    const finish = (name: string, parts: Mesh[], mat: PBRMaterial) => {
+      const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false);
+      if (!merged) return;
+      merged.name = name;
+      merged.parent = this.trafficRoot;
+      merged.position.set(0, 0, 0);
+      merged.rotation.set(0, 0, 0);
+      merged.scaling.set(1, 1, 1);
+      merged.material = mat;
+      merged.hasVertexAlpha = false;
+      merged.useVertexColors = false;
+      merged.isPickable = false;
+      merged.checkCollisions = false;
+      merged.receiveShadows = true;
+      merged.alwaysSelectAsActiveMesh = true;
+      merged.thinInstanceSetBuffer("matrix", matricesRaw, 16, false);
+      merged.thinInstanceCount = 0;
+      merged.setEnabled(false);
+      out.push({ mesh: merged, colorBound: false, visibilityMode: "riding" });
+    };
+
+    finish("m15ti_scooter_rider_jacket", clothingParts, seatVinylMat);
+    finish("m15ti_scooter_rider_dark", darkParts, tireDarkMat);
+    finish("m15ti_scooter_rider_helmet", helmetParts, helmetMat);
+    return out;
+  }
+
   private async mountTemplates(): Promise<void> {
     try {
       this.trafficRoot = new TransformNode("m15_trafficRoot", this.scene);
       const assetsMgr = M13AaAssetsManager.forScene(this.scene);
       const tmpV = new Vector3();
+
+      // Shared M15.3 P0-2 scooter PBR materials (also reused by S1/S9 steel props -> tiny material footprint)
+      const scooterTireMat = this.getOrCreateSharedPbr("m15_scooterTireRubberMat", "#181A1D", 0.90, 0.04);
+      const scooterSeatMat = this.getOrCreateSharedPbr("m15_scooterVinylSeatMat", "#23262B", 0.78, 0.05);
+      const scooterChromeMat = this.getOrCreateSharedPbr("m15_scooterChromeMat", "#B8BEC6", 0.28, 0.86);
+      const scooterHeadlightMat = this.getOrCreateSharedPbr("m15_scooterHeadlightMat", "#FFF2CC", 0.14, 0.08, "#FFE6A3", 0.55);
+      const scooterTaillightMat = this.getOrCreateSharedPbr("m15_scooterTaillightMat", "#B81D1D", 0.18, 0.08, "#DC2626", 0.65);
+      const riderHelmetMat = this.getOrCreateSharedPbr("m15_scooterRiderHelmetMat", "#D5DCE4", 0.24, 0.16);
+
       interface BakeBucket {
         readonly mat: Material;
+        readonly label: string;
+        readonly colorBound: boolean;
+        readonly visibilityMode: "all" | "riding" | "parked";
         readonly pos: number[];
         readonly norm: number[];
         readonly uv: number[];
@@ -1113,6 +1247,43 @@ export class M15LivingWorldRuntime {
         readonly idx: number[];
         hasTan: boolean;
       }
+
+      const appendTriangle = (
+        bucket: BakeBucket,
+        i0: number,
+        i1: number,
+        i2: number,
+        pos: Float32Array | number[],
+        norm: Float32Array | number[] | null,
+        uv: Float32Array | number[] | null,
+        tan: Float32Array | number[] | null,
+        wm: Matrix,
+      ) => {
+        const base = bucket.pos.length / 3;
+        const tri = [i0, i1, i2];
+        for (const vi of tri) {
+          tmpV.set(pos[vi * 3]!, pos[vi * 3 + 1]!, pos[vi * 3 + 2]!);
+          Vector3.TransformCoordinatesToRef(tmpV, wm, tmpV);
+          bucket.pos.push(tmpV.x, tmpV.y, tmpV.z);
+          if (norm) {
+            tmpV.set(norm[vi * 3]!, norm[vi * 3 + 1]!, norm[vi * 3 + 2]!);
+            Vector3.TransformNormalToRef(tmpV, wm, tmpV);
+            const len = Math.max(1e-6, Math.hypot(tmpV.x, tmpV.y, tmpV.z));
+            bucket.norm.push(tmpV.x / len, tmpV.y / len, tmpV.z / len);
+          }
+          if (uv) {
+            bucket.uv.push(uv[vi * 2]!, uv[vi * 2 + 1]!);
+          }
+          if (tan && bucket.hasTan) {
+            tmpV.set(tan[vi * 4]!, tan[vi * 4 + 1]!, tan[vi * 4 + 2]!);
+            Vector3.TransformNormalToRef(tmpV, wm, tmpV);
+            const len = Math.max(1e-6, Math.hypot(tmpV.x, tmpV.y, tmpV.z));
+            bucket.tan.push(tmpV.x / len, tmpV.y / len, tmpV.z / len, tan[vi * 4 + 3]!);
+          }
+        }
+        bucket.idx.push(base, base + 1, base + 2);
+      };
+
       for (const spec of ARCHETYPE_SOURCES) {
         const container = await assetsMgr.instantiateM15TrafficContainer(spec.glb, `m15ti_src_${spec.name}`);
         if (!container) continue;
@@ -1143,10 +1314,25 @@ export class M15LivingWorldRuntime {
             }
             return false;
           });
-          // Bake each matched source sub-mesh into its own independent geometry (grouped per material) so
-          // later streetscape kit instantiations sharing the same GLB container can never clobber our
-          // thin-instance world0..3 / instanceColor vertex buffers.
-          const buckets = new Map<Material, BakeBucket>();
+          // Bake each matched source sub-mesh into independent geometry grouped per material (and per COLOR_0 part on scooter)
+          const buckets = new Map<string, BakeBucket>();
+          const getBucket = (
+            key: string,
+            mat: Material,
+            label: string,
+            colorBound: boolean,
+            visibilityMode: "all" | "riding" | "parked",
+            hasTan: boolean,
+          ): BakeBucket => {
+            let b = buckets.get(key);
+            if (!b) {
+              b = { mat, label, colorBound, visibilityMode, pos: [], norm: [], uv: [], tan: [], idx: [], hasTan };
+              buckets.set(key, b);
+            }
+            if (!hasTan) b.hasTan = false;
+            return b;
+          };
+
           for (const src of matched) {
             src.computeWorldMatrix(true);
             const wm = src.getWorldMatrix();
@@ -1158,12 +1344,54 @@ export class M15LivingWorldRuntime {
             const norm = src.getVerticesData(VertexBuffer.NormalKind);
             const uv = src.getVerticesData(VertexBuffer.UVKind);
             const tan = src.getVerticesData(VertexBuffer.TangentKind);
-            let bucket = buckets.get(srcMat);
-            if (!bucket) {
-              bucket = { mat: srcMat, pos: [], norm: [], uv: [], tan: [], idx: [], hasTan: Boolean(tan) };
-              buckets.set(srcMat, bucket);
+            const col = src.getVerticesData(VertexBuffer.ColorKind);
+            const matName = (srcMat as unknown as { name?: string }).name ?? "";
+
+            // M15.3 P0-2: Split scooter non-body primitives by baked COLOR_0 into dark rubber tires,
+            // dark vinyl seat/floorboard, metallic chrome rims/mirrors, glossy red taillight, warm headlight,
+            // and a parked-only kickstand — keeping INSTANCESCOLOR tint strictly on `mat_tw_scooter_body`!
+            if (spec.kind === AGENT_KIND_SCOOTER_125CC && col && /props_paint|props_steel/i.test(matName)) {
+              const stride = Math.round(col.length / (pos.length / 3));
+              const isSteel = /props_steel/i.test(matName);
+              for (let t = 0; t + 2 < idx.length; t += 3) {
+                const i0 = idx[t]!;
+                const i1 = idx[t + 1]!;
+                const i2 = idx[t + 2]!;
+                const r = col[i0 * stride] ?? 1;
+                const g = col[i0 * stride + 1] ?? 1;
+                const bVal = col[i0 * stride + 2] ?? 1;
+                let bucket: BakeBucket;
+                if (isSteel) {
+                  // Dark 24-vert sub-part at Y <= 0.24 is the side kickstand -> parked harbor scooters only!
+                  if (r < 0.12 && g < 0.12 && bVal < 0.12) {
+                    bucket = getBucket("scooter_kickstand", scooterTireMat, "kickstand", false, "parked", false);
+                  } else {
+                    bucket = getBucket("scooter_chrome", scooterChromeMat, "chrome", false, "all", false);
+                  }
+                } else {
+                  if (r > 0.78 && g > 0.72) {
+                    bucket = getBucket("scooter_headlight", scooterHeadlightMat, "headlight", false, "all", false);
+                  } else if (r > 0.45 && g < 0.18) {
+                    bucket = getBucket("scooter_taillight", scooterTaillightMat, "taillight", false, "all", false);
+                  } else if (r > 0.012 || g > 0.012 || bVal > 0.018) {
+                    // 0.02, 0.02, 0.03 -> vinyl seat & floorboard
+                    bucket = getBucket("scooter_seat", scooterSeatMat, "seat", false, "all", false);
+                  } else {
+                    // 0.00, 0.01, 0.01 -> matte charcoal rubber tires, mudguards, handlebar grips
+                    bucket = getBucket("scooter_tire", scooterTireMat, "tire", false, "all", false);
+                  }
+                }
+                appendTriangle(bucket, i0, i1, i2, pos, norm, uv, null, wm);
+              }
+              continue;
             }
-            if (!tan) bucket.hasTan = false;
+
+            const colorBound =
+              spec.kind === AGENT_KIND_SCOOTER_125CC
+                ? /scooter_body/i.test(matName)
+                : /cab_taiwan_blue/i.test(matName);
+            const key = `mat_${srcMat.uniqueId}`;
+            const bucket = getBucket(key, srcMat, matName || "mat", colorBound, "all", Boolean(tan));
             const base = bucket.pos.length / 3;
             for (let i = 0; i < pos.length; i += 3) {
               tmpV.set(pos[i]!, pos[i + 1]!, pos[i + 2]!);
@@ -1191,27 +1419,25 @@ export class M15LivingWorldRuntime {
             }
             for (let i = 0; i < idx.length; i += 1) bucket.idx.push(idx[i]! + base);
           }
+
           const capacity = spec.capacity;
           const matricesRaw = new Float32Array(capacity * 16);
           const signalsRaw = new Float32Array(capacity * 4);
           const entries: ThinMeshEntry[] = [];
           let idxMat = 0;
           for (const bucket of buckets.values()) {
-            const matName = (bucket.mat as unknown as { name?: string }).name ?? "";
-            const colorBound = /cab_taiwan_blue|cab_dongrong|insulated_reefer_body|scooter_body|lights_glass/i.test(matName);
             let useMat: Material = bucket.mat;
-            if (colorBound && typeof (bucket.mat as PBRMaterial).clone === "function") {
-              const cloned = (bucket.mat as PBRMaterial).clone(`m15ti_${spec.name}_${matName}_colMat`);
+            if (bucket.colorBound && typeof (bucket.mat as PBRMaterial).clone === "function") {
+              const cloned = (bucket.mat as PBRMaterial).clone(`m15ti_${spec.name}_${bucket.label}_colMat`);
               if (cloned) useMat = cloned;
             }
-            const mesh = new Mesh(`m15ti_${spec.name}_${idxMat}_${matName || "mat"}`, this.scene);
+            const mesh = new Mesh(`m15ti_${spec.name}_${idxMat}_${bucket.label}`, this.scene);
             idxMat += 1;
             mesh.parent = this.trafficRoot;
             mesh.position.set(0, 0, 0);
             mesh.rotation.set(0, 0, 0);
             mesh.scaling.set(1, 1, 1);
             const vCount = bucket.pos.length / 3;
-            // No COLOR_0 vertex data is copied (avoids Babylon 7 VERTEXCOLOR && INSTANCESCOLOR && !INSTANCES pitfall)
             mesh.setVerticesData(VertexBuffer.PositionKind, new Float32Array(bucket.pos), false);
             if (bucket.norm.length === bucket.pos.length) {
               mesh.setVerticesData(VertexBuffer.NormalKind, new Float32Array(bucket.norm), false);
@@ -1231,13 +1457,20 @@ export class M15LivingWorldRuntime {
             mesh.receiveShadows = true;
             mesh.alwaysSelectAsActiveMesh = true;
             mesh.thinInstanceSetBuffer("matrix", matricesRaw, 16, false);
-            if (colorBound) {
+            if (bucket.colorBound) {
               mesh.thinInstanceSetBuffer("color", signalsRaw, 4, false);
             }
             mesh.thinInstanceCount = 0;
             mesh.setEnabled(false);
-            entries.push({ mesh, colorBound });
+            entries.push({ mesh, colorBound: bucket.colorBound, visibilityMode: bucket.visibilityMode });
           }
+
+          if (spec.kind === AGENT_KIND_SCOOTER_125CC) {
+            entries.push(
+              ...this.buildScooterRiderThinMeshes(matricesRaw, scooterTireMat, scooterSeatMat, riderHelmetMat),
+            );
+          }
+
           if (entries.length > 0) {
             this.archetypes.set(spec.kind, {
               kind: spec.kind,
@@ -1267,13 +1500,19 @@ export class M15LivingWorldRuntime {
       AGENT_KIND_COURIER_T2A_DRYBOX,
       AGENT_KIND_COURIER_T2B_REEFER,
     ];
+    // S9 Dawu Harbor scooters are parked riderless with kickstands down; active/queued scooters have helmeted riders & folded kickstands.
+    const parkedScootersMode = this.showcaseStill === 9;
     for (const kind of allKinds) {
       const rec = this.archetypes.get(kind);
       if (!rec) continue;
       const active = writeThinInstanceMatricesAndSignals(this.pool, rec.matricesRaw, rec.signalsRaw, kind);
       rec.activeCount = active;
       for (const e of rec.meshes) {
-        if (active === 0) {
+        if (
+          active === 0 ||
+          (e.visibilityMode === "parked" && !parkedScootersMode) ||
+          (e.visibilityMode === "riding" && parkedScootersMode)
+        ) {
           e.mesh.setEnabled(false);
           continue;
         }
@@ -1651,50 +1890,98 @@ export class M15LivingWorldRuntime {
     const hr = this.ensureHandheldRoot();
     const group = new TransformNode("m15_handheldScanner", this.scene);
     group.parent = hr;
-    // Raised into the lower-right 1P view cone (eye local 0, 1.62, 0.08) so the screen faces the camera
-    group.position.set(0.20, 1.39, 0.58);
-    group.rotation.set(0.42, 0.36, 0.04);
-    const body = MeshBuilder.CreateBox("m15_scannerBody", { width: 0.25, height: 0.20, depth: 0.02 }, this.scene);
-    body.parent = group;
-    body.position.set(0, 0, 0.012);
-    body.material = this.pbr.get("pbrV2_vertexPaint");
-    this.paintVtxColor(body, "#1E252B");
-    const grip = MeshBuilder.CreateBox("m15_scannerGrip", { width: 0.055, height: 0.14, depth: 0.036 }, this.scene);
-    grip.parent = group;
-    grip.position.set(0.065, -0.145, 0.02);
-    grip.material = body.material;
-    this.paintVtxColor(grip, "#262E35");
-    const tex = this.makeDiegeticCanvas("m15_manifestScanTex", 512, 400, false, (ctx, w, h) => {
+    // Raised cleanly into the lower-right 1P view cone with generous bottom margin so bezel, footer & barcode are 100% uncropped in S1 & S8
+    group.position.set(0.185, 1.475, 0.575);
+    group.rotation.set(0.22, 0.34, 0.02);
+
+    // M15.3 P0-6: Dark charcoal ruggedized matte rubber bezel, corner shock bumpers & grip (linear PBR dark rubber!)
+    const rubberMat = this.getOrCreateSharedPbr("m15_scooterTireRubberMat", "#181A1D", 0.90, 0.04);
+    const bumperMat = this.getOrCreateSharedPbr("m15_scooterVinylSeatMat", "#23262B", 0.78, 0.05);
+    const bodyParts: Mesh[] = [];
+    const bumperParts: Mesh[] = [];
+    const addRaw = (arr: Mesh[], size: readonly [number, number, number], pos: readonly [number, number, number]) => {
+      const m = MeshBuilder.CreateBox("m15_pdaP", { width: size[0], height: size[1], depth: size[2] }, this.scene);
+      m.position.set(pos[0], pos[1], pos[2]);
+      arr.push(m);
+    };
+    // Recessed main chassis backing + raised matte rubber bezel around screen
+    addRaw(bodyParts, [0.256, 0.212, 0.020], [0, 0, 0.015]);
+    addRaw(bodyParts, [0.264, 0.014, 0.012], [0, 0.101, 0.005]);
+    addRaw(bodyParts, [0.264, 0.016, 0.012], [0, -0.100, 0.005]);
+    addRaw(bodyParts, [0.015, 0.214, 0.012], [-0.125, 0, 0.005]);
+    addRaw(bodyParts, [0.015, 0.214, 0.012], [0.125, 0, 0.005]);
+    addRaw(bodyParts, [0.056, 0.145, 0.036], [0.064, -0.155, 0.022]);
+    // Chamfered corner rubber shock-guards & grip collar
+    for (const sx of [-0.124, 0.124]) {
+      for (const sy of [-0.098, 0.098]) {
+        addRaw(bumperParts, [0.026, 0.026, 0.026], [sx, sy, 0.013]);
+      }
+    }
+    addRaw(bumperParts, [0.062, 0.020, 0.042], [0.064, -0.118, 0.022]);
+
+    const chassis = Mesh.MergeMeshes(bodyParts, true, true, undefined, false, false);
+    if (chassis) {
+      chassis.name = "m15_scannerBody";
+      chassis.material = rubberMat;
+      chassis.parent = group;
+      chassis.isPickable = false;
+    }
+    const bumpers = Mesh.MergeMeshes(bumperParts, true, true, undefined, false, false);
+    if (bumpers) {
+      bumpers.name = "m15_scannerBumpers";
+      bumpers.material = bumperMat;
+      bumpers.parent = group;
+      bumpers.isPickable = false;
+    }
+    // Colored side rubber scan trigger button
+    const trig = MeshBuilder.CreateBox("m15_scannerTrigger", { width: 0.010, height: 0.038, depth: 0.014 }, this.scene);
+    trig.position.set(-0.135, 0.025, 0.012);
+    this.paintVtxColor(trig, accentHex);
+    trig.material = this.pbr.get("pbrV2_vertexPaint");
+    trig.parent = group;
+    trig.isPickable = false;
+
+    const tex = this.makeDiegeticCanvas("m15_manifestScanTex", 512, 420, false, (ctx, w, h) => {
       ctx.fillStyle = "#07141B";
       ctx.fillRect(0, 0, w, h);
+      // Outer subtle screen border
+      ctx.strokeStyle = "#1E3A4C";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(2, 2, w - 4, h - 4);
+      // Accent header bar
       ctx.fillStyle = accentHex;
-      ctx.fillRect(0, 0, w, 56);
+      ctx.fillRect(4, 4, w - 8, 52);
       ctx.fillStyle = "#06121A";
-      ctx.font = "bold 30px sans-serif";
+      ctx.font = "bold 28px sans-serif";
       ctx.textAlign = "left";
-      ctx.fillText(titleZh, 18, 39);
-      ctx.font = "bold 22px sans-serif";
-      let y = 96;
+      ctx.fillText(titleZh, 18, 40);
+      // Manifest / scan lines (pure CJK + ASCII, zero unsupported Unicode symbols!)
+      ctx.font = "bold 21px sans-serif";
+      let y = 92;
       for (const ln of linesZh) {
-        const isScan = ln.includes("掃描") || ln.startsWith("▣");
+        const isScan = ln.includes("掃描") || ln.startsWith("[OK]") || ln.startsWith("[B04]");
         ctx.fillStyle = isScan ? "#FDE047" : "#E2E8F0";
-        ctx.fillText(ln.slice(0, 30), 18, y);
-        y += 39;
+        ctx.fillText(ln.slice(0, 32), 18, y);
+        y += 37;
       }
-      ctx.fillStyle = "#F8FAFC";
-      for (let i = 0; i < 46; i += 1) {
-        const bw = i % 3 === 0 ? 6 : i % 2 === 0 ? 3 : 2;
-        ctx.fillRect(20 + i * 8.6, h - 62, bw, 38);
-      }
+      // Footer label + crisp barcode with generous bottom margin
       ctx.fillStyle = "#67E8F9";
       ctx.font = "bold 18px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("▣ 花東配送 PDA · 條碼掃描", 256, h - 80);
+      ctx.fillText("[OK] 花東配送 PDA · 條碼掃描", w * 0.5, h - 84);
+      ctx.fillStyle = "#F8FAFC";
+      for (let i = 0; i < 46; i += 1) {
+        const bw = i % 3 === 0 ? 6 : i % 2 === 0 ? 3 : 2;
+        ctx.fillRect(28 + i * 9.8, h - 66, bw, 38);
+      }
+      ctx.fillStyle = "#94A3B8";
+      ctx.font = "bold 13px monospace";
+      ctx.fillText("TW-EAST-9-3996K-SCAN-READY", w * 0.5, h - 14);
     });
-    const screen = MeshBuilder.CreatePlane("m15_scannerScreen", { width: 0.228, height: 0.178 }, this.scene);
+    const screen = MeshBuilder.CreatePlane("m15_scannerScreen", { width: 0.232, height: 0.184 }, this.scene);
     screen.parent = group;
-    screen.position.set(0, 0, 0.001);
-    screen.material = this.makeUnlitScreenMat("m15_manifestScreenMat", tex, 1.25);
+    screen.position.set(0, 0, 0.002);
+    screen.material = this.makeUnlitScreenMat("m15_manifestScreenMat", tex, 1.18);
   }
 
   private stageOnFootFirstPerson(p: TruckPose, gy: number, opts: {
@@ -1723,36 +2010,32 @@ export class M15LivingWorldRuntime {
     onFoot.syncVisualPose();
   }
 
-  private addTruckSignalLamps(p: TruckPose, gy: number, mode: "right" | "hazard", longHalf = 3.05): void {
+  private addTruckSignalLamps(p: TruckPose, gy: number, mode: "right" | "hazard", _longHalf = 2.81): void {
+    // M15.3 P0-4: Compact, flush-mounted amber LED turn/hazard lenses seated directly against T2A's
+    // real rear bumper lamp bar (z=-2.81), front cab corner (z=+2.77), and fender/cargo sides (x=+-1.00) — zero air gap!
     const root = this.stageRoot!;
     const parts: Mesh[] = [];
-    // [fwd, rightM, upM]: rear/front corners + a side cargo-box lamp so the amber blinker is unmistakable in 3P
-    const list: [number, number, number][] =
-      mode === "hazard"
-        ? [
-            [-longHalf, 1.08, 0.95],
-            [longHalf - 0.25, 1.08, 0.95],
-            [-longHalf, -1.08, 0.95],
-            [longHalf - 0.25, -1.08, 0.95],
-            [0.7, 1.12, 1.42],
-            [0.7, -1.12, 1.42],
-          ]
-        : [
-            [-longHalf, 1.08, 0.95],
-            [longHalf - 0.25, 1.08, 0.95],
-            [0.7, 1.14, 1.42],
-            [-0.9, 1.14, 1.42],
-          ];
-    for (const [fwd, rightM, upM] of list) {
-      const [wx, , wz] = this.wp(p, fwd, 0, rightM);
-      this.addPaintedBox(parts, [0.27, 0.17, 0.10], [wx, gy + upM, wz], HAZARD_YELLOW, p.yaw);
+    const sides: readonly number[] = mode === "hazard" ? [-1, 1] : [1];
+    for (const s of sides) {
+      // Rear bumper corner amber turn lens (flush against z = -2.815)
+      const [rx, , rz] = this.wp(p, -2.815, 0, s * 0.84);
+      this.addPaintedBox(parts, [0.095, 0.042, 0.015], [rx, gy + 0.59, rz], HAZARD_YELLOW, p.yaw);
+      // Front bumper/corner amber turn lens (flush against z = +2.775)
+      const [fx, , fz] = this.wp(p, 2.775, 0, s * 0.84);
+      this.addPaintedBox(parts, [0.090, 0.040, 0.015], [fx, gy + 0.93, fz], HAZARD_YELLOW, p.yaw);
+      // Front cab fender side repeater LED (flush against cab side x = +-0.99)
+      const [sx1, , sz1] = this.wp(p, 1.72, 0, s * 0.992);
+      this.addPaintedBox(parts, [0.078, 0.032, 0.014], [sx1, gy + 0.94, sz1], HAZARD_YELLOW, p.yaw + Math.PI * 0.5);
+      // Lower cargo box side amber marker LED (flush against box side rail x = +-1.005)
+      const [sx2, , sz2] = this.wp(p, -0.55, 0, s * 1.006);
+      this.addPaintedBox(parts, [0.080, 0.032, 0.014], [sx2, gy + 0.95, sz2], HAZARD_YELLOW, p.yaw + Math.PI * 0.5);
     }
     const merged = this.mergePainted(`m15_amberSignalLamps_${mode}`, parts, root);
     if (merged) {
       const mat = new StandardMaterial(`m15_amberSignalMat_${mode}`, this.scene);
       mat.diffuseColor = new Color3(0, 0, 0);
       mat.specularColor = new Color3(0, 0, 0);
-      mat.emissiveColor = new Color3(2.35, 1.32, 0.16);
+      mat.emissiveColor = new Color3(1.95, 1.02, 0.14);
       mat.disableLighting = true;
       this.stageOwnedMaterials.push(mat);
       merged.material = mat;
@@ -1770,23 +2053,32 @@ export class M15LivingWorldRuntime {
     for (const s of specs) {
       const ch = Math.cos(s.headingRad);
       const sh = Math.sin(s.headingRad);
-      // pool-convention forward = (cos h, sin h) in XZ
+      // Babylon rotation.y so box local +Z aligns with vehicle forward (ch, sh) in XZ
+      const boxYaw = Math.atan2(ch, sh);
       const isScooter = s.kind === AGENT_KIND_SCOOTER_125CC;
-      const halfLen = isScooter ? 0.92 : 2.25;
-      const halfWid = isScooter ? 0.36 : 0.86;
+      const isT1 = s.kind === AGENT_KIND_SEDAN || s.kind === AGENT_KIND_COURIER_T1_FLATBED;
+      const frontZ = isScooter ? 0.70 : isT1 ? 2.28 : 2.83;
+      const rearZ = isScooter ? 0.79 : isT1 ? 2.08 : 2.85;
+      const lampLat = isScooter ? 0.0 : isT1 ? 0.64 : 0.76;
+      const headY = isScooter ? 0.86 : isT1 ? 0.84 : 0.96;
+      const tailY = isScooter ? 0.64 : isT1 ? 0.66 : 0.68;
+
       if (s.oncoming) {
-        for (const side of [-0.62, 0.62]) {
-          const off = isScooter ? 0.28 : 0.62;
-          const x = s.x + ch * (s.kind === AGENT_KIND_SEDAN || s.kind === AGENT_KIND_COURIER_T1_FLATBED ? 2.25 : 2.95) + -sh * (side * off / 0.62);
-          const z = s.z + sh * (s.kind === AGENT_KIND_SEDAN || s.kind === AGENT_KIND_COURIER_T1_FLATBED ? 2.25 : 2.95) + ch * (side * off / 0.62);
-          this.addPaintedBox(warmParts, [0.34, 0.2, 0.09], [x, s.y + (isScooter ? 0.68 : 0.64), z], "#FFF2C8", s.headingRad);
+        const sides = isScooter ? [0] : [-lampLat, lampLat];
+        for (const lat of sides) {
+          // Left vector = (-sh, ch)
+          const x = s.x + ch * frontZ - sh * lat;
+          const z = s.z + sh * frontZ + ch * lat;
+          const sz: readonly [number, number, number] = isScooter ? [0.14, 0.10, 0.025] : [0.24, 0.12, 0.035];
+          this.addPaintedBox(warmParts, sz, [x, s.y + headY, z], "#FFF2C8", boxYaw);
         }
       } else if ((s.brake ?? 0) > 0.3) {
-        for (const side of [-1, 1]) {
-          const lat = halfWid * 0.72 * side;
-          const x = s.x - ch * (halfLen + 0.08) - sh * lat;
-          const z = s.z - sh * (halfLen + 0.08) + ch * lat;
-          this.addPaintedBox(redParts, [0.30, 0.17, 0.08], [x, s.y + (isScooter ? 0.66 : 0.80), z], "#FF2A12", s.headingRad);
+        const sides = isScooter ? [0] : [-lampLat, lampLat];
+        for (const lat of sides) {
+          const x = s.x - ch * rearZ - sh * lat;
+          const z = s.z - sh * rearZ + ch * lat;
+          const sz: readonly [number, number, number] = isScooter ? [0.11, 0.065, 0.025] : [0.20, 0.09, 0.035];
+          this.addPaintedBox(redParts, sz, [x, s.y + tailY, z], "#FF2A12", boxYaw);
         }
       }
     }
@@ -1797,7 +2089,7 @@ export class M15LivingWorldRuntime {
         const mat = new StandardMaterial("m15_trafficTailGlowMat", this.scene);
         mat.diffuseColor = new Color3(0, 0, 0);
         mat.specularColor = new Color3(0, 0, 0);
-        mat.emissiveColor = new Color3(2.6, 0.18, 0.08);
+        mat.emissiveColor = new Color3(2.25, 0.16, 0.08);
         mat.disableLighting = true;
         this.stageOwnedMaterials.push(mat);
         red.material = mat;
@@ -1810,7 +2102,7 @@ export class M15LivingWorldRuntime {
         const mat = new StandardMaterial("m15_trafficHeadGlowMat", this.scene);
         mat.diffuseColor = new Color3(0, 0, 0);
         mat.specularColor = new Color3(0, 0, 0);
-        mat.emissiveColor = new Color3(2.3, 1.9, 1.15);
+        mat.emissiveColor = new Color3(2.25, 1.92, 1.25);
         mat.disableLighting = true;
         this.stageOwnedMaterials.push(mat);
         warm.material = mat;
@@ -1984,64 +2276,151 @@ export class M15LivingWorldRuntime {
   private stageStill01(p: TruckPose, gy: number, _opts: M15StageOptions): void {
     const root = this.stageRoot!;
     this.deps.courierDebug?.m8?.setDoorState?.({ rearOpen: true });
-    // Parcel roll cages + stacked kraft cartons behind/right of truck bay
-    const parts: Mesh[] = [];
+
+    // M15.3 P0-6: Brushed galvanized-steel 物流籠車 roll-cages (thin 22 mm tubular steel, wire mesh struts,
+    // dark rubber swivel caster wheels, taped kraft cartons with shipping labels) on 東榮貨運 loading bay apron!
+    const steelParts: Mesh[] = [];
+    const darkWheelParts: Mesh[] = [];
+    const cartonParts: Mesh[] = [];
+    const galvSteelMat = this.getOrCreateSharedPbr("m15_scooterChromeMat", "#9FAAB5", 0.32, 0.85);
+    const casterMat = this.getOrCreateSharedPbr("m15_scooterTireRubberMat", "#181A1D", 0.90, 0.04);
+
+    const addMetalBox = (
+      arr: Mesh[],
+      size: readonly [number, number, number],
+      pos: readonly [number, number, number],
+      ry: number,
+    ) => {
+      const m = MeshBuilder.CreateBox("m15_rcm", { width: size[0], height: size[1], depth: size[2] }, this.scene);
+      m.position.set(pos[0], pos[1], pos[2]);
+      m.rotation.set(0, ry, 0);
+      arr.push(m);
+    };
+
     const cages: readonly { fwd: number; right: number; yaw: number }[] = [
-      { fwd: -3.3, right: 2.0, yaw: 0.22 },
-      { fwd: -1.1, right: 3.15, yaw: -0.28 },
-      { fwd: -4.9, right: 3.55, yaw: 0.46 },
+      { fwd: -4.15, right: 1.55, yaw: 0.24 },
+      { fwd: -2.05, right: 2.80, yaw: -0.18 },
+      { fwd: -5.45, right: 3.15, yaw: 0.42 },
     ];
-    cages.forEach((cg, ci) => {
+    for (const cg of cages) {
       const [cx, , cz] = this.wp(p, cg.fwd, 0, cg.right);
       const ry = p.yaw + cg.yaw;
       const ic = Math.cos(ry);
       const is = Math.sin(ry);
-      // helper in cage local frame: local x = across (cage right), z = along
-      const loc = (lx: number, ly: number, lz: number): [number, number, number] => [cx + ic * lx + is * lz, gy + ly, cz - is * lx + ic * lz];
-      // 4 steel corner posts + deck + mid shelf
-      for (const sx of [-0.42, 0.42]) {
-        for (const sz of [-0.34, 0.34]) {
-          this.addPaintedBox(parts, [0.045, 1.42, 0.045], loc(sx, 0.71, sz), STEEL_GREY, ry);
+      const loc = (lx: number, ly: number, lz: number): [number, number, number] => [
+        cx + ic * lx + is * lz,
+        gy + ly,
+        cz - is * lx + ic * lz,
+      ];
+      // 4 dark rubber swivel caster wheels + galvanized forks
+      for (const sx of [-0.38, 0.38]) {
+        for (const sz of [-0.30, 0.30]) {
+          const wh = MeshBuilder.CreateCylinder("m15_rcw", { diameter: 0.11, height: 0.036, tessellation: 10 }, this.scene);
+          const [wx, wy, wz] = loc(sx, 0.055, sz);
+          wh.position.set(wx, wy, wz);
+          wh.rotation.set(0, ry, Math.PI * 0.5);
+          darkWheelParts.push(wh);
+          addMetalBox(steelParts, [0.022, 1.38, 0.022], loc(sx, 0.80, sz), ry);
         }
       }
-      this.addPaintedBox(parts, [0.9, 0.055, 0.74], loc(0, 0.14, 0), "#6B7480", ry);
-      this.addPaintedBox(parts, [0.9, 0.04, 0.74], loc(0, 0.82, 0), "#6B7480", ry);
-      this.addPaintedBox(parts, [0.9, 0.04, 0.045], loc(0, 1.38, -0.34), STEEL_GREY, ry);
-      this.addPaintedBox(parts, [0.9, 0.04, 0.045], loc(0, 1.38, 0.34), STEEL_GREY, ry);
-      // Stacked parcels (kraft cartons + white labels/tape)
+      // Base steel deck frame + mid shelf + top rim rails (thin 22 mm tubing)
+      addMetalBox(steelParts, [0.84, 0.032, 0.68], loc(0, 0.13, 0), ry);
+      addMetalBox(steelParts, [0.82, 0.022, 0.66], loc(0, 0.78, 0), ry);
+      addMetalBox(steelParts, [0.80, 0.022, 0.022], loc(0, 1.48, -0.30), ry);
+      addMetalBox(steelParts, [0.80, 0.022, 0.022], loc(0, 1.48, 0.30), ry);
+      addMetalBox(steelParts, [0.022, 0.022, 0.62], loc(-0.38, 1.48, 0), ry);
+      addMetalBox(steelParts, [0.022, 0.022, 0.62], loc(0.38, 1.48, 0), ry);
+      // Thin 10 mm galvanized wire-mesh vertical & horizontal side bars
+      for (const sy of [0.44, 1.12]) {
+        addMetalBox(steelParts, [0.78, 0.011, 0.011], loc(0, sy, 0.30), ry);
+        addMetalBox(steelParts, [0.011, 0.011, 0.60], loc(-0.38, sy, 0), ry);
+        addMetalBox(steelParts, [0.011, 0.011, 0.60], loc(0.38, sy, 0), ry);
+      }
+      for (const vx of [-0.18, 0.0, 0.18]) {
+        addMetalBox(steelParts, [0.010, 1.32, 0.010], loc(vx, 0.80, 0.30), ry);
+      }
+      for (const vz of [-0.12, 0.12]) {
+        addMetalBox(steelParts, [0.010, 1.32, 0.010], loc(-0.38, 0.80, vz), ry);
+        addMetalBox(steelParts, [0.010, 1.32, 0.010], loc(0.38, 0.80, vz), ry);
+      }
+
+      // Kraft corrugated cartons with packing tape & crisp white shipping barcode labels
       const boxSpecs: readonly [number, number, number, number, number, number, string][] = [
-        [-0.16, 0.20, 0.0, 0.44, 0.36, 0.48, KRAFT_BROWN],
-        [0.22, 0.20, 0.04, 0.36, 0.36, 0.42, "#C79660"],
-        [-0.02, 0.48, 0.02, 0.52, 0.26, 0.44, "#AE7E4C"],
-        [0.1, 0.92, -0.05, 0.46, 0.36, 0.42, "#BE8D58"],
-        [-0.08, 1.24, 0.02, 0.4, 0.24, 0.36, "#A97A49"],
+        [-0.15, 0.31, 0.0, 0.42, 0.32, 0.46, KRAFT_BROWN],
+        [0.21, 0.31, 0.02, 0.32, 0.32, 0.40, "#C79660"],
+        [-0.02, 0.59, 0.01, 0.48, 0.24, 0.42, "#AE7E4C"],
+        [0.08, 0.96, -0.04, 0.44, 0.32, 0.40, "#BE8D58"],
+        [-0.10, 1.24, 0.02, 0.38, 0.24, 0.34, "#A97A49"],
       ];
       for (const [lx, ly, lz, bw, bh, bd, hex] of boxSpecs) {
-        this.addPaintedBox(parts, [bw, bh, bd], loc(lx, ly, lz), hex, ry);
-        // white shipping label strip on the forward-facing side
-        const [px, py, pz] = loc(lx, ly + 0.03, lz - bd * 0.5 - 0.005);
-        this.addPaintedBox(parts, [bw * 0.46, bh * 0.34, 0.012], [px, py, pz], "#F3F4F6", ry);
-        void ci;
+        this.addPaintedBox(cartonParts, [bw, bh, bd], loc(lx, ly, lz), hex, ry);
+        // Packing tape seam across top lid
+        this.addPaintedBox(cartonParts, [bw + 0.004, 0.008, 0.046], loc(lx, ly + bh * 0.5 + 0.003, lz), "#DFC89F", ry);
+        // White shipping label + dark barcode bars on side facing courier
+        this.addPaintedBox(cartonParts, [bw * 0.44, bh * 0.36, 0.008], loc(lx, ly + 0.02, lz - bd * 0.5 - 0.004), "#F3F4F6", ry);
+        this.addPaintedBox(cartonParts, [bw * 0.32, bh * 0.08, 0.010], loc(lx, ly - 0.01, lz - bd * 0.5 - 0.005), "#1F2937", ry);
+        // Red fragile corner mark
+        this.addPaintedBox(cartonParts, [bw * 0.14, bh * 0.14, 0.009], loc(lx + bw * 0.28, ly + bh * 0.26, lz - bd * 0.5 - 0.004), "#B91C1C", ry);
       }
-    });
-    this.mergePainted("m15_depotParcelCages", parts, root);
+    }
 
-    // Handheld diegetic manifest scanner / clipboard (1P on-foot)
+    const mergedSteel = Mesh.MergeMeshes(steelParts, true, true, undefined, false, false);
+    if (mergedSteel) {
+      mergedSteel.name = "m15_depotRollCageSteel";
+      mergedSteel.material = galvSteelMat;
+      mergedSteel.receiveShadows = true;
+      mergedSteel.parent = root;
+      mergedSteel.isPickable = false;
+    }
+    const mergedWheels = Mesh.MergeMeshes(darkWheelParts, true, true, undefined, false, false);
+    if (mergedWheels) {
+      mergedWheels.name = "m15_depotRollCageWheels";
+      mergedWheels.material = casterMat;
+      mergedWheels.receiveShadows = true;
+      mergedWheels.parent = root;
+      mergedWheels.isPickable = false;
+    }
+    this.mergePainted("m15_depotParcelCartons", cartonParts, root);
+
+    // Clean 東榮貨運 carrier loading-bay fascia sign mounted on the depot canopy ahead of the truck
+    const baySignTex = this.makeDiegeticCanvas("m15_depotBaySignTex", 768, 192, false, (ctx, w, h) => {
+      ctx.fillStyle = "#0F4C3A";
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#F59E0B";
+      ctx.fillRect(0, 0, w, 16);
+      ctx.fillRect(0, h - 14, w, 14);
+      ctx.fillStyle = "#F8FAFC";
+      ctx.font = "bold 62px sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText("東榮貨運 · 花東營業所", 30, 88);
+      ctx.fillStyle = "#FDE68A";
+      ctx.font = "bold 36px sans-serif";
+      ctx.fillText("DONGRONG FREIGHT · 晨間裝車月台 A", 32, 148);
+    });
+    const [bsx, , bsz] = this.wp(p, -9.2, 0, -0.4);
+    const baySign = MeshBuilder.CreatePlane("m15_depotBayFascia", { width: 5.6, height: 1.35, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+    baySign.position.set(bsx, gy + 4.55, bsz);
+    baySign.rotation.y = p.yaw + Math.PI;
+    baySign.material = this.makeUnlitScreenMat("m15_depotBayFasciaMat", baySignTex, 1.04);
+    baySign.parent = root;
+    baySign.isPickable = false;
+
+    // Handheld diegetic manifest scanner (1P on-foot, pure CJK/ASCII — zero tofu squares!)
     this.buildHandheldScanner("東榮貨運 · 花東配送清單", [
-      "05:58 營業所月台 A · 裝車完成",
-      "A1 東台茶行 鹿野紅烏龍禮盒 ×2",
-      "A2 好鄰居智取店 智取櫃 A04 B07",
-      "B1 東華郵務 太麻里支局 掛號 ×3",
-      "C1 大武漁港 FROSTLINK -18°C COD",
-      "▣ 掃描條碼 ▣▣▣ 掃描器就緒",
+      "06:15 營業所月台 A · 裝車完成",
+      "A1 東台茶行 鹿野紅烏龍禮盒 x2",
+      "A2 好鄰居智取店 智取櫃 A04 B04",
+      "B1 東華郵務 太麻里支局 掛號 x3",
+      "C1 大武漁港 FROSTLINK -18C COD",
+      "[OK] 條碼掃描 · 掃描器就緒",
     ], "#F59E0B");
 
     this.stageOnFootFirstPerson(p, gy, {
-      forwardM: _opts.onFootForwardM ?? -4.5,
-      rightM: _opts.onFootRightM ?? 1.75,
-      lookForwardM: _opts.lookForwardM ?? -1.0,
-      lookRightM: _opts.lookRightM ?? 2.45,
-      lookUpM: _opts.lookUpM ?? 1.2,
+      forwardM: _opts.onFootForwardM ?? -6.2,
+      rightM: _opts.onFootRightM ?? 1.85,
+      lookForwardM: _opts.lookForwardM ?? -1.6,
+      lookRightM: _opts.lookRightM ?? 0.55,
+      lookUpM: _opts.lookUpM ?? 1.35,
     });
   }
 
@@ -2232,14 +2611,14 @@ export class M15LivingWorldRuntime {
     sign.material = this.makeUnlitScreenMat("m15_teaShopSignMat", signTex, 1.02);
     sign.parent = root;
     sign.isPickable = false;
-    // Projecting vertical 東台茶行 day signbox hanging from the arcade column line (visible down the street)
+    // Projecting vertical 東台茶行 3D signbox mounted on twin dark steel L-brackets OUTSIDE the brick 騎樓 column (0% clipping!)
     const vertTex = this.makeDiegeticCanvas("m15_teaVertSignTex", 256, 512, false, (ctx, w, h) => {
-      ctx.fillStyle = "#0F3D28";
+      ctx.fillStyle = "#145338";
       ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = "#D9B45A";
+      ctx.strokeStyle = "#F0CA6E";
       ctx.lineWidth = 10;
       ctx.strokeRect(8, 8, w - 16, h - 16);
-      ctx.fillStyle = "#F7E6B2";
+      ctx.fillStyle = "#FFF4CC";
       ctx.textAlign = "center";
       ctx.font = "bold 92px serif";
       ["東", "台", "茶", "行"].forEach((ch, i) => ctx.fillText(ch, w / 2, 118 + i * 102));
@@ -2247,16 +2626,28 @@ export class M15LivingWorldRuntime {
       ctx.font = "bold 26px sans-serif";
       ctx.fillText("鹿野紅烏龍", w / 2, 488);
     });
-    const [vtx, , vtz] = this.wp(p, -1.45, 0, 2.12);
-    const vertSign = MeshBuilder.CreatePlane("m15_teaVertSign", { width: 0.86, height: 1.92, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
-    vertSign.position.set(vtx, gy + 2.95, vtz);
+    // Truck parked at road right 2.3; 騎樓 front columns sit at road right ~4.6 -> truck-local right ~2.3.
+    // Hang signbox cleanly at truck-local right = 1.48 (road right = 3.78, completely outside the brick column!) with twin L-brackets reaching into column!
+    const [vtx, , vtz] = this.wp(p, -1.65, 0, 1.48);
+    const vertSign = MeshBuilder.CreatePlane("m15_teaVertSign", { width: 0.78, height: 1.82, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+    vertSign.position.set(vtx, gy + 3.08, vtz);
     vertSign.rotation.y = p.yaw;
-    vertSign.material = this.makeUnlitScreenMat("m15_teaVertSignMat", vertTex, 1.0);
+    vertSign.material = this.makeUnlitScreenMat("m15_teaVertSignMat", vertTex, 1.42);
     vertSign.parent = root;
     vertSign.isPickable = false;
-    // Striped green/cream awning + tea gift boxes stacked on doorstep bench
+    // Striped green/cream awning + twin dark steel L-brackets & 3D sign casing + doorstep bench
     const parts: Mesh[] = [];
     {
+      // Signbox steel backing + twin L-brackets bolted into brick 騎樓 column
+      this.addPaintedBox(parts, [0.82, 1.86, 0.08], [vtx + p.fx * 0.045, gy + 3.08, vtz + p.fz * 0.045], "#1C232B", p.yaw);
+      const [br1x, , br1z] = this.wp(p, -1.61, 0, 2.08);
+      this.addPaintedBox(parts, [0.68, 0.065, 0.065], [br1x, gy + 3.72, br1z], "#232A32", p.yaw);
+      this.addPaintedBox(parts, [0.68, 0.065, 0.065], [br1x, gy + 2.44, br1z], "#232A32", p.yaw);
+      // Wall mounting plates flush against column face
+      const [mpX, , mpZ] = this.wp(p, -1.61, 0, 2.38);
+      this.addPaintedBox(parts, [0.05, 0.24, 0.16], [mpX, gy + 3.72, mpZ], "#1A2027", p.yaw);
+      this.addPaintedBox(parts, [0.05, 0.24, 0.16], [mpX, gy + 2.44, mpZ], "#1A2027", p.yaw);
+
       const [ax, , az] = this.wp(p, -0.3, 0, 3.32);
       this.addPaintedBox(parts, [4.0, 0.12, 0.9], [ax, gy + 2.64, az], "#14532D", p.yaw);
       this.addPaintedBox(parts, [4.04, 0.06, 0.93], [ax, gy + 2.58, az], "#F5F0E1", p.yaw);
@@ -2267,22 +2658,32 @@ export class M15LivingWorldRuntime {
     }
     this.mergePainted("m15_teaShopProps", parts, root);
 
-    // 1P on-foot carried 3D `鹿野紅烏龍禮盒` parcel box
+    // 1P on-foot carried 3D `鹿野紅烏龍禮盒` parcel box with beveled overhanging lid trim + woven gold ribbon & bow relief
     const hr = this.ensureHandheldRoot();
     const carry = new TransformNode("m15_carriedTeaBox", this.scene);
     carry.parent = hr;
-    // Held in the lower-centre 1P view cone (eye local 0, 1.62, 0.08)
-    carry.position.set(0.10, 1.38, 1.00);
-    carry.rotation.set(-0.10, 0.10, 0.02);
-    const giftBox = MeshBuilder.CreateBox("m15_teaGiftBox", { width: 0.42, height: 0.30, depth: 0.30 }, this.scene);
-    giftBox.parent = carry;
-    giftBox.material = this.pbr.get("pbrV2_vertexPaint");
-    this.paintVtxColor(giftBox, "#145E4A");
-    const ribbonParts: Mesh[] = [];
-    this.addPaintedBox(ribbonParts, [0.06, 0.302, 0.004], [0, 0, -0.151], "#D4AF37");
-    this.addPaintedBox(ribbonParts, [0.422, 0.05, 0.004], [0, 0.02, -0.151], "#D4AF37");
-    const ribbon = this.mergePainted("m15_teaGiftRibbon", ribbonParts, carry);
-    if (ribbon) ribbon.parent = carry;
+    carry.position.set(0.10, 1.37, 0.98);
+    carry.rotation.set(-0.14, 0.12, 0.02);
+    const boxParts: Mesh[] = [];
+    // Lower box body
+    this.addPaintedBox(boxParts, [0.41, 0.23, 0.29], [0, -0.025, 0], "#11503F");
+    // Dark recessed lid reveal seam
+    this.addPaintedBox(boxParts, [0.414, 0.008, 0.294], [0, 0.092, 0], "#0A2D23");
+    // Overhanging beveled gift-box lid (stepped chamfered lip + top cap)
+    this.addPaintedBox(boxParts, [0.432, 0.048, 0.312], [0, 0.120, 0], "#166852");
+    this.addPaintedBox(boxParts, [0.416, 0.014, 0.296], [0, 0.150, 0], "#1B785F");
+    // Gold foil edge trim piping along lid lip
+    this.addPaintedBox(boxParts, [0.436, 0.009, 0.316], [0, 0.098, 0], "#C9A13B");
+    // 3D raised woven gold ribbon straps wrapping all sides & top lid
+    this.addPaintedBox(boxParts, [0.048, 0.295, 0.320], [0, 0.015, 0], "#D4AF37");
+    this.addPaintedBox(boxParts, [0.440, 0.042, 0.320], [0, 0.018, 0], "#D4AF37");
+    this.addPaintedBox(boxParts, [0.440, 0.012, 0.046], [0, 0.158, 0], "#E0BE4C");
+    // Sculpted 3D ribbon bow knot & twin loops on top center of lid
+    this.addPaintedBox(boxParts, [0.056, 0.024, 0.048], [0, 0.168, 0], "#E5C760");
+    this.addPaintedBox(boxParts, [0.092, 0.026, 0.040], [-0.060, 0.174, 0.004], "#D4AF37", 0.18, 0, 0.26);
+    this.addPaintedBox(boxParts, [0.092, 0.026, 0.040], [0.060, 0.174, -0.004], "#D4AF37", -0.18, 0, -0.26);
+    const teaGiftMerged = this.mergePainted("m15_teaGiftBox", boxParts, carry);
+    if (teaGiftMerged) teaGiftMerged.parent = carry;
     const labelTex = this.makeDiegeticCanvas("m15_teaBoxLabelTex", 512, 320, false, (ctx, w, h) => {
       ctx.fillStyle = "#F7F1E3";
       ctx.fillRect(0, 0, w, h);
@@ -2303,12 +2704,12 @@ export class M15LivingWorldRuntime {
       ctx.font = "bold 30px sans-serif";
       ctx.fillText("[易碎] 小心輕放", w / 2, 268);
     });
-    const label = MeshBuilder.CreatePlane("m15_teaBoxLabel", { width: 0.34, height: 0.23 }, this.scene);
+    const label = MeshBuilder.CreatePlane("m15_teaBoxLabel", { width: 0.33, height: 0.21 }, this.scene);
     label.parent = carry;
-    label.position.set(0, 0.02, -0.160);
-    label.material = this.makeUnlitScreenMat("m15_teaBoxLabelMat", labelTex, 1.0);
+    label.position.set(0, -0.015, -0.164);
+    label.material = this.makeUnlitScreenMat("m15_teaBoxLabelMat", labelTex, 0.96);
 
-    this.addTruckSignalLamps(p, gy, "hazard", 3.05);
+    this.addTruckSignalLamps(p, gy, "hazard", 2.81);
     this.stageOnFootFirstPerson(p, gy, {
       forwardM: _opts.onFootForwardM ?? -5.6,
       rightM: _opts.onFootRightM ?? 2.6,
@@ -2325,10 +2726,12 @@ export class M15LivingWorldRuntime {
       [0.14, 0.30, 0.58],
       [0.62, 0.13, 0.18],
     ];
+    // M15.3 P0-1: 3 trailing yielding scooters cleanly queued behind 東榮貨運 facing forward toward the truck/apron;
+    // stray ocean-edge scooter removed!
     const trailing: readonly { fwd: number; right: number }[] = [
-      { fwd: -4.4, right: 2.0 },
-      { fwd: -7.2, right: 2.25 },
-      { fwd: -10.2, right: 2.5 },
+      { fwd: -4.9, right: 1.75 },
+      { fwd: -7.9, right: 2.05 },
+      { fwd: -11.0, right: 2.35 },
     ];
     trailing.forEach((t, idx) => {
       const [x, , z] = this.wp(p, t.fwd, 0, t.right);
@@ -2347,25 +2750,7 @@ export class M15LivingWorldRuntime {
         tint: tintPalette[idx % tintPalette.length],
       });
     });
-    // One curb-filtering scooter alongside the right shoulder ahead of the truck
-    {
-      const [x, , z] = this.wp(p, 5.2, 0, 3.15);
-      this.stageAgentWorld({
-        kind: AGENT_KIND_SCOOTER_125CC,
-        x,
-        y: gy + 0.02,
-        z,
-        headingRad: corridorH,
-        speedMps: 4.2,
-        desiredSpeedMps: 9.5,
-        laneLat: -3.15,
-        state: SCOOTER_STATE_CRUISE_SHOULDER,
-        brake: 0,
-        blinkerDir: 0,
-        tint: [0.72, 0.74, 0.78],
-      });
-    }
-    this.addTruckSignalLamps(p, gy, "right", 3.05);
+    this.addTruckSignalLamps(p, gy, "right", 2.81);
   }
 
   private stageStill06(p: TruckPose, gy: number, opts: M15StageOptions, rig: M4CockpitRig | null): void {
@@ -2380,18 +2765,18 @@ export class M15LivingWorldRuntime {
       charmPitchRad: (24 * Math.PI) / 180,
       charmRollRad: (-9 * Math.PI) / 180,
     });
-    // Oncoming lane traffic inside 草埔森永隧道 (left lane) + one same-lane scooter ahead
-    const oncomingList: M15WorldTrafficSpec[] = [];
-    const specs: readonly { kind: TrafficAgentKind; fwd: number; right: number; speed: number }[] = [
-      { kind: AGENT_KIND_SEDAN, fwd: 13.0, right: -3.05, speed: 13.5 },
-      { kind: AGENT_KIND_SCOOTER_125CC, fwd: 17.0, right: -3.0, speed: 9.5 },
-      { kind: AGENT_KIND_SCOOTER_125CC, fwd: 21.5, right: -3.15, speed: 9.2 },
-      { kind: AGENT_KIND_SEDAN, fwd: 27.0, right: -3.05, speed: 14.0 },
-      { kind: AGENT_KIND_COURIER_T1_FLATBED, fwd: 37.0, right: -3.1, speed: 12.5 },
+    // M15.3 P0-3: Real 台9線 南迴改 草埔森永隧道 prohibits 125cc 白牌機車 -> ZERO scooters in S6!
+    // Populate with authentic same-lane trucks ahead (facing away, glowing red taillights) +
+    // oncoming left-lane vehicles (facing toward us, front cab/grille & warm white LOW_BEAM headlamps).
+    const tunnelTraffic: M15WorldTrafficSpec[] = [];
+    const oncomingSpecs: readonly { kind: TrafficAgentKind; fwd: number; right: number; speed: number; tint: readonly [number, number, number] }[] = [
+      { kind: AGENT_KIND_COURIER_T1_FLATBED, fwd: 17.5, right: -3.05, speed: 14.0, tint: [0.22, 0.44, 0.78] },
+      { kind: AGENT_KIND_COURIER_T2A_DRYBOX, fwd: 33.5, right: -3.05, speed: 13.5, tint: [1.0, 1.0, 1.0] },
+      { kind: AGENT_KIND_COURIER_T2B_REEFER, fwd: 50.0, right: -3.05, speed: 13.0, tint: [1.0, 1.0, 1.0] },
     ];
-    specs.forEach((s, idx) => {
+    for (const s of oncomingSpecs) {
       const [x, , z] = this.wp(p, s.fwd, 0, s.right);
-      oncomingList.push({
+      tunnelTraffic.push({
         kind: s.kind,
         x,
         y: gy + 0.02,
@@ -2404,28 +2789,33 @@ export class M15LivingWorldRuntime {
         brake: 0,
         blinkerDir: 0,
         oncoming: true,
-        tint: idx % 2 === 0 ? [0.3, 0.34, 0.4] : [0.84, 0.86, 0.9],
+        tint: s.tint,
       });
-    });
-    {
-      const [x, , z] = this.wp(p, 13.5, 0, 0.42);
-      oncomingList.push({
-        kind: AGENT_KIND_SCOOTER_125CC,
+    }
+    const sameLaneSpecs: readonly { kind: TrafficAgentKind; fwd: number; right: number; speed: number; tint: readonly [number, number, number] }[] = [
+      { kind: AGENT_KIND_COURIER_T1_FLATBED, fwd: 19.5, right: 0.05, speed: 14.5, tint: [0.32, 0.50, 0.76] },
+      { kind: AGENT_KIND_COURIER_T2B_REEFER, fwd: 40.5, right: 0.02, speed: 14.8, tint: [1.0, 1.0, 1.0] },
+    ];
+    for (const s of sameLaneSpecs) {
+      const [x, , z] = this.wp(p, s.fwd, 0, s.right);
+      tunnelTraffic.push({
+        kind: s.kind,
         x,
         y: gy + 0.02,
         z,
         headingRad: corridorH,
-        speedMps: 10,
-        desiredSpeedMps: 11,
-        laneLat: 0,
+        speedMps: s.speed,
+        desiredSpeedMps: s.speed,
+        laneLat: -s.right,
         state: SCOOTER_STATE_CRUISE_SHOULDER,
-        brake: 0,
-        blinkerDir: -1,
-        tint: [0.86, 0.88, 0.92],
+        brake: 0.65,
+        blinkerDir: 0,
+        oncoming: false,
+        tint: s.tint,
       });
     }
-    this.stageWorldTrafficList(oncomingList);
-    this.addVehicleGlowPoints(oncomingList, gy);
+    this.stageWorldTrafficList(tunnelTraffic);
+    this.addVehicleGlowPoints(tunnelTraffic, gy);
     // Painted rumble strips across our lane ahead (alternating warm yellow / white)
     const parts: Mesh[] = [];
     const cols = ["#E8D26A", "#F0F3F5"];
@@ -2456,13 +2846,15 @@ export class M15LivingWorldRuntime {
   private stageStill08(p: TruckPose, gy: number, opts: M15StageOptions): void {
     const root = this.stageRoot!;
     const faceYaw = p.yaw + Math.PI / 2;
-    // Standalone sidewalk parcel-locker kiosk in front of the arcade columns (clear line of sight from the road)
-    const [lx, , lz] = this.wp(p, -2.5, 0, 2.3);
-    // `好鄰居智取店 24H 自助包裹智取櫃` smart-locker bank (4 banks A..D x 12 compartments)
+    // M15.3 P0-6: Recess smart-locker kiosk cleanly INSIDE the open 騎樓 arcade bay (road-right ~5.65 = truck-local right 3.60,
+    // centered cleanly between brick arcade columns at kioskFwd = -0.35 so ZERO column bisects the locker bank or slot B04!)
+    const kioskRight = 3.55;
+    const kioskFwd = -0.35;
+    const [lx, , lz] = this.wp(p, kioskFwd, 0, kioskRight);
+    // `好鄰居智取店 24H 自助包裹智取櫃` smart-locker bank (4 banks A..D x 12 compartments, zero tofu glyphs)
     const lockerTex = this.makeDiegeticCanvas("m15_smartLockerTex", 1024, 768, false, (ctx, w, h) => {
       ctx.fillStyle = "#1C2329";
       ctx.fillRect(0, 0, w, h);
-      // Orange header canopy band
       const grad = ctx.createLinearGradient(0, 0, 0, 96);
       grad.addColorStop(0, "#F97316");
       grad.addColorStop(1, "#C2410C");
@@ -2477,8 +2869,7 @@ export class M15LivingWorldRuntime {
       ctx.fillText("24H 自助包裹智取櫃", 352, 62);
       ctx.fillStyle = "#FDE68A";
       ctx.font = "bold 24px sans-serif";
-      ctx.fillText("掃碼取件 ▸", 790, 62);
-      // 4 banks A..D, each 2 columns x 6 rows = 12 doors
+      ctx.fillText("掃碼取件 >>", 790, 62);
       const bankLetters = ["A", "B", "C", "D"];
       const bankW = 246;
       const left0 = 10;
@@ -2504,23 +2895,13 @@ export class M15LivingWorldRuntime {
             const dy = top0 + 44 + r * (doorH + gap);
             const id = `${bankLetters[b]}${num < 10 ? "0" : ""}${num}`;
             num += 1;
-            const isOpen = id === "B04";
-            if (isOpen) {
-              // Popped-open compartment interior: bright cold-white LED cavity + parcel
-              ctx.fillStyle = "#0B1015";
+            if (id === "B04") {
+              // Dark recessed slot opening behind 3D cubby frame
+              ctx.fillStyle = "#081219";
               ctx.fillRect(dx, dy, doorW, doorH);
-              const ig = ctx.createLinearGradient(dx, dy, dx, dy + doorH);
-              ig.addColorStop(0, "#D7F7FF");
-              ig.addColorStop(1, "#4EA8C4");
-              ctx.fillStyle = ig;
-              ctx.fillRect(dx + 10, dy + 10, doorW - 20, doorH - 20);
-              ctx.fillStyle = "#B98955";
-              ctx.fillRect(dx + 26, dy + 34, doorW - 52, doorH - 46);
-              ctx.fillStyle = "#F8FAFC";
-              ctx.fillRect(dx + 36, dy + 42, doorW - 72, 12);
-              ctx.fillStyle = "#0B1015";
-              ctx.font = "bold 22px sans-serif";
-              ctx.fillText(id + " 已開啟", dx + doorW * 0.5, dy + doorH - 2);
+              ctx.strokeStyle = "#38BDF8";
+              ctx.lineWidth = 4;
+              ctx.strokeRect(dx + 2, dy + 2, doorW - 4, doorH - 4);
             } else {
               ctx.fillStyle = "#2A343D";
               ctx.fillRect(dx, dy, doorW, doorH);
@@ -2541,182 +2922,272 @@ export class M15LivingWorldRuntime {
         }
       }
     });
-    const bankPlane = MeshBuilder.CreatePlane("m15_smartLockerFace", { width: 3.05, height: 2.28, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
-    bankPlane.position.set(lx, gy + 1.22, lz);
+    const bankPlane = MeshBuilder.CreatePlane("m15_smartLockerFace", { width: 2.86, height: 2.24, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+    bankPlane.position.set(lx, gy + 1.20, lz);
     bankPlane.rotation.y = faceYaw;
-    bankPlane.material = this.makeUnlitScreenMat("m15_smartLockerMat", lockerTex, 1.16);
+    bankPlane.material = this.makeUnlitScreenMat("m15_smartLockerMat", lockerTex, 1.18);
     bankPlane.parent = root;
     bankPlane.isPickable = false;
-    // Cabinet shell & orange canopy box
+
+    // Cabinet shell & recessed canopy tucked cleanly under 騎樓 soffit
     const shellParts: Mesh[] = [];
-    const [sx0, , sz0] = this.wp(p, -2.5, 0, 2.68);
-    this.addPaintedBox(shellParts, [3.25, 2.46, 0.5], [sx0, gy + 1.24, sz0], "#1E242A", p.yaw + Math.PI / 2);
-    const [cx0, , cz0] = this.wp(p, -2.5, 0, 2.14);
-    this.addPaintedBox(shellParts, [3.45, 0.24, 0.92], [cx0, gy + 2.55, cz0], "#EA580C", p.yaw + Math.PI / 2);
-    // A few node side receipts/scrolls? keep clean
+    const [sx0, , sz0] = this.wp(p, kioskFwd, 0, kioskRight + 0.32);
+    this.addPaintedBox(shellParts, [3.02, 2.40, 0.52], [sx0, gy + 1.21, sz0], "#1E242A", faceYaw);
+    const [cx0, , cz0] = this.wp(p, kioskFwd, 0, kioskRight + 0.08);
+    this.addPaintedBox(shellParts, [3.14, 0.18, 0.72], [cx0, gy + 2.46, cz0], "#EA580C", faceYaw);
     this.mergePainted("m15_smartLockerCabinet", shellParts, root);
-    // Pop-open 3D compartment door on B04 hinge, swung toward road, with cold LED interior strip
-    const openParts: Mesh[] = [];
-    {
-      const [ox, , oz] = this.wp(p, -3.02, 0, 2.02);
-      this.addPaintedBox(openParts, [0.5, 0.54, 0.03], [ox, gy + 1.36, oz], "#FDBA74", faceYaw, 0, -0.12);
-    }
-    const openDoor = this.mergePainted("m15_lockerOpenDoorB04", openParts, root);
-    if (openDoor) {
-      const dm = new StandardMaterial("m15_lockerOpenDoorMat", this.scene);
-      dm.diffuseColor = new Color3(0.92, 0.55, 0.26);
-      dm.emissiveColor = new Color3(0.42, 0.22, 0.08);
-      dm.specularColor = new Color3(0.15, 0.15, 0.15);
-      this.stageOwnedMaterials.push(dm);
-      openDoor.material = dm;
-      openDoor.receiveShadows = false;
-    }
-    // Cold-white interior LED glow inside opened B04 compartment
+
+    // M15.3 P0-6: True 3D recessed B04 compartment cubby (interior walls, parcel inside, soft cold LED wash, swung-open door!)
+    const slotFwd = kioskFwd - 0.18;
+    const slotY = gy + 1.36;
+    const cubbyParts: Mesh[] = [];
+    const [cbx, , cbz] = this.wp(p, slotFwd, 0, kioskRight + 0.02);
+    this.addPaintedBox(cubbyParts, [0.36, 0.30, 0.02], [cbx, slotY, cbz], "#1B3344", faceYaw); // back interior wall
+    const [ctx0, , ctz0] = this.wp(p, slotFwd, 0, kioskRight - 0.14);
+    this.addPaintedBox(cubbyParts, [0.38, 0.025, 0.34], [ctx0, slotY + 0.15, ctz0], "#32495C", faceYaw); // top wall
+    this.addPaintedBox(cubbyParts, [0.38, 0.025, 0.34], [ctx0, slotY - 0.15, ctz0], "#2D4253", faceYaw); // bottom shelf
+    const [clx, , clz] = this.wp(p, slotFwd - 0.18, 0, kioskRight - 0.14);
+    this.addPaintedBox(cubbyParts, [0.025, 0.31, 0.34], [clx, slotY, clz], "#293C4D", faceYaw); // left wall
+    const [crx, , crz] = this.wp(p, slotFwd + 0.18, 0, kioskRight - 0.14);
+    this.addPaintedBox(cubbyParts, [0.025, 0.31, 0.34], [crx, slotY, crz], "#293C4D", faceYaw); // right wall
+    // Visible 3D kraft cardboard parcel sitting inside popped-open B04 compartment (with tape & white barcode label!)
+    const [px, , pz] = this.wp(p, slotFwd, 0, kioskRight - 0.14);
+    this.addPaintedBox(cubbyParts, [0.24, 0.16, 0.22], [px, slotY - 0.055, pz], "#D49E62", faceYaw + 0.06);
+    this.addPaintedBox(cubbyParts, [0.244, 0.014, 0.04], [px, slotY + 0.028, pz], "#EAD8B2", faceYaw + 0.06);
+    const [plx, , plz] = this.wp(p, slotFwd, 0, kioskRight - 0.255);
+    this.addPaintedBox(cubbyParts, [0.12, 0.075, 0.008], [plx, slotY - 0.04, plz], "#F8FAFC", faceYaw + 0.06);
+    this.mergePainted("m15_lockerB04CubbyAndParcel", cubbyParts, root);
+
+    // Soft cold-white LED wash strip tucked cleanly under top lip of B04 compartment interior + bright interior back wash
     const glowParts: Mesh[] = [];
     {
-      const [gx, , gz] = this.wp(p, -3.02, 0, 2.06);
-      this.addPaintedBox(glowParts, [0.46, 0.5, 0.02], [gx, gy + 1.36, gz], "#DFF9FF", faceYaw);
+      const [gx, , gz] = this.wp(p, slotFwd, 0, kioskRight - 0.12);
+      this.addPaintedBox(glowParts, [0.32, 0.024, 0.04], [gx, slotY + 0.130, gz], "#E6FBFF", faceYaw);
+      const [gbx, , gbz] = this.wp(p, slotFwd, 0, kioskRight - 0.005);
+      this.addPaintedBox(glowParts, [0.30, 0.24, 0.012], [gbx, slotY, gbz], "#A5E8F7", faceYaw);
     }
     const glow = this.mergePainted("m15_lockerInteriorGlow", glowParts, root);
     if (glow) {
       const gm = new StandardMaterial("m15_lockerInteriorGlowMat", this.scene);
       gm.diffuseColor = new Color3(0, 0, 0);
-      gm.emissiveColor = new Color3(0.72, 1.55, 1.85);
+      gm.emissiveColor = new Color3(0.55, 1.25, 1.55);
       gm.disableLighting = true;
       this.stageOwnedMaterials.push(gm);
       glow.material = gm;
       glow.receiveShadows = false;
     }
 
+    // Swung-open 3D hinged door leaf on right (+fwd) edge of B04 opening, swung OUTWARD (+1.12 rad) so the illuminated cubby & cardboard parcel inside are 100% visible!
+    const doorParts: Mesh[] = [];
+    {
+      const [dx, , dz] = this.wp(p, slotFwd + 0.25, 0, kioskRight - 0.38);
+      this.addPaintedBox(doorParts, [0.34, 0.30, 0.024], [dx, slotY, dz], "#475569", faceYaw + 1.12);
+      const [lx2, , lz2] = this.wp(p, slotFwd + 0.31, 0, kioskRight - 0.52);
+      this.addPaintedBox(doorParts, [0.03, 0.095, 0.032], [lx2, slotY, lz2], "#F97316", faceYaw + 1.12);
+    }
+    this.mergePainted("m15_lockerOpenDoorB04", doorParts, root);
+
     this.buildHandheldScanner("好鄰居智取店 · 智取櫃掃描", [
-      "20:47 智能櫃 B 排 條碼掃描",
+      "20:45 智能櫃 B 排 條碼掃描",
       "B04 置物門已開啟 POPPED_OPEN",
       "放入包裹：鹿野紅烏龍禮盒",
-      "▣ 掃描條碼 ▣▣▣ 確認置入",
+      "[B04] 條碼掃描 · 確認置入",
     ], "#F97316");
 
-    this.addTruckSignalLamps(p, gy, "hazard", 3.05);
+    this.addTruckSignalLamps(p, gy, "hazard", 2.81);
     this.stageOnFootFirstPerson(p, gy, {
-      forwardM: opts.onFootForwardM ?? -8.0,
-      rightM: opts.onFootRightM ?? -1.25,
-      lookForwardM: opts.lookForwardM ?? -2.5,
-      lookRightM: opts.lookRightM ?? 2.3,
-      lookUpM: opts.lookUpM ?? 1.25,
+      forwardM: opts.onFootForwardM ?? -5.6,
+      rightM: opts.onFootRightM ?? -0.45,
+      lookForwardM: opts.lookForwardM ?? -0.4,
+      lookRightM: opts.lookRightM ?? 3.45,
+      lookUpM: opts.lookUpM ?? 1.48,
     });
   }
 
   private stageStill09(p: TruckPose, gy: number, _opts: M15StageOptions): void {
     const root = this.stageRoot!;
-    if (_opts.rearOpen !== false) {
-      this.deps.courierDebug?.m8?.setDoorState?.({ rearOpen: true });
-    }
-    // Insulated FROSTLINK seafood crates & cold-storage COD handoff bay behind the open reefer
+    // M15.3 P0-5: Keep T2B's authentic sculpted M13 rear barn doors & 山貓宅急送 / -18.0C | +3.5C livery 100% clean (NO fake CreateBox slabs!).
+    this.deps.courierDebug?.m8?.setDoorState?.({ rearOpen: false });
+
+    const galvSteelMat = this.getOrCreateSharedPbr("m15_scooterChromeMat", "#9FAAB5", 0.30, 0.85);
+    const wheelRubberMat = this.getOrCreateSharedPbr("m15_scooterTireRubberMat", "#181A1D", 0.90, 0.04);
+
+    // 1. Wooden/steel Euro pallet seated firmly on Dawu concrete apron beside rear cargo step
     const parts: Mesh[] = [];
-    const crates: readonly { fwd: number; right: number; yaw: number; yOff?: number }[] = [
-      { fwd: -4.35, right: 0.95, yaw: 0.16 },
-      { fwd: -4.45, right: 0.25, yaw: -0.10 },
-      { fwd: -4.35, right: 0.72, yaw: 0.22, yOff: 0.42 },
-      { fwd: -5.35, right: -0.55, yaw: 0.42 },
-      { fwd: -3.85, right: -0.82, yaw: -0.28 },
+    const palFwd = -4.25;
+    const palRight = 0.65;
+    const palYaw = p.yaw + 0.10;
+    const icP = Math.cos(palYaw);
+    const isP = Math.sin(palYaw);
+    const [pcx, , pcz] = this.wp(p, palFwd, 0, palRight);
+    const palLoc = (lx: number, ly: number, lz: number): [number, number, number] => [
+      pcx + icP * lx + isP * lz,
+      gy + ly,
+      pcz - isP * lx + icP * lz,
     ];
-    for (const c of crates) {
-      const [x, , z] = this.wp(p, c.fwd, c.yOff ?? 0, c.right);
-      const ry = p.yaw + c.yaw;
-      const y = gy + (c.yOff ?? 0) + 0.2;
-      this.addPaintedBox(parts, [0.64, 0.4, 0.44], [x, y, z], "#E8F1F2", ry);
-      this.addPaintedBox(parts, [0.68, 0.07, 0.48], [x, y + 0.235, z], "#0E7490", ry);
-      this.addPaintedBox(parts, [0.5, 0.09, 0.02], [x, y + 0.02, z - 0.225], "#F8FAFC", ry);
+    // Pallet runners + top wooden deck slats (height = 0.13 m)
+    for (const rxOff of [-0.46, 0.0, 0.46]) {
+      this.addPaintedBox(parts, [0.10, 0.09, 0.92], palLoc(rxOff, 0.045, 0), "#7C5836", palYaw);
     }
-    // Steel handoff dolly/trolley beside crates
-    {
-      const [x, , z] = this.wp(p, -5.25, 0, 0.85);
-      const ry = p.yaw + 0.5;
-      this.addPaintedBox(parts, [0.62, 0.05, 0.46], [x, gy + 0.12, z], "#7C8792", ry);
-      for (const dx of [-0.26, 0.26]) {
-        this.addPaintedBox(parts, [0.045, 0.86, 0.045], [x + p.fx * dx, gy + 0.55, z + p.fz * dx], "#9AA4AD", ry);
-      }
-      this.addPaintedBox(parts, [0.62, 0.045, 0.045], [x, gy + 0.98, z], "#9AA4AD", ry);
+    for (let si = -2; si <= 2; si += 1) {
+      this.addPaintedBox(parts, [1.14, 0.032, 0.14], palLoc(0, 0.106, si * 0.185), "#9B7148", palYaw);
+    }
+
+    // 2. Clean beveled PBR FROSTLINK insulated seafood cold-chain totes neatly stacked on the pallet (0 overlap!)
+    const palletTop = 0.122;
+    const toteSpecs: readonly { lx: number; lz: number; yOff: number; rotOff: number }[] = [
+      { lx: -0.27, lz: -0.18, yOff: 0, rotOff: 0.02 },
+      { lx: 0.28, lz: -0.16, yOff: 0, rotOff: -0.04 },
+      { lx: -0.25, lz: 0.24, yOff: 0, rotOff: 0.05 },
+      { lx: -0.26, lz: -0.17, yOff: 0.36, rotOff: -0.03 },
+    ];
+    const ledParts: Mesh[] = [];
+    for (const t of toteSpecs) {
+      const ty = palletTop + t.yOff;
+      const ry = palYaw + t.rotOff;
+      // Insulated off-white HDPE cooler body
+      this.addPaintedBox(parts, [0.48, 0.29, 0.36], palLoc(t.lx, ty + 0.145, t.lz), "#E4EEF2", ry);
+      // Dark thermal rubber gasket seam
+      this.addPaintedBox(parts, [0.492, 0.018, 0.372], palLoc(t.lx, ty + 0.295, t.lz), "#1E293B", ry);
+      // Beveled FROSTLINK teal insulated lid (stepped top cap)
+      this.addPaintedBox(parts, [0.51, 0.052, 0.39], palLoc(t.lx, ty + 0.326, t.lz), "#0E7490", ry);
+      this.addPaintedBox(parts, [0.46, 0.016, 0.34], palLoc(t.lx, ty + 0.356, t.lz), "#1490AD", ry);
+      // Molded side handles + front thermal telemetry tag
+      this.addPaintedBox(parts, [0.522, 0.034, 0.12], palLoc(t.lx, ty + 0.21, t.lz), "#334155", ry);
+      this.addPaintedBox(parts, [0.24, 0.09, 0.012], palLoc(t.lx, ty + 0.16, t.lz - 0.184), "#0F3D4C", ry);
+      // Crisp cyan FROSTLINK status LED bar on lid edge
+      this.addPaintedBox(ledParts, [0.18, 0.016, 0.018], palLoc(t.lx, ty + 0.33, t.lz - 0.194), "#34D399", ry);
     }
     this.mergePainted("m15_frostlinkSeafoodCrates", parts, root);
 
-    // Open T2B rear cargo bay visual (dark cold-storage interior recess + swung-open reefer door panels)
-    const bayParts: Mesh[] = [];
-    {
-      const [b0x, , b0z] = this.wp(p, -3.07, 0, 0.0);
-      this.addPaintedBox(bayParts, [1.86, 1.74, 0.05], [b0x, gy + 1.54, b0z], "#070C10", p.yaw);
-      // Cold-storage crates visible inside the dark open cargo bay
-      const [b1x, , b1z] = this.wp(p, -3.12, 0, -0.42);
-      this.addPaintedBox(bayParts, [0.64, 0.42, 0.07], [b1x, gy + 1.12, b1z], "#D5E4E7", p.yaw);
-      this.addPaintedBox(bayParts, [0.68, 0.08, 0.08], [b1x, gy + 1.37, b1z], "#0E7490", p.yaw);
-      const [b2x, , b2z] = this.wp(p, -3.12, 0, 0.46);
-      this.addPaintedBox(bayParts, [0.62, 0.40, 0.07], [b2x, gy + 1.14, b2z], "#CBDEE2", p.yaw);
-      this.addPaintedBox(bayParts, [0.66, 0.08, 0.08], [b2x, gy + 1.38, b2z], "#0E7490", p.yaw);
-      this.addPaintedBox(bayParts, [0.58, 0.36, 0.07], [b2x, gy + 1.62, b2z], "#D5E4E7", p.yaw);
-      const [b3x, , b3z] = this.wp(p, -3.12, 0, 0.0);
-      this.addPaintedBox(bayParts, [1.42, 0.045, 0.07], [b3x, gy + 2.27, b3z], "#8FE9F5", p.yaw);
-      // Two rear doors swung open ~32 deg outward on their hinges
-      const [dlx, , dlz] = this.wp(p, -3.28, 0, -1.54);
-      this.addPaintedBox(bayParts, [1.0, 1.74, 0.055], [dlx, gy + 1.54, dlz], "#DCE5EA", p.yaw + 0.56);
-      this.addPaintedBox(bayParts, [1.0, 0.14, 0.07], [dlx, gy + 2.26, dlz], "#2DD4BF", p.yaw + 0.56);
-      const [drx, , drz] = this.wp(p, -3.28, 0, 1.54);
-      this.addPaintedBox(bayParts, [1.0, 1.74, 0.055], [drx, gy + 1.54, drz], "#DCE5EA", p.yaw - 0.56);
-      this.addPaintedBox(bayParts, [1.0, 0.14, 0.07], [drx, gy + 2.26, drz], "#2DD4BF", p.yaw - 0.56);
+    if (ledParts.length > 0) {
+      const leds = this.mergePainted("m15_frostlinkCrateLeds", ledParts, root);
+      if (leds) {
+        const lm = new StandardMaterial("m15_frostlinkLedMat", this.scene);
+        lm.diffuseColor = new Color3(0, 0, 0);
+        lm.emissiveColor = new Color3(0.28, 1.48, 1.78);
+        lm.disableLighting = true;
+        this.stageOwnedMaterials.push(lm);
+        leds.material = lm;
+        leds.receiveShadows = false;
+      }
     }
-    this.mergePainted("m15_t2bOpenRearBayAndDoors", bayParts, root);
 
-    // FROSTLINK cold-chain label plane facing 3P camera
-    const labelTex = this.makeDiegeticCanvas("m15_frostlinkLabelTex", 640, 256, false, (ctx, w, h) => {
-      ctx.fillStyle = "#0E4C5A";
+    // 3. Clean, properly proportioned brushed-steel hand-truck standing 100% clear beside pallet (ZERO overlap!)
+    const htSteel: Mesh[] = [];
+    const htWheels: Mesh[] = [];
+    {
+      const [hx, , hz] = this.wp(p, -4.35, 0, -0.82);
+      const ry = p.yaw + 0.45;
+      const ich = Math.cos(ry);
+      const ish = Math.sin(ry);
+      const hloc = (lx: number, ly: number, lz: number): [number, number, number] => [
+        hx + ich * lx + ish * lz,
+        gy + ly,
+        hz - ish * lx + ich * lz,
+      ];
+      const addH = (size: readonly [number, number, number], pos: readonly [number, number, number], rx = 0) => {
+        const m = MeshBuilder.CreateBox("m15_htm", { width: size[0], height: size[1], depth: size[2] }, this.scene);
+        m.position.set(pos[0], pos[1], pos[2]);
+        m.rotation.set(rx, ry, 0);
+        htSteel.push(m);
+      };
+      // Steel toe-plate resting flush on concrete
+      addH([0.46, 0.016, 0.30], hloc(0, 0.015, 0.16));
+      // Twin upright tubular rails + cross-braces + top curved push handle
+      for (const sx of [-0.20, 0.20]) {
+        addH([0.026, 1.12, 0.026], hloc(sx, 0.58, 0.0));
+        // Rear rubber wheel on axle
+        const wh = MeshBuilder.CreateCylinder("m15_htw", { diameter: 0.20, height: 0.055, tessellation: 14 }, this.scene);
+        const [wx, wy, wz] = hloc(sx * 1.18, 0.10, -0.07);
+        wh.position.set(wx, wy, wz);
+        wh.rotation.set(0, ry, Math.PI * 0.5);
+        htWheels.push(wh);
+      }
+      addH([0.46, 0.022, 0.022], hloc(0, 0.10, -0.07)); // axle
+      for (const cy of [0.32, 0.62, 0.92, 1.13]) {
+        addH([0.42, 0.024, 0.024], hloc(0, cy, 0.0));
+      }
+    }
+
+    // 4. Clean freestanding `大武漁港 冷鏈集貨點 · FROSTLINK -18°C COD` steel A-frame sign stand (positioned right of pallet, 0 overlap/z-fight!)
+    const standFwd = -4.65;
+    const standRight = 2.38;
+    const [lbx, , lbz] = this.wp(p, standFwd, 0, standRight);
+    const camX9 = p.x - p.fx * 9.8 + p.rx * 5.0;
+    const camZ9 = p.z - p.fz * 9.8 + p.rz * 5.0;
+    const standYaw = Math.atan2(-(camX9 - lbx), -(camZ9 - lbz));
+    {
+      const ics = Math.cos(standYaw);
+      const iss = Math.sin(standYaw);
+      const sloc = (lx: number, ly: number, lz: number): [number, number, number] => [
+        lbx + ics * lx + iss * lz,
+        gy + ly,
+        lbz - iss * lx + ics * lz,
+      ];
+      const addS = (size: readonly [number, number, number], pos: readonly [number, number, number]) => {
+        const m = MeshBuilder.CreateBox("m15_stm", { width: size[0], height: size[1], depth: size[2] }, this.scene);
+        m.position.set(pos[0], pos[1], pos[2]);
+        m.rotation.set(0, standYaw, 0);
+        htSteel.push(m);
+      };
+      // Weighted steel base feet + twin upright legs + backing panel seated strictly BEHIND the front sign face (+0.032 away from camera)
+      for (const sx of [-0.50, 0.50]) {
+        addS([0.05, 0.024, 0.48], sloc(sx, 0.012, 0.028));
+        addS([0.034, 1.12, 0.034], sloc(sx, 0.56, 0.028));
+      }
+      addS([1.02, 0.032, 0.034], sloc(0, 0.18, 0.028));
+      addS([1.08, 0.56, 0.028], sloc(0, 0.86, 0.030));
+    }
+    const mergedHtSteel = Mesh.MergeMeshes(htSteel, true, true, undefined, false, false);
+    if (mergedHtSteel) {
+      mergedHtSteel.name = "m15_harborSteelHandTruckAndStand";
+      mergedHtSteel.material = galvSteelMat;
+      mergedHtSteel.receiveShadows = true;
+      mergedHtSteel.parent = root;
+      mergedHtSteel.isPickable = false;
+    }
+    const mergedHtWheels = Mesh.MergeMeshes(htWheels, true, true, undefined, false, false);
+    if (mergedHtWheels) {
+      mergedHtWheels.name = "m15_harborHandTruckWheels";
+      mergedHtWheels.material = wheelRubberMat;
+      mergedHtWheels.receiveShadows = true;
+      mergedHtWheels.parent = root;
+      mergedHtWheels.isPickable = false;
+    }
+
+    const labelTex = this.makeDiegeticCanvas("m15_frostlinkLabelTex", 640, 320, false, (ctx, w, h) => {
+      ctx.fillStyle = "#0B3A46";
       ctx.fillRect(0, 0, w, h);
       ctx.strokeStyle = "#67E8F9";
       ctx.lineWidth = 10;
-      ctx.strokeRect(8, 8, w - 16, h - 16);
+      ctx.strokeRect(10, 10, w - 20, h - 20);
       ctx.textAlign = "center";
       ctx.fillStyle = "#E0FBFF";
-      ctx.font = "bold 68px sans-serif";
-      ctx.fillText("FROSTLINK", w / 2, 90);
+      ctx.font = "bold 46px sans-serif";
+      ctx.fillText("FROSTLINK -18°C COD", w / 2, 90);
       ctx.fillStyle = "#FFFFFF";
       ctx.font = "bold 44px sans-serif";
-      ctx.fillText("大武漁港 · 極凍冷鏈 -18°C", w / 2, 156);
+      ctx.fillText("大武漁港 冷鏈集貨點", w / 2, 174);
       ctx.fillStyle = "#FDE047";
-      ctx.font = "bold 34px sans-serif";
-      ctx.fillText("Cold Chain COD Handoff", w / 2, 214);
+      ctx.font = "bold 32px sans-serif";
+      ctx.fillText("山貓宅急送 · 雙溫冷鏈交接", w / 2, 248);
     });
-    const [lbx, , lbz] = this.wp(p, -5.58, 0, 0.35);
-    const label = MeshBuilder.CreatePlane("m15_frostlinkHandoffLabel", { width: 0.98, height: 0.40, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
-    label.position.set(lbx, gy + 0.98, lbz);
-    const camX9 = p.x - p.fx * 8.8 + p.rx * 4.6;
-    const camZ9 = p.z - p.fz * 8.8 + p.rz * 4.6;
-    label.rotation.y = Math.atan2(-(camX9 - lbx), -(camZ9 - lbz));
-    label.material = this.makeUnlitScreenMat("m15_frostlinkLabelMat", labelTex, 1.28);
+    const label = MeshBuilder.CreatePlane("m15_frostlinkHandoffLabel", { width: 1.02, height: 0.50, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+    // Offset front sign plane 0.012 m toward camera (local -Z of standYaw) so ZERO z-fighting with backing plate!
+    label.position.set(lbx - Math.sin(standYaw) * 0.012, gy + 0.86, lbz - Math.cos(standYaw) * 0.012);
+    label.rotation.y = standYaw;
+    label.material = this.makeUnlitScreenMat("m15_frostlinkLabelMat", labelTex, 2.25);
     label.parent = root;
     label.isPickable = false;
 
-    // Cyan FROSTLINK reef LED accents on crate lids
-    const ledParts: Mesh[] = [];
-    crates.forEach((c) => {
-      const [x, , z] = this.wp(p, c.fwd, (c.yOff ?? 0) + 0.29, c.right);
-      this.addPaintedBox(ledParts, [0.42, 0.03, 0.05], [x, gy + (c.yOff ?? 0) + 0.29, z], "#34D399", p.yaw + c.yaw);
-    });
-    const leds = this.mergePainted("m15_frostlinkCrateLeds", ledParts, root);
-    if (leds) {
-      const lm = new StandardMaterial("m15_frostlinkLedMat", this.scene);
-      lm.diffuseColor = new Color3(0, 0, 0);
-      lm.emissiveColor = new Color3(0.3, 1.55, 1.85);
-      lm.disableLighting = true;
-      this.stageOwnedMaterials.push(lm);
-      leds.material = lm;
-      leds.receiveShadows = false;
-    }
-
-    // Harbor scooters (thin-instanced 125cc) + one harbor sedan around Dawu pier
+    // 5. Parked harbor scooters (kickstand-down, riderless, crisp dark tires & dark vinyl seats!) + harbor T1 pickup
     const harborSpecs: readonly { kind: TrafficAgentKind; fwd: number; right: number; yawOff: number; tint: readonly [number, number, number] }[] = [
-      { kind: AGENT_KIND_SCOOTER_125CC, fwd: 1.2, right: 4.4, yawOff: 0.5, tint: [0.86, 0.88, 0.92] },
-      { kind: AGENT_KIND_SCOOTER_125CC, fwd: 3.0, right: 4.8, yawOff: 0.4, tint: [0.62, 0.13, 0.18] },
-      { kind: AGENT_KIND_SCOOTER_125CC, fwd: 8.6, right: 6.2, yawOff: 0.9, tint: [0.24, 0.27, 0.31] },
-      { kind: AGENT_KIND_SCOOTER_125CC, fwd: 11.8, right: 6.8, yawOff: 1.25, tint: [0.50, 0.14, 0.20] },
-      { kind: AGENT_KIND_SCOOTER_125CC, fwd: 14.6, right: 5.6, yawOff: -0.35, tint: [0.16, 0.30, 0.48] },
-      { kind: AGENT_KIND_SEDAN, fwd: 16.5, right: 3.4, yawOff: 0.15, tint: [0.74, 0.77, 0.81] },
+      { kind: AGENT_KIND_SCOOTER_125CC, fwd: 1.0, right: 4.5, yawOff: 0.65, tint: [0.84, 0.86, 0.90] },
+      { kind: AGENT_KIND_SCOOTER_125CC, fwd: 2.7, right: 4.9, yawOff: 0.55, tint: [0.60, 0.14, 0.20] },
+      { kind: AGENT_KIND_SCOOTER_125CC, fwd: 8.4, right: 6.1, yawOff: 0.95, tint: [0.24, 0.27, 0.31] },
+      { kind: AGENT_KIND_SCOOTER_125CC, fwd: 11.4, right: 6.6, yawOff: 1.15, tint: [0.16, 0.32, 0.52] },
+      { kind: AGENT_KIND_COURIER_T1_FLATBED, fwd: 15.8, right: 3.6, yawOff: 0.08, tint: [0.24, 0.48, 0.82] },
     ];
     harborSpecs.forEach((h) => {
       const [x, , z] = this.wp(p, h.fwd, 0, h.right);

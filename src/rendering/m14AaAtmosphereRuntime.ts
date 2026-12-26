@@ -1358,9 +1358,9 @@ export class M14AaAtmosphereController {
       const zenLin = new Color3(sky.uZenithRayleighRgb[0], sky.uZenithRayleighRgb[1], sky.uZenithRayleighRgb[2]).toLinearSpace();
       const isClearMidday = sky.uDayFactor > 0.85 && sky.uRainOvercast < 0.25 && sky.uPacificDawnGlow < 0.15;
       if (isClearMidday) {
-        // Vivid turquoise nearshore -> rich Kuroshio cobalt Pacific Fresnel water at High Noon!
-        horLin.set(0.055, 0.285, 0.56);
-        zenLin.set(0.010, 0.082, 0.38);
+        // M15.3 P0-8: Unified rich Kuroshio cobalt Pacific Fresnel water at High Noon (zero bright cyan horizon mismatch!)
+        horLin.set(0.036, 0.165, 0.37);
+        zenLin.set(0.008, 0.062, 0.28);
       } else if (frame.regimeId === "TYPHOON_SQUALL") {
         // Churning dark slate-teal storm swells contrasting against bright wind-whipped whitecap foam!
         horLin.set(0.075, 0.135, 0.185);
@@ -1368,7 +1368,7 @@ export class M14AaAtmosphereController {
       }
       oceanMat.setColor3("uSkyHorizon", horLin);
       oceanMat.setColor3("uSkyZenith", zenLin);
-      oceanMat.setColor3("uFogColor", isClearMidday ? new Color3(0.18, 0.46, 0.78) : horLin);
+      oceanMat.setColor3("uFogColor", isClearMidday ? new Color3(0.085, 0.245, 0.49) : horLin);
       oceanMat.setFloat(
         "uFogDensity",
         isClearMidday
@@ -2298,14 +2298,16 @@ export class M14AaAtmosphereController {
     this.setRoadCrownAxis([ax + fx * 24, az + fz * 24], [fx, fz], 4.2);
     const pTea = toWorld(4.2, 3.6, 13.5);
     const p77 = toWorld(4.2, 3.4, 18.5);
-    const pLock = toWorld(4.2, 3.4, 27.2);
+    // M15.3 P0-6: Pull pLock light off the 好鄰居智取店 signboard plane (x=2.2, z=25.4) so it reflects warmly in puddles
+    // without blowing out a white specular glare hotspot across the left sign characters!
+    const pLock = toWorld(2.2, 3.6, 25.4);
     const pLantern = toWorld(4.2, 3.2, 35.8);
     const pOnc = toWorld(-1.85, 1.1, 37.0);
 
     this.registerAnalyticLightCandidates([
       { x: pTea.x, y: pTea.y, z: pTea.z, colorRgb: [0.22, 1.18, 0.62], intensity: 8.5, rangeM: 18, reflectInPuddles: true },
       { x: p77.x, y: p77.y, z: p77.z, colorRgb: [1.35, 0.72, 0.24], intensity: 10.5, rangeM: 20, reflectInPuddles: true },
-      { x: pLock.x, y: pLock.y, z: pLock.z, colorRgb: [1.45, 0.56, 0.14], intensity: 10.5, rangeM: 20, reflectInPuddles: true },
+      { x: pLock.x, y: pLock.y, z: pLock.z, colorRgb: [1.38, 0.56, 0.16], intensity: 6.8, rangeM: 18, reflectInPuddles: true },
       withOncomingCar
         ? { x: pOnc.x, y: pOnc.y, z: pOnc.z, colorRgb: [1.55, 1.25, 0.78], intensity: 11.5, rangeM: 24, reflectInPuddles: true }
         : { x: pLantern.x, y: pLantern.y, z: pLantern.z, colorRgb: [1.48, 0.20, 0.10], intensity: 9.5, rangeM: 18, reflectInPuddles: true },
@@ -2702,7 +2704,7 @@ export class M14AaAtmosphereController {
     apronPad.receiveShadows = true;
     apronPad.parent = root;
 
-    // 2. Illuminated `好鄰居智取店` Orange Parcel-Locker Canopy & Bright Self-Lit Signbox (P0-7)!
+    // 2. Illuminated `好鄰居智取店` Orange Parcel-Locker Canopy & Single Crisp Backlit Fascia Signbox (M15.3 P0-7: no duplicate stacked rooftop sign!)
     let orangeCanopyMat = this.scene.getMaterialByName("m14_goodNeighborOrangeCanopyMat") as StandardMaterial | null;
     if (!orangeCanopyMat) {
       orangeCanopyMat = new StandardMaterial("m14_goodNeighborOrangeCanopyMat", this.scene);
@@ -2716,43 +2718,19 @@ export class M14AaAtmosphereController {
     canopyFascia.material = orangeCanopyMat;
     canopyFascia.parent = root;
 
-    const lockerSign = this.createAtlasPlane("m14_beat5_signGoodNeighbor", 3.3, 1.28, [514, 172, 768, 310], 1.42, root);
-    lockerSign.position.copyFrom(toW(-9.65, 3.76, 15.65));
+    const lockerSign = this.createAtlasPlane("m14_beat5_signGoodNeighbor", 4.1, 1.44, [514, 172, 768, 310], 1.46, root);
+    lockerSign.position.copyFrom(toW(-9.60, 3.88, 15.55));
     lockerSign.rotation.y = bayYawRad + 0.28;
-
-    // M15 S10 Carbon: Boost emissive fill on upper `好鄰居智取店` rooftop lettering (oversized backlit rooftop signbox + warm fill bar)
-    let rooftopSignMat = this.scene.getMaterialByName("m14_gnRooftopFillMat") as PBRMaterial | null;
-    if (!rooftopSignMat) {
-      rooftopSignMat = new PBRMaterial("m14_gnRooftopFillMat", this.scene);
-      rooftopSignMat.unlit = true;
-      rooftopSignMat.albedoTexture = this.ensureM14SignageAtlas();
-      rooftopSignMat.albedoColor = new Color3(1.86, 1.82, 1.72);
-      rooftopSignMat.backFaceCulling = false;
+    // Boost single fascia signbox emissive slightly so 好鄰居智取店 · 24H 無人包裹櫃 reads brightly at night
+    let gnBrightMat = this.scene.getMaterialByName("m14_gnSingleFasciaBrightMat") as PBRMaterial | null;
+    if (!gnBrightMat) {
+      gnBrightMat = new PBRMaterial("m14_gnSingleFasciaBrightMat", this.scene);
+      gnBrightMat.unlit = true;
+      gnBrightMat.albedoTexture = this.ensureM14SignageAtlas();
+      gnBrightMat.albedoColor = new Color3(2.25, 2.20, 2.08);
+      gnBrightMat.backFaceCulling = false;
     }
-    const rooftopSign = MeshBuilder.CreatePlane("m14_beat5_rooftopSignGoodNeighbor", { width: 4.7, height: 1.58, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
-    {
-      const uvR = rooftopSign.getVerticesData("uv");
-      if (uvR) {
-        const u0 = 514 / 1024, u1 = 768 / 1024;
-        const vTop = 1 - 172 / 512, vBot = 1 - 310 / 512;
-        for (let i = 0; i < uvR.length; i += 2) {
-          uvR[i] = u0 + uvR[i]! * (u1 - u0);
-          uvR[i + 1] = vBot + uvR[i + 1]! * (vTop - vBot);
-        }
-        rooftopSign.setVerticesData("uv", uvR);
-      }
-    }
-    rooftopSign.material = rooftopSignMat;
-    rooftopSign.position.copyFrom(toW(-9.7, 5.42, 15.15));
-    rooftopSign.rotation.y = bayYawRad + 0.28;
-    rooftopSign.parent = root;
-    rooftopSign.isPickable = false;
-    const rooftopFillBar = MeshBuilder.CreateBox("m14_beat5_rooftopFillBar", { width: 4.95, height: 0.18, depth: 0.14 }, this.scene);
-    rooftopFillBar.position.copyFrom(toW(-9.7, 6.34, 15.06));
-    rooftopFillBar.rotation.y = bayYawRad + 0.28;
-    rooftopFillBar.material = orangeCanopyMat;
-    rooftopFillBar.parent = root;
-    rooftopFillBar.isPickable = false;
+    lockerSign.material = gnBrightMat;
 
     // Ensure all 3 RTT mirrors include the floodlit dock apron, dock shutter & yellow/black dock bumpers (<= 22 draws!)
     for (const rttName of ["m4_leftMirrorRtt", "m4_rightMirrorRtt", "m4_curbMirrorRtt"]) {
@@ -2817,10 +2795,14 @@ export class M14AaAtmosphereController {
 
         void main(void) {
           // Exact smooth Jinlun coastal viaduct curve shoreline contour (zero straight rectangular edges!)
-          float u = clamp((vWorldPos.z - uAnchorPos.z) / 225.0, -0.85, 0.85);
+          float dzAnch = vWorldPos.z - uAnchorPos.z;
+          float u = clamp(dzAnch / 225.0, -0.85, 0.85);
           float curveX = uAnchorPos.x - sin(u * 3.14159 * 0.9) * 28.0 + u * u * 18.0;
           float warp = (jlFbm(vWorldPos.xz * 0.045) - 0.5) * 6.5;
-          float shoreX = curveX + 9.5 + warp;
+          // M15.3 P0-8: Beyond the north Jinlun headland (dzAnch > 118 m), curve shoreX smoothly westward
+          // so the unified Fresnel Pacific shader covers BOTH the distant left bay and right Pacific horizon with ZERO cyan/cobalt seam!
+          float bayOpen = smoothstep(116.0, 210.0, dzAnch);
+          float shoreX = curveX + 9.5 + warp - bayOpen * 720.0;
           float seaDist = vWorldPos.x - shoreX;
           if (seaDist < -2.5) discard;
 
@@ -2908,8 +2890,8 @@ export class M14AaAtmosphereController {
       oceanSurfMat!.setFloat("uTimeSec", this.director.lastFrame.timeSec);
     });
 
-    const seaPlane = MeshBuilder.CreateGround("m14_jl_fresnelPacificPlane", { width: 1550, height: 1900, subdivisions: 4 }, this.scene);
-    seaPlane.position.set(ax + 740, ay + 0.22, az + 50);
+    const seaPlane = MeshBuilder.CreateGround("m14_jl_fresnelPacificPlane", { width: 2900, height: 2900, subdivisions: 4 }, this.scene);
+    seaPlane.position.set(ax + 680, ay + 0.22, az + 320);
     seaPlane.material = oceanSurfMat;
     seaPlane.isPickable = false;
     seaPlane.parent = root;

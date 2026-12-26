@@ -1031,43 +1031,68 @@ export class M4CockpitLandmarkAtlas {
     this.m15SettlementPinned = pinned;
   }
 
-  /** M15.2: Paint `準時送達 / 冷鏈完好 / COD 結算零誤差` settlement readout directly onto the 3D cab MFD + GPS atlas tiles. */
-  paintM15SettlementReadout(summaryZh: string, lines: readonly string[]): void {
+  /** M15.3 P0-7: Paint backlit analog speedo (0 km/h) & tach (IDLE) inside the 3D chrome rings +
+   *  strictly unclipped central rectangular MFD settlement + full 5-stop card on 花東配送 GPS tablet! */
+  paintM15SettlementReadout(_summaryZh: string, _lines: readonly string[]): void {
     this.m15SettlementPinned = true;
     const ctx = this.texture.getContext() as CanvasRenderingContext2D;
-    // MFD cluster tile 512x256 at (0,0)
+    // 1. MFD cluster tile 512x256 at (0,0) — preserve crisp analog speedo & tach dials inside left/right chrome rings!
     ctx.save();
     ctx.translate(0, 0);
-    const g0 = ctx.createLinearGradient(0, 0, 512, 256);
-    g0.addColorStop(0, "#07131C");
-    g0.addColorStop(1, "#0C2028");
-    ctx.fillStyle = g0;
+    ctx.fillStyle = "#08121B";
     ctx.fillRect(0, 0, 512, 256);
-    ctx.strokeStyle = "#22D3EE";
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#334155";
+    ctx.lineWidth = 8;
     ctx.strokeRect(6, 6, 500, 244);
+
+    // Top header cleanly above the two 3D chrome bezel rings
     ctx.textAlign = "center";
-    // Layout avoids the two 3D chrome gauge bezel rings (left x 57..177, right x 317..437, y 53..173):
-    // top band (y < 46) + narrow centre column (x 180..332) + bottom band (y > 180).
+    ctx.fillStyle = "#22C55E";
+    ctx.font = "bold 20px sans-serif";
+    ctx.fillText("<", 104, 38);
+    ctx.fillText(">", 408, 38);
     ctx.fillStyle = "#FDE047";
-    ctx.font = "bold 27px sans-serif";
-    ctx.fillText("東榮貨運 · 花東配送 MFD", 256, 36);
-    ctx.fillStyle = "#A7F3D0";
-    ctx.font = "bold 25px sans-serif";
-    ctx.fillText("準時送達", 256, 86);
-    ctx.fillText("冷鏈完好", 256, 120);
-    ctx.fillStyle = "#FCA5A5";
-    ctx.font = "bold 19px sans-serif";
-    ctx.fillText("COD 結算", 256, 148);
-    ctx.fillText("零誤差", 256, 170);
+    ctx.font = "bold 17px sans-serif";
+    ctx.fillText("東榮貨運 · 花東班次結算", 256, 36);
+
+    // Crisp backlit analog speedometer (0 km/h) & tachometer (750 RPM / IDLE) seated inside the 3D chrome rings!
+    paintDial(ctx, 130, 144, 78, "0 km/h", "km/h", 135, "#38BDF8");
+    paintDial(ctx, 382, 144, 78, "IDLE 750", "RPM", 135 + (750 / 6000) * 240, "#F97316");
+
+    // Central rectangular MFD window strictly inside x=[212..300] (width=88px) — ZERO overlap with left/right chrome rings!
+    ctx.fillStyle = "#0D1D2B";
+    ctx.fillRect(212, 58, 88, 174);
+    ctx.strokeStyle = "#22D3EE";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(212, 58, 88, 174);
+
+    ctx.fillStyle = "#FBBF24";
+    ctx.font = "bold 18px monospace";
+    ctx.fillText("GEAR R", 256, 82);
     ctx.fillStyle = "#F8FAFC";
-    ctx.font = "bold 18px sans-serif";
-    ctx.fillText(lines[0] ?? "5/5 站 全數完成", 256, 204);
+    ctx.font = "bold 13px sans-serif";
+    ctx.fillText("5/5 站完成", 256, 110);
+    ctx.fillStyle = "#6EE7B7";
+    ctx.font = "bold 12.5px sans-serif";
+    ctx.fillText("準時 · 冷鏈", 256, 138);
+    ctx.fillStyle = "#FCA5A5";
+    ctx.font = "bold 12px sans-serif";
+    ctx.fillText("COD 零誤差", 256, 166);
+    ctx.strokeStyle = "#1E3A4C";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(222, 182);
+    ctx.lineTo(290, 182);
+    ctx.stroke();
     ctx.fillStyle = "#67E8F9";
-    ctx.font = "bold 18px sans-serif";
-    ctx.fillText(lines[3] ?? "", 256, 234);
+    ctx.font = "bold 14px monospace";
+    ctx.fillText("NT$4,240", 256, 206);
+    ctx.fillStyle = "#94A3B8";
+    ctx.font = "bold 10px sans-serif";
+    ctx.fillText("南迴王牌", 256, 224);
     ctx.restore();
-    // 花東配送 GPS tile 256x256 at (768,256)
+
+    // 2. Full readable 5-stop summary card on canted 花東配送 GPS tablet (256x256 at 768,256)
     ctx.save();
     ctx.translate(768, 256);
     const g1 = ctx.createLinearGradient(0, 0, 256, 256);
@@ -1078,23 +1103,28 @@ export class M4CockpitLandmarkAtlas {
     ctx.strokeStyle = "#34D399";
     ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, 248, 248);
+    ctx.fillStyle = "#0F2D3A";
+    ctx.fillRect(6, 6, 244, 46);
     ctx.textAlign = "center";
     ctx.fillStyle = "#FDE047";
-    ctx.font = "bold 27px sans-serif";
-    ctx.fillText("花東配送 GPS", 128, 42);
-    ctx.fillStyle = "#A7F3D0";
-    ctx.font = "bold 25px sans-serif";
-    ctx.fillText("準時送達", 128, 96);
-    ctx.fillText("冷鏈完好", 128, 132);
-    ctx.fillStyle = "#FCA5A5";
-    ctx.font = "bold 21px sans-serif";
-    ctx.fillText("COD 結算零誤差", 128, 172);
+    ctx.font = "bold 22px sans-serif";
+    ctx.fillText("花東配送 GPS · 結算", 128, 37);
     ctx.fillStyle = "#F8FAFC";
-    ctx.font = "bold 18px sans-serif";
-    ctx.fillText("5/5 站 · 南迴王牌", 128, 212);
+    ctx.font = "bold 20px sans-serif";
+    ctx.fillText("5/5 站 全數完成", 128, 82);
+    ctx.fillStyle = "#A7F3D0";
+    ctx.font = "bold 19px sans-serif";
+    ctx.fillText("準時送達 · 100%", 128, 114);
+    ctx.fillText("冷鏈完好 -18.0°C", 128, 144);
+    ctx.fillStyle = "#FCA5A5";
+    ctx.font = "bold 19px sans-serif";
+    ctx.fillText("COD 結算零誤差", 128, 178);
+    ctx.fillStyle = "#CBD5E1";
+    ctx.font = "bold 15px sans-serif";
+    ctx.fillText("茶行/智取/郵務/漁港/營業所", 128, 208);
     ctx.fillStyle = "#67E8F9";
-    ctx.font = "bold 16px sans-serif";
-    ctx.fillText("實領 NT$ 4,240", 128, 240);
+    ctx.font = "bold 20px monospace";
+    ctx.fillText("實領 NT$ 4,240", 128, 238);
     ctx.restore();
     this.texture.update(true);
   }

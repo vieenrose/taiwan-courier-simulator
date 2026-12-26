@@ -1352,11 +1352,15 @@ export class M4CockpitRig {
                 const dz = Math.max(b.minimumWorld.z - camP.z, 0, camP.z - b.maximumWorld.z);
                 const d = Math.hypot(dx, dz);
                 if (d > 240) continue;
-                // Prioritize grounded pier/warehouse/viaduct/parapet/water geometry for rich 50-60% horizon framing.
+                // Prioritize grounded pier/warehouse/viaduct/parapet/water geometry — AND in AA mode,
+                // prioritize active 騎樓 town streetscape & M15 thin-instanced scooters/traffic so S2 mirrors reflect the real street & curb scooters!
+                const isAaStreetOrTraffic =
+                  IS_AA_MODE &&
+                  /m13_career_qilou|career_qilou_town|m13_town_|m15ti_scooter|m15_daizhuan/i.test(m.name);
                 const isPrimaryZone = /m11_dw_(pierDeck|curbRing|seawall|harborWater|pierGlb|depotGlb|tetrapods)|m11_jl_(asphaltDeck|boxGirder|coastalMountain|coastalHeadland|laneMarks|jointsAndRails)/i.test(m.name);
                 const isZoneArch = /m11_|wp3_|dawu|harbor|pier|warehouse|bollard|shore|viaduct|parapet|asphalt|apron|water|pacific|mountain|headland/i.test(m.name);
                 const isGround = /asphalt|apron|pierDeck|water|pacific|mountain|headland|beach|terrain/i.test(m.name);
-                const priority = isPrimaryZone ? 0 : isZoneArch ? (isGround ? 1 : 2) : 3;
+                const priority = isAaStreetOrTraffic ? -1 : isPrimaryZone ? 0 : isZoneArch ? (isGround ? 1 : 2) : 3;
                 items.push({ m, d, priority });
               }
               items.sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.d - b.d));
@@ -1402,6 +1406,27 @@ export class M4CockpitRig {
             this.mirrorRtt.renderList = enriched;
             this.mirrorRtt.clearColor.set(mClrR, mClrG, mClrB, 1);
             effectiveAaList = enriched;
+          } else if (IS_AA_MODE && useLiveMirrorNow && leftHasLiveWorldMeshes && effectiveAaList) {
+            // M15.3 P0-1: When the AA Qilou town streetscape is active, ensure right/curb mirrors also include
+            // the right-side 騎樓 shophouse meshes, town road deck & thin-instanced yielding scooters (<= 22 draws!).
+            const qilouActive = Boolean(this.scene.getTransformNodeByName("m13_streetscape_career_qilou_town")?.isEnabled());
+            if (qilouActive) {
+              const qList: AbstractMesh[] = [];
+              const seenQ = new Set<AbstractMesh>();
+              for (const sm of this.scene.meshes) {
+                if (qList.length >= 22) break;
+                if (!sm.isEnabled() || !sm.isVisible || sm.getTotalVertices() === 0 || seenQ.has(sm)) continue;
+                if (/m13_career_qilou_roadDeck|m13_town_edge|m13_town_cl_|career_qilou_town.*(qilou_arcade_bay|storefront_|fudeci_)|m15ti_scooter_/i.test(sm.name)) {
+                  qList.push(sm);
+                  seenQ.add(sm);
+                }
+              }
+              if (qList.length >= 3) {
+                this.mirrorRtt.renderList = qList;
+                effectiveAaList = qList;
+              }
+            }
+            if (m14Frame) this.mirrorRtt.clearColor.set(mClrR, mClrG, mClrB, 1);
           } else if (m14Frame) {
             this.mirrorRtt.clearColor.set(mClrR, mClrG, mClrB, 1);
           }

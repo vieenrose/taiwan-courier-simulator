@@ -631,6 +631,9 @@ async function main() {
         ]) {
           s.getTransformNodeByName(nm)?.setEnabled(false);
         }
+        const scNode = s.getTransformNodeByName('m13_streetscape_taimali_post_scooters');
+        if (scNode) scNode.setEnabled(true);
+        for (const nm of ['m13_tm_sc1AO', 'm13_tm_sc2AO']) s.getMeshByName(nm)?.setEnabled(true);
         s.getMeshByName('m13SkyDome')?.setEnabled(true);
         for (const m of s.meshes) {
           if (/^m11_tm_/.test(m.name) && m.name !== 'm11_tm_curbRing') m.setEnabled(true);
@@ -679,7 +682,8 @@ async function main() {
 
     // -----------------------------------------------------------------------
     // STILL 1: m15-aa-01-depot-morning-loadout-1p.jpg
-    // 06:15 PACIFIC_DAWN 1P on-foot depot open bay load-out: parcel cages + diegetic handheld manifest scanner.
+    // 06:15 PACIFIC_DAWN 1P on-foot 東榮貨運 carrier loading-bay apron/canopy load-out (clear of 太麻里平交道 tracks!):
+    // galvanized-steel parcel roll cages + ruggedized handheld manifest PDA.
     // -----------------------------------------------------------------------
     await captureCareerStill('m15-aa-01-depot-morning-loadout-1p.jpg', async () => {
       const t = window.__tts;
@@ -687,17 +691,28 @@ async function main() {
       c.setFleetTier('TIER_2A_BOX_3T5');
       t.m14Aa.setRegime('PACIFIC_DAWN', { todHoursOverride: 6 + 15 / 60, wiperOverride: 'OFF', wetnessOverride: 0.12, rainOverride: 0 });
       const anc = c.m11.stageZone('taimali');
-      const yaw = anc.yaw;
-      const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
-      await t.m13Aa.stageTaimaliPostYard(anc.x, anc.y + 0.16, anc.z, yaw);
+      const baseYaw = anc.yaw;
+      const bfx = Math.sin(baseYaw), bfz = Math.cos(baseYaw), brx = Math.cos(baseYaw), brz = -Math.sin(baseYaw);
+      await t.m13Aa.stageTaimaliPostYard(anc.x, anc.y + 0.16, anc.z, baseYaw);
       t.scene.getTransformNodeByName('m13_tm_postYardRoot')?.setEnabled(true);
-      const vx = anc.x + fx * 2.0 - rx * 2.2;
-      const vz = anc.z + fz * 2.0 - rz * 2.2;
+      // Hide competing rooftop carrier sign, railway crossing clutter, and post-yard parked scooters intersecting T2A's bay
+      for (const m of t.scene.meshes) {
+        if (/^m11_tm_(signLynx|signTa9|shieldPost|crossing|rail|ballast|seaRail|signCross)/i.test(m.name)) {
+          m.setEnabled(false);
+        }
+      }
+      t.scene.getTransformNodeByName('m13_streetscape_taimali_post_scooters')?.setEnabled(false);
+      t.scene.getMeshByName('m13_tm_sc1AO')?.setEnabled(false);
+      t.scene.getMeshByName('m13_tm_sc2AO')?.setEnabled(false);
+      // Back T2A neatly into the depot loading bay facing OUT toward -Z (rear cargo doors face +Z into bay canopy, 100% away from east railway tracks!)
+      const truckYaw = baseYaw + Math.PI;
+      const vx = anc.x - brx * 6.8 + bfx * 1.4;
+      const vz = anc.z - brz * 6.8 + bfz * 1.4;
       const vy = anc.y + 0.16;
-      t.truck.physics.setPose(vx, vz, yaw, () => vy, true);
-      t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = yaw;
+      t.truck.physics.setPose(vx, vz, truckYaw, () => vy, true);
+      t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = truckYaw;
       t.truck.tractorRoot.position.set(vx, vy, vz);
-      t.truck.tractorRoot.rotation.set(0, yaw, 0);
+      t.truck.tractorRoot.rotation.set(0, truckYaw, 0);
       t.truck.speed = 0;
       t.setCamera('chase');
       c.m4.setPerspective('chase_3p');
@@ -711,8 +726,8 @@ async function main() {
 
     // -----------------------------------------------------------------------
     // STILL 2: m15-aa-02-qilou-daizhuan-scooter-box-1p.jpg
-    // 08:30 Morning 1P cab at 台9線 intersection: 4 scooters queued orthogonally inside painted white 機車待轉區 box
-    // ahead + yielding curb scooter in Right/Curb RTT mirrors.
+    // 08:30 Morning 1P cab at open 台9線 騎樓 intersection: 4 scooters queued orthogonally (facing LEFT) inside painted
+    // white 機車待轉區 box ahead + yielding curb scooters in Right/Curb RTT mirrors (zero left concrete wall!).
     // -----------------------------------------------------------------------
     await captureCareerStill('m15-aa-02-qilou-daizhuan-scooter-box-1p.jpg', async () => {
       const t = window.__tts;
@@ -724,8 +739,12 @@ async function main() {
       const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
       await t.m13Aa.stageTownStreetscape(anc.x, anc.y + 0.10, anc.z, yaw);
       t.scene.getTransformNodeByName('m13_streetscape_career_qilou_town')?.setEnabled(true);
-      const vx = anc.x + fx * 12.0 + rx * 0.35;
-      const vz = anc.z + fz * 12.0 + rz * 0.35;
+      // Hide Taimali off-street depot buildings while inside the open 騎樓 avenue
+      for (const m of t.scene.meshes) {
+        if (/^m11_tm_(post|lynx|signPost|signLynx|signTa9|shieldPost)/i.test(m.name)) m.setEnabled(false);
+      }
+      const vx = anc.x + fx * 22.0 + rx * 0.45;
+      const vz = anc.z + fz * 22.0 + rz * 0.45;
       const vy = anc.y + 0.16;
       t.truck.physics.setPose(vx, vz, yaw, () => vy, true);
       t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = yaw;
@@ -746,15 +765,15 @@ async function main() {
       });
       c.m11.setDriveTelemetryOverride(24);
       t.resetLook();
-      t.m15Aa.stageStill(2, { groundY: anc.y + 0.14, boxFwd: 11.5, boxRight: 2.2 });
+      t.m15Aa.stageStill(2, { groundY: anc.y + 0.14, boxFwd: 10.6, boxRight: 2.15 });
       await c.m11.waitForArchGlbs(25000);
     });
     const dayCabMirrors = await auditTripleMirrors();
 
     // -----------------------------------------------------------------------
     // STILL 3: m15-aa-03-coastal-tai9-platoon-vista-3p.jpg
-    // 12:20 CLEAR_NOON 3P Pacific coastal vista: thin-instanced scooter & sedan platoon behind 3.5T box truck +
-    // smoothed riprap & Perlin-warped turquoise/cobalt surf.
+    // 12:20 CLEAR_NOON 3P Pacific coastal vista: naturally spaced thin-instanced scooter & T1 platoon along right travel lane
+    // & shoulder behind 3.5T box truck + unified Pacific cobalt/turquoise Fresnel ocean (zero cyan seam!).
     // -----------------------------------------------------------------------
     await captureCareerStill('m15-aa-03-coastal-tai9-platoon-vista-3p.jpg', async () => {
       const t = window.__tts;
@@ -783,13 +802,14 @@ async function main() {
       t.truck.tractorRoot.rotation.set(0, yaw, 0);
       t.truck.speed = 0;
       const hp = window.__m15Helpers.viaductPoint;
+      // M15.3 P0-1: Naturally spaced coastal platoon along right travel lane (right~0.4) & scooter shoulder (right~2.2..2.6)
       const worldTraffic = [
-        { kind: 1, ...hp(anc, vy, 140.6, 2.5), speedMps: 8.5, desiredSpeedMps: 9.5, tint: [0.86, 0.88, 0.92] },
-        { kind: 1, ...hp(anc, vy, 142.4, 2.15), speedMps: 8.2, desiredSpeedMps: 9.5, tint: [0.24, 0.27, 0.31] },
-        { kind: 2, ...hp(anc, vy, 144.0, 0.4), speedMps: 9.5, desiredSpeedMps: 10.5, tint: [0.72, 0.75, 0.79] },
-        { kind: 1, ...hp(anc, vy, 145.6, 2.65), speedMps: 8.6, desiredSpeedMps: 9.5, tint: [0.50, 0.14, 0.20] },
-        { kind: 1, ...hp(anc, vy, 158.5, 2.6), speedMps: 8.9, desiredSpeedMps: 9.5, tint: [0.16, 0.30, 0.48] },
-        { kind: 2, ...hp(anc, vy, 164.5, 0.4), speedMps: 9.8, desiredSpeedMps: 10.5, tint: [0.84, 0.86, 0.9] },
+        { kind: 1, ...hp(anc, vy, 136.5, 2.35), speedMps: 8.6, desiredSpeedMps: 9.5, tint: [0.86, 0.88, 0.92] },
+        { kind: 2, ...hp(anc, vy, 140.5, 0.45), speedMps: 9.6, desiredSpeedMps: 10.5, tint: [0.28, 0.52, 0.84] },
+        { kind: 1, ...hp(anc, vy, 143.2, 2.55), speedMps: 8.4, desiredSpeedMps: 9.5, tint: [0.24, 0.27, 0.31] },
+        { kind: 1, ...hp(anc, vy, 147.8, 2.40), speedMps: 8.8, desiredSpeedMps: 9.5, tint: [0.56, 0.14, 0.20] },
+        { kind: 1, ...hp(anc, vy, 159.5, 2.50), speedMps: 9.0, desiredSpeedMps: 9.5, tint: [0.16, 0.32, 0.52] },
+        { kind: 2, ...hp(anc, vy, 166.0, 0.40), speedMps: 9.8, desiredSpeedMps: 10.5, tint: [0.76, 0.79, 0.83] },
       ];
       t.m15Aa.stageStill(3, { groundY: vy, worldTraffic });
       t.setCamOverride(
@@ -806,8 +826,8 @@ async function main() {
 
     // -----------------------------------------------------------------------
     // STILL 4: m15-aa-04-toutian-tea-shop-doorstep-1p.jpg
-    // 14:10 Afternoon 1P on-foot: hazard-lit truck curbside outside 東台茶行 brick 騎樓,
-    // carrying 3D 鹿野紅烏龍禮盒 parcel box toward shopfront.
+    // 14:10 Afternoon 1P on-foot: hazard-lit truck curbside outside 東台茶行 brick 騎樓 (clear of highway gantry!),
+    // carrying beveled 3D 鹿野紅烏龍禮盒 parcel box toward shopfront.
     // -----------------------------------------------------------------------
     await captureCareerStill('m15-aa-04-toutian-tea-shop-doorstep-1p.jpg', async () => {
       const t = window.__tts;
@@ -819,6 +839,10 @@ async function main() {
       const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
       await t.m13Aa.stageTownStreetscape(anc.x, anc.y + 0.10, anc.z, yaw);
       t.scene.getTransformNodeByName('m13_streetscape_career_qilou_town')?.setEnabled(true);
+      // M15.3 P0-6: Clear the Taimali highway gantry so ZERO gantry intersects the 騎樓 building roof!
+      for (const m of t.scene.meshes) {
+        if (/^m11_tm_(signTa9|shieldPost|shFootAO)/i.test(m.name)) m.setEnabled(false);
+      }
       const sT = 10.0;
       const vx = anc.x + fx * sT + rx * 2.3;
       const vz = anc.z + fz * sT + rz * 2.3;
@@ -1037,7 +1061,9 @@ async function main() {
       const anc = c.m11.stageZone('dawu');
       const yaw = 0.30;
       const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
-      const vx = anc.x + 5.8, vz = anc.z - 14.5, vy = anc.y + 0.16;
+      // M15.3 P0-5: Pull T2B comfortably forward onto the wide Dawu Harbor concrete apron so the pallet,
+      // FROSTLINK totes, hand-truck & stand sit squarely on solid pier concrete away from the water-edge curb!
+      const vx = anc.x + 6.9, vz = anc.z - 10.4, vy = anc.y + 0.16;
       t.truck.physics.setPose(vx, vz, yaw, () => vy, true);
       t.truck.x = vx; t.truck.y = vy; t.truck.z = vz; t.truck.yaw = yaw;
       t.truck.tractorRoot.position.set(vx, vy, vz);
@@ -1049,13 +1075,13 @@ async function main() {
       c.m4.setAaShowcaseOverride(null);
       t.m15Aa.stageStill(9, { groundY: vy - 0.01 });
       t.setCamOverride(
-        vx - fx * 8.8 + rx * 4.6,
-        vy + 2.25,
-        vz - fz * 8.8 + rz * 4.6,
-        vx - fx * 1.6 + rx * 0.35,
-        vy + 1.35,
-        vz - fz * 1.6 + rz * 0.35,
-        0.80,
+        vx - fx * 9.8 + rx * 5.0,
+        vy + 2.20,
+        vz - fz * 9.8 + rz * 5.0,
+        vx - fx * 1.4 + rx * 0.45,
+        vy + 1.50,
+        vz - fz * 1.4 + rz * 0.45,
+        0.82,
       );
       await c.m11.waitForArchGlbs(25000);
     });
