@@ -200,6 +200,8 @@ interface ScooterRig {
   readonly brakeLeverL: TransformNode | null;
   readonly brakeLeverR: TransformNode | null;
   readonly topBoxLidHinge: TransformNode | null;
+  readonly topBoxLidShells: Mesh[];
+  readonly atlasMat: PBRMaterial | null;
   readonly dashMat: PBRMaterial;
   readonly dashTex: DynamicTexture;
   readonly mirrorMatL: PBRMaterial;
@@ -401,6 +403,12 @@ export class M16ScooterAndPbrRuntime {
   private mirrorListsSet = false;
   private mirrorObsAttached = false;
   private stageStillId: number | null = null;
+  private ambientCullRestore: { mesh: Mesh; index: number; matrix: Matrix }[] = [];
+  private harborWaterBase: Record<string, unknown> | null = null;
+  private roadMatBase: Record<string, unknown> | null = null;
+  private fogDensityBase: number | null = null;
+  private s4OceanShaderMat: ShaderMaterial | null = null;
+  private s4OceanPrevMat: Material | null = null;
   private m16BackdropPlaneCount = 0;
   private pbrOverlayCount = 0;
   private scooterShown = false;
@@ -587,6 +595,286 @@ export class M16ScooterAndPbrRuntime {
     return this.depotConcreteMat;
   }
 
+  // -------------------------------------------------------------------------
+  // M16.3 Surgical Polish helpers (EPE foil lid, ambient culls, coastal shading)
+  // -------------------------------------------------------------------------
+  private getEpeFoilMaterial(): PBRMaterial {
+    const existing = this.scene.getMaterialByName("m16_epeFoilMat");
+    if (existing instanceof PBRMaterial) return existing;
+    const mat = new PBRMaterial("m16_epeFoilMat", this.scene);
+    mat.albedoColor = Color3.FromHexString("#EEF4F7").toLinearSpace();
+    mat.metallic = 0.55;
+    mat.roughness = 0.25;
+    mat.environmentIntensity = 1.45;
+    mat.emissiveColor = new Color3(0.30, 0.32, 0.36);
+    mat.backFaceCulling = false;
+    mat.twoSidedLighting = true;
+    const bumpTex = makeCanvasTexture(this.scene, "m16_epeFoilBumpTex", 256, 256, (ctx, w, h) => {
+      const img = ctx.createImageData(w, h);
+      for (let y = 0; y < h; y += 1) {
+        for (let x = 0; x < w; x += 1) {
+          const nx = Math.sin((x / w) * Math.PI * 2 * 10) * 0.42 + Math.sin((y / h) * Math.PI * 2 * 16) * 0.16;
+          const ny = Math.cos((y / h) * Math.PI * 2 * 10) * 0.42 + Math.cos((x / w) * Math.PI * 2 * 16) * 0.16;
+          const nz = 1.0;
+          const il = 1 / Math.hypot(nx, ny, nz);
+          const k = (y * w + x) * 4;
+          img.data[k] = Math.round((nx * il * 0.5 + 0.5) * 255);
+          img.data[k + 1] = Math.round((ny * il * 0.5 + 0.5) * 255);
+          img.data[k + 2] = Math.round((nz * il * 0.5 + 0.5) * 255);
+          img.data[k + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    });
+    bumpTex.gammaSpace = false;
+    bumpTex.wrapU = Texture.WRAP_ADDRESSMODE;
+    bumpTex.wrapV = Texture.WRAP_ADDRESSMODE;
+    this.m16OwnedTextures.push(bumpTex);
+    mat.bumpTexture = bumpTex;
+    mat.bumpTexture.level = 0.55;
+    this.m16OwnedMaterials.push(mat);
+    return mat;
+  }
+
+  private setTopBoxLidAngle(deg: number): void {
+    const rig = this.scooterRig;
+    if (!rig || !rig.topBoxLidHinge) return;
+    // glTF loader attaches a rotationQuaternion to imported nodes; rotation.x is ignored while a
+    // quaternion is present, so clear it before driving the hinge Euler angle.
+    rig.topBoxLidHinge.rotationQuaternion = null;
+    rig.topBoxLidHinge.rotation.x = deg * DEG_TO_RAD;
+    // Pure glTF TransformNode parents are not rendered themselves: force world-matrix propagation so the
+    // 92 deg open pose actually swings the lid upright instead of staying collapsed on the box rim.
+    rig.topBoxLidHinge.computeWorldMatrix(true);
+    const open = deg > 25;
+    const foil = open ? this.getEpeFoilMaterial() : null;
+    for (const shell of rig.topBoxLidShells) {
+      const target = open ? foil : rig.atlasMat;
+      if (target && shell.material !== target) shell.material = target;
+      shell.computeWorldMatrix(true);
+    }
+    for (const cm of rig.topBoxLidHinge.getChildMeshes(false)) cm.computeWorldMatrix(true);
+  }
+
+  private restoreAmbientCulls(): void {
+    if (this.ambientCullRestore.length === 0) return;
+    const touched = new Set<Mesh>();
+    for (const item of this.ambientCullRestore) {
+      if (item.mesh && !(item.mesh as unknown as { isDisposed?: () => boolean }).isDisposed?.()) {
+        item.mesh.thinInstanceSetMatrixAt(item.index, item.matrix, false);
+        touched.add(item.mesh);
+      }
+    }
+    for (const mesh of touched) {
+      mesh.thinInstanceBufferUpdated("matrix");
+      mesh.thinInstanceRefreshBoundingInfo(false);
+    }
+    this.ambientCullRestore = [];
+  }
+
+  private cullThinInstancesInBox(nameRe: RegExp, cx: number, cz: number, halfX: number, halfZ: number): number {
+    let culled = 0;
+    for (const m of this.scene.meshes) {
+      if (!(m instanceof Mesh) || !m.isEnabled() || m.thinInstanceCount <= 0 || !nameRe.test(m.name)) continue;
+      const mats = m.thinInstanceGetWorldMatrices();
+      if (!mats || mats.length === 0) continue;
+      const parentWorld = m.computeWorldMatrix(true);
+      let touched = false;
+      for (let i = 0; i < mats.length; i += 1) {
+        const t = mats[i]!;
+        const wt = t.multiply(parentWorld);
+        const tx = wt.m[12]!;
+        const tz = wt.m[14]!;
+        if (Math.abs(tx - cx) <= halfX && Math.abs(tz - cz) <= halfZ) {
+          this.ambientCullRestore.push({ mesh: m, index: i, matrix: t.clone() });
+          m.thinInstanceSetMatrixAt(i, Matrix.Scaling(0.00001, 0.00001, 0.00001), false);
+          touched = true;
+          culled += 1;
+        }
+      }
+      if (touched) {
+        m.thinInstanceBufferUpdated("matrix");
+        m.thinInstanceRefreshBoundingInfo(false);
+      }
+    }
+    return culled;
+  }
+
+  private setAmbientScooterTrafficEnabled(enabled: boolean): void {
+    const trafficRoot = this.scene.getTransformNodeByName("m15_trafficRoot");
+    if (trafficRoot) trafficRoot.setEnabled(enabled);
+    for (const m of this.scene.meshes) {
+      if (/^m15ti_scooter_|^aiScooterRiders$|^aiBody_scooter$|^aiTrim_scooter$/i.test(m.name)) {
+        m.setEnabled(enabled);
+      }
+    }
+  }
+
+  private applyCoastalEnhancements(enable: boolean): void {
+    // S4/S5 Pacific Ocean: replace the flat cyan harbor plane with a Fresnel + wave-shaded shader
+    // (subtle deep-cobalt / turquoise swell bands + grazing crest highlights; ridge silhouettes intact).
+    if (enable) {
+      const pacific = this.scene.getMeshByName("m11_tm_pacificWater");
+      if (pacific instanceof Mesh && !this.s4OceanPrevMat) {
+        if (!this.s4OceanShaderMat) {
+        if (!Effect.ShadersStore["m16S4PacificVertexShader"]) {
+          Effect.ShadersStore["m16S4PacificVertexShader"] = `precision highp float;
+attribute vec3 position;
+uniform mat4 world;
+uniform mat4 worldViewProjection;
+varying vec3 vWorldPos;
+void main() {
+  vec4 wp = world * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  gl_Position = worldViewProjection * vec4(position, 1.0);
+}`;
+          Effect.ShadersStore["m16S4PacificFragmentShader"] = `precision highp float;
+varying vec3 vWorldPos;
+uniform vec3 uCamPos;
+float p16Hash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
+float p16Noise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(p16Hash(i), p16Hash(i + vec2(1.0, 0.0)), u.x), mix(p16Hash(i + vec2(0.0, 1.0)), p16Hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float p16Fbm(vec2 p) { return p16Noise(p) * 0.55 + p16Noise(p * 2.07 + vec2(4.3, -1.7)) * 0.30 + p16Noise(p * 4.13 - vec2(2.1, 5.3)) * 0.15; }
+void main() {
+  vec2 wp = vWorldPos.xz;
+  float wA = p16Fbm(wp * 0.0016 + vec2(1.7, 4.2));
+  float wB = p16Fbm(wp * 0.010 + vec2(3.3, 1.4));
+  float wD = p16Fbm(wp * 0.032 - vec2(2.2, 4.8));
+  float wC = p16Noise(wp * 0.085 + vec2(wA * 3.0, wB * 2.5));
+  float swell = sin(wp.x * 0.05 + wp.y * 0.03 + wA * 4.5) * 0.5 + 0.5;
+  float bands = smoothstep(0.36, 0.72, wA * 0.22 + wB * 0.34 + wD * 0.22 + swell * 0.22);
+  vec3 deepC = vec3(0.003, 0.016, 0.052);
+  vec3 midC = vec3(0.010, 0.060, 0.130);
+  vec3 shallowC = vec3(0.024, 0.125, 0.215);
+  vec3 crestC = vec3(0.24, 0.40, 0.48);
+  vec3 col = mix(deepC, midC, smoothstep(0.16, 0.78, wA * 0.5 + wB * 0.5));
+  col = mix(col, shallowC, smoothstep(0.44, 0.90, wB * 0.6 + wD * 0.4) * 0.64);
+  col = mix(col, crestC, bands * 0.78 + smoothstep(0.62, 0.90, wC) * 0.20);
+  vec3 V = normalize(uCamPos - vWorldPos);
+  float fres = pow(1.0 - clamp(V.y, 0.0, 1.0), 3.4);
+  col = mix(col, vec3(0.080, 0.19, 0.32), clamp(fres * 0.38, 0.0, 0.32));
+  float dist = length(uCamPos.xz - wp);
+  col = mix(col, vec3(0.050, 0.135, 0.255), clamp(1.0 - exp(-dist * 0.00045), 0.0, 0.78));
+  gl_FragColor = vec4(col, 1.0);
+}`;
+        }
+        const oceanMat = new ShaderMaterial(
+          "m16S4PacificOceanMat",
+          this.scene,
+          { vertex: "m16S4Pacific", fragment: "m16S4Pacific" },
+          {
+            attributes: ["position"],
+            uniforms: ["world", "worldViewProjection", "uCamPos"],
+            needAlphaBlending: false,
+          },
+        );
+        oceanMat.backFaceCulling = false;
+        oceanMat.onBindObservable.add(() => {
+          const cp = this.scene.activeCamera?.globalPosition;
+          if (cp) oceanMat.setVector3("uCamPos", cp);
+        });
+        this.s4OceanShaderMat = oceanMat;
+        this.m16OwnedMaterials.push(oceanMat);
+        }
+        this.s4OceanPrevMat = pacific.material;
+      }
+      if (pacific instanceof Mesh && this.s4OceanShaderMat) {
+        pacific.material = this.s4OceanShaderMat;
+      }
+    } else if (this.s4OceanPrevMat) {
+      const pacific = this.scene.getMeshByName("m11_tm_pacificWater");
+      if (pacific instanceof Mesh) pacific.material = this.s4OceanPrevMat;
+      this.s4OceanPrevMat = null;
+    }
+    const water = this.scene.getMaterialByName("pbrV2_harborWaterFresnel");
+    if (water instanceof PBRMaterial) {
+      if (enable) {
+        if (!this.harborWaterBase) {
+          this.harborWaterBase = {
+            albedo: water.albedoColor.clone(),
+            metallic: water.metallic,
+            roughness: water.roughness,
+            env: water.environmentIntensity,
+            direct: water.directIntensity,
+            ccInt: water.clearCoat?.intensity ?? 0,
+            ccRough: water.clearCoat?.roughness ?? 0,
+            bumpLevel: water.bumpTexture?.level ?? 0,
+            ccBumpLevel: water.clearCoat?.bumpTexture?.level ?? 0,
+          };
+        }
+        water.albedoColor = new Color3(0.010, 0.046, 0.090);
+        water.metallic = 0.02;
+        water.roughness = 0.27;
+        water.environmentIntensity = 1.02;
+        water.directIntensity = 0.82;
+        if (water.clearCoat) {
+          water.clearCoat.intensity = 0.68;
+          water.clearCoat.roughness = 0.16;
+        }
+        if (water.bumpTexture) water.bumpTexture.level = 0.74;
+        if (water.clearCoat?.bumpTexture) water.clearCoat.bumpTexture.level = 0.52;
+      } else if (this.harborWaterBase) {
+        const b = this.harborWaterBase as {
+          albedo: Color3; metallic: number; roughness: number; env: number; direct: number;
+          ccInt: number; ccRough: number; bumpLevel: number; ccBumpLevel: number;
+        };
+        water.albedoColor = b.albedo.clone();
+        water.metallic = b.metallic;
+        water.roughness = b.roughness;
+        water.environmentIntensity = b.env;
+        water.directIntensity = b.direct;
+        if (water.clearCoat) {
+          water.clearCoat.intensity = b.ccInt;
+          water.clearCoat.roughness = b.ccRough;
+        }
+        if (water.bumpTexture) water.bumpTexture.level = b.bumpLevel;
+        if (water.clearCoat?.bumpTexture) water.clearCoat.bumpTexture.level = b.ccBumpLevel;
+        this.harborWaterBase = null;
+      }
+    }
+    const road = this.getPbrMaterial("pbr_tw_tai9_weathered_asphalt_2k");
+    if (road) {
+      if (enable) {
+        if (!this.roadMatBase) {
+          this.roadMatBase = {
+            albedo: road.albedoColor.clone(),
+            roughness: road.roughness,
+            metallic: road.metallic,
+            env: road.environmentIntensity,
+            direct: road.directIntensity,
+            ccEnabled: road.clearCoat?.isEnabled ?? false,
+          };
+        }
+        // Clamp noon grazing sun specular / fog washout on distant coastal road segments (S4/S5)
+        road.albedoColor = (this.roadMatBase as { albedo: Color3 }).albedo.scale(0.72);
+        road.roughness = 0.97;
+        road.metallic = 0.0;
+        road.environmentIntensity = 0.3;
+        road.directIntensity = 0.62;
+        if (road.clearCoat) road.clearCoat.isEnabled = false;
+        if (this.fogDensityBase === null) this.fogDensityBase = this.scene.fogDensity;
+        this.scene.fogDensity = this.fogDensityBase * 0.42;
+      } else if (this.roadMatBase) {
+        const b = this.roadMatBase as {
+          albedo: Color3; roughness: number; metallic: number; env: number; direct: number; ccEnabled: boolean;
+        };
+        road.albedoColor = b.albedo.clone();
+        road.roughness = b.roughness;
+        road.metallic = b.metallic;
+        road.environmentIntensity = b.env;
+        road.directIntensity = b.direct;
+        if (road.clearCoat) road.clearCoat.isEnabled = b.ccEnabled;
+        this.roadMatBase = null;
+      }
+    }
+    if (this.fogDensityBase !== null && !enable) {
+      this.scene.fogDensity = this.fogDensityBase;
+      this.fogDensityBase = null;
+    }
+  }
+
   private ensureM16LazyStageRoot(): TransformNode {
     if (!this.stageRoot) {
       this.stageRoot = new TransformNode("m16_aaStageRoot", this.scene);
@@ -607,6 +895,10 @@ export class M16ScooterAndPbrRuntime {
       keep.add(this.scooterRig.mirrorMatL);
       keep.add(this.scooterRig.mirrorMatR);
       keep.add(this.scooterRig.windscreenMat);
+      if (this.scooterRig.atlasMat) keep.add(this.scooterRig.atlasMat);
+    }
+    for (const shell of this.scooterRig?.topBoxLidShells ?? []) {
+      if (shell.material) keep.add(shell.material);
     }
     if (this.rockfallKit) {
       keep.add(this.rockfallKit.signMat);
@@ -725,8 +1017,8 @@ void main() {
   float streak = smoothstep(0.88, 1.0, vUV.y) * uRain * 0.10;
   vec3 col = mix(vec3(0.55, 0.68, 0.78), vec3(0.86, 0.93, 0.98), d);
   col = mix(col, vec3(0.76, 0.82, 0.87), uFogging * 0.40 * (1.0 - d * 0.5));
-  float edgeFade = smoothstep(0.0, 0.09, vUV.x) * smoothstep(0.0, 0.09, 1.0 - vUV.x) * smoothstep(0.0, 0.08, 1.0 - vUV.y);
-  float alpha = clamp(0.010 + d * 0.24 + uFogging * 0.09 + streak, 0.0, 0.28) * edgeFade;
+  float edgeFade = smoothstep(0.0, 0.12, vUV.x) * smoothstep(0.0, 0.12, 1.0 - vUV.x) * smoothstep(0.0, 0.16, vUV.y) * smoothstep(0.0, 0.12, 1.0 - vUV.y);
+  float alpha = clamp(0.006 + d * 0.20 + uFogging * 0.07 + streak, 0.0, 0.24) * edgeFade;
   gl_FragColor = vec4(col, alpha);
 }`;
       }
@@ -741,6 +1033,8 @@ void main() {
         },
       );
       windscreenMat.backFaceCulling = false;
+      windscreenMat.separateCullingPass = true;
+      (windscreenMat as unknown as { alphaMode?: number }).alphaMode = 2; // Constants.ALPHA_COMBINE
       windscreenMat.setFloat("uTime", 0);
       windscreenMat.setFloat("uDropletDensity", 0.35);
       windscreenMat.setFloat("uFogging", 0.12);
@@ -812,6 +1106,8 @@ void main() {
         if (old) oldMats.add(old);
         if (nm.includes("atlas_body") && atlasMat) {
           m.material = atlasMat;
+        } else if (nm.includes("epe_foil")) {
+          m.material = this.getEpeFoilMaterial();
         } else if (nm.includes("dark_trim") || nm.includes("seat_vinyl") || nm.includes("tire_rubber")) {
           m.material = darkMat;
         } else if (nm.includes("chrome_metal")) {
@@ -842,6 +1138,12 @@ void main() {
         }
       }
 
+      const topBoxLidShells: Mesh[] = [];
+      if (topBoxLidHinge) {
+        for (const cm of topBoxLidHinge.getChildMeshes(false)) {
+          if (cm instanceof Mesh && atlasMat && cm.material === atlasMat) topBoxLidShells.push(cm);
+        }
+      }
       this.scooterRig = {
         handle,
         rootNode,
@@ -850,6 +1152,8 @@ void main() {
         brakeLeverL,
         brakeLeverR,
         topBoxLidHinge,
+        topBoxLidShells,
+        atlasMat,
         dashMat,
         dashTex,
         mirrorMatL: mirrorL.mat,
@@ -975,10 +1279,10 @@ void main() {
     const brake = pose.braking01 ?? 0;
     if (rig.brakeLeverL) rig.brakeLeverL.rotation.z = -brake * 14 * DEG_TO_RAD;
     if (rig.brakeLeverR) rig.brakeLeverR.rotation.z = -brake * 14 * DEG_TO_RAD;
-    if (rig.topBoxLidHinge) {
+    {
       const lidDeg = pose.topBoxLidOpenDeg ?? this.topBox.lidHingeAngleDeg;
-      // Positive X rotation lifts the rear-hinged top-box lid upward in the glTF child frame.
-      rig.topBoxLidHinge.rotation.x = lidDeg * DEG_TO_RAD;
+      // Positive X rotation swings the insulated lid upright; propagate matrices + swap in EPE foil liner.
+      this.setTopBoxLidAngle(lidDeg);
     }
     const droplet = Math.max(0, Math.min(1, pose.wetDroplet01 ?? this.kinematics.visorDropletDensity01));
     const fog = Math.max(0, Math.min(1, pose.fogging01 ?? this.kinematics.visorFogging01));
@@ -1010,10 +1314,12 @@ void main() {
       const camLZ = pose.z + fz * 0.42 + rz * 0.24;
       const camRX = pose.x + fx * 0.42 - rx * 0.24;
       const camRZ = pose.z + fz * 0.42 - rz * 0.24;
+      // S2 mirror polish: extra -4 deg downward pitch (11 m * tan(4 deg) = 0.77 m) so the upper mirror
+      // half shows rear streetscape / road instead of empty sky horizon.
       rig.mirrorCamL.position.set(camLX, mirrorY, camLZ);
-      rig.mirrorCamL.setTarget(new Vector3(camLX - fx * 11 + rx * 1.1, mirrorY - 0.95, camLZ - fz * 11 + rz * 1.1));
+      rig.mirrorCamL.setTarget(new Vector3(camLX - fx * 11 + rx * 1.1, mirrorY - 1.72, camLZ - fz * 11 + rz * 1.1));
       rig.mirrorCamR.position.set(camRX, mirrorY, camRZ);
-      rig.mirrorCamR.setTarget(new Vector3(camRX - fx * 11 - rx * 1.1, mirrorY - 0.95, camRZ - fz * 11 - rz * 1.1));
+      rig.mirrorCamR.setTarget(new Vector3(camRX - fx * 11 - rx * 1.1, mirrorY - 1.72, camRZ - fz * 11 - rz * 1.1));
       this.mirrorListsDirty = true;
     }
   }
@@ -1292,9 +1598,37 @@ void main() {
         });
         return buf;
       };
-      const barrierPlacements = byType("JERSEY_BARRIER");
-      const conePlacements = byType("TRAFFIC_CONE");
-      const tripodPlacements = byType("TRIPOD_WARNING_BOARD");
+      const barrierPlacements = [...byType("JERSEY_BARRIER")];
+      const conePlacements = [...byType("TRAFFIC_CONE")];
+      const tripodPlacements = [...byType("TRIPOD_WARNING_BOARD")];
+      // M16.3 P0-3: bring a 6-cone taper + lead Jersey-barrier wedge clearly into the S4 1P foreground
+      // (x ~56%..76%, y ~42%..56%) ahead of the stop bar instead of only far down the choke.
+      const fgConeSpecs: Array<[number, number]> = [
+        [8.4, 3.18],
+        [9.8, 3.02],
+        [12.8, 2.82],
+        [14.6, 2.64],
+        [16.4, 2.46],
+        [18.2, 2.28],
+      ];
+      for (const [cs, cl] of fgConeSpecs) {
+        conePlacements.push({
+          archetype: "TRAFFIC_CONE",
+          meshKey: "tw_cone_01",
+          localSAlongChokeM: cs,
+          lateralOffsetM: cl,
+          yawRad: 0,
+        } as RockfallPropPlacement);
+      }
+      for (const [bs, bl, by] of [[4.2, 1.72, 0.1], [6.4, 1.7, 0.06], [8.6, 1.68, 0.04]] as const) {
+        barrierPlacements.push({
+          archetype: "JERSEY_BARRIER",
+          meshKey: "jersey_barrier_01",
+          localSAlongChokeM: bs,
+          lateralOffsetM: bl,
+          yawRad: by,
+        } as RockfallPropPlacement);
+      }
       const barrierMats = buildMatrices(barrierPlacements);
       const coneMats = buildMatrices(conePlacements);
       const tripodMats = buildMatrices(tripodPlacements);
@@ -1330,7 +1664,7 @@ void main() {
       Matrix.Compose(
         Vector3.One(),
         Quaternion.RotationYawPitchRoll(Math.PI, 0, 0),
-        new Vector3(2.55, 0.02, 0.8),
+        new Vector3(1.28, 0.02, 3.3),
       ).copyToArray(extraTripodMats, 0);
       for (const src of tripodTpls) {
         const isFace = /face|tripodwarning/i.test(src.material?.name ?? "");
@@ -1429,7 +1763,14 @@ void main() {
     const t1 = trailers[1]!;
     const toLocal = (p: { localSAlongChokeM: number; lateralOffsetM: number }) =>
       new Vector3(p.lateralOffsetM, 0.01, p.localSAlongChokeM);
-    this.rockfallKit.trailer0.root.position.copyFrom(toLocal(t0));
+    // M16.3 P0-3: in the S4 1P hold, advance the portable LED countdown trailer ~5 m further downrange
+    // and ~0.6 m inward on the taper shoulder so the full red/green aspect + countdown digits sit
+    // unobstructed inside the right windshield pane instead of behind the convex curb mirror.
+    const southOverride =
+      this.stageStillId === 4 || this.stageStillId === 5
+        ? { localSAlongChokeM: 0.2, lateralOffsetM: 2.88 }
+        : t0;
+    this.rockfallKit.trailer0.root.position.copyFrom(toLocal(southOverride));
     this.rockfallKit.trailer0.root.rotation.set(0, t0.yawRad, 0);
     this.rockfallKit.trailer1.root.position.copyFrom(toLocal(t1));
     this.rockfallKit.trailer1.root.rotation.set(0, t1.yawRad, 0);
@@ -1641,6 +1982,57 @@ void main() {
 
     // Place the rockfall kit at this anchor
     this.stageRockfallKitAt({ x: anchor.x, y: anchor.y, z: anchor.z, yaw: anchor.yaw });
+  }
+
+  private applyNightTownBackdrop(): void {
+    if (!this.m16BackdropMat) return;
+    const nightTex = makeCanvasTexture(this.scene, "m16NightTownBackdropTex", 1024, 512, (ctx, w, h) => {
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, "#050A14");
+      sky.addColorStop(0.45, "#0A1220");
+      sky.addColorStop(1, "#101A26");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h);
+      const ridge = (base: number, amp: number, phase: number, color: string) => {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(0, h);
+        for (let x = 0; x <= w; x += 16) {
+          const y = base + Math.sin(x * 0.006 + phase) * amp + Math.sin(x * 0.017 + phase * 1.7) * amp * 0.35;
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(w, h);
+        ctx.closePath();
+        ctx.fill();
+      };
+      ridge(178, 46, 0.8, "#111C2A");
+      ridge(252, 32, 2.4, "#0C1620");
+      // Dim night shophouse silhouettes with sparse warm windows (closes the left horizon strip)
+      for (let row = 0; row < 4; row += 1) {
+        const y0 = 300 + row * 44;
+        for (let x = -20; x < w; x += 42) {
+          const bh = 22 + ((x * 7 + row * 13) % 18);
+          ctx.fillStyle = row % 2 === 0 ? "#1A2330" : "#141D28";
+          ctx.fillRect(x + (row % 2) * 14, y0 - bh, 32, bh + 40);
+          ctx.fillStyle = "#0B1119";
+          ctx.fillRect(x + (row % 2) * 14 - 2, y0 - bh - 6, 36, 8);
+          if ((x * 3 + row * 7) % 5 === 0) {
+            ctx.fillStyle = "#E8B060";
+            ctx.fillRect(x + (row % 2) * 14 + 7, y0 - bh + 10, 6, 7);
+          } else {
+            ctx.fillStyle = "#2B3A48";
+            ctx.fillRect(x + (row % 2) * 14 + 7, y0 - bh + 10, 7, 9);
+          }
+        }
+      }
+      ctx.fillStyle = "#0A130F";
+      ctx.fillRect(0, h - 42, w, 42);
+    });
+    this.m16OwnedTextures.push(nightTex);
+    this.m16BackdropMat.albedoTexture = nightTex;
+    this.m16BackdropMat.emissiveTexture = nightTex;
+    this.m16BackdropMat.emissiveColor = new Color3(0.42, 0.46, 0.58);
+    this.m16BackdropMat.albedoColor = new Color3(0.5, 0.52, 0.58);
   }
 
   // -------------------------------------------------------------------------
@@ -1907,33 +2299,152 @@ void main() {
     fascia.receiveShadows = true;
     fascia.parent = root;
 
-    // Signboard `東榮速配 · 生涯車庫` (zero tofu)
+    // Lightweight 鐵皮屋 steel overhang eave shading the refit fascia (no corrugated normal behind the sign)
+    const eave = MeshBuilder.CreateBox("m16GarageOverhangEave", { width: 13.6, height: 0.14, depth: 1.5 }, this.scene);
+    eave.position.set(0, 7.34, -6.38);
+    eave.material = steel;
+    eave.receiveShadows = true;
+    eave.parent = root;
+    for (const sx of [-6.2, 6.2]) {
+      const bracket = MeshBuilder.CreateBox(`m16GarageEaveBracket_${sx}`, { width: 0.14, height: 0.52, depth: 1.1 }, this.scene);
+      bracket.position.set(sx, 7.08, -6.82);
+      bracket.material = steel;
+      bracket.receiveShadows = true;
+      bracket.parent = root;
+    }
+
+    // Signboard `東榮速配 · 生涯車庫` (zero tofu): warm-ivory emissive self-lit fascia + dark-green lettering.
+    // Flat un-bumped backing eliminates the corrugated normal-map specular blotch across the tier text.
     const signTex = makeCanvasTexture(this.scene, "m16GarageSignTex", 1024, 192, (ctx, w, h) => {
-      // Bright ivory signboard with deep green lettering: readable even under low dawn exposure.
-      ctx.fillStyle = "#F4F7EC";
+      ctx.fillStyle = "#FFF6DF";
       ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = "#0B3B2E";
-      ctx.fillRect(0, 0, w, 18);
-      ctx.fillRect(0, h - 18, w, 18);
-      ctx.fillRect(18, 18, 12, h - 36);
-      ctx.fillRect(w - 30, 18, 12, h - 36);
-      ctx.fillStyle = "#0B3B2E";
-      ctx.font = "bold 74px sans-serif";
+      ctx.fillStyle = "#0A3A2C";
+      ctx.fillRect(0, 0, w, 16);
+      ctx.fillRect(0, h - 16, w, 16);
+      ctx.fillRect(16, 16, 12, h - 32);
+      ctx.fillRect(w - 28, 16, 12, h - 32);
+      ctx.fillStyle = "#082E24";
+      ctx.font = "bold 78px sans-serif";
       ctx.textAlign = "center";
       ctx.fillText("東榮速配 · 生涯車庫", w / 2, 92);
-      ctx.fillStyle = "#8A3B12";
-      ctx.font = "bold 38px sans-serif";
-      ctx.fillText("125cc / T1 / T2A / T2B 車隊選用", w / 2, 152);
+      ctx.fillStyle = "#0D3B2C";
+      ctx.font = "bold 40px sans-serif";
+      ctx.fillText("125cc / T1 / T2A / T2B 車隊選用", w / 2, 154);
     });
+    signTex.uScale = -1;
+    signTex.uOffset = 1;
     this.m16OwnedTextures.push(signTex);
-    // High-boost unlit PBR keeps the dark-green fascia crisp at low dawn exposure.
-    const signMat = makeUnlitPbr(this.scene, "m16GarageSignMat", signTex, 2.6);
-    this.m16OwnedMaterials.push(signMat);
-    const sign = MeshBuilder.CreatePlane("m16GarageSign", { width: 12.4, height: 2.32, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
-    sign.position.set(0, 6.15, -6.78);
-    sign.rotation.y = Math.PI;
+    const existingGarageSignMat = this.scene.getMaterialByName("m16GarageSignMat");
+    let signMat: PBRMaterial;
+    if (existingGarageSignMat instanceof PBRMaterial) {
+      signMat = existingGarageSignMat;
+    } else {
+      signMat = new PBRMaterial("m16GarageSignMat", this.scene);
+      this.m16OwnedMaterials.push(signMat);
+    }
+    signMat.albedoTexture = signTex;
+    signMat.albedoColor = new Color3(1.0, 1.0, 1.0);
+    signMat.emissiveTexture = signTex;
+    signMat.emissiveColor = new Color3(0.95, 0.88, 0.74);
+    signMat.metallic = 0;
+    signMat.roughness = 0.86;
+    signMat.bumpTexture = null;
+    signMat.environmentIntensity = 0.35;
+    signMat.directIntensity = 0.5;
+    signMat.backFaceCulling = false;
+    signMat.twoSidedLighting = true;
+    const signBacking = MeshBuilder.CreateBox("m16GarageSignBacking", { width: 12.7, height: 2.5, depth: 0.12 }, this.scene);
+    signBacking.position.set(0, 6.03, -6.82);
+    signBacking.material = steel;
+    signBacking.parent = root;
+    const sign = MeshBuilder.CreatePlane("m16GarageSign", { width: 12.4, height: 2.3, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+    sign.position.set(0, 6.03, -6.7);
+    sign.rotation.y = 0; // front face (+Z) toward the garage apron / camera
     sign.material = signMat;
     sign.parent = root;
+
+    // Painted bay stencils (`T2B / T2A / T1 / T0`) on the apron foreground (y ~ 66%..76% of the S1 frame)
+    const stencilTex = makeCanvasTexture(this.scene, "m16GarageBayStencilTex", 2048, 256, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      ctx.save();
+      // Ground UV runs +X -> screen-left on the garage camera; pre-mirror the canvas so the painted
+      // bay codes read upright in the S1 frame while keeping T2B..T0 aligned with their bays.
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
+      const cells: Array<[string, number]> = [
+        ["T2B", 0.258],
+        ["T2A", 0.429],
+        ["T1", 0.592],
+        ["T0", 0.717],
+      ];
+      for (const [label, u] of cells) {
+        const cx = u * w;
+        ctx.strokeStyle = "#EFE8D2";
+        ctx.lineWidth = 9;
+        ctx.strokeRect(cx - 126, 26, 252, 204);
+        ctx.fillStyle = "#FBF6E6";
+        ctx.font = "bold 148px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, cx, h * 0.53);
+      }
+      ctx.restore();
+    }, true);
+    stencilTex.vScale = -1;
+    stencilTex.vOffset = 1;
+    this.m16OwnedTextures.push(stencilTex);
+    const existingStencilMat = this.scene.getMaterialByName("m16GarageBayStencilMat");
+    let stencilMat: PBRMaterial;
+    if (existingStencilMat instanceof PBRMaterial) {
+      stencilMat = existingStencilMat;
+    } else {
+      stencilMat = new PBRMaterial("m16GarageBayStencilMat", this.scene);
+      this.m16OwnedMaterials.push(stencilMat);
+    }
+    stencilMat.albedoTexture = stencilTex;
+    stencilMat.albedoColor = new Color3(1, 1, 1);
+    stencilMat.emissiveTexture = stencilTex;
+    stencilMat.emissiveColor = new Color3(0.5, 0.47, 0.39);
+    stencilMat.metallic = 0;
+    stencilMat.roughness = 0.9;
+    stencilMat.bumpTexture = null;
+    stencilMat.backFaceCulling = false;
+    stencilMat.twoSidedLighting = true;
+    stencilMat.useAlphaFromAlbedoTexture = true;
+    stencilMat.transparencyMode = Material.MATERIAL_ALPHABLEND;
+    stencilMat.environmentIntensity = 0.35;
+    const stencils = MeshBuilder.CreateGround("m16GarageBayStencils", { width: 24, height: 2.35, subdivisions: 1 }, this.scene);
+    stencils.position.set(-0.4, -0.315, 3.6);
+    stencils.material = stencilMat;
+    stencils.receiveShadows = false;
+    stencils.parent = root;
+    stencils.isPickable = false;
+
+    // ---- M16.3 P0-2: cull ambient street/legacy low-poly scooters inside the garage bounding box ----
+    // The mint-green/yellow legacy lineup T0 prop sat right behind the hero T0 125cc scooter.
+    for (const m of this.scene.meshes) {
+      if (/^wp3_lineup_t0|^contactShadow_lineupT0/i.test(m.name)) {
+        m.setEnabled(false);
+        m.isVisible = false;
+      }
+    }
+    this.cullThinInstancesInBox(
+      /^globalParkedScootersBranded$|^m3_parkedScooters|^m15ti_scooter_|^aiBody_scooter$|^aiTrim_scooter$|^aiScooterRiders$/,
+      anchor.x,
+      anchor.z - 2.0,
+      19.0,
+      13.0,
+    );
+    // Yaw the T1 blue flatbed pickup ~28 deg so its flatbed rear deck is clearly visible instead of dead-on.
+    const t1Root =
+      (this.scene.getTransformNodeByName("wp3_lineup_t1___root__") as TransformNode | null) ??
+      (this.scene.getMeshByName("wp3_lineup_t1___root__") as TransformNode | null);
+    if (t1Root) {
+      t1Root.rotationQuaternion = null;
+      t1Root.rotation.y -= 28 * DEG_TO_RAD;
+      t1Root.computeWorldMatrix(true);
+      for (const cm of t1Root.getChildMeshes(false)) cm.computeWorldMatrix(true);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -2257,7 +2768,7 @@ void main() {
       ], "#F59E0B");
     } else {
       this.buildM16HandheldPda("好鄰居智取店 · 智取櫃掃描", [
-        "22:10 夜雨 玉里騎樓 智取櫃",
+        "21:12 夜雨 玉里騎樓 智取櫃",
         "B04 櫃門已開啟 POPPED_OPEN",
         "放入包裹 · 鹿野紅烏龍禮盒",
         "冷鏈 4.2°C · 重量 3.6 kg",
@@ -2273,11 +2784,14 @@ void main() {
 
   async stageStill(stillId: number, opts: M16StageOptions = {}): Promise<Record<string, unknown>> {
     await this.waitReady(30000);
+    this.restoreAmbientCulls();
     this.clearStageRoot();
     this.cleanupUnusedM16Materials();
     this.clearTruckRoll();
+    this.applyCoastalEnhancements(false);
     this.stageStillId = stillId;
     this.ensureM16LazyStageRoot();
+    if (stillId !== 4 && stillId !== 5) this.setAmbientScooterTrafficEnabled(true);
 
     if (stillId === 1) {
       // Dawn Career Garage against 鐵皮屋 PBR siding
@@ -2289,10 +2803,10 @@ void main() {
       const rx = Math.cos(anc.yaw);
       const rz = -Math.sin(anc.yaw);
       this.stageScooter({
-        x: anc.x - rx * 1.8 + fx * 5.4,
-        y: anc.y + 0.02,
-        z: anc.z - rz * 1.8 + fz * 5.4,
-        yawRad: anc.yaw + Math.PI * 0.72,
+        x: anc.x - rx * 3.1 + fx * 5.4,
+        y: anc.y - 0.33,
+        z: anc.z - rz * 3.1 + fz * 5.4,
+        yawRad: anc.yaw + 0.62, // ~35 deg forward-3/4 matching the T1/T2A/T2B bay angles
         leanDeg: -6.5,
         forkSteerDeg: -8,
         speedKmh: 0,
@@ -2363,22 +2877,44 @@ void main() {
         });
         unlatchTopBox(this.topBox, { onFootDismounted: true, scooterSpeedKmh: 0, kickstandDown: true });
         openTopBoxLid(this.topBox, { onFootDismounted: true, scooterSpeedKmh: 0, kickstandDown: true });
-        const lid = this.scooterRig?.topBoxLidHinge;
-        if (lid) lid.rotation.x = 92 * DEG_TO_RAD;
-        // Visual kraft parcel seated inside the opened topbox cavity (with tape & white shipping label)
+        this.setTopBoxLidAngle(92);
+        // Visual cold-chain parcels seated inside the opened foil-lined cavity (kraft + white insulated box + gel pack)
         const stageRoot = this.ensureM16LazyStageRoot();
-        const parcel = MeshBuilder.CreateBox("m16TopBoxParcel", { width: 0.34, height: 0.2, depth: 0.31 }, this.scene);
         const fx = Math.sin(pose.yawRad);
         const fz = Math.cos(pose.yawRad);
-        parcel.position.set(pose.x - fx * 0.82, pose.y + 0.96, pose.z - fz * 0.82);
+        const rx = Math.cos(pose.yawRad);
+        const rz = -Math.sin(pose.yawRad);
+        const parcel = MeshBuilder.CreateBox("m16TopBoxParcel", { width: 0.27, height: 0.19, depth: 0.27 }, this.scene);
+        parcel.position.set(pose.x - fx * 0.83 - rx * 0.085, pose.y + 0.965, pose.z - fz * 0.83 - rz * 0.085);
         parcel.rotation.y = pose.yawRad + 0.08;
         parcel.material = this.getOrCreateSharedPbr("m16_kraftParcelMat", "#B5804A", 0.86, 0.02);
         parcel.receiveShadows = true;
         parcel.parent = stageRoot;
-        const label = MeshBuilder.CreateBox("m16TopBoxParcelLabel", { width: 0.15, height: 0.09, depth: 0.008 }, this.scene);
-        label.position.set(pose.x - fx * 0.82 + Math.cos(pose.yawRad + 0.08) * 0.0 - fx * 0.0, pose.y + 0.97, pose.z - fz * 0.82);
+        const label = MeshBuilder.CreateBox("m16TopBoxParcelLabel", { width: 0.15, height: 0.075, depth: 0.008 }, this.scene);
+        label.position.set(pose.x - fx * 0.83 - rx * 0.085 + rx * 0.02, pose.y + 1.03, pose.z - fz * 0.83 - rz * 0.085 + rz * 0.02);
+        label.rotation.y = pose.yawRad + 0.08;
         label.material = this.getOrCreateSharedPbr("m16_parcelLabelMat", "#F1F5F9", 0.85, 0.0);
         label.parent = stageRoot;
+        // Chilled white insulated parcel box + cyan gel ice pack (cold-chain cargo visible in the foil cavity)
+        const coldBox = MeshBuilder.CreateBox("m16TopBoxColdParcel", { width: 0.23, height: 0.165, depth: 0.23 }, this.scene);
+        coldBox.position.set(pose.x - fx * 0.76 + rx * 0.095, pose.y + 0.955, pose.z - fz * 0.76 + rz * 0.095);
+        coldBox.rotation.y = pose.yawRad - 0.12;
+        coldBox.material = this.getOrCreateSharedPbr("m16_parcelLabelMat", "#F1F5F9", 0.85, 0.0);
+        coldBox.receiveShadows = true;
+        coldBox.parent = stageRoot;
+        const gelPack = MeshBuilder.CreateBox("m16TopBoxGelPack", { width: 0.19, height: 0.035, depth: 0.135 }, this.scene);
+        gelPack.position.set(pose.x - fx * 0.77 + rx * 0.095, pose.y + 1.052, pose.z - fz * 0.77 + rz * 0.095);
+        gelPack.rotation.y = pose.yawRad - 0.12;
+        const gelMat = this.getOrCreateSharedPbr("m16_coldPackMat", "#38BDF8", 0.34, 0.05, "#38BDF8", 0.45);
+        gelPack.material = gelMat;
+        gelPack.receiveShadows = true;
+        gelPack.parent = stageRoot;
+        // Slim blue cold-chain tape band across the white parcel lid
+        const coldTape = MeshBuilder.CreateBox("m16TopBoxColdTape", { width: 0.055, height: 0.006, depth: 0.235 }, this.scene);
+        coldTape.position.set(pose.x - fx * 0.76 + rx * 0.095, pose.y + 1.042, pose.z - fz * 0.76 + rz * 0.095);
+        coldTape.rotation.y = pose.yawRad - 0.12;
+        coldTape.material = gelMat;
+        coldTape.parent = stageRoot;
       }
       this.stageSmartLockerAndPda(
         { x: pose.x - Math.sin(pose.yawRad) * 2.8 + Math.cos(pose.yawRad) * 4.4, y: pose.y, z: pose.z - Math.cos(pose.yawRad) * 2.8 - Math.sin(pose.yawRad) * 4.4, yaw: pose.yawRad },
@@ -2389,6 +2925,10 @@ void main() {
       // Hide legacy scooter unless staged
       this.hideLegacyScooter(false);
       this.scooterRig?.handle.root.setEnabled(false);
+      // Hide ambient scooter/rider traffic meshes during the 1P rockfall staging so the signal trailer,
+      // yellow warning tripod, taper cones and lead Jersey barrier read cleanly from the cockpit.
+      this.setAmbientScooterTrafficEnabled(false);
+      this.applyCoastalEnhancements(true);
       await this.buildRockfallHighwayStage(anc);
       this.stageRockfallKitAt(anc);
       const phase = opts.rockfallPhase ?? (stillId === 4 ? "SOUTH_GREEN" : "NORTH_GREEN");
@@ -2499,6 +3039,7 @@ void main() {
       // Yuli night rain qilou PBR showcase + smart-locker drop (on-foot 1P)
       const anc = opts.anchor ?? { x: 0, y: 0, z: 0, yaw: 0 };
       this.buildPbrTownOverlay(anc);
+      this.applyNightTownBackdrop();
       const fx = Math.sin(anc.yaw);
       const fz = Math.cos(anc.yaw);
       const rx = Math.cos(anc.yaw);
@@ -2617,37 +3158,55 @@ void main() {
     hill.receiveShadows = true;
     hill.parent = root;
 
-    // Overhead gantry sign facing the approaching 125cc scooter (+Z local side)
+    // Overhead gantry sign facing the approaching 125cc scooter (+Z local side).
+    // Emissive bound dynamic texture keeps the ivory board self-lit in the deep overpass/inner-portal shadow.
     const signTex = makeCanvasTexture(this.scene, "m16CaopuDetourSignTex", 1024, 320, (ctx, w, h) => {
-      // Warm ivory / amber highway detour board with deep red-black lettering (crisp in tunnel shade).
-      ctx.fillStyle = "#FFF7D6";
+      ctx.fillStyle = "#FFF8DE";
       ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = "#7F1D1D";
+      ctx.strokeStyle = "#8B1A1A";
       ctx.lineWidth = 18;
       ctx.strokeRect(14, 14, w - 28, h - 28);
       ctx.fillStyle = "#7F1D1D";
       ctx.font = "bold 66px sans-serif";
       ctx.textAlign = "center";
       ctx.fillText("草埔森永隧道 125cc 禁止通行", w / 2, 108);
-      ctx.fillStyle = "#111827";
+      ctx.fillStyle = "#0A1018";
       ctx.font = "bold 84px sans-serif";
       ctx.fillText("請左轉改道 台9戊", w / 2, 208);
       ctx.fillStyle = "#1F2937";
       ctx.font = "bold 33px sans-serif";
       ctx.fillText("南迴公路 山區替代路線 · 乙類機車可行", w / 2, 274);
     });
+    signTex.uScale = -1;
+    signTex.uOffset = 1;
     this.m16OwnedTextures.push(signTex);
-    // Unlit PBR with bright ivory board + dark lettering stays crisp in the shaded tunnel approach.
-    const signMat = makeUnlitPbr(this.scene, "m16CaopuDetourSignMat", signTex, 2.6);
-    this.m16OwnedMaterials.push(signMat);
+    const existingCaopuSignMat = this.scene.getMaterialByName("m16CaopuDetourSignMat");
+    let signMat: PBRMaterial;
+    if (existingCaopuSignMat instanceof PBRMaterial) {
+      signMat = existingCaopuSignMat;
+    } else {
+      signMat = new PBRMaterial("m16CaopuDetourSignMat", this.scene);
+      this.m16OwnedMaterials.push(signMat);
+    }
+    signMat.albedoTexture = signTex;
+    signMat.albedoColor = new Color3(1.0, 1.0, 1.0);
+    signMat.emissiveTexture = signTex;
+    signMat.emissiveColor = new Color3(0.72, 0.70, 0.66);
+    signMat.metallic = 0;
+    signMat.roughness = 0.55;
+    signMat.bumpTexture = null;
+    signMat.environmentIntensity = 0.35;
+    signMat.directIntensity = 0.55;
+    signMat.backFaceCulling = false;
+    signMat.twoSidedLighting = true;
     const gantryZ = 11.5;
     const signBoard = MeshBuilder.CreatePlane("m16CaopuDetourSignFace", { width: 7.2, height: 2.25, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
     signBoard.position.set(0, 4.15, gantryZ);
-    signBoard.rotation.y = Math.PI;
+    signBoard.rotation.y = 0; // front face (+Z) toward approaching scooter
     signBoard.material = signMat;
     signBoard.parent = root;
     const back = MeshBuilder.CreateBox("m16CaopuDetourSignBacking", { width: 7.5, height: 2.5, depth: 0.16 }, this.scene);
-    back.position.set(0, 4.15, gantryZ - 0.1);
+    back.position.set(0, 4.15, gantryZ - 0.12);
     back.material = steel;
     back.parent = root;
     for (const sx of [-5.6, 5.6]) {
@@ -2656,7 +3215,8 @@ void main() {
       col.material = steel;
       col.parent = root;
     }
-    // `台9戊` route shield on a roadside post at the branch mouth
+    // `台9戊` provincial shield on a roadside post at the left detour turnout/island
+    // (screen ROI x ~22%..28%, y ~46%..60% from the S8 1P camera).
     const shieldTex = makeCanvasTexture(this.scene, "m16Ta9eShieldTex", 256, 320, (ctx, w, h) => {
       ctx.fillStyle = "#1D4ED8";
       ctx.fillRect(0, 0, w, h);
@@ -2665,30 +3225,89 @@ void main() {
       ctx.strokeRect(10, 10, w - 20, h - 20);
       ctx.fillStyle = "#FFFFFF";
       ctx.textAlign = "center";
-      ctx.font = "bold 74px sans-serif";
-      ctx.fillText("台9戊", w / 2, 148);
-      ctx.font = "bold 52px sans-serif";
-      ctx.fillText("替代道路", w / 2, 244);
+      ctx.font = "bold 78px sans-serif";
+      ctx.fillText("台9戊", w / 2, 152);
+      ctx.font = "bold 54px sans-serif";
+      ctx.fillText("替代道路", w / 2, 248);
     });
+    shieldTex.uScale = -1;
+    shieldTex.uOffset = 1;
     this.m16OwnedTextures.push(shieldTex);
-    const shieldMat = makeUnlitPbr(this.scene, "m16Ta9eShieldMat", shieldTex, 1.45);
-    this.m16OwnedMaterials.push(shieldMat);
-    const shield = MeshBuilder.CreatePlane("m16Ta9eShieldPlane", { width: 1.75, height: 2.2, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
-    shield.position.set(5.9, 2.15, 18.8);
-    shield.rotation.y = Math.PI;
+    const existingShieldMat = this.scene.getMaterialByName("m16Ta9eShieldMat");
+    let shieldMat: PBRMaterial;
+    if (existingShieldMat instanceof PBRMaterial) {
+      shieldMat = existingShieldMat;
+    } else {
+      shieldMat = new PBRMaterial("m16Ta9eShieldMat", this.scene);
+      this.m16OwnedMaterials.push(shieldMat);
+    }
+    shieldMat.albedoTexture = shieldTex;
+    shieldMat.albedoColor = new Color3(1.0, 1.0, 1.0);
+    shieldMat.emissiveTexture = shieldTex;
+    shieldMat.emissiveColor = new Color3(0.80, 0.84, 0.92);
+    shieldMat.metallic = 0;
+    shieldMat.roughness = 0.58;
+    shieldMat.bumpTexture = null;
+    shieldMat.environmentIntensity = 0.35;
+    shieldMat.directIntensity = 0.55;
+    shieldMat.backFaceCulling = false;
+    shieldMat.twoSidedLighting = true;
+    const shieldX = 0.82;
+    const shieldZ = 18.9;
+    const shield = MeshBuilder.CreatePlane("m16Ta9eShieldPlane", { width: 0.74, height: 1.22, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+    shield.position.set(shieldX, 0.68, shieldZ);
+    shield.rotation.y = 0;
     shield.material = shieldMat;
     shield.parent = root;
-    const shieldPost = MeshBuilder.CreateBox("m16Ta9eShieldPost", { width: 0.12, height: 3.7, depth: 0.12 }, this.scene);
-    shieldPost.position.set(5.9, 1.35, 18.86);
+    const shieldPost = MeshBuilder.CreateBox("m16Ta9eShieldPost", { width: 0.07, height: 1.28, depth: 0.07 }, this.scene);
+    shieldPost.position.set(shieldX, 0.62, shieldZ - 0.05);
     shieldPost.material = steel;
     shieldPost.parent = root;
-    // Red/white detour barrier drums on the main approach shoulder
+    const shieldFoot = MeshBuilder.CreateBox("m16Ta9eShieldFoot", { width: 0.42, height: 0.12, depth: 0.34 }, this.scene);
+    shieldFoot.position.set(shieldX, 0.07, shieldZ - 0.03);
+    shieldFoot.material = concrete ?? steel;
+    shieldFoot.parent = root;
+
+    // Orange detour barrier drums with twin white retroreflective bands on the main approach shoulder
+    const drumTex = makeCanvasTexture(this.scene, "m16DetourDrumBandedTex", 128, 256, (ctx, w, h) => {
+      ctx.fillStyle = "#EA580C";
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#F8FAFC";
+      ctx.fillRect(0, h * 0.24, w, h * 0.14);
+      ctx.fillRect(0, h * 0.56, w, h * 0.14);
+      ctx.fillStyle = "#111827";
+      ctx.fillRect(0, 0, w, h * 0.05);
+      ctx.fillRect(0, h * 0.95, w, h * 0.05);
+    });
+    this.m16OwnedTextures.push(drumTex);
+    const drumMat = this.getOrCreateSharedPbr("m16_detourDrumOrangeMat", "#EA580C", 0.52, 0.02);
+    drumMat.albedoTexture = drumTex;
+    drumMat.albedoColor = new Color3(1, 1, 1);
+    drumMat.emissiveTexture = drumTex;
+    drumMat.emissiveColor = new Color3(0.42, 0.34, 0.27);
+    drumMat.roughness = 0.52;
+    drumMat.metallic = 0.02;
+    drumMat.bumpTexture = null;
     for (const [bx, bz] of [[-1.9, 14.0], [-2.5, 15.2]] as const) {
-      const drum = MeshBuilder.CreateCylinder(`m16CaopuDrum_${bx}`, { diameter: 0.54, height: 0.94, tessellation: 12 }, this.scene);
-      drum.position.set(bx, 0.5, bz);
-      drum.material = this.getOrCreateSharedPbr("m16_detourDrumOrangeMat", "#EA580C", 0.5, 0.12);
+      const drum = MeshBuilder.CreateCylinder(`m16CaopuDrum_${bx}`, { diameter: 0.56, height: 0.98, tessellation: 20 }, this.scene);
+      drum.position.set(bx, 0.52, bz);
+      drum.material = drumMat;
       drum.receiveShadows = true;
       drum.parent = root;
+    }
+    // M16.3 P0-4: shadow-free road surface overlay masks the harsh horizontal overpass shadow band and
+    // the diagonal wall-shadow crease across the S8 cowl view while keeping the lane markings above it.
+    const roadDeckRef = this.scene.getMeshByName("m11_cp_roadDeck");
+    if (roadDeckRef) {
+      const rdTop = roadDeckRef.getBoundingInfo().boundingBox.maximumWorld.y;
+      const overlayLocalY = rdTop - anchor.y + 0.006;
+      const apronMat = this.pbr.get("pbrV2_asphaltApron");
+      const overlay = MeshBuilder.CreateGround("m16CaopuApproachRoadOverlay", { width: 12.9, height: 58, subdivisions: 1 }, this.scene);
+      overlay.position.set(0, overlayLocalY, 22.5);
+      overlay.material = apronMat ?? concrete ?? steel;
+      overlay.receiveShadows = false;
+      overlay.parent = root;
+      overlay.isPickable = false;
     }
   }
 

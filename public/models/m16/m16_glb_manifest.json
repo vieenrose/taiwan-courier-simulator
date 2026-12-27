@@ -3,10 +3,10 @@
   "coordinateConvention": "+Z forward, +Y up, right-handed meters",
   "assets": {
     "m16_hero_scooter_1p.glb": {
-      "triangleCount": 3656,
-      "vertexCount": 5228,
-      "byteSize": 1164264,
-      "sha256": "457b30a798db6baa4b177173b786ffb18e7dfe7bbe4cf8bc1665f5e6bd2cf762",
+      "triangleCount": 4054,
+      "vertexCount": 5977,
+      "byteSize": 1191556,
+      "sha256": "1fb92b3080ce1f6e3bca15b998ef28045ed6e735367f5ba06ca707670683f681",
       "aabbMin": [
         -0.2521,
         -0.7526,
@@ -37,6 +37,7 @@
       "materialNames": [
         "mat_scooter_atlas_body",
         "mat_scooter_dark_trim",
+        "mat_topbox_epe_foil",
         "mat_scooter_seat_vinyl",
         "mat_scooter_tire_rubber",
         "mat_scooter_chrome_metal",

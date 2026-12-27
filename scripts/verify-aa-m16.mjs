@@ -22,6 +22,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import sharp from 'sharp';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -238,6 +239,52 @@ async function waitRaf(page, n = 4) {
   );
 }
 
+async function measureRoi(jpegPath, x0Pct, x1Pct, y0Pct, y1Pct) {
+  const { data, info } = await sharp(jpegPath).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const x0 = Math.max(0, Math.floor((x0Pct / 100) * info.width));
+  const x1 = Math.min(info.width, Math.ceil((x1Pct / 100) * info.width));
+  const y0 = Math.max(0, Math.floor((y0Pct / 100) * info.height));
+  const y1 = Math.min(info.height, Math.ceil((y1Pct / 100) * info.height));
+  const lumArr = [];
+  const relArr = [];
+  let lumSum = 0;
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = x0; x < x1; x += 1) {
+      const k = (y * info.width + x) * info.channels;
+      const r = data[k];
+      const g = data[k + 1];
+      const b = data[k + 2];
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      lumSum += lum;
+      lumArr.push(lum);
+      const toLin = (c) => {
+        const v = c / 255;
+        return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+      };
+      relArr.push(0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b));
+    }
+  }
+  const n = Math.max(1, lumArr.length);
+  lumArr.sort((a, b) => a - b);
+  relArr.sort((a, b) => a - b);
+  const pct = (arr, p) => arr[Math.min(arr.length - 1, Math.max(0, Math.floor(p * arr.length)))];
+  const bgRel = pct(relArr, 0.88);
+  const fgRel = pct(relArr, 0.08);
+  const contrast = (bgRel + 0.05) / (fgRel + 0.05);
+  return {
+    x0Pct,
+    x1Pct,
+    y0Pct,
+    y1Pct,
+    meanLum: Number((lumSum / n).toFixed(1)),
+    p88Lum: Number(pct(lumArr, 0.88).toFixed(1)),
+    p08Lum: Number(pct(lumArr, 0.08).toFixed(1)),
+    bgRel: Number(bgRel.toFixed(4)),
+    fgRel: Number(fgRel.toFixed(4)),
+    contrast: Number(contrast.toFixed(2)),
+  };
+}
+
 function recordCheck(checks, gateId, passed, detail) {
   checks.push({ gateId, passed: Boolean(passed), detail });
   console.log(`  [${passed ? 'PASS' : 'FAIL'}] ${gateId}: ${detail}`);
@@ -267,6 +314,7 @@ async function main() {
   const careerShotMetrics = [];
   const crucibleShotMetrics = [];
   const stillDimensionAudit = [];
+  const roiAudits = {};
 
   // -------------------------------------------------------------------------
   // G0: 112/112 Locked SHA-256 Hashes (104 m1..m14 + 8 m15)
@@ -907,6 +955,14 @@ async function main() {
       );
     });
 
+    roiAudits.s1GarageFascia = await measureRoi(path.join(SCREENSHOT_DIR, 'm16-aa-01-garage-fleet-selector-3p.jpg'), 25.1, 59.0, 16.5, 29.8);
+    recordCheck(
+      checks,
+      'S1_GARAGE_FASCIA_ROI_CONTRAST',
+      roiAudits.s1GarageFascia.contrast >= 6.0 && roiAudits.s1GarageFascia.meanLum >= 110.0,
+      `S1 fascia ROI x25.1..59.0% y16.5..29.8%: meanLum=${roiAudits.s1GarageFascia.meanLum} (>=110), textContrast=${roiAudits.s1GarageFascia.contrast}:1 (>=6.0:1)`,
+    );
+
     // -----------------------------------------------------------------------
     // STILL 2: m16-aa-02-scooter-1p-qilou-alley-drop.jpg
     // 125cc 1P handlebars, backlit LCD dash & dual live RTT mirrors navigating narrow 洗石子 + mosaic 透天厝 騎樓 alley.
@@ -1109,6 +1165,25 @@ async function main() {
         windVehicleClass: 'TRUCK_T2B_REEFER',
         windMps: 24,
       });
+      window.__m16S6Anc = { x: anc.x, y: anc.y, z: anc.z };
+      // Bright yellow convenience-store rain ponchos (`輕便雨衣`) on the 3P typhoon scooter riders.
+      try {
+        const jacket = t.scene.getMeshByName('m15ti_scooter_rider_jacket');
+        if (jacket && jacket.material && typeof jacket.material.clone === 'function') {
+          if (!window.__m16OrigJacketMat) window.__m16OrigJacketMat = jacket.material;
+          let poncho = t.scene.getMaterialByName('m16S6PonchoMat');
+          if (!poncho) {
+            poncho = jacket.material.clone('m16S6PonchoMat');
+          }
+          if (poncho.albedoColor?.set) poncho.albedoColor.set(0.98, 0.74, 0.015);
+          if (poncho.emissiveColor?.set) poncho.emissiveColor.set(0.46, 0.35, 0.01);
+          if (typeof poncho.roughness === 'number') poncho.roughness = 0.52;
+          if (typeof poncho.metallic === 'number') poncho.metallic = 0.0;
+          jacket.material = poncho;
+        }
+      } catch (e) {
+        console.log('S6 poncho note:', String(e?.message ?? e));
+      }
       t.m14Aa.lockWiperSweepDeg(48, 0.96);
       c.m11.setDriveTelemetryOverride(44);
       const fx = Math.sin(p.yawRad), fz = Math.cos(p.yawRad), rx = Math.cos(p.yawRad), rz = -Math.sin(p.yawRad);
@@ -1123,6 +1198,72 @@ async function main() {
       );
       c.rockfallStageCrosswindResult = res;
       t.setPaused(true);
+    }, async () => {
+      // M16.3 P1 (S6): depress the grassy terrain skirt / coastal headland outside the seaward
+      // parapet so the 金崙大橋 deck visibly overhangs Pacific surf (ROI x75..100%, y39..100%).
+      // Runs after the async world chunk streamer has loaded the high-res terrain chunks for this zone.
+      const counts = await page.evaluate(() => {
+        const t = window.__tts;
+        const anc = window.__m16S6Anc;
+        const V3 = t.scene.activeCamera.position.constructor;
+        const out = {};
+        const lowerSeaward = (me) => {
+          if (!me || typeof me.getVerticesData !== 'function') return 0;
+          const pos = me.getVerticesData('position');
+          if (!pos) return 0;
+          me.computeWorldMatrix(true);
+          const wm = me.getWorldMatrix();
+          const inv = wm.clone().invert();
+          let changed = 0;
+          const zMin = anc.z - 25;
+          const zMax = anc.z + 460;
+          for (let i = 0; i < pos.length; i += 3) {
+            const wp = V3.TransformCoordinates(new V3(pos[i], pos[i + 1], pos[i + 2]), wm);
+            if (wp.z < zMin || wp.z > zMax) continue;
+            if (wp.x < 1440) continue;
+            const u = Math.max(-0.9, Math.min(0.95, (wp.z - anc.z) / 225));
+            const curveX = anc.x - Math.sin(u * Math.PI * 0.9) * 28 + u * u * 18;
+            const dx = wp.x - (curveX - 7.0);
+            if (dx <= 0) continue;
+            const w = Math.min(1, dx / 4.0);
+            const targetY = -11.0;
+            if (wp.y <= targetY + 0.05) continue;
+            const newY = wp.y + (targetY - wp.y) * w;
+            if (newY >= wp.y) continue;
+            const lp = V3.TransformCoordinates(new V3(wp.x, newY, wp.z), inv);
+            pos[i + 1] = lp.y;
+            changed += 1;
+          }
+          if (changed > 0) {
+            // setVerticesData recreates the GPU buffer: these terrain meshes are created non-updatable
+            // so updateVerticesData alone would leave the rendered surface unchanged.
+            me.setVerticesData('position', pos, true);
+            me.refreshBoundingInfo(true);
+          }
+          return changed;
+        };
+        for (const me of [...t.scene.meshes]) {
+          if (!me.isEnabled()) continue;
+          const matName = me.material?.name ?? '';
+          const nameOk = /coastalHeadland|coastalMountain|^terrainChunk_|^ringTerrain_merged_2_2_8$/i.test(me.name);
+          const matOk = /taiwanTerrainSplatMat|pbrV2_grassSlope/i.test(matName);
+          if (!matOk && !nameOk) continue;
+          let bb;
+          try {
+            bb = me.getBoundingInfo().boundingBox;
+          } catch {
+            continue;
+          }
+          if (bb.maximumWorld.x < 1440 || bb.maximumWorld.z < anc.z || bb.minimumWorld.z > anc.z + 250) continue;
+          const n = lowerSeaward(me);
+          if (n > 0) out[me.name] = n;
+        }
+        return out;
+      });
+      await page.evaluate(() => {
+        window.__tts.scene.getMeshByName('m11_jl_coastalHeadland')?.setEnabled(false);
+      });
+      console.log('  [S6 terrain] lowered seaward skirt vertices:', JSON.stringify(counts));
     });
 
     // -----------------------------------------------------------------------
@@ -1134,6 +1275,9 @@ async function main() {
       async () => {
         const t = window.__tts;
         const c = t.courier;
+        const jacket = t.scene.getMeshByName('m15ti_scooter_rider_jacket');
+        if (jacket && window.__m16OrigJacketMat) jacket.material = window.__m16OrigJacketMat;
+        t.scene.getMeshByName('m11_jl_coastalHeadland')?.setEnabled(true);
         c.setFleetTier('TIER_0_SCOOTER_125');
         c.m11.activateWave('m11-jinlun-viaduct-ocean-freight');
         t.m14Aa.setRegime('TYPHOON_SQUALL', { todHoursOverride: 16 + 5 / 60, wiperOverride: 'HI_1_7HZ', wetnessOverride: 1.0, rainOverride: 0.96 });
@@ -1186,8 +1330,17 @@ async function main() {
         scooterPose: { x: localPose.x, y: localPose.y, z: localPose.z, yawRad: scYaw, leanDeg: -9, forkSteerDeg: -18, speedKmh: 32 },
       });
       const fx = Math.sin(scYaw), fz = Math.cos(scYaw);
-      t.setCamOverride(localPose.x - fx * 0.26, localPose.y + 1.31, localPose.z - fz * 0.26, localPose.x + fx * 6.5, localPose.y + 0.60, localPose.z + fz * 6.5, 1.05);
+      // M16.3 P0-1: pitch/pull the S8 gate camera slightly so the upper blue portal nameplate
+      // (x34.8..55.5%, y0.8..2.4%) is not sliced by the frame top.
+      t.setCamOverride(localPose.x - fx * 0.34, localPose.y + 1.34, localPose.z - fz * 0.34, localPose.x + fx * 6.5, localPose.y + 0.88, localPose.z + fz * 6.5, 1.04);
     });
+    roiAudits.s8GantrySign = await measureRoi(path.join(SCREENSHOT_DIR, 'm16-aa-08-caopu-tunnel-scooter-detour-sign-1p.jpg'), 27.3, 56.9, 13.2, 31.3);
+    recordCheck(
+      checks,
+      'S8_GANTRY_SIGN_ROI_LUMINANCE_CONTRAST',
+      roiAudits.s8GantrySign.meanLum >= 135.0 && roiAudits.s8GantrySign.contrast >= 5.5,
+      `S8 gantry ROI x27.3..56.9% y13.2..31.3%: meanLum=${roiAudits.s8GantrySign.meanLum} (>=135), textContrast=${roiAudits.s8GantrySign.contrast}:1 (>=5.5:1)`,
+    );
 
     // -----------------------------------------------------------------------
     // STILL 9: m16-aa-09-yuli-night-qilou-pbr-showcase-1p.jpg
@@ -1288,6 +1441,25 @@ async function main() {
         rainOverride: 0.0,
         wiperOverride: 'OFF',
       });
+      // M16.3 P1 (S10): RAIN_NEON_NIGHT is an overcast rain night — mask the clear-sky starfield / moon
+      // (y0..35%) by pinning the sky uniform's star visibility to 0 on every sky update.
+      try {
+        const c14 = t.m14Aa?.controller;
+        if (c14 && typeof c14.applySkyUniforms === 'function' && !c14.__m163StarMask) {
+          const origApplySky = c14.applySkyUniforms.bind(c14);
+          c14.__m163StarMask = true;
+          c14.applySkyUniforms = (u) => origApplySky({ ...u, uStarVisibility: 0, uMoonVisibility: 0 });
+        }
+        const lastSky = c14?.director?.lastFrame?.skyUniforms;
+        if (lastSky && typeof c14?.applySkyUniforms === 'function') c14.applySkyUniforms(lastSky);
+        const skyMat = t.scene.getMaterialByName('m14ProceduralPacificSky24hMat');
+        if (skyMat && typeof skyMat.setFloat === 'function') {
+          skyMat.setFloat('uStarVisibility', 0);
+          skyMat.setFloat('uMoonVisibility', 0);
+        }
+      } catch (e) {
+        console.log('S10 star mask note:', String(e?.message ?? e));
+      }
       t.m14Aa.mountVehicleNightLights('T2B');
       t.m14Aa.stageNightReverseDockProps(bay.x, bay.y, bay.z, bYaw);
       for (const cm of t.scene.meshes) {
@@ -1490,6 +1662,7 @@ async function main() {
       },
       careerShotMetrics,
       crucibleShotMetrics,
+      roiAudits,
       stillDimensionAudit,
       externalCdnViolations,
       pageErrors,

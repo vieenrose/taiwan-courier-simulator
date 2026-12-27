@@ -368,60 +368,65 @@ def make_curved_windscreen(
     arch_depth: float,
     tilt_z: float,
     origin: tuple[float, float, float],
-    cols: int = 10,
-    rows: int = 6,
+    cols: int = 14,
+    rows: int = 10,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Builds a double-sided curved clear polycarbonate scooter rain windscreen."""
+    """Builds a single-layer smooth double-sided-material curved polycarbonate scooter rain windscreen.
+
+    A single continuous quad grid with analytic smooth vertex normals replaces the old duplicated
+    front/back layers: two overlapping alpha-blended shells produced a hard diagonal polygon-edge
+    seam and a horizontal refraction band in 1P captures (Carbon M16.3 P0-4).
+    """
     ox, oy, oz = origin
-    parts: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
+    pos_list: list[list[float]] = []
+    nrm_list: list[list[float]] = []
+    uv_list: list[list[float]] = []
+    idx_list: list[int] = []
 
-    for side_sign in (1.0, -1.0):
-        pos_list: list[list[float]] = []
-        nrm_list: list[list[float]] = []
-        uv_list: list[list[float]] = []
-        idx_list: list[int] = []
-        thickness_off = 0.002 * side_sign
+    for r in range(rows + 1):
+        vf = r / rows
+        for c in range(cols + 1):
+            uf = c / cols
+            x_norm = (uf - 0.5) * 2.0
+            taper = 1.0 - 0.30 * vf
+            px = ox + x_norm * (width * 0.5) * taper
+            py = oy + vf * height
+            arch = (1.0 - x_norm * x_norm) * arch_depth
+            pz = oz + arch - vf * tilt_z
+            # Analytic surface tangents -> smooth outward vertex normal (zero hard-edge crease).
+            du_x = (width * 0.5) * taper
+            du_z = -2.0 * x_norm * arch_depth
+            dv_x = -0.30 * x_norm * (width * 0.5)
+            dv_y = height
+            dv_z = -tilt_z
+            nx = 0.0 * dv_z - du_z * dv_y
+            ny = du_z * dv_x - du_x * dv_z
+            nz = du_x * dv_y - 0.0 * dv_x
+            inv_l = 1.0 / max(1e-6, math.sqrt(nx * nx + ny * ny + nz * nz))
+            pos_list.append([px, py, pz])
+            nrm_list.append([nx * inv_l, ny * inv_l, nz * inv_l])
+            uv_list.append([uf, 1.0 - vf])
 
-        for r in range(rows + 1):
-            vf = r / rows
-            for c in range(cols + 1):
-                uf = c / cols
-                x_norm = (uf - 0.5) * 2.0
-                taper = 1.0 - 0.30 * vf
-                px = ox + x_norm * (width * 0.5) * taper
-                py = oy + vf * height
-                arch = (1.0 - x_norm * x_norm) * arch_depth
-                pz = oz + arch - vf * tilt_z + thickness_off
-                nx = -x_norm * 0.28 * side_sign
-                ny = 0.22 * side_sign
-                nz = 0.92 * side_sign
-                inv_l = 1.0 / math.sqrt(nx * nx + ny * ny + nz * nz)
-                pos_list.append([px, py, pz])
-                nrm_list.append([nx * inv_l, ny * inv_l, nz * inv_l])
-                uv_list.append([uf, 1.0 - vf])
+    stride = cols + 1
+    for r in range(rows):
+        for c in range(cols):
+            a = r * stride + c
+            b = a + 1
+            c_idx = (r + 1) * stride + c + 1
+            d = (r + 1) * stride + c
+            idx_list.extend([a, b, c_idx, a, c_idx, d])
 
-        stride = cols + 1
-        for r in range(rows):
-            for c in range(cols):
-                a = r * stride + c
-                b = a + 1
-                c_idx = (r + 1) * stride + c + 1
-                d = (r + 1) * stride + c
-                if side_sign > 0.0:
-                    idx_list.extend([a, b, c_idx, a, c_idx, d])
-                else:
-                    idx_list.extend([a, c_idx, b, a, d, c_idx])
-
-        parts.append(
+    merged = merge_primitives(
+        [
             (
                 np.array(pos_list, dtype=np.float32),
                 np.array(nrm_list, dtype=np.float32),
                 np.array(uv_list, dtype=np.float32),
                 np.array(idx_list, dtype=np.uint32),
             )
-        )
-
-    merged = merge_primitives(parts, 0)
+        ],
+        0,
+    )
     return merged.positions, merged.normals, merged.uvs, merged.indices
 
 
@@ -700,6 +705,13 @@ def build_hero_scooter_1p_glb(atlas_png_bytes: bytes | None = None) -> tuple[byt
         runtime_slot_tag="pbr_tw_scooter_topbox_atlas_2k",
     )
     mat_dark_trim = b.add_material("mat_scooter_dark_trim", (0.11, 0.12, 0.13, 1.0), 0.08, 0.62)
+    mat_epe_foil = b.add_material(
+        "mat_topbox_epe_foil",
+        (0.84, 0.88, 0.91, 1.0),
+        metallic=0.68,
+        roughness=0.30,
+        emissive=(0.10, 0.12, 0.14),
+    )
     mat_seat_vinyl = b.add_material("mat_scooter_seat_vinyl", (0.08, 0.08, 0.09, 1.0), 0.02, 0.72)
     mat_tire_rubber = b.add_material("mat_scooter_tire_rubber", (0.07, 0.07, 0.08, 1.0), 0.0, 0.84)
     mat_chrome = b.add_material("mat_scooter_chrome_metal", (0.82, 0.84, 0.86, 1.0), 0.88, 0.20)
@@ -897,7 +909,7 @@ def build_hero_scooter_1p_glb(atlas_png_bytes: bytes | None = None) -> tuple[byt
     mirror_l_mesh = build_mirror_mesh(1.0, mat_mirror_l, "mirror_rtt_L_mesh")
     mirror_r_mesh = build_mirror_mesh(-1.0, mat_mirror_r, "mirror_rtt_R_mesh")
 
-    windscreen_geom = make_curved_windscreen(0.44, 0.26, 0.052, 0.085, (0.0, 0.0, 0.0), 10, 6)
+    windscreen_geom = make_curved_windscreen(0.44, 0.26, 0.052, 0.085, (0.0, 0.0, 0.0), 16, 10)
     windscreen_mesh = b.add_mesh(
         "windscreen_rain_surface_mesh",
         [merge_primitives([windscreen_geom], mat_windscreen)],
@@ -928,18 +940,27 @@ def build_hero_scooter_1p_glb(atlas_png_bytes: bytes | None = None) -> tuple[byt
         make_beveled_box((0.0, tb_h * 0.5, -tb_d * 0.5 + wall * 0.5), (tb_w - wall, tb_h, wall), 0.008, uv_plain_teal),
         # Retroreflective red/white chevron band wrapping the lower rear shell
         make_beveled_box((0.0, 0.034, -tb_d * 0.5 - 0.002), (tb_w - wall, 0.045, 0.004), 0.001, uv_chevron_strip),
-        # Rear insulated badge quads (`保溫快遞` + `山貓快遞 · 專用配送箱`), atlas-aspect-correct & clear of latch
-        make_quad((0.165, 0.205, -tb_d * 0.5 - 0.006), (-0.165, 0.205, -tb_d * 0.5 - 0.006), (-0.165, 0.334, -tb_d * 0.5 - 0.006), (0.165, 0.334, -tb_d * 0.5 - 0.006), uv_topbox_brand),
-        make_quad((0.165, 0.060, -tb_d * 0.5 - 0.007), (-0.165, 0.060, -tb_d * 0.5 - 0.007), (-0.165, 0.200, -tb_d * 0.5 - 0.007), (0.165, 0.200, -tb_d * 0.5 - 0.007), uv_topbox_shanmao),
+        # Single centered `保溫快遞 / INSULATED DELIVERY` plaque, seated ~4 cm below the latch and
+        # clearly above the red/white chevron strip (latch bottom y=0.339 -> plaque top y=0.296).
+        make_quad((0.165, 0.163, -tb_d * 0.5 - 0.006), (-0.165, 0.163, -tb_d * 0.5 - 0.006), (-0.165, 0.296, -tb_d * 0.5 - 0.006), (0.165, 0.296, -tb_d * 0.5 - 0.006), uv_topbox_brand),
     ]
     topbox_liner_floor = [
         make_beveled_box((0.0, 0.02, 0.0), (tb_w - wall, 0.04, tb_d - wall), 0.006),
+    ]
+    # Silver EPE thermal foil cavity liner (銀色保冷鋁箔內襯): floor + four inner walls visible with the lid open 92 deg.
+    topbox_foil_liner = [
+        make_beveled_box((0.0, 0.045, 0.0), (tb_w - wall * 1.9, 0.012, tb_d - wall * 1.9), 0.002),
+        make_beveled_box((-tb_w * 0.5 + wall + 0.004, 0.19, 0.0), (0.008, 0.26, tb_d - wall * 1.9), 0.002),
+        make_beveled_box((tb_w * 0.5 - wall - 0.004, 0.19, 0.0), (0.008, 0.26, tb_d - wall * 1.9), 0.002),
+        make_beveled_box((0.0, 0.19, tb_d * 0.5 - wall - 0.004), (tb_w - wall * 1.9, 0.26, 0.008), 0.002),
+        make_beveled_box((0.0, 0.19, -tb_d * 0.5 + wall + 0.004), (tb_w - wall * 1.9, 0.26, 0.008), 0.002),
     ]
     topbox_body_mesh = b.add_mesh(
         "topbox_body_mesh",
         [
             merge_primitives(topbox_atlas_walls, mat_atlas_body),
             merge_primitives(topbox_liner_floor, mat_dark_trim),
+            merge_primitives(topbox_foil_liner, mat_epe_foil),
         ],
     )
 
