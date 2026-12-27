@@ -25,6 +25,7 @@ import {
 import { M13AaAssetsManager } from "./rendering/m13AaAssetsManager";
 import { M14AaAtmosphereController } from "./rendering/m14AaAtmosphereRuntime";
 import { M15LivingWorldRuntime, installWindowM15Probes } from "./rendering/m15LivingWorldRuntime";
+import { M16ScooterAndPbrRuntime, installWindowM16Probes } from "./rendering/m16ScooterAndPbrRuntime";
 import { installWindowM14AudioProbe } from "./audio/m14WebAudioEngine";
 import type { M14WeatherRegimeId } from "./courier/m14/weather_regime_director";
 import type { WiperModeM14 } from "./courier/m14/wiper_rain_fbo_contract";
@@ -57,7 +58,10 @@ type RenderPipelineBundleT = Awaited<ReturnType<typeof import("./engine/renderPi
 
 const bootEntryMs = performance.now();
 installWindowM14AudioProbe();
-if (IS_AA_MODE) installWindowM15Probes();
+if (IS_AA_MODE) {
+  installWindowM15Probes();
+  installWindowM16Probes();
+}
 const params = new URLSearchParams(location.search);
 const crucibleUrlConfig = parseCrucibleUrlConfig(location.search);
 // M13.2: Launch off-thread Career Corridor Worker immediately at module evaluation (before WebGL context creation!).
@@ -542,6 +546,18 @@ async function init(): Promise<void> {
       })
     : null;
   if (m15AaCareer) void m15AaCareer.waitReady(30000);
+  // M16 AA Runtime — strictly lazy-loaded so legacy M11/v2/M13/M14/M15 suites keep identical draw/material/texture budgets.
+  const m16AaCareer = IS_AA_MODE && m14AaCareer
+    ? M16ScooterAndPbrRuntime.forScene(scene, {
+        m14: m14AaCareer,
+        truck,
+        getRig: () => courier.getDebugApi().m4.getRig(),
+        onFoot: courier.onFoot,
+        getFleetTier: () => String((courier.getDebugApi() as unknown as { getFleetTier?: () => string }).getFleetTier?.() ?? "TIER_0_SCOOTER_125"),
+        courierDebug: courier.getDebugApi() as unknown as Record<string, unknown>,
+        isPaused: () => session.paused,
+      })
+    : null;
   engine.runRenderLoop(() => {
     const tf0 = frameSeq === 0 ? performance.now() : 0;
     const rawDt = Math.min(engine.getDeltaTime() / 1000, 0.05);
@@ -612,6 +628,13 @@ async function init(): Promise<void> {
           payloadMassKg: 700,
           gradePct: 0,
           dockBumperImpact01: 0,
+        });
+      }
+      if (m16AaCareer) {
+        m16AaCareer.stepLiveFrame(rawDt, {
+          wetness01: renderPipeline.getWetness(),
+          windMps: frame.windSpeedMps,
+          routeMeterM: 397250 + Math.abs(truck.z) * 0.02,
         });
       }
     }
@@ -1256,6 +1279,22 @@ async function init(): Promise<void> {
           stageStill: (stillId: number, opts?: import("./rendering/m15LivingWorldRuntime").M15StageOptions) =>
             m15AaCareer.stageStill(stillId, opts),
           clearShowcase: () => m15AaCareer.clearShowcase(),
+        }
+      : null,
+    m16Aa: m16AaCareer
+      ? {
+          runtime: m16AaCareer,
+          audit: () => m16AaCareer.getAudit(),
+          waitReady: (ms = 30000) => m16AaCareer.waitReady(ms),
+          stageStill: (stillId: number, opts?: import("./rendering/m16ScooterAndPbrRuntime").M16StageOptions) =>
+            m16AaCareer.stageStill(stillId, opts),
+          stageOnFootFirstPerson: (
+            player: { readonly x: number; readonly y: number; readonly z: number },
+            target: { readonly x: number; readonly y: number; readonly z: number },
+          ) => m16AaCareer.stageOnFootFirstPerson(player, target),
+          clearShowcase: () => {
+            m16AaCareer.clearTruckRoll();
+          },
         }
       : null,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,
@@ -2598,6 +2637,16 @@ async function initCrucible400Mode(): Promise<void> {
         })
       : null;
     if (m15AaCrucible) void m15AaCrucible.waitReady(30000);
+    const m16AaCrucible = IS_AA_MODE && m14AaCrucible
+      ? M16ScooterAndPbrRuntime.forScene(scene, {
+          m14: m14AaCrucible,
+          truck,
+          getRig: () => m4Cockpit ?? null,
+          onFoot: null,
+          getFleetTier: () => "TIER_2B_REEFER_DUAL",
+          isPaused: () => false,
+        })
+      : null;
     (window as unknown as Record<string, unknown>).__tts = {
       version: 2,
       mode: "crucible400",
@@ -2650,6 +2699,22 @@ async function initCrucible400Mode(): Promise<void> {
             stageStill: (stillId: number, opts?: import("./rendering/m15LivingWorldRuntime").M15StageOptions) =>
               m15AaCrucible.stageStill(stillId, opts),
             clearShowcase: () => m15AaCrucible.clearShowcase(),
+          }
+        : null,
+      m16Aa: m16AaCrucible
+        ? {
+            runtime: m16AaCrucible,
+            audit: () => m16AaCrucible.getAudit(),
+            waitReady: (ms = 30000) => m16AaCrucible.waitReady(ms),
+            stageStill: (stillId: number, opts?: import("./rendering/m16ScooterAndPbrRuntime").M16StageOptions) =>
+              m16AaCrucible.stageStill(stillId, opts),
+            stageOnFootFirstPerson: (
+              player: { readonly x: number; readonly y: number; readonly z: number },
+              target: { readonly x: number; readonly y: number; readonly z: number },
+            ) => m16AaCrucible.stageOnFootFirstPerson(player, target),
+            clearShowcase: () => {
+              m16AaCrucible.clearTruckRoll();
+            },
           }
         : null,
     };

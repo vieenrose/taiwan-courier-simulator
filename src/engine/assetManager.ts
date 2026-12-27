@@ -118,8 +118,25 @@ export class AssetManager {
 
     const url = resolveAssetUrl(key);
     const { rootUrl, fileName } = splitUrl(url);
+    // Babylon.js 7 glTFLoader unconditionally bumps `mat.maxSimultaneousLights` to
+    // `scene.lights.length` on EVERY material in `scene.materials` upon load. Snapshot existing
+    // scene materials so any lazy GLB load (after M14 adds physical night lights) never retroactively
+    // injects extra high-intensity lights into StandardMaterial cockpit displays or calibrated PBR materials.
+    const prevMaxLights = new Map<object, number>();
+    for (const mat of this.scene.materials) {
+      const m = mat as unknown as { maxSimultaneousLights?: number };
+      if (typeof m.maxSimultaneousLights === "number") {
+        prevMaxLights.set(mat, m.maxSimultaneousLights);
+      }
+    }
     const promise = SceneLoader.LoadAssetContainerAsync(rootUrl, fileName, this.scene, undefined, ".glb")
       .then((container) => {
+        for (const [mat, prev] of prevMaxLights) {
+          const m = mat as unknown as { maxSimultaneousLights?: number };
+          if (typeof m.maxSimultaneousLights === "number" && m.maxSimultaneousLights !== prev) {
+            m.maxSimultaneousLights = prev;
+          }
+        }
         this.loadedGlbPaths.add(key);
         return container;
       })

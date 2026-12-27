@@ -1155,10 +1155,10 @@ export class M15LivingWorldRuntime {
     };
 
     // Pelvis + riding jacket torso leaning gently forward toward handlebars
-    addBox(clothingParts, 0.24, 0.16, 0.34, -0.18, 0.86, 0.0, 0, 0, -0.10);
-    addBox(clothingParts, 0.22, 0.46, 0.38, -0.11, 1.13, 0.0, 0, 0, -0.22);
+    addBox(clothingParts, 0.24, 0.16, 0.299, -0.18, 0.86, 0.0, 0, 0, -0.10);
+    addBox(clothingParts, 0.22, 0.46, 0.334, -0.11, 1.13, 0.0, 0, 0, -0.22);
     // Shoulders collar
-    addBox(clothingParts, 0.16, 0.10, 0.42, -0.05, 1.34, 0.0, 0, 0, -0.18);
+    addBox(clothingParts, 0.16, 0.10, 0.370, -0.05, 1.34, 0.0, 0, 0, -0.18);
     // Left & right arms reaching to grips + thighs/shins to floorboard
     for (const side of [-1, 1]) {
       // Upper arm

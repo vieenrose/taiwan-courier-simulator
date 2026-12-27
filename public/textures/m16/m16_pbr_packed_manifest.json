@@ -1,0 +1,222 @@
+{
+  "schemaVersion": "m16.pbr-packed-manifest.v1",
+  "runtimeResolutionPx": 1024,
+  "plateCount": 5,
+  "totalTextureMaps": 15,
+  "totalDiskBytes": 26906237,
+  "totalEstGpuVramBc7MipmappedBytes": 20971920,
+  "totalEstGpuVramBc7MipmappedMiB": 20.0,
+  "totalEstGpuVramRgba8MipmappedBytes": 83886060,
+  "plates": [
+    {
+      "plateId": "pbr_tw_xishizi_qilou_2k",
+      "source": "/tmp/m16_nano_banana3_plates_2k/pbr_tw_xishizi_qilou_2k.png",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": true,
+      "runtimeResolutionPx": 1024,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.65,
+          1.0
+        ],
+        "roughnessMeasuredMinMax": [
+          0.78,
+          0.94
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.0
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_xishizi_qilou_2k_albedo.png",
+          "bytes": 2368452,
+          "sha256": "656adcf37b89db350d2c24de3c98809326326612a6b260d7e467c7460a07df00"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_xishizi_qilou_2k_normal_gl.png",
+          "bytes": 3024372,
+          "sha256": "9d55ff9c7bdc2f94bc9ba35a3d411ad7a7b23ab2ed26992eee03342a486a5241"
+        },
+        "orm": {
+          "filename": "pbr_tw_xishizi_qilou_2k_orm.png",
+          "bytes": 1280936,
+          "sha256": "aeb5205aa9c8dcc80725093161c8a2f5551d2214a4b615c2379b69039d97d7d7"
+        }
+      },
+      "diskTotalBytes": 6673760,
+      "estGpuVramBc7MipmappedBytes": 4194384,
+      "estGpuVramRgba8MipmappedBytes": 16777212
+    },
+    {
+      "plateId": "pbr_tw_toutian_mosaic_tile_2k",
+      "source": "/tmp/m16_nano_banana3_plates_2k/pbr_tw_toutian_mosaic_tile_2k.png",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": true,
+      "runtimeResolutionPx": 1024,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.55,
+          0.95
+        ],
+        "roughnessMeasuredMinMax": [
+          0.28,
+          0.88
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.0
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_toutian_mosaic_tile_2k_albedo.png",
+          "bytes": 1566300,
+          "sha256": "2b21f6aca249bc6b85a4de4f66e3b54e6d7cfecc21f77d6599f274c4d8cc9928"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_toutian_mosaic_tile_2k_normal_gl.png",
+          "bytes": 2563655,
+          "sha256": "318865f30b18530ac35a79cf86dbb5d509ccab96b7e3a7aa45952b5a52347838"
+        },
+        "orm": {
+          "filename": "pbr_tw_toutian_mosaic_tile_2k_orm.png",
+          "bytes": 963343,
+          "sha256": "c2aa15417e8010c281ef58df8f68769695e597febfbd41004988fdef1c157d93"
+        }
+      },
+      "diskTotalBytes": 5093298,
+      "estGpuVramBc7MipmappedBytes": 4194384,
+      "estGpuVramRgba8MipmappedBytes": 16777212
+    },
+    {
+      "plateId": "pbr_tw_tai9_weathered_asphalt_2k",
+      "source": "/tmp/m16_nano_banana3_plates_2k/pbr_tw_tai9_weathered_asphalt_2k.png",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": true,
+      "runtimeResolutionPx": 1024,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.7,
+          1.0
+        ],
+        "roughnessMeasuredMinMax": [
+          0.68,
+          0.88
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.0
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_tai9_weathered_asphalt_2k_albedo.png",
+          "bytes": 2189263,
+          "sha256": "ed26410177ac7b912dbfe2144d3a63f174db7c95c801fdfa44fbe1ff3324b4bf"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_tai9_weathered_asphalt_2k_normal_gl.png",
+          "bytes": 3095648,
+          "sha256": "bce18559580fb0a6b2ed2bddbb1fbf0a24baba01a4f7993219694a7aee5282b5"
+        },
+        "orm": {
+          "filename": "pbr_tw_tai9_weathered_asphalt_2k_orm.png",
+          "bytes": 1373096,
+          "sha256": "e4b4f8dca9d393dfa0784a663626500bdd48def10710953b25b81bd4f0476510"
+        }
+      },
+      "diskTotalBytes": 6658007,
+      "estGpuVramBc7MipmappedBytes": 4194384,
+      "estGpuVramRgba8MipmappedBytes": 16777212
+    },
+    {
+      "plateId": "pbr_tw_tiepiwu_corrugated_2k",
+      "source": "/tmp/m16_nano_banana3_plates_2k/pbr_tw_tiepiwu_corrugated_2k.png",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": true,
+      "runtimeResolutionPx": 1024,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.6,
+          1.0
+        ],
+        "roughnessMeasuredMinMax": [
+          0.32,
+          0.7922
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.85
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_tiepiwu_corrugated_2k_albedo.png",
+          "bytes": 1560139,
+          "sha256": "64dfdca60641dad7d9b9b0e01bd2a436bf8088d0827037b50f78b81763303ae4"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_tiepiwu_corrugated_2k_normal_gl.png",
+          "bytes": 2816370,
+          "sha256": "db6b6af08aac04e093aacec8668ab34ba1383f8ca06bb68ee22f4be60e1624ec"
+        },
+        "orm": {
+          "filename": "pbr_tw_tiepiwu_corrugated_2k_orm.png",
+          "bytes": 1481946,
+          "sha256": "52252dd2bfe76633862f094ef68e3fca3b63eeefeaae8d814d1704b61eccb812"
+        }
+      },
+      "diskTotalBytes": 5858455,
+      "estGpuVramBc7MipmappedBytes": 4194384,
+      "estGpuVramRgba8MipmappedBytes": 16777212
+    },
+    {
+      "plateId": "pbr_tw_scooter_topbox_atlas_2k",
+      "source": "/tmp/m16_nano_banana3_plates_2k/pbr_tw_scooter_topbox_atlas_2k.png",
+      "seamlessTileable": false,
+      "watermarkHealedBottomRight": false,
+      "runtimeResolutionPx": 1024,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.9,
+          1.0
+        ],
+        "roughnessMeasuredMinMax": [
+          0.18,
+          0.55
+        ],
+        "metallicMeasuredMinMax": [
+          0.05,
+          0.15
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_scooter_topbox_atlas_2k_albedo.png",
+          "bytes": 949979,
+          "sha256": "5fe00e2a0989ea4470ae24fa610aae465b0f7cb6b721b643caf639cb8d07feaa"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_scooter_topbox_atlas_2k_normal_gl.png",
+          "bytes": 1081807,
+          "sha256": "1a46bff858fa795eef0ee826cf9a854f4c5cb8586fece13937eea3d7b7602fab"
+        },
+        "orm": {
+          "filename": "pbr_tw_scooter_topbox_atlas_2k_orm.png",
+          "bytes": 590931,
+          "sha256": "e227445e36d1a73813286c2a7eae700761a6f81a6e120ce5d8dfa2884270f0be"
+        }
+      },
+      "diskTotalBytes": 2622717,
+      "estGpuVramBc7MipmappedBytes": 4194384,
+      "estGpuVramRgba8MipmappedBytes": 16777212
+    }
+  ]
+}

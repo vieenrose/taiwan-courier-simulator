@@ -387,7 +387,7 @@ def make_curved_windscreen(
             for c in range(cols + 1):
                 uf = c / cols
                 x_norm = (uf - 0.5) * 2.0
-                taper = 1.0 - 0.14 * vf
+                taper = 1.0 - 0.30 * vf
                 px = ox + x_norm * (width * 0.5) * taper
                 py = oy + vf * height
                 arch = (1.0 - x_norm * x_norm) * arch_depth
@@ -742,11 +742,21 @@ def build_hero_scooter_1p_glb(atlas_png_bytes: bytes | None = None) -> tuple[byt
         emissive=(0.85, 0.05, 0.04),
     )
 
-    # UV atlas sub-regions matching pbr_tw_scooter_topbox_atlas_2k layout
-    uv_teal_fairing = (0.04, 0.04, 0.46, 0.46)
-    uv_topbox_brand = (0.52, 0.04, 0.96, 0.46)
-    uv_chevron_strip = (0.04, 0.54, 0.46, 0.72)
-    uv_plate_m16 = (0.54, 0.54, 0.94, 0.76)
+    # UV atlas sub-regions matching the REAL Nano Banana 3 pbr_tw_scooter_topbox_atlas_2k.png
+    # top-down normalized (u, v_top) layout (glTF TEXCOORD_0 top-left origin).
+    uv_teal_fairing = (0.025, 0.335, 0.490, 0.488)   # 東榮速配 panel A (dark teal + yellow chevron)
+    uv_panel_b = (0.510, 0.508, 0.975, 0.662)        # 東榮速配 mirrored chevron panel B
+    uv_shanmao = (0.025, 0.508, 0.490, 0.662)        # 山貓快遞 alternate carrier side panel
+    uv_topbox_brand = (0.025, 0.785, 0.242, 0.870)   # 保溫快遞 INSULATED DELIVERY badge
+    uv_topbox_shanmao = (0.025, 0.882, 0.242, 0.974) # 山貓快遞 · 專用配送箱 badge
+    uv_chevron_strip = (0.025, 0.684, 0.552, 0.760)  # retroreflective red/white rear warning chevron
+    uv_plain_teal = (0.032, 0.587, 0.108, 0.663)     # uniform dark-teal panel base (no duplicate badge text)
+    # Lid badge is seen from the BACK of the double-sided quad when the lid is open (mirrored in geometry),
+    # so flip U on the lid copy and preserve the atlas 2.55:1 aspect ratio.
+    uv_topbox_brand_lid = (0.242, 0.785, 0.025, 0.870)
+    uv_plate_m16 = (0.035, 0.035, 0.305, 0.178)      # 台灣省 M16-8829 white license plate
+    uv_front_emblem = (0.672, 0.035, 0.812, 0.175)   # 東榮速配 125 front shield emblem
+    uv_front_emblem_alt = (0.832, 0.035, 0.966, 0.178) # 山貓快遞 125cc hex emblem
 
     # Chassis & step-through cowling attached to scooter_lean_pivot (origin [0, 0, 0])
     body_atlas_parts = [
@@ -756,9 +766,12 @@ def build_hero_scooter_1p_glb(atlas_png_bytes: bytes | None = None) -> tuple[byt
         make_beveled_box((0.0, 0.35, 0.56), (0.24, 0.14, 0.28), 0.028, uv_teal_fairing, 0.85, 0.70),
         # Rear side body cowlings (L & R tapered flanks)
         make_beveled_box((0.15, 0.56, -0.32), (0.14, 0.24, 0.66), 0.028, uv_teal_fairing, 0.86, 0.92),
-        make_beveled_box((-0.15, 0.56, -0.32), (0.14, 0.24, 0.66), 0.028, uv_teal_fairing, 0.86, 0.92),
-        # Taiwanese white license plate M16-8829 at rear fender
-        make_beveled_box((0.0, 0.44, -0.73), (0.26, 0.14, 0.014), 0.004, uv_plate_m16),
+        make_beveled_box((-0.15, 0.56, -0.32), (0.14, 0.24, 0.66), 0.028, uv_panel_b, 0.86, 0.92),
+        # Taiwanese white license plate M16-8829 mounted clear behind the rear tire sweep (tire rear edge z=-0.867)
+        # planar quad so characters are 100% sharp & unclipped from every rear camera angle.
+        make_quad((0.125, 0.375, -0.886), (-0.125, 0.375, -0.886), (-0.125, 0.505, -0.886), (0.125, 0.505, -0.886), uv_plate_m16),
+        # Front shield emblem `東榮速配 125` circle seated on the leg-shield apron (+Z front)
+        make_quad((-0.095, 0.51, 0.474), (0.095, 0.51, 0.474), (0.095, 0.70, 0.474), (-0.095, 0.70, 0.474), uv_front_emblem),
     ]
     body_trim_parts = [
         # Step-through flat courier floorboard (腳踏板)
@@ -769,8 +782,9 @@ def build_hero_scooter_1p_glb(atlas_png_bytes: bytes | None = None) -> tuple[byt
         make_beveled_box((0.14, 0.24, -0.44), (0.11, 0.16, 0.42), 0.024),
         # Exhaust muffler canister on right rear
         make_cylinder((-0.16, 0.23, -0.26), (-0.17, 0.28, -0.68), 0.052, 0.058, 14),
-        # Rear mudflap fender
-        make_beveled_box((0.0, 0.36, -0.70), (0.20, 0.20, 0.08), 0.012),
+        # Rear mudflap fender extension & license plate backing bracket (extends behind tire to carry the plate)
+        make_beveled_box((0.0, 0.36, -0.80), (0.20, 0.20, 0.14), 0.012),
+        make_beveled_box((0.0, 0.44, -0.876), (0.264, 0.142, 0.016), 0.003),
     ]
     seat_parts = [
         make_beveled_box((0.0, 0.72, -0.24), (0.33, 0.13, 0.58), 0.038, (0.0, 0.0, 1.0, 1.0), 0.88, 0.85),
@@ -883,19 +897,24 @@ def build_hero_scooter_1p_glb(atlas_png_bytes: bytes | None = None) -> tuple[byt
     mirror_l_mesh = build_mirror_mesh(1.0, mat_mirror_l, "mirror_rtt_L_mesh")
     mirror_r_mesh = build_mirror_mesh(-1.0, mat_mirror_r, "mirror_rtt_R_mesh")
 
-    windscreen_geom = make_curved_windscreen(0.44, 0.28, 0.055, 0.09, (0.0, 0.0, 0.0), 10, 6)
+    windscreen_geom = make_curved_windscreen(0.44, 0.26, 0.052, 0.085, (0.0, 0.0, 0.0), 10, 6)
     windscreen_mesh = b.add_mesh(
         "windscreen_rain_surface_mesh",
         [merge_primitives([windscreen_geom], mat_windscreen)],
     )
 
     # Rear tubular steel carrier rack & insulated delivery top-box (宅配保溫後箱)
-    # Rear axle is at z = -0.63; statutory rear overhang <= 0.50 m -> box rear face at z = -1.07 (0.44 m <= 0.50 m!)
+    # Rear axle is at z = -0.63; statutory rear overhang <= 0.50 m -> box rear face at z = -1.00 (0.37 m <= 0.50 m!)
+    # Includes diagonal tubular support struts anchoring the carrier firmly to the rear chassis subframe.
     rack_tubes = [
-        make_cylinder((0.13, 0.0, 0.08), (0.13, 0.0, -0.36), 0.013, 0.013, 8),
-        make_cylinder((-0.13, 0.0, 0.08), (-0.13, 0.0, -0.36), 0.013, 0.013, 8),
-        make_cylinder((-0.14, 0.0, -0.10), (0.14, 0.0, -0.10), 0.012, 0.012, 8),
-        make_cylinder((-0.14, 0.0, -0.32), (0.14, 0.0, -0.32), 0.012, 0.012, 8),
+        make_cylinder((0.13, 0.0, 0.10), (0.13, 0.0, -0.38), 0.014, 0.014, 8),
+        make_cylinder((-0.13, 0.0, 0.10), (-0.13, 0.0, -0.38), 0.014, 0.014, 8),
+        make_cylinder((-0.14, 0.0, -0.06), (0.14, 0.0, -0.06), 0.013, 0.013, 8),
+        make_cylinder((-0.14, 0.0, -0.32), (0.14, 0.0, -0.32), 0.013, 0.013, 8),
+        make_cylinder((0.13, 0.0, -0.30), (0.14, -0.18, 0.02), 0.012, 0.012, 8),
+        make_cylinder((-0.13, 0.0, -0.30), (-0.14, -0.18, 0.02), 0.012, 0.012, 8),
+        make_cylinder((0.13, 0.0, 0.06), (0.14, -0.14, 0.14), 0.012, 0.012, 8),
+        make_cylinder((-0.13, 0.0, 0.06), (-0.14, -0.14, 0.14), 0.012, 0.012, 8),
     ]
     rack_mesh = b.add_mesh("rear_rack_frame_mesh", [merge_primitives(rack_tubes, mat_chrome)])
 
@@ -903,10 +922,15 @@ def build_hero_scooter_1p_glb(atlas_png_bytes: bytes | None = None) -> tuple[byt
     tb_w, tb_h, tb_d, wall = 0.48, 0.34, 0.44, 0.026
     topbox_atlas_walls = [
         # Left, right, front (+Z), rear (-Z) insulated outer shells + retroreflective chevron strip
-        make_beveled_box((tb_w * 0.5 - wall * 0.5, tb_h * 0.5, 0.0), (wall, tb_h, tb_d), 0.008, uv_topbox_brand),
-        make_beveled_box((-tb_w * 0.5 + wall * 0.5, tb_h * 0.5, 0.0), (wall, tb_h, tb_d), 0.008, uv_topbox_brand),
-        make_beveled_box((0.0, tb_h * 0.5, tb_d * 0.5 - wall * 0.5), (tb_w - wall, tb_h, wall), 0.008, uv_topbox_brand),
-        make_beveled_box((0.0, tb_h * 0.5, -tb_d * 0.5 + wall * 0.5), (tb_w - wall, tb_h, wall), 0.008, uv_chevron_strip),
+        make_beveled_box((tb_w * 0.5 - wall * 0.5, tb_h * 0.5, 0.0), (wall, tb_h, tb_d), 0.008, uv_teal_fairing),
+        make_beveled_box((-tb_w * 0.5 + wall * 0.5, tb_h * 0.5, 0.0), (wall, tb_h, tb_d), 0.008, uv_panel_b),
+        make_beveled_box((0.0, tb_h * 0.5, tb_d * 0.5 - wall * 0.5), (tb_w - wall, tb_h, wall), 0.008, uv_shanmao),
+        make_beveled_box((0.0, tb_h * 0.5, -tb_d * 0.5 + wall * 0.5), (tb_w - wall, tb_h, wall), 0.008, uv_plain_teal),
+        # Retroreflective red/white chevron band wrapping the lower rear shell
+        make_beveled_box((0.0, 0.034, -tb_d * 0.5 - 0.002), (tb_w - wall, 0.045, 0.004), 0.001, uv_chevron_strip),
+        # Rear insulated badge quads (`保溫快遞` + `山貓快遞 · 專用配送箱`), atlas-aspect-correct & clear of latch
+        make_quad((0.165, 0.205, -tb_d * 0.5 - 0.006), (-0.165, 0.205, -tb_d * 0.5 - 0.006), (-0.165, 0.334, -tb_d * 0.5 - 0.006), (0.165, 0.334, -tb_d * 0.5 - 0.006), uv_topbox_brand),
+        make_quad((0.165, 0.060, -tb_d * 0.5 - 0.007), (-0.165, 0.060, -tb_d * 0.5 - 0.007), (-0.165, 0.200, -tb_d * 0.5 - 0.007), (0.165, 0.200, -tb_d * 0.5 - 0.007), uv_topbox_shanmao),
     ]
     topbox_liner_floor = [
         make_beveled_box((0.0, 0.02, 0.0), (tb_w - wall, 0.04, tb_d - wall), 0.006),
@@ -921,7 +945,10 @@ def build_hero_scooter_1p_glb(atlas_png_bytes: bytes | None = None) -> tuple[byt
 
     # Hinged insulated lid pivoted at front top edge of top-box (0, tb_h, +tb_d * 0.5)
     lid_shell = [
-        make_beveled_box((0.0, 0.032, -tb_d * 0.5), (tb_w + 0.012, 0.064, tb_d + 0.012), 0.014, uv_topbox_brand),
+        make_beveled_box((0.0, 0.032, -tb_d * 0.5), (tb_w + 0.012, 0.064, tb_d + 0.012), 0.014, uv_panel_b),
+        # Insulated top-box lid top badge (`保溫快遞 INSULATED DELIVERY`) — aspect-correct 0.34 x 0.133 m,
+        # U-flipped so it reads correctly through the open lid's rear-facing backside.
+        make_quad((0.17, 0.0645, -tb_d * 0.5 - 0.0665), (-0.17, 0.0645, -tb_d * 0.5 - 0.0665), (-0.17, 0.0645, -tb_d * 0.5 + 0.0665), (0.17, 0.0645, -tb_d * 0.5 + 0.0665), uv_topbox_brand_lid),
     ]
     lid_gasket = [
         make_beveled_box((0.0, 0.004, -tb_d * 0.5), (tb_w - 0.02, 0.012, tb_d - 0.02), 0.004),
@@ -961,13 +988,13 @@ def build_hero_scooter_1p_glb(atlas_png_bytes: bytes | None = None) -> tuple[byt
 
     n_rack = b.add_node(
         "rear_rack_pivot",
-        (0.0, 0.76, -0.60),
+        (0.0, 0.72, -0.54),
         mesh_index=rack_mesh,
         parent_index=n_lean,
     )
     b.add_node("topbox_body", (0.0, 0.015, -0.22), mesh_index=topbox_body_mesh, parent_index=n_rack)
     b.add_node("topbox_lid_hinge", (0.0, 0.355, 0.0), mesh_index=topbox_lid_mesh, parent_index=n_rack)
-    b.add_node("topbox_latch", (0.0, 0.32, -0.445), mesh_index=topbox_latch_mesh, parent_index=n_rack)
+    b.add_node("topbox_latch", (0.0, 0.385, -0.445), mesh_index=topbox_latch_mesh, parent_index=n_rack)
 
     return b.compile_glb_bytes()
 
