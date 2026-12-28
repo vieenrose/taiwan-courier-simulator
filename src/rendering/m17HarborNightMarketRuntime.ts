@@ -2074,55 +2074,82 @@ export class M17HarborNightMarketRuntime {
     const paint = this.sharedPbr("pbrV2_vertexPaint");
     const suitRect = brand === RIVAL_BRAND_PACIFIC ? VEST_PANEL_PACIFIC : VEST_PANEL_HUADONG;
     const jersey = brand === RIVAL_BRAND_PACIFIC ? "#1B6DB5" : "#C96B14";
-    const helmetShell = brand === RIVAL_BRAND_PACIFIC ? "#E8EEF4" : "#F4E8D4";
+    const jerseyDark = brand === RIVAL_BRAND_PACIFIC ? "#124B7E" : "#8F4A0C";
+    const helmetShell = brand === RIVAL_BRAND_PACIFIC ? "#2B5F86" : "#8A5A18";
 
-    // Solid-colour jersey panels avoid stretched/upside-down atlas text on curved capsules.
+    // Tapered torso with collar and shoulder yoke instead of a rigid cylinder.
     this.addCapsule(group, `${name}_torso`, 0.17, 0.56, 0, 1.18, -0.20, paint, {
       rotX: 0.16,
-      scaling: [1.14, 1.0, 0.84],
+      scaling: [1.08, 1.0, 0.82],
       solidColor: jersey,
     });
-    // Upright back-logo decal panel mapped to one inset atlas panel.
-    this.addAtlasPanelBox(group, `${name}_backLogo`, 0.3, 0.3, 0.026, 0, 1.25, -0.365, suit, suitRect, {
+    this.addBox(group, `${name}_collar`, 0.27, 0.085, 0.19, 0, 1.44, -0.18, paint, {
+      solidColor: jerseyDark,
       rotX: 0.16,
     });
-    this.addBox(group, `${name}_backStripe`, 0.34, 0.055, 0.03, 0, 1.05, -0.36, paint, {
-      solidColor: "#F1F5F9",
+    this.addBox(group, `${name}_hem`, 0.31, 0.075, 0.2, 0, 0.94, -0.28, paint, {
+      solidColor: jerseyDark,
+      rotX: 0.1,
+    });
+    for (const side of [-1, 1]) {
+      this.addBox(group, `${name}_shoulder_${side}`, 0.15, 0.11, 0.2, side * 0.2, 1.35, -0.16, paint, {
+        solidColor: jerseyDark,
+        rotZ: side * -0.2,
+      });
+    }
+    // Narrow upright jacket-crest decal instead of a wide cardboard-like back box.
+    this.addAtlasPanelBox(group, `${name}_backLogo`, 0.2, 0.24, 0.022, 0, 1.24, -0.355, suit, suitRect, {
+      rotX: 0.16,
+    });
+    this.addBox(group, `${name}_backStripe`, 0.22, 0.04, 0.025, 0, 1.08, -0.35, paint, {
+      solidColor: "#E2E8F0",
       rotX: 0.16,
     });
     this.addCapsule(group, `${name}_pelvis`, 0.15, 0.3, 0, 0.88, -0.30, dark, {
       rotX: 0.1,
-      scaling: [1.14, 0.86, 0.96],
+      scaling: [1.1, 0.86, 0.94],
     });
     for (const side of [-1, 1]) {
-      const shX = side * 0.20;
-      const handX = side * 0.225;
-      const arm = this.addLimb(group, `${name}_arm_${side}`, shX, 1.36, -0.12, handX, 0.98, 0.38, 0.063, paint);
-      setUniformVertexColor(arm, jersey);
-      // Tint arm tube via a thin sleeve overlay box at shoulder (keeps solid jersey colour).
-      this.addBox(group, `${name}_sleeve_${side}`, 0.15, 0.2, 0.16, shX, 1.3, -0.08, paint, {
-        solidColor: jersey,
-        rotX: 0.45,
+      const shX = side * 0.2;
+      const elbowX = side * 0.26;
+      const elbowY = 1.14;
+      const elbowZ = 0.12;
+      const handX = side * 0.22;
+      const handY = 0.98;
+      const handZ = 0.38;
+      const upper = this.addLimb(group, `${name}_upperArm_${side}`, shX, 1.36, -0.12, elbowX, elbowY, elbowZ, 0.06, paint);
+      setUniformVertexColor(upper, jersey);
+      const fore = this.addLimb(group, `${name}_forearm_${side}`, elbowX, elbowY, elbowZ, handX, handY, handZ, 0.052, paint);
+      setUniformVertexColor(fore, jerseyDark);
+      this.addSphere(group, `${name}_elbow_${side}`, 0.115, elbowX, elbowY, elbowZ, paint, {
+        segments: 8,
+        solidColor: jerseyDark,
       });
-      this.addSphere(group, `${name}_glove_${side}`, 0.13, handX, 0.98, 0.4, dark, { segments: 10 });
+      this.addSphere(group, `${name}_glove_${side}`, 0.12, handX, handY, handZ + 0.02, dark, { segments: 10 });
       this.addLimb(group, `${name}_thigh_${side}`, side * 0.145, 0.89, -0.28, side * 0.17, 0.63, 0.04, 0.08, dark);
       this.addLimb(group, `${name}_shin_${side}`, side * 0.17, 0.63, 0.04, side * 0.18, 0.4, 0.27, 0.065, dark);
       this.addBox(group, `${name}_boot_${side}`, 0.14, 0.11, 0.28, side * 0.18, 0.38, 0.29, dark, {
         rotX: 0.08,
       });
     }
-    this.addSphere(group, `${name}_helmet`, 0.31, 0, 1.65, -0.05, paint, {
+    // Elongated matte helmet with dark wraparound visor band and chin guard.
+    this.addSphere(group, `${name}_helmet`, 0.3, 0, 1.65, -0.05, paint, {
       segments: 14,
-      scaling: [1.0, 1.08, 1.06],
+      scaling: [0.94, 1.08, 1.04],
       solidColor: helmetShell,
     });
-    this.addBox(group, `${name}_helmetStripe`, 0.075, 0.045, 0.3, 0, 1.79, -0.05, paint, {
+    this.addBox(group, `${name}_helmetStripe`, 0.065, 0.04, 0.28, 0, 1.79, -0.05, paint, {
       solidColor: jersey,
     });
-    this.addSphere(group, `${name}_helmetVisor`, 0.255, 0, 1.65, 0.085, glass, {
-      segments: 14,
-      scaling: [1.02, 0.62, 0.64],
+    this.addBox(group, `${name}_helmetVisorBand`, 0.26, 0.085, 0.09, 0, 1.67, 0.105, glass, {
+      rotX: 0.06,
     });
+    this.addBox(group, `${name}_helmetChinGuard`, 0.2, 0.075, 0.11, 0, 1.56, 0.1, dark, {
+      rotX: 0.08,
+    });
+    for (const side of [-1, 1]) {
+      this.addBox(group, `${name}_helmetSideVent_${side}`, 0.035, 0.09, 0.14, side * 0.145, 1.66, -0.02, dark, {});
+    }
   }
 
   private addLimb(
@@ -2600,9 +2627,9 @@ export class M17HarborNightMarketRuntime {
       // Two crisp closure signage boards across the street (clear of left awning & right truck).
       for (const x of [-1.35, 1.25]) {
         for (const dx of [-1.15, 1.15]) {
-          this.addBox(root, `m17ClosureGateLeg_${x}_${dx}`, 0.085, 2.1, 0.085, x + dx, 1.08, 25.6, steel, {});
+          this.addBox(root, `m17ClosureGateLeg_${x}_${dx}`, 0.085, 2.35, 0.085, x + dx, 1.18, 25.6, steel, {});
         }
-        this.addAtlasPanelBox(root, `m17ClosureSign_${x}`, 2.42, 1.85, 0.09, x, 1.4, 25.52, signage, SIGN_ATLAS_CLOSURE, {
+        this.addAtlasPanelBox(root, `m17ClosureSign_${x}`, 2.42, 1.85, 0.09, x, 1.62, 25.52, signage, SIGN_ATLAS_CLOSURE, {
           m17Plate: true,
         });
       }
@@ -2694,7 +2721,13 @@ export class M17HarborNightMarketRuntime {
         this.addBox(root, `m17ShopBrickAcGrille_${side}`, 0.58, 0.36, 0.04, side * 4.65, 2.72, 26.43, corr, { tileMeters: 0.8 });
         this.addBox(root, `m17ShopBrickConduit_${side}`, 0.06, 3.8, 0.06, side * 6.05, 2.15, 26.68, steel, {});
         this.addBox(root, `m17ShopBrickMeter_${side}`, 0.3, 0.42, 0.16, side * 5.55, 1.95, 26.68, steel, {});
-        this.addAtlasPanelBox(root, `m17ShopBrickPoster_${side}`, 0.86, 1.12, 0.05, side * 4.55, 1.42, 26.72, signAtlas, SIGN_BANNER_PANELS[side > 0 ? 5 : 3]!, {});
+        // Neutral barred utility window instead of food-stall signage on the scooter shop brick wall.
+        this.addBox(root, `m17ShopBrickWindowFrame_${side}`, 1.05, 1.28, 0.08, side * 4.55, 1.55, 26.72, concrete, { tileMeters: 1.0 });
+        this.addBox(root, `m17ShopBrickWindowGlass_${side}`, 0.86, 1.08, 0.05, side * 4.55, 1.55, 26.66, this.sharedPbr("pbrV2_glassRefl"), {});
+        for (let g = -1; g <= 1; g += 1) {
+          this.addBox(root, `m17ShopBrickWindowBarV_${side}_${g}`, 0.045, 1.08, 0.05, side * 4.55 + g * 0.24, 1.55, 26.61, steel, {});
+          this.addBox(root, `m17ShopBrickWindowBarH_${side}_${g}`, 0.86, 0.045, 0.05, side * 4.55, 1.55 + g * 0.3, 26.61, steel, {});
+        }
       }
       this.addBox(root, "m17ShopPilasterL", 0.34, 4.72, 0.34, -6.55, 2.36, 26.72, concrete, { tileMeters: 1.6 });
       this.addBox(root, "m17ShopPilasterR", 0.34, 4.72, 0.34, 6.55, 2.36, 26.72, concrete, { tileMeters: 1.6 });
@@ -2708,15 +2741,13 @@ export class M17HarborNightMarketRuntime {
           rotX: 0.16,
           m17Plate: true,
         });
-        this.addAtlasPanelBox(root, `m17ShopNeighborSign_${side}`, 2.55, 0.64, 0.09, nx - side * 0.4, 4.22, 26.88, signAtlas, SIGN_BANNER_PANELS[side > 0 ? 0 : 1]!, {});
+        this.addBox(root, `m17ShopNeighborSign_${side}`, 2.55, 0.64, 0.09, nx - side * 0.4, 4.22, 26.88, steel, {});
+        this.addBox(root, `m17ShopNeighborSignFace_${side}`, 2.35, 0.46, 0.04, nx - side * 0.4, 4.22, 26.82, corr, { tileMeters: 1.4 });
         // AC outdoor unit + bracket + meter box.
         this.addBox(root, `m17ShopAcUnit_${side}`, 0.86, 0.56, 0.36, nx + side * 2.55, 3.45, 26.62, steel, {});
         this.addBox(root, `m17ShopAcGrille_${side}`, 0.62, 0.4, 0.04, nx + side * 2.55, 3.45, 26.42, corr, { tileMeters: 0.8 });
         this.addBox(root, `m17ShopMeter_${side}`, 0.34, 0.46, 0.18, nx + side * 1.9, 2.05, 26.72, steel, {});
-        this.addBox(root, `m17ShopPoster_${side}`, 0.78, 1.05, 0.05, nx - side * 2.35, 2.15, 26.88, signAtlas, {
-          atlasTop: SIGN_BANNER_PANELS[side > 0 ? 4 : 2]!,
-          atlasSide: SIGN_BANNER_PANELS[side > 0 ? 4 : 2]!,
-        });
+        this.addBox(root, `m17ShopUtilityPanel_${side}`, 0.78, 1.05, 0.05, nx - side * 2.35, 2.15, 26.88, corr, { tileMeters: 1.0 });
       }
       // Right-edge streetlamp silhouette and warm lamp pool kill the black void.
       this.addCylinder(root, "m17ShopStreetLampPole", 0.14, 4.9, 8.35, 2.45, 25.55, steel, { tessellation: 10 });
@@ -2815,9 +2846,22 @@ export class M17HarborNightMarketRuntime {
       const polo = "#3E5F7A";
       this.addCapsule(mechGroup, "m17ShopMechanicTorso", 0.18, 0.62, 0, 1.16, 0.02, paintMat, {
         rotX: 0.1,
-        scaling: [1.16, 1.0, 0.86],
+        scaling: [1.08, 1.0, 0.84],
         solidColor: polo,
       });
+      this.addBox(mechGroup, "m17ShopMechanicCollar", 0.3, 0.09, 0.2, 0, 1.43, 0.04, paintMat, {
+        solidColor: "#2B465C",
+        rotX: 0.1,
+      });
+      this.addBox(mechGroup, "m17ShopMechanicHem", 0.34, 0.08, 0.2, 0, 0.91, 0.03, paintMat, {
+        solidColor: "#2B465C",
+      });
+      for (const side of [-1, 1]) {
+        this.addBox(mechGroup, `m17ShopMechanicShoulder_${side}`, 0.16, 0.12, 0.22, side * 0.2, 1.34, 0.03, paintMat, {
+          solidColor: "#34536E",
+          rotZ: side * -0.18,
+        });
+      }
       this.addCapsule(mechGroup, "m17ShopMechanicApron", 0.2, 0.46, 0, 1.08, 0.18, paintMat, {
         rotX: 0.1,
         scaling: [1.0, 1.0, 0.22],
@@ -2841,15 +2885,18 @@ export class M17HarborNightMarketRuntime {
       });
       this.addSphere(mechGroup, "m17ShopMechanicHead", 0.27, 0, 1.63, 0.04, paintMat, {
         segments: 12,
-        solidColor: "#C89572",
+        scaling: [0.94, 1.08, 0.98],
+        solidColor: "#A97656",
       });
+      this.addBox(mechGroup, "m17ShopMechanicSafetyGlasses", 0.23, 0.06, 0.07, 0, 1.67, 0.16, this.sharedPbr("pbrV2_glassRefl"), {});
+      this.addBox(mechGroup, "m17ShopMechanicChinStrap", 0.2, 0.045, 0.12, 0, 1.55, 0.08, darkGear, {});
       this.addSphere(mechGroup, "m17ShopMechanicCap", 0.29, 0, 1.76, 0.02, paintMat, {
         segments: 12,
         scaling: [1.0, 0.52, 1.0],
-        solidColor: "#B87924",
+        solidColor: "#96611E",
       });
-      this.addBox(mechGroup, "m17ShopMechanicCapBrim", 0.24, 0.032, 0.17, 0, 1.73, 0.19, paintMat, {
-        solidColor: "#2B2F36",
+      this.addBox(mechGroup, "m17ShopMechanicCapBrim", 0.25, 0.035, 0.18, 0, 1.73, 0.19, paintMat, {
+        solidColor: "#22262C",
       });
       for (const side of [-1, 1]) {
         const elbowX = side * 0.26;
@@ -3300,8 +3347,12 @@ export class M17HarborNightMarketRuntime {
     const rock = this.sharedPbr("pbrV2_rockCliff");
     const paint = this.sharedPbr("pbrV2_vertexPaint");
     const foliage = this.sharedPbr("pbrV2_foliageAlpha");
-    const bark = this.sharedPbr("pbrV2_foliageBark");
     const ground = this.addGround(root, "m17HuadongGravelGround", 96, 224, 92, gravel, 3.4, 0.022);
+    // Deeper subtropical valley greens and darker weathered rock tint (shared materials only).
+    grass.albedoColor = new Color3(0.53, 0.64, 0.45);
+    grass.environmentIntensity = 0.48;
+    rock.albedoColor = new Color3(0.41, 0.41, 0.39);
+    rock.environmentIntensity = 0.42;
     ground.receiveShadows = true;
 
     const addFoliageCard = (
@@ -3410,7 +3461,7 @@ export class M17HarborNightMarketRuntime {
         field.receiveShadows = true;
         field.isPickable = false;
         this.registerMesh(field, root, false);
-        for (let row = -2; row <= 2; row += 1) {
+        for (let row = -2; row <= 1; row += 1) {
           const rowW = 0.95 + ((row + 2) % 3) * 0.17;
           const rowBand = this.addGround(
             root,
@@ -3487,23 +3538,69 @@ export class M17HarborNightMarketRuntime {
     // Layered Coastal Range ridges: green foothill layer in front of displaced rocky summit ridge.
     this.addHillRidge(root, "m17HuadongRidgeNearL", -94, 146, 132, 96, 0.1, 22, grass, 0.8);
     this.addHillRidge(root, "m17HuadongRidgeNearR", 98, 142, 128, 98, 0.1, 21, grass, 1.7);
-    this.addHillRidge(root, "m17HuadongRidgeFarGreen", -18, 250, 340, 120, 0.1, 26, grass, 1.3);
-    this.addHillRidge(root, "m17HuadongRidgeFar", 28, 270, 360, 130, -1.0, 48, rock, 2.1);
+    this.addHillRidge(root, "m17HuadongRidgeFarGreen", -10, 250, 380, 140, 0.1, 24, grass, 1.3);
+    this.addHillRidge(root, "m17HuadongRidgeFar", 45, 270, 420, 170, -1.0, 32, rock, 2.1);
+    this.addHillRidge(root, "m17HuadongRidgeFarR", 150, 285, 200, 140, -1.0, 26, rock, 0.9);
     this.addHillRidge(root, "m17HuadongSideHillL", -64, 82, 58, 210, -0.4, 17, grass, 1.4);
     this.addHillRidge(root, "m17HuadongSideHillR", 64, 82, 58, 210, -0.4, 19, rock, 2.7);
+    this.addHillRidge(root, "m17HuadongSideHillRGreen", 58, 82, 50, 205, -0.1, 6.5, grass, 2.2);
     this.addHillRidge(root, "m17HuadongBendKnoll", 35, 176, 30, 34, 0.05, 10.0, grass, 1.2);
+    // Foliage clusters on the green hill slopes break up smooth pastel mounds.
+    const hillY = (
+      cx: number, cz: number, width: number, depth: number,
+      baseY: number, peakH: number, phase: number, wx: number, wz: number,
+    ): number => {
+      const lx = wx - cx;
+      const lz = wz - cz;
+      const nx = lx / (width * 0.5);
+      const nz = lz / (depth * 0.5);
+      const envX = Math.pow(Math.max(0, 1 - nx * nx), 0.62);
+      const envZ = Math.pow(Math.max(0, 1 - nz * nz), 0.78);
+      const ridge =
+        0.52 +
+        0.24 * Math.sin(lx * 0.042 + phase) +
+        0.13 * Math.sin(lx * 0.095 + phase * 1.7) +
+        0.08 * Math.sin(lz * 0.07 + phase * 0.6) +
+        0.06 * Math.sin((lx + lz) * 0.16 + phase * 2.3);
+      const crag =
+        0.035 * Math.sin(lx * 0.37 + phase) * Math.sin(lz * 0.29 + phase * 1.3) +
+        0.02 * Math.sin(lx * 0.73 + phase * 2.1);
+      return baseY + peakH * envX * envZ * Math.max(0.06, ridge + crag);
+    };
+    const hillFoliage: readonly [string, number, number, number, number, number, number, number, number, number, number][] = [
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, -8, -30, 5.2],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, -4, -12, 4.8],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, 2, 6, 5.4],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, -10, 20, 5.0],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, 6, 34, 5.6],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, -2, 48, 5.2],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, 10, -4, 4.8],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, -12, 4, 5.0],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, 4, -22, 5.2],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, -6, 60, 5.4],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, -6, -42, 4.8],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, 8, -14, 5.0],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, -10, 38, 4.8],
+      ["SL", -64, 82, 58, 210, -0.4, 17, 1.4, 2, 20, 5.2],
+      ["FG", -10, 250, 380, 140, 0.1, 24, 1.3, -70, -8, 7.0],
+      ["FG", -10, 250, 380, 140, 0.1, 24, 1.3, 10, -12, 6.8],
+    ];
+    for (let hi = 0; hi < hillFoliage.length; hi += 1) {
+      const [tag, cx, cz, w, d, base, peak, phase, ox, oz, size] = hillFoliage[hi]!;
+      const wx = cx + ox;
+      const wz = cz + oz;
+      const wy = hillY(cx, cz, w, d, base, peak, phase, wx, wz);
+      addFoliageCard(`m17HuadongHillFoliage_${tag}_${hi}`, wx, wy + size * 0.34, wz, size, size * 0.95, hi * 0.71);
+    }
 
     // Multi-plane alpha foliage trees (existing shared foliage/bark materials, zero new materials).
     const treeSpots: readonly [number, number, number][] = [
-      [-25, 132, 0.95], [-11, 132, 0.88],
-      [-22, 146, 1.0], [-7, 147, 0.9],
+      [-11, 132, 0.88], [-7, 147, 0.9],
       [-14, 158, 0.92], [1, 158, 1.02],
       [-2, 166, 0.95], [12, 166, 1.0],
       [16, 169, 1.04], [20, 172, 1.05], [24, 174, 1.08],
       [18, 176, 1.06], [23, 179, 1.1], [29, 181, 1.12],
-      [33, 184, 1.14], [38, 183, 1.12], [27, 169, 1.02],
-      [31, 173, 1.06], [38, 171, 1.05], [42, 176, 1.04],
-      [-30, 154, 0.9], [41, 162, 0.88], [8, 181, 1.02], [-3, 174, 0.92],
+      [38, 183, 1.12], [27, 169, 1.02], [31, 173, 1.06],
       [8, 159, 1.45], [12, 162, 1.5], [16, 165, 1.55], [20, 167, 1.6],
       [24, 169, 1.6], [28, 171, 1.6], [17, 170, 1.5],
     ];
@@ -3511,23 +3608,25 @@ export class M17HarborNightMarketRuntime {
       const [tx, tz, ts] = treeSpots[ti]!;
       const cypress = ti % 7 === 0;
       const th = (cypress ? 4.4 : 3.0 + (ti % 4) * 0.24) * ts;
-      this.addCylinder(root, `m17HuadongTreeTrunk_${ti}`, 0.32 * ts, th, tx, th * 0.5, tz, bark, {
+      this.addCylinder(root, `m17HuadongTreeTrunk_${ti}`, 0.34 * ts, th, tx, th * 0.5, tz, paint, {
         tessellation: 8,
-        diameterTop: 0.13 * ts,
-        diameterBottom: 0.28 * ts,
+        diameterTop: 0.14 * ts,
+        diameterBottom: 0.3 * ts,
+        solidColor: ti % 3 === 0 ? "#4A3B2C" : ti % 3 === 1 ? "#3E3226" : "#55432F",
       });
       const cw = (cypress ? 2.15 : 3.85) * ts;
       const ch = (cypress ? 5.1 : 4.25) * ts;
       const cy = th + ch * 0.28;
-      for (let c = 0; c < 2; c += 1) {
+      for (let c = 0; c < 3; c += 1) {
+        const small = c === 2;
         addFoliageCard(
           `m17HuadongTreeCanopy_${ti}_${c}`,
-          tx,
-          cy,
-          tz,
-          cw,
-          ch,
-          c * Math.PI * 0.5 + (ti % 5) * 0.27,
+          tx + (small ? (ti % 2 === 0 ? 0.45 : -0.4) * ts : 0),
+          cy + (small ? 0.35 * ts : 0),
+          tz + (small ? 0.3 * ts : 0),
+          cw * (small ? 0.72 : 1),
+          ch * (small ? 0.72 : 1),
+          c * Math.PI / 3 + (ti % 5) * 0.27,
         );
       }
     }

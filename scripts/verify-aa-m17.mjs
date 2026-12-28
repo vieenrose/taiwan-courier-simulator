@@ -726,20 +726,36 @@ async function main() {
             }
           }
         },
+        tuneS7Asphalt() {
+          const s = window.__tts.scene;
+          const mat = s.getMaterialByName('mat_m16_tai9_weathered_asphalt');
+          if (mat) {
+            mat.albedoColor.set(0.44, 0.44, 0.45);
+            mat.directIntensity = 0.85;
+            mat.environmentIntensity = 0.1;
+            mat.roughness = 1.0;
+            mat.metallic = 0;
+            mat.useRoughnessFromMetallicTextureGreen = false;
+            mat.useMetallnessFromMetallicTextureBlue = false;
+            if ('metallicF0Factor' in mat) mat.metallicF0Factor = 0.02;
+            mat.emissiveTexture = null;
+            mat.emissiveColor.set(0, 0, 0);
+          }
+        },
         tuneS9Asphalt() {
           const s = window.__tts.scene;
           const mat = s.getMaterialByName('mat_m16_tai9_weathered_asphalt');
           if (mat) {
-            mat.albedoColor.set(1.0, 1.0, 1.02);
+            mat.albedoColor.set(0.95, 0.93, 0.9);
             mat.directIntensity = 1.8;
-            mat.environmentIntensity = 0.9;
-            mat.roughness = 0.84;
+            mat.environmentIntensity = 0.7;
+            mat.roughness = 0.86;
             mat.metallic = 0;
             mat.useRoughnessFromMetallicTextureGreen = false;
             mat.useMetallnessFromMetallicTextureBlue = false;
             if (mat.albedoTexture) {
               mat.emissiveTexture = mat.albedoTexture;
-              mat.emissiveColor.set(0.24, 0.24, 0.27);
+              mat.emissiveColor.set(0.22, 0.21, 0.19);
             }
           }
         },
@@ -1460,6 +1476,7 @@ async function main() {
       window.__m17Cap.hideValleyWorldBackdrop();
       window.__m17Cap.placeTruck(anc, 'TIER_2B_REEFER_DUAL', 0.0, 30.2, -0.32, 13.0);
       await t.m17Aa.stageStill(7, { anchor: anc });
+      window.__m17Cap.tuneS7Asphalt();
       window.__m17Cap.hideValleyWorldBackdrop();
       t.setCamera('cab');
       c.m4.setPerspective('cockpit_1p');
@@ -1471,6 +1488,7 @@ async function main() {
     }, null, async () => {
       const t = window.__tts;
       window.__m17Cap.hideValleyWorldBackdrop();
+      window.__m17Cap.tuneS7Asphalt();
       window.__m17Cap.setM14Hook('foehn');
       t.truck.speed = 13;
       t.courier.m11.setDriveTelemetryOverride(46);
@@ -1591,7 +1609,7 @@ async function main() {
         { x: l1.x, y: l1.y, z: l1.z, colorRgb: [1.48, 0.78, 0.28], intensity: 8.2, rangeM: 20, reflectInPuddles: true },
         { x: l2.x, y: l2.y, z: l2.z, colorRgb: [0.92, 0.86, 1.22], intensity: 6.4, rangeM: 18, reflectInPuddles: true },
         { x: l3.x, y: l3.y, z: l3.z, colorRgb: [1.35, 0.38, 0.24], intensity: 6.8, rangeM: 16, reflectInPuddles: true },
-        { x: l4.x, y: l4.y, z: l4.z, colorRgb: [1.2, 1.15, 1.08], intensity: 14.0, rangeM: 20, reflectInPuddles: true },
+        { x: l4.x, y: l4.y, z: l4.z, colorRgb: [1.2, 1.12, 1.0], intensity: 14.0, rangeM: 20, reflectInPuddles: true },
       ]);
       window.__m17Cap.setCamLocal(ancFresh, -1.2, 3.15, 11.4, 1.0, 1.18, 22.5, 0.94);
       t.setPaused(true);
@@ -1674,7 +1692,7 @@ async function main() {
           '<div style="color:#CBD5E1">煞車皮</div><div style="text-align:right;font-weight:800;color:#F8FAFC">' + brake + ' mm</div>' +
           '<div style="color:#CBD5E1">輪胎耗損（後輪）</div><div style="text-align:right;font-weight:800;color:#F8FAFC">' + tread + ' mm · 合法</div>' +
           '<div style="color:#CBD5E1">CVT 傳動皮帶 / 冷鏈內襯</div><div style="text-align:right;font-weight:800;color:#F8FAFC">' + cvtPct + '% / ' + linerPct + '%</div>' +
-          '<div style="color:#FDE68A;font-weight:800;padding-top:6px;border-top:1px solid rgba(148,163,184,.3)">保養費用 NT$</div><div style="text-align:right;font-size:22px;font-weight:900;color:#FDE68A;padding-top:6px;border-top:1px solid rgba(148,163,184,.3)">NT$ ' + cost + '</div>' +
+          '<div style="color:#FDE68A;font-weight:800;padding-top:6px;border-top:1px solid rgba(148,163,184,.3)">保養費用</div><div style="text-align:right;font-size:22px;font-weight:900;color:#FDE68A;padding-top:6px;border-top:1px solid rgba(148,163,184,.3)">NT$ ' + cost + '</div>' +
           '</div>',
           'right:54px;bottom:46px;width:410px;padding:18px 22px;background:rgba(7,17,28,.86);border:1px solid rgba(251,191,36,.5);border-radius:16px;box-shadow:0 12px 34px rgba(0,0,0,.45);',
         );
