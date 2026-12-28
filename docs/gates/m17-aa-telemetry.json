@@ -1,13 +1,13 @@
 {
-  "verifiedAtIso": "2026-12-28T17:39:28.405Z",
+  "verifiedAtIso": "2026-12-28T19:26:23.983Z",
   "version": "3.2.0-dev",
   "glRenderer": "ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)",
   "angleBackend": "gl-egl",
   "bootTimings": {
-    "stage1ColdInPageMs": 738.3,
-    "stage2ColdInPageMs": 2235.6,
-    "stage1WarmInPageMs": 884.6,
-    "stage2WarmInPageMs": 1900.5
+    "stage1ColdInPageMs": 765.5,
+    "stage2ColdInPageMs": 2236.5,
+    "stage1WarmInPageMs": 749.5,
+    "stage2WarmInPageMs": 1793.3
   },
   "budgets": {
     "maxCareerEstVramMB": 362.7,
@@ -15,8 +15,8 @@
     "careerHardCapMB": 384,
     "maxCrucibleEstVramMB": 242.1,
     "maxCrucibleCapMB": 245,
-    "maxCareerRawVramMB": 462.6,
-    "maxDraws": 1042,
+    "maxCareerRawVramMB": 455.1,
+    "maxDraws": 1070,
     "maxMats": 200,
     "heapGrowthMB": 0,
     "maxResidentZonePlates": 2,
@@ -128,7 +128,7 @@
       "dispatchBrand": "東榮貨運",
       "careerEstVramMb": 362.7,
       "maxMats": 200,
-      "stage2ColdMs": 1900.5,
+      "stage2ColdMs": 1793.3,
       "residentZonePlates": 2
     },
     "verifierResults": [
@@ -293,8 +293,8 @@
   "shotMetrics": [
     {
       "shot": "m17-aa-01-harbor-quay-coldchain-t2b-3p.jpg",
-      "kb": 1004.5,
-      "draws": 348,
+      "kb": 1026.1,
+      "draws": 354,
       "mats": 177,
       "rawVramMB": 439.5,
       "estVramMB": 362.7,
@@ -311,13 +311,13 @@
       "m17CareerEstVramMb": 362.7,
       "m17CrucibleEstVramMb": 242.1,
       "m17PbrOverlays": 12,
-      "m17Props": 31,
+      "m17Props": 35,
       "m17ZoneOk": true,
       "mirrors": null
     },
     {
       "shot": "m17-aa-02-harbor-icebox-atlas-loadout-1p.jpg",
-      "kb": 1328.7,
+      "kb": 1203.1,
       "draws": 306,
       "mats": 177,
       "rawVramMB": 439.3,
@@ -341,7 +341,7 @@
     },
     {
       "shot": "m17-aa-03-yuli-nightmarket-barricade-t2b-3p.jpg",
-      "kb": 994.8,
+      "kb": 995,
       "draws": 815,
       "mats": 192,
       "rawVramMB": 449.4,
@@ -365,7 +365,7 @@
     },
     {
       "shot": "m17-aa-04-nightmarket-scooter-walk-speed-1p.jpg",
-      "kb": 1062.5,
+      "kb": 1063.3,
       "draws": 776,
       "mats": 194,
       "rawVramMB": 451.8,
@@ -402,10 +402,10 @@
     },
     {
       "shot": "m17-aa-05-temple-hongzhuan-courtyard-t2a-3p.jpg",
-      "kb": 989.6,
-      "draws": 879,
+      "kb": 1013.2,
+      "draws": 955,
       "mats": 197,
-      "rawVramMB": 440.4,
+      "rawVramMB": 440.5,
       "estVramMB": 359.7,
       "crucibleEstVramMB": 239.1,
       "regimeId": "CLEAR_NOON",
@@ -419,16 +419,16 @@
       "m17CareerEstVramMb": 359.7,
       "m17CrucibleEstVramMb": 239.1,
       "m17PbrOverlays": 1,
-      "m17Props": 289,
+      "m17Props": 349,
       "m17ZoneOk": true,
       "mirrors": null
     },
     {
       "shot": "m17-aa-06-huadong-gravel-valley-road-t2a-3p.jpg",
-      "kb": 1100.5,
-      "draws": 999,
+      "kb": 1045.9,
+      "draws": 1057,
       "mats": 197,
-      "rawVramMB": 441.7,
+      "rawVramMB": 433.4,
       "estVramMB": 359.7,
       "crucibleEstVramMB": 239.1,
       "regimeId": "CLEAR_NOON",
@@ -441,17 +441,17 @@
       "m17ResidentZonePlates": 1,
       "m17CareerEstVramMb": 359.7,
       "m17CrucibleEstVramMb": 239.1,
-      "m17PbrOverlays": 91,
-      "m17Props": 362,
+      "m17PbrOverlays": 95,
+      "m17Props": 385,
       "m17ZoneOk": true,
       "mirrors": null
     },
     {
       "shot": "m17-aa-07-foehn-heat-surge-coldchain-cab-1p.jpg",
-      "kb": 669.9,
-      "draws": 1042,
+      "kb": 681.8,
+      "draws": 1070,
       "mats": 197,
-      "rawVramMB": 442,
+      "rawVramMB": 428.6,
       "estVramMB": 359.7,
       "crucibleEstVramMB": 239.1,
       "regimeId": "CLEAR_NOON",
@@ -464,17 +464,17 @@
       "m17ResidentZonePlates": 1,
       "m17CareerEstVramMb": 359.7,
       "m17CrucibleEstVramMb": 239.1,
-      "m17PbrOverlays": 91,
-      "m17Props": 369,
+      "m17PbrOverlays": 95,
+      "m17Props": 392,
       "m17ZoneOk": true,
       "mirrors": null
     },
     {
       "shot": "m17-aa-08-depot-hotswap-reefer-icebox-3p.jpg",
-      "kb": 996.4,
-      "draws": 644,
+      "kb": 1017.3,
+      "draws": 676,
       "mats": 198,
-      "rawVramMB": 455,
+      "rawVramMB": 447.4,
       "estVramMB": 362.7,
       "crucibleEstVramMB": 242.1,
       "regimeId": "PACIFIC_DAWN",
@@ -489,16 +489,16 @@
       "m17CareerEstVramMb": 362.7,
       "m17CrucibleEstVramMb": 242.1,
       "m17PbrOverlays": 12,
-      "m17Props": 41,
+      "m17Props": 59,
       "m17ZoneOk": true,
       "mirrors": null
     },
     {
       "shot": "m17-aa-09-rival-couriers-two-stage-turn-3p.jpg",
-      "kb": 1009.6,
-      "draws": 831,
+      "kb": 1047.4,
+      "draws": 867,
       "mats": 199,
-      "rawVramMB": 459.5,
+      "rawVramMB": 451.9,
       "estVramMB": 362.7,
       "crucibleEstVramMB": 242.1,
       "regimeId": "PURPLE_DUSK",
@@ -513,16 +513,16 @@
       "m17CareerEstVramMb": 362.7,
       "m17CrucibleEstVramMb": 242.1,
       "m17PbrOverlays": 1,
-      "m17Props": 110,
+      "m17Props": 130,
       "m17ZoneOk": true,
       "mirrors": null
     },
     {
       "shot": "m17-aa-10-night-scooter-shop-maintenance-1p.jpg",
-      "kb": 1060.3,
-      "draws": 493,
+      "kb": 969.2,
+      "draws": 549,
       "mats": 200,
-      "rawVramMB": 462.6,
+      "rawVramMB": 455.1,
       "estVramMB": 362.7,
       "crucibleEstVramMB": 242.1,
       "regimeId": "RAIN_NEON_NIGHT",
@@ -536,8 +536,8 @@
       "m17ResidentZonePlates": 2,
       "m17CareerEstVramMb": 362.7,
       "m17CrucibleEstVramMb": 242.1,
-      "m17PbrOverlays": 3,
-      "m17Props": 78,
+      "m17PbrOverlays": 5,
+      "m17Props": 124,
       "m17ZoneOk": true,
       "mirrors": {
         "mirror_rtt_L": {
@@ -561,71 +561,71 @@
       "x1Pct": 45,
       "y0Pct": 55,
       "y1Pct": 95,
-      "meanLum": 161.46,
-      "stdLum": 52.54,
-      "darkPct": 5.27,
-      "satMean": 0.099,
-      "warmPct": 3.04,
-      "coolPct": 3.85
+      "meanLum": 131.05,
+      "stdLum": 45.62,
+      "darkPct": 6.5,
+      "satMean": 0.096,
+      "warmPct": 2.39,
+      "coolPct": 3.65
     },
     "s1HarborTruck": {
       "x0Pct": 40,
       "x1Pct": 78,
       "y0Pct": 22,
       "y1Pct": 72,
-      "meanLum": 157.53,
-      "stdLum": 58.41,
-      "darkPct": 5.55,
-      "satMean": 0.229,
-      "warmPct": 8.78,
-      "coolPct": 42.3
+      "meanLum": 141.84,
+      "stdLum": 54.57,
+      "darkPct": 5.8,
+      "satMean": 0.251,
+      "warmPct": 8.69,
+      "coolPct": 43.7
     },
     "s2IceAtlas": {
       "x0Pct": 16,
       "x1Pct": 88,
       "y0Pct": 26,
       "y1Pct": 88,
-      "meanLum": 154.46,
-      "stdLum": 53.24,
-      "darkPct": 2.18,
-      "satMean": 0.169,
-      "warmPct": 10.95,
-      "coolPct": 23.48
+      "meanLum": 132.41,
+      "stdLum": 50.32,
+      "darkPct": 2.96,
+      "satMean": 0.201,
+      "warmPct": 11.4,
+      "coolPct": 24.84
     },
     "s3NightSign": {
       "x0Pct": 24,
       "x1Pct": 76,
       "y0Pct": 20,
       "y1Pct": 64,
-      "meanLum": 63.37,
-      "stdLum": 46.46,
-      "darkPct": 12.68,
-      "satMean": 0.306,
-      "warmPct": 18.29,
-      "coolPct": 21.15
+      "meanLum": 63.31,
+      "stdLum": 46.48,
+      "darkPct": 12.7,
+      "satMean": 0.307,
+      "warmPct": 18.27,
+      "coolPct": 21.2
     },
     "s3Terrazzo": {
       "x0Pct": 10,
       "x1Pct": 90,
       "y0Pct": 68,
       "y1Pct": 96,
-      "meanLum": 67.29,
-      "stdLum": 31.77,
+      "meanLum": 67.33,
+      "stdLum": 31.78,
       "darkPct": 12.4,
-      "satMean": 0.225,
-      "warmPct": 7.04,
-      "coolPct": 32.81
+      "satMean": 0.226,
+      "warmPct": 7.07,
+      "coolPct": 32.9
     },
     "s5TempleFloor": {
       "x0Pct": 12,
       "x1Pct": 88,
       "y0Pct": 58,
       "y1Pct": 96,
-      "meanLum": 153,
-      "stdLum": 34.72,
-      "darkPct": 0.99,
-      "satMean": 0.273,
-      "warmPct": 86.05,
+      "meanLum": 152.99,
+      "stdLum": 34.69,
+      "darkPct": 0.98,
+      "satMean": 0.272,
+      "warmPct": 85.85,
       "coolPct": 0.15
     },
     "s5TempleWall": {
@@ -633,36 +633,36 @@
       "x1Pct": 90,
       "y0Pct": 15,
       "y1Pct": 60,
-      "meanLum": 125.06,
-      "stdLum": 38.09,
-      "darkPct": 1.86,
+      "meanLum": 123.44,
+      "stdLum": 39.67,
+      "darkPct": 2.29,
       "satMean": 0.413,
-      "warmPct": 26.18,
-      "coolPct": 67.2
+      "warmPct": 25.31,
+      "coolPct": 65.53
     },
     "s6Gravel": {
       "x0Pct": 4,
       "x1Pct": 66,
       "y0Pct": 68,
       "y1Pct": 96,
-      "meanLum": 94.72,
-      "stdLum": 42.03,
-      "darkPct": 0.15,
-      "satMean": 0.184,
-      "warmPct": 13.33,
-      "coolPct": 57.24
+      "meanLum": 73.53,
+      "stdLum": 47.99,
+      "darkPct": 2.13,
+      "satMean": 0.107,
+      "warmPct": 16.82,
+      "coolPct": 0.5
     },
     "s6Paddy": {
       "x0Pct": 64,
       "x1Pct": 98,
       "y0Pct": 35,
       "y1Pct": 70,
-      "meanLum": 123.75,
-      "stdLum": 33.66,
-      "darkPct": 0,
-      "satMean": 0.157,
-      "warmPct": 23.87,
-      "coolPct": 23.54
+      "meanLum": 115.12,
+      "stdLum": 35.49,
+      "darkPct": 0.85,
+      "satMean": 0.163,
+      "warmPct": 31.55,
+      "coolPct": 14.21
     }
   },
   "stillDimensionAudit": [
@@ -670,29 +670,29 @@
       "shot": "m17-aa-01-harbor-quay-coldchain-t2b-3p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 1004.5,
-      "meanLum": 151.39,
-      "stdLum": 52.54,
-      "darkPct": 1.93,
-      "brightPct": 0.02
+      "kb": 1026.1,
+      "meanLum": 128.89,
+      "stdLum": 46.19,
+      "darkPct": 2.06,
+      "brightPct": 0
     },
     {
       "shot": "m17-aa-02-harbor-icebox-atlas-loadout-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 1328.7,
-      "meanLum": 147.22,
-      "stdLum": 52.09,
-      "darkPct": 0.77,
-      "brightPct": 0.09
+      "kb": 1203.1,
+      "meanLum": 126.25,
+      "stdLum": 47.58,
+      "darkPct": 1,
+      "brightPct": 0
     },
     {
       "shot": "m17-aa-03-yuli-nightmarket-barricade-t2b-3p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 994.8,
-      "meanLum": 60.95,
-      "stdLum": 39.9,
+      "kb": 995,
+      "meanLum": 60.94,
+      "stdLum": 39.91,
       "darkPct": 8.29,
       "brightPct": 0
     },
@@ -700,77 +700,77 @@
       "shot": "m17-aa-04-nightmarket-scooter-walk-speed-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 1062.5,
-      "meanLum": 55.73,
-      "stdLum": 35.71,
-      "darkPct": 8.86,
+      "kb": 1063.3,
+      "meanLum": 55.75,
+      "stdLum": 35.72,
+      "darkPct": 8.85,
       "brightPct": 0
     },
     {
       "shot": "m17-aa-05-temple-hongzhuan-courtyard-t2a-3p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 989.6,
-      "meanLum": 139.83,
-      "stdLum": 36.6,
-      "darkPct": 0.31,
+      "kb": 1013.2,
+      "meanLum": 138.49,
+      "stdLum": 38.49,
+      "darkPct": 0.57,
       "brightPct": 0
     },
     {
       "shot": "m17-aa-06-huadong-gravel-valley-road-t2a-3p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 1100.5,
-      "meanLum": 123.83,
-      "stdLum": 40.55,
-      "darkPct": 0.26,
-      "brightPct": 0.04
+      "kb": 1045.9,
+      "meanLum": 113.91,
+      "stdLum": 48.8,
+      "darkPct": 1.81,
+      "brightPct": 0.05
     },
     {
       "shot": "m17-aa-07-foehn-heat-surge-coldchain-cab-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 669.9,
-      "meanLum": 67.4,
-      "stdLum": 64.59,
-      "darkPct": 25.51,
+      "kb": 681.8,
+      "meanLum": 66.09,
+      "stdLum": 63.72,
+      "darkPct": 25.77,
       "brightPct": 0.04
     },
     {
       "shot": "m17-aa-08-depot-hotswap-reefer-icebox-3p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 996.4,
-      "meanLum": 156.23,
-      "stdLum": 36.25,
-      "darkPct": 0.45,
+      "kb": 1017.3,
+      "meanLum": 133.96,
+      "stdLum": 34.59,
+      "darkPct": 0.55,
       "brightPct": 0
     },
     {
       "shot": "m17-aa-09-rival-couriers-two-stage-turn-3p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 1009.6,
-      "meanLum": 74.97,
-      "stdLum": 52.29,
-      "darkPct": 3.33,
+      "kb": 1047.4,
+      "meanLum": 78,
+      "stdLum": 51.76,
+      "darkPct": 3.2,
       "brightPct": 0
     },
     {
       "shot": "m17-aa-10-night-scooter-shop-maintenance-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 1060.3,
-      "meanLum": 69.14,
-      "stdLum": 42.44,
-      "darkPct": 2.88,
+      "kb": 969.2,
+      "meanLum": 68.06,
+      "stdLum": 44.27,
+      "darkPct": 1.76,
       "brightPct": 0.14
     }
   ],
   "liveBudget": {
     "careerEstVramMb": 362.7,
     "maxMats": 200,
-    "stage2ColdMs": 1900.5,
+    "stage2ColdMs": 1793.3,
     "residentZonePlates": 2
   },
   "externalCdnViolations": [],
@@ -811,7 +811,7 @@
     {
       "gateId": "PG-01_M17_COLD_BOOT",
       "passed": true,
-      "detail": "stage1Cold=738.3ms, stage2Cold=2235.6ms (<=3200ms) | stage1Warm=884.6ms, stage2Warm=1900.5ms | gpu=ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)"
+      "detail": "stage1Cold=765.5ms, stage2Cold=2236.5ms (<=3200ms) | stage1Warm=749.5ms, stage2Warm=1793.3ms | gpu=ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)"
     },
     {
       "gateId": "G0_M17_PROBES_AND_RUNTIME_INSTALLED",
@@ -861,7 +861,7 @@
     {
       "gateId": "SIM-17_VERIFIER_ALL_6",
       "passed": true,
-      "detail": "passedCount=6/6, allModulesPassed=true, budgetTelemetry={\"careerEstVramMb\":362.7,\"maxMats\":200,\"stage2ColdMs\":1900.5,\"residentZonePlates\":2}"
+      "detail": "passedCount=6/6, allModulesPassed=true, budgetTelemetry={\"careerEstVramMb\":362.7,\"maxMats\":200,\"stage2ColdMs\":1793.3,\"residentZonePlates\":2}"
     },
     {
       "gateId": "M17_PBR_ZONE_RESIDENCY_AND_BINDING",
@@ -876,7 +876,7 @@
     {
       "gateId": "G1_M17_RUNTIME_BUDGETS",
       "passed": true,
-      "detail": "careerEstVram=362.7/365MB (hard cap 384MB), crucibleEstVram=242.1/245MB, maxDraws=1042/1100, maxMats=200/200, heapGrowth=0MB (<1.0) | rawMeasuredRGBA max=462.6MB"
+      "detail": "careerEstVram=362.7/365MB (hard cap 384MB), crucibleEstVram=242.1/245MB, maxDraws=1070/1100, maxMats=200/200, heapGrowth=0MB (<1.0) | rawMeasuredRGBA max=455.1MB"
     },
     {
       "gateId": "G0_ZERO_ERRORS_AND_CDN",
@@ -896,27 +896,27 @@
     {
       "gateId": "M17_ROI_HARBOR_QUAY_CONCRETE",
       "passed": true,
-      "detail": "S1 quay ROI: meanLum=161.46, stdLum=52.54, darkPct=5.27%"
+      "detail": "S1 quay ROI: meanLum=131.05, stdLum=45.62, darkPct=6.5%"
     },
     {
       "gateId": "M17_ROI_HARBOR_ICEBOX_ATLAS",
       "passed": true,
-      "detail": "S2 icebox atlas ROI: meanLum=154.46, stdLum=53.24, satMean=0.169, warmPct=10.95%, coolPct=23.48%"
+      "detail": "S2 icebox atlas ROI: meanLum=132.41, stdLum=50.32, satMean=0.201, warmPct=11.4%, coolPct=24.84%"
     },
     {
       "gateId": "M17_ROI_NIGHTMARKET_SIGN_TERRAZZO",
       "passed": true,
-      "detail": "S3 sign ROI: meanLum=63.37, stdLum=46.46; terrazzo ROI: meanLum=67.29, stdLum=31.77, darkPct=12.4%"
+      "detail": "S3 sign ROI: meanLum=63.31, stdLum=46.48; terrazzo ROI: meanLum=67.33, stdLum=31.78, darkPct=12.4%"
     },
     {
       "gateId": "M17_ROI_TEMPLE_HONGZHUAN_GRANITE",
       "passed": true,
-      "detail": "S5 courtyard floor: meanLum=153, stdLum=34.72; brick wall: meanLum=125.06, stdLum=38.09, warmPct=26.18%"
+      "detail": "S5 courtyard floor: meanLum=152.99, stdLum=34.69; brick wall: meanLum=123.44, stdLum=39.67, warmPct=25.31%"
     },
     {
       "gateId": "M17_ROI_HUADONG_GRAVEL_PADDY",
       "passed": true,
-      "detail": "S6 gravel shoulder: meanLum=94.72, stdLum=42.03, darkPct=0.15%; paddy: meanLum=123.75, stdLum=33.66"
+      "detail": "S6 gravel shoulder: meanLum=73.53, stdLum=47.99, darkPct=2.13%; paddy: meanLum=115.12, stdLum=35.49"
     }
   ]
 }

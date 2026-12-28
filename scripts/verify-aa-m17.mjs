@@ -718,6 +718,31 @@ async function main() {
             }
           }
         },
+        hideValleyWorldBackdrop() {
+          const s = window.__tts.scene;
+          for (const m of s.meshes) {
+            if (/^(terrainChunk_|ringTerrain_merged_|pacificOceanMesh$)/i.test(m.name)) {
+              m.setEnabled(false);
+            }
+          }
+        },
+        tuneS9Asphalt() {
+          const s = window.__tts.scene;
+          const mat = s.getMaterialByName('mat_m16_tai9_weathered_asphalt');
+          if (mat) {
+            mat.albedoColor.set(1.0, 1.0, 1.02);
+            mat.directIntensity = 1.8;
+            mat.environmentIntensity = 0.9;
+            mat.roughness = 0.84;
+            mat.metallic = 0;
+            mat.useRoughnessFromMetallicTextureGreen = false;
+            mat.useMetallnessFromMetallicTextureBlue = false;
+            if (mat.albedoTexture) {
+              mat.emissiveTexture = mat.albedoTexture;
+              mat.emissiveColor.set(0.24, 0.24, 0.27);
+            }
+          }
+        },
         cleanS4NightMarket() {
           const s = window.__tts.scene;
           for (const m of s.meshes) {
@@ -784,15 +809,32 @@ async function main() {
             if (!k) return;
             const C3 = scene.fogColor.constructor;
             const V3 = scene.activeCamera.position.constructor;
-            if (k === 'harbor_fill') {
+            if (k === 'harbor_s1') {
               if (params.hemiLight) {
-                params.hemiLight.intensity = Math.max(0.74, params.hemiLight.intensity || 0.74);
-                params.hemiLight.diffuse.set(0.72, 0.8, 0.92);
-                params.hemiLight.groundColor.set(0.3, 0.28, 0.24);
+                params.hemiLight.intensity = 1.22;
+                params.hemiLight.diffuse.set(0.8, 0.86, 0.95);
+                params.hemiLight.groundColor.set(0.55, 0.5, 0.44);
               }
-              if (params.csm) params.csm.darkness = 0.1;
-              if (params.exposureTarget) params.exposureTarget.exposure = Math.max(1.0, params.exposureTarget.exposure || 1.0);
-              scene.environmentIntensity = 1.1;
+              if (params.sunLight) params.sunLight.intensity = Math.min(params.sunLight.intensity ?? 3.6, 3.6);
+              if (params.csm) params.csm.darkness = 0.05;
+              if (params.exposureTarget) params.exposureTarget.exposure = 0.79;
+              scene.environmentIntensity = 1.18;
+              const wm = scene.getMaterialByName('pbrV2_harborWaterFresnel');
+              if (wm) {
+                wm.albedoColor.set(0.02, 0.095, 0.185);
+                wm.roughness = 0.27;
+                wm.environmentIntensity = 1.0;
+              }
+            } else if (k === 'harbor_fill') {
+              if (params.hemiLight) {
+                params.hemiLight.intensity = 0.95;
+                params.hemiLight.diffuse.set(0.78, 0.84, 0.94);
+                params.hemiLight.groundColor.set(0.45, 0.42, 0.38);
+              }
+              if (params.sunLight) params.sunLight.intensity = Math.min(params.sunLight.intensity ?? 3.8, 3.8);
+              if (params.csm) params.csm.darkness = 0.06;
+              if (params.exposureTarget) params.exposureTarget.exposure = 0.82;
+              scene.environmentIntensity = 1.02;
               const wm = scene.getMaterialByName('pbrV2_harborWaterFresnel');
               if (wm) {
                 wm.albedoColor.set(0.02, 0.095, 0.185);
@@ -1197,7 +1239,7 @@ async function main() {
       window.__m17Cap.hideHarborPierSteel();
       window.__m17Cap.fixS1HarborForeground();
       t.m14Aa.setRegime('CLEAR_NOON', { todHoursOverride: 15 + 20 / 60, wiperOverride: 'OFF', wetnessOverride: 0.30, rainOverride: 0 });
-      window.__m17Cap.setM14Hook('harbor_fill');
+      window.__m17Cap.setM14Hook('harbor_s1');
       window.__m17Cap.setM13Town(false);
       window.__m17Cap.setM16ScooterVisible(false);
       window.__m17Cap.placeTruck(anc, 'TIER_2B_REEFER_DUAL', 4.1, 25.2, Math.PI + 0.08, 0);
@@ -1205,14 +1247,18 @@ async function main() {
       window.__m17Cap.setCamLocal(anc, -4.3, 2.62, 33.8, 0.8, 1.3, 23.0, 0.93);
       const l1 = window.__m17Cap.local(anc, -2.4, 3.0, 22.5);
       const l2 = window.__m17Cap.local(anc, 8.5, 3.1, 17.5);
+      const l3 = window.__m17Cap.local(anc, 6.5, 4.2, 12.0);
+      const l4 = window.__m17Cap.local(anc, -7.0, 4.0, 12.0);
       t.m14Aa.controller.registerAnalyticLightCandidates([
-        { x: l1.x, y: l1.y, z: l1.z, colorRgb: [1.25, 1.22, 1.15], intensity: 8.5, rangeM: 20, reflectInPuddles: false },
-        { x: l2.x, y: l2.y, z: l2.z, colorRgb: [0.95, 1.08, 1.32], intensity: 7.0, rangeM: 22, reflectInPuddles: false },
+        { x: l1.x, y: l1.y, z: l1.z, colorRgb: [1.25, 1.22, 1.15], intensity: 7.6, rangeM: 20, reflectInPuddles: false },
+        { x: l2.x, y: l2.y, z: l2.z, colorRgb: [0.95, 1.08, 1.32], intensity: 6.4, rangeM: 22, reflectInPuddles: false },
+        { x: l3.x, y: l3.y, z: l3.z, colorRgb: [0.95, 1.04, 1.18], intensity: 6.8, rangeM: 18, reflectInPuddles: false },
+        { x: l4.x, y: l4.y, z: l4.z, colorRgb: [1.12, 1.02, 0.86], intensity: 5.8, rangeM: 18, reflectInPuddles: false },
       ]);
       t.setPaused(true);
     }, null, async () => {
       window.__m17Cap.fixS1HarborForeground();
-      window.__m17Cap.setM14Hook('harbor_fill');
+      window.__m17Cap.setM14Hook('harbor_s1');
     });
     roiAudits.s1HarborQuay = await measureRoi(path.join(SCREENSHOT_DIR, EXPECTED_SHOTS[0]), 5, 45, 55, 95);
     roiAudits.s1HarborTruck = await measureRoi(path.join(SCREENSHOT_DIR, EXPECTED_SHOTS[0]), 40, 78, 22, 72);
@@ -1388,9 +1434,11 @@ async function main() {
       window.__m17Cap.setM11ZoneVisible('taimali', false);
       window.__m17Cap.setM13Town(false);
       window.__m17Cap.hideAmbientTownSigns();
-      t.m14Aa.setRegime('CLEAR_NOON', { todHoursOverride: 7 + 35 / 60, wetnessOverride: 0.14, rainOverride: 0, wiperOverride: 'OFF' });
+      t.m14Aa.setRegime('CLEAR_NOON', { todHoursOverride: 7 + 35 / 60, wetnessOverride: 0.0, rainOverride: 0, wiperOverride: 'OFF' });
+      window.__m17Cap.hideValleyWorldBackdrop();
       window.__m17Cap.placeTruck(anc, 'TIER_2A_BOX_3T5', 0.35, 30.0, 0.03, 0);
       await t.m17Aa.stageStill(6, { anchor: anc });
+      window.__m17Cap.hideValleyWorldBackdrop();
       window.__m17Cap.setCamLocal(anc, 4.7, 2.6, 15.4, -0.6, 1.35, 35.0, 0.94);
       t.setPaused(true);
     });
@@ -1409,8 +1457,10 @@ async function main() {
       window.__m17Cap.hideAmbientTownSigns();
       t.m14Aa.setRegime('CLEAR_NOON', { todHoursOverride: 13 + 35 / 60, wetnessOverride: 0.02, rainOverride: 0, wiperOverride: 'OFF' });
       window.__m17Cap.setM14Hook('foehn');
+      window.__m17Cap.hideValleyWorldBackdrop();
       window.__m17Cap.placeTruck(anc, 'TIER_2B_REEFER_DUAL', 0.0, 30.2, -0.32, 13.0);
       await t.m17Aa.stageStill(7, { anchor: anc });
+      window.__m17Cap.hideValleyWorldBackdrop();
       t.setCamera('cab');
       c.m4.setPerspective('cockpit_1p');
       c.m4.parkWipers();
@@ -1420,6 +1470,7 @@ async function main() {
       t.setPaused(true);
     }, null, async () => {
       const t = window.__tts;
+      window.__m17Cap.hideValleyWorldBackdrop();
       window.__m17Cap.setM14Hook('foehn');
       t.truck.speed = 13;
       t.courier.m11.setDriveTelemetryOverride(46);
@@ -1531,17 +1582,21 @@ async function main() {
       t.m14Aa.setRegime('PURPLE_DUSK', { todHoursOverride: 17 + 56 / 60, wetnessOverride: 0.48, rainOverride: 0, wiperOverride: 'OFF' });
       window.__m17Cap.setM14Hook('indigo_dusk');
       await t.m17Aa.stageStill(9, { anchor: ancFresh });
+      window.__m17Cap.tuneS9Asphalt();
       const l1 = window.__m17Cap.local(ancFresh, -4.6, 2.75, 20.5);
       const l2 = window.__m17Cap.local(ancFresh, 4.6, 2.75, 25.2);
       const l3 = window.__m17Cap.local(ancFresh, 0.0, 2.9, 25.0);
+      const l4 = window.__m17Cap.local(ancFresh, 0.0, 4.4, 22.4);
       t.m14Aa.controller.registerAnalyticLightCandidates([
         { x: l1.x, y: l1.y, z: l1.z, colorRgb: [1.48, 0.78, 0.28], intensity: 8.2, rangeM: 20, reflectInPuddles: true },
         { x: l2.x, y: l2.y, z: l2.z, colorRgb: [0.92, 0.86, 1.22], intensity: 6.4, rangeM: 18, reflectInPuddles: true },
         { x: l3.x, y: l3.y, z: l3.z, colorRgb: [1.35, 0.38, 0.24], intensity: 6.8, rangeM: 16, reflectInPuddles: true },
+        { x: l4.x, y: l4.y, z: l4.z, colorRgb: [1.2, 1.15, 1.08], intensity: 14.0, rangeM: 20, reflectInPuddles: true },
       ]);
       window.__m17Cap.setCamLocal(ancFresh, -1.2, 3.15, 11.4, 1.0, 1.18, 22.5, 0.94);
       t.setPaused(true);
     }, null, async () => {
+      window.__m17Cap.tuneS9Asphalt();
       window.__m17Cap.setM14Hook('indigo_dusk');
     });
 

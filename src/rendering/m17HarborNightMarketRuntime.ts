@@ -1141,11 +1141,11 @@ export class M17HarborNightMarketRuntime {
     // M17 rural/intersection road grade: dark matte weathered basalt asphalt (~0.9 roughness), not glossy M16 show-car sheen.
     direct.albedoColor = new Color3(0.48, 0.49, 0.51);
     direct.metallic = 0.0;
-    direct.roughness = 0.93;
+    direct.roughness = 0.96;
     direct.useRoughnessFromMetallicTextureGreen = false;
     direct.useMetallnessFromMetallicTextureBlue = false;
-    direct.environmentIntensity = 0.38;
-    direct.directIntensity = 1.12;
+    direct.environmentIntensity = 0.24;
+    direct.directIntensity = 1.08;
     if (direct.bumpTexture) direct.bumpTexture.level = 1.35;
     return direct;
   }
@@ -1565,11 +1565,16 @@ export class M17HarborNightMarketRuntime {
         ctx.fillText("機慢車左轉待轉區", 256, 80);
         ctx.font = "bold 92px sans-serif";
         ctx.fillText("待 轉 區", 256, 184);
-        // Depot bay stencils (right column, panels 512 x 123)
-        ctx.fillStyle = "#FDE68A";
-        ctx.font = "bold 74px sans-serif";
+        // Depot bay stencils (right column, panels 512 x 123) with dark outline for crisp contrast.
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = "rgba(8,15,24,0.92)";
+        ctx.lineWidth = 10;
+        ctx.font = "bold 76px sans-serif";
+        ctx.strokeText("T2B 冷鏈轉運", 768, 62);
+        ctx.fillStyle = "#FFE45C";
         ctx.fillText("T2B 冷鏈轉運", 768, 62);
-        ctx.fillStyle = "#E0F2FE";
+        ctx.strokeText("T0 機車接駁", 768, 184);
+        ctx.fillStyle = "#F8FAFC";
         ctx.fillText("T0 機車接駁", 768, 184);
         // Blue circular two-stage-left-turn sign (512 x 512 panel)
         ctx.save();
@@ -1610,8 +1615,8 @@ export class M17HarborNightMarketRuntime {
     const mat = new StandardMaterial("m17_stencilMat", this.scene);
     mat.diffuseTexture = tex;
     mat.emissiveTexture = tex;
-    mat.diffuseColor = new Color3(0.9, 0.9, 0.9);
-    mat.emissiveColor = new Color3(0.36, 0.36, 0.36);
+    mat.diffuseColor = new Color3(1.0, 1.0, 1.0);
+    mat.emissiveColor = new Color3(0.46, 0.46, 0.46);
     mat.specularColor = Color3.Black();
     mat.useAlphaFromDiffuseTexture = true;
     mat.backFaceCulling = false;
@@ -2066,13 +2071,25 @@ export class M17HarborNightMarketRuntime {
     const suit = this.getRivalVestMat();
     const dark = this.getM16DarkTrimMat();
     const glass = this.sharedPbr("pbrV2_glassRefl");
+    const paint = this.sharedPbr("pbrV2_vertexPaint");
     const suitRect = brand === RIVAL_BRAND_PACIFIC ? VEST_PANEL_PACIFIC : VEST_PANEL_HUADONG;
+    const jersey = brand === RIVAL_BRAND_PACIFIC ? "#1B6DB5" : "#C96B14";
+    const helmetShell = brand === RIVAL_BRAND_PACIFIC ? "#E8EEF4" : "#F4E8D4";
 
-    const torso = this.addCapsule(group, `${name}_torso`, 0.17, 0.56, 0, 1.18, -0.20, suit, {
+    // Solid-colour jersey panels avoid stretched/upside-down atlas text on curved capsules.
+    this.addCapsule(group, `${name}_torso`, 0.17, 0.56, 0, 1.18, -0.20, paint, {
       rotX: 0.16,
       scaling: [1.14, 1.0, 0.84],
+      solidColor: jersey,
     });
-    this.applyUvRect(torso, suitRect);
+    // Upright back-logo decal panel mapped to one inset atlas panel.
+    this.addAtlasPanelBox(group, `${name}_backLogo`, 0.3, 0.3, 0.026, 0, 1.25, -0.365, suit, suitRect, {
+      rotX: 0.16,
+    });
+    this.addBox(group, `${name}_backStripe`, 0.34, 0.055, 0.03, 0, 1.05, -0.36, paint, {
+      solidColor: "#F1F5F9",
+      rotX: 0.16,
+    });
     this.addCapsule(group, `${name}_pelvis`, 0.15, 0.3, 0, 0.88, -0.30, dark, {
       rotX: 0.1,
       scaling: [1.14, 0.86, 0.96],
@@ -2080,8 +2097,13 @@ export class M17HarborNightMarketRuntime {
     for (const side of [-1, 1]) {
       const shX = side * 0.20;
       const handX = side * 0.225;
-      const arm = this.addLimb(group, `${name}_arm_${side}`, shX, 1.36, -0.12, handX, 0.98, 0.38, 0.063, suit);
-      this.applyUvRect(arm, suitRect);
+      const arm = this.addLimb(group, `${name}_arm_${side}`, shX, 1.36, -0.12, handX, 0.98, 0.38, 0.063, paint);
+      setUniformVertexColor(arm, jersey);
+      // Tint arm tube via a thin sleeve overlay box at shoulder (keeps solid jersey colour).
+      this.addBox(group, `${name}_sleeve_${side}`, 0.15, 0.2, 0.16, shX, 1.3, -0.08, paint, {
+        solidColor: jersey,
+        rotX: 0.45,
+      });
       this.addSphere(group, `${name}_glove_${side}`, 0.13, handX, 0.98, 0.4, dark, { segments: 10 });
       this.addLimb(group, `${name}_thigh_${side}`, side * 0.145, 0.89, -0.28, side * 0.17, 0.63, 0.04, 0.08, dark);
       this.addLimb(group, `${name}_shin_${side}`, side * 0.17, 0.63, 0.04, side * 0.18, 0.4, 0.27, 0.065, dark);
@@ -2089,11 +2111,14 @@ export class M17HarborNightMarketRuntime {
         rotX: 0.08,
       });
     }
-    const helmet = this.addSphere(group, `${name}_helmet`, 0.31, 0, 1.65, -0.05, suit, {
+    this.addSphere(group, `${name}_helmet`, 0.31, 0, 1.65, -0.05, paint, {
       segments: 14,
       scaling: [1.0, 1.08, 1.06],
+      solidColor: helmetShell,
     });
-    this.applyUvRect(helmet, suitRect);
+    this.addBox(group, `${name}_helmetStripe`, 0.075, 0.045, 0.3, 0, 1.79, -0.05, paint, {
+      solidColor: jersey,
+    });
     this.addSphere(group, `${name}_helmetVisor`, 0.255, 0, 1.65, 0.085, glass, {
       segments: 14,
       scaling: [1.02, 0.62, 0.64],
@@ -2201,6 +2226,7 @@ export class M17HarborNightMarketRuntime {
     const signAtlas = this.getSignAtlasMat();
     const stencil = this.getStencilMat();
     const emissive = this.sharedPbr("pbrV2_vertexEmissive");
+    const paint = this.sharedPbr("pbrV2_vertexPaint");
     const ground = this.addGround(
       root,
       "m17HarborQuayGround",
@@ -2208,7 +2234,7 @@ export class M17HarborNightMarketRuntime {
       54,
       42,
       quay,
-      2.8,
+      6.2,
       0.022,
     );
     ground.receiveShadows = true;
@@ -2281,6 +2307,11 @@ export class M17HarborNightMarketRuntime {
         this.addBox(root, `m17HarborSignFoot_${px}`, 0.62, 0.22, 0.62, px, 0.12, -2.62, concrete, { tileMeters: 1.4 });
       }
       this.addBox(root, "m17HarborSignBeam", 8.15, 0.24, 0.22, 1.2, 6.32, -2.62, steel, {});
+      // Yellow quay safety line + drainage grates break up the foreground apron.
+      this.addBox(root, "m17HarborSafetyLine", 0.18, 0.012, 48, -11.15, 0.034, 38, paint, { solidColor: "#EAB308" });
+      for (const z of [27.5, 30.5, 33.5]) {
+        this.addBox(root, `m17HarborDrainGrate_${z}`, 1.55, 0.02, 0.42, -2.2, 0.034, z, steel, { tileMeters: 0.6 });
+      }
     }
 
     if (mode === "depot") {
@@ -2298,7 +2329,28 @@ export class M17HarborNightMarketRuntime {
       this.addBox(root, "m17DepotFasciaBacking", 5.05, 1.04, 0.16, 8.4, 3.86, 22.44, steel, {});
       // Ground bay stencils (M16-style depot markings).
       this.addGroundDecal(root, "m17DepotBayStencilT2B", 5.8, 1.35, 7.6, 26.2, stencil, STENCIL_PANEL_T2B, 0.058, 0);
-      this.addGroundDecal(root, "m17DepotBayStencilT0", 4.6, 1.15, 1.7, 23.3, stencil, STENCIL_PANEL_T0, 0.058, 0);
+      this.addGroundDecal(root, "m17DepotBayStencilT0", 4.6, 1.15, 0.15, 24.05, stencil, STENCIL_PANEL_T0, 0.058, 0);
+      // Reused yard props on the right loading pad: pallet stack, cartons, hand-truck and cones.
+      const yardWood = this.getStallWoodMat();
+      const cardboard = this.sharedPbr("pbrV2_cardboardParcel");
+      for (let p = 0; p < 3; p += 1) {
+        this.addBox(root, `m17DepotPallet_${p}`, 1.28, 0.14, 1.02, 11.25, 0.09 + p * 0.15, 24.8, yardWood, {
+          tileMeters: 1.0,
+          rotY: 0.08,
+        });
+      }
+      this.addBox(root, "m17DepotCartonA", 0.62, 0.5, 0.55, 11.05, 0.7, 24.65, cardboard, { tileMeters: 1.0, rotY: 0.14 });
+      this.addBox(root, "m17DepotCartonB", 0.52, 0.42, 0.48, 11.55, 0.66, 25.05, cardboard, { tileMeters: 1.0, rotY: -0.18 });
+      this.addBox(root, "m17DepotCartonC", 0.48, 0.38, 0.44, 11.25, 1.12, 24.82, cardboard, { tileMeters: 1.0, rotY: 0.3 });
+      // Hand-truck silhouette near the ramp.
+      this.addBox(root, "m17DepotHandTruckRailL", 0.07, 1.32, 0.07, 9.45, 0.72, 22.9, steel, { rotX: -0.12 });
+      this.addBox(root, "m17DepotHandTruckRailR", 0.07, 1.32, 0.07, 10.05, 0.72, 22.9, steel, { rotX: -0.12 });
+      this.addBox(root, "m17DepotHandTruckTop", 0.66, 0.08, 0.08, 9.75, 1.36, 22.82, steel, {});
+      this.addBox(root, "m17DepotHandTruckToe", 0.72, 0.07, 0.42, 9.75, 0.12, 23.12, steel, {});
+      this.addCylinder(root, "m17DepotHandTruckWheelL", 0.28, 0.1, 9.45, 0.18, 23.05, steel, { tessellation: 12, rotZ: Math.PI * 0.5 });
+      this.addCylinder(root, "m17DepotHandTruckWheelR", 0.28, 0.1, 10.05, 0.18, 23.05, steel, { tessellation: 12, rotZ: Math.PI * 0.5 });
+      this.addTrafficCone(root, "m17DepotConeA", 4.75, 28.9);
+      this.addTrafficCone(root, "m17DepotConeB", 11.9, 27.8);
       // Warm under-canopy work lights.
       for (const z of [25.5, 31.5]) {
         this.addBox(root, `m17DepotLampHousing_${z}`, 0.72, 0.12, 0.26, 8.3, 4.12, z, steel, {});
@@ -2567,7 +2619,7 @@ export class M17HarborNightMarketRuntime {
       // Real T-intersection: cross street, zebra crosswalks, traffic signal, painted 待轉區 and blue sign.
       const asphalt = this.getM16AsphaltMaterial() ?? this.sharedPbr("pbrV2_asphaltApron");
       this.addBox(root, "m17CrossStreet", 30, 0.04, 6.4, 0, 0.048, 22.2, asphalt, {
-        tileMeters: 2.4,
+        tileMeters: 6.5,
         m17Plate: false,
       });
       // Crosswalk across the main street (near/far bars).
@@ -2600,10 +2652,10 @@ export class M17HarborNightMarketRuntime {
       this.addBox(root, "m17TurnBoxLeft", 0.15, 0.013, bd, bx0, 0.07, cz, paint, { solidColor: "#F8FAFC" });
       this.addBox(root, "m17TurnBoxRight", 0.15, 0.013, bd, bx1, 0.07, cz, paint, { solidColor: "#F8FAFC" });
       this.addGroundDecal(root, "m17TurnBoxStencil", 4.15, 2.08, cx, bz0 + 1.35, stencil, STENCIL_PANEL_TURNBOX, 0.074, 0);
-      // Blue circular 機慢車兩段式左轉 sign mounted on far-right pole.
-      this.addCylinder(root, "m17TwoStagePost", 0.13, 3.35, 5.15, 1.72, 25.5, steel, { tessellation: 12 });
-      this.addBox(root, "m17TwoStageArm", 0.85, 0.09, 0.09, 4.8, 3.25, 25.5, steel, {});
-      this.addAtlasPanelBox(root, "m17TwoStageBlueSign", 1.05, 1.05, 0.06, 4.5, 2.78, 25.45, stencil, STENCIL_PANEL_TWOSTAGE_SIGN);
+      // Blue circular 機慢車兩段式左轉 sign hung from the signal mast, clear of the shop awning.
+      this.addBox(root, "m17TwoStageHanger", 0.08, 0.38, 0.08, -3.55, 3.31, 25.3, steel, {});
+      this.addBox(root, "m17TwoStageArm", 1.0, 0.08, 0.08, -3.55, 3.53, 25.3, steel, {});
+      this.addAtlasPanelBox(root, "m17TwoStageBlueSign", 1.05, 1.05, 0.06, -3.55, 2.92, 25.2, stencil, STENCIL_PANEL_TWOSTAGE_SIGN);
       // Traffic signal on intersection corner with visible red/yellow/green lenses.
       this.addCylinder(root, "m17SignalPole", 0.16, 3.7, -5.0, 1.88, 25.4, steel, { tessellation: 12 });
       this.addBox(root, "m17SignalArm", 3.6, 0.1, 0.1, -3.3, 3.55, 25.4, steel, {});
@@ -2620,7 +2672,7 @@ export class M17HarborNightMarketRuntime {
       // Four real 125cc rival scooters with seated helmeted riders in/near the turn box.
       await this.addRivalScooterReal(root, "m17Rival0Pacific", 2.35, 22.1, -Math.PI * 0.5, RIVAL_BRAND_PACIFIC);
       await this.addRivalScooterReal(root, "m17Rival1Huadong", 2.55, 23.95, -Math.PI * 0.5, RIVAL_BRAND_HUADONG);
-      await this.addRivalScooterReal(root, "m17Rival2Pacific", 4.02, 20.85, -Math.PI * 0.5, RIVAL_BRAND_PACIFIC);
+      await this.addRivalScooterReal(root, "m17Rival2Pacific", 3.55, 20.15, -Math.PI * 0.5, RIVAL_BRAND_PACIFIC);
       await this.addRivalScooterReal(root, "m17Rival3Huadong", -1.55, 18.9, 0.12, RIVAL_BRAND_HUADONG);
     }
 
@@ -2633,6 +2685,49 @@ export class M17HarborNightMarketRuntime {
       this.addBox(root, "m17ShopWallL", 3.85, 4.7, 0.38, -4.68, 2.35, shopWallZ, wall, { tileMeters: 2.2 });
       this.addBox(root, "m17ShopWallR", 3.85, 4.7, 0.38, 4.68, 2.35, shopWallZ, wall, { tileMeters: 2.2 });
       this.addBox(root, "m17ShopWallTop", 5.6, 1.95, 0.38, 0, 3.73, shopWallZ, wall, { tileMeters: 2.2 });
+      // Break up the monolithic concrete facade with brick cladding, neighbouring shophouses, shutters, AC units and lamps.
+      const brick = this.getBrickWallMat();
+      this.addBox(root, "m17ShopBrickL", 3.72, 4.56, 0.08, -4.68, 2.35, 26.79, brick, { tileMeters: 1.25 });
+      this.addBox(root, "m17ShopBrickR", 3.72, 4.56, 0.08, 4.68, 2.35, 26.79, brick, { tileMeters: 1.25 });
+      for (const side of [-1, 1]) {
+        this.addBox(root, `m17ShopBrickAc_${side}`, 0.82, 0.52, 0.34, side * 4.65, 2.72, 26.62, steel, {});
+        this.addBox(root, `m17ShopBrickAcGrille_${side}`, 0.58, 0.36, 0.04, side * 4.65, 2.72, 26.43, corr, { tileMeters: 0.8 });
+        this.addBox(root, `m17ShopBrickConduit_${side}`, 0.06, 3.8, 0.06, side * 6.05, 2.15, 26.68, steel, {});
+        this.addBox(root, `m17ShopBrickMeter_${side}`, 0.3, 0.42, 0.16, side * 5.55, 1.95, 26.68, steel, {});
+        this.addAtlasPanelBox(root, `m17ShopBrickPoster_${side}`, 0.86, 1.12, 0.05, side * 4.55, 1.42, 26.72, signAtlas, SIGN_BANNER_PANELS[side > 0 ? 5 : 3]!, {});
+      }
+      this.addBox(root, "m17ShopPilasterL", 0.34, 4.72, 0.34, -6.55, 2.36, 26.72, concrete, { tileMeters: 1.6 });
+      this.addBox(root, "m17ShopPilasterR", 0.34, 4.72, 0.34, 6.55, 2.36, 26.72, concrete, { tileMeters: 1.6 });
+      for (const side of [-1, 1]) {
+        const nx = side * 10.6;
+        this.addBox(root, `m17ShopNeighborWall_${side}`, 8.0, 5.0, 6.0, nx, 2.5, 30.0, brick, { tileMeters: 1.3 });
+        this.addBox(root, `m17ShopNeighborRoof_${side}`, 8.3, 0.16, 6.3, nx, 5.08, 30.0, corr, { tileMeters: 2.0 });
+        this.addBox(root, `m17ShopNeighborShutter_${side}`, 3.5, 3.05, 0.12, nx - side * 0.4, 1.62, 26.94, corr, { tileMeters: 1.1 });
+        this.addBox(root, `m17ShopNeighborShutterBox_${side}`, 3.7, 0.34, 0.28, nx - side * 0.4, 3.26, 26.86, steel, {});
+        this.addAtlasPanelBox(root, `m17ShopNeighborAwning_${side}`, 4.1, 0.07, 1.25, nx - side * 0.4, 3.62, 26.3, signage, SIGN_ATLAS_AWNING, {
+          rotX: 0.16,
+          m17Plate: true,
+        });
+        this.addAtlasPanelBox(root, `m17ShopNeighborSign_${side}`, 2.55, 0.64, 0.09, nx - side * 0.4, 4.22, 26.88, signAtlas, SIGN_BANNER_PANELS[side > 0 ? 0 : 1]!, {});
+        // AC outdoor unit + bracket + meter box.
+        this.addBox(root, `m17ShopAcUnit_${side}`, 0.86, 0.56, 0.36, nx + side * 2.55, 3.45, 26.62, steel, {});
+        this.addBox(root, `m17ShopAcGrille_${side}`, 0.62, 0.4, 0.04, nx + side * 2.55, 3.45, 26.42, corr, { tileMeters: 0.8 });
+        this.addBox(root, `m17ShopMeter_${side}`, 0.34, 0.46, 0.18, nx + side * 1.9, 2.05, 26.72, steel, {});
+        this.addBox(root, `m17ShopPoster_${side}`, 0.78, 1.05, 0.05, nx - side * 2.35, 2.15, 26.88, signAtlas, {
+          atlasTop: SIGN_BANNER_PANELS[side > 0 ? 4 : 2]!,
+          atlasSide: SIGN_BANNER_PANELS[side > 0 ? 4 : 2]!,
+        });
+      }
+      // Right-edge streetlamp silhouette and warm lamp pool kill the black void.
+      this.addCylinder(root, "m17ShopStreetLampPole", 0.14, 4.9, 8.35, 2.45, 25.55, steel, { tessellation: 10 });
+      this.addBox(root, "m17ShopStreetLampArm", 1.15, 0.09, 0.09, 7.82, 4.78, 25.55, steel, {});
+      this.addSphere(root, "m17ShopStreetLampHead", 0.32, 7.32, 4.62, 25.55, emissive, {
+        segments: 10,
+        scaling: [1.0, 0.72, 1.0],
+        solidColor: "#FFE2A8",
+      });
+      this.addBox(root, "m17ShopWallLamp", 0.34, 0.14, 0.16, -5.85, 3.05, 26.62, emissive, { solidColor: "#FFE2A8" });
+      this.addBox(root, "m17ShopWallLampR", 0.34, 0.14, 0.16, 5.85, 3.05, 26.62, emissive, { solidColor: "#FFE2A8" });
       this.addBox(root, "m17ShopInteriorFloor", 5.45, 0.12, 7.4, 0, 0.075, 30.55, concrete, { tileMeters: 1.6 });
       this.addBox(root, "m17ShopBackWall", 5.6, 2.95, 0.34, 0, 1.48, 34.1, wall, { tileMeters: 2.0 });
       this.addBox(root, "m17ShopInteriorL", 0.28, 2.95, 7.3, -2.72, 1.48, 30.55, wall, { tileMeters: 2.0 });
@@ -2709,7 +2804,7 @@ export class M17HarborNightMarketRuntime {
       this.addBox(root, "m17ShopLiftDeck", 1.55, 0.12, 2.5, 0.2, 0.32, 29.3, corr, { tileMeters: 1.2 });
       this.addBox(root, "m17ShopLiftPost", 0.26, 0.26, 0.26, 0.2, 0.23, 30.25, steel, {});
       this.addBox(root, "m17ShopLiftRamp", 1.45, 0.08, 0.9, 0.2, 0.19, 27.75, steel, { rotX: 0.2 });
-      // Standing veteran mechanic in charcoal shop coveralls, oil-stained tan apron and amber work cap.
+      // Relaxed veteran mechanic: slate polo, tan apron, amber cap, bent elbows holding a wrench.
       const mechGroup = new TransformNode("m17ShopMechanicGroup", this.scene);
       mechGroup.position.set(-1.2, 0.04, 29.55);
       mechGroup.rotation.y = Math.PI * 0.5;
@@ -2717,45 +2812,72 @@ export class M17HarborNightMarketRuntime {
       this.stageNodes.push(mechGroup);
       const paintMat = this.sharedPbr("pbrV2_vertexPaint");
       const darkGear = this.getM16DarkTrimMat();
-      this.addCapsule(mechGroup, "m17ShopMechanicTorso", 0.18, 0.62, 0, 1.16, 0, darkGear, {
+      const polo = "#3E5F7A";
+      this.addCapsule(mechGroup, "m17ShopMechanicTorso", 0.18, 0.62, 0, 1.16, 0.02, paintMat, {
+        rotX: 0.1,
         scaling: [1.16, 1.0, 0.86],
+        solidColor: polo,
       });
-      this.addCapsule(mechGroup, "m17ShopMechanicApron", 0.2, 0.46, 0, 1.08, 0.165, paintMat, {
+      this.addCapsule(mechGroup, "m17ShopMechanicApron", 0.2, 0.46, 0, 1.08, 0.18, paintMat, {
+        rotX: 0.1,
         scaling: [1.0, 1.0, 0.22],
-        solidColor: "#7A5230",
-      });
-      this.addBox(mechGroup, "m17ShopMechanicApronBib", 0.27, 0.26, 0.055, 0, 1.46, 0.165, paintMat, {
         solidColor: "#8A5C35",
       });
-      this.addBox(mechGroup, "m17ShopMechanicApronStrapL", 0.045, 0.46, 0.035, -0.11, 1.32, 0.11, paintMat, {
+      this.addBox(mechGroup, "m17ShopMechanicApronBib", 0.27, 0.26, 0.055, 0, 1.46, 0.18, paintMat, {
+        solidColor: "#9A6B3F",
+        rotX: 0.1,
+      });
+      this.addBox(mechGroup, "m17ShopMechanicApronStrapL", 0.045, 0.46, 0.035, -0.11, 1.32, 0.12, paintMat, {
         solidColor: "#4B3320",
         rotX: -0.42,
       });
-      this.addBox(mechGroup, "m17ShopMechanicApronStrapR", 0.045, 0.46, 0.035, 0.11, 1.32, 0.11, paintMat, {
+      this.addBox(mechGroup, "m17ShopMechanicApronStrapR", 0.045, 0.46, 0.035, 0.11, 1.32, 0.12, paintMat, {
         solidColor: "#4B3320",
         rotX: -0.42,
       });
-      this.addSphere(mechGroup, "m17ShopMechanicHead", 0.27, 0, 1.63, 0.02, paintMat, {
+      this.addCylinder(mechGroup, "m17ShopMechanicNeck", 0.11, 0.12, 0, 1.5, 0.03, paintMat, {
+        tessellation: 8,
+        solidColor: "#B9835F",
+      });
+      this.addSphere(mechGroup, "m17ShopMechanicHead", 0.27, 0, 1.63, 0.04, paintMat, {
         segments: 12,
         solidColor: "#C89572",
       });
-      this.addSphere(mechGroup, "m17ShopMechanicCap", 0.29, 0, 1.76, 0.0, paintMat, {
+      this.addSphere(mechGroup, "m17ShopMechanicCap", 0.29, 0, 1.76, 0.02, paintMat, {
         segments: 12,
         scaling: [1.0, 0.52, 1.0],
         solidColor: "#B87924",
       });
-      this.addBox(mechGroup, "m17ShopMechanicCapBrim", 0.24, 0.032, 0.17, 0, 1.73, 0.17, paintMat, {
+      this.addBox(mechGroup, "m17ShopMechanicCapBrim", 0.24, 0.032, 0.17, 0, 1.73, 0.19, paintMat, {
         solidColor: "#2B2F36",
       });
       for (const side of [-1, 1]) {
-        this.addLimb(mechGroup, `m17ShopMechanicArm_${side}`, side * 0.2, 1.35, 0.02, side * 0.24, 0.96, 0.32, 0.062, darkGear);
-        this.addSphere(mechGroup, `m17ShopMechanicHand_${side}`, 0.115, side * 0.24, 0.93, 0.34, paintMat, {
+        const elbowX = side * 0.26;
+        const elbowY = 1.12;
+        const elbowZ = 0.18;
+        const handX = side * 0.17;
+        const handY = 0.98;
+        const handZ = 0.39;
+        const upper = this.addLimb(mechGroup, `m17ShopMechanicUpperArm_${side}`, side * 0.2, 1.35, 0.02, elbowX, elbowY, elbowZ, 0.062, paintMat);
+        setUniformVertexColor(upper, polo);
+        const fore = this.addLimb(mechGroup, `m17ShopMechanicForearm_${side}`, elbowX, elbowY, elbowZ, handX, handY, handZ, 0.052, paintMat);
+        setUniformVertexColor(fore, "#B9835F");
+        this.addSphere(mechGroup, `m17ShopMechanicElbow_${side}`, 0.115, elbowX, elbowY, elbowZ, paintMat, {
+          segments: 8,
+          solidColor: polo,
+        });
+        this.addSphere(mechGroup, `m17ShopMechanicHand_${side}`, 0.105, handX, handY, handZ + 0.02, paintMat, {
           segments: 8,
           solidColor: "#B9835F",
         });
-        this.addLimb(mechGroup, `m17ShopMechanicLeg_${side}`, side * 0.14, 0.88, 0, side * 0.16, 0.14, 0.02, 0.072, darkGear);
-        this.addBox(mechGroup, `m17ShopMechanicBoot_${side}`, 0.15, 0.13, 0.28, side * 0.16, 0.075, 0.04, darkGear, {});
+        const legX = side * 0.16;
+        const legZ = side < 0 ? 0.08 : -0.06;
+        this.addLimb(mechGroup, `m17ShopMechanicLeg_${side}`, side * 0.14, 0.88, 0, legX, 0.14, legZ, 0.072, darkGear);
+        this.addBox(mechGroup, `m17ShopMechanicBoot_${side}`, 0.15, 0.13, 0.28, legX, 0.075, legZ + 0.04, darkGear, {});
       }
+      // Steel combination wrench held in the right hand toward the scooter.
+      this.addBox(mechGroup, "m17ShopMechanicWrench", 0.055, 0.36, 0.045, 0.17, 1.02, 0.46, steel, { rotX: 0.35, rotZ: 0.18 });
+      this.addBox(mechGroup, "m17ShopMechanicWrenchJaw", 0.12, 0.09, 0.05, 0.17, 1.2, 0.52, steel, { rotX: 0.35, rotZ: 0.18 });
       // Small red toolbox on the workbench.
       this.addBox(root, "m17ShopToolbox", 0.62, 0.28, 0.36, 1.35, 1.2, 31.5, corr, { tileMeters: 0.8 });
       this.addBox(root, "m17ShopToolboxLatch", 0.12, 0.06, 0.04, 1.35, 1.34, 31.3, steel, {});
@@ -2809,6 +2931,45 @@ export class M17HarborNightMarketRuntime {
       this.addBox(root, `m17TempleGateColumnCap_${side}`, 1.06, 0.26, 1.06, side * 3.15, 5.08, 43.85, concrete, {
         tileMeters: 1.2,
       });
+    }
+    // Perimeter wall trim: brick pilasters, warm wall lanterns and leafy trees peeking over the walls.
+    const wallFoliage = this.sharedPbr("pbrV2_foliageAlpha");
+    for (const side of [-1, 1]) {
+      for (const z of [8, 16, 24, 32, 40, 48]) {
+        this.addBox(root, `m17TempleWallPilaster_${side}_${z}`, 0.36, 3.34, 0.64, side * 10.12, 1.67, z, concrete, {
+          tileMeters: 1.4,
+        });
+        this.addBox(root, `m17TempleWallPilasterCap_${side}_${z}`, 0.48, 0.18, 0.78, side * 10.12, 3.42, z, concrete, {
+          tileMeters: 1.2,
+        });
+      }
+      for (const z of [20, 34, 48]) {
+        this.addCylinder(root, `m17TempleWallLanternChain_${side}_${z}`, 0.035, 0.34, side * 9.92, 3.12, z, concrete, { tessellation: 6 });
+        this.addSphere(root, `m17TempleWallLantern_${side}_${z}`, 0.46, side * 9.92, 2.84, z, emissive, {
+          segments: 12,
+          scaling: [0.95, 1.2, 0.95],
+          solidColor: "#B91C1C",
+        });
+        this.addCylinder(root, `m17TempleWallLanternCap_${side}_${z}`, 0.2, 0.08, side * 9.92, 3.09, z, bronze, { tessellation: 10 });
+        this.addCylinder(root, `m17TempleWallLanternTassel_${side}_${z}`, 0.055, 0.3, side * 9.92, 2.52, z, emissive, {
+          tessellation: 8,
+          solidColor: "#B91C1C",
+        });
+      }
+      for (const z of [10, 26, 42]) {
+        for (let c = 0; c < 2; c += 1) {
+          const pl = MeshBuilder.CreatePlane(
+            `m17TempleWallFoliage_${side}_${z}_${c}`,
+            { width: 4.4, height: 4.2, sideOrientation: Mesh.DOUBLESIDE },
+            this.scene,
+          );
+          pl.position.set(side * 11.8, 4.55, z);
+          pl.rotation.y = c * Math.PI * 0.5 + (z % 7) * 0.13;
+          pl.material = wallFoliage;
+          pl.isPickable = false;
+          this.registerMesh(pl, root, false);
+        }
+      }
     }
     this.addBox(root, "m17TempleGateLintel", 7.45, 0.72, 0.7, 0, 4.72, 43.85, brickWall, {
       tileMeters: 1.25,
@@ -3055,7 +3216,7 @@ export class M17HarborNightMarketRuntime {
     mat: PBRMaterial | null,
     phase: number,
   ): void {
-    const g = MeshBuilder.CreateGround(name, { width, height: depth, subdivisions: 44 }, this.scene);
+    const g = MeshBuilder.CreateGround(name, { width, height: depth, subdivisions: 56 }, this.scene);
     const pos = g.getVerticesData(VertexBuffer.PositionKind);
     if (pos) {
       for (let i = 0; i < pos.length; i += 3) {
@@ -3063,14 +3224,18 @@ export class M17HarborNightMarketRuntime {
         const lz = pos[i + 2]!;
         const nx = lx / (width * 0.5);
         const nz = lz / (depth * 0.5);
-        const envX = Math.pow(Math.max(0, 1 - nx * nx), 0.68);
-        const envZ = Math.pow(Math.max(0, 1 - nz * nz), 0.82);
+        const envX = Math.pow(Math.max(0, 1 - nx * nx), 0.62);
+        const envZ = Math.pow(Math.max(0, 1 - nz * nz), 0.78);
         const ridge =
-          0.58 +
-          0.22 * Math.sin(lx * 0.05 + phase) +
-          0.11 * Math.sin(lx * 0.11 + phase * 1.7) +
-          0.08 * Math.sin(lz * 0.06 + phase * 0.6);
-        pos[i + 1] = baseY + peakH * envX * envZ * Math.max(0.08, ridge);
+          0.52 +
+          0.24 * Math.sin(lx * 0.042 + phase) +
+          0.13 * Math.sin(lx * 0.095 + phase * 1.7) +
+          0.08 * Math.sin(lz * 0.07 + phase * 0.6) +
+          0.06 * Math.sin((lx + lz) * 0.16 + phase * 2.3);
+        const crag =
+          0.035 * Math.sin(lx * 0.37 + phase) * Math.sin(lz * 0.29 + phase * 1.3) +
+          0.02 * Math.sin(lx * 0.73 + phase * 2.1);
+        pos[i + 1] = baseY + peakH * envX * envZ * Math.max(0.06, ridge + crag);
       }
       g.setVerticesData(VertexBuffer.PositionKind, pos);
       g.createNormals(false);
@@ -3134,10 +3299,35 @@ export class M17HarborNightMarketRuntime {
     const grass = this.sharedPbr("pbrV2_grassSlope");
     const rock = this.sharedPbr("pbrV2_rockCliff");
     const paint = this.sharedPbr("pbrV2_vertexPaint");
-    const ground = this.addGround(root, "m17HuadongGravelGround", 96, 224, 92, gravel, 2.8, 0.022);
+    const foliage = this.sharedPbr("pbrV2_foliageAlpha");
+    const bark = this.sharedPbr("pbrV2_foliageBark");
+    const ground = this.addGround(root, "m17HuadongGravelGround", 96, 224, 92, gravel, 3.4, 0.022);
     ground.receiveShadows = true;
 
-    // Long weathered-asphalt farm road with a gentle curve disappearing into the valley hills.
+    const addFoliageCard = (
+      name: string,
+      x: number,
+      y: number,
+      z: number,
+      w: number,
+      h: number,
+      yaw: number,
+    ): void => {
+      const pl = MeshBuilder.CreatePlane(name, { width: w, height: h, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+      pl.position.set(x, y, z);
+      pl.rotation.y = yaw;
+      pl.material = foliage;
+      pl.isPickable = false;
+      this.registerMesh(pl, root, false);
+    };
+    const addFoliageBush = (name: string, x: number, z: number, scale: number, yawSeed: number): void => {
+      const w = 2.7 * scale;
+      const h = 2.15 * scale;
+      addFoliageCard(`${name}_a`, x, 0.06 + h * 0.44, z, w, h, yawSeed);
+      addFoliageCard(`${name}_b`, x, 0.06 + h * 0.44, z, w, h, yawSeed + Math.PI * 0.5);
+    };
+
+    // Smooth weathered-asphalt farm road curving around the valley bend.
     const roadPts: readonly [number, number][] = [
       [0, -12],
       [0, 38],
@@ -3147,12 +3337,19 @@ export class M17HarborNightMarketRuntime {
       [-10.0, 90],
       [-14.5, 104],
       [-17.2, 118],
+      [-17.7, 126],
       [-17.6, 132],
+      [-16.6, 139],
       [-14.0, 146],
+      [-10.5, 152],
       [-6.0, 157],
+      [0.0, 161.5],
       [6.0, 165],
+      [12.0, 168],
       [18.0, 171],
+      [23.0, 174],
       [28.0, 177],
+      [31.0, 179],
       [34.0, 181],
       [40.0, 187],
     ];
@@ -3160,7 +3357,6 @@ export class M17HarborNightMarketRuntime {
       const [x0, z0] = roadPts[i]!;
       const [x1, z1] = roadPts[i + 1]!;
       this.addRoadSegment(root, `m17HuadongRoad_${i}`, x0, z0, x1, z1, 6.4, asphalt);
-      // Feathered gravel/dirt transition strips hugging both carriageway edges.
       const dx = x1 - x0;
       const dz = z1 - z0;
       const len = Math.hypot(dx, dz) + 0.5;
@@ -3183,7 +3379,7 @@ export class M17HarborNightMarketRuntime {
       }
     }
 
-    // Textured terraced paddy fields + concrete bunds flanking the gravel shoulder.
+    // Terraced paddies: grass/soil blend with irregular micro-relief and no cyan water stripes.
     for (const side of [-1, 1]) {
       for (let tier = 0; tier < 3; tier += 1) {
         const px = side * (17.5 + tier * 13.0);
@@ -3191,56 +3387,72 @@ export class M17HarborNightMarketRuntime {
         const field = MeshBuilder.CreateGround(`m17HuadongPaddy_${side}_${tier}`, {
           width: 13.2,
           height: 90,
-          subdivisions: 22,
+          subdivisions: 24,
         }, this.scene);
         const pos = field.getVerticesData(VertexBuffer.PositionKind);
         if (pos) {
           for (let i = 0; i < pos.length; i += 3) {
             const lx = pos[i]!;
             const lz = pos[i + 2]!;
-            const ripple = 0.055 * Math.sin(lz * 0.16 + tier * 1.7) + 0.03 * Math.sin(lx * 0.5 + lz * 0.07);
+            const ripple =
+              0.045 * Math.sin(lz * 0.13 + tier * 1.7) +
+              0.026 * Math.sin(lx * 0.45 + lz * 0.06) +
+              0.018 * Math.sin(lx * 0.9 + lz * 0.21 + tier);
             pos[i + 1] = ripple;
           }
           field.setVerticesData(VertexBuffer.PositionKind, pos);
           field.createNormals(false);
           field.refreshBoundingInfo();
         }
-        applyWorldBoxUv(field, 3.4 + tier * 0.8);
+        applyWorldBoxUv(field, 4.2 + tier * 0.9);
         field.position.set(px, py, 35);
         field.material = grass;
         field.receiveShadows = true;
         field.isPickable = false;
         this.registerMesh(field, root, false);
-        // Textured crop-row bands on each paddy terrace.
         for (let row = -2; row <= 2; row += 1) {
+          const rowW = 0.95 + ((row + 2) % 3) * 0.17;
           const rowBand = this.addGround(
             root,
             `m17HuadongPaddyRow_${side}_${tier}_${row}`,
-            1.2,
-            86,
+            rowW,
+            86 - ((row + 2) % 2) * 4,
             35,
             grass,
             2.2,
             py + 0.08,
           );
-          rowBand.position.x = px + row * 2.35;
+          rowBand.position.x = px + row * 2.35 + ((row + 2) % 2) * 0.12;
           rowBand.receiveShadows = false;
-          // Stronger crop-band color variation (textured grass rows + flooded water channels).
-          setUniformVertexColor(rowBand, row % 2 === 0 ? "#3F6A2E" : "#7E9A3C");
-          const waterStrip = this.addGround(
-            root,
-            `m17HuadongPaddyWater_${side}_${tier}_${row}`,
-            0.52,
-            82,
-            35,
-            this.sharedPbr("pbrV2_glassRefl"),
-            2.0,
-            py + 0.062,
-          );
-          waterStrip.position.x = px + row * 2.35 + 1.12;
-          waterStrip.receiveShadows = false;
+          if (row % 2 === 0) {
+            const soilStrip = this.addGround(
+              root,
+              `m17HuadongPaddySoil_${side}_${tier}_${row}`,
+              0.34,
+              80,
+              35,
+              gravel,
+              2.0,
+              py + 0.062,
+            );
+            soilStrip.position.x = px + row * 2.35 + 1.08;
+            soilStrip.receiveShadows = false;
+          }
         }
-        // Concrete irrigation bund along terrace edge.
+        if (tier === 0) {
+          const fallow = this.addGround(
+            root,
+            `m17HuadongPaddyFallow_${side}`,
+            2.4,
+            9.5,
+            22 + (side > 0 ? 4 : 0),
+            gravel,
+            2.2,
+            py + 0.07,
+          );
+          fallow.position.x = px + (side > 0 ? -2.1 : 2.0);
+          fallow.receiveShadows = false;
+        }
         this.addBox(
           root,
           `m17HuadongBund_${side}_${tier}`,
@@ -3254,7 +3466,6 @@ export class M17HarborNightMarketRuntime {
           { tileMeters: 1.8 },
         );
       }
-      // Delineator posts along the gravel shoulder edge.
       for (const z of [6, 14, 22, 30, 38, 46, 54]) {
         this.addCylinder(root, `m17HuadongPost_${side}_${z}`, 0.13, 1.05, side * 5.82, 0.56, z, paint, {
           tessellation: 10,
@@ -3265,85 +3476,24 @@ export class M17HarborNightMarketRuntime {
           solidColor: "#D97706",
         });
       }
-      // Low coastal scrub clumps on the verge.
-      for (let i = 0; i < 9; i += 1) {
-        const bz = 20 + i * 17 + (i % 3) * 4;
-        const bx = side * (7.0 + (i % 4) * 1.15);
-        const bush = this.addSphere(root, `m17HuadongScrub_${side}_${i}`, 0.9 + (i % 3) * 0.18, bx, 0.32, bz, grass, {
-          segments: 8,
-          scaling: [1.25, 0.78, 1.15],
-        });
-        bush.material = grass;
+      // Leafy roadside shrub cards replace green-capped sphere boulders.
+      for (let i = 0; i < 6; i += 1) {
+        const bz = 20 + i * 24 + (i % 2) * 5;
+        const bx = side * (7.2 + (i % 3) * 1.2);
+        addFoliageBush(`m17HuadongScrub_${side}_${i}`, bx, bz, 0.92 + (i % 3) * 0.14, i * 0.7 + (side > 0 ? 0.4 : 0));
       }
     }
 
-    // Irregular dark forest canopy clusters + roadside hedge bank occluding the far bend seamlessly.
-    const hillY = (
-      cx: number, cz: number, width: number, depth: number,
-      baseY: number, peakH: number, phase: number, wx: number, wz: number,
-    ): number => {
-      const lx = wx - cx;
-      const lz = wz - cz;
-      const nx = lx / (width * 0.5);
-      const nz = lz / (depth * 0.5);
-      const envX = Math.pow(Math.max(0, 1 - nx * nx), 0.68);
-      const envZ = Math.pow(Math.max(0, 1 - nz * nz), 0.82);
-      const ridge =
-        0.58 +
-        0.22 * Math.sin(lx * 0.05 + phase) +
-        0.11 * Math.sin(lx * 0.11 + phase * 1.7) +
-        0.08 * Math.sin(lz * 0.06 + phase * 0.6);
-      return baseY + peakH * envX * envZ * Math.max(0.08, ridge);
-    };
-    const patchHill = (
-      tag: string, cx: number, cz: number, width: number, depth: number,
-      baseY: number, peakH: number, phase: number,
-      spots: readonly [number, number, number][],
-    ): void => {
-      for (let i = 0; i < spots.length; i += 1) {
-        const [ox, oz, dia] = spots[i]!;
-        const wx = cx + ox;
-        const wz = cz + oz;
-        const wy = hillY(cx, cz, width, depth, baseY, peakH, phase, wx, wz);
-        this.addSphere(root, `m17HuadongCanopy_${tag}_${i}`, dia * 0.58, wx, wy + 0.24, wz, paint, {
-          segments: 8,
-          scaling: [1.16, 0.78, 1.12],
-          solidColor: i % 3 === 0 ? "#122A0F" : i % 3 === 1 ? "#1A3714" : "#23441B",
-        });
-      }
-    };
-    patchHill("SideL", -64, 82, 58, 210, -0.4, 17, 1.4, [
-      [-4, -34, 5.2], [4, -28, 4.4], [-6, -18, 5.8], [6, -12, 5.0],
-      [-2, 4, 5.4], [8, 14, 4.8], [-8, 22, 5.6], [5, 34, 5.0],
-      [2, -22, 4.2], [10, -4, 4.4], [-10, -10, 4.6], [0, 30, 4.8],
-    ]);
-    patchHill("SideR", 64, 82, 58, 210, -0.4, 19, 2.7, [
-      [-4, -26, 5.4], [6, -18, 4.8], [-6, -6, 5.8], [4, 6, 5.0],
-      [-2, 20, 5.2], [7, 28, 4.8], [2, -14, 4.4], [-8, 12, 4.6],
-    ]);
-    const hedgeSpots: readonly [number, number, number][] = [
-      [-22.0, 137.0, 5.8], [-19.0, 141.0, 5.6], [-24.0, 142.0, 5.2],
-      [-17.0, 146.0, 5.8], [-11.0, 144.0, 5.4], [-20.0, 148.0, 5.2],
-      [-14.0, 149.0, 5.4], [-5.5, 151.0, 5.2], [-2.0, 155.0, 5.6], [-10.0, 155.0, 5.2],
-      [1.5, 159.0, 5.4], [-7.0, 159.0, 5.2], [-3.5, 162.0, 5.4], [2.0, 164.0, 5.0],
-    ];
-    for (let hi = 0; hi < hedgeSpots.length; hi += 1) {
-      const [hx, hz, hd] = hedgeSpots[hi]!;
-      this.addSphere(root, `m17HuadongBendHedge_${hi}`, hd, hx, 2.05, hz, paint, {
-        segments: 9,
-        scaling: [1.25, 0.8, 1.2],
-        solidColor: hi % 2 === 0 ? "#122A10" : "#1A3614",
-      });
-    }
-    // Valley mountain ridges and side hills frame an open corridor; road curves behind a wooded bend knoll.
+    // Layered Coastal Range ridges: green foothill layer in front of displaced rocky summit ridge.
     this.addHillRidge(root, "m17HuadongRidgeNearL", -94, 146, 132, 96, 0.1, 22, grass, 0.8);
     this.addHillRidge(root, "m17HuadongRidgeNearR", 98, 142, 128, 98, 0.1, 21, grass, 1.7);
-    this.addHillRidge(root, "m17HuadongRidgeFar", 8, 252, 320, 140, -1.0, 42, rock, 2.1);
+    this.addHillRidge(root, "m17HuadongRidgeFarGreen", -18, 250, 340, 120, 0.1, 26, grass, 1.3);
+    this.addHillRidge(root, "m17HuadongRidgeFar", 28, 270, 360, 130, -1.0, 48, rock, 2.1);
     this.addHillRidge(root, "m17HuadongSideHillL", -64, 82, 58, 210, -0.4, 17, grass, 1.4);
     this.addHillRidge(root, "m17HuadongSideHillR", 64, 82, 58, 210, -0.4, 19, rock, 2.7);
     this.addHillRidge(root, "m17HuadongBendKnoll", 35, 176, 30, 34, 0.05, 10.0, grass, 1.2);
-    // Roadside tree groves / bamboo clumps softening silhouettes and cleanly occluding the far road bend.
-    const woodTree = this.getStallWoodMat();
+
+    // Multi-plane alpha foliage trees (existing shared foliage/bark materials, zero new materials).
     const treeSpots: readonly [number, number, number][] = [
       [-25, 132, 0.95], [-11, 132, 0.88],
       [-22, 146, 1.0], [-7, 147, 0.9],
@@ -3354,30 +3504,47 @@ export class M17HarborNightMarketRuntime {
       [33, 184, 1.14], [38, 183, 1.12], [27, 169, 1.02],
       [31, 173, 1.06], [38, 171, 1.05], [42, 176, 1.04],
       [-30, 154, 0.9], [41, 162, 0.88], [8, 181, 1.02], [-3, 174, 0.92],
-      // Dense roadside grove on the right verge masking the far bend behind the knoll.
       [8, 159, 1.45], [12, 162, 1.5], [16, 165, 1.55], [20, 167, 1.6],
       [24, 169, 1.6], [28, 171, 1.6], [17, 170, 1.5],
     ];
     for (let ti = 0; ti < treeSpots.length; ti += 1) {
       const [tx, tz, ts] = treeSpots[ti]!;
-      const th = (4.4 + (ti % 4) * 0.38) * ts;
-      this.addCylinder(root, `m17HuadongTreeTrunk_${ti}`, 0.24 * ts, th * 0.58, tx, th * 0.29, tz, woodTree, {
-        tessellation: 7,
+      const cypress = ti % 7 === 0;
+      const th = (cypress ? 4.4 : 3.0 + (ti % 4) * 0.24) * ts;
+      this.addCylinder(root, `m17HuadongTreeTrunk_${ti}`, 0.32 * ts, th, tx, th * 0.5, tz, bark, {
+        tessellation: 8,
+        diameterTop: 0.13 * ts,
+        diameterBottom: 0.28 * ts,
       });
-      this.addSphere(root, `m17HuadongTreeCanopyA_${ti}`, 2.35 * ts, tx, th * 0.72, tz, paint, {
-        segments: 9,
-        scaling: [1.0, 1.12, 1.0],
-        solidColor: ti % 2 === 0 ? "#355E2C" : "#426F33",
-      });
-      this.addSphere(root, `m17HuadongTreeCanopyB_${ti}`, 1.6 * ts, tx + (ti % 2 === 0 ? 0.55 : -0.5) * ts, th * 0.9, tz + 0.32, paint, {
-        segments: 8,
-        scaling: [1.0, 1.18, 1.0],
-        solidColor: ti % 3 === 0 ? "#4C7A39" : "#2F5528",
-      });
+      const cw = (cypress ? 2.15 : 3.85) * ts;
+      const ch = (cypress ? 5.1 : 4.25) * ts;
+      const cy = th + ch * 0.28;
+      for (let c = 0; c < 2; c += 1) {
+        addFoliageCard(
+          `m17HuadongTreeCanopy_${ti}_${c}`,
+          tx,
+          cy,
+          tz,
+          cw,
+          ch,
+          c * Math.PI * 0.5 + (ti % 5) * 0.27,
+        );
+      }
+    }
+
+    // Dense leafy hedge bank masking the far bend behind the knoll.
+    const hedgeSpots: readonly [number, number, number][] = [
+      [-22.0, 137.0, 1.25], [-19.0, 141.0, 1.22], [-24.0, 142.0, 1.15],
+      [-17.0, 146.0, 1.25], [-11.0, 144.0, 1.18], [-20.0, 148.0, 1.15],
+      [-14.0, 149.0, 1.2], [-5.5, 151.0, 1.15], [-2.0, 155.0, 1.22], [-10.0, 155.0, 1.15],
+      [1.5, 159.0, 1.2], [-7.0, 159.0, 1.15],
+    ];
+    for (let hi = 0; hi < hedgeSpots.length; hi += 1) {
+      const [hx, hz, hs] = hedgeSpots[hi]!;
+      addFoliageBush(`m17HuadongBendHedge_${hi}`, hx, hz, hs, hi * 0.63);
     }
 
     if (mode === "foehn") {
-      // Dry straw bales & dust along the parched shoulder under the 焚風 heat surge.
       for (let i = 0; i < 6; i += 1) {
         this.addCylinder(root, `m17FoehnStrawBale_${i}`, 1.05, 0.78, -7.4 - (i % 2) * 1.15, 0.42, 14.0 + i * 3.4, this.getStallWoodMat(), {
           tessellation: 14,
