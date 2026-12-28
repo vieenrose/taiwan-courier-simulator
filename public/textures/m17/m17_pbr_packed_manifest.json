@@ -1,0 +1,333 @@
+{
+  "schemaVersion": "m17.pbr-packed-manifest.v1",
+  "masterResolutionPx": 2048,
+  "runtimeAlbedoNormalPx": 1024,
+  "runtimeOrmPx": 512,
+  "normalSpace": "OPENGL_PLUS_Y",
+  "plateCount": 6,
+  "totalTextureMaps": 18,
+  "totalDiskBytes": 29311292,
+  "totalEstGpuVramBc7MipmappedBytes": 18874848,
+  "totalEstGpuVramBc7MipmappedMiB": 18.0,
+  "totalEstGpuVramRgba8MipmappedBytes": 75497448,
+  "totalEstimatedVramMb": 18.0,
+  "maxResidentZonePlates": 5,
+  "zoneResidencyModes": {
+    "HARBOR_AUCTION": [
+      0,
+      4
+    ],
+    "NIGHT_MARKET": [
+      1,
+      5
+    ],
+    "TEMPLE_PRECINCT": [
+      2
+    ],
+    "HUADONG_VALLEY": [
+      3
+    ]
+  },
+  "plates": [
+    {
+      "plateId": "pbr_tw_chenggong_harbor_quay_2k",
+      "zone": "HARBOR_AUCTION",
+      "zoneBit": 1,
+      "isAtlas": false,
+      "residencyPriority": 6,
+      "estimatedVramMb": 3.1,
+      "source": "/tmp/m17_inputs/nano_banana3_m17_pbr_plates_2k/pbr_tw_chenggong_harbor_quay_2k.png",
+      "sourceSha256": "d3263d7a5a18b1c1697f9583458d7ae28dc14fb9402c0195296af9d5175656c5",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": true,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.62,
+          1.0
+        ],
+        "roughnessMeasuredMinMax": [
+          0.66,
+          0.8392
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.0
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_chenggong_harbor_quay_2k_albedo.png",
+          "bytes": 2320701,
+          "sha256": "d2a41aac917996735824278763d294203d0d0b1e96cfcf7de531ad7f5b135da0"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_chenggong_harbor_quay_2k_normal_gl.png",
+          "bytes": 3107826,
+          "sha256": "0747ad61412b78733d0f334bf08341da6eb240e34ad32558e8654a27d580fc58"
+        },
+        "orm": {
+          "filename": "pbr_tw_chenggong_harbor_quay_2k_orm.png",
+          "bytes": 405372,
+          "sha256": "2c7550117d52653653ddc10b6eee00c7dc1c96ec958bbad063191b350184b34d"
+        }
+      },
+      "diskTotalBytes": 5833899,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    },
+    {
+      "plateId": "pbr_tw_nightmarket_wet_terrazzo_2k",
+      "zone": "NIGHT_MARKET",
+      "zoneBit": 2,
+      "isAtlas": false,
+      "residencyPriority": 5,
+      "estimatedVramMb": 3.1,
+      "source": "/tmp/m17_inputs/nano_banana3_m17_pbr_plates_2k/pbr_tw_nightmarket_wet_terrazzo_2k.png",
+      "sourceSha256": "9f62c0ea358769c13d11d1fe76d1bd6dca10b28d96b24088d6c51a28a31c7659",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": true,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.6,
+          0.98
+        ],
+        "roughnessMeasuredMinMax": [
+          0.18,
+          0.84
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.0
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_nightmarket_wet_terrazzo_2k_albedo.png",
+          "bytes": 2156705,
+          "sha256": "2b43cb193a2fa779d1c1d33f11fe7419f89298d583dd06137ca51e2eae892b5f"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_nightmarket_wet_terrazzo_2k_normal_gl.png",
+          "bytes": 2999121,
+          "sha256": "84fb424d21d7f3a0319a2421bc59b204854711708abc9cc8e71eba5df6aa019f"
+        },
+        "orm": {
+          "filename": "pbr_tw_nightmarket_wet_terrazzo_2k_orm.png",
+          "bytes": 397164,
+          "sha256": "c31bffec2f47012e897fe8088178dccc6c15a31dd0af6f92376f7aa25c19c36f"
+        }
+      },
+      "diskTotalBytes": 5552990,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    },
+    {
+      "plateId": "pbr_tw_temple_hongzhuan_granite_2k",
+      "zone": "TEMPLE_PRECINCT",
+      "zoneBit": 4,
+      "isAtlas": false,
+      "residencyPriority": 4,
+      "estimatedVramMb": 3.0,
+      "source": "/tmp/m17_inputs/nano_banana3_m17_pbr_plates_2k/pbr_tw_temple_hongzhuan_granite_2k.png",
+      "sourceSha256": "9dc64251d9b13576a0e262bf24f076756a81b1cd59d54beb93c8d438d102b2e2",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": true,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.56,
+          0.97
+        ],
+        "roughnessMeasuredMinMax": [
+          0.44,
+          0.92
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.0
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_temple_hongzhuan_granite_2k_albedo.png",
+          "bytes": 2087414,
+          "sha256": "5c648ff91d07840c9e87e2651f55ecfa45c73f23b857e275318e90cb11eb32f1"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_temple_hongzhuan_granite_2k_normal_gl.png",
+          "bytes": 3005426,
+          "sha256": "5055a865fe6907f76c5907db82fe6f010c9a1394ab710f4982ae857a95854602"
+        },
+        "orm": {
+          "filename": "pbr_tw_temple_hongzhuan_granite_2k_orm.png",
+          "bytes": 371198,
+          "sha256": "5809b30bc02ce56a1e293f4acf8cc9ec469709323b8358746d8859ac0d33d776"
+        }
+      },
+      "diskTotalBytes": 5464038,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    },
+    {
+      "plateId": "pbr_tw_huadong_farm_gravel_shoulder_2k",
+      "zone": "HUADONG_VALLEY",
+      "zoneBit": 8,
+      "isAtlas": false,
+      "residencyPriority": 3,
+      "estimatedVramMb": 3.0,
+      "source": "/tmp/m17_inputs/nano_banana3_m17_pbr_plates_2k/pbr_tw_huadong_farm_gravel_shoulder_2k.png",
+      "sourceSha256": "90ce1ec8ce21a4c44b8fbc33b1a17e7e2d122a504cde43a32d9031722db3cf73",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": true,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.55,
+          0.96
+        ],
+        "roughnessMeasuredMinMax": [
+          0.7,
+          0.95
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.0
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_huadong_farm_gravel_shoulder_2k_albedo.png",
+          "bytes": 2453156,
+          "sha256": "c0cb4cf4a4d03b7492f0bae9bfefc416e18c177b6343c5c4e01e0db3ee1f0a03"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_huadong_farm_gravel_shoulder_2k_normal_gl.png",
+          "bytes": 3097605,
+          "sha256": "5afa5e0adec3d1d03468710c5181121ce471cfaad5402dca465e390449ac16cd"
+        },
+        "orm": {
+          "filename": "pbr_tw_huadong_farm_gravel_shoulder_2k_orm.png",
+          "bytes": 355887,
+          "sha256": "ed2781919373be629f7f2797b3de9155b555abf006ac1ce44d554855be424aab"
+        }
+      },
+      "diskTotalBytes": 5906648,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    },
+    {
+      "plateId": "pbr_tw_harbor_styrofoam_icebox_atlas_2k",
+      "zone": "HARBOR_AUCTION",
+      "zoneBit": 1,
+      "isAtlas": true,
+      "residencyPriority": 2,
+      "estimatedVramMb": 2.9,
+      "source": "/tmp/m17_inputs/nano_banana3_m17_pbr_plates_2k/pbr_tw_harbor_styrofoam_icebox_atlas_2k.png",
+      "sourceSha256": "b261afb0f5445bf900c9465ecbce5b47952e6dc52272c9f86f6dc7872da6977b",
+      "seamlessTileable": false,
+      "watermarkHealedBottomRight": false,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.78,
+          0.99
+        ],
+        "roughnessMeasuredMinMax": [
+          0.3,
+          0.82
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.0275
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_harbor_styrofoam_icebox_atlas_2k_albedo.png",
+          "bytes": 1243367,
+          "sha256": "9266805053b90bc2be48b40143be03455c982b396451b3a5048eb9236fe2c230"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_harbor_styrofoam_icebox_atlas_2k_normal_gl.png",
+          "bytes": 1572929,
+          "sha256": "47642bf79a29a0f15a2b24de672926f6db944eeec76f9e2bd7e9476cb1f7b0a1"
+        },
+        "orm": {
+          "filename": "pbr_tw_harbor_styrofoam_icebox_atlas_2k_orm.png",
+          "bytes": 243036,
+          "sha256": "46ef13fa61e538fdc59c501434399a44ae3a120d3d2d2e1c3c835ceab55b03cb"
+        }
+      },
+      "diskTotalBytes": 3059332,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    },
+    {
+      "plateId": "pbr_tw_nightmarket_signage_awning_atlas_2k",
+      "zone": "NIGHT_MARKET",
+      "zoneBit": 2,
+      "isAtlas": true,
+      "residencyPriority": 1,
+      "estimatedVramMb": 2.9,
+      "source": "/tmp/m17_inputs/nano_banana3_m17_pbr_plates_2k/pbr_tw_nightmarket_signage_awning_atlas_2k.png",
+      "sourceSha256": "eb519d9396891ee45c4c1934a257d942127fddfb5863f498930412c57e75a953",
+      "seamlessTileable": false,
+      "watermarkHealedBottomRight": false,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.76,
+          0.99
+        ],
+        "roughnessMeasuredMinMax": [
+          0.28,
+          0.8
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.0275
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_nightmarket_signage_awning_atlas_2k_albedo.png",
+          "bytes": 1478391,
+          "sha256": "e19abd1ad4555c4085b8c47af2159c7c914a47dddaa7627ce8b78808ab57e28d"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_nightmarket_signage_awning_atlas_2k_normal_gl.png",
+          "bytes": 1748597,
+          "sha256": "053bfd3ab9034f5b461872040ee1e2c139f485f7fc71251a4aa933918de31a00"
+        },
+        "orm": {
+          "filename": "pbr_tw_nightmarket_signage_awning_atlas_2k_orm.png",
+          "bytes": 267397,
+          "sha256": "b0517f0d65fb6a02d60cb8d90f94824094e2e4010da9c2788af96028082a3dda"
+        }
+      },
+      "diskTotalBytes": 3494385,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    }
+  ]
+}

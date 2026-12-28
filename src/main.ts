@@ -26,6 +26,7 @@ import { M13AaAssetsManager } from "./rendering/m13AaAssetsManager";
 import { M14AaAtmosphereController } from "./rendering/m14AaAtmosphereRuntime";
 import { M15LivingWorldRuntime, installWindowM15Probes } from "./rendering/m15LivingWorldRuntime";
 import { M16ScooterAndPbrRuntime, installWindowM16Probes } from "./rendering/m16ScooterAndPbrRuntime";
+import { M17HarborNightMarketRuntime, installWindowM17Probes } from "./rendering/m17HarborNightMarketRuntime";
 import { installWindowM14AudioProbe } from "./audio/m14WebAudioEngine";
 import type { M14WeatherRegimeId } from "./courier/m14/weather_regime_director";
 import type { WiperModeM14 } from "./courier/m14/wiper_rain_fbo_contract";
@@ -61,6 +62,7 @@ installWindowM14AudioProbe();
 if (IS_AA_MODE) {
   installWindowM15Probes();
   installWindowM16Probes();
+  installWindowM17Probes();
 }
 const params = new URLSearchParams(location.search);
 const crucibleUrlConfig = parseCrucibleUrlConfig(location.search);
@@ -558,6 +560,17 @@ async function init(): Promise<void> {
         isPaused: () => session.paused,
       })
     : null;
+  const m17AaCareer = IS_AA_MODE && m14AaCareer
+    ? M17HarborNightMarketRuntime.forScene(scene, {
+        m14: m14AaCareer,
+        truck,
+        getRig: () => courier.getDebugApi().m4.getRig(),
+        onFoot: courier.onFoot,
+        getFleetTier: () => String((courier.getDebugApi() as unknown as { getFleetTier?: () => string }).getFleetTier?.() ?? "TIER_0_SCOOTER_125"),
+        courierDebug: courier.getDebugApi() as unknown as Record<string, unknown>,
+        isPaused: () => session.paused,
+      })
+    : null;
   engine.runRenderLoop(() => {
     const tf0 = frameSeq === 0 ? performance.now() : 0;
     const rawDt = Math.min(engine.getDeltaTime() / 1000, 0.05);
@@ -636,6 +649,9 @@ async function init(): Promise<void> {
           windMps: frame.windSpeedMps,
           routeMeterM: 397250 + Math.abs(truck.z) * 0.02,
         });
+      }
+      if (m17AaCareer) {
+        m17AaCareer.stepLiveFrame(rawDt, { wetness01: renderPipeline.getWetness() });
       }
     }
 
@@ -1295,6 +1311,16 @@ async function init(): Promise<void> {
           clearShowcase: () => {
             m16AaCareer.clearTruckRoll();
           },
+        }
+      : null,
+    m17Aa: m17AaCareer
+      ? {
+          runtime: m17AaCareer,
+          audit: () => m17AaCareer.getAudit(),
+          waitReady: (ms = 30000) => m17AaCareer.waitReady(ms),
+          stageStill: (stillId: number, opts?: import("./rendering/m17HarborNightMarketRuntime").M17StageOptions) =>
+            m17AaCareer.stageStill(stillId, opts),
+          clearShowcase: () => m17AaCareer.clearShowcase(),
         }
       : null,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,
@@ -2647,6 +2673,16 @@ async function initCrucible400Mode(): Promise<void> {
           isPaused: () => false,
         })
       : null;
+    const m17AaCrucible = IS_AA_MODE && m14AaCrucible
+      ? M17HarborNightMarketRuntime.forScene(scene, {
+          m14: m14AaCrucible,
+          truck,
+          getRig: () => m4Cockpit ?? null,
+          onFoot: null,
+          getFleetTier: () => "TIER_2B_REEFER_DUAL",
+          isPaused: () => false,
+        })
+      : null;
     (window as unknown as Record<string, unknown>).__tts = {
       version: 2,
       mode: "crucible400",
@@ -2715,6 +2751,16 @@ async function initCrucible400Mode(): Promise<void> {
             clearShowcase: () => {
               m16AaCrucible.clearTruckRoll();
             },
+          }
+        : null,
+      m17Aa: m17AaCrucible
+        ? {
+            runtime: m17AaCrucible,
+            audit: () => m17AaCrucible.getAudit(),
+            waitReady: (ms = 30000) => m17AaCrucible.waitReady(ms),
+            stageStill: (stillId: number, opts?: import("./rendering/m17HarborNightMarketRuntime").M17StageOptions) =>
+              m17AaCrucible.stageStill(stillId, opts),
+            clearShowcase: () => m17AaCrucible.clearShowcase(),
           }
         : null,
     };
