@@ -707,6 +707,31 @@ async function main() {
             }
           }
         },
+        fixS1HarborForeground() {
+          const s = window.__tts.scene;
+          for (const m of s.meshes) {
+            if (/^m11_dw_depotGlb_carrier_depot_bay_pbrV2_vertexMetal$/i.test(m.name)) {
+              m.setEnabled(false);
+            }
+            if (/^m11_dw_pierGlb_fugang_coldchain_pier_pbrV2_vertexMetal$/i.test(m.name)) {
+              m.setEnabled(false);
+            }
+          }
+        },
+        cleanS4NightMarket() {
+          const s = window.__tts.scene;
+          for (const m of s.meshes) {
+            if (/career_qilou_town_sm_qilou_arcade_bay_4m_primitive1$/i.test(m.name)) {
+              m.setEnabled(false);
+            }
+            if (/career_qilou_town_sm_qilou_arcade_bay_4m_primitive2$/i.test(m.name)) {
+              m.setEnabled(true);
+            }
+            if (/career_qilou_town_sm_utility_pole_transformer_guyguard_/i.test(m.name)) {
+              m.setEnabled(false);
+            }
+          }
+        },
         hideAmbientTownSigns() {
           const s = window.__tts.scene;
           for (const m of s.meshes) {
@@ -892,15 +917,16 @@ async function main() {
             cam.fov = 0.95;
             cam.layerMask = 0x0fffffff;
           }
-          const nameRe = /^m17_|^career_qilou_town|^m13_career_qilou_roadDeck|^m13_town_/i;
+          const m17Re = /^m17(?:NightMarketTerrazzo|MarketCurb[LR]|Stall(?:CounterTop|Counter|Banner|Awning)_)/;
+          const m13Re = /^career_qilou_town_sm_qilou_arcade_bay_4m_primitive[01]$/;
           const list = [];
           for (const m of s.meshes) {
             if (!m.isEnabled() || !m.isVisible || !m.getTotalVertices || m.getTotalVertices() === 0) continue;
-            if (!nameRe.test(m.name)) continue;
+            if (!m17Re.test(m.name) && !m13Re.test(m.name)) continue;
             if (/^m17Rival|^m17_aa|mirror|hud|stencil/i.test(m.name)) continue;
             list.push(m);
           }
-          const picked = list.slice(0, 64);
+          const picked = list.slice(0, 42);
           for (const rn of ['mirror_rtt_L', 'mirror_rtt_R']) {
             const rtt = s.customRenderTargets.find((r) => r.name === rn);
             if (!rtt) continue;
@@ -908,6 +934,12 @@ async function main() {
             if (dark) rtt.clearColor.set(0.095, 0.115, 0.175, 1);
             else rtt.clearColor.set(0.36, 0.39, 0.42, 1);
             rtt.resetRefreshCounter?.();
+            const mat = s.getMaterialByName(`m16_${rn}_mat`);
+            const tex = mat?.albedoTexture;
+            if (tex) {
+              tex.vScale = -1;
+              tex.vOffset = 1;
+            }
           }
         },
         bindCabMirrors(anc, mode = 'foehn') {
@@ -1163,6 +1195,7 @@ async function main() {
       window.__m17Anchors = { ...(window.__m17Anchors ?? {}), dawu: anc, taimali: null };
       window.__m17Cap.setM11ZoneVisible('dawu', true);
       window.__m17Cap.hideHarborPierSteel();
+      window.__m17Cap.fixS1HarborForeground();
       t.m14Aa.setRegime('CLEAR_NOON', { todHoursOverride: 15 + 20 / 60, wiperOverride: 'OFF', wetnessOverride: 0.30, rainOverride: 0 });
       window.__m17Cap.setM14Hook('harbor_fill');
       window.__m17Cap.setM13Town(false);
@@ -1178,6 +1211,7 @@ async function main() {
       ]);
       t.setPaused(true);
     }, null, async () => {
+      window.__m17Cap.fixS1HarborForeground();
       window.__m17Cap.setM14Hook('harbor_fill');
     });
     roiAudits.s1HarborQuay = await measureRoi(path.join(SCREENSHOT_DIR, EXPECTED_SHOTS[0]), 5, 45, 55, 95);
@@ -1280,6 +1314,7 @@ async function main() {
         window.__m17Cap.disableM16StageOverlays();
         window.__m17Cap.setM16ScooterVisible(true);
         await t.m17Aa.stageStill(4, { anchor: anc });
+        window.__m17Cap.cleanS4NightMarket();
         c.m4.parkWipers();
         c.m11.setDriveTelemetryOverride(11);
         t.setCamOverride(sx - fx * 0.33, sy + 1.33, sz - fz * 0.33, sx + fx * 6.6, sy + 0.62, sz + fz * 6.6, 1.02);
@@ -1307,10 +1342,11 @@ async function main() {
         const st = window.__m17Still4;
         window.__m17Cap.setM14Hook('night_rain');
         window.__m17Cap.boostScooterDash();
+        window.__m17Cap.cleanS4NightMarket();
         window.__m17Cap.bindScooterMirrors(st.sx, st.sy, st.sz, st.yaw, true);
         window.__m17Cap.overlay(
           '<div style="font-size:22px;font-weight:800;color:#FDE68A;letter-spacing:.5px">夜市徒步區 · 125cc 減速至 12 km/h 以下</div>',
-          'left:50%;bottom:50px;transform:translateX(-50%);padding:10px 24px;background:rgba(6,16,28,.82);border:1px solid rgba(250,204,21,.7);border-radius:999px;box-shadow:0 0 18px rgba(250,204,21,.22);',
+          'left:50%;top:58px;transform:translateX(-50%);padding:10px 24px;background:rgba(6,16,28,.84);border:1px solid rgba(250,204,21,.7);border-radius:999px;box-shadow:0 0 18px rgba(250,204,21,.22);',
         );
         t.setPaused(true);
       },
@@ -1487,6 +1523,11 @@ async function main() {
       window.__m17Cap.setM13Town(true);
       window.__m17Cap.hideAmbientTownSigns();
       window.__m17Cap.hideTruck(true);
+      for (const m of t.scene.meshes) {
+        if (/^(m13_career_qilou_crossRoad|m13_career_qilou_roadDeck|m13_town_(cl_|edge|cw_|grate)|m13_career_qilou_roadDeck)/i.test(m.name)) {
+          m.setEnabled(false);
+        }
+      }
       t.m14Aa.setRegime('PURPLE_DUSK', { todHoursOverride: 17 + 56 / 60, wetnessOverride: 0.48, rainOverride: 0, wiperOverride: 'OFF' });
       window.__m17Cap.setM14Hook('indigo_dusk');
       await t.m17Aa.stageStill(9, { anchor: ancFresh });
@@ -1572,8 +1613,9 @@ async function main() {
           '<div style="display:flex;justify-content:space-between;align-items:center;gap:18px;border-bottom:1px solid rgba(251,191,36,.45);padding-bottom:10px;margin-bottom:12px">' +
           '<div style="font-size:23px;font-weight:800;color:#FDE68A">東榮機車行 · T0 125cc 保養結算</div>' +
           '<div style="font-size:14px;font-weight:700;color:#86EFAC">保養完成 · 可出車</div></div>' +
-          '<div style="display:grid;grid-template-columns:auto auto;gap:8px 24px;font-size:18px;line-height:1.4">' +
-          '<div style="color:#CBD5E1">機油 92 無鉛</div><div style="text-align:right;font-weight:800;color:#F8FAFC">' + fuel + ' L</div>' +
+          '<div style="display:grid;grid-template-columns:auto auto;gap:6px 24px;font-size:17px;line-height:1.38">' +
+          '<div style="color:#CBD5E1">機油更換（10W-40）</div><div style="text-align:right;font-weight:800;color:#F8FAFC">0.8 L</div>' +
+          '<div style="color:#CBD5E1">92 無鉛汽油</div><div style="text-align:right;font-weight:800;color:#F8FAFC">' + fuel + ' L</div>' +
           '<div style="color:#CBD5E1">煞車皮</div><div style="text-align:right;font-weight:800;color:#F8FAFC">' + brake + ' mm</div>' +
           '<div style="color:#CBD5E1">輪胎耗損（後輪）</div><div style="text-align:right;font-weight:800;color:#F8FAFC">' + tread + ' mm · 合法</div>' +
           '<div style="color:#CBD5E1">CVT 傳動皮帶 / 冷鏈內襯</div><div style="text-align:right;font-weight:800;color:#F8FAFC">' + cvtPct + '% / ' + linerPct + '%</div>' +
