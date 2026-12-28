@@ -6,7 +6,7 @@
   "normalSpace": "OPENGL_PLUS_Y",
   "plateCount": 6,
   "totalTextureMaps": 18,
-  "totalDiskBytes": 29311292,
+  "totalDiskBytes": 29120336,
   "totalEstGpuVramBc7MipmappedBytes": 18874848,
   "totalEstGpuVramBc7MipmappedMiB": 18.0,
   "totalEstGpuVramRgba8MipmappedBytes": 75497448,
@@ -261,8 +261,8 @@
       "files": {
         "albedo": {
           "filename": "pbr_tw_harbor_styrofoam_icebox_atlas_2k_albedo.png",
-          "bytes": 1243367,
-          "sha256": "9266805053b90bc2be48b40143be03455c982b396451b3a5048eb9236fe2c230"
+          "bytes": 1052411,
+          "sha256": "7bef9dda070df0b40a8df1a24bf2810de1df246e9333f0e3e28571513fb34809"
         },
         "normalGl": {
           "filename": "pbr_tw_harbor_styrofoam_icebox_atlas_2k_normal_gl.png",
@@ -275,7 +275,7 @@
           "sha256": "46ef13fa61e538fdc59c501434399a44ae3a120d3d2d2e1c3c835ceab55b03cb"
         }
       },
-      "diskTotalBytes": 3059332,
+      "diskTotalBytes": 2868376,
       "estGpuVramBc7MipmappedBytes": 3145808,
       "estGpuVramRgba8MipmappedBytes": 12582908
     },

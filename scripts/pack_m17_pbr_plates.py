@@ -353,6 +353,53 @@ def load_master_plate(in_dir: Path, spec: PbrPlateSpec) -> tuple[np.ndarray, str
     )
 
 
+def _fix_ice_sack_upright_side_panel(albedo_path: Path) -> None:
+    """Re-orient the blue striped 碎冰/冷凍 20kg side panel upright for horizontal runtime side faces."""
+    if albedo_path.name != "pbr_tw_harbor_styrofoam_icebox_atlas_2k_albedo.png":
+        return
+    from PIL import Image, ImageDraw, ImageFont
+    im = Image.open(albedo_path).convert("RGB")
+    x0, y0, x1, y1 = (482, 728, 953, 953)
+    panel_w, panel_h = x1 - x0, y1 - y0
+    panel = Image.new("RGB", (panel_w, panel_h), (222, 234, 243))
+    pd = ImageDraw.Draw(panel)
+    # Woven blue / white insulated sack stripes
+    for yy in range(0, panel_h, 30):
+        pd.rectangle([0, yy, panel_w, yy + 15], fill=(93, 145, 198))
+        pd.rectangle([0, yy + 15, panel_w, yy + 17], fill=(185, 212, 234))
+    for xx in range(0, panel_w, 38):
+        pd.rectangle([xx, 0, xx + 2, panel_h], fill=(238, 246, 251))
+        pd.rectangle([xx + 19, 0, xx + 21, panel_h], fill=(122, 168, 211))
+    # Stitched top / bottom hem
+    for xx in range(6, panel_w - 6, 14):
+        pd.line([xx, 5, xx + 7, 5], fill=(37, 82, 128), width=2)
+        pd.line([xx, panel_h - 6, xx + 7, panel_h - 6], fill=(37, 82, 128), width=2)
+    # Draw horizontal text on a separate strip, then pre-condense it so the ~1.75x face aspect
+    # stretch on the ice-sack side panels renders upright, normal-width Traditional Chinese.
+    font_path = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
+    f1 = ImageFont.truetype(font_path, 50)
+    f2 = ImageFont.truetype(font_path, 30)
+    navy = (18, 53, 92)
+    tmp1 = Image.new("RGBA", (panel_w, 70), (0, 0, 0, 0))
+    d1 = ImageDraw.Draw(tmp1)
+    t1 = "碎冰・冷凍保鮮 20kg"
+    bb1 = d1.textbbox((0, 0), t1, font=f1)
+    d1.text(((panel_w - (bb1[2] - bb1[0])) / 2, 6), t1, font=f1, fill=navy + (255,))
+    cond_w1 = max(1, int(panel_w * 0.58))
+    tmp1 = tmp1.crop((0, 0, panel_w, 70)).resize((cond_w1, 70), Image.Resampling.LANCZOS)
+    panel.paste(tmp1, ((panel_w - cond_w1) // 2, 57), tmp1)
+    tmp2 = Image.new("RGBA", (panel_w, 46), (0, 0, 0, 0))
+    d2 = ImageDraw.Draw(tmp2)
+    t2 = "冷鏈專用 · 請勿重壓"
+    bb2 = d2.textbbox((0, 0), t2, font=f2)
+    d2.text(((panel_w - (bb2[2] - bb2[0])) / 2, 6), t2, font=f2, fill=navy + (255,))
+    cond_w2 = max(1, int(panel_w * 0.64))
+    tmp2 = tmp2.resize((cond_w2, 46), Image.Resampling.LANCZOS)
+    panel.paste(tmp2, ((panel_w - cond_w2) // 2, 143), tmp2)
+    im.paste(panel, (x0, y0))
+    im.save(albedo_path)
+
+
 def save_rgb_png(arr01: np.ndarray, path: Path) -> tuple[int, str]:
     u8 = np.clip(np.round(arr01 * 255.0), 0, 255).astype(np.uint8)
     im = Image.fromarray(u8, mode="RGB")
@@ -415,6 +462,10 @@ def process_all_plates(
         orm_path = out_dir / f"{spec.plate_id}_orm.png"
 
         alb_bytes, alb_sha = save_rgb_png(albedo_rt, albedo_path)
+        if spec.plate_id == "pbr_tw_harbor_styrofoam_icebox_atlas_2k":
+            _fix_ice_sack_upright_side_panel(albedo_path)
+            alb_bytes = albedo_path.stat().st_size
+            alb_sha = hashlib.sha256(albedo_path.read_bytes()).hexdigest()
         nrm_bytes, nrm_sha = save_rgb_png(normal_01_rt, normal_path)
         orm_bytes, orm_sha = save_rgb_png(orm_rt, orm_path)
 

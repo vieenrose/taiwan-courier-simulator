@@ -619,9 +619,13 @@ async function main() {
       t.setPaused(false);
       t.setAutopilot(false);
       document.getElementById('m17-aa-clean-hud')?.remove();
+      document.getElementById('m17-aa-overlay-hud')?.remove();
+      const hud = document.createElement('div');
+      hud.id = 'm17-aa-overlay-hud';
+      document.body.appendChild(hud);
       const st = document.createElement('style');
       st.id = 'm17-aa-clean-hud';
-      st.textContent = 'body > *:not(#renderCanvas){display:none!important}';
+      st.textContent = 'body > *:not(#renderCanvas):not(#m17-aa-overlay-hud){display:none!important} #m17-aa-overlay-hud{display:none}';
       document.head.appendChild(st);
       await t.courier.wp3.mountHeroFleet();
       await t.courier.wp3.waitAll(25000);
@@ -690,13 +694,271 @@ async function main() {
         setM13Town(enabled) {
           const s = window.__tts.scene;
           const node = s.getTransformNodeByName('m13_streetscape_career_qilou_town');
-          if (node) node.setEnabled(enabled);
+          if (node) {
+            node.setEnabled(enabled);
+            for (const m of node.getChildMeshes(false)) m.setEnabled(enabled);
+          }
+        },
+        hideHarborPierSteel() {
+          const s = window.__tts.scene;
+          for (const m of s.meshes) {
+            if (/^m11_dw_pierGlb_/i.test(m.name)) {
+              m.setEnabled(false);
+            }
+          }
         },
         hideAmbientTownSigns() {
           const s = window.__tts.scene;
           for (const m of s.meshes) {
             if (/^m11_tm_(post|lynx|signPost|signLynx|signTa9|shieldPost)/i.test(m.name)) m.setEnabled(false);
           }
+        },
+        suppressAmbientTraffic() {
+          const t = window.__tts;
+          const s = t.scene;
+          for (const m of s.meshes) {
+            if (/^(aiBody_|aiTrim_|aiGlb_|aiScooterRiders$|m15ti_|contactShadow_trafficBlobs)/i.test(m.name)) m.setEnabled(false);
+          }
+          s.getTransformNodeByName('m15_trafficRoot')?.setEnabled(false);
+          try {
+            t.m15Aa?.stageStill?.(3, { worldTraffic: [] });
+          } catch {
+            /* ignore */
+          }
+          for (const m of s.meshes) {
+            if (/^(aiBody_|aiTrim_|aiGlb_|aiScooterRiders$|m15ti_|contactShadow_trafficBlobs)/i.test(m.name)) m.setEnabled(false);
+          }
+        },
+        setM11ZoneVisible(zoneId, visible) {
+          const s = window.__tts.scene;
+          const nodeName = zoneId === 'dawu' ? 'm11_zone_dawu' : 'm11_zone_taimali';
+          s.getTransformNodeByName(nodeName)?.setEnabled(visible);
+          const waterName = zoneId === 'dawu' ? 'm11_dw_harborWater' : 'm11_tm_pacificWater';
+          s.getMeshByName(waterName)?.setEnabled(visible);
+          if (!visible) s.getMeshByName('m11_zone_taimali')?.setEnabled(false);
+        },
+        clearOverlay() {
+          const el = document.getElementById('m17-aa-overlay-hud');
+          if (el) {
+            el.style.display = 'none';
+            el.innerHTML = '';
+          }
+        },
+        overlay(html, css) {
+          const el = document.getElementById('m17-aa-overlay-hud');
+          if (!el) return;
+          el.innerHTML = html;
+          el.style.cssText = 'display:block;position:fixed;z-index:99999;box-sizing:border-box;font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#f8fafc;' + css;
+        },
+        setM14Hook(kind) {
+          const t = window.__tts;
+          const scene = t.scene;
+          const c = t.m14Aa?.controller;
+          if (!c) return;
+          const apply = (k, params) => {
+            if (!k) return;
+            const C3 = scene.fogColor.constructor;
+            const V3 = scene.activeCamera.position.constructor;
+            if (k === 'harbor_fill') {
+              if (params.hemiLight) {
+                params.hemiLight.intensity = Math.max(0.74, params.hemiLight.intensity || 0.74);
+                params.hemiLight.diffuse.set(0.72, 0.8, 0.92);
+                params.hemiLight.groundColor.set(0.3, 0.28, 0.24);
+              }
+              if (params.csm) params.csm.darkness = 0.1;
+              if (params.exposureTarget) params.exposureTarget.exposure = Math.max(1.0, params.exposureTarget.exposure || 1.0);
+              scene.environmentIntensity = 1.1;
+              const wm = scene.getMaterialByName('pbrV2_harborWaterFresnel');
+              if (wm) {
+                wm.albedoColor.set(0.02, 0.095, 0.185);
+                wm.roughness = 0.27;
+                wm.environmentIntensity = 1.0;
+                if (wm.bumpTexture) {
+                  wm.bumpTexture.level = 1.45;
+                  wm.bumpTexture.uScale = 15;
+                  wm.bumpTexture.vScale = 11;
+                }
+                if (wm.clearCoat && wm.clearCoat.bumpTexture) {
+                  wm.clearCoat.bumpTexture.level = 0.72;
+                  wm.clearCoat.bumpTexture.uScale = 27;
+                  wm.clearCoat.bumpTexture.vScale = 34;
+                }
+              }
+            } else if (k === 'foehn') {
+              const skyMat = scene.getMaterialByName('m14ProceduralPacificSky24hMat');
+              if (skyMat && typeof skyMat.setColor3 === 'function') {
+                skyMat.setColor3('uZenithRayleighRgb', new C3(0.46, 0.37, 0.3).toLinearSpace());
+                skyMat.setColor3('uHorizonScatterRgb', new C3(0.98, 0.63, 0.34).toLinearSpace());
+                skyMat.setColor3('uMarineMistRgb', new C3(0.9, 0.66, 0.42).toLinearSpace());
+                skyMat.setFloat('uMieTurbidity', 8.2);
+                skyMat.setFloat('uRayleighScale', 1.8);
+                skyMat.setFloat('uMarineMistDensity', 0.95);
+                skyMat.setFloat('uRainOvercast', 0.08);
+                skyMat.setFloat('uStarVisibility', 0);
+                skyMat.setFloat('uMoonVisibility', 0);
+              }
+              const fog = new C3(0.86, 0.55, 0.30).toLinearSpace();
+              scene.fogColor.copyFrom(fog);
+              scene.clearColor.set(fog.r, fog.g, fog.b, 1);
+              scene.fogEnabled = true;
+              scene.fogDensity = 0.0031;
+              scene.environmentIntensity = 0.96;
+              if (params.sunLight) {
+                params.sunLight.intensity = 6.6;
+                params.sunLight.diffuse.set(1.0, 0.72, 0.42);
+                params.sunLight.specular.copyFrom(params.sunLight.diffuse);
+              }
+              if (params.hemiLight) {
+                params.hemiLight.intensity = 0.66;
+                params.hemiLight.diffuse.set(1.0, 0.78, 0.52);
+                params.hemiLight.groundColor.set(0.42, 0.3, 0.2);
+              }
+              if (params.csm) params.csm.darkness = 0.05;
+              if (params.exposureTarget) params.exposureTarget.exposure = 1.06;
+            } else if (k === 'indigo_dusk') {
+              const skyMat = scene.getMaterialByName('m14ProceduralPacificSky24hMat');
+              if (skyMat && typeof skyMat.setColor3 === 'function') {
+                skyMat.setColor3('uZenithRayleighRgb', new C3(0.055, 0.10, 0.25).toLinearSpace());
+                skyMat.setColor3('uHorizonScatterRgb', new C3(0.55, 0.43, 0.36).toLinearSpace());
+                skyMat.setColor3('uMarineMistRgb', new C3(0.37, 0.35, 0.45).toLinearSpace());
+                skyMat.setFloat('uMieTurbidity', 2.4);
+                skyMat.setFloat('uMieAnisotropyG', 0.78);
+                skyMat.setFloat('uRayleighScale', 0.95);
+                skyMat.setFloat('uMarineMistDensity', 0.55);
+                skyMat.setFloat('uStarVisibility', 0.12);
+                skyMat.setFloat('uMoonVisibility', 0.22);
+                skyMat.setFloat('uChappuisOzone', 0.012);
+                skyMat.setFloat('uPacificDawnGlow', 0.04);
+                skyMat.setFloat('uRainOvercast', 0.16);
+              }
+              const fog = new C3(0.23, 0.24, 0.34).toLinearSpace();
+              scene.fogColor.copyFrom(fog);
+              scene.clearColor.set(fog.r, fog.g, fog.b, 1);
+              scene.fogEnabled = true;
+              scene.fogDensity = 0.0015;
+              scene.environmentIntensity = 0.7;
+              if (params.hemiLight) {
+                params.hemiLight.intensity = 0.44;
+                params.hemiLight.diffuse.set(0.62, 0.62, 0.78);
+                params.hemiLight.groundColor.set(0.2, 0.18, 0.22);
+              }
+              if (params.sunLight) {
+                params.sunLight.intensity = 3.1;
+                params.sunLight.diffuse.set(1.0, 0.72, 0.52);
+                params.sunLight.specular.copyFrom(params.sunLight.diffuse);
+              }
+              if (params.exposureTarget) params.exposureTarget.exposure = 1.0;
+            } else if (k === 'night_rain') {
+              const rm = scene.getMaterialByName('m14_exteriorRainStreakMat');
+              if (rm) {
+                rm.alpha = 0.065;
+                rm.emissiveColor?.set(0.42, 0.48, 0.58);
+              }
+              if (params.hemiLight) {
+                params.hemiLight.intensity = Math.max(0.38, params.hemiLight.intensity || 0.38);
+              }
+              scene.environmentIntensity = Math.max(scene.environmentIntensity || 0.5, 0.72);
+              if (params.exposureTarget) params.exposureTarget.exposure = Math.max(1.04, params.exposureTarget.exposure || 1.0);
+            }
+          };
+          if (!c.__m17Wrapped) {
+            const orig = c.step.bind(c);
+            c.__m17Wrapped = true;
+            c.step = (params) => {
+              const frame = orig(params);
+              try {
+                apply(window.__m17M14Hook || '', params, frame);
+              } catch {
+                /* ignore */
+              }
+              return frame;
+            };
+          }
+          window.__m17M14Hook = kind || '';
+        },
+        bindScooterMirrors(sx, sy, sz, yaw, dark = true) {
+          const s = window.__tts.scene;
+          const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+          const V3 = s.activeCamera.position.constructor;
+          const camSpecs = [
+            ['m16_mirror_rtt_L_cam', sx + fx * 0.42 + rx * 0.24, sy + 1.08, sz + fz * 0.42 + rz * 0.24, -1.9],
+            ['m16_mirror_rtt_R_cam', sx + fx * 0.42 - rx * 0.24, sy + 1.08, sz + fz * 0.42 - rz * 0.24, 1.9],
+          ];
+          for (const [nm, cx, cy, cz, side] of camSpecs) {
+            const cam = s.getCameraByName(nm);
+            if (!cam) continue;
+            cam.position.set(cx, cy, cz);
+            cam.setTarget(new V3(cx - fx * 10.5 + rx * side, sy + 0.1, cz - fz * 10.5 + rz * side));
+            cam.fov = 0.95;
+            cam.layerMask = 0x0fffffff;
+          }
+          const nameRe = /^m17_|^career_qilou_town|^m13_career_qilou_roadDeck|^m13_town_/i;
+          const list = [];
+          for (const m of s.meshes) {
+            if (!m.isEnabled() || !m.isVisible || !m.getTotalVertices || m.getTotalVertices() === 0) continue;
+            if (!nameRe.test(m.name)) continue;
+            if (/^m17Rival|^m17_aa|mirror|hud|stencil/i.test(m.name)) continue;
+            list.push(m);
+          }
+          const picked = list.slice(0, 64);
+          for (const rn of ['mirror_rtt_L', 'mirror_rtt_R']) {
+            const rtt = s.customRenderTargets.find((r) => r.name === rn);
+            if (!rtt) continue;
+            rtt.renderList = picked;
+            if (dark) rtt.clearColor.set(0.095, 0.115, 0.175, 1);
+            else rtt.clearColor.set(0.36, 0.39, 0.42, 1);
+            rtt.resetRefreshCounter?.();
+          }
+        },
+        bindCabMirrors(anc, mode = 'foehn') {
+          const t = window.__tts;
+          const s = t.scene;
+          const tr = t.truck;
+          const fx = Math.sin(tr.yaw), fz = Math.cos(tr.yaw), rx = Math.cos(tr.yaw), rz = -Math.sin(tr.yaw);
+          const list = [];
+          for (const m of s.meshes) {
+            if (!m.isEnabled() || !m.isVisible || !m.getTotalVertices || m.getTotalVertices() === 0) continue;
+            if (/^m17|^tractor|^fleet|^m13_fleet|^m13_hero/i.test(m.name)) {
+              if (/skyDome|rain|mirror|hud|glass|sign|stencil/i.test(m.name)) continue;
+              list.push(m);
+            }
+          }
+          const keyRe = /^(m17HuadongRoad_\d+$|m17HuadongRoad_\d+_edge_|m17HuadongGravelGround$|m17HuadongRidge|m17HuadongSideHill)/;
+          const priority = list.filter((m) => keyRe.test(m.name));
+          const others = list.filter((m) => !keyRe.test(m.name) && /^tractor|^fleet|^m13_fleet|^m13_hero/i.test(m.name));
+          const picked = [...priority, ...others].slice(0, 32);
+          const V3 = s.activeCamera.position.constructor;
+          const specs = [
+            ['m4_mirrorRttCam', tr.x - rx * 1.48 + fx * 0.68, tr.y + 1.56, tr.z - rz * 1.48 + fz * 0.68, tr.x - rx * 8.8 - fx * 18.0, tr.y - 2.7, tr.z - rz * 8.8 - fz * 18.0],
+            ['m4_rightMirrorRttCam', tr.x + rx * 1.48 + fx * 0.68, tr.y + 1.56, tr.z + rz * 1.48 + fz * 0.68, tr.x + rx * 4.2 - fx * 16.0, tr.y - 0.4, tr.z + rz * 4.2 - fz * 16.0],
+            ['m4_curbMirrorRttCam', tr.x + rx * 1.42 + fx * 1.05, tr.y + 1.92, tr.z + rz * 1.42 + fz * 1.05, tr.x + rx * 2.95 - fx * 4.5, tr.y + 0.14, tr.z + rz * 2.95 - fz * 4.5],
+          ];
+          for (const [camName, px, py, pz, tx, ty, tz] of specs) {
+            const cam = s.getCameraByName(camName);
+            if (cam) {
+              cam.position.set(px, py, pz);
+              cam.setTarget(new V3(tx, ty, tz));
+              cam.layerMask = 0x0fffffff;
+            }
+          }
+          for (const rn of ['m4_leftMirrorRtt', 'm4_rightMirrorRtt', 'm4_curbMirrorRtt']) {
+            const rtt = s.customRenderTargets.find((r) => r.name === rn);
+            if (!rtt) continue;
+            rtt.renderList = picked;
+            rtt.layerMask = 0x0fffffff;
+            if (mode === 'foehn') rtt.clearColor.set(0.62, 0.44, 0.28, 1);
+            else if (mode === 'night') rtt.clearColor.set(0.045, 0.055, 0.085, 1);
+            else rtt.clearColor.set(0.42, 0.58, 0.78, 1);
+            rtt.resetRefreshCounter?.();
+          }
+        },
+        boostScooterDash() {
+          const m = window.__tts.scene.getMaterialByName('m16_dashLcdMat');
+          if (m && m.albedoColor) m.albedoColor.set(1.78, 1.78, 1.78);
+        },
+        resetScooterDash() {
+          const m = window.__tts.scene.getMaterialByName('m16_dashLcdMat');
+          if (m && m.albedoColor) m.albedoColor.set(1.35, 1.35, 1.35);
         },
       };
     });
@@ -794,23 +1056,31 @@ async function main() {
         return out;
       }, names);
 
-    const captureStill = async (index, filename, setupFn, afterCaptureFn = null) => {
+    const captureStill = async (index, filename, setupFn, afterCaptureFn = null, preShotFn = null) => {
       await page.evaluate(() => {
         const t = window.__tts;
         const s = t.scene;
         t.setPaused(true);
-        t.m15Aa?.clearShowcase?.();
         t.m17Aa?.clearShowcase?.();
+        window.__m17Cap.suppressAmbientTraffic();
         t.clearCamOverride();
         t.setCamera('chase');
         t.courier.m4.setPerspective('chase_3p');
         t.courier.m4.getRig()?.setAaShowcaseOverride?.(null);
         t.courier.m8?.setDoorState?.({ rearOpen: false });
         if (t.truck?.physics) t.truck.physics.blinker = 'off';
+        window.__m17Cap.clearOverlay();
+        window.__m17Cap.setM14Hook(null);
+        window.__m17Cap.resetScooterDash();
         window.__m17Cap.setM16ScooterVisible(false);
         window.__m17Cap.setM13Town(false);
+        window.__m17Cap.setM11ZoneVisible('taimali', true);
+        window.__m17Cap.setM11ZoneVisible('dawu', true);
         const m16Stage = s.getTransformNodeByName('m16_aaStageRoot');
         if (m16Stage) m16Stage.setEnabled(false);
+        for (const m of s.meshes) {
+          if (/^crucible_beat3_(headlamp_wetRefl|mirrorWetSheen)_ribbon$/.test(m.name)) m.setEnabled(false);
+        }
       });
       await page.evaluate(setupFn);
       await page.evaluate(async () => {
@@ -825,7 +1095,11 @@ async function main() {
         await t.m16Aa?.waitReady(30000);
         await t.m17Aa?.waitReady(30000);
       });
-      await page.waitForTimeout(1200);
+      await page.waitForTimeout(950);
+      if (preShotFn) {
+        await page.evaluate(preShotFn);
+        await page.waitForTimeout(180);
+      }
       await waitRaf(page, 6);
       const stats = await measureFrameAndVram();
       let afterAudit = null;
@@ -883,18 +1157,28 @@ async function main() {
     // -----------------------------------------------------------------------
     // STILL 1: m17-aa-01 — 成功漁港拍賣冷鏈碼頭 PBR quay + T2B reefer + iceboxes 3P
     // -----------------------------------------------------------------------
-    const still1 = await captureStill(1, EXPECTED_SHOTS[0], async () => {
+    await captureStill(1, EXPECTED_SHOTS[0], async () => {
       const t = window.__tts;
-      const c = t.courier;
       const anc = window.__m17Cap.anchorFor('dawu');
       window.__m17Anchors = { ...(window.__m17Anchors ?? {}), dawu: anc, taimali: null };
+      window.__m17Cap.setM11ZoneVisible('dawu', true);
+      window.__m17Cap.hideHarborPierSteel();
       t.m14Aa.setRegime('CLEAR_NOON', { todHoursOverride: 15 + 20 / 60, wiperOverride: 'OFF', wetnessOverride: 0.30, rainOverride: 0 });
+      window.__m17Cap.setM14Hook('harbor_fill');
       window.__m17Cap.setM13Town(false);
       window.__m17Cap.setM16ScooterVisible(false);
       window.__m17Cap.placeTruck(anc, 'TIER_2B_REEFER_DUAL', 4.1, 25.2, Math.PI + 0.08, 0);
       await t.m17Aa.stageStill(1, { anchor: anc });
-      window.__m17Cap.setCamLocal(anc, -2.2, 2.55, 34.8, 0.8, 1.22, 23.0, 0.93);
+      window.__m17Cap.setCamLocal(anc, -4.3, 2.62, 33.8, 0.8, 1.3, 23.0, 0.93);
+      const l1 = window.__m17Cap.local(anc, -2.4, 3.0, 22.5);
+      const l2 = window.__m17Cap.local(anc, 8.5, 3.1, 17.5);
+      t.m14Aa.controller.registerAnalyticLightCandidates([
+        { x: l1.x, y: l1.y, z: l1.z, colorRgb: [1.25, 1.22, 1.15], intensity: 8.5, rangeM: 20, reflectInPuddles: false },
+        { x: l2.x, y: l2.y, z: l2.z, colorRgb: [0.95, 1.08, 1.32], intensity: 7.0, rangeM: 22, reflectInPuddles: false },
+      ]);
       t.setPaused(true);
+    }, null, async () => {
+      window.__m17Cap.setM14Hook('harbor_fill');
     });
     roiAudits.s1HarborQuay = await measureRoi(path.join(SCREENSHOT_DIR, EXPECTED_SHOTS[0]), 5, 45, 55, 95);
     roiAudits.s1HarborTruck = await measureRoi(path.join(SCREENSHOT_DIR, EXPECTED_SHOTS[0]), 40, 78, 22, 72);
@@ -902,13 +1186,25 @@ async function main() {
     // -----------------------------------------------------------------------
     // STILL 2: m17-aa-02 — Harbor icebox/foam atlas cold-chain loadout close-up
     // -----------------------------------------------------------------------
-    const still2 = await captureStill(2, EXPECTED_SHOTS[1], async () => {
+    await captureStill(2, EXPECTED_SHOTS[1], async () => {
       const t = window.__tts;
       const anc = window.__m17Anchors.dawu;
+      window.__m17Cap.setM11ZoneVisible('dawu', true);
+      window.__m17Cap.hideHarborPierSteel();
       t.m14Aa.setRegime('CLEAR_NOON', { todHoursOverride: 15 + 38 / 60, wiperOverride: 'OFF', wetnessOverride: 0.24, rainOverride: 0 });
+      window.__m17Cap.setM14Hook('harbor_fill');
       window.__m17Cap.placeTruck(anc, 'TIER_2B_REEFER_DUAL', 4.7, 26.8, 0.2, 0);
       await t.m17Aa.stageStill(2, { anchor: anc });
       window.__m17Cap.setCamLocal(anc, -0.7, 1.22, 18.25, 0.05, 0.56, 21.55, 0.94);
+      t.setPaused(true);
+    }, null, async () => {
+      const t = window.__tts;
+      window.__m17Cap.setM14Hook('harbor_fill');
+      window.__m17Cap.overlay(
+        '<div style="font-size:26px;font-weight:800;color:#FDE68A;letter-spacing:1px">漁港冷鏈裝載清單</div>' +
+        '<div style="margin-top:10px;font-size:18px;line-height:1.65;color:#E2E8F0">東海岸鮮魚拍賣 · 冷藏 0–7°C<br/>碎冰保冷 20kg × 2 · 池上新米 · 鹿野紅烏龍<br/>預付免代收 · 碼頭出車時限 16:45</div>',
+        'left:48px;top:42px;padding:18px 24px;background:rgba(6,18,30,.74);border:1px solid rgba(56,189,248,.42);border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.35);',
+      );
       t.setPaused(true);
     });
     roiAudits.s2IceAtlas = await measureRoi(path.join(SCREENSHOT_DIR, EXPECTED_SHOTS[1]), 16, 88, 26, 88);
@@ -916,31 +1212,42 @@ async function main() {
     // -----------------------------------------------------------------------
     // STILL 3: m17-aa-03 — 玉里夜市 closure barricade + wet terrazzo + awning/sign atlas 3P
     // -----------------------------------------------------------------------
-    const still3 = await captureStill(3, EXPECTED_SHOTS[2], async () => {
+    await captureStill(3, EXPECTED_SHOTS[2], async () => {
       const t = window.__tts;
-      const c = t.courier;
       const raw = window.__m17Cap.rawAnchor('taimali');
       const anc = { x: raw.x, y: raw.y + 0.17, z: raw.z, yaw: raw.yaw };
       window.__m17Anchors = { ...(window.__m17Anchors ?? {}), taimali: anc };
+      window.__m17Cap.setM11ZoneVisible('taimali', true);
       await t.m13Aa.stageTownStreetscape(raw.x, raw.y + 0.10, raw.z, raw.yaw);
       window.__m17Cap.setM13Town(true);
       window.__m17Cap.hideAmbientTownSigns();
       t.m14Aa.setRegime('RAIN_NEON_NIGHT', { todHoursOverride: 19 + 22 / 60, wetnessOverride: 0.94, rainOverride: 0.42, wiperOverride: 'OFF' });
-      window.__m17Cap.placeTruck(anc, 'TIER_2B_REEFER_DUAL', 2.35, 18.8, 0.0, 0);
+      window.__m17Cap.setM14Hook('night_rain');
+      window.__m17Cap.placeTruck(anc, 'TIER_2B_REEFER_DUAL', 3.15, 18.3, 0.02, 0);
       await t.m17Aa.stageStill(3, { anchor: anc });
-      // Warm stall lights + closure sign accent for readable night market.
-      const p1 = window.__m17Cap.local(anc, -4.0, 2.25, 22.0);
-      const p2 = window.__m17Cap.local(anc, 4.0, 2.25, 31.0);
-      const p3 = window.__m17Cap.local(anc, 0.0, 2.6, 26.0);
-      t.m14Aa.controller.registerAnalyticLightCandidates([
-        { x: p1.x, y: p1.y, z: p1.z, colorRgb: [1.55, 0.78, 0.22], intensity: 10.5, rangeM: 20, reflectInPuddles: true },
-        { x: p2.x, y: p2.y, z: p2.z, colorRgb: [0.30, 1.12, 0.72], intensity: 7.8, rangeM: 18, reflectInPuddles: true },
-        { x: p3.x, y: p3.y, z: p3.z, colorRgb: [1.35, 0.32, 0.20], intensity: 8.6, rangeM: 18, reflectInPuddles: true },
-      ]);
+      const pts = [
+        [-4.85, 2.05, 12],
+        [4.85, 2.05, 13],
+        [4.85, 2.05, 24],
+        [-4.85, 2.05, 33],
+        [0, 2.35, 25.2],
+      ];
+      t.m14Aa.controller.registerAnalyticLightCandidates(pts.map(([x, y, z], i) => {
+        const p = window.__m17Cap.local(anc, x, y, z);
+        return {
+          x: p.x, y: p.y, z: p.z,
+          colorRgb: i === 4 ? [1.42, 0.36, 0.22] : (i % 2 === 0 ? [1.58, 0.82, 0.28] : [1.22, 0.94, 0.62]),
+          intensity: i === 4 ? 9.5 : 9.0,
+          rangeM: 18,
+          reflectInPuddles: true,
+        };
+      }));
       window.__m17Cap.setCamLocal(anc, 0.0, 2.55, 11.8, 0.0, 1.10, 24.8, 0.95);
       t.setPaused(true);
+    }, null, async () => {
+      window.__m17Cap.setM14Hook('night_rain');
     });
-    roiAudits.s3NightSign = await measureRoi(path.join(SCREENSHOT_DIR, EXPECTED_SHOTS[2]), 24, 76, 22, 64);
+    roiAudits.s3NightSign = await measureRoi(path.join(SCREENSHOT_DIR, EXPECTED_SHOTS[2]), 24, 76, 20, 64);
     roiAudits.s3Terrazzo = await measureRoi(path.join(SCREENSHOT_DIR, EXPECTED_SHOTS[2]), 10, 90, 68, 96);
 
     // -----------------------------------------------------------------------
@@ -955,14 +1262,17 @@ async function main() {
         const anc = window.__m17Anchors.taimali;
         const yaw = anc.yaw;
         const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+        window.__m17Cap.setM11ZoneVisible('taimali', true);
         window.__m17Cap.setM13Town(true);
         window.__m17Cap.hideAmbientTownSigns();
-        t.m14Aa.setRegime('RAIN_NEON_NIGHT', { todHoursOverride: 21 + 12 / 60, wetnessOverride: 0.95, rainOverride: 0.46, wiperOverride: 'OFF' });
+        t.m14Aa.setRegime('RAIN_NEON_NIGHT', { todHoursOverride: 21 + 12 / 60, wetnessOverride: 0.95, rainOverride: 0.44, wiperOverride: 'OFF' });
+        window.__m17Cap.setM14Hook('night_rain');
         t.truck.tractorRoot.setEnabled(false);
         t.truck.speed = 0;
-        const sx = anc.x + fx * 22.0 + rx * 0.35;
-        const sz = anc.z + fz * 22.0 + rz * 0.35;
+        const sx = anc.x + fx * 21.5 + rx * 0.35;
+        const sz = anc.z + fz * 21.5 + rz * 0.35;
         const sy = anc.y + 0.035;
+        window.__m17Still4 = { sx, sy, sz, yaw };
         await t.m16Aa.stageStill(2, {
           anchor: anc,
           scooterPose: { x: sx, y: sy, z: sz, yawRad: yaw, leanDeg: 6.0, forkSteerDeg: 4.0, speedKmh: 11.5, radioTickerZh: '夜市徒步區 125cc 減速至 12km/h 以下' },
@@ -970,35 +1280,65 @@ async function main() {
         window.__m17Cap.disableM16StageOverlays();
         window.__m17Cap.setM16ScooterVisible(true);
         await t.m17Aa.stageStill(4, { anchor: anc });
-        t.courier.m4.parkWipers();
-        t.courier.m11.setDriveTelemetryOverride(11);
+        c.m4.parkWipers();
+        c.m11.setDriveTelemetryOverride(11);
         t.setCamOverride(sx - fx * 0.33, sy + 1.33, sz - fz * 0.33, sx + fx * 6.6, sy + 0.62, sz + fz * 6.6, 1.02);
-        const l1 = window.__m17Cap.local(anc, -4.0, 2.2, 28.0);
-        const l2 = window.__m17Cap.local(anc, 4.0, 2.2, 20.0);
-        t.m14Aa.controller.registerAnalyticLightCandidates([
-          { x: l1.x, y: l1.y, z: l1.z, colorRgb: [1.55, 0.76, 0.22], intensity: 10.8, rangeM: 20, reflectInPuddles: true },
-          { x: l2.x, y: l2.y, z: l2.z, colorRgb: [0.35, 1.05, 0.78], intensity: 7.6, rangeM: 18, reflectInPuddles: true },
-        ]);
+        const pts = [
+          [-4.85, 2.0, 21],
+          [4.85, 2.0, 22],
+          [4.85, 2.0, 31],
+          [-4.85, 2.0, 31],
+        ];
+        t.m14Aa.controller.registerAnalyticLightCandidates(pts.map(([x, y, z], i) => {
+          const p = window.__m17Cap.local(anc, x, y, z);
+          return {
+            x: p.x, y: p.y, z: p.z,
+            colorRgb: i % 2 === 0 ? [1.55, 0.82, 0.28] : [1.32, 0.94, 0.62],
+            intensity: 8.8,
+            rangeM: 18,
+            reflectInPuddles: true,
+          };
+        }));
         t.setPaused(true);
       },
       async () => auditRtt(['mirror_rtt_L', 'mirror_rtt_R']),
+      async () => {
+        const t = window.__tts;
+        const st = window.__m17Still4;
+        window.__m17Cap.setM14Hook('night_rain');
+        window.__m17Cap.boostScooterDash();
+        window.__m17Cap.bindScooterMirrors(st.sx, st.sy, st.sz, st.yaw, true);
+        window.__m17Cap.overlay(
+          '<div style="font-size:22px;font-weight:800;color:#FDE68A;letter-spacing:.5px">夜市徒步區 · 125cc 減速至 12 km/h 以下</div>',
+          'left:50%;bottom:50px;transform:translateX(-50%);padding:10px 24px;background:rgba(6,16,28,.82);border:1px solid rgba(250,204,21,.7);border-radius:999px;box-shadow:0 0 18px rgba(250,204,21,.22);',
+        );
+        t.setPaused(true);
+      },
     );
 
     // -----------------------------------------------------------------------
     // STILL 5: m17-aa-05 — 廟埕紅磚與觀音山花崗岩 temple courtyard + T2A 3P
     // -----------------------------------------------------------------------
-    const still5 = await captureStill(5, EXPECTED_SHOTS[4], async () => {
+    await captureStill(5, EXPECTED_SHOTS[4], async () => {
       const t = window.__tts;
-      const c = t.courier;
       const raw = window.__m17Cap.rawAnchor('taimali');
       const anc = { x: raw.x, y: raw.y + 0.17, z: raw.z, yaw: raw.yaw };
+      window.__m17Cap.setM11ZoneVisible('taimali', false);
       window.__m17Cap.setM13Town(false);
       window.__m17Cap.hideAmbientTownSigns();
       t.m14Aa.setRegime('CLEAR_NOON', { todHoursOverride: 9 + 25 / 60, wetnessOverride: 0.10, rainOverride: 0, wiperOverride: 'OFF' });
-      window.__m17Cap.placeTruck(anc, 'TIER_2A_BOX_3T5', 2.6, 29.2, 0.12, 0);
+      window.__m17Cap.placeTruck(anc, 'TIER_2A_BOX_3T5', 2.9, 31.2, 0.12, 0);
       await t.m17Aa.stageStill(5, { anchor: anc });
-      window.__m17Cap.setCamLocal(anc, -3.4, 2.55, 16.6, 0.6, 1.55, 31.5, 0.93);
+      window.__m17Cap.setCamLocal(anc, -4.2, 2.55, 15.6, 0.5, 1.95, 35.5, 0.93);
+      const l1 = window.__m17Cap.local(anc, -2.15, 4.3, 42.5);
+      const l2 = window.__m17Cap.local(anc, 2.15, 4.3, 42.5);
+      t.m14Aa.controller.registerAnalyticLightCandidates([
+        { x: l1.x, y: l1.y, z: l1.z, colorRgb: [1.45, 0.34, 0.18], intensity: 4.0, rangeM: 9, reflectInPuddles: false },
+        { x: l2.x, y: l2.y, z: l2.z, colorRgb: [1.45, 0.34, 0.18], intensity: 4.0, rangeM: 9, reflectInPuddles: false },
+      ]);
       t.setPaused(true);
+    }, null, async () => {
+      window.__m17Cap.clearOverlay();
     });
     roiAudits.s5TempleFloor = await measureRoi(path.join(SCREENSHOT_DIR, EXPECTED_SHOTS[4]), 12, 88, 58, 96);
     roiAudits.s5TempleWall = await measureRoi(path.join(SCREENSHOT_DIR, EXPECTED_SHOTS[4]), 52, 90, 15, 60);
@@ -1006,15 +1346,16 @@ async function main() {
     // -----------------------------------------------------------------------
     // STILL 6: m17-aa-06 — 花東縱谷農路碎石路肩 + paddies + T2A 3P
     // -----------------------------------------------------------------------
-    const still6 = await captureStill(6, EXPECTED_SHOTS[5], async () => {
+    await captureStill(6, EXPECTED_SHOTS[5], async () => {
       const t = window.__tts;
       const anc = window.__m17Anchors.taimali;
+      window.__m17Cap.setM11ZoneVisible('taimali', false);
       window.__m17Cap.setM13Town(false);
       window.__m17Cap.hideAmbientTownSigns();
       t.m14Aa.setRegime('CLEAR_NOON', { todHoursOverride: 7 + 35 / 60, wetnessOverride: 0.14, rainOverride: 0, wiperOverride: 'OFF' });
-      window.__m17Cap.placeTruck(anc, 'TIER_2A_BOX_3T5', 0.5, 27.5, 0.02, 0);
+      window.__m17Cap.placeTruck(anc, 'TIER_2A_BOX_3T5', 0.35, 30.0, 0.03, 0);
       await t.m17Aa.stageStill(6, { anchor: anc });
-      window.__m17Cap.setCamLocal(anc, 4.4, 2.55, 16.2, -0.5, 1.25, 30.5, 0.94);
+      window.__m17Cap.setCamLocal(anc, 4.7, 2.6, 15.4, -0.6, 1.35, 35.0, 0.94);
       t.setPaused(true);
     });
     roiAudits.s6Gravel = await measureRoi(path.join(SCREENSHOT_DIR, EXPECTED_SHOTS[5]), 4, 66, 68, 96);
@@ -1023,34 +1364,95 @@ async function main() {
     // -----------------------------------------------------------------------
     // STILL 7: m17-aa-07 — 焚風熱浪冷鏈警報 T2B 1P cab crossing dry gravel valley
     // -----------------------------------------------------------------------
-    const still7 = await captureStill(7, EXPECTED_SHOTS[6], async () => {
+    await captureStill(7, EXPECTED_SHOTS[6], async () => {
       const t = window.__tts;
       const c = t.courier;
       const anc = window.__m17Anchors.taimali;
+      window.__m17Cap.setM11ZoneVisible('taimali', false);
       window.__m17Cap.setM13Town(false);
       window.__m17Cap.hideAmbientTownSigns();
       t.m14Aa.setRegime('CLEAR_NOON', { todHoursOverride: 13 + 35 / 60, wetnessOverride: 0.02, rainOverride: 0, wiperOverride: 'OFF' });
-      window.__m17Cap.placeTruck(anc, 'TIER_2B_REEFER_DUAL', 0.0, 23.4, -0.32, 0);
+      window.__m17Cap.setM14Hook('foehn');
+      window.__m17Cap.placeTruck(anc, 'TIER_2B_REEFER_DUAL', 0.0, 30.2, -0.32, 13.0);
       await t.m17Aa.stageStill(7, { anchor: anc });
       t.setCamera('cab');
       c.m4.setPerspective('cockpit_1p');
       c.m4.parkWipers();
       c.m4.setAaShowcaseOverride({ turnSignal: 'off', wiperMode: 'off', exhaustBrake: 'off', steeringWheelDeg: 0, longitudinalG: 0, lateralG: 0 });
-      c.m11.setDriveTelemetryOverride(0);
+      c.m11.setDriveTelemetryOverride(46);
       t.resetLook();
+      t.setPaused(true);
+    }, null, async () => {
+      const t = window.__tts;
+      window.__m17Cap.setM14Hook('foehn');
+      t.truck.speed = 13;
+      t.courier.m11.setDriveTelemetryOverride(46);
+      const rig = t.courier.m4.getRig();
+      if (rig) {
+        const atlas = rig.atlas;
+        atlas.updateCabCluster(14286, 'D3', 46, 72, '冷凍 -18.0°C / 冷藏 +8.2°C', 2250);
+        const tex = atlas.texture;
+        const ctx = tex.getContext();
+        ctx.save();
+        ctx.fillStyle = '#7C2D12';
+        ctx.fillRect(136, 10, 240, 20);
+        ctx.strokeStyle = '#F59E0B';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(136, 10, 240, 20);
+        ctx.fillStyle = '#FDE68A';
+        ctx.font = 'bold 11.5px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('冷藏 +8.2°C ⚠ 焚風溫控警示', 256, 20);
+        ctx.save();
+        ctx.translate(768, 256);
+        ctx.fillStyle = '#08141F';
+        ctx.fillRect(146, 216, 110, 28);
+        ctx.fillStyle = '#5EEAD4';
+        ctx.font = 'bold 13px monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('ETA 16:42', 244, 234);
+        ctx.restore();
+        ctx.restore();
+        tex.update(true);
+        atlas.updateCabCluster = () => {};
+        atlas.updateLiveGpsMiniMap = () => {};
+      }
+      if (rig && !rig.__m17MirrorWrap) {
+        rig.__m17MirrorWrap = true;
+        const origUpd = rig.update.bind(rig);
+        rig.update = (input) => {
+          const out = origUpd(input);
+          try {
+            window.__m17Cap.bindCabMirrors(window.__m17Anchors.taimali, 'foehn');
+          } catch {
+            /* ignore */
+          }
+          return out;
+        };
+      }
+      window.__m17Cap.bindCabMirrors(window.__m17Anchors.taimali, 'foehn');
+      window.__m17Cap.overlay(
+        '<div style="display:flex;gap:14px;align-items:center"><div style="font-size:26px;font-weight:800;color:#FCD34D">焚風高溫警報 39.5°C</div><div style="font-size:18px;font-weight:700;color:#FDBA74">花東縱谷 · 冷鏈熱負荷 2.68x</div></div>' +
+        '<div style="margin-top:8px;font-size:20px;font-weight:800;color:#FCA5A5">冷藏 +8.2°C ⚠ 溫控警示 · 請縮短開門時間</div>',
+        'left:44px;top:40px;padding:14px 22px;background:rgba(45,18,6,.78);border:1px solid rgba(251,191,36,.72);border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.32);',
+      );
       t.setPaused(true);
     });
 
     // -----------------------------------------------------------------------
     // STILL 8: m17-aa-08 — Depot T2B + T0 hot-swap with harbor quay canopy & iceboxes 3P
     // -----------------------------------------------------------------------
-    const still8 = await captureStill(8, EXPECTED_SHOTS[7], async () => {
+    await captureStill(8, EXPECTED_SHOTS[7], async () => {
       const t = window.__tts;
-      const c = t.courier;
       const anc = window.__m17Anchors.dawu;
+      window.__m17Cap.setM11ZoneVisible('dawu', true);
+      window.__m17Cap.hideHarborPierSteel();
       window.__m17Cap.setM13Town(false);
       t.m14Aa.setRegime('PACIFIC_DAWN', { todHoursOverride: 6 + 42 / 60, wiperOverride: 'OFF', wetnessOverride: 0.18, rainOverride: 0 });
-      const sx = window.__m17Cap.local(anc, 1.5, 0.04, 21.8);
+      window.__m17Cap.setM14Hook('harbor_fill');
+      const sx = window.__m17Cap.local(anc, 1.6, 0.04, 21.6);
       const syaw = anc.yaw + 0.55;
       await t.m16Aa.stageStill(2, {
         anchor: anc,
@@ -1059,39 +1461,51 @@ async function main() {
       window.__m17Cap.disableM16StageOverlays();
       window.__m17Cap.setM16ScooterVisible(true);
       await t.m17Aa.stageStill(8, { anchor: anc });
-      window.__m17Cap.placeTruck(anc, 'TIER_2B_REEFER_DUAL', 6.9, 28.6, 0.04, 0);
-      window.__m17Cap.setCamLocal(anc, -2.6, 2.95, 14.6, 4.3, 1.35, 27.2, 0.98);
+      window.__m17Cap.placeTruck(anc, 'TIER_2B_REEFER_DUAL', 7.2, 28.7, 0.04, 0);
+      window.__m17Cap.setCamLocal(anc, -2.8, 2.9, 14.2, 4.4, 1.35, 27.0, 0.98);
+      const l1 = window.__m17Cap.local(anc, 8.3, 3.95, 25.5);
+      const l2 = window.__m17Cap.local(anc, 8.3, 3.95, 31.5);
+      t.m14Aa.controller.registerAnalyticLightCandidates([
+        { x: l1.x, y: l1.y, z: l1.z, colorRgb: [1.52, 1.2, 0.74], intensity: 10.5, rangeM: 14, reflectInPuddles: false },
+        { x: l2.x, y: l2.y, z: l2.z, colorRgb: [1.52, 1.2, 0.74], intensity: 10.5, rangeM: 14, reflectInPuddles: false },
+      ]);
       t.setPaused(true);
+    }, null, async () => {
+      window.__m17Cap.setM14Hook('harbor_fill');
     });
 
     // -----------------------------------------------------------------------
-    // STILL 9: m17-aa-09 — Rival courier scooters two-stage left-turn box 3P
+    // STILL 9: m17-aa-09 — Rival couriers two-stage left-turn intersection 3P
     // -----------------------------------------------------------------------
-    const still9 = await captureStill(9, EXPECTED_SHOTS[8], async () => {
+    await captureStill(9, EXPECTED_SHOTS[8], async () => {
       const t = window.__tts;
-      const c = t.courier;
-      const anc = window.__m17Anchors.taimali;
       const raw = window.__m17Cap.rawAnchor('taimali');
       const ancFresh = { x: raw.x, y: raw.y + 0.17, z: raw.z, yaw: raw.yaw };
       window.__m17Anchors.taimali = ancFresh;
+      window.__m17Cap.setM11ZoneVisible('taimali', true);
       await t.m13Aa.stageTownStreetscape(raw.x, raw.y + 0.10, raw.z, raw.yaw);
       window.__m17Cap.setM13Town(true);
       window.__m17Cap.hideAmbientTownSigns();
       window.__m17Cap.hideTruck(true);
       t.m14Aa.setRegime('PURPLE_DUSK', { todHoursOverride: 17 + 56 / 60, wetnessOverride: 0.48, rainOverride: 0, wiperOverride: 'OFF' });
+      window.__m17Cap.setM14Hook('indigo_dusk');
       await t.m17Aa.stageStill(9, { anchor: ancFresh });
-      const l1 = window.__m17Cap.local(ancFresh, -4.0, 2.2, 22.0);
-      const l2 = window.__m17Cap.local(ancFresh, 4.0, 2.2, 30.0);
+      const l1 = window.__m17Cap.local(ancFresh, -4.6, 2.75, 20.5);
+      const l2 = window.__m17Cap.local(ancFresh, 4.6, 2.75, 25.2);
+      const l3 = window.__m17Cap.local(ancFresh, 0.0, 2.9, 25.0);
       t.m14Aa.controller.registerAnalyticLightCandidates([
-        { x: l1.x, y: l1.y, z: l1.z, colorRgb: [1.45, 0.74, 0.24], intensity: 7.5, rangeM: 20, reflectInPuddles: true },
-        { x: l2.x, y: l2.y, z: l2.z, colorRgb: [0.44, 0.78, 1.35], intensity: 6.0, rangeM: 18, reflectInPuddles: true },
+        { x: l1.x, y: l1.y, z: l1.z, colorRgb: [1.48, 0.78, 0.28], intensity: 8.2, rangeM: 20, reflectInPuddles: true },
+        { x: l2.x, y: l2.y, z: l2.z, colorRgb: [0.92, 0.86, 1.22], intensity: 6.4, rangeM: 18, reflectInPuddles: true },
+        { x: l3.x, y: l3.y, z: l3.z, colorRgb: [1.35, 0.38, 0.24], intensity: 6.8, rangeM: 16, reflectInPuddles: true },
       ]);
-      window.__m17Cap.setCamLocal(ancFresh, 0.5, 3.0, 10.8, 1.2, 0.85, 21.8, 0.93);
+      window.__m17Cap.setCamLocal(ancFresh, -1.2, 3.15, 11.4, 1.0, 1.18, 22.5, 0.94);
       t.setPaused(true);
+    }, null, async () => {
+      window.__m17Cap.setM14Hook('indigo_dusk');
     });
 
     // -----------------------------------------------------------------------
-    // STILL 10: m17-aa-10 — Night scooter maintenance shop + signage atlas + T0 1P
+    // STILL 10: m17-aa-10 — Night scooter maintenance shop open bay + 1P HUD
     // -----------------------------------------------------------------------
     const still10 = await captureStill(
       10,
@@ -1100,34 +1514,75 @@ async function main() {
         const t = window.__tts;
         const c = t.courier;
         const anc = window.__m17Anchors.taimali;
-        const yaw = anc.yaw;
-        const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
-        window.__m17Cap.setM13Town(true);
+        window.__m17Cap.setM11ZoneVisible('taimali', false);
+        window.__m17Cap.setM13Town(false);
         window.__m17Cap.hideAmbientTownSigns();
-        t.m14Aa.setRegime('RAIN_NEON_NIGHT', { todHoursOverride: 20 + 24 / 60, wetnessOverride: 0.90, rainOverride: 0.38, wiperOverride: 'OFF' });
+        t.m14Aa.setRegime('RAIN_NEON_NIGHT', { todHoursOverride: 20 + 24 / 60, wetnessOverride: 0.90, rainOverride: 0.36, wiperOverride: 'OFF' });
+        window.__m17Cap.setM14Hook('night_rain');
         t.truck.tractorRoot.setEnabled(false);
         t.truck.speed = 0;
-        const sx = anc.x + fx * 20.8 + rx * 1.35;
-        const sz = anc.z + fz * 20.8 + rz * 1.35;
-        const sy = anc.y + 0.035;
-        const syaw = yaw + 0.62;
+        const sxw = window.__m17Cap.local(anc, 0.2, 0.39, 29.3);
+        const syaw = anc.yaw + 0.34;
         await t.m16Aa.stageStill(2, {
           anchor: anc,
-          scooterPose: { x: sx, y: sy, z: sz, yawRad: syaw, leanDeg: -5.0, forkSteerDeg: -12, speedKmh: 0, radioTickerZh: '東榮機車行 傳動保養完成 冷鏈內襯正常' },
+          scooterPose: { x: sxw.x, y: sxw.y, z: sxw.z, yawRad: syaw, leanDeg: 0, forkSteerDeg: -8, speedKmh: 0, radioTickerZh: '東榮機車行 傳動保養完成 冷鏈內襯正常' },
         });
+        window.__m17Cap.suppressAmbientTraffic();
         window.__m17Cap.disableM16StageOverlays();
         window.__m17Cap.setM16ScooterVisible(true);
         await t.m17Aa.stageStill(10, { anchor: anc });
-        window.__m17Cap.setCamLocal(anc, -0.9, 1.70, 17.0, 0.7, 1.48, 24.4, 0.96);
-        const l1 = window.__m17Cap.local(anc, 0.0, 3.0, 26.2);
-        const l2 = window.__m17Cap.local(anc, -3.6, 2.0, 22.0);
+        const eyeW = window.__m17Cap.local(anc, -1.6, 1.64, 20.6);
+        const tgtW = window.__m17Cap.local(anc, 0.15, 1.42, 28.6);
+        if (typeof t.m16Aa?.stageOnFootFirstPerson === 'function') {
+          t.m16Aa.stageOnFootFirstPerson({ x: eyeW.x, y: anc.y + 0.03, z: eyeW.z }, tgtW);
+        }
+        for (const m of t.scene.meshes) {
+          if (/^wp3_courier_avatar/i.test(m.name)) m.setEnabled(false);
+        }
+        t.setCamOverride(eyeW.x, eyeW.y, eyeW.z, tgtW.x, tgtW.y, tgtW.z, 0.95);
+        const l1 = window.__m17Cap.local(anc, 0.0, 2.55, 29.8);
+        const l2 = window.__m17Cap.local(anc, -1.8, 1.85, 31.0);
+        const l3 = window.__m17Cap.local(anc, 1.6, 1.65, 30.6);
         t.m14Aa.controller.registerAnalyticLightCandidates([
-          { x: l1.x, y: l1.y, z: l1.z, colorRgb: [1.62, 0.82, 0.26], intensity: 12.5, rangeM: 22, reflectInPuddles: true },
-          { x: l2.x, y: l2.y, z: l2.z, colorRgb: [0.35, 1.02, 0.96], intensity: 8.0, rangeM: 18, reflectInPuddles: true },
+          { x: l1.x, y: l1.y, z: l1.z, colorRgb: [1.65, 1.18, 0.68], intensity: 10.5, rangeM: 12, reflectInPuddles: false },
+          { x: l2.x, y: l2.y, z: l2.z, colorRgb: [1.4, 1.12, 0.72], intensity: 6.0, rangeM: 8, reflectInPuddles: false },
+          { x: l3.x, y: l3.y, z: l3.z, colorRgb: [1.35, 1.15, 0.78], intensity: 5.0, rangeM: 7, reflectInPuddles: false },
         ]);
         t.setPaused(true);
       },
       async () => auditRtt(['mirror_rtt_L', 'mirror_rtt_R']),
+      async () => {
+        const t = window.__tts;
+        window.__m17Cap.setM14Hook('night_rain');
+        const st = t.m17Aa?.runtime?.getMaintenanceHudState?.() ?? {
+          fuelLiters: 5.2,
+          rearTreadMm: 4.1,
+          brakePadMm: 3.4,
+          cvtHealth01: 0.78,
+          linerIntegrity01: 0.86,
+          maintenanceCostNtd: 1480,
+        };
+        const fuel = Number(st.fuelLiters ?? 5.2).toFixed(1);
+        const brake = Number(st.brakePadMm ?? 3.4).toFixed(1);
+        const tread = Number(st.rearTreadMm ?? 4.1).toFixed(1);
+        const cvtPct = Math.round(Math.max(0, Math.min(1, Number(st.cvtHealth01 ?? 0.78))) * 100);
+        const linerPct = Math.round(Math.max(0, Math.min(1, Number(st.linerIntegrity01 ?? 0.86))) * 100);
+        const cost = Math.max(1, Math.round(Number(st.maintenanceCostNtd ?? 1480))).toLocaleString('en-US');
+        window.__m17Cap.overlay(
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:18px;border-bottom:1px solid rgba(251,191,36,.45);padding-bottom:10px;margin-bottom:12px">' +
+          '<div style="font-size:23px;font-weight:800;color:#FDE68A">東榮機車行 · T0 125cc 保養結算</div>' +
+          '<div style="font-size:14px;font-weight:700;color:#86EFAC">保養完成 · 可出車</div></div>' +
+          '<div style="display:grid;grid-template-columns:auto auto;gap:8px 24px;font-size:18px;line-height:1.4">' +
+          '<div style="color:#CBD5E1">機油 92 無鉛</div><div style="text-align:right;font-weight:800;color:#F8FAFC">' + fuel + ' L</div>' +
+          '<div style="color:#CBD5E1">煞車皮</div><div style="text-align:right;font-weight:800;color:#F8FAFC">' + brake + ' mm</div>' +
+          '<div style="color:#CBD5E1">輪胎耗損（後輪）</div><div style="text-align:right;font-weight:800;color:#F8FAFC">' + tread + ' mm · 合法</div>' +
+          '<div style="color:#CBD5E1">CVT 傳動皮帶 / 冷鏈內襯</div><div style="text-align:right;font-weight:800;color:#F8FAFC">' + cvtPct + '% / ' + linerPct + '%</div>' +
+          '<div style="color:#FDE68A;font-weight:800;padding-top:6px;border-top:1px solid rgba(148,163,184,.3)">保養費用 NT$</div><div style="text-align:right;font-size:22px;font-weight:900;color:#FDE68A;padding-top:6px;border-top:1px solid rgba(148,163,184,.3)">NT$ ' + cost + '</div>' +
+          '</div>',
+          'right:54px;bottom:46px;width:410px;padding:18px 22px;background:rgba(7,17,28,.86);border:1px solid rgba(251,191,36,.5);border-radius:16px;box-shadow:0 12px 34px rgba(0,0,0,.45);',
+        );
+        t.setPaused(true);
+      },
     );
 
     // -----------------------------------------------------------------------

@@ -14,16 +14,21 @@
 
 import {
   Color3,
+  Color4,
+  DynamicTexture,
   Material,
   Mesh,
   MeshBuilder,
   PBRMaterial,
   Scene,
+  StandardMaterial,
   Texture,
   TransformNode,
+  Vector3,
   VertexBuffer,
 } from "@babylonjs/core";
 import { resolveAssetUrl } from "../engine/assetManager";
+import { GlbAssetLibrary } from "../assets/glbAssetLibrary";
 import { applyWorldBoxUv, PbrMaterialLibraryV2, setUniformVertexColor } from "./pbrMaterialLibraryV2";
 import type { M14AaAtmosphereController } from "./m14AaAtmosphereRuntime";
 import type { OnFootController } from "../courier/onFootController";
@@ -94,8 +99,13 @@ import {
   COMPONENT_CVT_BELT,
   COMPONENT_REAR_TIRE,
   M17ScooterMaintenanceEconomy,
+  METRIC_BRAKE_PAD_MM,
+  METRIC_CVT_HEALTH,
   METRIC_FUEL_LITERS,
+  METRIC_LINER_INTEGRITY,
+  METRIC_ODOMETER_KM,
   METRIC_REAR_TREAD_MM,
+  METRIC_THERMAL_RETENTION,
   isBalanceConserved,
 } from "../courier/m17/m17ScooterMaintenanceEconomy";
 import {
@@ -160,19 +170,39 @@ interface ResidentPlateRecord {
 
 type AtlasRect = readonly [number, number, number, number];
 
-// Normalized top-left atlas panel rectangles matching the real Nano Banana 3 UV atlases.
-const ICE_ATLAS_WHITE_BOX: AtlasRect = [0.06, 0.04, 0.47, 0.45];
-const ICE_ATLAS_FISH_SIDE_A: AtlasRect = [0.52, 0.05, 0.96, 0.24];
-const ICE_ATLAS_FISH_SIDE_B: AtlasRect = [0.52, 0.24, 0.96, 0.43];
-const ICE_ATLAS_KRAFT_RICE: AtlasRect = [0.06, 0.47, 0.47, 0.77];
-const ICE_ATLAS_KRAFT_TEA: AtlasRect = [0.52, 0.47, 0.96, 0.77];
-const ICE_ATLAS_FRAGILE: AtlasRect = [0.05, 0.78, 0.30, 0.97];
-const ICE_ATLAS_SACK: AtlasRect = [0.37, 0.78, 0.95, 0.97];
+// Normalized top-left atlas panel rectangles measured from the real Nano Banana 3 atlases.
+// Every panel is inset by a full 2% margin inside its dark gutter to prevent any UV bleed.
+const ICE_ATLAS_WHITE_BOX: AtlasRect = [0.068, 0.069, 0.468, 0.374];
+const ICE_ATLAS_FISH_SIDE_A: AtlasRect = [0.532, 0.070, 0.931, 0.192];
+const ICE_ATLAS_FISH_SIDE_B: AtlasRect = [0.532, 0.250, 0.931, 0.374];
+const ICE_ATLAS_KRAFT_RICE: AtlasRect = [0.069, 0.438, 0.469, 0.644];
+const ICE_ATLAS_KRAFT_TEA: AtlasRect = [0.532, 0.438, 0.930, 0.644];
+const ICE_ATLAS_FRAGILE: AtlasRect = [0.069, 0.711, 0.238, 0.931];
+const ICE_ATLAS_SACK: AtlasRect = [0.471, 0.711, 0.931, 0.931];
 
-const SIGN_ATLAS_AWNING: AtlasRect = [0.03, 0.03, 0.47, 0.66];
-const SIGN_ATLAS_CLOSURE: AtlasRect = [0.53, 0.03, 0.97, 0.56];
-const SIGN_ATLAS_SHOP: AtlasRect = [0.03, 0.64, 0.47, 0.88];
-const SIGN_ATLAS_RIVAL: AtlasRect = [0.52, 0.64, 0.96, 0.93];
+const SIGN_ATLAS_AWNING: AtlasRect = [0.044, 0.044, 0.586, 0.662];
+const SIGN_ATLAS_CLOSURE: AtlasRect = [0.651, 0.044, 0.956, 0.544];
+const SIGN_ATLAS_SHOP: AtlasRect = [0.044, 0.727, 0.586, 0.955];
+const SIGN_ATLAS_RIVAL: AtlasRect = [0.651, 0.610, 0.956, 0.957];
+
+// Dynamic M17 auxiliary atlas rectangles (sign atlas / stencil atlas / rival vest atlas).
+const SIGN_PANEL_PLAQUE: AtlasRect = [0.02, 0.02, 0.48, 0.20];
+const SIGN_PANEL_DEPOT: AtlasRect = [0.52, 0.02, 0.98, 0.16];
+const SIGN_PANEL_BARRICADE: AtlasRect = [0.02, 0.58, 0.98, 0.68];
+const SIGN_BANNER_PANELS: readonly AtlasRect[] = [
+  [0.02, 0.24, 0.32, 0.36],
+  [0.34, 0.24, 0.64, 0.36],
+  [0.66, 0.24, 0.96, 0.36],
+  [0.02, 0.40, 0.32, 0.52],
+  [0.34, 0.40, 0.64, 0.52],
+  [0.66, 0.40, 0.96, 0.52],
+];
+const STENCIL_PANEL_TURNBOX: AtlasRect = [0.0, 0.0, 0.5, 0.25];
+const STENCIL_PANEL_T2B: AtlasRect = [0.5, 0.0, 1.0, 0.12];
+const STENCIL_PANEL_T0: AtlasRect = [0.5, 0.12, 1.0, 0.24];
+const STENCIL_PANEL_TWOSTAGE_SIGN: AtlasRect = [0.0, 0.25, 0.5, 0.75];
+const VEST_PANEL_PACIFIC: AtlasRect = [0.02, 0.04, 0.48, 0.96];
+const VEST_PANEL_HUADONG: AtlasRect = [0.52, 0.04, 0.98, 0.96];
 
 const PLATE_TILE_METERS: Readonly<Record<string, number>> = Object.freeze({
   pbr_tw_chenggong_harbor_quay_2k: 2.4,
@@ -876,6 +906,7 @@ export class M17HarborNightMarketRuntime {
   private readonly resident = new Map<string, ResidentPlateRecord>();
   private readonly stageMeshes: Mesh[] = [];
   private readonly stageNodes: TransformNode[] = [];
+  private readonly stageHandles: { dispose(): void }[] = [];
 
   private stageRoot: TransformNode | null = null;
   private stageStillId: number | null = null;
@@ -1095,6 +1126,481 @@ export class M17HarborNightMarketRuntime {
     return this.pbr.get(id);
   }
 
+  private getM16AsphaltMaterial(): PBRMaterial | null {
+    const direct = this.scene.getMaterialByName("mat_m16_tai9_weathered_asphalt_2k");
+    if (direct instanceof PBRMaterial) return direct;
+    return null;
+  }
+
+  private getM16DarkTrimMat(): PBRMaterial {
+    const direct = this.scene.getMaterialByName("m16_scooterDarkTrimMat");
+    if (direct instanceof PBRMaterial) return direct;
+    return this.sharedPbr("pbrV2_weatheredSteel");
+  }
+
+  private makeDynamicTexture(
+    name: string,
+    w: number,
+    h: number,
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+    hasAlpha = false,
+  ): DynamicTexture {
+    const tex = new DynamicTexture(name, { width: w, height: h }, this.scene, true, Texture.TRILINEAR_SAMPLINGMODE, undefined, false);
+    tex.hasAlpha = hasAlpha;
+    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+    if (hasAlpha) ctx.clearRect(0, 0, w, h);
+    draw(ctx, w, h);
+    tex.update(true);
+    // Canvas-backed DynamicTextures sample with an inverted Y axis relative to our top-left
+    // atlas rectangle convention; flip sampling so text/quadrant rects render upright.
+    tex.vScale = -1;
+    tex.vOffset = 1;
+    return tex;
+  }
+
+  private getBrickWallMat(): PBRMaterial {
+    const existing = this.scene.getMaterialByName("m17_brickWallMat");
+    if (existing instanceof PBRMaterial) return existing;
+    const tex = this.makeDynamicTexture("m17_brickWallTex", 512, 512, (ctx, w, h) => {
+      ctx.fillStyle = "#9D9488";
+      ctx.fillRect(0, 0, w, h);
+      const rows = 12;
+      const cols = 6;
+      const bh = h / rows;
+      const bw = w / cols;
+      let seed = 0x17b21c;
+      const rnd = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      for (let r = 0; r < rows; r += 1) {
+        const off = r % 2 === 0 ? 0 : bw * 0.5;
+        for (let c = -1; c <= cols; c += 1) {
+          const x = c * bw + off;
+          const y = r * bh;
+          const shade = Math.floor(126 + rnd() * 38);
+          ctx.fillStyle = `rgb(${shade + 52},${shade - 4},${shade - 28})`;
+          ctx.fillRect(x + 3, y + 3, bw - 6, bh - 6);
+          ctx.fillStyle = "rgba(255,225,190,0.14)";
+          ctx.fillRect(x + 5, y + 4, bw - 10, 3);
+          ctx.fillStyle = "rgba(45,22,18,0.16)";
+          ctx.fillRect(x + 5, y + bh - 8, bw - 10, 4);
+        }
+      }
+      for (let i = 0; i < 900; i += 1) {
+        ctx.fillStyle = rnd() > 0.5 ? "rgba(255,235,210,0.08)" : "rgba(40,22,18,0.10)";
+        ctx.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 1 + rnd() * 2);
+      }
+    });
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    const mat = new PBRMaterial("m17_brickWallMat", this.scene);
+    mat.albedoTexture = tex;
+    mat.albedoColor = new Color3(0.94, 0.9, 0.86);
+    mat.roughness = 0.84;
+    mat.metallic = 0.0;
+    mat.environmentIntensity = 0.78;
+    mat.directIntensity = 1.1;
+    mat.maxSimultaneousLights = 4;
+    return mat;
+  }
+
+  private getTempleRoofMat(): PBRMaterial {
+    const existing = this.scene.getMaterialByName("m17_templeRoofMat");
+    if (existing instanceof PBRMaterial) return existing;
+    const tex = this.makeDynamicTexture("m17_templeRoofTex", 512, 512, (ctx, w, h) => {
+      ctx.fillStyle = "#2E1712";
+      ctx.fillRect(0, 0, w, h);
+      const rows = 8;
+      const cols = 10;
+      const th = h / rows;
+      const tw = w / cols;
+      let seed = 0x1716a0;
+      const rnd = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      for (let r = 0; r < rows; r += 1) {
+        const off = r % 2 === 0 ? 0 : tw * 0.5;
+        for (let c = -1; c <= cols; c += 1) {
+          const x = c * tw + off;
+          const y = r * th;
+          const g = ctx.createLinearGradient(x, 0, x + tw, 0);
+          g.addColorStop(0.0, "#6E2D1D");
+          g.addColorStop(0.32, "#B95D35");
+          g.addColorStop(0.55, "#D57E44");
+          g.addColorStop(0.78, "#9B4426");
+          g.addColorStop(1.0, "#4B1D15");
+          ctx.fillStyle = g;
+          ctx.fillRect(x + 1, y + 2, tw - 2, th - 4);
+          ctx.fillStyle = "rgba(255,205,140,0.22)";
+          ctx.fillRect(x + tw * 0.25, y + 5, tw * 0.16, th - 10);
+          const m = Math.floor(60 + rnd() * 20);
+          ctx.fillStyle = `rgb(${m + 60},${m + 12},${m - 4})`;
+          ctx.fillRect(x, y + th - 4, tw, 4);
+        }
+      }
+    });
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    const mat = new PBRMaterial("m17_templeRoofMat", this.scene);
+    mat.albedoTexture = tex;
+    mat.albedoColor = new Color3(0.95, 0.9, 0.82);
+    mat.roughness = 0.36;
+    mat.metallic = 0.06;
+    mat.environmentIntensity = 1.15;
+    mat.directIntensity = 1.25;
+    mat.maxSimultaneousLights = 4;
+    return mat;
+  }
+
+  private getTempleDoorMat(): PBRMaterial {
+    const existing = this.scene.getMaterialByName("m17_templeDoorMat");
+    if (existing instanceof PBRMaterial) return existing;
+    const tex = this.makeDynamicTexture("m17_templeDoorTex", 512, 512, (ctx, w, h) => {
+      ctx.fillStyle = "#3E0E0A";
+      ctx.fillRect(0, 0, w, h);
+      const planks = 5;
+      const pw = w / planks;
+      for (let i = 0; i < planks; i += 1) {
+        const g = ctx.createLinearGradient(i * pw, 0, (i + 1) * pw, 0);
+        g.addColorStop(0, "#6D1B13");
+        g.addColorStop(0.5, "#8E281B");
+        g.addColorStop(1, "#5A130D");
+        ctx.fillStyle = g;
+        ctx.fillRect(i * pw + 2, 0, pw - 4, h);
+        ctx.strokeStyle = "rgba(40,8,4,0.5)";
+        ctx.lineWidth = 2;
+        for (let k = 0; k < 6; k += 1) {
+          const gx = i * pw + 8 + ((k * 73 + i * 31) % (pw - 16));
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.bezierCurveTo(gx + 7, h * 0.3, gx - 6, h * 0.7, gx + 2, h);
+          ctx.stroke();
+        }
+      }
+      // Horizontal timber rails
+      for (const y of [40, 250, 460]) {
+        ctx.fillStyle = "rgba(50,10,6,0.55)";
+        ctx.fillRect(0, y, w, 18);
+        ctx.fillStyle = "rgba(215,125,75,0.16)";
+        ctx.fillRect(0, y + 2, w, 3);
+      }
+      // Brass door studs (門釘) 5 x 5 grid with specular highlight
+      const cols = 5;
+      const rows = 5;
+      for (let r = 0; r < rows; r += 1) {
+        for (let c = 0; c < cols; c += 1) {
+          const cx = ((c + 0.5) / cols) * w;
+          const cy = 72 + (r / (rows - 1)) * (h - 144);
+          const rad = 15;
+          const gr = ctx.createRadialGradient(cx - 5, cy - 5, 2, cx, cy, rad);
+          gr.addColorStop(0, "#FFE49A");
+          gr.addColorStop(0.42, "#D6A33C");
+          gr.addColorStop(0.82, "#8A5C18");
+          gr.addColorStop(1, "rgba(40,22,6,0.9)");
+          ctx.fillStyle = gr;
+          ctx.beginPath();
+          ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // Central brass ring handle on one leaf
+      ctx.strokeStyle = "#D9A947";
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.5, 46, 0.15 * Math.PI, 1.15 * Math.PI);
+      ctx.stroke();
+      ctx.fillStyle = "#8E5F1D";
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.44, 17, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    const mat = new PBRMaterial("m17_templeDoorMat", this.scene);
+    mat.albedoTexture = tex;
+    mat.albedoColor = new Color3(1, 1, 1);
+    mat.roughness = 0.46;
+    mat.metallic = 0.18;
+    mat.environmentIntensity = 1.05;
+    mat.directIntensity = 1.15;
+    mat.bumpTexture = null;
+    mat.maxSimultaneousLights = 4;
+    return mat;
+  }
+
+  private getBronzeMat(): PBRMaterial {
+    const existing = this.scene.getMaterialByName("m17_bronzeMat");
+    if (existing instanceof PBRMaterial) return existing;
+    const tex = this.makeDynamicTexture("m17_bronzeTex", 256, 256, (ctx, w, h) => {
+      const img = ctx.createImageData(w, h);
+      for (let y = 0; y < h; y += 1) {
+        for (let x = 0; x < w; x += 1) {
+          const u = x / w;
+          const v = y / h;
+          const n = 0.55 + 0.24 * Math.sin(u * 37 + Math.cos(v * 29) * 2.1) + 0.2 * Math.sin(v * 61 + u * 23);
+          const patina = Math.max(0, Math.min(1, (Math.sin((u + v) * 41) * 0.5 + 0.5) - 0.36) * 1.5);
+          const r = Math.max(0, Math.min(255, (104 + 38 * n) * (1 - patina * 0.38) + 46 * patina));
+          const g = Math.max(0, Math.min(255, (78 + 34 * n) * (1 - patina * 0.15) + 72 * patina));
+          const b = Math.max(0, Math.min(255, (38 + 20 * n) * (1 - patina * 0.1) + 54 * patina));
+          const i = (y * w + x) * 4;
+          img.data[i] = r;
+          img.data[i + 1] = g;
+          img.data[i + 2] = b;
+          img.data[i + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    });
+    const mat = new PBRMaterial("m17_bronzeMat", this.scene);
+    mat.albedoTexture = tex;
+    mat.albedoColor = new Color3(1, 1, 1);
+    mat.roughness = 0.38;
+    mat.metallic = 0.82;
+    mat.environmentIntensity = 1.25;
+    mat.directIntensity = 1.2;
+    mat.maxSimultaneousLights = 4;
+    return mat;
+  }
+
+  private getStallWoodMat(): PBRMaterial {
+    const existing = this.scene.getMaterialByName("m17_stallWoodMat");
+    if (existing instanceof PBRMaterial) return existing;
+    const tex = this.makeDynamicTexture("m17_stallWoodTex", 256, 256, (ctx, w, h) => {
+      ctx.fillStyle = "#5E3B22";
+      ctx.fillRect(0, 0, w, h);
+      const rows = 4;
+      const bh = h / rows;
+      let seed = 0x51a110;
+      const rnd = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      for (let r = 0; r < rows; r += 1) {
+        const y = r * bh;
+        const base = 86 + Math.floor(rnd() * 38);
+        ctx.fillStyle = `rgb(${base + 36},${base - 8},${base - 42})`;
+        ctx.fillRect(0, y + 2, w, bh - 4);
+        ctx.fillStyle = "rgba(35,18,8,0.32)";
+        ctx.fillRect(0, y, w, 3);
+        for (let k = 0; k < 12; k += 1) {
+          const gy = y + 6 + rnd() * (bh - 12);
+          ctx.strokeStyle = `rgba(${rnd() > 0.5 ? "245,205,160" : "35,18,8"},${(0.08 + rnd() * 0.14).toFixed(2)})`;
+          ctx.lineWidth = 1 + rnd() * 1.5;
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.bezierCurveTo(w * 0.3, gy + (rnd() - 0.5) * 8, w * 0.7, gy + (rnd() - 0.5) * 8, w, gy);
+          ctx.stroke();
+        }
+      }
+    });
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    const mat = new PBRMaterial("m17_stallWoodMat", this.scene);
+    mat.albedoTexture = tex;
+    mat.albedoColor = new Color3(0.92, 0.88, 0.82);
+    mat.roughness = 0.72;
+    mat.metallic = 0.0;
+    mat.environmentIntensity = 0.85;
+    mat.directIntensity = 1.1;
+    mat.maxSimultaneousLights = 4;
+    return mat;
+  }
+
+  private getSignAtlasMat(): PBRMaterial {
+    const existing = this.scene.getMaterialByName("m17_signAtlasMat");
+    if (existing instanceof PBRMaterial) return existing;
+    const tex = this.makeDynamicTexture("m17_signAtlasTex", 1024, 1024, (ctx, w, h) => {
+      ctx.fillStyle = "#18202A";
+      ctx.fillRect(0, 0, w, h);
+      // Gilded temple plaque
+      ctx.fillStyle = "#2B0D09";
+      ctx.fillRect(20, 20, 470, 190);
+      ctx.strokeStyle = "#D9A441";
+      ctx.lineWidth = 10;
+      ctx.strokeRect(30, 30, 450, 170);
+      ctx.fillStyle = "#F5C451";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "bold 86px serif";
+      ctx.fillText("玉里協天宮", 255, 118);
+      // Depot fascia
+      ctx.fillStyle = "#0E2A47";
+      ctx.fillRect(532, 20, 470, 144);
+      ctx.strokeStyle = "#F4C24C";
+      ctx.lineWidth = 8;
+      ctx.strokeRect(540, 28, 454, 128);
+      ctx.fillStyle = "#F8FAFC";
+      ctx.font = "bold 64px sans-serif";
+      ctx.fillText("東榮冷鏈轉運站", 767, 82);
+      ctx.fillStyle = "#F4C24C";
+      ctx.font = "bold 26px sans-serif";
+      ctx.fillText("DONGRONG COLD-CHAIN DEPOT", 767, 134);
+      // Six night-market stall banners
+      const labels = ["烤香腸", "珍珠奶茶", "臭豆腐", "地瓜球", "鹽酥雞", "木瓜牛奶"];
+      const cols = [20, 348, 676];
+      const rowsY = [246, 410];
+      const bw = 308;
+      const bh = 122;
+      for (let i = 0; i < 6; i += 1) {
+        const x = cols[i % 3]!;
+        const y = rowsY[Math.floor(i / 3)]!;
+        ctx.fillStyle = i % 2 === 0 ? "#8B1E1A" : "#0F3A59";
+        ctx.fillRect(x, y, bw, bh);
+        ctx.strokeStyle = i % 2 === 0 ? "#F6D37A" : "#8FD3F4";
+        ctx.lineWidth = 6;
+        ctx.strokeRect(x + 5, y + 5, bw - 10, bh - 10);
+        ctx.fillStyle = "#FFF6D8";
+        ctx.font = "bold 58px sans-serif";
+        ctx.fillText(labels[i]!, x + bw / 2, y + bh / 2 + 2);
+      }
+      // Red-white reflective barricade stripe band
+      ctx.fillStyle = "#F8FAFC";
+      ctx.fillRect(20, 594, 984, 102);
+      ctx.fillStyle = "#C81E1E";
+      for (let x = -80; x < 1040; x += 120) {
+        ctx.beginPath();
+        ctx.moveTo(x, 696);
+        ctx.lineTo(x + 64, 696);
+        ctx.lineTo(x + 124, 594);
+        ctx.lineTo(x + 60, 594);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.strokeStyle = "#7F1D1D";
+      ctx.lineWidth = 8;
+      ctx.strokeRect(20, 594, 984, 102);
+    });
+    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    const mat = new PBRMaterial("m17_signAtlasMat", this.scene);
+    mat.albedoTexture = tex;
+    mat.albedoColor = new Color3(1, 1, 1);
+    mat.emissiveTexture = tex;
+    mat.emissiveColor = new Color3(0.82, 0.82, 0.82);
+    mat.metallic = 0.0;
+    mat.roughness = 0.62;
+    mat.environmentIntensity = 0.8;
+    mat.directIntensity = 1.1;
+    mat.backFaceCulling = false;
+    mat.maxSimultaneousLights = 4;
+    mat.metadata = { m17SignAtlas: true };
+    return mat;
+  }
+
+  private getStencilMat(): StandardMaterial {
+    const existing = this.scene.getMaterialByName("m17_stencilMat");
+    if (existing instanceof StandardMaterial) return existing;
+    const tex = this.makeDynamicTexture(
+      "m17_stencilTex",
+      1024,
+      1024,
+      (ctx, w, h) => {
+        ctx.clearRect(0, 0, w, h);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        // Turn-box road stencil (panel 512 x 256)
+        ctx.fillStyle = "rgba(248,250,252,0.98)";
+        ctx.font = "bold 64px sans-serif";
+        ctx.fillText("機慢車左轉待轉區", 256, 80);
+        ctx.font = "bold 92px sans-serif";
+        ctx.fillText("待 轉 區", 256, 184);
+        // Depot bay stencils (right column, panels 512 x 123)
+        ctx.fillStyle = "#FDE68A";
+        ctx.font = "bold 74px sans-serif";
+        ctx.fillText("T2B 冷鏈轉運", 768, 62);
+        ctx.fillStyle = "#E0F2FE";
+        ctx.fillText("T0 機車接駁", 768, 184);
+        // Blue circular two-stage-left-turn sign (512 x 512 panel)
+        ctx.save();
+        ctx.translate(256, 512);
+        ctx.fillStyle = "#0B5AA8";
+        ctx.beginPath();
+        ctx.arc(0, 0, 196, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#F8FAFC";
+        ctx.lineWidth = 18;
+        ctx.beginPath();
+        ctx.arc(0, 0, 180, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = "#F8FAFC";
+        ctx.lineWidth = 24;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-82, 88);
+        ctx.lineTo(-82, 14);
+        ctx.lineTo(72, 14);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(46, -34);
+        ctx.lineTo(96, 14);
+        ctx.lineTo(46, 62);
+        ctx.stroke();
+        ctx.fillStyle = "#F8FAFC";
+        ctx.font = "bold 56px sans-serif";
+        ctx.fillText("機慢車", 0, -106);
+        ctx.font = "bold 42px sans-serif";
+        ctx.fillText("兩段式左轉", 0, 142);
+        ctx.restore();
+      },
+      true,
+    );
+    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    const mat = new StandardMaterial("m17_stencilMat", this.scene);
+    mat.diffuseTexture = tex;
+    mat.emissiveTexture = tex;
+    mat.diffuseColor = new Color3(0.9, 0.9, 0.9);
+    mat.emissiveColor = new Color3(0.36, 0.36, 0.36);
+    mat.specularColor = Color3.Black();
+    mat.useAlphaFromDiffuseTexture = true;
+    mat.backFaceCulling = false;
+    mat.disableLighting = false;
+    mat.alpha = 1.0;
+    return mat;
+  }
+
+  private getRivalVestMat(): PBRMaterial {
+    const existing = this.scene.getMaterialByName("m17_rivalVestMat");
+    if (existing instanceof PBRMaterial) return existing;
+    const tex = this.makeDynamicTexture("m17_rivalVestTex", 512, 256, (ctx, w, h) => {
+      ctx.fillStyle = "#0B1D33";
+      ctx.fillRect(0, 0, w, h);
+      const drawVest = (x0: number, base: string, stripe: string, text: string, sub: string) => {
+        ctx.fillStyle = base;
+        ctx.fillRect(x0 + 8, 12, 236, 232);
+        ctx.fillStyle = stripe;
+        ctx.fillRect(x0 + 8, 44, 236, 22);
+        ctx.fillRect(x0 + 8, 190, 236, 22);
+        ctx.fillRect(x0 + 46, 12, 22, 232);
+        ctx.fillRect(x0 + 184, 12, 22, 232);
+        ctx.fillStyle = "#0B1220";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = "bold 52px sans-serif";
+        ctx.fillText(text, x0 + 126, 112);
+        ctx.font = "bold 30px sans-serif";
+        ctx.fillStyle = "#F8FAFC";
+        ctx.fillText(sub, x0 + 126, 162);
+      };
+      drawVest(0, "#1565B0", "#E2E8F0", "太平洋快送", "PACIFIC EXPRESS");
+      drawVest(256, "#D97706", "#FFF7ED", "花東急便", "HUADONG EXPRESS");
+    });
+    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    const mat = new PBRMaterial("m17_rivalVestMat", this.scene);
+    mat.albedoTexture = tex;
+    mat.albedoColor = new Color3(1, 1, 1);
+    mat.emissiveTexture = tex;
+    mat.emissiveColor = new Color3(0.16, 0.16, 0.16);
+    mat.roughness = 0.62;
+    mat.metallic = 0.0;
+    mat.environmentIntensity = 0.9;
+    mat.maxSimultaneousLights = 4;
+    return mat;
+  }
+
   // -------------------------------------------------------------------------
   // Stage helpers (strictly local to the staged TransformNode)
   // -------------------------------------------------------------------------
@@ -1108,6 +1614,14 @@ export class M17HarborNightMarketRuntime {
   }
 
   private clearStageRoot(): void {
+    for (let i = this.stageHandles.length - 1; i >= 0; i -= 1) {
+      try {
+        this.stageHandles[i]?.dispose();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.stageHandles.length = 0;
     for (const mesh of this.stageMeshes) {
       try {
         mesh.dispose(false, false);
@@ -1150,7 +1664,7 @@ export class M17HarborNightMarketRuntime {
     width: number,
     depth: number,
     zCenter: number,
-    mat: PBRMaterial | null,
+    mat: PBRMaterial | StandardMaterial | null,
     tileMeters: number,
     y = 0.022,
   ): Mesh {
@@ -1171,7 +1685,7 @@ export class M17HarborNightMarketRuntime {
     x: number,
     y: number,
     z: number,
-    mat: PBRMaterial | null,
+    mat: PBRMaterial | StandardMaterial | null,
     opts?: {
       readonly tileMeters?: number;
       readonly atlasTop?: AtlasRect;
@@ -1209,27 +1723,175 @@ export class M17HarborNightMarketRuntime {
     x: number,
     y: number,
     z: number,
-    mat: PBRMaterial | null,
+    mat: PBRMaterial | StandardMaterial | null,
     opts?: {
       readonly tessellation?: number;
       readonly rotZ?: number;
       readonly rotX?: number;
+      readonly rotY?: number;
       readonly solidColor?: string;
       readonly m17Plate?: boolean;
+      readonly diameterTop?: number;
+      readonly diameterBottom?: number;
     },
   ): Mesh {
     const c = MeshBuilder.CreateCylinder(
       name,
-      { diameter, height, tessellation: opts?.tessellation ?? 16 },
+      opts?.diameterTop !== undefined || opts?.diameterBottom !== undefined
+        ? {
+            diameterTop: opts?.diameterTop ?? diameter,
+            diameterBottom: opts?.diameterBottom ?? diameter,
+            height,
+            tessellation: opts?.tessellation ?? 16,
+          }
+        : { diameter, height, tessellation: opts?.tessellation ?? 16 },
       this.scene,
     );
     if (opts?.solidColor) setUniformVertexColor(c, opts.solidColor);
     c.position.set(x, y, z);
     if (opts?.rotZ) c.rotation.z = opts.rotZ;
     if (opts?.rotX) c.rotation.x = opts.rotX;
+    if (opts?.rotY) c.rotation.y = opts.rotY;
     c.material = mat;
     c.isPickable = false;
     return this.registerMesh(c, root, opts?.m17Plate === true);
+  }
+
+  private addSphere(
+    root: TransformNode,
+    name: string,
+    diameter: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: PBRMaterial | StandardMaterial | null,
+    opts?: {
+      readonly segments?: number;
+      readonly scaling?: readonly [number, number, number];
+      readonly solidColor?: string;
+      readonly rotX?: number;
+      readonly rotY?: number;
+      readonly m17Plate?: boolean;
+    },
+  ): Mesh {
+    const m = MeshBuilder.CreateSphere(name, { diameter, segments: opts?.segments ?? 12 }, this.scene);
+    if (opts?.scaling) m.scaling.set(opts.scaling[0], opts.scaling[1], opts.scaling[2]);
+    if (opts?.solidColor) setUniformVertexColor(m, opts.solidColor);
+    m.position.set(x, y, z);
+    if (opts?.rotX) m.rotation.x = opts.rotX;
+    if (opts?.rotY) m.rotation.y = opts.rotY;
+    m.material = mat;
+    m.isPickable = false;
+    return this.registerMesh(m, root, opts?.m17Plate === true);
+  }
+
+  private addCapsule(
+    root: TransformNode,
+    name: string,
+    radius: number,
+    height: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: PBRMaterial | StandardMaterial | null,
+    opts?: {
+      readonly rotX?: number;
+      readonly rotZ?: number;
+      readonly rotY?: number;
+      readonly scaling?: readonly [number, number, number];
+      readonly solidColor?: string;
+      readonly m17Plate?: boolean;
+    },
+  ): Mesh {
+    const c = MeshBuilder.CreateCapsule(name, { radius, height, tessellation: 12, subdivisions: 4 }, this.scene);
+    if (opts?.scaling) c.scaling.set(opts.scaling[0], opts.scaling[1], opts.scaling[2]);
+    if (opts?.solidColor) setUniformVertexColor(c, opts.solidColor);
+    c.position.set(x, y, z);
+    if (opts?.rotX) c.rotation.x = opts.rotX;
+    if (opts?.rotZ) c.rotation.z = opts.rotZ;
+    if (opts?.rotY) c.rotation.y = opts.rotY;
+    c.material = mat;
+    c.isPickable = false;
+    return this.registerMesh(c, root, opts?.m17Plate === true);
+  }
+
+  private addAtlasPanelBox(
+    root: TransformNode,
+    name: string,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: PBRMaterial | StandardMaterial | null,
+    rect: AtlasRect,
+    opts?: {
+      readonly rotX?: number;
+      readonly rotY?: number;
+      readonly rotZ?: number;
+      readonly m17Plate?: boolean;
+    },
+  ): Mesh {
+    const b = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, this.scene);
+    this.applyAtlasBoxUv(b, rect, rect);
+    b.position.set(x, y, z);
+    if (opts?.rotX) b.rotation.x = opts.rotX;
+    if (opts?.rotY) b.rotation.y = opts.rotY;
+    if (opts?.rotZ) b.rotation.z = opts.rotZ;
+    b.material = mat;
+    b.isPickable = false;
+    return this.registerMesh(b, root, opts?.m17Plate === true);
+  }
+
+  private applyGroundRectUv(mesh: Mesh, rect: AtlasRect): void {
+    const pos = mesh.getVerticesData(VertexBuffer.PositionKind);
+    if (!pos) return;
+    const count = pos.length / 3;
+    let minX = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let minZ = Number.POSITIVE_INFINITY;
+    let maxZ = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < count; i += 1) {
+      const px = pos[i * 3]!;
+      const pz = pos[i * 3 + 2]!;
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (pz < minZ) minZ = pz;
+      if (pz > maxZ) maxZ = pz;
+    }
+    const w = Math.max(1e-5, maxX - minX);
+    const d = Math.max(1e-5, maxZ - minZ);
+    const uv = new Float32Array(count * 2);
+    for (let i = 0; i < count; i += 1) {
+      const u = (pos[i * 3]! - minX) / w;
+      const v = 1 - (pos[i * 3 + 2]! - minZ) / d;
+      uv[i * 2] = rect[0] + Math.max(0, Math.min(1, u)) * (rect[2] - rect[0]);
+      uv[i * 2 + 1] = rect[1] + Math.max(0, Math.min(1, v)) * (rect[3] - rect[1]);
+    }
+    mesh.setVerticesData(VertexBuffer.UVKind, uv);
+  }
+
+  private addGroundDecal(
+    root: TransformNode,
+    name: string,
+    width: number,
+    depth: number,
+    x: number,
+    z: number,
+    mat: PBRMaterial | StandardMaterial | null,
+    rect: AtlasRect,
+    y = 0.064,
+    rotY = 0,
+  ): Mesh {
+    const g = MeshBuilder.CreateGround(name, { width, height: depth, subdivisions: 1 }, this.scene);
+    this.applyGroundRectUv(g, rect);
+    g.position.set(x, y, z);
+    g.rotation.y = rotY;
+    g.material = mat;
+    g.isPickable = false;
+    g.receiveShadows = false;
+    return this.registerMesh(g, root, false);
   }
 
   private applyAtlasBoxUv(box: Mesh, topRect: AtlasRect, sideRect: AtlasRect): void {
@@ -1290,544 +1952,1124 @@ export class M17HarborNightMarketRuntime {
     box.setVerticesData(VertexBuffer.UVKind, uv);
   }
 
-  private addRivalScooter(
+  private getM16ScooterMaterial(meshName: string, matName: string): Material | null {
+    const mn = meshName.toLowerCase();
+    const nm = matName.toLowerCase();
+    const pm = /primitive(\d+)/.exec(mn);
+    const idx = pm ? Number(pm[1]) : 0;
+    const atlas = (() => {
+      const m16Atlas = this.scene.getMaterialByName("mat_m16_scooter_topbox_atlas");
+      return m16Atlas instanceof Material ? m16Atlas : this.sharedPbr("pbrV2_fleetLiveryAtlas");
+    })();
+    const dark = this.getM16DarkTrimMat();
+    const steel = this.sharedPbr("pbrV2_weatheredSteel");
+    const glass = this.sharedPbr("pbrV2_glassRefl");
+    const emissive = this.sharedPbr("pbrV2_vertexEmissive");
+    if (nm.includes("atlas_body") && !mn.includes("primitive")) return atlas;
+    if (mn.includes("topbox_body")) return idx === 0 ? atlas : idx === 1 ? dark : steel;
+    if (mn.includes("topbox_lid")) return idx === 0 ? atlas : dark;
+    if (mn.includes("topbox_latch") || mn.includes("rear_rack") || mn.includes("brake_lever")) return steel;
+    if (mn.includes("handlebar_grip")) return dark;
+    if (mn.includes("scooter_lean_pivot") || mn.includes("chassis")) {
+      if (idx === 0) return atlas;
+      if (idx === 1 || idx === 2 || idx === 3) return dark;
+      if (idx === 4) return steel;
+      if (idx === 5) return emissive;
+    }
+    if (mn.includes("scooter_fork")) {
+      if (idx === 0) return atlas;
+      if (idx === 1 || idx === 3) return dark;
+      if (idx === 2) return steel;
+    }
+    if (mn.includes("windscreen")) return glass;
+    if (mn.includes("mirror")) return glass;
+    if (mn.includes("dash_lcd")) return glass;
+    return dark;
+  }
+
+  private applyUvRect(mesh: Mesh, rect: AtlasRect): void {
+    const uv = mesh.getVerticesData(VertexBuffer.UVKind);
+    if (!uv) return;
+    for (let i = 0; i < uv.length; i += 2) {
+      const u = Math.max(0, Math.min(1, uv[i]!));
+      const v = Math.max(0, Math.min(1, uv[i + 1]!));
+      uv[i] = rect[0] + u * (rect[2] - rect[0]);
+      uv[i + 1] = rect[1] + v * (rect[3] - rect[1]);
+    }
+    mesh.setVerticesData(VertexBuffer.UVKind, uv);
+  }
+
+  private addRiderFigure(
+    group: TransformNode,
+    name: string,
+    brand: number,
+  ): void {
+    const suit = this.getRivalVestMat();
+    const dark = this.getM16DarkTrimMat();
+    const glass = this.sharedPbr("pbrV2_glassRefl");
+    const suitRect = brand === RIVAL_BRAND_PACIFIC ? VEST_PANEL_PACIFIC : VEST_PANEL_HUADONG;
+
+    const torso = this.addCapsule(group, `${name}_torso`, 0.17, 0.56, 0, 1.18, -0.20, suit, {
+      rotX: 0.16,
+      scaling: [1.14, 1.0, 0.84],
+    });
+    this.applyUvRect(torso, suitRect);
+    this.addCapsule(group, `${name}_pelvis`, 0.15, 0.3, 0, 0.88, -0.30, dark, {
+      rotX: 0.1,
+      scaling: [1.14, 0.86, 0.96],
+    });
+    for (const side of [-1, 1]) {
+      const shX = side * 0.20;
+      const handX = side * 0.225;
+      const arm = this.addLimb(group, `${name}_arm_${side}`, shX, 1.36, -0.12, handX, 0.98, 0.38, 0.063, suit);
+      this.applyUvRect(arm, suitRect);
+      this.addSphere(group, `${name}_glove_${side}`, 0.13, handX, 0.98, 0.4, dark, { segments: 10 });
+      this.addLimb(group, `${name}_thigh_${side}`, side * 0.145, 0.89, -0.28, side * 0.17, 0.63, 0.04, 0.08, dark);
+      this.addLimb(group, `${name}_shin_${side}`, side * 0.17, 0.63, 0.04, side * 0.18, 0.4, 0.27, 0.065, dark);
+      this.addBox(group, `${name}_boot_${side}`, 0.14, 0.11, 0.28, side * 0.18, 0.38, 0.29, dark, {
+        rotX: 0.08,
+      });
+    }
+    const helmet = this.addSphere(group, `${name}_helmet`, 0.31, 0, 1.65, -0.05, suit, {
+      segments: 14,
+      scaling: [1.0, 1.08, 1.06],
+    });
+    this.applyUvRect(helmet, suitRect);
+    this.addSphere(group, `${name}_helmetVisor`, 0.255, 0, 1.65, 0.085, glass, {
+      segments: 14,
+      scaling: [1.02, 0.62, 0.64],
+    });
+  }
+
+  private addLimb(
+    root: TransformNode,
+    name: string,
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    radius: number,
+    mat: PBRMaterial | StandardMaterial | null,
+  ): Mesh {
+    const tube = MeshBuilder.CreateTube(
+      name,
+      {
+        path: [new Vector3(ax, ay, az), new Vector3(bx, by, bz)],
+        radius,
+        tessellation: 10,
+        cap: Mesh.CAP_ALL,
+      },
+      this.scene,
+    );
+    tube.material = mat;
+    tube.isPickable = false;
+    return this.registerMesh(tube, root, false);
+  }
+
+  private async addRivalScooterReal(
     root: TransformNode,
     name: string,
     x: number,
     z: number,
     yaw: number,
     brand: number,
-  ): void {
+  ): Promise<void> {
     const group = new TransformNode(name, this.scene);
-    group.position.set(x, 0.035, z);
+    group.position.set(x, 0.032, z);
     group.rotation.set(0, yaw, 0);
     group.parent = root;
     this.stageNodes.push(group);
-    const paint = this.sharedPbr("pbrV2_vertexPaint");
-    const steel = this.sharedPbr("pbrV2_weatheredSteel");
-    const emissive = this.sharedPbr("pbrV2_vertexEmissive");
-    const brandColor = brand === RIVAL_BRAND_PACIFIC ? "#1F6FB8" : "#D97706";
-    const dark = "#1B1F24";
-    const attach = (mesh: Mesh, mat: PBRMaterial | null, color?: string): Mesh => {
-      if (color) setUniformVertexColor(mesh, color);
-      mesh.material = mat;
-      mesh.parent = group;
-      mesh.receiveShadows = true;
-      mesh.isPickable = false;
-      this.stageMeshes.push(mesh);
-      this.propCount += 1;
-      return mesh;
-    };
-    const rearWheel = attach(
-      MeshBuilder.CreateCylinder(`${name}_wheelRear`, { diameter: 0.42, height: 0.1, tessellation: 14 }, this.scene),
-      paint,
-      dark,
-    );
-    rearWheel.rotation.z = Math.PI * 0.5;
-    rearWheel.position.set(0, 0.23, -0.62);
-    const frontWheel = attach(
-      MeshBuilder.CreateCylinder(`${name}_wheelFront`, { diameter: 0.42, height: 0.1, tessellation: 14 }, this.scene),
-      paint,
-      dark,
-    );
-    frontWheel.rotation.z = Math.PI * 0.5;
-    frontWheel.position.set(0, 0.23, 0.62);
-    const body = attach(
-      MeshBuilder.CreateBox(`${name}_body`, { width: 0.36, height: 0.34, depth: 1.05 }, this.scene),
-      paint,
-      brandColor,
-    );
-    body.position.set(0, 0.55, -0.05);
-    const shield = attach(
-      MeshBuilder.CreateBox(`${name}_shield`, { width: 0.42, height: 0.56, depth: 0.1 }, this.scene),
-      paint,
-      brandColor,
-    );
-    shield.position.set(0, 0.84, 0.52);
-    shield.rotation.x = -0.18;
-    const seat = attach(
-      MeshBuilder.CreateBox(`${name}_seat`, { width: 0.34, height: 0.12, depth: 0.62 }, this.scene),
-      paint,
-      dark,
-    );
-    seat.position.set(0, 0.8, -0.22);
-    const handle = attach(
-      MeshBuilder.CreateCylinder(`${name}_handle`, { diameter: 0.045, height: 0.62, tessellation: 10 }, this.scene),
-      steel,
-    );
-    handle.rotation.z = Math.PI * 0.5;
-    handle.position.set(0, 1.08, 0.5);
-    const lamp = attach(
-      MeshBuilder.CreateCylinder(`${name}_lamp`, { diameter: 0.13, height: 0.06, tessellation: 12 }, this.scene),
-      emissive,
-      "#FFF4C9",
-    );
-    lamp.rotation.x = Math.PI * 0.5;
-    lamp.position.set(0, 0.95, 0.62);
-    const topBox = attach(
-      MeshBuilder.CreateBox(`${name}_topbox`, { width: 0.42, height: 0.34, depth: 0.38 }, this.scene),
-      paint,
-      dark,
-    );
-    topBox.position.set(0, 0.98, -0.78);
-    const decalMat = this.plateMaterial("pbr_tw_nightmarket_signage_awning_atlas_2k");
-    if (decalMat) {
-      const decal = MeshBuilder.CreateBox(`${name}_decal`, { width: 0.36, height: 0.25, depth: 0.012 }, this.scene);
-      this.applyAtlasBoxUv(decal, SIGN_ATLAS_RIVAL, SIGN_ATLAS_RIVAL);
-      attach(decal, decalMat);
-      decal.position.set(0, 0.98, -0.978);
+    const lib = GlbAssetLibrary.forScene(this.scene);
+    try {
+      const handle = await lib.instantiate("models/m16/m16_hero_scooter_1p.glb", {
+        namePrefix: name,
+        parent: group,
+        position: [0, 0.012, 0],
+        rotation: [0, 0, 0],
+        castShadows: false,
+        receiveShadows: true,
+        isPickable: false,
+      });
+      this.stageHandles.push(handle);
+      for (const mesh of handle.meshes) {
+        if (!(mesh instanceof Mesh)) continue;
+        const mn = mesh.name.toLowerCase();
+        const oldMat = mesh.material;
+        const matName = oldMat?.name ?? "";
+        if (mn.includes("dash_lcd_screen")) {
+          mesh.setEnabled(false);
+          continue;
+        }
+        if (mn.includes("mirror_rtt_") || mn.includes("windscreen_rain")) {
+          // Rival display bikes: hide loose mirror/windscreen decal planes for clean silhouette.
+          mesh.setEnabled(false);
+          continue;
+        }
+        const nextMat = this.getM16ScooterMaterial(mesh.name, matName);
+        if (nextMat) mesh.material = nextMat;
+        if (matName.toLowerCase().includes("led_taillight")) {
+          setUniformVertexColor(mesh, "#FF2E1F");
+        }
+        mesh.hasVertexAlpha = false;
+        mesh.isPickable = false;
+        mesh.receiveShadows = true;
+      }
+    } catch {
+      // Fallback minimal chassis if GLB instantiation fails (keeps still legible).
+      this.addBox(group, `${name}_fallbackBody`, 0.34, 0.32, 1.0, 0, 0.55, 0, this.sharedPbr("pbrV2_weatheredSteel"), { rotY: 0 });
     }
+
+    // Rival courier top-box livery decal + seated helmeted rider.
+    const vest = this.getRivalVestMat();
+    const vestRect = brand === RIVAL_BRAND_PACIFIC ? VEST_PANEL_PACIFIC : VEST_PANEL_HUADONG;
+    this.addAtlasPanelBox(group, `${name}_topboxDecalRear`, 0.36, 0.25, 0.018, 0, 0.92, -1.0, vest, vestRect);
+    this.addAtlasPanelBox(group, `${name}_topboxDecalL`, 0.018, 0.24, 0.32, -0.245, 0.92, -0.78, vest, vestRect);
+    this.addAtlasPanelBox(group, `${name}_topboxDecalR`, 0.018, 0.24, 0.32, 0.245, 0.92, -0.78, vest, vestRect);
+    this.addRiderFigure(group, `${name}_rider`, brand);
   }
 
+  // -------------------------------------------------------------------------
+  // Harbor quay stage (S1, S2, S8)
+  // -------------------------------------------------------------------------
   private buildHarborStage(root: TransformNode, mode: "wide" | "loadout" | "depot"): void {
     const quay = this.plateMaterial("pbr_tw_chenggong_harbor_quay_2k");
     const iceAtlas = this.plateMaterial("pbr_tw_harbor_styrofoam_icebox_atlas_2k");
     const concrete = this.sharedPbr("pbrV2_concretePier");
     const steel = this.sharedPbr("pbrV2_weatheredSteel");
-    const paint = this.sharedPbr("pbrV2_vertexPaint");
-    const ground = this.addGround(root, "m17HarborQuayGround", 34, 46, 39, quay, PLATE_TILE_METERS.pbr_tw_chenggong_harbor_quay_2k ?? 2.4, 0.022);
+    const corr = this.sharedPbr("pbrV2_corrugatedRoof");
+    const signAtlas = this.getSignAtlasMat();
+    const stencil = this.getStencilMat();
+    const emissive = this.sharedPbr("pbrV2_vertexEmissive");
+    const ground = this.addGround(
+      root,
+      "m17HarborQuayGround",
+      38,
+      54,
+      42,
+      quay,
+      2.8,
+      0.022,
+    );
     ground.receiveShadows = true;
-    // Seawall kerb + steel mooring bollards on the left (seaward) edge.
-    this.addBox(root, "m17HarborKerb", 0.55, 0.38, 58, -11.2, 0.23, 28, concrete, {
+    // Seawall kerb + steel mooring bollards along the seaward edge.
+    this.addBox(root, "m17HarborKerb", 0.6, 0.42, 52, -12.4, 0.23, 38, concrete, {
       tileMeters: 1.8,
       m17Plate: false,
     });
-    for (const z of [6, 14, 22, 30, 38, 46]) {
-      this.addCylinder(root, `m17HarborBollard_${z}`, 0.38, 0.55, -10.55, 0.31, z, steel, {
+    this.addBox(root, "m17HarborKerbCap", 0.78, 0.1, 52.2, -12.4, 0.49, 38, concrete, {
+      tileMeters: 1.2,
+      m17Plate: false,
+    });
+    for (const z of [16, 24, 32, 40, 48, 56]) {
+      this.addCylinder(root, `m17HarborBollard_${z}`, 0.38, 0.58, -11.75, 0.34, z, steel, {
         tessellation: 14,
-        m17Plate: false,
       });
-      this.addBox(root, `m17HarborBollardBase_${z}`, 0.62, 0.1, 0.62, -10.55, 0.06, z, concrete, {
+      this.addBox(root, `m17HarborBollardBase_${z}`, 0.64, 0.12, 0.64, -11.75, 0.08, z, concrete, {
         tileMeters: 1.5,
-        m17Plate: false,
       });
     }
 
+    const addIcebox = (
+      name: string,
+      x: number,
+      y: number,
+      z: number,
+      rect: AtlasRect,
+      w = 0.92,
+      h = 0.44,
+      d = 0.64,
+      rotY = 0,
+    ) => {
+      this.addAtlasPanelBox(root, name, w, h, d, x, y, z, iceAtlas, rect, {
+        rotY,
+        m17Plate: true,
+      });
+    };
+
     if (mode === "loadout") {
-      // Close-up cold-chain loading cluster for the 1P icebox atlas still.
-      this.addBox(root, "m17IceboxWhite0", 0.92, 0.44, 0.64, 0.45, 0.265, 21.4, iceAtlas, {
-        atlasTop: ICE_ATLAS_WHITE_BOX,
-        atlasSide: ICE_ATLAS_FISH_SIDE_A,
-        m17Plate: true,
-      });
-      this.addBox(root, "m17IceboxWhite1", 0.92, 0.44, 0.64, -0.55, 0.265, 21.55, iceAtlas, {
-        atlasTop: ICE_ATLAS_WHITE_BOX,
-        atlasSide: ICE_ATLAS_FISH_SIDE_B,
-        m17Plate: true,
-      });
-      this.addBox(root, "m17IceboxWhite2", 0.88, 0.42, 0.62, 0.42, 0.7, 21.52, iceAtlas, {
-        atlasTop: ICE_ATLAS_WHITE_BOX,
-        atlasSide: ICE_ATLAS_FISH_SIDE_B,
-        rotY: 0.14,
-        m17Plate: true,
-      });
-      this.addBox(root, "m17KraftRice0", 0.72, 0.58, 0.58, -1.42, 0.325, 22.35, iceAtlas, {
-        atlasTop: ICE_ATLAS_KRAFT_RICE,
-        atlasSide: ICE_ATLAS_KRAFT_RICE,
-        m17Plate: true,
-      });
-      this.addBox(root, "m17KraftTea0", 0.74, 0.58, 0.6, 1.38, 0.325, 22.45, iceAtlas, {
-        atlasTop: ICE_ATLAS_KRAFT_TEA,
-        atlasSide: ICE_ATLAS_KRAFT_TEA,
-        rotY: -0.09,
-        m17Plate: true,
-      });
-      this.addBox(root, "m17KraftRiceTop", 0.66, 0.5, 0.54, -1.36, 0.87, 22.32, iceAtlas, {
-        atlasTop: ICE_ATLAS_KRAFT_RICE,
-        atlasSide: ICE_ATLAS_KRAFT_RICE,
-        rotY: 0.18,
-        m17Plate: true,
-      });
-      this.addBox(root, "m17IceSack0", 0.95, 0.26, 0.72, 1.45, 0.16, 20.9, iceAtlas, {
-        atlasTop: ICE_ATLAS_SACK,
-        atlasSide: ICE_ATLAS_SACK,
-        rotY: 0.24,
-        m17Plate: true,
-      });
-      this.addBox(root, "m17IceSack1", 0.95, 0.26, 0.72, 0.42, 0.16, 20.85, iceAtlas, {
-        atlasTop: ICE_ATLAS_SACK,
-        atlasSide: ICE_ATLAS_SACK,
-        rotY: 0.08,
-        m17Plate: true,
-      });
-      this.addBox(root, "m17FragileSticker", 0.42, 0.42, 0.018, 1.38, 0.38, 22.1, iceAtlas, {
-        atlasTop: ICE_ATLAS_FRAGILE,
-        atlasSide: ICE_ATLAS_FRAGILE,
-        rotY: -0.09,
-        m17Plate: true,
-      });
-      this.addBox(root, "m17ColdChainBlueCrate", 0.58, 0.32, 0.42, -2.25, 0.19, 21.0, paint, {
-        solidColor: "#2C7DA0",
-        m17Plate: false,
-      });
+      // Close-up cold-chain loading cluster: each mesh is isolated to ONE inset atlas panel.
+      addIcebox("m17IceboxFishA0", 0.45, 0.265, 21.4, ICE_ATLAS_FISH_SIDE_A, 0.92, 0.44, 0.64, 0.03);
+      addIcebox("m17IceboxFishB1", -0.55, 0.265, 21.55, ICE_ATLAS_FISH_SIDE_B, 0.92, 0.44, 0.64, -0.06);
+      addIcebox("m17IceboxFishA2", 0.42, 0.7, 21.52, ICE_ATLAS_FISH_SIDE_A, 0.88, 0.42, 0.62, 0.14);
+      addIcebox("m17KraftRice0", -1.42, 0.325, 22.35, ICE_ATLAS_KRAFT_RICE, 0.72, 0.58, 0.58, 0.04);
+      addIcebox("m17KraftTea0", 1.38, 0.325, 22.45, ICE_ATLAS_KRAFT_TEA, 0.74, 0.58, 0.6, -0.09);
+      addIcebox("m17KraftRiceTop", -1.36, 0.87, 22.32, ICE_ATLAS_KRAFT_RICE, 0.66, 0.5, 0.54, 0.18);
+      addIcebox("m17IceSack0", 1.45, 0.17, 20.9, ICE_ATLAS_SACK, 0.95, 0.26, 0.72, 0.24);
+      addIcebox("m17IceSack1", 0.42, 0.17, 20.85, ICE_ATLAS_SACK, 0.95, 0.26, 0.72, 0.08);
+      // Replace raw cyan cube with a proper UV-mapped fragile-label cold-chain carton.
+      addIcebox("m17ColdChainStickerCarton", -2.25, 0.32, 21.0, ICE_ATLAS_FRAGILE, 0.56, 0.54, 0.46, 0.12);
+      addIcebox("m17StickerLid", 1.38, 0.88, 22.4, ICE_ATLAS_FRAGILE, 0.45, 0.08, 0.45, -0.09);
     } else {
-      // Wide harbor auction quay cargo staging cluster.
-      const baseZ = mode === "depot" ? 31 : 23;
-      const crates: readonly [string, number, number, number, AtlasRect, AtlasRect, number][] = [
-        ["m17HarborIcebox0", -2.5, 0.27, baseZ, ICE_ATLAS_WHITE_BOX, ICE_ATLAS_FISH_SIDE_A, 0.08],
-        ["m17HarborIcebox1", -1.45, 0.27, baseZ + 0.2, ICE_ATLAS_WHITE_BOX, ICE_ATLAS_FISH_SIDE_B, -0.05],
-        ["m17HarborIcebox2", -1.95, 0.71, baseZ + 0.12, ICE_ATLAS_WHITE_BOX, ICE_ATLAS_FISH_SIDE_A, 0.16],
-        ["m17HarborKraftRice0", -3.55, 0.33, baseZ + 2.2, ICE_ATLAS_KRAFT_RICE, ICE_ATLAS_KRAFT_RICE, 0.05],
-        ["m17HarborKraftTea0", -2.6, 0.33, baseZ + 2.35, ICE_ATLAS_KRAFT_TEA, ICE_ATLAS_KRAFT_TEA, -0.12],
-        ["m17HarborKraftRice1", -3.52, 0.9, baseZ + 2.24, ICE_ATLAS_KRAFT_RICE, ICE_ATLAS_KRAFT_RICE, -0.08],
-        ["m17HarborIceSack0", -0.45, 0.16, baseZ + 1.45, ICE_ATLAS_SACK, ICE_ATLAS_SACK, 0.2],
-        ["m17HarborIceSack1", 0.6, 0.16, baseZ + 1.5, ICE_ATLAS_SACK, ICE_ATLAS_SACK, 0.05],
-        ["m17HarborIcebox3", 0.45, 0.27, baseZ + 0.65, ICE_ATLAS_WHITE_BOX, ICE_ATLAS_FISH_SIDE_B, -0.12],
-      ];
-      for (const [name, x, y, z, top, side, rotY] of crates) {
-        this.addBox(root, name, 0.92, 0.44, 0.64, x, y, z, iceAtlas, {
-          atlasTop: top,
-          atlasSide: side,
-          rotY,
-          m17Plate: true,
-        });
-      }
-      this.addBox(root, "m17HarborFragileSticker", 0.45, 0.45, 0.02, -2.6, 0.36, baseZ + 2.04, iceAtlas, {
-        atlasTop: ICE_ATLAS_FRAGILE,
-        atlasSide: ICE_ATLAS_FRAGILE,
-        rotY: -0.12,
-        m17Plate: true,
-      });
-      this.addBox(root, "m17HarborBlueCrate", 0.62, 0.34, 0.46, 1.5, 0.2, baseZ + 2.0, paint, {
-        solidColor: "#1F6F8B",
-        m17Plate: false,
-      });
+      const baseZ = mode === "depot" ? 32 : 22.5;
+      addIcebox("m17HarborIceboxA0", -2.5, 0.27, baseZ, ICE_ATLAS_FISH_SIDE_A, 0.92, 0.44, 0.64, 0.08);
+      addIcebox("m17HarborIceboxB1", -1.45, 0.27, baseZ + 0.2, ICE_ATLAS_FISH_SIDE_B, 0.92, 0.44, 0.64, -0.05);
+      addIcebox("m17HarborIceboxA2", -1.95, 0.71, baseZ + 0.12, ICE_ATLAS_FISH_SIDE_A, 0.9, 0.42, 0.62, 0.16);
+      addIcebox("m17HarborKraftRice0", -3.55, 0.33, baseZ + 2.2, ICE_ATLAS_KRAFT_RICE, 0.74, 0.58, 0.6, 0.05);
+      addIcebox("m17HarborKraftTea0", -2.6, 0.33, baseZ + 2.35, ICE_ATLAS_KRAFT_TEA, 0.74, 0.58, 0.6, -0.12);
+      addIcebox("m17HarborKraftRice1", -3.52, 0.9, baseZ + 2.24, ICE_ATLAS_KRAFT_RICE, 0.68, 0.5, 0.54, -0.08);
+      addIcebox("m17HarborIceSack0", -0.45, 0.17, baseZ + 1.45, ICE_ATLAS_SACK, 0.95, 0.26, 0.72, 0.2);
+      addIcebox("m17HarborIceSack1", 0.6, 0.17, baseZ + 1.5, ICE_ATLAS_SACK, 0.95, 0.26, 0.72, 0.05);
+      addIcebox("m17HarborIceboxB3", 0.45, 0.27, baseZ + 0.65, ICE_ATLAS_FISH_SIDE_B, 0.92, 0.44, 0.64, -0.12);
+      addIcebox("m17HarborFragileCarton", 1.5, 0.3, baseZ + 2.0, ICE_ATLAS_FRAGILE, 0.56, 0.52, 0.48, 0.14);
+      addIcebox("m17HarborFragileLid", -2.6, 0.38, baseZ + 2.02, ICE_ATLAS_FRAGILE, 0.42, 0.07, 0.42, -0.12);
     }
 
     if (mode === "depot") {
-      // Lightweight loading-bay canopy along the right side of the quay for the hot-swap still.
-      const roof = this.sharedPbr("pbrV2_corrugatedRoof");
-      for (const z of [22, 34]) {
-        for (const x of [6.2, 10.4]) {
-          this.addBox(root, `m17DepotPost_${x}_${z}`, 0.16, 4.2, 0.16, x, 2.13, z, steel, {
-            m17Plate: false,
-          });
+      // 東榮冷鏈轉運站 loading canopy with branded fascia, warm under-lights and bay stencils.
+      for (const z of [23, 35]) {
+        for (const x of [6.2, 10.6]) {
+          this.addBox(root, `m17DepotPost_${x}_${z}`, 0.18, 4.2, 0.18, x, 2.13, z, steel, {});
         }
       }
-      this.addBox(root, "m17DepotCanopy", 4.8, 0.16, 13.0, 8.3, 4.26, 28, roof, {
+      this.addBox(root, "m17DepotCanopy", 5.1, 0.16, 13.2, 8.4, 4.26, 29, corr, {
         tileMeters: 2.0,
-        rotZ: -0.04,
-        m17Plate: false,
+        rotZ: -0.035,
       });
-      this.addBox(root, "m17DepotAwningEdge", 0.18, 0.38, 13.0, 6.1, 3.98, 28, paint, {
-        solidColor: "#D97706",
-        m17Plate: false,
+      this.addAtlasPanelBox(root, "m17DepotFasciaSign", 4.75, 0.88, 0.12, 8.4, 3.86, 22.35, signAtlas, SIGN_PANEL_DEPOT);
+      this.addBox(root, "m17DepotFasciaBacking", 5.05, 1.04, 0.16, 8.4, 3.86, 22.44, steel, {});
+      // Ground bay stencils (M16-style depot markings).
+      this.addGroundDecal(root, "m17DepotBayStencilT2B", 5.8, 1.35, 7.6, 26.2, stencil, STENCIL_PANEL_T2B, 0.058, 0);
+      this.addGroundDecal(root, "m17DepotBayStencilT0", 4.6, 1.15, 1.7, 23.3, stencil, STENCIL_PANEL_T0, 0.058, 0);
+      // Warm under-canopy work lights.
+      for (const z of [25.5, 31.5]) {
+        this.addBox(root, `m17DepotLampHousing_${z}`, 0.72, 0.12, 0.26, 8.3, 4.12, z, steel, {});
+        this.addBox(root, `m17DepotLampGlow_${z}`, 0.6, 0.04, 0.18, 8.3, 4.04, z, emissive, {
+          solidColor: "#FFE1A6",
+        });
+      }
+      // Yellow/black safety edge strip + cargo loading ramp on the quay.
+      this.addBox(root, "m17DepotRamp", 3.0, 0.22, 2.1, 8.2, 0.12, 20.9, concrete, { tileMeters: 1.6 });
+      this.addBox(root, "m17DepotRampEdge", 3.0, 0.08, 0.22, 8.2, 0.26, 19.95, steel, {});
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Night market (S3, S4, S9) & 東榮機車行 maintenance bay (S10)
+  // -------------------------------------------------------------------------
+  private addMarketStall(
+    root: TransformNode,
+    side: -1 | 1,
+    z: number,
+    stallIndex: number,
+  ): void {
+    const wood = this.getStallWoodMat();
+    const steel = this.sharedPbr("pbrV2_weatheredSteel");
+    const corr = this.sharedPbr("pbrV2_corrugatedRoof");
+    const signage = this.plateMaterial("pbr_tw_nightmarket_signage_awning_atlas_2k");
+    const signAtlas = this.getSignAtlasMat();
+    const emissive = this.sharedPbr("pbrV2_vertexEmissive");
+    const x = side * 5.05;
+    for (const dx of [-0.72, 0.72]) {
+      for (const dz of [-1.32, 1.32]) {
+        this.addBox(root, `m17StallLeg_${side}_${z}_${dx}_${dz}`, 0.075, 2.35, 0.075, x + dx, 1.2, z + dz, steel, {});
+      }
+    }
+    // Textured timber counter + brushed stainless top slab.
+    this.addBox(root, `m17StallCounter_${side}_${z}`, 1.32, 0.82, 2.55, x, 0.46, z, wood, {
+      tileMeters: 1.0,
+    });
+    this.addBox(root, `m17StallCounterTop_${side}_${z}`, 1.5, 0.085, 2.75, x, 0.91, z, corr, {
+      tileMeters: 1.4,
+    });
+    // Illuminated fabric banner on the street-facing counter front.
+    const bannerRect = SIGN_BANNER_PANELS[stallIndex % SIGN_BANNER_PANELS.length]!;
+    this.addAtlasPanelBox(
+      root,
+      `m17StallBanner_${side}_${z}`,
+      0.045,
+      0.74,
+      2.35,
+      side * 4.35,
+      0.58,
+      z,
+      signAtlas,
+      bannerRect,
+    );
+    // PVC striped awning canopy (atlas-mapped, tilted toward the street).
+    this.addAtlasPanelBox(
+      root,
+      `m17StallAwning_${side}_${z}`,
+      2.55,
+      0.07,
+      3.15,
+      side * 4.35,
+      2.43,
+      z,
+      signage,
+      SIGN_ATLAS_AWNING,
+      {
+        rotZ: side * 0.18,
+        m17Plate: true,
+      },
+    );
+    // Warm double pendant bulbs under the awning + wire stems.
+    for (const dz of [-0.72, 0.72]) {
+      this.addCylinder(root, `m17StallWire_${side}_${z}_${dz}`, 0.025, 0.36, x, 2.13, z + dz, steel, {
+        tessellation: 6,
+      });
+      this.addSphere(root, `m17StallBulb_${side}_${z}_${dz}`, 0.22, x, 1.94, z + dz, emissive, {
+        segments: 10,
+        scaling: [1.0, 1.25, 1.0],
+        solidColor: "#FFD08A",
+      });
+      this.addCylinder(root, `m17StallBulbShade_${side}_${z}_${dz}`, 0.32, 0.12, x, 2.06, z + dz, wood, {
+        tessellation: 12,
+        diameterTop: 0.12,
+        diameterBottom: 0.34,
+      });
+    }
+    // Textured food-service props: bamboo steamers, stockpot, cartons (zero pastel cubes).
+    const yTop = 0.96;
+    for (let s = 0; s < 2; s += 1) {
+      this.addCylinder(root, `m17StallSteamer_${side}_${z}_${s}`, 0.44, 0.22, x - 0.02, yTop + 0.11 + s * 0.2, z - 0.62, wood, {
+        tessellation: 16,
+      });
+    }
+    this.addCylinder(root, `m17StallSteamerLid_${side}_${z}`, 0.46, 0.05, x - 0.02, yTop + 0.54, z - 0.62, wood, {
+      tessellation: 16,
+      diameterTop: 0.12,
+      diameterBottom: 0.46,
+    });
+    this.addCylinder(root, `m17StallPot_${side}_${z}`, 0.46, 0.32, x + 0.05, yTop + 0.16, z + 0.72, corr, {
+      tessellation: 16,
+    });
+    this.addBox(root, `m17StallCartonA_${side}_${z}`, 0.46, 0.4, 0.52, x + 0.18, yTop + 0.2, z - 0.05, this.sharedPbr("pbrV2_cardboardParcel"), {
+      tileMeters: 1.0,
+      rotY: 0.16,
+    });
+  }
+
+  private addAframeBarricade(root: TransformNode, name: string, x: number, z: number, rotY = 0): void {
+    const signAtlas = this.getSignAtlasMat();
+    const steel = this.sharedPbr("pbrV2_weatheredSteel");
+    const board = this.addAtlasPanelBox(root, `${name}_board`, 1.35, 0.34, 0.09, x, 0.82, z, signAtlas, SIGN_PANEL_BARRICADE, {
+      rotY,
+    });
+    board.receiveShadows = true;
+    for (const sx of [-0.52, 0.52]) {
+      this.addBox(root, `${name}_legA_${sx}`, 0.07, 1.0, 0.07, x + sx, 0.5, z - 0.16, steel, {
+        rotX: -0.22,
+        rotY,
+      });
+      this.addBox(root, `${name}_legB_${sx}`, 0.07, 1.0, 0.07, x + sx, 0.5, z + 0.16, steel, {
+        rotX: 0.22,
+        rotY,
       });
     }
   }
 
-  private buildNightMarketStage(root: TransformNode, mode: "barricade" | "corridor" | "rivals" | "maintenance"): void {
+  private addTrafficCone(root: TransformNode, name: string, x: number, z: number): void {
+    const paint = this.sharedPbr("pbrV2_vertexPaint");
+    this.addBox(root, `${name}_base`, 0.42, 0.045, 0.42, x, 0.03, z, paint, { solidColor: "#111827" });
+    this.addCylinder(root, `${name}_body`, 0.34, 0.62, x, 0.35, z, paint, {
+      tessellation: 14,
+      diameterTop: 0.045,
+      diameterBottom: 0.34,
+      solidColor: "#EA580C",
+    });
+    this.addCylinder(root, `${name}_band`, 0.2, 0.11, x, 0.4, z, paint, {
+      tessellation: 14,
+      diameterTop: 0.14,
+      diameterBottom: 0.23,
+      solidColor: "#F8FAFC",
+    });
+  }
+
+  private addTempleRoof(
+    root: TransformNode,
+    name: string,
+    cx: number,
+    eaveY: number,
+    cz: number,
+    width: number,
+    depth: number,
+    roofMat: PBRMaterial,
+    ridgeMat: PBRMaterial,
+    withMainRidge = true,
+  ): void {
+    const slopeDepth = depth * 0.62;
+    const rise = depth * 0.24;
+    this.addBox(root, `${name}_slopeFront`, width, 0.17, slopeDepth, cx, eaveY + rise * 0.45, cz - depth * 0.26, roofMat, {
+      rotX: -0.47,
+      tileMeters: 1.15,
+    });
+    this.addBox(root, `${name}_slopeBack`, width, 0.17, slopeDepth, cx, eaveY + rise * 0.45, cz + depth * 0.26, roofMat, {
+      rotX: 0.47,
+      tileMeters: 1.15,
+    });
+    if (withMainRidge) {
+      const ridgeY = eaveY + rise;
+      this.addBox(root, `${name}_ridge`, width + 0.35, 0.26, 0.22, cx, ridgeY, cz, ridgeMat, {
+        tileMeters: 0.9,
+      });
+      // Curved 燕尾脊 swallowtail horns rising at both ends.
+      for (const side of [-1, 1]) {
+        const x0 = cx + side * (width * 0.5 + 0.12);
+        for (let seg = 0; seg < 3; seg += 1) {
+          const segW = 0.52 - seg * 0.08;
+          const ox = side * (0.23 + seg * 0.31);
+          const oy = 0.11 + seg * 0.2 + seg * seg * 0.045;
+          this.addBox(
+            root,
+            `${name}_horn_${side}_${seg}`,
+            segW,
+            0.16 - seg * 0.025,
+            0.19,
+            x0 + ox,
+            ridgeY + oy,
+            cz,
+            ridgeMat,
+            { rotZ: side * (0.55 + seg * 0.34), tileMeters: 0.8 },
+          );
+        }
+      }
+    }
+    // Eave tile lips along front/back with upturned corner accents.
+    for (const dz of [-1, 1]) {
+      const eaveZ = cz + dz * depth * 0.52;
+      this.addCylinder(root, `${name}_eaveBar_${dz}`, 0.14, width + 0.25, cx, eaveY - 0.05, eaveZ, roofMat, {
+        tessellation: 8,
+        rotZ: Math.PI * 0.5,
+      });
+    }
+  }
+
+  private async buildNightMarketStage(
+    root: TransformNode,
+    mode: "barricade" | "corridor" | "rivals" | "maintenance",
+  ): Promise<void> {
     const terrazzo = this.plateMaterial("pbr_tw_nightmarket_wet_terrazzo_2k");
     const signage = this.plateMaterial("pbr_tw_nightmarket_signage_awning_atlas_2k");
     const steel = this.sharedPbr("pbrV2_weatheredSteel");
-    const paint = this.sharedPbr("pbrV2_vertexPaint");
     const concrete = this.sharedPbr("pbrV2_concretePier");
-    const ground = this.addGround(root, "m17NightMarketTerrazzo", 30, 64, 28, terrazzo, PLATE_TILE_METERS.pbr_tw_nightmarket_wet_terrazzo_2k ?? 1.75, 0.022);
+    const paint = this.sharedPbr("pbrV2_vertexPaint");
+    const emissive = this.sharedPbr("pbrV2_vertexEmissive");
+    const signAtlas = this.getSignAtlasMat();
+    const stencil = this.getStencilMat();
+    const ground = this.addGround(
+      root,
+      "m17NightMarketTerrazzo",
+      36,
+      68,
+      29,
+      terrazzo,
+      1.75,
+      0.022,
+    );
     ground.receiveShadows = true;
 
-    const stallZs = mode === "corridor" ? [12, 20, 28, 36] : [13, 22, 31];
-    for (const side of [-1, 1]) {
-      for (const z of stallZs) {
-        const x = side * 5.15;
-        // Four slim steel legs + stall counter + striped PVC awning canopy.
-        for (const dx of [-1.55, 1.55]) {
-          for (const dz of [-1.25, 1.25]) {
-            this.addBox(root, `m17StallLeg_${side}_${z}_${dx}_${dz}`, 0.075, 2.35, 0.075, x + dx, 1.2, z + dz, steel, {
-              m17Plate: false,
-            });
-          }
-        }
-        const counterColor = (z / 4) % 2 === 0 ? "#8B3A2E" : "#2C6E6A";
-        this.addBox(root, `m17StallCounter_${side}_${z}`, 2.7, 0.86, 1.35, x, 0.46, z, paint, {
-          solidColor: counterColor,
-          m17Plate: false,
-        });
-        this.addBox(root, `m17StallGoodsA_${side}_${z}`, 0.5, 0.24, 0.42, x - 0.55, 1.01, z + 0.05, paint, {
-          solidColor: "#C9933B",
-          rotY: 0.15,
-          m17Plate: false,
-        });
-        this.addBox(root, `m17StallGoodsB_${side}_${z}`, 0.42, 0.3, 0.36, x + 0.48, 1.04, z - 0.08, paint, {
-          solidColor: "#B84A3A",
-          rotY: -0.1,
-          m17Plate: false,
-        });
-        this.addBox(root, `m17StallAwning_${side}_${z}`, 4.2, 0.07, 3.15, side * 4.25, 2.42, z, signage, {
-          atlasTop: SIGN_ATLAS_AWNING,
-          atlasSide: SIGN_ATLAS_AWNING,
-          rotZ: side * 0.17,
-          m17Plate: true,
-        });
+    if (mode === "barricade" || mode === "corridor") {
+      const leftZs = mode === "barricade" ? [12, 33] : [11.5, 21, 30.5];
+      const rightZs = mode === "barricade" ? [13, 24, 34] : [12.5, 22, 31.5];
+      let idx = 0;
+      for (const z of leftZs) {
+        this.addMarketStall(root, -1, z, idx);
+        idx += 1;
       }
+      for (const z of rightZs) {
+        this.addMarketStall(root, 1, z, idx);
+        idx += 1;
+      }
+      // Sidewalk curb strips + tactile paving band for grounded streetscape.
+      this.addBox(root, "m17MarketCurbL", 0.28, 0.23, 52, -6.35, 0.14, 28, concrete, { tileMeters: 1.4 });
+      this.addBox(root, "m17MarketCurbR", 0.28, 0.23, 52, 6.35, 0.14, 28, concrete, { tileMeters: 1.4 });
     }
 
     if (mode === "barricade") {
-      // Two closure gate boards facing the approaching traffic (local -Z side), full 18:00-22:00 closure.
-      for (const x of [-2.4, 2.4]) {
+      // Two crisp closure signage boards across the street (clear of left awning & right truck).
+      for (const x of [-1.35, 1.25]) {
         for (const dx of [-1.15, 1.15]) {
-          this.addBox(root, `m17ClosureGateLeg_${x}_${dx}`, 0.09, 2.1, 0.09, x + dx, 1.08, 26.0, steel, {
-            m17Plate: false,
-          });
+          this.addBox(root, `m17ClosureGateLeg_${x}_${dx}`, 0.085, 2.1, 0.085, x + dx, 1.08, 25.6, steel, {});
         }
-        this.addBox(root, `m17ClosureSign_${x}`, 2.42, 1.85, 0.09, x, 1.4, 25.92, signage, {
-          atlasTop: SIGN_ATLAS_CLOSURE,
-          atlasSide: SIGN_ATLAS_CLOSURE,
+        this.addAtlasPanelBox(root, `m17ClosureSign_${x}`, 2.42, 1.85, 0.09, x, 1.4, 25.52, signage, SIGN_ATLAS_CLOSURE, {
           m17Plate: true,
         });
       }
-      const stripeY = [0.28, 0.42, 0.56];
-      for (const x of [-5.1, -3.5, 3.5, 5.1]) {
-        for (let i = 0; i < stripeY.length; i += 1) {
-          const color = i % 2 === 0 ? "#EA580C" : "#F8FAFC";
-          this.addCylinder(root, `m17Barrel_${x}_${i}`, 0.56, 0.14, x, stripeY[i], 24.7, paint, {
-            solidColor: color,
-            tessellation: 14,
-            m17Plate: false,
-          });
-        }
+      // Physical red-white A-frame barricades + orange cones replace any flat glowing strip.
+      for (const [i, x] of [-2.65, 0, 2.65].entries()) {
+        this.addAframeBarricade(root, `m17Aframe_${i}`, x, 22.8);
       }
-      // White stop bar across the lane in front of the closure gate.
-      this.addBox(root, "m17NightStopBar", 8.6, 0.012, 0.36, 0, 0.045, 23.6, paint, {
-        solidColor: "#F1F5F9",
-        m17Plate: false,
-      });
+      for (const [i, x] of [-3.4, -1.65, 1.65, 3.4].entries()) {
+        this.addTrafficCone(root, `m17Cone_${i}`, x, 23.6 + (i % 2) * 0.3);
+      }
     }
 
     if (mode === "rivals") {
-      // Two-stage left-turn waiting box markings + curb edge lines for the rival AI showcase.
-      this.addBox(root, "m17HookBoxFront", 4.2, 0.012, 0.14, 1.7, 0.046, 22.4, paint, {
-        solidColor: "#F8FAFC",
+      // Real T-intersection: cross street, zebra crosswalks, traffic signal, painted 待轉區 and blue sign.
+      const asphalt = this.getM16AsphaltMaterial() ?? this.sharedPbr("pbrV2_asphaltApron");
+      this.addBox(root, "m17CrossStreet", 30, 0.04, 6.4, 0, 0.048, 22.2, asphalt, {
+        tileMeters: 3.5,
         m17Plate: false,
       });
-      this.addBox(root, "m17HookBoxBack", 4.2, 0.012, 0.14, 1.7, 0.046, 18.4, paint, {
-        solidColor: "#F8FAFC",
-        m17Plate: false,
-      });
-      this.addBox(root, "m17HookBoxLeft", 0.14, 0.012, 4.0, -0.4, 0.046, 20.4, paint, {
-        solidColor: "#F8FAFC",
-        m17Plate: false,
-      });
-      this.addBox(root, "m17HookBoxRight", 0.14, 0.012, 4.0, 3.8, 0.046, 20.4, paint, {
-        solidColor: "#F8FAFC",
-        m17Plate: false,
-      });
-      this.addBox(root, "m17HookCurbLineL", 0.12, 0.012, 48, -4.0, 0.046, 27, paint, {
-        solidColor: "#F59E0B",
-        m17Plate: false,
-      });
-      this.addBox(root, "m17HookCurbLineR", 0.12, 0.012, 48, 4.0, 0.046, 27, paint, {
-        solidColor: "#F59E0B",
-        m17Plate: false,
-      });
-      this.addRivalScooter(root, "m17RivalScooter0", 1.0, 20.1, Math.PI, RIVAL_BRAND_PACIFIC);
-      this.addRivalScooter(root, "m17RivalScooter1", 2.7, 20.9, Math.PI, RIVAL_BRAND_HUADONG);
-      this.addRivalScooter(root, "m17RivalScooter2", 1.8, 16.6, 0.0, RIVAL_BRAND_PACIFIC);
-      this.addRivalScooter(root, "m17RivalScooter3", -2.1, 27.4, Math.PI * 0.92, RIVAL_BRAND_HUADONG);
-      // Small sidewalk curb blocks and a vending/ice cabinet reused from concrete + paint.
-      this.addBox(root, "m17MarketCurbL", 0.28, 0.24, 50, -4.65, 0.14, 27, concrete, {
-        tileMeters: 1.4,
-        m17Plate: false,
-      });
-      this.addBox(root, "m17MarketCurbR", 0.28, 0.24, 50, 4.65, 0.14, 27, concrete, {
-        tileMeters: 1.4,
-        m17Plate: false,
-      });
+      // Crosswalk across the main street (near/far bars).
+      for (const z of [17.5, 27.0]) {
+        for (let i = -4; i <= 4; i += 1) {
+          this.addBox(root, `m17Crosswalk_${z}_${i}`, 0.46, 0.012, 2.35, i * 0.86, 0.066, z, paint, {
+            solidColor: "#F1F5F9",
+          });
+        }
+      }
+      // Crosswalk across the side street.
+      for (let i = -3; i <= 3; i += 1) {
+        this.addBox(root, `m17CrosswalkX_${i}`, 2.2, 0.012, 0.42, 5.4, 0.066, 22.2 + i * 0.82, paint, {
+          solidColor: "#F1F5F9",
+        });
+      }
+      // Stop lines and lane arrows.
+      this.addBox(root, "m17StopLineMain", 3.2, 0.012, 0.32, -1.65, 0.067, 16.7, paint, { solidColor: "#F1F5F9" });
+      this.addBox(root, "m17StopLineCross", 0.32, 0.012, 2.4, 8.4, 0.067, 24.0, paint, { solidColor: "#F1F5F9" });
+      // White two-stage turn waiting box (機慢車左轉待轉區) with crisp stencil text.
+      const bx0 = 0.1;
+      const bx1 = 4.7;
+      const bz0 = 19.0;
+      const bz1 = 24.3;
+      const bw = bx1 - bx0;
+      const bd = bz1 - bz0;
+      const cx = (bx0 + bx1) * 0.5;
+      const cz = (bz0 + bz1) * 0.5;
+      this.addBox(root, "m17TurnBoxFront", bw, 0.013, 0.15, cx, 0.07, bz1, paint, { solidColor: "#F8FAFC" });
+      this.addBox(root, "m17TurnBoxBack", bw, 0.013, 0.15, cx, 0.07, bz0, paint, { solidColor: "#F8FAFC" });
+      this.addBox(root, "m17TurnBoxLeft", 0.15, 0.013, bd, bx0, 0.07, cz, paint, { solidColor: "#F8FAFC" });
+      this.addBox(root, "m17TurnBoxRight", 0.15, 0.013, bd, bx1, 0.07, cz, paint, { solidColor: "#F8FAFC" });
+      this.addGroundDecal(root, "m17TurnBoxStencil", 4.15, 2.08, cx, bz0 + 1.35, stencil, STENCIL_PANEL_TURNBOX, 0.074, 0);
+      // Blue circular 機慢車兩段式左轉 sign mounted on far-right pole.
+      this.addCylinder(root, "m17TwoStagePost", 0.13, 3.35, 5.15, 1.72, 25.5, steel, { tessellation: 12 });
+      this.addBox(root, "m17TwoStageArm", 0.85, 0.09, 0.09, 4.8, 3.25, 25.5, steel, {});
+      this.addAtlasPanelBox(root, "m17TwoStageBlueSign", 1.05, 1.05, 0.06, 4.5, 2.78, 25.45, stencil, STENCIL_PANEL_TWOSTAGE_SIGN);
+      // Traffic signal on intersection corner with visible red/yellow/green lenses.
+      this.addCylinder(root, "m17SignalPole", 0.16, 3.7, -5.0, 1.88, 25.4, steel, { tessellation: 12 });
+      this.addBox(root, "m17SignalArm", 3.6, 0.1, 0.1, -3.3, 3.55, 25.4, steel, {});
+      this.addBox(root, "m17SignalHousing", 0.42, 1.12, 0.24, -1.65, 3.1, 25.3, steel, {});
+      const lensColors = ["#EF4444", "#F59E0B", "#22C55E"] as const;
+      for (let i = 0; i < 3; i += 1) {
+        this.addCylinder(root, `m17SignalLens_${i}`, 0.26, 0.06, -1.65, 3.44 - i * 0.34, 25.15, emissive, {
+          tessellation: 14,
+          rotX: Math.PI * 0.5,
+          solidColor: i === 0 ? lensColors[0] : i === 2 ? "#173B28" : "#4A3210",
+        });
+      }
+      // Four real 125cc rival scooters with seated helmeted riders in/near the turn box.
+      await this.addRivalScooterReal(root, "m17Rival0Pacific", 2.35, 22.1, -Math.PI * 0.5, RIVAL_BRAND_PACIFIC);
+      await this.addRivalScooterReal(root, "m17Rival1Huadong", 2.55, 23.95, -Math.PI * 0.5, RIVAL_BRAND_HUADONG);
+      await this.addRivalScooterReal(root, "m17Rival2Pacific", 8.15, 22.2, -Math.PI * 0.5, RIVAL_BRAND_PACIFIC);
+      await this.addRivalScooterReal(root, "m17Rival3Huadong", -1.55, 18.9, 0.12, RIVAL_BRAND_HUADONG);
     }
 
     if (mode === "maintenance") {
-      // Scooter shop storefront wall + crisp 東榮機車行 signboard and awning tarp.
-      const wallMat = this.sharedPbr("pbrV2_concreteWall");
-      this.addBox(root, "m17ShopWall", 12.5, 4.6, 0.35, 0, 2.33, 27.0, wallMat, {
-        tileMeters: 2.2,
-        m17Plate: false,
+      const wood = this.getStallWoodMat();
+      const corr = this.sharedPbr("pbrV2_corrugatedRoof");
+      const wall = this.sharedPbr("pbrV2_concreteWall");
+      // Open-bay shop facade with raised roll-up shutter and warm-lit interior.
+      const shopWallZ = 27.0;
+      this.addBox(root, "m17ShopWallL", 3.85, 4.7, 0.38, -4.68, 2.35, shopWallZ, wall, { tileMeters: 2.2 });
+      this.addBox(root, "m17ShopWallR", 3.85, 4.7, 0.38, 4.68, 2.35, shopWallZ, wall, { tileMeters: 2.2 });
+      this.addBox(root, "m17ShopWallTop", 5.6, 1.95, 0.38, 0, 3.73, shopWallZ, wall, { tileMeters: 2.2 });
+      this.addBox(root, "m17ShopInteriorFloor", 5.45, 0.12, 7.4, 0, 0.075, 30.55, concrete, { tileMeters: 1.6 });
+      this.addBox(root, "m17ShopBackWall", 5.6, 2.95, 0.34, 0, 1.48, 34.1, wall, { tileMeters: 2.0 });
+      this.addBox(root, "m17ShopInteriorL", 0.28, 2.95, 7.3, -2.72, 1.48, 30.55, wall, { tileMeters: 2.0 });
+      this.addBox(root, "m17ShopInteriorR", 0.28, 2.95, 7.3, 2.72, 1.48, 30.55, wall, { tileMeters: 2.0 });
+      this.addBox(root, "m17ShopCeiling", 5.7, 0.18, 7.4, 0, 2.91, 30.55, wall, { tileMeters: 2.4 });
+      // Rolled-up corrugated shutter drum at the top of the open bay.
+      this.addCylinder(root, "m17ShopShutterRoll", 0.46, 5.2, 0, 2.66, 26.78, corr, {
+        tessellation: 16,
+        rotZ: Math.PI * 0.5,
       });
-      this.addBox(root, "m17ShopRollerDoor", 4.6, 2.35, 0.12, 0, 1.3, 26.74, this.sharedPbr("pbrV2_corrugatedRoof"), {
-        tileMeters: 1.6,
-        m17Plate: false,
-      });
-      this.addBox(root, "m17ShopSign", 4.8, 1.18, 0.12, 0, 3.2, 26.68, signage, {
-        atlasTop: SIGN_ATLAS_SHOP,
-        atlasSide: SIGN_ATLAS_SHOP,
+      this.addBox(root, "m17ShopShutterSlat", 5.2, 0.26, 0.08, 0, 2.43, 26.78, corr, { tileMeters: 1.2 });
+      // 東榮機車行 main signboard + awning clearly below signboard.
+      this.addAtlasPanelBox(root, "m17ShopSign", 4.75, 1.12, 0.13, 0, 3.45, 26.74, signage, SIGN_ATLAS_SHOP, {
         m17Plate: true,
       });
-      this.addBox(root, "m17ShopAwning", 6.4, 0.08, 2.15, 0, 2.42, 25.85, signage, {
-        atlasTop: SIGN_ATLAS_AWNING,
-        atlasSide: SIGN_ATLAS_AWNING,
-        rotX: 0.14,
+      this.addAtlasPanelBox(root, "m17ShopAwning", 5.55, 0.07, 1.92, 0, 2.72, 26.05, signage, SIGN_ATLAS_AWNING, {
+        rotX: 0.16,
         m17Plate: true,
       });
-      this.addBox(root, "m17ShopWorkBench", 2.2, 0.85, 0.8, 3.2, 0.46, 24.5, paint, {
-        solidColor: "#374151",
-        m17Plate: false,
+      // Interior warm light trough + tool pegboard & workbench.
+      this.addBox(root, "m17ShopCeilingLamp", 3.4, 0.05, 0.24, 0, 2.79, 29.8, emissive, {
+        solidColor: "#FFE2A8",
       });
-      this.addBox(root, "m17ShopToolCabinet", 1.15, 1.05, 0.55, 3.3, 1.4, 25.2, paint, {
+      this.addBox(root, "m17ShopWorkbench", 2.15, 0.86, 0.78, 1.5, 0.56, 31.6, wood, { tileMeters: 1.2 });
+      this.addBox(root, "m17ShopWorkbenchTop", 2.3, 0.08, 0.9, 1.5, 1.02, 31.6, steel, {});
+      this.addBox(root, "m17ShopToolCabinet", 1.15, 1.35, 0.56, 1.75, 0.78, 33.55, steel, { tileMeters: 1.2 });
+      for (let d = 0; d < 3; d += 1) {
+        this.addBox(root, `m17ShopDrawer_${d}`, 1.02, 0.3, 0.05, 1.75, 0.38 + d * 0.36, 33.25, corr, { tileMeters: 0.8 });
+        this.addBox(root, `m17ShopDrawerHandle_${d}`, 0.42, 0.035, 0.05, 1.75, 0.4 + d * 0.36, 33.21, steel, {});
+      }
+      // Oil-drum rack + visible oil-bottle shelf on the left front side of the bay.
+      this.addBox(root, "m17ShopOilRack", 1.55, 0.22, 0.8, -1.65, 0.25, 31.55, steel, {});
+      for (const [i, dx] of [-0.36, 0.36].entries()) {
+        this.addCylinder(root, `m17ShopOilDrum_${i}`, 0.52, 0.82, -1.65 + dx, 0.77, 31.55, steel, { tessellation: 14 });
+        this.addCylinder(root, `m17ShopOilDrumRim_${i}`, 0.54, 0.06, -1.65 + dx, 1.18, 31.55, steel, { tessellation: 14 });
+      }
+      this.addBox(root, "m17ShopOilBottleShelf", 1.45, 0.08, 0.36, -1.65, 1.34, 30.35, wood, { tileMeters: 1.0 });
+      for (let i = 0; i < 4; i += 1) {
+        this.addCylinder(root, `m17ShopOilBottle_${i}`, 0.16, 0.42, -2.2 + i * 0.36, 1.59, 30.35, this.sharedPbr("pbrV2_glassRefl"), {
+          tessellation: 10,
+        });
+        this.addCylinder(root, `m17ShopOilCap_${i}`, 0.09, 0.09, -2.2 + i * 0.36, 1.84, 30.35, wood, { tessellation: 8 });
+        this.addCylinder(root, `m17ShopOilLabel_${i}`, 0.165, 0.16, -2.2 + i * 0.36, 1.57, 30.35, wood, { tessellation: 10 });
+      }
+      // Tire stand on the left back wall with 3 textured tires clearly visible above the drums.
+      this.addBox(root, "m17ShopTireRackFrame", 1.85, 0.14, 0.6, -1.35, 0.35, 32.95, steel, {});
+      for (const sx of [-0.92, 0.92]) {
+        this.addBox(root, `m17ShopTireRackPost_${sx}`, 0.1, 2.25, 0.1, -1.35 + sx, 1.45, 32.95, steel, {});
+      }
+      for (let i = 0; i < 3; i += 1) {
+        this.addBox(root, `m17ShopTireRackBar_${i}`, 1.95, 0.08, 0.08, -1.35, 1.25 + i * 0.5, 32.95, steel, {});
+      }
+      const tireMat = this.getM16DarkTrimMat() as PBRMaterial;
+      for (let i = 0; i < 3; i += 1) {
+        this.addCylinder(root, `m17ShopTire_${i}`, 0.62, 0.24, -1.35 + (i - 1) * 0.6, 1.28 + i * 0.5, 32.72, tireMat, {
+          tessellation: 18,
+          rotX: Math.PI * 0.5,
+        });
+      }
+      // Hydraulic scooter lift platform (the scooter itself is staged by M16 at local y=0.39).
+      this.addBox(root, "m17ShopLiftBase", 1.65, 0.14, 2.65, 0.2, 0.15, 29.3, steel, { tileMeters: 1.4 });
+      this.addBox(root, "m17ShopLiftDeck", 1.55, 0.12, 2.5, 0.2, 0.32, 29.3, corr, { tileMeters: 1.2 });
+      this.addBox(root, "m17ShopLiftPost", 0.26, 0.26, 0.26, 0.2, 0.23, 30.25, steel, {});
+      this.addBox(root, "m17ShopLiftRamp", 1.45, 0.08, 0.9, 0.2, 0.19, 27.75, steel, { rotX: 0.2 });
+      // Standing mechanic in blue 太平洋 work uniform digitally servicing the lifted scooter.
+      const mechGroup = new TransformNode("m17ShopMechanicGroup", this.scene);
+      mechGroup.position.set(-1.2, 0.04, 29.55);
+      mechGroup.rotation.y = Math.PI * 0.5;
+      mechGroup.parent = root;
+      this.stageNodes.push(mechGroup);
+      const mechanicSuit = this.getRivalVestMat();
+      const mechTorso = this.addCapsule(mechGroup, "m17ShopMechanicTorso", 0.18, 0.62, 0, 1.16, 0, mechanicSuit, {
+        scaling: [1.16, 1.0, 0.86],
+      });
+      this.applyUvRect(mechTorso, VEST_PANEL_PACIFIC);
+      this.addSphere(mechGroup, "m17ShopMechanicHead", 0.27, 0, 1.63, 0.02, this.getM16DarkTrimMat() as PBRMaterial, {
+        segments: 12,
+      });
+      for (const side of [-1, 1]) {
+        const mechArm = this.addLimb(mechGroup, `m17ShopMechanicArm_${side}`, side * 0.2, 1.35, 0.02, side * 0.24, 0.96, 0.32, 0.062, mechanicSuit);
+        this.applyUvRect(mechArm, VEST_PANEL_PACIFIC);
+        this.addLimb(mechGroup, `m17ShopMechanicLeg_${side}`, side * 0.14, 0.88, 0, side * 0.16, 0.14, 0.02, 0.072, this.getM16DarkTrimMat());
+      }
+      // Small red toolbox on the workbench.
+      this.addBox(root, "m17ShopToolbox", 0.62, 0.28, 0.36, 1.35, 1.2, 31.5, corr, { tileMeters: 0.8 });
+      this.addBox(root, "m17ShopToolboxLatch", 0.12, 0.06, 0.04, 1.35, 1.34, 31.3, steel, {});
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Taiwanese 廟埕 temple courtyard (S5)
+  // -------------------------------------------------------------------------
+  private buildTempleStage(root: TransformNode): void {
+    const temple = this.plateMaterial("pbr_tw_temple_hongzhuan_granite_2k");
+    const brickWall = this.getBrickWallMat();
+    const roofMat = this.getTempleRoofMat();
+    const doorMat = this.getTempleDoorMat();
+    const bronze = this.getBronzeMat();
+    const signAtlas = this.getSignAtlasMat();
+    const concrete = this.sharedPbr("pbrV2_concretePier");
+    const emissive = this.sharedPbr("pbrV2_vertexEmissive");
+    const wood = this.getStallWoodMat();
+    const ground = this.addGround(root, "m17TempleCourtyard", 34, 80, 27, temple, 1.75, 0.022);
+    ground.receiveShadows = true;
+
+    // Courtyard side walls in dedicated running-bond red brick (no granite bands).
+    for (const side of [-1, 1]) {
+      this.addBox(root, `m17TempleWallSide_${side}`, 0.55, 3.2, 60, side * 10.4, 1.62, 33, brickWall, {
+        tileMeters: 1.25,
+      });
+      this.addBox(root, `m17TempleWallBase_${side}`, 0.72, 0.42, 60.2, side * 10.4, 0.21, 33, concrete, {
+        tileMeters: 1.5,
+      });
+      this.addBox(root, `m17TempleWallCap_${side}`, 0.86, 0.2, 60.4, side * 10.4, 3.32, 33, concrete, {
+        tileMeters: 1.4,
+      });
+      // Front wall wings beside the gate.
+      this.addBox(root, `m17TempleFrontWing_${side}`, 6.9, 3.2, 0.55, side * 7.0, 1.62, 43.9, brickWall, {
+        tileMeters: 1.25,
+      });
+      this.addBox(root, `m17TempleFrontWingBase_${side}`, 7.05, 0.42, 0.7, side * 7.0, 0.21, 43.9, concrete, {
+        tileMeters: 1.5,
+      });
+      this.addBox(root, `m17TempleFrontWingCap_${side}`, 7.1, 0.2, 0.84, side * 7.0, 3.32, 43.9, concrete, {
+        tileMeters: 1.4,
+      });
+      // Gate columns & plinths.
+      this.addBox(root, `m17TempleGatePlinth_${side}`, 1.35, 0.55, 1.35, side * 3.15, 0.29, 43.85, concrete, {
+        tileMeters: 1.3,
+      });
+      this.addCylinder(root, `m17TempleGateColumn_${side}`, 0.76, 4.45, side * 3.15, 2.75, 43.85, concrete, {
+        tessellation: 16,
+      });
+      this.addBox(root, `m17TempleGateColumnCap_${side}`, 1.06, 0.26, 1.06, side * 3.15, 5.08, 43.85, concrete, {
+        tileMeters: 1.2,
+      });
+    }
+    this.addBox(root, "m17TempleGateLintel", 7.45, 0.72, 0.7, 0, 4.72, 43.85, brickWall, {
+      tileMeters: 1.25,
+    });
+    // Roofed gate with curved 燕尾脊 tiles + gilded plaque.
+    this.addTempleRoof(root, "m17TempleGateRoof", 0, 5.56, 43.85, 9.1, 3.05, roofMat, roofMat, true);
+    this.addAtlasPanelBox(root, "m17TemplePlaque", 2.75, 1.12, 0.14, 0, 4.35, 43.42, signAtlas, SIGN_PANEL_PLAQUE);
+    // Red double timber doors with brass studs / ring.
+    this.addBox(root, "m17TempleDoorThreshold", 5.35, 0.16, 1.2, 0, 0.09, 43.65, concrete, { tileMeters: 1.1 });
+    this.addAtlasPanelBox(root, "m17TempleDoorL", 2.62, 4.06, 0.16, -1.32, 2.12, 43.62, doorMat, [0, 0, 1, 1]);
+    this.addAtlasPanelBox(root, "m17TempleDoorR", 2.62, 4.06, 0.16, 1.32, 2.12, 43.62, doorMat, [0, 0, 1, 1]);
+    this.addBox(root, "m17TempleDoorSeam", 0.09, 4.05, 0.2, 0, 2.12, 43.55, concrete, { tileMeters: 0.6 });
+
+    // Main hall volume behind the gate wall + sweeping double-eave 燕尾脊 roofline.
+    this.addBox(root, "m17TempleMainHallBody", 15.2, 6.1, 7.2, 0, 3.07, 54.2, brickWall, {
+      tileMeters: 1.35,
+    });
+    this.addBox(root, "m17TempleMainHallBase", 15.8, 0.55, 7.8, 0, 0.28, 54.2, concrete, {
+      tileMeters: 1.7,
+    });
+    for (const side of [-1, 1]) {
+      for (const z of [51.1, 54.2, 57.3]) {
+        this.addCylinder(root, `m17TempleHallColumn_${side}_${z}`, 0.65, 5.9, side * 7.05, 3.1, z, concrete, {
+          tessellation: 14,
+        });
+      }
+    }
+    this.addAtlasPanelBox(root, "m17TempleHallDoorL", 1.65, 3.5, 0.14, -0.86, 2.05, 50.56, doorMat, [0, 0, 1, 1]);
+    this.addAtlasPanelBox(root, "m17TempleHallDoorR", 1.65, 3.5, 0.14, 0.86, 2.05, 50.56, doorMat, [0, 0, 1, 1]);
+    this.addTempleRoof(root, "m17TempleMainHallRoofLower", 0, 6.2, 54.2, 18.4, 9.0, roofMat, roofMat, true);
+    this.addBox(root, "m17TempleMainHallUpperTier", 10.6, 2.4, 4.4, 0, 8.45, 54.2, brickWall, {
+      tileMeters: 1.3,
+    });
+    this.addTempleRoof(root, "m17TempleMainHallRoofUpper", 0, 9.58, 54.2, 13.2, 6.0, roofMat, roofMat, true);
+
+    // Hanging crimson lanterns with gold caps & tassels at gate and main hall.
+    for (const x of [-2.15, 2.15]) {
+      this.addCylinder(root, `m17TempleLanternChain_${x}`, 0.035, 0.35, x, 4.86, 42.7, concrete, { tessellation: 6 });
+      this.addSphere(root, `m17TempleLantern_${x}`, 0.58, x, 4.34, 42.7, emissive, {
+        segments: 16,
+        scaling: [0.95, 1.25, 0.95],
         solidColor: "#B91C1C",
-        m17Plate: false,
       });
-      this.addBox(root, "m17ShopOilDrum", 0.55, 0.82, 0.55, -3.4, 0.44, 24.8, paint, {
-        solidColor: "#1D4ED8",
-        m17Plate: false,
+      this.addCylinder(root, `m17TempleLanternCapTop_${x}`, 0.24, 0.09, x, 4.66, 42.7, bronze, { tessellation: 12 });
+      this.addCylinder(root, `m17TempleLanternCapBot_${x}`, 0.22, 0.09, x, 4.1, 42.7, bronze, { tessellation: 12 });
+      this.addCylinder(root, `m17TempleLanternTassel_${x}`, 0.065, 0.42, x, 3.85, 42.7, emissive, {
+        tessellation: 8,
+        solidColor: "#B91C1C",
       });
-      this.addBox(root, "m17ShopLampBox", 0.36, 0.12, 0.2, 0, 2.3, 26.45, this.sharedPbr("pbrV2_vertexEmissive"), {
-        solidColor: "#FFF0B3",
-        m17Plate: false,
+    }
+    for (const x of [-4.6, 4.6]) {
+      this.addCylinder(root, `m17TempleHallLanternChain_${x}`, 0.035, 0.42, x, 5.92, 50.3, concrete, { tessellation: 6 });
+      this.addSphere(root, `m17TempleHallLantern_${x}`, 0.74, x, 5.28, 50.3, emissive, {
+        segments: 16,
+        scaling: [0.95, 1.25, 0.95],
+        solidColor: "#B91C1C",
+      });
+      this.addCylinder(root, `m17TempleHallLanternCap_${x}`, 0.3, 0.1, x, 5.68, 50.3, bronze, { tessellation: 12 });
+      this.addCylinder(root, `m17TempleHallLanternTassel_${x}`, 0.075, 0.46, x, 4.72, 50.3, emissive, {
+        tessellation: 8,
+        solidColor: "#B91C1C",
+      });
+    }
+
+    // Stone lanterns flanking the approach (stone frames + small warm amber glow).
+    for (const side of [-1, 1]) {
+      const lx = side * 6.1;
+      const lz = 27.5;
+      this.addBox(root, `m17TempleStoneLanternBase_${side}`, 0.74, 0.23, 0.74, lx, 0.135, lz, concrete, { tileMeters: 1.0 });
+      this.addCylinder(root, `m17TempleStoneLanternPost_${side}`, 0.24, 0.95, lx, 0.72, lz, concrete, { tessellation: 10 });
+      this.addBox(root, `m17TempleStoneLanternSeat_${side}`, 0.58, 0.12, 0.58, lx, 1.25, lz, concrete, { tileMeters: 0.9 });
+      for (const dx of [-0.23, 0.23]) {
+        for (const dz of [-0.23, 0.23]) {
+          this.addBox(root, `m17TempleStoneLanternBar_${side}_${dx}_${dz}`, 0.07, 0.46, 0.07, lx + dx, 1.52, lz + dz, concrete, {});
+        }
+      }
+      this.addSphere(root, `m17TempleStoneLanternGlow_${side}`, 0.32, lx, 1.52, lz, emissive, {
+        segments: 10,
+        scaling: [1.0, 0.95, 1.0],
+        solidColor: "#FFE0A0",
+      });
+      this.addTempleRoof(root, `m17TempleStoneLanternRoof_${side}`, lx, 1.77, lz, 0.86, 0.78, roofMat, roofMat, false);
+      this.addSphere(root, `m17TempleStoneLanternFinial_${side}`, 0.15, lx, 2.02, lz, concrete, { segments: 8 });
+    }
+
+    // Bronze 天公爐 incense burner on a stone plinth in the courtyard.
+    const censerX = -2.6;
+    const censerZ = 21.8;
+    this.addBox(root, "m17TempleCenserPlinth", 1.7, 0.18, 1.7, censerX, 0.11, censerZ, concrete, { tileMeters: 1.2 });
+    for (let i = 0; i < 3; i += 1) {
+      const ang = (i / 3) * Math.PI * 2 + 0.5;
+      this.addCylinder(
+        root,
+        `m17TempleCenserLeg_${i}`,
+        0.2,
+        0.5,
+        censerX + Math.cos(ang) * 0.38,
+        0.42,
+        censerZ + Math.sin(ang) * 0.38,
+        bronze,
+        { tessellation: 10 },
+      );
+    }
+    this.addSphere(root, "m17TempleCenserBowl", 1.22, censerX, 0.86, censerZ, bronze, {
+      segments: 16,
+      scaling: [1.0, 0.74, 1.0],
+    });
+    this.addCylinder(root, "m17TempleCenserRim", 1.36, 0.16, censerX, 1.16, censerZ, bronze, { tessellation: 18 });
+    this.addBox(root, "m17TempleCenserEarL", 0.14, 0.34, 0.16, censerX - 0.68, 1.28, censerZ, bronze, {});
+    this.addBox(root, "m17TempleCenserEarR", 0.14, 0.34, 0.16, censerX + 0.68, 1.28, censerZ, bronze, {});
+    for (let i = 0; i < 3; i += 1) {
+      const ix = censerX - 0.18 + i * 0.18;
+      this.addCylinder(root, `m17TempleIncense_${i}`, 0.025, 0.72, ix, 1.56, censerZ, wood, {
+        tessellation: 6,
+        rotZ: (i - 1) * 0.08,
+      });
+      this.addSphere(root, `m17TempleIncenseEmber_${i}`, 0.04, ix + (i - 1) * 0.03, 1.92, censerZ, emissive, {
+        segments: 6,
+        solidColor: "#FF8A3D",
       });
     }
   }
 
-  private buildTempleStage(root: TransformNode): void {
-    const temple = this.plateMaterial("pbr_tw_temple_hongzhuan_granite_2k");
-    const concrete = this.sharedPbr("pbrV2_concretePier");
-    const emissive = this.sharedPbr("pbrV2_vertexEmissive");
-    const paint = this.sharedPbr("pbrV2_vertexPaint");
-    const ground = this.addGround(root, "m17TempleCourtyard", 32, 62, 27, temple, PLATE_TILE_METERS.pbr_tw_temple_hongzhuan_granite_2k ?? 1.55, 0.022);
-    ground.receiveShadows = true;
+  // -------------------------------------------------------------------------
+  // Huadong valley gravel shoulder, asphalt carriageway & textured paddies (S6, S7)
+  // -------------------------------------------------------------------------
+  private addHillRidge(
+    root: TransformNode,
+    name: string,
+    cx: number,
+    cz: number,
+    width: number,
+    depth: number,
+    baseY: number,
+    peakH: number,
+    mat: PBRMaterial | null,
+    phase: number,
+  ): void {
+    const g = MeshBuilder.CreateGround(name, { width, height: depth, subdivisions: 26 }, this.scene);
+    const pos = g.getVerticesData(VertexBuffer.PositionKind);
+    if (pos) {
+      for (let i = 0; i < pos.length; i += 3) {
+        const lx = pos[i]!;
+        const lz = pos[i + 2]!;
+        const nx = lx / (width * 0.5);
+        const nz = lz / (depth * 0.5);
+        const envX = Math.pow(Math.max(0, 1 - nx * nx), 0.45);
+        const envZ = Math.pow(Math.max(0, 1 - nz * nz), 0.7);
+        const ridge =
+          0.48 +
+          0.27 * Math.sin(lx * 0.085 + phase) +
+          0.16 * Math.sin(lx * 0.19 + phase * 1.7) +
+          0.09 * Math.sin(lz * 0.11 + phase * 0.6);
+        pos[i + 1] = baseY + peakH * envX * envZ * Math.max(0.05, ridge);
+      }
+      g.setVerticesData(VertexBuffer.PositionKind, pos);
+      g.createNormals(false);
+      g.refreshBoundingInfo();
+    }
+    applyWorldBoxUv(g, 8.0);
+    g.position.set(cx, 0, cz);
+    g.material = mat ?? this.sharedPbr("pbrV2_rockCliff");
+    g.receiveShadows = false;
+    g.isPickable = false;
+    this.registerMesh(g, root, false);
+  }
 
-    // Courtyard wall wings + back wall with central gate opening.
-    for (const side of [-1, 1]) {
-      this.addBox(root, `m17TempleWallSide_${side}`, 0.55, 3.25, 42, side * 9.8, 1.65, 28, temple, {
-        tileMeters: 1.5,
-        m17Plate: true,
-      });
-      this.addBox(root, `m17TempleWallCap_${side}`, 0.82, 0.28, 42.4, side * 9.8, 3.4, 28, concrete, {
-        tileMeters: 1.4,
-        m17Plate: false,
-      });
-      this.addBox(root, `m17TempleBackWing_${side}`, 6.4, 3.6, 0.55, side * 6.55, 1.82, 49.0, temple, {
-        tileMeters: 1.5,
-        m17Plate: true,
-      });
-      // Stone plinth / stepped granite base at the gate.
-      this.addBox(root, `m17TempleGatePlinth_${side}`, 1.65, 0.34, 2.6, side * 3.1, 0.19, 45.2, temple, {
-        tileMeters: 1.2,
-        m17Plate: true,
-      });
-      this.addBox(root, `m17TempleGateColumn_${side}`, 0.82, 4.55, 0.82, side * 3.1, 2.46, 44.5, temple, {
-        tileMeters: 1.35,
-        m17Plate: true,
-      });
-      this.addBox(root, `m17TempleGateBeam_${side}`, 1.1, 0.46, 1.1, side * 3.1, 4.92, 44.5, concrete, {
-        tileMeters: 1.25,
-        m17Plate: false,
-      });
-      // Stone lantern pair along the courtyard approach.
-      const lx = side * 5.55;
-      const lz = 26.0;
-      this.addBox(root, `m17TempleLanternBase_${side}`, 0.66, 0.24, 0.66, lx, 0.15, lz, temple, {
-        tileMeters: 1.1,
-        m17Plate: true,
-      });
-      this.addBox(root, `m17TempleLanternPost_${side}`, 0.24, 1.05, 0.24, lx, 0.8, lz, temple, {
-        tileMeters: 1.1,
-        m17Plate: true,
-      });
-      this.addBox(root, `m17TempleLanternLamp_${side}`, 0.5, 0.42, 0.5, lx, 1.54, lz, emissive, {
-        solidColor: "#FFE6A8",
-        m17Plate: false,
-      });
-      this.addBox(root, `m17TempleLanternRoof_${side}`, 0.78, 0.14, 0.72, lx, 1.84, lz, concrete, {
-        tileMeters: 1.0,
-        m17Plate: false,
-      });
-    }
-    this.addBox(root, "m17TempleGateLintel", 6.8, 0.72, 0.82, 0, 4.55, 44.5, temple, {
-      tileMeters: 1.35,
-      m17Plate: true,
-    });
-    this.addBox(root, "m17TempleBackLintel", 7.0, 0.72, 0.55, 0, 3.82, 49.0, temple, {
-      tileMeters: 1.45,
-      m17Plate: true,
-    });
-    // Hanging red lanterns at the gate.
-    for (const side of [-1, 1]) {
-      this.addCylinder(root, `m17TempleRedLantern_${side}`, 0.46, 0.56, side * 2.15, 4.0, 43.9, emissive, {
-        solidColor: "#D92B2B",
-        tessellation: 16,
-        m17Plate: false,
-      });
-    }
-    // Closed timber inner doors behind the gate opening (stops open ocean horizon behind the gate).
-    this.addBox(root, "m17TempleInnerDoors", 7.05, 4.15, 0.22, 0, 2.08, 49.55, paint, {
-      solidColor: "#6B2E22",
+  private addRoadSegment(
+    root: TransformNode,
+    name: string,
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    width: number,
+    mat: PBRMaterial | null,
+  ): void {
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz) + 0.7;
+    const yaw = Math.atan2(dx, dz);
+    const cx = (x0 + x1) * 0.5;
+    const cz = (z0 + z1) * 0.5;
+    this.addBox(root, name, width, 0.04, len, cx, 0.05, cz, mat, {
+      rotY: yaw,
+      tileMeters: 3.2,
       m17Plate: false,
     });
-    this.addBox(root, "m17TempleDoorSeam", 0.08, 4.05, 0.24, 0, 2.08, 49.42, paint, {
-      solidColor: "#2A100C",
-      m17Plate: false,
-    });
+    // White edge lines + yellow dashed centerline following segment.
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw);
+    const edgeMat = this.sharedPbr("pbrV2_vertexPaint");
     for (const side of [-1, 1]) {
-      this.addCylinder(root, `m17TempleDoorRing_${side}`, 0.22, 0.04, side * 0.68, 2.05, 49.4, paint, {
-        solidColor: "#D4A017",
-        tessellation: 14,
-        rotX: Math.PI * 0.5,
-        m17Plate: false,
+      this.addBox(root, `${name}_edge_${side}`, 0.14, 0.012, len - 0.1, cx + rx * side * (width * 0.5 - 0.34), 0.078, cz + rz * side * (width * 0.5 - 0.34), edgeMat, {
+        rotY: yaw,
+        solidColor: "#F1F5F9",
       });
     }
-    // Low stone offering table / planter blocks flanking the central axis.
-    for (const side of [-1, 1]) {
-      this.addBox(root, `m17TemplePlanter_${side}`, 1.35, 0.52, 2.2, side * 6.65, 0.29, 36.5, temple, {
-        tileMeters: 1.2,
-        m17Plate: true,
-      });
-      this.addBox(root, `m17TemplePlanterGreen_${side}`, 1.12, 0.26, 1.95, side * 6.65, 0.66, 36.5, paint, {
-        solidColor: "#3F6B45",
-        m17Plate: false,
+    const steps = Math.max(1, Math.floor(len / 5.2));
+    for (let i = 0; i < steps; i += 1) {
+      const t = (i + 0.5) / steps;
+      const px = x0 + dx * t;
+      const pz = z0 + dz * t;
+      this.addBox(root, `${name}_dash_${i}`, 0.14, 0.012, 2.5, px, 0.08, pz, edgeMat, {
+        rotY: yaw,
+        solidColor: "#EAB308",
       });
     }
   }
 
   private buildHuadongStage(root: TransformNode, mode: "valley" | "foehn"): void {
     const gravel = this.plateMaterial("pbr_tw_huadong_farm_gravel_shoulder_2k");
-    const asphalt = this.sharedPbr("pbrV2_asphaltApron");
+    const asphalt = this.getM16AsphaltMaterial() ?? this.sharedPbr("pbrV2_asphaltApron");
     const concrete = this.sharedPbr("pbrV2_concretePier");
     const grass = this.sharedPbr("pbrV2_grassSlope");
+    const rock = this.sharedPbr("pbrV2_rockCliff");
     const paint = this.sharedPbr("pbrV2_vertexPaint");
-    const ground = this.addGround(root, "m17HuadongGravelGround", 44, 66, 29, gravel, PLATE_TILE_METERS.pbr_tw_huadong_farm_gravel_shoulder_2k ?? 2.6, 0.022);
+    const ground = this.addGround(root, "m17HuadongGravelGround", 96, 224, 92, gravel, 2.8, 0.022);
     ground.receiveShadows = true;
 
-    // Narrow weathered farm lane down the centre; wide gravel shoulders remain visible on both sides.
-    const lane = this.addBox(root, "m17HuadongFarmLane", 6.4, 0.035, 56, 0, 0.045, 28, asphalt, {
-      tileMeters: 3.2,
-      m17Plate: false,
-    });
-    lane.receiveShadows = true;
-    // Concrete irrigation curb + paddy terraces flanking the gravel shoulder.
-    for (const side of [-1, 1]) {
-      this.addBox(root, `m17HuadongCurb_${side}`, 0.26, 0.26, 52, side * 8.7, 0.16, 28, concrete, {
-        tileMeters: 1.5,
-        m17Plate: false,
-      });
-      const paddy = this.addBox(root, `m17HuadongPaddy_${side}`, 12.2, 0.2, 52, side * 15.1, 0.11, 28, grass, {
-        tileMeters: 4.0,
-        m17Plate: false,
-      });
-      paddy.receiveShadows = true;
-      // Low earthen paddy bund separating two field levels.
-      this.addBox(root, `m17HuadongBund_${side}`, 10.6, 0.16, 1.0, side * 15.0, 0.26, 28, paint, {
-        solidColor: "#6D7C46",
-        m17Plate: false,
-      });
-      // Delineator posts along the gravel shoulder edge.
-      for (const z of [8, 16, 24, 32, 40]) {
-        this.addBox(root, `m17HuadongPost_${side}_${z}`, 0.11, 1.05, 0.11, side * 5.85, 0.55, z, paint, {
-          solidColor: side < 0 ? "#F8FAFC" : "#F8FAFC",
-          m17Plate: false,
-        });
-        this.addBox(root, `m17HuadongPostBand_${side}_${z}`, 0.125, 0.18, 0.125, side * 5.85, 0.86, z, paint, {
-          solidColor: "#D97706",
-          m17Plate: false,
-        });
+    // Long weathered-asphalt farm road with a gentle curve disappearing into the valley hills.
+    const roadPts: readonly [number, number][] = [
+      [0, -12],
+      [0, 38],
+      [0, 52],
+      [-1.4, 64],
+      [-4.8, 77],
+      [-10.0, 90],
+      [-17.2, 105],
+      [-25.0, 122],
+      [-31.0, 142],
+    ];
+    for (let i = 0; i < roadPts.length - 1; i += 1) {
+      const [x0, z0] = roadPts[i]!;
+      const [x1, z1] = roadPts[i + 1]!;
+      this.addRoadSegment(root, `m17HuadongRoad_${i}`, x0, z0, x1, z1, 6.4, asphalt);
+      // Feathered gravel/dirt transition strips hugging both carriageway edges.
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      const len = Math.hypot(dx, dz) + 0.5;
+      const yaw = Math.atan2(dx, dz);
+      const rx = Math.cos(yaw);
+      const rz = -Math.sin(yaw);
+      for (const side of [-1, 1]) {
+        this.addBox(
+          root,
+          `m17HuadongShoulderFeather_${i}_${side}`,
+          0.86,
+          0.018,
+          len,
+          (x0 + x1) * 0.5 + rx * side * 3.4,
+          0.058,
+          (z0 + z1) * 0.5 + rz * side * 3.4,
+          gravel,
+          { rotY: yaw, tileMeters: 2.2, m17Plate: true },
+        );
       }
     }
-    if (mode === "foehn") {
-      // Dry rice straw bales / harvest sacks under the foehn heat-surge scenario.
-      for (let i = 0; i < 4; i += 1) {
-        this.addBox(root, `m17FoehnStrawBale_${i}`, 1.25, 0.62, 0.72, -7.1 - (i % 2) * 1.15, 0.34, 14.5 + i * 2.4, paint, {
-          solidColor: "#C6A15B",
-          rotY: 0.1 * i,
-          m17Plate: false,
+
+    // Textured terraced paddy fields + concrete bunds flanking the gravel shoulder.
+    for (const side of [-1, 1]) {
+      for (let tier = 0; tier < 3; tier += 1) {
+        const px = side * (17.5 + tier * 13.0);
+        const py = 0.11 + tier * 0.32;
+        const field = MeshBuilder.CreateGround(`m17HuadongPaddy_${side}_${tier}`, {
+          width: 13.2,
+          height: 196,
+          subdivisions: 22,
+        }, this.scene);
+        const pos = field.getVerticesData(VertexBuffer.PositionKind);
+        if (pos) {
+          for (let i = 0; i < pos.length; i += 3) {
+            const lx = pos[i]!;
+            const lz = pos[i + 2]!;
+            const ripple = 0.055 * Math.sin(lz * 0.16 + tier * 1.7) + 0.03 * Math.sin(lx * 0.5 + lz * 0.07);
+            pos[i + 1] = ripple;
+          }
+          field.setVerticesData(VertexBuffer.PositionKind, pos);
+          field.createNormals(false);
+          field.refreshBoundingInfo();
+        }
+        applyWorldBoxUv(field, 3.4 + tier * 0.8);
+        field.position.set(px, py, 88);
+        field.material = grass;
+        field.receiveShadows = true;
+        field.isPickable = false;
+        this.registerMesh(field, root, false);
+        // Textured crop-row bands on each paddy terrace.
+        for (let row = -2; row <= 2; row += 1) {
+          const rowBand = this.addGround(
+            root,
+            `m17HuadongPaddyRow_${side}_${tier}_${row}`,
+            1.2,
+            188,
+            88,
+            grass,
+            2.2,
+            py + 0.08,
+          );
+          rowBand.position.x = px + row * 2.35;
+          rowBand.receiveShadows = false;
+          // Stronger crop-band color variation (textured grass rows + flooded water channels).
+          setUniformVertexColor(rowBand, row % 2 === 0 ? "#3F6A2E" : "#7E9A3C");
+          const waterStrip = this.addGround(
+            root,
+            `m17HuadongPaddyWater_${side}_${tier}_${row}`,
+            0.52,
+            182,
+            88,
+            this.sharedPbr("pbrV2_glassRefl"),
+            2.0,
+            py + 0.062,
+          );
+          waterStrip.position.x = px + row * 2.35 + 1.12;
+          waterStrip.receiveShadows = false;
+        }
+        // Concrete irrigation bund along terrace edge.
+        this.addBox(
+          root,
+          `m17HuadongBund_${side}_${tier}`,
+          0.36,
+          0.34,
+          198,
+          side * (11.0 + tier * 13.0),
+          0.22 + tier * 0.1,
+          88,
+          concrete,
+          { tileMeters: 1.8 },
+        );
+      }
+      // Delineator posts along the gravel shoulder edge.
+      for (const z of [6, 14, 22, 30, 38, 46, 54]) {
+        this.addCylinder(root, `m17HuadongPost_${side}_${z}`, 0.13, 1.05, side * 5.82, 0.56, z, paint, {
+          tessellation: 10,
+          solidColor: "#F8FAFC",
+        });
+        this.addCylinder(root, `m17HuadongPostBand_${side}_${z}`, 0.138, 0.22, side * 5.82, 0.88, z, paint, {
+          tessellation: 10,
+          solidColor: "#D97706",
         });
       }
+      // Low coastal scrub clumps on the verge.
+      for (let i = 0; i < 9; i += 1) {
+        const bz = 20 + i * 17 + (i % 3) * 4;
+        const bx = side * (7.0 + (i % 4) * 1.15);
+        const bush = this.addSphere(root, `m17HuadongScrub_${side}_${i}`, 0.9 + (i % 3) * 0.18, bx, 0.32, bz, grass, {
+          segments: 8,
+          scaling: [1.25, 0.78, 1.15],
+        });
+        bush.material = grass;
+      }
+    }
+
+    // Valley mountain ridges and side hills close the horizon with textured slopes.
+    this.addHillRidge(root, "m17HuadongRidgeNear", -10, 126, 210, 82, 0.1, 19, grass, 0.8);
+    this.addHillRidge(root, "m17HuadongRidgeFar", 6, 172, 270, 120, -1.0, 34, rock, 2.1);
+    this.addHillRidge(root, "m17HuadongSideHillL", -64, 82, 58, 210, -0.4, 17, grass, 1.4);
+    this.addHillRidge(root, "m17HuadongSideHillR", 64, 82, 58, 210, -0.4, 19, rock, 2.7);
+
+    if (mode === "foehn") {
+      // Dry straw bales & dust along the parched shoulder under the 焚風 heat surge.
+      for (let i = 0; i < 6; i += 1) {
+        this.addCylinder(root, `m17FoehnStrawBale_${i}`, 1.05, 0.78, -7.4 - (i % 2) * 1.15, 0.42, 14.0 + i * 3.4, this.getStallWoodMat(), {
+          tessellation: 14,
+          rotZ: Math.PI * 0.5,
+        });
+      }
+      this.addGroundDecal(root, "m17FoehnDryPatchL", 3.2, 12, -7.2, 26, this.getStencilMat(), [0, 0, 0.001, 0.001], 0.058, 0);
     }
   }
 
@@ -1851,9 +3093,9 @@ export class M17HarborNightMarketRuntime {
     } else if (stillId === 2) {
       this.buildHarborStage(root, "loadout");
     } else if (stillId === 3) {
-      this.buildNightMarketStage(root, "barricade");
+      await this.buildNightMarketStage(root, "barricade");
     } else if (stillId === 4) {
-      this.buildNightMarketStage(root, "corridor");
+      await this.buildNightMarketStage(root, "corridor");
     } else if (stillId === 5) {
       this.buildTempleStage(root);
     } else if (stillId === 6) {
@@ -1863,9 +3105,9 @@ export class M17HarborNightMarketRuntime {
     } else if (stillId === 8) {
       this.buildHarborStage(root, "depot");
     } else if (stillId === 9) {
-      this.buildNightMarketStage(root, "rivals");
+      await this.buildNightMarketStage(root, "rivals");
     } else if (stillId === 10) {
-      this.buildNightMarketStage(root, "maintenance");
+      await this.buildNightMarketStage(root, "maintenance");
     } else {
       this.buildHarborStage(root, "wide");
     }
@@ -1891,6 +3133,29 @@ export class M17HarborNightMarketRuntime {
 
   stepLiveFrame(_dtSec: number, _opts?: { readonly wetness01?: number }): void {
     // M17 runtime visuals are staged on demand; live frames keep existing runtime untouched.
+  }
+
+  getMaintenanceHudState(): Record<string, number> {
+    ensureGc17Seeded();
+    const st = GC17_MAINT.state;
+    const m = st.metrics;
+    const a = st.accounts;
+    const maintCost =
+      a[ACCOUNT_MAINT_SPEND_NTD] +
+      a[ACCOUNT_FUEL_SPEND_NTD] +
+      a[ACCOUNT_UPGRADE_SPEND_NTD] +
+      a[ACCOUNT_FINE_SPEND_NTD];
+    return {
+      fuelLiters: Number(m[METRIC_FUEL_LITERS].toFixed(2)),
+      rearTreadMm: Number(m[METRIC_REAR_TREAD_MM].toFixed(2)),
+      brakePadMm: Number(m[METRIC_BRAKE_PAD_MM].toFixed(2)),
+      cvtHealth01: Number(m[METRIC_CVT_HEALTH].toFixed(2)),
+      linerIntegrity01: Number(m[METRIC_LINER_INTEGRITY].toFixed(2)),
+      thermalRetention01: Number(m[METRIC_THERMAL_RETENTION].toFixed(2)),
+      maintenanceCostNtd: Math.round(maintCost),
+      balanceNtd: a[ACCOUNT_BALANCE_NTD],
+      odometerKm: Number(m[METRIC_ODOMETER_KM] ?? 0),
+    };
   }
 
   getAudit(): Record<string, unknown> {
