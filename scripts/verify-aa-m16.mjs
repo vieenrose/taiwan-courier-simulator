@@ -248,6 +248,10 @@ async function measureRoi(jpegPath, x0Pct, x1Pct, y0Pct, y1Pct) {
   const lumArr = [];
   const relArr = [];
   let lumSum = 0;
+  let lumSqSum = 0;
+  let darkCount = 0;
+  let bluePlaqueCount = 0;
+  let total = 0;
   for (let y = y0; y < y1; y += 1) {
     for (let x = x0; x < x1; x += 1) {
       const k = (y * info.width + x) * info.channels;
@@ -256,6 +260,11 @@ async function measureRoi(jpegPath, x0Pct, x1Pct, y0Pct, y1Pct) {
       const b = data[k + 2];
       const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
       lumSum += lum;
+      lumSqSum += lum * lum;
+      if (lum < 85) darkCount += 1;
+      // Saturated highway-plaque blue (`#1D4ED8`-family), distinct from pale sky/exhaust.
+      if (r < 90 && b > 140 && b - r > 90 && b - g > 50) bluePlaqueCount += 1;
+      total += 1;
       lumArr.push(lum);
       const toLin = (c) => {
         const v = c / 255;
@@ -265,6 +274,8 @@ async function measureRoi(jpegPath, x0Pct, x1Pct, y0Pct, y1Pct) {
     }
   }
   const n = Math.max(1, lumArr.length);
+  const meanLumRaw = lumSum / n;
+  const stdLum = Math.sqrt(Math.max(0, lumSqSum / n - meanLumRaw * meanLumRaw));
   lumArr.sort((a, b) => a - b);
   relArr.sort((a, b) => a - b);
   const pct = (arr, p) => arr[Math.min(arr.length - 1, Math.max(0, Math.floor(p * arr.length)))];
@@ -276,12 +287,55 @@ async function measureRoi(jpegPath, x0Pct, x1Pct, y0Pct, y1Pct) {
     x1Pct,
     y0Pct,
     y1Pct,
-    meanLum: Number((lumSum / n).toFixed(1)),
+    meanLum: Number(meanLumRaw.toFixed(1)),
+    stdLum: Number(stdLum.toFixed(1)),
+    darkPct: Number(((100 * darkCount) / Math.max(1, total)).toFixed(2)),
+    plaqueBluePct: Number(((100 * bluePlaqueCount) / Math.max(1, total)).toFixed(2)),
     p88Lum: Number(pct(lumArr, 0.88).toFixed(1)),
     p08Lum: Number(pct(lumArr, 0.08).toFixed(1)),
     bgRel: Number(bgRel.toFixed(4)),
     fgRel: Number(fgRel.toFixed(4)),
     contrast: Number(contrast.toFixed(2)),
+  };
+}
+
+/** Horizontal-banding audit: row-mean luminance profile deltas inside an ROI. */
+async function measureRowBanding(jpegPath, x0Pct, x1Pct, y0Pct, y1Pct) {
+  const { data, info } = await sharp(jpegPath).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const x0 = Math.max(0, Math.floor((x0Pct / 100) * info.width));
+  const x1 = Math.min(info.width, Math.ceil((x1Pct / 100) * info.width));
+  const y0 = Math.max(0, Math.floor((y0Pct / 100) * info.height));
+  const y1 = Math.min(info.height, Math.ceil((y1Pct / 100) * info.height));
+  const colSpan = Math.max(1, x1 - x0);
+  const rowMeans = [];
+  for (let y = y0; y < y1; y += 1) {
+    let sum = 0;
+    for (let x = x0; x < x1; x += 1) {
+      const k = (y * info.width + x) * info.channels;
+      sum += 0.2126 * data[k] + 0.7152 * data[k + 1] + 0.0722 * data[k + 2];
+    }
+    rowMeans.push(sum / colSpan);
+  }
+  let maxRowDelta = 0;
+  let maxRowDelta4 = 0;
+  for (let i = 1; i < rowMeans.length; i += 1) {
+    maxRowDelta = Math.max(maxRowDelta, Math.abs(rowMeans[i] - rowMeans[i - 1]));
+  }
+  for (let i = 4; i < rowMeans.length; i += 1) {
+    maxRowDelta4 = Math.max(maxRowDelta4, Math.abs(rowMeans[i] - rowMeans[i - 4]));
+  }
+  const minRow = Math.min(...rowMeans);
+  const maxRow = Math.max(...rowMeans);
+  return {
+    x0Pct,
+    x1Pct,
+    y0Pct,
+    y1Pct,
+    maxRowDelta: Number(maxRowDelta.toFixed(2)),
+    maxRowDelta4: Number(maxRowDelta4.toFixed(2)),
+    minRowLum: Number(minRow.toFixed(1)),
+    maxRowLum: Number(maxRow.toFixed(1)),
+    rowRange: Number((maxRow - minRow).toFixed(1)),
   };
 }
 
@@ -962,6 +1016,13 @@ async function main() {
       roiAudits.s1GarageFascia.contrast >= 6.0 && roiAudits.s1GarageFascia.meanLum >= 110.0,
       `S1 fascia ROI x25.1..59.0% y16.5..29.8%: meanLum=${roiAudits.s1GarageFascia.meanLum} (>=110), textContrast=${roiAudits.s1GarageFascia.contrast}:1 (>=6.0:1)`,
     );
+    roiAudits.s1FasciaSubtitle = await measureRoi(path.join(SCREENSHOT_DIR, 'm16-aa-01-garage-fleet-selector-3p.jpg'), 31.5, 53.0, 23.6, 27.8);
+    recordCheck(
+      checks,
+      'S1_GARAGE_FASCIA_SUBTITLE_UNIFORMITY',
+      roiAudits.s1FasciaSubtitle.darkPct <= 0.8 && roiAudits.s1FasciaSubtitle.stdLum <= 43.0,
+      `S1 fascia subtitle ROI x31.5..53.0% y23.6..27.8%: darkFoliagePct=${roiAudits.s1FasciaSubtitle.darkPct}% (<=0.8%), stdLum=${roiAudits.s1FasciaSubtitle.stdLum} (<=43.0)`,
+    );
 
     // -----------------------------------------------------------------------
     // STILL 2: m16-aa-02-scooter-1p-qilou-alley-drop.jpg
@@ -1340,6 +1401,27 @@ async function main() {
       'S8_GANTRY_SIGN_ROI_LUMINANCE_CONTRAST',
       roiAudits.s8GantrySign.meanLum >= 135.0 && roiAudits.s8GantrySign.contrast >= 5.5,
       `S8 gantry ROI x27.3..56.9% y13.2..31.3%: meanLum=${roiAudits.s8GantrySign.meanLum} (>=135), textContrast=${roiAudits.s8GantrySign.contrast}:1 (>=5.5:1)`,
+    );
+    roiAudits.s8LaneBanding = await measureRowBanding(path.join(SCREENSHOT_DIR, 'm16-aa-08-caopu-tunnel-scooter-detour-sign-1p.jpg'), 41.0, 59.0, 52.0, 68.0);
+    recordCheck(
+      checks,
+      'S8_LANE_ROI_NO_HORIZONTAL_BANDING',
+      roiAudits.s8LaneBanding.maxRowDelta <= 5.0 && roiAudits.s8LaneBanding.maxRowDelta4 <= 14.0,
+      `S8 lane ROI x41.0..59.0% y52.0..68.0%: maxRowDelta=${roiAudits.s8LaneBanding.maxRowDelta} (<=5.0), max4RowDelta=${roiAudits.s8LaneBanding.maxRowDelta4} (<=14.0), rowRange=${roiAudits.s8LaneBanding.rowRange}`,
+    );
+    roiAudits.s8PlaqueSliver = await measureRoi(path.join(SCREENSHOT_DIR, 'm16-aa-08-caopu-tunnel-scooter-detour-sign-1p.jpg'), 35.0, 55.5, 4.7, 6.2);
+    recordCheck(
+      checks,
+      'S8_NO_CUT_BLUE_PLAQUE_SLIVER',
+      roiAudits.s8PlaqueSliver.plaqueBluePct <= 1.0,
+      `S8 above-lintel plaque ROI x35.0..55.5% y4.7..6.2%: saturatedBluePct=${roiAudits.s8PlaqueSliver.plaqueBluePct}% (<=1.0%)`,
+    );
+    roiAudits.s8TunnelThroat = await measureRoi(path.join(SCREENSHOT_DIR, 'm16-aa-08-caopu-tunnel-scooter-detour-sign-1p.jpg'), 36.5, 53.0, 34.8, 50.5);
+    recordCheck(
+      checks,
+      'S8_TUNNEL_THROAT_DARK_SHADOW',
+      roiAudits.s8TunnelThroat.meanLum <= 48.0,
+      `S8 tunnel throat ROI x36.5..53.0% y34.8..50.5%: meanLum=${roiAudits.s8TunnelThroat.meanLum} (<=48 dark shadow/fog)`,
     );
 
     // -----------------------------------------------------------------------

@@ -1,13 +1,13 @@
 {
-  "verifiedAtIso": "2026-12-27T12:17:50.160Z",
+  "verifiedAtIso": "2026-12-28T00:16:51.743Z",
   "version": "3.1.0-dev",
   "glRenderer": "ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)",
   "angleBackend": "gl-egl",
   "bootTimings": {
-    "stage1ColdInPageMs": 1216.3,
-    "stage2ColdInPageMs": 2793.6,
-    "stage1WarmInPageMs": 1023.4,
-    "stage2WarmInPageMs": 2545.3
+    "stage1ColdInPageMs": 793.6,
+    "stage2ColdInPageMs": 2310.3,
+    "stage1WarmInPageMs": 720.1,
+    "stage2WarmInPageMs": 1741.8
   },
   "budgets": {
     "careerEstVramMB": 356.7,
@@ -130,8 +130,8 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": 0.0002217,
-        "dcMeanRight": 0.0002246,
+        "dcMeanLeft": 0.0002213,
+        "dcMeanRight": 0.0002256,
         "peakLinear": 0.18245,
         "rmsLinear": 0.096893,
         "rmsDbfs": -20.274,
@@ -153,9 +153,9 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": -0.0002534,
-        "dcMeanRight": -0.0002513,
-        "peakLinear": 0.4056,
+        "dcMeanLeft": -0.0002553,
+        "dcMeanRight": -0.0002509,
+        "peakLinear": 0.40562,
         "rmsLinear": 0.155621,
         "rmsDbfs": -16.159,
         "spectralCentroidHz": 1294.2,
@@ -176,8 +176,8 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": -0.0001924,
-        "dcMeanRight": -0.0001915,
+        "dcMeanLeft": -0.0001926,
+        "dcMeanRight": -0.0001912,
         "peakLinear": 0.18264,
         "rmsLinear": 0.092006,
         "rmsDbfs": -20.724,
@@ -199,9 +199,9 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": -0.0001774,
-        "dcMeanRight": -0.0001801,
-        "peakLinear": 0.4972,
+        "dcMeanLeft": -0.0001752,
+        "dcMeanRight": -0.0001796,
+        "peakLinear": 0.49719,
         "rmsLinear": 0.184509,
         "rmsDbfs": -14.68,
         "spectralCentroidHz": 186.6,
@@ -222,8 +222,8 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": 0.0000928,
-        "dcMeanRight": 0.0000836,
+        "dcMeanLeft": 0.0000919,
+        "dcMeanRight": 0.0000828,
         "peakLinear": 0.51669,
         "rmsLinear": 0.128043,
         "rmsDbfs": -17.853,
@@ -245,10 +245,10 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": 0.0002178,
-        "dcMeanRight": 0.000049,
-        "peakLinear": 0.49897,
-        "rmsLinear": 0.157176,
+        "dcMeanLeft": 0.0002177,
+        "dcMeanRight": 0.0000498,
+        "peakLinear": 0.49899,
+        "rmsLinear": 0.157175,
         "rmsDbfs": -16.072,
         "spectralCentroidHz": 144.2,
         "dieselFundamentalHz": 132.57,
@@ -268,9 +268,9 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": -0.0000153,
-        "dcMeanRight": -0.0000136,
-        "peakLinear": 0.4121,
+        "dcMeanLeft": -0.0000144,
+        "dcMeanRight": -0.0000137,
+        "peakLinear": 0.41209,
         "rmsLinear": 0.170109,
         "rmsDbfs": -15.385,
         "spectralCentroidHz": 1091.7,
@@ -291,9 +291,9 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": -0.0000229,
-        "dcMeanRight": -0.0000238,
-        "peakLinear": 0.1403,
+        "dcMeanLeft": -0.0000233,
+        "dcMeanRight": -0.0000243,
+        "peakLinear": 0.14031,
         "rmsLinear": 0.054083,
         "rmsDbfs": -25.339,
         "spectralCentroidHz": 952.8,
@@ -337,9 +337,9 @@
         "stereoFrames": 72000,
         "usedOfflineAudioContext": true,
         "nanCount": 0,
-        "dcMeanLeft": -0.0001821,
-        "dcMeanRight": -0.0001859,
-        "peakLinear": 0.47179,
+        "dcMeanLeft": -0.0001841,
+        "dcMeanRight": -0.0001887,
+        "peakLinear": 0.47181,
         "rmsLinear": 0.118061,
         "rmsDbfs": -18.558,
         "spectralCentroidHz": 1823.7,
@@ -446,13 +446,13 @@
       "mirror_rtt_L": {
         "name": "mirror_rtt_L",
         "draws": 24,
-        "darkPct": 0.29,
-        "meanLum": 78.8
+        "darkPct": 0.33,
+        "meanLum": 78.9
       },
       "mirror_rtt_R": {
         "name": "mirror_rtt_R",
         "draws": 24,
-        "darkPct": 0.21,
+        "darkPct": 0.28,
         "meanLum": 78.2
       }
     },
@@ -460,13 +460,13 @@
       "mirror_rtt_L": {
         "name": "mirror_rtt_L",
         "draws": 24,
-        "darkPct": 3.11,
-        "meanLum": 59.9
+        "darkPct": 3.12,
+        "meanLum": 60
       },
       "mirror_rtt_R": {
         "name": "mirror_rtt_R",
         "draws": 24,
-        "darkPct": 4.92,
+        "darkPct": 4.91,
         "meanLum": 60.2
       }
     },
@@ -475,19 +475,19 @@
         "name": "m4_leftMirrorRtt",
         "draws": 9,
         "darkPct": 1.36,
-        "meanLum": 83.2
+        "meanLum": 83.1
       },
       "m4_rightMirrorRtt": {
         "name": "m4_rightMirrorRtt",
         "draws": 9,
-        "darkPct": 0.88,
-        "meanLum": 75.7
+        "darkPct": 0.87,
+        "meanLum": 75.8
       },
       "m4_curbMirrorRtt": {
         "name": "m4_curbMirrorRtt",
         "draws": 9,
-        "darkPct": 2.21,
-        "meanLum": 65.2
+        "darkPct": 2.08,
+        "meanLum": 65.3
       }
     },
     "m16Still10NightDock": {
@@ -508,10 +508,10 @@
   "careerShotMetrics": [
     {
       "shot": "m16-aa-01-garage-fleet-selector-3p.jpg",
-      "kb": 937.3,
-      "draws": 768,
+      "kb": 947.8,
+      "draws": 752,
       "mats": 177,
-      "rawVramMB": 413.6,
+      "rawVramMB": 414.1,
       "estVramMB": 356.7,
       "regimeId": "PACIFIC_DAWN",
       "todHours": 6.2,
@@ -523,7 +523,7 @@
     },
     {
       "shot": "m16-aa-02-scooter-1p-qilou-alley-drop.jpg",
-      "kb": 1182.8,
+      "kb": 1182.5,
       "draws": 804,
       "mats": 190,
       "rawVramMB": 419.1,
@@ -551,7 +551,7 @@
     },
     {
       "shot": "m16-aa-03-scooter-topbox-doorstep-1p.jpg",
-      "kb": 833,
+      "kb": 821.5,
       "draws": 878,
       "mats": 196,
       "rawVramMB": 428,
@@ -566,7 +566,7 @@
     },
     {
       "shot": "m16-aa-04-tai9-rockfall-signal-hold-1p.jpg",
-      "kb": 587.5,
+      "kb": 587.2,
       "draws": 422,
       "mats": 191,
       "rawVramMB": 430.6,
@@ -581,7 +581,7 @@
     },
     {
       "shot": "m16-aa-05-rockfall-single-lane-pass-3p.jpg",
-      "kb": 678.1,
+      "kb": 678.3,
       "draws": 369,
       "mats": 191,
       "rawVramMB": 432.3,
@@ -596,8 +596,8 @@
     },
     {
       "shot": "m16-aa-06-jinlun-viaduct-crosswind-t2b-3p.jpg",
-      "kb": 656.5,
-      "draws": 583,
+      "kb": 655.1,
+      "draws": 595,
       "mats": 192,
       "rawVramMB": 432.2,
       "estVramMB": 356.7,
@@ -610,8 +610,8 @@
     },
     {
       "shot": "m16-aa-07-scooter-typhoon-countersteer-1p.jpg",
-      "kb": 511.8,
-      "draws": 680,
+      "kb": 513.5,
+      "draws": 692,
       "mats": 191,
       "rawVramMB": 432.4,
       "estVramMB": 356.7,
@@ -625,21 +625,21 @@
         "mirror_rtt_L": {
           "name": "mirror_rtt_L",
           "draws": 24,
-          "darkPct": 0.29,
-          "meanLum": 78.8
+          "darkPct": 0.33,
+          "meanLum": 78.9
         },
         "mirror_rtt_R": {
           "name": "mirror_rtt_R",
           "draws": 24,
-          "darkPct": 0.21,
+          "darkPct": 0.28,
           "meanLum": 78.2
         }
       }
     },
     {
       "shot": "m16-aa-08-caopu-tunnel-scooter-detour-sign-1p.jpg",
-      "kb": 612.1,
-      "draws": 776,
+      "kb": 584.8,
+      "draws": 764,
       "mats": 194,
       "rawVramMB": 434.3,
       "estVramMB": 356.7,
@@ -653,8 +653,8 @@
     },
     {
       "shot": "m16-aa-09-yuli-night-qilou-pbr-showcase-1p.jpg",
-      "kb": 768.3,
-      "draws": 734,
+      "kb": 755.1,
+      "draws": 748,
       "mats": 196,
       "rawVramMB": 445.4,
       "estVramMB": 356.7,
@@ -668,13 +668,13 @@
         "mirror_rtt_L": {
           "name": "mirror_rtt_L",
           "draws": 24,
-          "darkPct": 3.11,
-          "meanLum": 59.9
+          "darkPct": 3.12,
+          "meanLum": 60
         },
         "mirror_rtt_R": {
           "name": "mirror_rtt_R",
           "draws": 24,
-          "darkPct": 4.92,
+          "darkPct": 4.91,
           "meanLum": 60.2
         }
       }
@@ -683,7 +683,7 @@
   "crucibleShotMetrics": [
     {
       "shot": "m16-aa-10-night-depot-settlement-pbr-1p.jpg",
-      "kb": 332,
+      "kb": 331.5,
       "draws": 681,
       "mats": 155,
       "rawVramMB": 300.5,
@@ -697,19 +697,19 @@
           "name": "m4_leftMirrorRtt",
           "draws": 9,
           "darkPct": 1.36,
-          "meanLum": 83.2
+          "meanLum": 83.1
         },
         "m4_rightMirrorRtt": {
           "name": "m4_rightMirrorRtt",
           "draws": 9,
-          "darkPct": 0.88,
-          "meanLum": 75.7
+          "darkPct": 0.87,
+          "meanLum": 75.8
         },
         "m4_curbMirrorRtt": {
           "name": "m4_curbMirrorRtt",
           "draws": 9,
-          "darkPct": 2.21,
-          "meanLum": 65.2
+          "darkPct": 2.08,
+          "meanLum": 65.3
         }
       },
       "mirrorsM16": {
@@ -734,24 +734,86 @@
       "x1Pct": 59,
       "y0Pct": 16.5,
       "y1Pct": 29.8,
-      "meanLum": 161.6,
-      "p88Lum": 226.9,
-      "p08Lum": 50.6,
-      "bgRel": 0.7681,
-      "fgRel": 0.0328,
-      "contrast": 9.89
+      "meanLum": 164.2,
+      "stdLum": 71.9,
+      "darkPct": 23.17,
+      "plaqueBluePct": 0,
+      "p88Lum": 227.4,
+      "p08Lum": 53.9,
+      "bgRel": 0.7717,
+      "fgRel": 0.037,
+      "contrast": 9.45
+    },
+    "s1FasciaSubtitle": {
+      "x0Pct": 31.5,
+      "x1Pct": 53,
+      "y0Pct": 23.6,
+      "y1Pct": 27.8,
+      "meanLum": 205.7,
+      "stdLum": 38.6,
+      "darkPct": 0,
+      "plaqueBluePct": 0,
+      "p88Lum": 226.6,
+      "p08Lum": 124.1,
+      "bgRel": 0.766,
+      "fgRel": 0.2028,
+      "contrast": 3.23
     },
     "s8GantrySign": {
       "x0Pct": 27.3,
       "x1Pct": 56.9,
       "y0Pct": 13.2,
       "y1Pct": 31.3,
-      "meanLum": 146.8,
+      "meanLum": 146.7,
+      "stdLum": 74.7,
+      "darkPct": 32.58,
+      "plaqueBluePct": 0,
       "p88Lum": 224,
-      "p08Lum": 48.4,
+      "p08Lum": 48.2,
       "bgRel": 0.7455,
-      "fgRel": 0.03,
-      "contrast": 9.94
+      "fgRel": 0.0299,
+      "contrast": 9.96
+    },
+    "s8LaneBanding": {
+      "x0Pct": 41,
+      "x1Pct": 59,
+      "y0Pct": 52,
+      "y1Pct": 68,
+      "maxRowDelta": 3.76,
+      "maxRowDelta4": 9.81,
+      "minRowLum": 49.2,
+      "maxRowLum": 149.4,
+      "rowRange": 100.2
+    },
+    "s8PlaqueSliver": {
+      "x0Pct": 35,
+      "x1Pct": 55.5,
+      "y0Pct": 4.7,
+      "y1Pct": 6.2,
+      "meanLum": 35.8,
+      "stdLum": 8,
+      "darkPct": 100,
+      "plaqueBluePct": 0,
+      "p88Lum": 46.9,
+      "p08Lum": 27.9,
+      "bgRel": 0.0283,
+      "fgRel": 0.0115,
+      "contrast": 1.27
+    },
+    "s8TunnelThroat": {
+      "x0Pct": 36.5,
+      "x1Pct": 53,
+      "y0Pct": 34.8,
+      "y1Pct": 50.5,
+      "meanLum": 35.4,
+      "stdLum": 57.9,
+      "darkPct": 88.86,
+      "plaqueBluePct": 0,
+      "p88Lum": 73.5,
+      "p08Lum": 0,
+      "bgRel": 0.068,
+      "fgRel": 0,
+      "contrast": 2.36
     }
   },
   "stillDimensionAudit": [
@@ -759,61 +821,61 @@
       "shot": "m16-aa-01-garage-fleet-selector-3p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 937.3
+      "kb": 947.8
     },
     {
       "shot": "m16-aa-02-scooter-1p-qilou-alley-drop.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 1182.8
+      "kb": 1182.5
     },
     {
       "shot": "m16-aa-03-scooter-topbox-doorstep-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 833
+      "kb": 821.5
     },
     {
       "shot": "m16-aa-04-tai9-rockfall-signal-hold-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 587.5
+      "kb": 587.2
     },
     {
       "shot": "m16-aa-05-rockfall-single-lane-pass-3p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 678.1
+      "kb": 678.3
     },
     {
       "shot": "m16-aa-06-jinlun-viaduct-crosswind-t2b-3p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 656.5
+      "kb": 655.1
     },
     {
       "shot": "m16-aa-07-scooter-typhoon-countersteer-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 511.8
+      "kb": 513.5
     },
     {
       "shot": "m16-aa-08-caopu-tunnel-scooter-detour-sign-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 612.1
+      "kb": 584.8
     },
     {
       "shot": "m16-aa-09-yuli-night-qilou-pbr-showcase-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 768.3
+      "kb": 755.1
     },
     {
       "shot": "m16-aa-10-night-depot-settlement-pbr-1p.jpg",
       "width": 2560,
       "height": 1440,
-      "kb": 332
+      "kb": 331.5
     }
   ],
   "externalCdnViolations": [],
@@ -859,7 +921,7 @@
     {
       "gateId": "PG-01_M16_COLD_BOOT",
       "passed": true,
-      "detail": "stage1Cold=1216.3ms, stage2Cold=2793.6ms (<=3200ms) | stage1Warm=1023.4ms, stage2Warm=2545.3ms | gpu=ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)"
+      "detail": "stage1Cold=793.6ms, stage2Cold=2310.3ms (<=3200ms) | stage1Warm=720.1ms, stage2Warm=1741.8ms | gpu=ANGLE (NVIDIA Corporation, NVIDIA GB10/PCIe, OpenGL ES 3.2)"
     },
     {
       "gateId": "G0_HEAVY_COE_ZERO",
@@ -929,22 +991,42 @@
     {
       "gateId": "S1_GARAGE_FASCIA_ROI_CONTRAST",
       "passed": true,
-      "detail": "S1 fascia ROI x25.1..59.0% y16.5..29.8%: meanLum=161.6 (>=110), textContrast=9.89:1 (>=6.0:1)"
+      "detail": "S1 fascia ROI x25.1..59.0% y16.5..29.8%: meanLum=164.2 (>=110), textContrast=9.45:1 (>=6.0:1)"
+    },
+    {
+      "gateId": "S1_GARAGE_FASCIA_SUBTITLE_UNIFORMITY",
+      "passed": true,
+      "detail": "S1 fascia subtitle ROI x31.5..53.0% y23.6..27.8%: darkFoliagePct=0% (<=0.8%), stdLum=38.6 (<=43.0)"
     },
     {
       "gateId": "S8_GANTRY_SIGN_ROI_LUMINANCE_CONTRAST",
       "passed": true,
-      "detail": "S8 gantry ROI x27.3..56.9% y13.2..31.3%: meanLum=146.8 (>=135), textContrast=9.94:1 (>=5.5:1)"
+      "detail": "S8 gantry ROI x27.3..56.9% y13.2..31.3%: meanLum=146.7 (>=135), textContrast=9.96:1 (>=5.5:1)"
+    },
+    {
+      "gateId": "S8_LANE_ROI_NO_HORIZONTAL_BANDING",
+      "passed": true,
+      "detail": "S8 lane ROI x41.0..59.0% y52.0..68.0%: maxRowDelta=3.76 (<=5.0), max4RowDelta=9.81 (<=14.0), rowRange=100.2"
+    },
+    {
+      "gateId": "S8_NO_CUT_BLUE_PLAQUE_SLIVER",
+      "passed": true,
+      "detail": "S8 above-lintel plaque ROI x35.0..55.5% y4.7..6.2%: saturatedBluePct=0% (<=1.0%)"
+    },
+    {
+      "gateId": "S8_TUNNEL_THROAT_DARK_SHADOW",
+      "passed": true,
+      "detail": "S8 tunnel throat ROI x36.5..53.0% y34.8..50.5%: meanLum=35.4 (<=48 dark shadow/fog)"
     },
     {
       "gateId": "M16_DUAL_RTT_MIRRORS_DAY_ALLEY_NIGHT",
       "passed": true,
-      "detail": "day2(L=0%,R=0%) | typhoon7(L=0.29%,R=0.21%) | night9(L=3.11%,R=4.92%) (<35%)"
+      "detail": "day2(L=0%,R=0%) | typhoon7(L=0.33%,R=0.28%) | night9(L=3.12%,R=4.91%) (<35%)"
     },
     {
       "gateId": "M16_10_NIGHT_DEPOT_RTT_AND_SETTLEMENT",
       "passed": true,
-      "detail": "reverseAlert=true, workLamps=true, settlementStill=10, m16Still=10 | m4 L=1.36%, R=0.88%, Curb=2.21% (<35%) | m16 L=0%, R=0%"
+      "detail": "reverseAlert=true, workLamps=true, settlementStill=10, m16Still=10 | m4 L=1.36%, R=0.87%, Curb=2.08% (<35%) | m16 L=0%, R=0%"
     },
     {
       "gateId": "G1_M16_RUNTIME_BUDGETS",

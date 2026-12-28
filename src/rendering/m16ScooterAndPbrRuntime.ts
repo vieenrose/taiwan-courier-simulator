@@ -404,6 +404,11 @@ export class M16ScooterAndPbrRuntime {
   private mirrorObsAttached = false;
   private stageStillId: number | null = null;
   private ambientCullRestore: { mesh: Mesh; index: number; matrix: Matrix }[] = [];
+  private ambientDisabledRestore: Mesh[] = [];
+  private ambientMatRestore: { mesh: Mesh; material: Material | null }[] = [];
+  private ambientCullKeys = new Set<string>();
+  private s1FoliageCullObserver: { remove(): void } | null = null;
+  private foliageGeomBoundsCache = new Map<number, { min: Vector3; max: Vector3 }>();
   private harborWaterBase: Record<string, unknown> | null = null;
   private roadMatBase: Record<string, unknown> | null = null;
   private fogDensityBase: number | null = null;
@@ -657,19 +662,189 @@ export class M16ScooterAndPbrRuntime {
   }
 
   private restoreAmbientCulls(): void {
-    if (this.ambientCullRestore.length === 0) return;
-    const touched = new Set<Mesh>();
-    for (const item of this.ambientCullRestore) {
-      if (item.mesh && !(item.mesh as unknown as { isDisposed?: () => boolean }).isDisposed?.()) {
-        item.mesh.thinInstanceSetMatrixAt(item.index, item.matrix, false);
-        touched.add(item.mesh);
+    this.s1FoliageCullObserver?.remove();
+    this.s1FoliageCullObserver = null;
+    if (this.ambientCullRestore.length > 0) {
+      const touched = new Set<Mesh>();
+      for (const item of this.ambientCullRestore) {
+        if (item.mesh && !(item.mesh as unknown as { isDisposed?: () => boolean }).isDisposed?.()) {
+          item.mesh.thinInstanceSetMatrixAt(item.index, item.matrix, false);
+          touched.add(item.mesh);
+        }
+      }
+      for (const mesh of touched) {
+        const mats = mesh.thinInstanceGetWorldMatrices();
+        if (mats && mats.length > 0) {
+          const flat = new Float32Array(mats.length * 16);
+          for (let i = 0; i < mats.length; i += 1) mats[i]!.copyToArray(flat, i * 16);
+          mesh.thinInstanceSetBuffer("matrix", flat, 16, true);
+        }
+        mesh.thinInstanceRefreshBoundingInfo(false);
       }
     }
-    for (const mesh of touched) {
-      mesh.thinInstanceBufferUpdated("matrix");
-      mesh.thinInstanceRefreshBoundingInfo(false);
+    for (const m of this.ambientDisabledRestore) {
+      if (m && !(m as unknown as { isDisposed?: () => boolean }).isDisposed?.()) {
+        m.setEnabled(true);
+        m.isVisible = true;
+      }
+    }
+    for (const item of this.ambientMatRestore) {
+      if (item.mesh && !(item.mesh as unknown as { isDisposed?: () => boolean }).isDisposed?.()) {
+        item.mesh.material = item.material;
+      }
     }
     this.ambientCullRestore = [];
+    this.ambientDisabledRestore = [];
+    this.ambientMatRestore = [];
+    this.ambientCullKeys.clear();
+  }
+
+  /** Local-space geometry AABB for a thin-instance foliage master mesh (positions only). */
+  private getFoliageGeometryBounds(m: Mesh): { min: Vector3; max: Vector3 } | null {
+    const cached = this.foliageGeomBoundsCache.get(m.uniqueId);
+    if (cached) return cached;
+    const pos = m.getVerticesData("position");
+    if (!pos || pos.length < 3) return null;
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = pos[i]!;
+      const y = pos[i + 1]!;
+      const z = pos[i + 2]!;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+    }
+    const bounds = { min: new Vector3(minX, minY, minZ), max: new Vector3(maxX, maxY, maxZ) };
+    this.foliageGeomBoundsCache.set(m.uniqueId, bounds);
+    return bounds;
+  }
+
+  private disableAmbientMeshRestorable(m: Mesh): void {
+    if (!m.isEnabled()) return;
+    const key = `mesh:${m.uniqueId}`;
+    if (this.ambientCullKeys.has(key)) return;
+    this.ambientCullKeys.add(key);
+    this.ambientDisabledRestore.push(m);
+    m.setEnabled(false);
+  }
+
+  /**
+   * S1 P0-A: cull ambient tree/palm meshes and thin-instance matrices intersecting the garage lot AABB
+   * expanded +4.0 m behind the rear 鐵皮屋 wall and +4.0 m beyond the side perimeter walls.
+   */
+  private cullAmbientFoliageInGarageBox(anchor: { x: number; y: number; z: number; yaw: number }): void {
+    const ca = Math.cos(anchor.yaw);
+    const sa = Math.sin(anchor.yaw);
+    const xMin = -17.05, xMax = 17.05;
+    // +4.0 m behind the rear wall plus the full canopy/trunk depth of the tall palms rooted just behind it
+    // (otherwise their crowns/trunks still peek over the roofline and slice the fascia sign).
+    const zMin = -19.5, zMax = 15.0;
+    const yMin = -2.0, yMax = 22.0;
+    const toLocal = (wx: number, wy: number, wz: number): Vector3 => {
+      const dx = wx - anchor.x;
+      const dz = wz - anchor.z;
+      return new Vector3(dx * ca - dz * sa, wy - anchor.y, dx * sa + dz * ca);
+    };
+    const corners: Vector3[] = [
+      new Vector3(), new Vector3(), new Vector3(), new Vector3(),
+      new Vector3(), new Vector3(), new Vector3(), new Vector3(),
+    ];
+    const testBounds = (minP: Vector3, maxP: Vector3): boolean => {
+      let lx0 = Infinity, ly0 = Infinity, lz0 = Infinity;
+      let lx1 = -Infinity, ly1 = -Infinity, lz1 = -Infinity;
+      for (const c of corners) {
+        const p = toLocal(c.x, c.y, c.z);
+        if (p.x < lx0) lx0 = p.x;
+        if (p.y < ly0) ly0 = p.y;
+        if (p.z < lz0) lz0 = p.z;
+        if (p.x > lx1) lx1 = p.x;
+        if (p.y > ly1) ly1 = p.y;
+        if (p.z > lz1) lz1 = p.z;
+      }
+      return lx1 >= xMin && lx0 <= xMax && ly1 >= yMin && ly0 <= yMax && lz1 >= zMin && lz0 <= zMax;
+    };
+    const fillCorners = (minP: Vector3, maxP: Vector3): void => {
+      corners[0].set(minP.x, minP.y, minP.z);
+      corners[1].set(maxP.x, minP.y, minP.z);
+      corners[2].set(minP.x, maxP.y, minP.z);
+      corners[3].set(maxP.x, maxP.y, minP.z);
+      corners[4].set(minP.x, minP.y, maxP.z);
+      corners[5].set(maxP.x, minP.y, maxP.z);
+      corners[6].set(minP.x, maxP.y, maxP.z);
+      corners[7].set(maxP.x, maxP.y, maxP.z);
+    };
+    const isFoliageMesh = (m: Mesh): boolean => {
+      const name = m.name;
+      const mat = m.material?.name ?? "";
+      if (/^m16(?!sc_)/i.test(name)) return false;
+      return /foliage|banyan|palm|tree|canopy|scrub|grassTuft/i.test(name) || /foliageBark|foliageAlpha/i.test(mat);
+    };
+    for (const m of this.scene.meshes) {
+      if (!(m instanceof Mesh) || !m.isEnabled() || !m.isVisible || m.thinInstanceCount < 0) continue;
+      if (!isFoliageMesh(m)) continue;
+      const geom = this.getFoliageGeometryBounds(m);
+      if (!geom) continue;
+      if (m.thinInstanceCount > 0) {
+        const mats = m.thinInstanceGetWorldMatrices();
+        if (!mats || mats.length === 0) continue;
+        const parentWorld = m.computeWorldMatrix(true);
+        let touched = false;
+        for (let i = 0; i < mats.length; i += 1) {
+          const key = `thin:${m.uniqueId}:${i}`;
+          const t = mats[i]!;
+          const wt = t.multiply(parentWorld);
+          fillCorners(geom.min, geom.max);
+          for (const c of corners) Vector3.TransformCoordinatesToRef(c, wt, c);
+          if (testBounds(geom.min, geom.max)) {
+            if (!this.ambientCullKeys.has(key)) {
+              this.ambientCullKeys.add(key);
+              this.ambientCullRestore.push({ mesh: m, index: i, matrix: t.clone() });
+            }
+            if (Math.abs(t.m[0]!) > 1e-4 || Math.abs(t.m[5]!) > 1e-4) {
+              m.thinInstanceSetMatrixAt(i, Matrix.Scaling(0.00001, 0.00001, 0.00001), false);
+              touched = true;
+            }
+          }
+        }
+        if (touched) {
+          // GlbAssetLibrary mounts thin buffers as static GPU buffers; flatten the updated CPU
+          // matrices back through thinInstanceSetBuffer so the cull actually reaches the GPU.
+          const updated = m.thinInstanceGetWorldMatrices();
+          if (updated && updated.length > 0) {
+            const flat = new Float32Array(updated.length * 16);
+            for (let j = 0; j < updated.length; j += 1) updated[j]!.copyToArray(flat, j * 16);
+            m.thinInstanceSetBuffer("matrix", flat, 16, true);
+          }
+          m.thinInstanceRefreshBoundingInfo(false);
+        }
+      } else {
+        const key = `mesh:${m.uniqueId}`;
+        const saved = corners.map((c) => c.clone());
+        corners[0].set(geom.min.x, geom.min.y, geom.min.z);
+        corners[1].set(geom.max.x, geom.min.y, geom.min.z);
+        corners[2].set(geom.min.x, geom.max.y, geom.min.z);
+        corners[3].set(geom.max.x, geom.max.y, geom.min.z);
+        corners[4].set(geom.min.x, geom.min.y, geom.max.z);
+        corners[5].set(geom.max.x, geom.min.y, geom.max.z);
+        corners[6].set(geom.min.x, geom.max.y, geom.max.z);
+        corners[7].set(geom.max.x, geom.max.y, geom.max.z);
+        const world = m.computeWorldMatrix(true);
+        for (const c of corners) Vector3.TransformCoordinatesToRef(c, world, c);
+        const hit = testBounds(geom.min, geom.max);
+        for (let k = 0; k < 8; k += 1) corners[k].copyFrom(saved[k]!);
+        if (hit) {
+          if (this.ambientCullKeys.has(key)) {
+            if (m.isEnabled()) m.setEnabled(false);
+          } else {
+            this.disableAmbientMeshRestorable(m);
+          }
+        }
+      }
+    }
   }
 
   private cullThinInstancesInBox(nameRe: RegExp, cx: number, cz: number, halfX: number, halfZ: number): number {
@@ -2251,7 +2426,7 @@ void main() {
   // -------------------------------------------------------------------------
   // Garage Siding Stage (still 1)
   // -------------------------------------------------------------------------
-  private buildGaragePbrSiding(anchor: { x: number; y: number; z: number; yaw: number }): void {
+  private async buildGaragePbrSiding(anchor: { x: number; y: number; z: number; yaw: number }): Promise<void> {
     const stageRoot = this.ensureM16LazyStageRoot();
     const root = new TransformNode("m16_garagePbrSidingRoot", this.scene);
     root.parent = stageRoot;
@@ -2371,11 +2546,13 @@ void main() {
       // bay codes read upright in the S1 frame while keeping T2B..T0 aligned with their bays.
       ctx.translate(w, 0);
       ctx.scale(-1, 1);
+      // Uniform 4.0 m bay spacing: centers local x = 5.4 / 1.4 / -2.6 / -6.6 (u = (11.6 - x) / 24).
+      // Cell quad width = 252/2048*24 = 2.953 m, leaving a uniform 1.047 m clear gap between every bay.
       const cells: Array<[string, number]> = [
-        ["T2B", 0.258],
-        ["T2A", 0.429],
-        ["T1", 0.592],
-        ["T0", 0.717],
+        ["T2B", 0.2583],
+        ["T2A", 0.425],
+        ["T1", 0.5917],
+        ["T0", 0.7583],
       ];
       for (const [label, u] of cells) {
         const cx = u * w;
@@ -2435,16 +2612,63 @@ void main() {
       19.0,
       13.0,
     );
-    // Yaw the T1 blue flatbed pickup ~28 deg so its flatbed rear deck is clearly visible instead of dead-on.
+    // Yaw the legacy T1 van ~28 deg + 180 deg so even the fallback shell faces outward forward-left 3/4.
     const t1Root =
       (this.scene.getTransformNodeByName("wp3_lineup_t1___root__") as TransformNode | null) ??
       (this.scene.getMeshByName("wp3_lineup_t1___root__") as TransformNode | null);
     if (t1Root) {
       t1Root.rotationQuaternion = null;
-      t1Root.rotation.y -= 28 * DEG_TO_RAD;
+      t1Root.rotation.y = -28 * DEG_TO_RAD + Math.PI;
       t1Root.computeWorldMatrix(true);
       for (const cm of t1Root.getChildMeshes(false)) cm.computeWorldMatrix(true);
     }
+    // Replace the enclosed 山貓宅急送 microvan with the real playable T1 blue 發財車 flatbed mesh
+    // (already resident in the scene asset library -> zero new materials; shared singleton textures).
+    {
+      for (const m of this.scene.meshes) {
+        if (/^wp3_lineup_t1/i.test(m.name) && m.isEnabled()) {
+          m.setEnabled(false);
+        }
+      }
+      const flatbedHolder = new TransformNode("m16GarageT1FlatbedRoot", this.scene);
+      flatbedHolder.parent = root;
+      flatbedHolder.position.set(-2.6, 0.0, 0.0);
+      flatbedHolder.rotation.set(0, 0.61, 0);
+      try {
+        const h = await this.glb.instantiate("assets/m13/m13_fleet_t1_blue_pickup.glb", {
+          namePrefix: "m16GarageT1Flatbed",
+          parent: flatbedHolder,
+          castShadows: true,
+          receiveShadows: true,
+          environmentIntensity: 1.15,
+        });
+        const lod0 = findNodeBySuffix(h.root, "LOD0");
+        const lod1 = findNodeBySuffix(h.root, "LOD1");
+        const lod2 = findNodeBySuffix(h.root, "LOD2");
+        lod0?.setEnabled(true);
+        lod1?.setEnabled(false);
+        lod2?.setEnabled(false);
+        for (const m of h.meshes) {
+          if (/_LOD1_|_LOD2_/i.test(m.name)) m.setEnabled(false);
+        }
+        h.root.computeWorldMatrix(true);
+        for (const m of h.meshes) m.computeWorldMatrix(true);
+      } catch (err) {
+        console.warn("[M16.4] Failed to mount T1 flatbed lineup mesh:", String(err));
+      }
+    }
+    // M16.4 P0-A: strip ambient trees/palms intersecting the expanded garage lot AABB (+4.0 m
+    // behind the rear wall and beyond the right/left 鐵皮屋 perimeter), including async-mounted m11 craft.
+    this.cullAmbientFoliageInGarageBox(anchor);
+    this.s1FoliageCullObserver?.remove();
+    this.s1FoliageCullObserver = this.scene.onBeforeRenderObservable.add(() => {
+      if (this.stageStillId !== 1) {
+        this.s1FoliageCullObserver?.remove();
+        this.s1FoliageCullObserver = null;
+        return;
+      }
+      this.cullAmbientFoliageInGarageBox(anchor);
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -2460,7 +2684,7 @@ void main() {
     else holder.parent = stageRoot;
     const group = new TransformNode("m16_handheldScanner", this.scene);
     group.parent = holder;
-    group.position.set(0.185, 1.475, 0.575);
+    group.position.set(0.235, 1.475, 0.575); // M16.4 P2: +5% screen-right so the card clears the 92 deg foil lid
     group.rotation.set(0.22, 0.34, 0.02);
 
     const rubberMat = this.getOrCreateSharedPbr("m16_scooterDarkTrimMat", "#15181D", 0.86, 0.06);
@@ -2796,16 +3020,18 @@ void main() {
     if (stillId === 1) {
       // Dawn Career Garage against 鐵皮屋 PBR siding
       const anc = opts.anchor ?? { x: 0, y: 0, z: 0, yaw: 0 };
-      this.buildGaragePbrSiding(anc);
+      await this.buildGaragePbrSiding(anc);
       // Show playable 125cc scooter parked at lineup front-left
       const fx = Math.sin(anc.yaw);
       const fz = Math.cos(anc.yaw);
       const rx = Math.cos(anc.yaw);
       const rz = -Math.sin(anc.yaw);
       this.stageScooter({
-        x: anc.x - rx * 3.1 + fx * 5.4,
+        // M16.4 P0-B: parked deep in the repainted T0 bay, behind the T0 label band so the
+        // painted T0/T1 quads read 100% unobstructed.
+        x: anc.x - rx * 6.6 + fx * 0.8,
         y: anc.y - 0.33,
-        z: anc.z - rz * 3.1 + fz * 5.4,
+        z: anc.z - rz * 6.6 + fz * 0.8,
         yawRad: anc.yaw + 0.62, // ~35 deg forward-3/4 matching the T1/T2A/T2B bay angles
         leanDeg: -6.5,
         forkSteerDeg: -8,
@@ -3125,6 +3351,10 @@ void main() {
     for (let i = 0; i < pts.length - 1; i += 1) {
       const [x0, y0, z0] = pts[i]!;
       const [x1, y1, z1] = pts[i + 1]!;
+      // M16.4 P0-C: the final two switchback segments curled back across the tunnel corridor and
+      // placed a flat pier/deck slab across the bore mouth (read as a grey bore-plug wall). Keep the
+      // switchback on the left mountainside only.
+      if (Math.abs((x0 + x1) * 0.5) < 7.0 && (z0 + z1) * 0.5 < 8.0) continue;
       const dx = x1 - x0;
       const dz = z1 - z0;
       const len = Math.hypot(dx, dz) + 1.8;
@@ -3295,20 +3525,65 @@ void main() {
       drum.receiveShadows = true;
       drum.parent = root;
     }
-    // M16.3 P0-4: shadow-free road surface overlay masks the harsh horizontal overpass shadow band and
-    // the diagonal wall-shadow crease across the S8 cowl view while keeping the lane markings above it.
+    // M16.3/M16.4 P0-C: shadow-free road surface overlay masks the overpass shadow band and the
+    // diagonal wall-shadow crease; extended longitudinally +35 m deeper into the bore (to z = -41.5)
+    // so no horizontal termination edge crosses the y 45..75% lane / windscreen ROI.
     const roadDeckRef = this.scene.getMeshByName("m11_cp_roadDeck");
     if (roadDeckRef) {
+      // Force world-matrix refresh: m11 zone nodes can be positioned after mount, leaving cached
+      // maximumWorld.y at local-space height (previously put the overlay ~195 m underground).
+      roadDeckRef.computeWorldMatrix(true);
+      roadDeckRef.refreshBoundingInfo({});
       const rdTop = roadDeckRef.getBoundingInfo().boundingBox.maximumWorld.y;
-      const overlayLocalY = rdTop - anchor.y + 0.006;
+      const overlayLocalY = rdTop - anchor.y + 0.012;
       const apronMat = this.pbr.get("pbrV2_asphaltApron");
-      const overlay = MeshBuilder.CreateGround("m16CaopuApproachRoadOverlay", { width: 12.9, height: 58, subdivisions: 1 }, this.scene);
-      overlay.position.set(0, overlayLocalY, 22.5);
+      const overlay = MeshBuilder.CreateGround("m16CaopuApproachRoadOverlay", { width: 12.9, height: 93, subdivisions: 1 }, this.scene);
+      overlay.position.set(0, overlayLocalY, 5.0);
       overlay.material = apronMat ?? concrete ?? steel;
       overlay.receiveShadows = false;
       overlay.parent = root;
       overlay.isPickable = false;
     }
+    // M16.4 P0-C: hide the redundant headwall blue plaque sliced by the concrete portal hood so no
+    // cut "草埔森永隧道" sliver peeks above the lintel.
+    for (const m of this.scene.meshes) {
+      if (/^m11_cp_signLintel(_frame)?$/i.test(m.name)) this.disableAmbientMeshRestorable(m as Mesh);
+    }
+    // Dark tunnel-throat shadow panel seated just inside the bore mouth (existing unlit vertex-colour
+    // material -> zero new materials) with a subtle top-to-bottom shadow/fog gradient.
+    const throatMat = this.scene.getMaterialByName("m_sharedVertexColorPropMat") as Material | null;
+    if (throatMat) {
+      const throat = MeshBuilder.CreatePlane("m16CaopuTunnelThroatShadow", { width: 12.9, height: 6.95, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+      throat.position.set(0, 3.62, -1.2);
+      throat.rotation.y = 0;
+      const pos = throat.getVerticesData("position")!;
+      const cols = new Float32Array((pos.length / 3) * 4);
+      for (let i = 0; i < pos.length; i += 3) {
+        const t = Math.max(0, Math.min(1, (pos[i + 1]! + 3.475) / 6.95));
+        const k = 1 - t;
+        cols[(i / 3) * 4 + 0] = 0.004 + 0.014 * k;
+        cols[(i / 3) * 4 + 1] = 0.005 + 0.018 * k;
+        cols[(i / 3) * 4 + 2] = 0.007 + 0.024 * k;
+        cols[(i / 3) * 4 + 3] = 1;
+      }
+      throat.setVerticesData("color", cols);
+      throat.hasVertexAlpha = false;
+      throat.material = throatMat;
+      throat.receiveShadows = false;
+      throat.isPickable = false;
+      throat.parent = root;
+    }
+    this.s1FoliageCullObserver?.remove();
+    this.s1FoliageCullObserver = this.scene.onBeforeRenderObservable.add(() => {
+      if (this.stageStillId !== 8) {
+        this.s1FoliageCullObserver?.remove();
+        this.s1FoliageCullObserver = null;
+        return;
+      }
+      for (const m of this.scene.meshes) {
+        if (/^m11_cp_signLintel(_frame)?$/i.test(m.name) && m.isEnabled()) this.disableAmbientMeshRestorable(m as Mesh);
+      }
+    });
   }
 
   stageOnFootFirstPerson(
