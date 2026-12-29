@@ -1,17 +1,17 @@
 {
   "schemaVersion": "m18.aa-telemetry.v1",
   "milestone": "M18 (v3.3-dev)",
-  "generatedAt": "2026-12-29T12:26:55.600Z",
+  "generatedAt": "2026-12-29T13:53:49.803Z",
   "angleBackend": "gl-egl",
   "passed": 20,
   "totalChecks": 20,
-  "stage2ColdInPageMs": 2346.8,
+  "stage2ColdInPageMs": 2454.3,
   "zeroGcProbe": {
     "heapGrowthMB": 0,
     "nanCount": 0
   },
   "budgets": {
-    "maxDraws": 684,
+    "maxDraws": 918,
     "maxMats": 181,
     "maxCareerEstVramMb": 348.95,
     "maxUnifiedPlates": 4,
@@ -46,7 +46,7 @@
     {
       "id": "PERF_STAGE2_COLD_BOOT",
       "pass": true,
-      "detail": "stage2ColdMs=2346.8ms / 3200ms"
+      "detail": "stage2ColdMs=2454.3ms / 3200ms"
     },
     {
       "id": "SIM_18_01",
@@ -96,7 +96,7 @@
     {
       "id": "BUDGET_DRAWS_1100",
       "pass": true,
-      "detail": "maxDraws=684 / 1100"
+      "detail": "maxDraws=918 / 1100"
     },
     {
       "id": "BUDGET_UNIFIED_RESIDENCY",
@@ -106,12 +106,12 @@
     {
       "id": "M18_DUAL_RTT_MIRRORS_1P",
       "pass": true,
-      "detail": "S4 L=0% R=0% | S6 L=0.01% R=0% (<35%)"
+      "detail": "S4 L=0% R=0% | S6 L=0% R=0% (<35%)"
     },
     {
       "id": "M18_LIGHTING_EXPOSURE_FLOOR",
       "pass": true,
-      "detail": "S2 bright=0.135% (<1.0%) | S4 lum=55.64 dark=20.754% | S6 lum=48.84 dark=11.429% | S7 lum=43.62 dark=12.322% | S8 lum=45.27 dark=14.783%"
+      "detail": "S2 bright=0.134% (<1.0%) | S4 lum=55.69 dark=20.709% | S6 lum=54.36 dark=7.66% | S7 lum=57.22 dark=10.63% | S8 lum=60.02 dark=14.585%"
     },
     {
       "id": "RUNTIME_ERRORS_ZERO",
@@ -124,110 +124,110 @@
       "stillId": 1,
       "filename": "m18-aa-01-fugang-ferry-ramp-cutoff-t2b-3p.jpg",
       "zone": "FUGANG_FERRY_PIER",
-      "draws": 405,
-      "mats": 173,
-      "careerEstVramMb": 345.45,
+      "draws": 423,
+      "mats": 179,
+      "careerEstVramMb": 347.2,
       "m18ResidentPlates": 2,
-      "unifiedResidentPlates": 3,
+      "unifiedResidentPlates": 4,
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1010014,
-      "meanLum": 99.76,
-      "stdLum": 47.87,
+      "bytes": 1002796,
+      "meanLum": 100.04,
+      "stdLum": 46.57,
       "brightPct": 0.163,
-      "darkPct": 0.553
+      "darkPct": 0.386
     },
     {
       "stillId": 2,
       "filename": "m18-aa-02-fugang-weighbridge-saltwrap-1p.jpg",
       "zone": "FUGANG_FERRY_PIER",
-      "draws": 368,
-      "mats": 173,
-      "careerEstVramMb": 345.45,
+      "draws": 386,
+      "mats": 179,
+      "careerEstVramMb": 347.2,
       "m18ResidentPlates": 2,
-      "unifiedResidentPlates": 3,
+      "unifiedResidentPlates": 4,
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 940849,
-      "meanLum": 65.04,
-      "stdLum": 48.4,
-      "brightPct": 0.135,
-      "darkPct": 3.87
+      "bytes": 935051,
+      "meanLum": 65.61,
+      "stdLum": 47.48,
+      "brightPct": 0.134,
+      "darkPct": 3.182
     },
     {
       "stillId": 3,
       "filename": "m18-aa-03-tra-crossing-boom-yellowbox-t2a-3p.jpg",
       "zone": "TRA_RAIL_CROSSING",
       "draws": 649,
-      "mats": 173,
-      "careerEstVramMb": 345.45,
+      "mats": 179,
+      "careerEstVramMb": 347.2,
       "m18ResidentPlates": 2,
-      "unifiedResidentPlates": 3,
+      "unifiedResidentPlates": 4,
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 601390,
-      "meanLum": 67.3,
-      "stdLum": 47.99,
+      "bytes": 799381,
+      "meanLum": 70.81,
+      "stdLum": 47.07,
       "brightPct": 0.121,
-      "darkPct": 6.15
+      "darkPct": 7.709
     },
     {
       "stillId": 4,
       "filename": "m18-aa-04-tra-station-express-handoff-1p.jpg",
       "zone": "TRA_RAIL_CROSSING",
-      "draws": 616,
-      "mats": 173,
-      "careerEstVramMb": 345.45,
+      "draws": 605,
+      "mats": 180,
+      "careerEstVramMb": 347.2,
       "m18ResidentPlates": 2,
-      "unifiedResidentPlates": 3,
+      "unifiedResidentPlates": 4,
       "mirrors": {
         "m4_leftMirrorRtt": {
           "name": "m4_leftMirrorRtt",
           "draws": 42,
           "darkPct": 0,
-          "meanLum": 101
+          "meanLum": 105.4
         },
         "m4_rightMirrorRtt": {
           "name": "m4_rightMirrorRtt",
           "draws": 42,
           "darkPct": 0,
-          "meanLum": 102.3
+          "meanLum": 106.7
         }
       },
       "width": 2560,
       "height": 1440,
-      "bytes": 685833,
-      "meanLum": 55.64,
-      "stdLum": 57.39,
-      "brightPct": 0.095,
-      "darkPct": 20.754
+      "bytes": 683855,
+      "meanLum": 55.69,
+      "stdLum": 57.04,
+      "brightPct": 0.096,
+      "darkPct": 20.709
     },
     {
       "stillId": 5,
       "filename": "m18-aa-05-zhiben-hotspring-steam-switchback-t2a-3p.jpg",
       "zone": "HOTSPRING_HILLTOWN",
-      "draws": 637,
-      "mats": 173,
-      "careerEstVramMb": 345.45,
+      "draws": 653,
+      "mats": 179,
+      "careerEstVramMb": 347.2,
       "m18ResidentPlates": 2,
-      "unifiedResidentPlates": 3,
+      "unifiedResidentPlates": 4,
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 827235,
-      "meanLum": 51.42,
-      "stdLum": 39.92,
-      "brightPct": 0.087,
-      "darkPct": 3.28
+      "bytes": 845156,
+      "meanLum": 51.49,
+      "stdLum": 40.63,
+      "brightPct": 0.086,
+      "darkPct": 3.075
     },
     {
       "stillId": 6,
       "filename": "m18-aa-06-hotspring-inn-scooter-shuttle-1p.jpg",
       "zone": "HOTSPRING_HILLTOWN",
-      "draws": 684,
+      "draws": 672,
       "mats": 179,
       "careerEstVramMb": 348.95,
       "m18ResidentPlates": 2,
@@ -236,29 +236,29 @@
         "mirror_rtt_L": {
           "name": "mirror_rtt_L",
           "draws": 42,
-          "darkPct": 0.01,
-          "meanLum": 54.7
+          "darkPct": 0,
+          "meanLum": 62.6
         },
         "mirror_rtt_R": {
           "name": "mirror_rtt_R",
           "draws": 42,
           "darkPct": 0,
-          "meanLum": 57.6
+          "meanLum": 66.2
         }
       },
       "width": 2560,
       "height": 1440,
-      "bytes": 770841,
-      "meanLum": 48.84,
-      "stdLum": 41.25,
-      "brightPct": 0.056,
-      "darkPct": 11.429
+      "bytes": 776103,
+      "meanLum": 54.36,
+      "stdLum": 41.05,
+      "brightPct": 0.053,
+      "darkPct": 7.66
     },
     {
       "stillId": 7,
       "filename": "m18-aa-07-smartlocker-overflow-rma-t2a-3p.jpg",
       "zone": "COASTAL_COOP_LANE",
-      "draws": 524,
+      "draws": 527,
       "mats": 180,
       "careerEstVramMb": 348.95,
       "m18ResidentPlates": 2,
@@ -266,17 +266,17 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 800453,
-      "meanLum": 43.62,
-      "stdLum": 44.98,
-      "brightPct": 0.05,
-      "darkPct": 12.322
+      "bytes": 892074,
+      "meanLum": 57.22,
+      "stdLum": 48.16,
+      "brightPct": 0.051,
+      "darkPct": 10.63
     },
     {
       "stillId": 8,
       "filename": "m18-aa-08-smartlocker-reslot-scanner-1p.jpg",
       "zone": "COASTAL_COOP_LANE",
-      "draws": 570,
+      "draws": 565,
       "mats": 181,
       "careerEstVramMb": 348.95,
       "m18ResidentPlates": 2,
@@ -284,17 +284,17 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 789490,
-      "meanLum": 45.27,
-      "stdLum": 46.44,
+      "bytes": 845425,
+      "meanLum": 60.02,
+      "stdLum": 53.65,
       "brightPct": 0.039,
-      "darkPct": 14.783
+      "darkPct": 14.585
     },
     {
       "stillId": 9,
       "filename": "m18-aa-09-coastal-turnout-tourbus-yield-t2b-3p.jpg",
       "zone": "COASTAL_COOP_LANE",
-      "draws": 480,
+      "draws": 918,
       "mats": 178,
       "careerEstVramMb": 348.95,
       "m18ResidentPlates": 2,
@@ -302,17 +302,17 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 983950,
-      "meanLum": 98.58,
-      "stdLum": 52.6,
+      "bytes": 1081730,
+      "meanLum": 98.27,
+      "stdLum": 53.62,
       "brightPct": 0.051,
-      "darkPct": 0.141
+      "darkPct": 0.217
     },
     {
       "stillId": 10,
       "filename": "m18-aa-10-dulan-coop-proxy-signoff-3p.jpg",
       "zone": "COASTAL_COOP_LANE",
-      "draws": 620,
+      "draws": 708,
       "mats": 178,
       "careerEstVramMb": 348.95,
       "m18ResidentPlates": 2,
@@ -320,11 +320,11 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1066769,
-      "meanLum": 88.03,
-      "stdLum": 43.89,
-      "brightPct": 0.051,
-      "darkPct": 0.695
+      "bytes": 1066535,
+      "meanLum": 89.3,
+      "stdLum": 42.89,
+      "brightPct": 0.05,
+      "darkPct": 0.559
     }
   ],
   "simSuite": {

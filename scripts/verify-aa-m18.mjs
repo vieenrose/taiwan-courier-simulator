@@ -232,13 +232,13 @@ const SHOTS = [
     anchorZone: 'taimali',
     regime: 'PURPLE_DUSK',
     todHours: 17.75,
-    wetness: 0.55,
+    wetness: 0.24,
     rain: 0.14,
     hook: 'tra_dusk',
     tier: 'TIER_2A_BOX_3T5',
     tierLabel: 'T2A 3.5t',
     mode: '3p_truck',
-    truckPose: { lx: -1.65, lz: 4.3, yaw: 0.04, speed: 0 },
+    truckPose: { lx: -1.65, lz: 3.10, yaw: 0.04, speed: 0 },
     camLocal: { cx: -5.3, cy: 2.75, cz: -3.2, tx: 0.6, ty: 2.02, tz: 15.8, fov: 0.94 },
     activeStopIdx: 2,
     hideBottomPill: false,
@@ -306,7 +306,7 @@ const SHOTS = [
     filename: 'm18-aa-06-hotspring-inn-scooter-shuttle-1p.jpg',
     anchorZone: 'taimali',
     regime: 'RAIN_NEON_NIGHT',
-    todHours: 19.35,
+    todHours: 18.58,
     wetness: 0.68,
     rain: 0,
     hook: 'zhiben_night',
@@ -321,7 +321,7 @@ const SHOTS = [
     navHighway: '縣194',
     navDist: '0.2 km',
     navLabel: '湯泉旅宿聯盟 · 機車接駁入園',
-    navEta: 'ETA 19:38',
+    navEta: 'ETA 18:45',
     auditMirrors: ['mirror_rtt_L', 'mirror_rtt_R'],
     badge: '湯泉旅宿聯盟 · 機車接駁入園',
     badgeSub: '硫霧能見度 54%｜煞車熱度 56% · 窄庭院門禁',
@@ -332,7 +332,7 @@ const SHOTS = [
     anchorZone: 'taimali',
     regime: 'RAIN_NEON_NIGHT',
     todHours: 20.25,
-    wetness: 0.85,
+    wetness: 0.38,
     rain: 0.18,
     hook: 'locker_night',
     tier: 'TIER_2A_BOX_3T5',
@@ -357,7 +357,7 @@ const SHOTS = [
     anchorZone: 'taimali',
     regime: 'RAIN_NEON_NIGHT',
     todHours: 20.37,
-    wetness: 0.85,
+    wetness: 0.38,
     rain: 0.14,
     hook: 'locker_night',
     tier: 'TIER_2A_BOX_3T5',
@@ -659,6 +659,13 @@ async function main() {
       await t.m13Aa?.waitAll(25000);
       await t.m15Aa?.waitReady(30000);
       await t.m16Aa?.waitReady(30000);
+      // Pre-warm M16 Taiwan weathered asphalt plate once so S3/S4 approach road gets real granular asphalt (still <=4 plates & <=350MB!)
+      const preAnc = t.courier.m11.stageZone('taimali');
+      await t.m16Aa?.stageStill?.(2, { anchor: { x: preAnc.x, y: preAnc.y + 0.18, z: preAnc.z, yaw: preAnc.yaw } });
+      t.scene.getTransformNodeByName('m16_aaStageRoot')?.setEnabled(false);
+      for (const m of t.scene.meshes) {
+        if (/^m16sc|^m16Pbr|^m16Town|^m16Caopu|^m16Ta9/i.test(m.name)) m.setEnabled(false);
+      }
       // Strictly hide ALL stray legacy DOM overlays (including HUD [H], two-green-dot overlay, pause modal, tutorial banner);
       // render ONLY the canvas and our dedicated race-free M18 HUD layer!
       document.getElementById('m18-aa-clean-css')?.remove();
@@ -749,17 +756,36 @@ async function main() {
           const apply = (k, params) => {
             if (!k) return;
             const C3 = scene.fogColor.constructor;
+            // P2 #8: Override M14.syncOceanCoupling's flat calm-water overwrite with bold Kuroshio wave ripples & Fresnel sun glint!
             const wm = scene.getMaterialByName('pbrV2_harborWaterFresnel');
             if (wm) {
-              wm.albedoColor.set(0.02, 0.095, 0.185);
-              wm.roughness = 0.28;
-              wm.environmentIntensity = 0.92;
+              const isDawn = k === 'coastal_dawn';
+              wm.albedoColor.set(isDawn ? 0.012 : 0.008, isDawn ? 0.050 : 0.046, isDawn ? 0.095 : 0.105);
+              wm.metallic = 0.08;
+              wm.roughness = 0.09;
+              wm.environmentIntensity = 1.48;
+              wm.directIntensity = isDawn ? 2.6 : 2.3;
+              if (wm.bumpTexture) {
+                wm.bumpTexture.uScale = 16;
+                wm.bumpTexture.vScale = 12;
+                wm.bumpTexture.level = 1.95;
+              }
+              if (wm.clearCoat) {
+                wm.clearCoat.isEnabled = true;
+                wm.clearCoat.intensity = 1.0;
+                wm.clearCoat.roughness = 0.05;
+                if (wm.clearCoat.bumpTexture) {
+                  wm.clearCoat.bumpTexture.uScale = 32;
+                  wm.clearCoat.bumpTexture.vScale = 24;
+                  wm.clearCoat.bumpTexture.level = 1.50;
+                }
+              }
             }
             if (k === 'harbor_s1') {
-              const fog = new C3(0.56, 0.72, 0.86).toLinearSpace();
+              const fog = new C3(0.58, 0.74, 0.87).toLinearSpace();
               scene.fogEnabled = true;
               scene.fogMode = 1;
-              scene.fogDensity = 0.0034;
+              scene.fogDensity = 0.0044;
               scene.fogColor.copyFrom(fog);
               if (params.hemiLight) {
                 params.hemiLight.intensity = 1.05;
@@ -771,10 +797,10 @@ async function main() {
               if (params.exposureTarget) params.exposureTarget.exposure = 0.78;
               scene.environmentIntensity = 0.98;
             } else if (k === 'harbor_s2') {
-              const fog = new C3(0.56, 0.72, 0.86).toLinearSpace();
+              const fog = new C3(0.58, 0.74, 0.87).toLinearSpace();
               scene.fogEnabled = true;
               scene.fogMode = 1;
-              scene.fogDensity = 0.0032;
+              scene.fogDensity = 0.0040;
               scene.fogColor.copyFrom(fog);
               if (params.hemiLight) {
                 params.hemiLight.intensity = 0.88;
@@ -880,10 +906,10 @@ async function main() {
               if (params.exposureTarget) params.exposureTarget.exposure = 0.90;
               scene.environmentIntensity = 0.92;
             } else if (k === 'dulan_day') {
-              const fog = new C3(0.62, 0.76, 0.88).toLinearSpace();
+              const fog = new C3(0.64, 0.78, 0.90).toLinearSpace();
               scene.fogEnabled = true;
               scene.fogMode = 1;
-              scene.fogDensity = 0.0036;
+              scene.fogDensity = 0.0046;
               scene.fogColor.copyFrom(fog);
               if (params.hemiLight) {
                 params.hemiLight.intensity = 0.96;
@@ -1207,19 +1233,21 @@ async function main() {
           t.resetLook();
           const rig = c.m4.getRig();
           if (rig) {
-            // Hide polka-dot glass plane in S4 so vertical 1:14 rain streaks + swept 3D wiper blades read cleanly!
+            // Hide polka-dot glass plane in S4 so soft translucent wind-slanted rain streaks + lower-seated 3D wiper blades read cleanly!
             if (rig.raindropGlassMesh) rig.raindropGlassMesh.setEnabled(false);
             if (rig.wiperLeftPivot) {
               rig.wiperLeftPivot.setEnabled(true);
               for (const ch of rig.wiperLeftPivot.getChildMeshes(false)) ch.setEnabled(true);
-              rig.wiperLeftPivot.position.set(-0.22, -0.04, 0.74);
-              rig.wiperLeftPivot.rotation.z = 0.36;
+              rig.wiperLeftPivot.position.set(-0.26, -0.032, 0.72);
+              rig.wiperLeftPivot.scaling.set(0.68, 1, 1);
+              rig.wiperLeftPivot.rotation.z = 0.24;
             }
             if (rig.wiperRightPivot) {
               rig.wiperRightPivot.setEnabled(true);
               for (const ch of rig.wiperRightPivot.getChildMeshes(false)) ch.setEnabled(true);
-              rig.wiperRightPivot.position.set(0.32, -0.04, 0.74);
-              rig.wiperRightPivot.rotation.z = 0.34;
+              rig.wiperRightPivot.position.set(0.08, -0.032, 0.72);
+              rig.wiperRightPivot.scaling.set(0.62, 1, 1);
+              rig.wiperRightPivot.rotation.z = 0.22;
             }
             rig.atlas.updateCabCluster(14312, 'P/N', 0, 74, '平交道警戒 · 關山車站聯運', 780);
             if (!rig.__m18MirrorWrap) {
@@ -1232,11 +1260,15 @@ async function main() {
                   if (rig.raindropGlassMesh) rig.raindropGlassMesh.setEnabled(false);
                   if (rig.wiperLeftPivot) {
                     rig.wiperLeftPivot.setEnabled(true);
-                    rig.wiperLeftPivot.rotation.z = 0.36;
+                    rig.wiperLeftPivot.position.set(-0.26, -0.032, 0.72);
+                    rig.wiperLeftPivot.scaling.set(0.68, 1, 1);
+                    rig.wiperLeftPivot.rotation.z = 0.24;
                   }
                   if (rig.wiperRightPivot) {
                     rig.wiperRightPivot.setEnabled(true);
-                    rig.wiperRightPivot.rotation.z = 0.34;
+                    rig.wiperRightPivot.position.set(0.08, -0.032, 0.72);
+                    rig.wiperRightPivot.scaling.set(0.62, 1, 1);
+                    rig.wiperRightPivot.rotation.z = 0.22;
                   }
                 } catch {
                   /* ignore */

@@ -27,6 +27,7 @@ import {
   Texture,
   TransformNode,
   Vector3,
+  VertexBuffer,
   VertexData,
 } from "@babylonjs/core";
 
@@ -260,6 +261,7 @@ export class M18RailFerryRuntime {
   private sharedTrimMat: PBRMaterial | null = null;
   private sharedEmissiveMat: StandardMaterial | null = null;
   private steamMat: StandardMaterial | null = null;
+  private rainStreakMat: StandardMaterial | null = null;
   private contactShadowMat: StandardMaterial | null = null;
   private redGlowMat: StandardMaterial | null = null;
   private wetReflMat: StandardMaterial | null = null;
@@ -292,16 +294,26 @@ export class M18RailFerryRuntime {
   private getWaterMat(warmDawn = false): PBRMaterial {
     const hw = HarborWaterV2.forScene(this.scene);
     const m = hw.material;
-    m.albedoColor.set(warmDawn ? 0.014 : 0.010, warmDawn ? 0.068 : 0.062, warmDawn ? 0.125 : 0.138);
-    m.metallic = 0.06;
-    m.roughness = 0.16;
-    m.environmentIntensity = 1.18;
-    m.directIntensity = warmDawn ? 1.85 : 1.55;
-    if (m.bumpTexture) m.bumpTexture.level = 0.78;
+    m.albedoColor.set(warmDawn ? 0.012 : 0.009, warmDawn ? 0.058 : 0.052, warmDawn ? 0.115 : 0.132);
+    m.metallic = 0.08;
+    m.roughness = 0.14;
+    m.environmentIntensity = 1.35;
+    m.directIntensity = warmDawn ? 1.95 : 1.75;
+    if (m.bumpTexture) {
+      const bt = m.bumpTexture as Texture;
+      bt.uScale = 52;
+      bt.vScale = 38;
+      bt.level = 1.15;
+    }
     m.clearCoat.isEnabled = true;
-    m.clearCoat.intensity = 0.94;
-    m.clearCoat.roughness = 0.10;
-    if (m.clearCoat.bumpTexture) m.clearCoat.bumpTexture.level = 0.56;
+    m.clearCoat.intensity = 0.96;
+    m.clearCoat.roughness = 0.08;
+    if (m.clearCoat.bumpTexture) {
+      const cbt = m.clearCoat.bumpTexture as Texture;
+      cbt.uScale = 96;
+      cbt.vScale = 128;
+      cbt.level = 0.85;
+    }
     return m;
   }
 
@@ -339,9 +351,7 @@ export class M18RailFerryRuntime {
       const keepList: ("pbr_tw_tai9_weathered_asphalt_2k" | "pbr_tw_scooter_topbox_atlas_2k")[] =
         this.stageStillId === 6 || this.stageStillId === 10
           ? ["pbr_tw_scooter_topbox_atlas_2k", "pbr_tw_tai9_weathered_asphalt_2k"]
-          : this.stageStillId === 7 || this.stageStillId === 8 || this.stageStillId === 9
-            ? ["pbr_tw_tai9_weathered_asphalt_2k"]
-            : [];
+          : ["pbr_tw_tai9_weathered_asphalt_2k"];
       m16.evictInactivePbrPlates(keepList);
       if (keepList.includes("pbr_tw_tai9_weathered_asphalt_2k") && m16.getPbrMaterial("pbr_tw_tai9_weathered_asphalt_2k")) {
         m16KeptMask |= 1 << 2;
@@ -586,32 +596,87 @@ export class M18RailFerryRuntime {
     return mat;
   }
 
-  /** P1 #10: Wet-asphalt multi-color locker/curb/neon sheen reflection decal for S7/S8 night rain. */
+  /** P1 #5: Soft motion-blurred translucent vertical rain-streak material for S4 twilight cab windshield view. */
+  private getRainStreakMat(): StandardMaterial {
+    if (this.rainStreakMat) return this.rainStreakMat;
+    const tex = new DynamicTexture("m18_rainStreakTex", { width: 32, height: 256 }, this.scene, false);
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, 32, 256);
+    const vGrad = ctx.createLinearGradient(0, 0, 0, 256);
+    vGrad.addColorStop(0.0, "rgba(210,228,248,0)");
+    vGrad.addColorStop(0.22, "rgba(215,232,250,0.42)");
+    vGrad.addColorStop(0.55, "rgba(225,240,255,0.68)");
+    vGrad.addColorStop(0.85, "rgba(210,228,248,0.28)");
+    vGrad.addColorStop(1.0, "rgba(210,228,248,0)");
+    ctx.fillStyle = vGrad;
+    ctx.fillRect(12, 0, 8, 256);
+    tex.hasAlpha = true;
+    tex.update(false);
+    this.stageTextures.push(tex);
+    const mat = new StandardMaterial("m18_rainStreakMat", this.scene);
+    mat.emissiveTexture = tex;
+    mat.opacityTexture = tex;
+    mat.emissiveColor = new Color3(0.82, 0.88, 0.96);
+    mat.diffuseColor = Color3.Black();
+    mat.specularColor = Color3.Black();
+    mat.disableLighting = true;
+    mat.backFaceCulling = false;
+    mat.alpha = 0.24;
+    mat.disableDepthWrite = true;
+    mat.alphaMode = Engine.ALPHA_COMBINE;
+    this.rainStreakMat = mat;
+    this.stageMaterials.push(mat);
+    return mat;
+  }
+
+  /**
+   * P0 #3: Pure jewel-toned rain-night wet-asphalt specular puddle reflections (strictly separated
+   * crimson red-curb, electric cyan locker, and warm golden-amber header bands so ALPHA_ADD never
+   * sums to silvery white, with fine horizontal rain-ripple modulation and ZERO square cutouts!).
+   */
   private getWetReflMat(): StandardMaterial {
     if (this.wetReflMat) return this.wetReflMat;
-    const tex = new DynamicTexture("m18_wetReflTex", { width: 256, height: 256 }, this.scene, false);
+    const tex = new DynamicTexture("m18_wetReflTex", { width: 512, height: 512 }, this.scene, false);
     const ctx = tex.getContext() as CanvasRenderingContext2D;
-    ctx.clearRect(0, 0, 256, 256);
-    // Warm amber header reflection band + cool cyan locker bay streaks + subtle red curb reflection
-    const gAmber = ctx.createRadialGradient(128, 86, 10, 128, 86, 108);
-    gAmber.addColorStop(0, "rgba(251,191,36,0.55)");
-    gAmber.addColorStop(0.5, "rgba(245,158,11,0.22)");
-    gAmber.addColorStop(1, "rgba(245,158,11,0)");
-    ctx.fillStyle = gAmber;
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.clearRect(0, 0, 512, 512);
 
-    const gCyan = ctx.createRadialGradient(132, 162, 10, 132, 162, 106);
-    gCyan.addColorStop(0, "rgba(56,189,248,0.52)");
-    gCyan.addColorStop(0.55, "rgba(14,165,233,0.20)");
-    gCyan.addColorStop(1, "rgba(14,165,233,0)");
-    ctx.fillStyle = gCyan;
-    ctx.fillRect(0, 0, 256, 256);
+    const drawPool = (cx: number, cy: number, rx: number, ry: number, r: number, g: number, b: number, peak: number) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, ry / rx);
+      const grad = ctx.createRadialGradient(0, 0, rx * 0.05, 0, 0, rx);
+      grad.addColorStop(0.0, `rgba(${r},${g},${b},${peak})`);
+      grad.addColorStop(0.45, `rgba(${r},${g},${b},${peak * 0.52})`);
+      grad.addColorStop(0.80, `rgba(${r},${g},${b},${peak * 0.14})`);
+      grad.addColorStop(1.0, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+      ctx.restore();
+    };
 
-    const gRed = ctx.createRadialGradient(128, 224, 6, 128, 224, 68);
-    gRed.addColorStop(0, "rgba(239,68,68,0.42)");
-    gRed.addColorStop(1, "rgba(239,68,68,0)");
-    ctx.fillStyle = gRed;
-    ctx.fillRect(0, 0, 256, 256);
+    // Lane 1 (right curb edge, X=442..506): pure vivid crimson red curb reflection
+    drawPool(474, 130, 32, 118, 245, 22, 32, 0.62);
+    drawPool(472, 275, 34, 138, 250, 26, 36, 0.66);
+    drawPool(476, 415, 30, 105, 235, 22, 32, 0.54);
+
+    // Lane 2 (mid-right lane, X=296..412, zero overlap with red/amber): pure electric cyan locker-bay reflection
+    drawPool(356, 175, 56, 118, 16, 182, 252, 0.52);
+    drawPool(348, 325, 62, 132, 20, 192, 255, 0.56);
+    drawPool(362, 445, 48, 86, 14, 168, 242, 0.38);
+
+    // Lane 3 (outer lane, X=118..248, zero overlap with cyan): warm golden-amber header & window reflection
+    drawPool(184, 160, 58, 105, 252, 152, 20, 0.42);
+    drawPool(194, 315, 64, 122, 255, 160, 24, 0.46);
+    drawPool(170, 430, 50, 88, 240, 142, 18, 0.34);
+
+    // Ultra-fine horizontal wet-asphalt micro-ripple modulation (smooth sinusoidal scanlines, zero chunky rectangles!)
+    ctx.globalCompositeOperation = "destination-out";
+    for (let y = 0; y < 512; y += 3) {
+      const wave = 0.12 + 0.18 * (0.5 + 0.5 * Math.sin(y * 0.41) * Math.cos(y * 0.17));
+      ctx.fillStyle = `rgba(0,0,0,${wave.toFixed(3)})`;
+      ctx.fillRect(0, y, 512, 1.5);
+    }
+    ctx.globalCompositeOperation = "source-over";
 
     tex.hasAlpha = true;
     tex.update(false);
@@ -619,13 +684,13 @@ export class M18RailFerryRuntime {
     const mat = new StandardMaterial("m18_wetReflMat", this.scene);
     mat.emissiveTexture = tex;
     mat.opacityTexture = tex;
-    mat.emissiveColor = new Color3(0.88, 0.90, 0.96);
+    mat.emissiveColor = new Color3(0.95, 0.96, 1.0);
     mat.diffuseColor = Color3.Black();
     mat.specularColor = Color3.Black();
     mat.disableLighting = true;
     mat.backFaceCulling = false;
     mat.disableDepthWrite = true;
-    mat.alpha = 0.52;
+    mat.alpha = 0.78;
     mat.alphaMode = Engine.ALPHA_ADD;
     this.wetReflMat = mat;
     this.stageMaterials.push(mat);
@@ -785,6 +850,7 @@ export class M18RailFerryRuntime {
       this.sharedEmissiveMat = null;
     }
     this.steamMat = null;
+    this.rainStreakMat = null;
     this.contactShadowMat = null;
     this.redGlowMat = null;
     this.wetReflMat = null;
@@ -960,20 +1026,48 @@ export class M18RailFerryRuntime {
   /**
    * P0 #2: Hillside tree reusing existing `pbrV2_foliageBark` + `pbrV2_foliageAlpha` (0 new materials!).
    */
-  private addFoliageTree(root: TransformNode, name: string, x: number, y: number, z: number, scale: number, yawSeed: number): void {
+  private addFoliageTree(root: TransformNode, name: string, x: number, y: number, z: number, scale: number, yawSeed: number, trunkFactor = 1.0): void {
     const bark = this.sharedPbr("pbrV2_foliageBark");
     const foliage = this.sharedPbr("pbrV2_foliageAlpha");
-    const trunkH = 3.2 * scale;
-    this.cyl(root, `${name}_trunk`, 0.28 * scale, trunkH, x, y + trunkH * 0.5, z, "#5C4736", { tess: 10, mat: bark });
-    const cw = 3.8 * scale;
-    const ch = 3.4 * scale;
+    const trunkH = 3.0 * scale * trunkFactor;
+    this.cyl(root, `${name}_trunk`, 0.30 * scale, trunkH, x, y + trunkH * 0.5, z, "#5C4736", { tess: 10, mat: bark });
+    const cw = 4.2 * scale;
+    const ch = 3.6 * scale;
     for (let c = 0; c < 3; c += 1) {
       const pl = MeshBuilder.CreatePlane(`${name}_crown_${c}`, { width: cw, height: ch, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
-      pl.position.set(x, y + trunkH + ch * 0.28, z);
+      pl.position.set(x, y + trunkH + ch * 0.24, z);
       pl.rotation.y = yawSeed + (c * Math.PI) / 3;
       pl.material = foliage;
       this.reg(pl, root, false);
     }
+  }
+
+  /**
+   * P2 #8: Subdivided Pacific Ocean plane with subtle 3D wave swells + recomputed normals so grazing sunlight & sky
+   * reflections break into authentic ocean ripples (zero flat cyan rectangle, 0 new materials!).
+   */
+  private addOceanPlane(root: TransformNode, name: string, w: number, d: number, x: number, y: number, z: number, waterMat: PBRMaterial): Mesh {
+    const m = MeshBuilder.CreateGround(name, { width: w, height: d, subdivisions: 28, updatable: true }, this.scene);
+    const pos = m.getVerticesData(VertexBuffer.PositionKind);
+    const idx = m.getIndices();
+    if (pos && idx) {
+      for (let i = 0; i < pos.length; i += 3) {
+        const px = pos[i];
+        const pz = pos[i + 2];
+        pos[i + 1] =
+          0.16 * Math.sin(px * 0.14 + pz * 0.09) +
+          0.11 * Math.cos(px * 0.24 - pz * 0.19) +
+          0.06 * Math.sin(px * 0.42 + pz * 0.37);
+      }
+      const norms: number[] = [];
+      VertexData.ComputeNormals(pos, idx, norms);
+      m.updateVerticesData(VertexBuffer.PositionKind, pos);
+      m.updateVerticesData(VertexBuffer.NormalKind, norms);
+    }
+    m.position.set(x, y, z);
+    createTiledPlaneUv(m, 3, 3, false);
+    m.material = waterMat;
+    return this.reg(m, root, false);
   }
 
   /**
@@ -1004,85 +1098,88 @@ export class M18RailFerryRuntime {
 
     this.addContactShadow(g, `${name}_ao`, 0.96, 0.90, 0, 0.025, 0.04);
 
-    // Tapered upper chest + lower waist/belt (slight natural lean forward)
-    const chest = MeshBuilder.CreateCapsule(`${name}_chest`, { radius: 0.142, height: 0.42, tessellation: 16, subdivisions: 4 }, this.scene);
-    chest.scaling.set(1.16, 1.0, 0.76);
-    chest.position.set(0, 1.21, 0.03);
-    chest.rotation.x = 0.09;
+    // Tapered upper chest + relaxed natural weight-shift hip/torso yaw (zero stiff peg-doll!)
+    const chest = MeshBuilder.CreateCapsule(`${name}_chest`, { radius: 0.146, height: 0.42, tessellation: 16, subdivisions: 4 }, this.scene);
+    chest.scaling.set(1.18, 1.0, 0.78);
+    chest.position.set(0.015, 1.21, 0.035);
+    chest.rotation.set(0.11, isKeeper ? -0.14 : 0.12, isKeeper ? 0.03 : -0.03);
     setUniformVertexColor(chest, jerseyHex);
     chest.material = paint;
     this.reg(chest, g);
 
-    const waist = MeshBuilder.CreateCapsule(`${name}_waist`, { radius: 0.132, height: 0.28, tessellation: 16, subdivisions: 4 }, this.scene);
-    waist.scaling.set(1.06, 1.0, 0.78);
-    waist.position.set(0, 0.97, 0.01);
+    const waist = MeshBuilder.CreateCapsule(`${name}_waist`, { radius: 0.136, height: 0.28, tessellation: 16, subdivisions: 4 }, this.scene);
+    waist.scaling.set(1.08, 1.0, 0.80);
+    waist.position.set(0.01, 0.96, 0.01);
+    waist.rotation.y = isKeeper ? -0.08 : 0.06;
     setUniformVertexColor(waist, isKeeper ? jerseyHex : "#163A5F");
     waist.material = paint;
     this.reg(waist, g);
 
-    // Collar + belt buckle
-    this.cyl(g, `${name}_collar`, 0.22, 0.065, 0, 1.43, 0.04, "#0F2942", { tess: 14, mat: paint });
-    this.cyl(g, `${name}_belt`, 0.29, 0.055, 0, 0.89, 0.01, "#111827", { tess: 14, mat: paint });
+    // Sculpted folded polo collar + waist belt + hip pocket trim
+    this.cyl(g, `${name}_collar`, 0.23, 0.065, 0.015, 1.43, 0.045, "#0F2942", { tess: 14, mat: paint });
+    this.cyl(g, `${name}_belt`, 0.30, 0.055, 0.01, 0.88, 0.01, "#111827", { tess: 14, mat: paint });
+    this.box(g, `${name}_beltBuckle`, 0.06, 0.045, 0.04, 0.01, 0.88, 0.15, "#94A3B8", this.sharedPbr("pbrV2_weatheredSteel"));
 
     if (isKeeper) {
       // Tailored canvas shopkeeper apron with tie waist & front pocket
-      this.box(g, `${name}_apronTop`, 0.25, 0.26, 0.035, 0, 1.18, 0.135, "#7C5230", paint, { rotX: 0.09 });
-      this.box(g, `${name}_apronSkirt`, 0.29, 0.34, 0.040, 0, 0.88, 0.125, "#6E4728", paint);
-      this.box(g, `${name}_apronPocket`, 0.17, 0.10, 0.022, 0, 0.92, 0.150, "#59381E", paint);
+      this.box(g, `${name}_apronTop`, 0.26, 0.26, 0.035, 0.01, 1.18, 0.14, "#7C5230", paint, { rotX: 0.11, rotY: -0.10 });
+      this.box(g, `${name}_apronSkirt`, 0.30, 0.34, 0.040, 0.01, 0.88, 0.13, "#6E4728", paint, { rotY: -0.08 });
+      this.box(g, `${name}_apronPocket`, 0.17, 0.10, 0.022, 0.01, 0.92, 0.155, "#59381E", paint, { rotY: -0.08 });
     } else {
-      // Subtle angled reflective chest trim + courier crossbody satchel strap
-      this.box(g, `${name}_vestStripeL`, 0.31, 0.036, 0.215, 0, 1.07, 0.025, "#D9A81E", paint);
-      this.box(g, `${name}_vestStripeU`, 0.30, 0.032, 0.212, 0, 1.24, 0.032, "#EAB308", paint);
-      this.box(g, `${name}_satchelStrap`, 0.05, 0.44, 0.23, -0.02, 1.16, 0.03, "#1E293B", paint, { rotZ: -0.58 });
+      // Subtle angled reflective chest trim + courier crossbody satchel strap & hip pouch
+      this.box(g, `${name}_vestStripeL`, 0.32, 0.036, 0.22, 0.015, 1.07, 0.03, "#D9A81E", paint, { rotY: 0.10 });
+      this.box(g, `${name}_vestStripeU`, 0.31, 0.032, 0.215, 0.015, 1.24, 0.036, "#EAB308", paint, { rotY: 0.10 });
+      this.box(g, `${name}_satchelStrap`, 0.05, 0.44, 0.23, -0.01, 1.16, 0.035, "#1E293B", paint, { rotZ: -0.58 });
+      this.box(g, `${name}_hipPouch`, 0.10, 0.16, 0.14, 0.17, 0.86, 0.02, "#1E293B", paint);
     }
 
-    // Articulated arms with asymmetric natural bend (left hand steadying PDA/parcel, right gesturing/scanning)
+    // Articulated arms with natural asymmetric reach & weight shift
     for (const side of [-1, 1]) {
-      const shX = side * 0.19;
-      const shY = 1.33;
-      const shZ = 0.03;
-      const sh = MeshBuilder.CreateSphere(`${name}_shoulder_${side}`, { diameter: 0.145, segments: 12 }, this.scene);
+      const shX = side * 0.195 + 0.015;
+      const shY = 1.33 + (side < 0 ? 0.015 : -0.015);
+      const shZ = 0.035 + (isKeeper ? -side * 0.02 : side * 0.02);
+      const sh = MeshBuilder.CreateSphere(`${name}_shoulder_${side}`, { diameter: 0.15, segments: 12 }, this.scene);
       sh.position.set(shX, shY, shZ);
       setUniformVertexColor(sh, jerseyHex);
       sh.material = paint;
       this.reg(sh, g);
 
-      const elbowX = side * (side < 0 ? 0.25 : 0.23);
-      const elbowY = side < 0 ? 1.09 : 1.12;
-      const elbowZ = side < 0 ? 0.14 : 0.18;
-      const handX = side * (opts?.holdingParcel ? 0.16 : side < 0 ? 0.12 : 0.10);
-      const handY = opts?.holdingParcel ? 1.02 : side < 0 ? 1.00 : 1.04;
-      const handZ = opts?.holdingParcel ? 0.34 : side < 0 ? 0.35 : 0.37;
+      const elbowX = side * (side < 0 ? 0.27 : 0.25) + 0.01;
+      const elbowY = side < 0 ? 1.07 : 1.11;
+      const elbowZ = side < 0 ? 0.15 : 0.20;
+      const handX = side * (opts?.holdingParcel ? 0.16 : side < 0 ? 0.11 : 0.09);
+      const handY = opts?.holdingParcel ? 1.02 : side < 0 ? 1.01 : 1.06;
+      const handZ = opts?.holdingParcel ? 0.35 : side < 0 ? 0.36 : 0.39;
 
-      this.addLimb(g, `${name}_upperArm16_${side}`, shX, shY, shZ, elbowX, elbowY, elbowZ, 0.052, jerseyHex, paint);
-      const elbow = MeshBuilder.CreateSphere(`${name}_elbow_${side}`, { diameter: 0.098, segments: 12 }, this.scene);
+      this.addLimb(g, `${name}_upperArm16_${side}`, shX, shY, shZ, elbowX, elbowY, elbowZ, 0.054, jerseyHex, paint);
+      const elbow = MeshBuilder.CreateSphere(`${name}_elbow_${side}`, { diameter: 0.102, segments: 12 }, this.scene);
       elbow.position.set(elbowX, elbowY, elbowZ);
       setUniformVertexColor(elbow, jerseyHex);
       elbow.material = paint;
       this.reg(elbow, g);
 
-      this.addLimb(g, `${name}_forearm16_${side}`, elbowX, elbowY, elbowZ, handX, handY, handZ, 0.043, isKeeper ? skin : "#0F3D5E", paint);
-      const hand = MeshBuilder.CreateSphere(`${name}_hand_${side}`, { diameter: 0.082, segments: 12 }, this.scene);
+      this.addLimb(g, `${name}_forearm16_${side}`, elbowX, elbowY, elbowZ, handX, handY, handZ, 0.044, isKeeper ? skin : "#0F3D5E", paint);
+      const hand = MeshBuilder.CreateSphere(`${name}_hand_${side}`, { diameter: 0.084, segments: 12 }, this.scene);
       hand.position.set(handX, handY, handZ + 0.015);
       setUniformVertexColor(hand, skin);
       hand.material = paint;
       this.reg(hand, g);
 
-      // Articulated knee-bent stance (thigh -> knee -> shin -> boot)
-      const hipX = side * 0.105;
-      const kneeX = side * 0.125;
-      const kneeY = 0.49;
-      const kneeZ = side < 0 ? 0.10 : -0.02;
-      const footX = side * 0.135;
-      const footZ = side < 0 ? 0.07 : -0.08;
-      this.addLimb(g, `${name}_thigh16_${side}`, hipX, 0.87, 0.0, kneeX, kneeY, kneeZ, 0.068, darkPants, paint);
-      const knee = MeshBuilder.CreateSphere(`${name}_knee_${side}`, { diameter: 0.125, segments: 12 }, this.scene);
+      // Relaxed weight-shifted contrapposto stance (distinct front/rear foot placement + bent knee)
+      const hipX = side * 0.11 + 0.01;
+      const kneeX = side * 0.145 + (side < 0 ? 0.02 : 0.01);
+      const kneeY = 0.48;
+      const kneeZ = side < 0 ? 0.14 : -0.05;
+      const footX = side * 0.165;
+      const footZ = side < 0 ? 0.11 : -0.12;
+      this.addLimb(g, `${name}_thigh16_${side}`, hipX, 0.87, 0.0, kneeX, kneeY, kneeZ, 0.070, darkPants, paint);
+      const knee = MeshBuilder.CreateSphere(`${name}_knee_${side}`, { diameter: 0.13, segments: 12 }, this.scene);
       knee.position.set(kneeX, kneeY, kneeZ);
       setUniformVertexColor(knee, darkPants);
       knee.material = paint;
       this.reg(knee, g);
-      this.addLimb(g, `${name}_shin16_${side}`, kneeX, kneeY, kneeZ, footX, 0.10, footZ, 0.056, darkPants, paint);
-      this.box(g, `${name}_boot_${side}`, 0.125, 0.10, 0.25, footX, 0.055, footZ + 0.045, "#111827", paint);
+      this.addLimb(g, `${name}_shin16_${side}`, kneeX, kneeY, kneeZ, footX, 0.10, footZ, 0.058, darkPants, paint);
+      this.box(g, `${name}_boot_${side}`, 0.13, 0.10, 0.26, footX, 0.055, footZ + 0.045, "#111827", paint, { rotY: side * 0.14 });
     }
 
     // Neck + sculpted head + dark hair + cap with curved visor + safety glasses
@@ -1132,14 +1229,39 @@ export class M18RailFerryRuntime {
     this.reg(quad, root);
   }
 
+  /** Exact analytic surface height matching addCraggyHillside so shrubs & trees snap firmly into the slope! */
+  private sampleHillHeight(wx: number, wz: number, cx: number, cy: number, cz: number, w: number, h: number, d: number, seed: number): number {
+    const px = wx - cx;
+    const pz = wz - cz;
+    const fx = px / w + 0.5;
+    const fz = pz / d + 0.5;
+    if (fx <= 0.001 || fx >= 0.999 || fz <= 0.001 || fz >= 0.999) return cy - 6.0;
+    const edgeMask = Math.sin(fx * Math.PI) * Math.sin(fz * Math.PI);
+    const ridge = Math.pow(Math.max(0, edgeMask), 0.72);
+    const n1 = 0.5 + 0.5 * Math.sin(px * 0.42 + pz * 0.34 + seed);
+    const n2 = 0.5 + 0.5 * Math.cos(px * 1.05 - pz * 0.82 + seed * 1.7);
+    return cy - 1.5 + h * ridge * (0.74 + 0.26 * n1) + 0.85 * (n2 - 0.5) * ridge;
+  }
+
   /**
-   * P0 #1: Solid-skirt craggy hillside — all 4 perimeter edges descend smoothly to py = -6.0m
-   * so coastal headlands ALWAYS seat solidly into the ocean plane with ZERO floating gap!
+   * P0 #1 & P1 #6: Solid-skirt craggy hillside with dark mossy East-Taiwan green/grey volcanic rock breakup
+   * (zero smooth Martian-brown or flat tan walls!).
    */
-  private addCraggyHillside(root: TransformNode, name: string, x: number, y: number, z: number, w: number, h: number, d: number, seed: number): void {
+  private addCraggyHillside(
+    root: TransformNode,
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    seed: number,
+    opts?: { readonly mat?: PBRMaterial; readonly darkBasalt?: boolean; readonly coastalLush?: boolean },
+  ): void {
     const mesh = new Mesh(name, this.scene);
-    const nx = 18;
-    const nz = 14;
+    const nx = 22;
+    const nz = 18;
     const positions: number[] = [];
     const indices: number[] = [];
     const colors: number[] = [];
@@ -1150,16 +1272,24 @@ export class M18RailFerryRuntime {
         const fz = iz / nz;
         const px = (fx - 0.5) * w;
         const pz = (fz - 0.5) * d;
-        // Both fx & fz drop cleanly to 0 at edges so perimeter skirt drops to -6.0m below sea level!
         const edgeMask = Math.sin(fx * Math.PI) * Math.sin(fz * Math.PI);
         const ridge = Math.pow(Math.max(0, edgeMask), 0.72);
         const n1 = 0.5 + 0.5 * Math.sin(px * 0.42 + pz * 0.34 + seed);
         const n2 = 0.5 + 0.5 * Math.cos(px * 1.05 - pz * 0.82 + seed * 1.7);
         const py = edgeMask <= 0.001 ? -6.0 : -1.5 + h * ridge * (0.74 + 0.26 * n1) + 0.85 * (n2 - 0.5) * ridge;
         positions.push(px, py, pz);
-        uvs.push(fx * 3, fz * 3);
-        const shrub = 0.35 + 0.45 * n1 * n2;
-        colors.push(0.14 + shrub * 0.14, 0.22 + shrub * 0.22, 0.13 + shrub * 0.08, 1);
+        uvs.push(fx * (opts?.coastalLush ? 14 : 6), fz * (opts?.coastalLush ? 14 : 6));
+        // Lush subtropical East-Taiwan coastal green/slate-grey volcanic breakup (never Martian brown or pale tan!)
+        const veg = Math.min(1, Math.max(0, 0.30 + 0.58 * n1 * (0.48 + 0.52 * n2)));
+        if (opts?.darkBasalt) {
+          colors.push(0.08 + veg * 0.05, 0.13 + veg * 0.12, 0.10 + veg * 0.05, 1);
+        } else if (opts?.coastalLush) {
+          // Strong subtropical emerald-green & cool volcanic slate compensation so golden amber dawn light reads as lush Taitung green!
+          const rock = 1 - veg;
+          colors.push(0.05 + rock * 0.14, 0.30 + veg * 0.44, 0.12 + veg * 0.12 + rock * 0.14, 1);
+        } else {
+          colors.push(0.09 + veg * 0.07, 0.18 + veg * 0.20, 0.11 + veg * 0.07, 1);
+        }
       }
     }
     for (let iz = 0; iz < nz; iz += 1) {
@@ -1181,7 +1311,7 @@ export class M18RailFerryRuntime {
     vd.colors = colors;
     vd.applyToMesh(mesh);
     mesh.position.set(x, y, z);
-    mesh.material = this.sharedPbr("pbrV2_rockCliff");
+    mesh.material = opts?.mat ?? this.sharedPbr(opts?.coastalLush ? "pbrV2_grassSlope" : "pbrV2_rockCliff");
     this.reg(mesh, root);
   }
 
@@ -1223,8 +1353,8 @@ export class M18RailFerryRuntime {
       this.addContactShadow(root, `m18BollardAo_${bx}`, 0.9, 0.9, bx, 0.06, 25.15);
     }
 
-    // P1 #6: Rippled specular Fresnel Pacific Ocean + seated distant headland & breakwater
-    this.ground(root, "m18FugangSea", 360, 260, 24, -1.25, 148, waterMat, 4, 4, false, 0, false);
+    // P1 #6 & P2 #8: Rippled 3D-swell specular Fresnel Pacific Ocean + seated distant headland & breakwater
+    this.addOceanPlane(root, "m18FugangSea", 360, 260, 24, -1.25, 148, waterMat);
     this.box(root, "m18HarborBreakwater", 78, 2.4, 4.2, 48, 0.0, 68, "#7D8590", wallMat, { tileU: 12, tileV: 1 });
     this.addCraggyHillside(root, "m18HarborHeadland", 82, 0.0, 122, 88, 17, 54, 11.7);
 
@@ -1367,18 +1497,20 @@ export class M18RailFerryRuntime {
     const paintMat = this.sharedPbr("pbrV2_vertexPaint");
     const clearcoatMat = this.sharedPbr("pbrV2_vehicleClearcoat");
 
-    // P1 #7: High-grain wet asphalt approach road (tight tiled UVs + clearcoat sheen) + mandatory white 停止線!
-    roadMat.roughness = 0.34;
+    // P1 #4: Real weathered wet Taiwan asphalt PBR on foreground approach road (crisp granular aggregate + damp clearcoat sheen) + crisp white 停止線!
+    roadMat.albedoColor.set(0.76, 0.76, 0.78);
+    roadMat.roughness = 0.44;
+    roadMat.metallic = 0.03;
     roadMat.clearCoat.isEnabled = true;
-    roadMat.clearCoat.intensity = 0.58;
-    roadMat.clearCoat.roughness = 0.16;
-    if (roadMat.bumpTexture) roadMat.bumpTexture.level = 1.65;
-    this.ground(root, "m18TraApproachRoad", 38, 28, 0, 0.035, -3.5, roadMat, 16.0, 14.0, false, 0, false);
-    this.ground(root, "m18TraExitRoad", 38, 30, 0, 0.035, 32.0, roadMat, 16.0, 14.0, false, 0, false);
+    roadMat.clearCoat.intensity = 0.36;
+    roadMat.clearCoat.roughness = 0.18;
+    if (roadMat.bumpTexture) roadMat.bumpTexture.level = 1.95;
+    this.ground(root, "m18TraApproachRoad", 38, 28, 0, 0.035, -3.5, roadMat, 7.5, 5.5, false, 0, false);
+    this.ground(root, "m18TraExitRoad", 38, 30, 0, 0.035, 32.0, roadMat, 7.5, 5.5, false, 0, false);
     // Level crossing surface with yellow 網狀線 (M18 PBR plate)
     this.ground(root, "m18TraCrossingRoad", 32, 16, 0, 0.052, 16.0, traMat, 3.0, 1.0);
     // Crisp white 停止線 stop bar cleanly ahead of the stopped T2A drybox front wheels & before 黃色網狀線!
-    this.box(root, "m18TraStopLine", 10.6, 0.02, 0.42, 0, 0.062, 7.65, "#E2E8F0", paintMat);
+    this.box(root, "m18TraStopLine", 10.6, 0.02, 0.42, 0, 0.062, 7.80, "#E2E8F0", paintMat);
     this.box(root, "m18TraCenterLine", 0.16, 0.02, 14.0, 0, 0.058, 0.2, "#EAB308", paintMat);
     this.box(root, "m18TraLaneEdgeL", 0.16, 0.02, 14.0, -5.2, 0.058, 0.2, "#E2E8F0", paintMat);
     this.box(root, "m18TraLaneEdgeR", 0.16, 0.02, 14.0, 5.2, 0.058, 0.2, "#E2E8F0", paintMat);
@@ -1536,14 +1668,19 @@ export class M18RailFerryRuntime {
     this.box(root, "m18StationCargoCart", 1.5, 0.82, 0.95, stX - 1.2, 0.84, stZ - 0.6, "#D97706", paintMat);
     this.addLight(root, "m18StationGlow", stX, 3.5, stZ - 2.2, "#FFEAC2", 52, 28);
 
-    // P0 #3: In S4, add vertical elongated rain streaks (1:14 aspect) outside the windshield + warm cab fill light!
+    // P1 #5: In S4, ultra-thin translucent motion-blurred wind-slanted rain streaks (alpha 0.24, zero chalk sticks!) + warm cab fill
     if (stillId === 4) {
-      const streakMat = this.getSharedEmissiveMat();
-      for (let ri = 0; ri < 18; ri += 1) {
-        const rx = -3.8 + ((ri * 1.93) % 8.4);
-        const ry = 1.6 + ((ri * 0.71) % 2.4);
-        const rz = 8.4 + ((ri * 1.37) % 6.2);
-        this.box(root, `m18S4RainStreak_${ri}`, 0.016, 0.32, 0.016, rx, ry, rz, "#CBD5E1", streakMat, { rotZ: 0.07 });
+      const rMat = this.getRainStreakMat();
+      for (let ri = 0; ri < 22; ri += 1) {
+        const rx = -3.8 + ((ri * 1.93) % 8.6);
+        const ry = 1.5 + ((ri * 0.71) % 2.6);
+        const rz = 8.4 + ((ri * 1.37) % 6.8);
+        const pl = MeshBuilder.CreatePlane(`m18S4RainStreak_${ri}`, { width: 0.026, height: 0.44, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+        pl.position.set(rx, ry, rz);
+        pl.rotation.z = 0.18; // ~10° wind slant
+        pl.material = rMat;
+        pl.receiveShadows = false;
+        this.reg(pl, root);
       }
       this.addLight(root, "m18S4CabFill", 0.35, 2.35, 5.4, "#E2E8F0", 22, 14);
     }
@@ -1558,51 +1695,58 @@ export class M18RailFerryRuntime {
 
     // Wet volcanic-basalt 14% switchback road (M18 PBR plate)
     this.ground(root, "m18BasaltRoad", 11.5, 52, 0, 0.05, 18, basaltMat, 1.0, 10.0);
-    // Mossy stone retaining wall on inner curve (left) + rock hillside
-    this.box(root, "m18ZhibenRetainingWall", 1.2, 3.6, 48, -6.1, 1.8, 18, "#5A6258", wallMat, { tileU: 12, tileV: 2 });
-    this.addCraggyHillside(root, "m18ZhibenHillL", -17.5, -0.5, 20, 24, 17, 58, 18.4);
-    this.addCraggyHillside(root, "m18ZhibenHillR", 18.0, -3.5, 22, 26, 18, 60, 41.2);
-    this.box(root, "m18ZhibenValleyFloorR", 26, 0.4, 56, 18, -0.6, 22, "#243028", rockMat);
+    // Dark mossy volcanic basalt hillsides (zero bare tan/beige wall!)
+    this.box(root, "m18ZhibenRetainingWall", 1.2, 3.6, 48, -6.1, 1.8, 18, "#4A524C", wallMat, { tileU: 12, tileV: 2 });
+    this.addCraggyHillside(root, "m18ZhibenHillL", -17.5, -0.5, 20, 24, 17, 58, 18.4, { darkBasalt: true });
+    this.addCraggyHillside(root, "m18ZhibenHillR", 17.5, -1.2, 22, 24, 17, 60, 41.2, { darkBasalt: true });
+    this.box(root, "m18ZhibenValleyFloorR", 26, 0.4, 56, 18, -0.55, 22, "#1E2A22", rockMat);
+    // Low volcanic stone curb shoulder behind the guardrail so the slope seats cleanly into the road edge
+    this.box(root, "m18ZhibenCurbR", 1.8, 0.32, 46, 6.45, 0.14, 19, "#36403A", rockMat);
 
-    // P0 #2: Lush East-Taiwan subtropical shrubs, ferns & hillside trees along right slope & left wall crest!
-    // Strictly outside road/pad exclusion box (|x| >= 6.0) with varied Y-rotation and scale 0.75..1.45 (0 new materials!)
-    const rightBushes: readonly [number, number, number, number][] = [
-      [6.4, 0.05, 7.5, 0.85],
-      [7.6, 0.45, 10.2, 1.15],
-      [6.8, 0.10, 13.4, 0.95],
-      [9.4, 1.35, 14.8, 1.35],
-      [7.2, 0.18, 16.8, 1.05],
-      [11.2, 2.40, 18.2, 1.42],
-      [6.6, 0.08, 20.2, 0.88],
-      [9.8, 1.75, 22.5, 1.28],
-      [13.0, 3.60, 24.0, 1.40],
-      [7.5, 0.35, 26.2, 1.10],
-      [11.4, 2.85, 28.5, 1.32],
-      [8.6, 0.95, 31.2, 1.18],
-      [14.2, 4.40, 19.5, 1.45],
-      [12.6, 3.20, 13.2, 1.25],
-      [8.8, 1.05, 8.8, 0.95],
+    // P0 #1: Dense grounded hillside shrubs rooted cleanly behind the guardrail along lower slope toe & mid-slope
+    // (ZERO guardrail clipping, ZERO perched/floating bushes, ZERO boxy ledges!)
+    const rightBushXZ: readonly [number, number, number][] = [
+      [7.3, 6.8, 1.05],
+      [7.4, 9.2, 1.15],
+      [7.3, 11.8, 1.08],
+      [7.6, 14.4, 1.20],
+      [7.5, 17.2, 1.12],
+      [7.4, 20.0, 1.06],
+      [7.6, 23.0, 1.18],
+      [7.8, 26.2, 1.14],
+      [8.2, 29.4, 1.22],
+      [9.4, 10.6, 1.32],
+      [9.8, 13.6, 1.38],
+      [10.2, 16.6, 1.42],
+      [9.6, 19.6, 1.30],
+      [10.8, 22.8, 1.45],
+      [11.4, 26.0, 1.40],
+      [12.2, 18.2, 1.48],
+      [12.6, 13.0, 1.36],
+      [13.4, 24.0, 1.46],
     ];
-    for (let i = 0; i < rightBushes.length; i += 1) {
-      const [bx, by, bz, sc] = rightBushes[i];
-      this.addFoliageBush(root, `m18ZhibenBushR_${i}`, bx, by, bz, sc, i * 1.17 + 0.3);
+    for (let i = 0; i < rightBushXZ.length; i += 1) {
+      const [bx, bz, sc] = rightBushXZ[i];
+      const groundY = Math.max(0.0, this.sampleHillHeight(bx, bz, 17.5, -1.2, 22, 24, 17, 60, 41.2));
+      this.addFoliageBush(root, `m18ZhibenBushR_${i}`, bx, groundY - 0.62, bz, sc, i * 1.17 + 0.3);
     }
-    const rightTrees: readonly [number, number, number, number][] = [
-      [9.2, 0.9, 12.0, 0.95],
-      [11.6, 2.1, 16.8, 1.18],
-      [10.2, 1.5, 23.6, 1.12],
-      [13.4, 3.2, 27.4, 1.28],
-      [12.2, 2.6, 32.0, 1.05],
+    const rightTreeXZ: readonly [number, number, number][] = [
+      [10.6, 12.2, 1.02],
+      [12.8, 17.0, 1.18],
+      [11.6, 23.8, 1.12],
+      [14.0, 27.6, 1.25],
+      [12.8, 32.0, 1.08],
     ];
-    for (let i = 0; i < rightTrees.length; i += 1) {
-      const [tx, ty, tz, sc] = rightTrees[i];
-      this.addFoliageTree(root, `m18ZhibenTreeR_${i}`, tx, ty, tz, sc, i * 1.63);
+    for (let i = 0; i < rightTreeXZ.length; i += 1) {
+      const [tx, tz, sc] = rightTreeXZ[i];
+      const groundY = Math.max(0.0, this.sampleHillHeight(tx, tz, 17.5, -1.2, 22, 24, 17, 60, 41.2));
+      this.addFoliageTree(root, `m18ZhibenTreeR_${i}`, tx + 0.35, groundY - 0.78, tz, sc, i * 1.63, 0.72);
     }
-    // Overhanging ferns & shrubs along the top crest of S5's left retaining wall (x: 0%..28%, y: 20%..34%)
+    // Overhanging ferns & shrubs rooted into the top crest of S5's left retaining wall
     for (let i = 0; i < 8; i += 1) {
       const lz = 4.5 + i * 3.1;
       const sc = 0.78 + (i % 3) * 0.22;
-      this.addFoliageBush(root, `m18ZhibenWallCrest_${i}`, -6.25, 3.35, lz, sc, i * 0.92);
+      this.addFoliageBush(root, `m18ZhibenWallCrest_${i}`, -6.25, 3.25, lz, sc, i * 0.92);
     }
 
     // Outer guardrail + reflectors
@@ -1720,25 +1864,34 @@ export class M18RailFerryRuntime {
     const paintMat = this.sharedPbr("pbrV2_vertexPaint");
 
     if (stillId === 7 || stillId === 8) {
-      // P1 #10: Wet night asphalt with low roughness + specular clearcoat + neon ground reflection pools!
+      // P0 #3: Gritty wet rain-night asphalt (rich dark charcoal aggregate grain + clearCoat 0.74/0.09,
+      // strictly separated crimson/cyan/amber puddle reflections, ZERO chalky oval & ZERO square holes!)
+      roadMat.albedoColor.set(0.32, 0.36, 0.44);
       roadMat.roughness = 0.26;
+      roadMat.metallic = 0.08;
       roadMat.clearCoat.isEnabled = true;
-      roadMat.clearCoat.intensity = 0.72;
-      roadMat.clearCoat.roughness = 0.14;
-      this.ground(root, "m18LockerRoad", 24, 42, -2, 0.04, 14, roadMat, 5, 9, false, 0, false);
+      roadMat.clearCoat.intensity = 0.74;
+      roadMat.clearCoat.roughness = 0.09;
+      roadMat.environmentIntensity = 1.48;
+      if (roadMat.bumpTexture) roadMat.bumpTexture.level = 1.95;
+      this.ground(root, "m18LockerRoad", 24, 42, -2, 0.04, 14, roadMat, 8, 14, false, 0, false);
       this.box(root, "m18LockerSidewalk", 5.6, 0.16, 36, 7.2, 0.09, 14, "#6B7280", concreteMat, { tileU: 3, tileV: 12 });
       this.box(root, "m18RedCurb", 0.32, 0.20, 28, 4.32, 0.12, 15, "#DC2626", paintMat);
       this.box(root, "m18RedCurbLine", 0.22, 0.02, 28, 3.92, 0.055, 15, "#DC2626", paintMat);
 
-      // Wet-asphalt glowing locker & curb reflection pools directly on the rainy street!
+      // Organic rain-puddle specular reflections aligned directly along the wet street (canvas X -> world X, canvas Y -> world Z!)
       const reflMat = this.getWetReflMat();
-      for (const rz of [12.4, 15.6, 18.6]) {
-        const refl = MeshBuilder.CreateGround(`m18LockerWetRefl_${rz}`, { width: 4.8, height: 3.6, subdivisions: 1 }, this.scene);
-        refl.position.set(2.1, 0.062, rz);
-        refl.material = reflMat;
-        refl.receiveShadows = false;
-        this.reg(refl, root);
-      }
+      const refl = MeshBuilder.CreateGround("m18LockerWetReflStrip", { width: 5.8, height: 13.5, subdivisions: 1 }, this.scene);
+      refl.position.set(1.15, 0.058, 15.2);
+      refl.material = reflMat;
+      refl.receiveShadows = false;
+      this.reg(refl, root);
+      // Secondary foreground wet puddle reflection visible in S8 lower street & S7 foreground approach
+      const reflNear = MeshBuilder.CreateGround("m18LockerWetReflNear", { width: 6.2, height: 10.5, subdivisions: 1 }, this.scene);
+      reflNear.position.set(0.95, 0.058, 5.8);
+      reflNear.material = reflMat;
+      reflNear.receiveShadows = false;
+      this.reg(reflNear, root);
 
       // P0 #4 & P1 #10: Inhabited Taiwanese qilou apartment street (ZERO blank yellow placeholder panels!)
       this.box(root, "m18QilouBackWall", 2.0, 9.6, 38, 8.6, 4.8, 16, "#7A818D", facadeMat, { tileU: 6, tileV: 4 });
@@ -1902,9 +2055,10 @@ export class M18RailFerryRuntime {
       this.cyl(root, "m18CameraRecLed", 0.07, 0.04, 4.08, 4.50, 11.88, "#EF4444", { rotX: Math.PI / 2, mat: this.getSharedEmissiveMat() });
       this.box(root, "m18CurbCamSign", 0.92, 0.72, 0.08, 4.42, 3.10, 11.34, "#FFFFFF", curbToteAtlas, { rotY: 0.35, uvRect: uvCamSign, flipAtlasV: false });
 
-      this.addLight(root, "m18LockerGlow", 3.2, 3.2, 15.2, "#7DD3FC", 38, 26);
-      this.addLight(root, "m18LockerAmber", 3.6, 2.6, 13.0, "#FCD34D", 32, 22);
-      this.addLight(root, "m18StreetFill", -1.5, 4.5, 11.5, "#E2E8F0", 28, 26);
+      // Attenuated colored lights (no hard chalky white diffuse spotlight oval on road!)
+      this.addLight(root, "m18LockerGlow", 4.1, 3.2, 15.2, "#38BDF8", 22, 18);
+      this.addLight(root, "m18LockerAmber", 4.0, 2.8, 12.8, "#F59E0B", 18, 16);
+      this.addLight(root, "m18StreetFill", -2.2, 5.8, 10.0, "#93C5FD", 12, 24);
 
       if (stillId === 7) {
         this.addCourierFigure(root, "m18LockerCourier", 2.45, 0.04, 13.3, 1.32, "#0284C7", { holdingPda: true });
@@ -1978,50 +2132,87 @@ export class M18RailFerryRuntime {
           this.box(pdaNode, `m18PdaKey_${bx}`, 0.052, 0.032, 0.016, bx, -0.252, -0.026, "#334155", paintMat);
         }
 
-        // P1 #5: Dark fingerless tactical courier glove seamlessly wrapping palm, knuckles, thumb & fingers!
-        const skin = "#C89572";
-        const gloveDark = "#1C2430";
-        const glovePad = "#0F172A";
-        // Seamless gloved palm cradling the back & lower-left edge of the rugged PDA
-        const palm = MeshBuilder.CreateCapsule("m18GlovePalm", { radius: 0.082, height: 0.28, tessellation: 14, subdivisions: 4 }, this.scene);
-        palm.scaling.set(1.25, 1.0, 0.52);
-        palm.position.set(-0.08, -0.18, 0.058);
-        palm.rotation.z = 0.28;
-        setUniformVertexColor(palm, gloveDark);
-        palm.material = paintMat;
-        this.reg(palm, pdaNode);
-        // Gloved thumb base integrated directly into palm + warm fingertip resting cleanly on left grip bezel
-        this.addLimb(pdaNode, "m18GloveThumbBase", -0.15, -0.21, 0.048, -0.195, -0.10, 0.024, 0.030, gloveDark, paintMat);
-        this.addLimb(pdaNode, "m18GloveThumbTip", -0.195, -0.10, 0.024, -0.185, -0.03, -0.014, 0.021, skin, paintMat);
-        const thumbCap = MeshBuilder.CreateSphere("m18GloveThumbCap", { diameter: 0.044, segments: 12 }, this.scene);
-        thumbCap.position.set(-0.185, -0.03, -0.014);
-        setUniformVertexColor(thumbCap, skin);
-        thumbCap.material = paintMat;
-        this.reg(thumbCap, pdaNode);
-        // Right gloved knuckle bar + 4 seamlessly merged fingerless-glove fingers wrapping right bezel
-        this.box(pdaNode, "m18GloveKnuckleBar", 0.048, 0.21, 0.048, 0.196, -0.02, 0.034, glovePad, paintMat);
-        for (let fi = 0; fi < 4; fi += 1) {
-          const fy = 0.055 - fi * 0.050;
-          this.addLimb(pdaNode, `m18GloveFingerProx_${fi}`, 0.185, fy, 0.038, 0.196, fy, 0.008, 0.021, gloveDark, paintMat);
-          this.addLimb(pdaNode, `m18GloveFingerTip_${fi}`, 0.196, fy, 0.008, 0.182, fy, -0.018, 0.018, skin, paintMat);
-          const fcap = MeshBuilder.CreateSphere(`m18GloveFingerCap_${fi}`, { diameter: 0.038, segments: 12 }, this.scene);
-          fcap.position.set(0.182, fy, -0.018);
-          setUniformVertexColor(fcap, skin);
-          fcap.material = paintMat;
-          this.reg(fcap, pdaNode);
+        // P0 #2: Single bridged dark matte courier work-glove (reusing existing pbrV2_cockpitLeather, roughness ~0.72)
+        // wrapping seamlessly around the scanner bezel with ZERO air gaps & beveled dark-navy wrist cuff!
+        const gloveMat = this.sharedPbr("pbrV2_cockpitLeather");
+        const gloveDark = "#1C232D";
+        const gloveRib = "#2B3442";
+        const cuffNavy = "#13293D";
+
+        // Continuous gloved palm cradle bridging left bezel, bottom cradle, and right knuckle ridge
+        const palmBack = MeshBuilder.CreateBox("m18GlovePalmBridge", { width: 0.415, height: 0.34, depth: 0.048 }, this.scene);
+        palmBack.position.set(0.0, -0.14, 0.046);
+        setUniformVertexColor(palmBack, gloveDark);
+        palmBack.material = gloveMat;
+        this.reg(palmBack, pdaNode);
+
+        // Left thumb: sleek continuous dark-glove thenar pad + contoured thumb gripping left bezel flush (zero gap!)
+        this.box(pdaNode, "m18GloveThenarPad", 0.068, 0.15, 0.068, -0.188, -0.16, 0.018, gloveDark, gloveMat, { rotZ: 0.14 });
+        const thumbUpper = MeshBuilder.CreateCapsule("m18GloveThumbUpper", { radius: 0.026, height: 0.125, tessellation: 14, subdivisions: 4 }, this.scene);
+        thumbUpper.position.set(-0.182, -0.062, -0.008);
+        thumbUpper.rotation.set(0.16, 0.0, -0.16);
+        setUniformVertexColor(thumbUpper, gloveDark);
+        thumbUpper.material = gloveMat;
+        this.reg(thumbUpper, pdaNode);
+        this.box(pdaNode, "m18GloveThumbGrip", 0.038, 0.056, 0.024, -0.172, -0.012, -0.024, gloveRib, gloveMat, { rotZ: -0.12 });
+
+        // Right 4-finger grip: SINGLE cohesive dark-leather glove wrap hugging the right bezel tightly (zero spheres/nubs, zero gaps!)
+        this.box(pdaNode, "m18GloveRightBridge", 0.052, 0.215, 0.072, 0.194, -0.022, 0.014, gloveDark, gloveMat);
+        // Contoured, tapered horizontal leather finger wraps pressed tightly together with subtle knuckle-crease seams
+        const fingerSpecs: readonly [number, number, string][] = [
+          [0.052, 0.058, gloveDark],
+          [0.007, 0.064, gloveRib],
+          [-0.038, 0.058, gloveDark],
+          [-0.081, 0.048, gloveRib],
+        ];
+        for (let fi = 0; fi < fingerSpecs.length; fi += 1) {
+          const [fy, fw, fcol] = fingerSpecs[fi];
+          // Outer knuckle knuckle-wrap wrapping seamlessly from right side onto front bezel
+          this.box(pdaNode, `m18GloveFingerWrap_${fi}`, fw, 0.041, 0.046, 0.196 - fw * 0.34, fy, -0.014, fcol, gloveMat, {
+            rotY: 0.16,
+            rotZ: -0.05,
+          });
+          // Subtle recessed fingertip pad pressing flat onto bezel rim
+          this.box(pdaNode, `m18GloveFingerTip_${fi}`, 0.022, 0.037, 0.016, 0.176 - fw * 0.42, fy - 0.002, -0.028, gloveDark, gloveMat, {
+            rotZ: -0.05,
+          });
         }
-        // Wrist velcro strap + blue courier jacket sleeve cuff extending smoothly off bottom-left frame
-        this.cyl(pdaNode, "m18GloveWristStrap", 0.135, 0.055, -0.15, -0.34, 0.062, glovePad, { rotZ: 0.42, mat: paintMat });
-        this.addLimb(pdaNode, "m18GloveSleeve", -0.32, -0.64, 0.072, -0.15, -0.34, 0.062, 0.072, "#0369A1", paintMat);
+
+        // Tapered beveled wrist gauntlet + dark-navy jacket sleeve cuff (no flat cyan low-poly tube!)
+        const wristTap = MeshBuilder.CreateCylinder(
+          "m18GloveWristTaper",
+          { diameterTop: 0.155, diameterBottom: 0.125, height: 0.14, tessellation: 16 },
+          this.scene,
+        );
+        wristTap.position.set(-0.075, -0.34, 0.054);
+        wristTap.rotation.z = -0.34;
+        setUniformVertexColor(wristTap, gloveDark);
+        wristTap.material = gloveMat;
+        this.reg(wristTap, pdaNode);
+        this.cyl(pdaNode, "m18GloveVelcroBand", 0.145, 0.036, -0.095, -0.39, 0.056, "#0B1120", { rotZ: -0.34, mat: gloveMat });
+        const sleeve = MeshBuilder.CreateCylinder(
+          "m18GloveSleeveTaper",
+          { diameterTop: 0.152, diameterBottom: 0.188, height: 0.36, tessellation: 16 },
+          this.scene,
+        );
+        sleeve.position.set(-0.165, -0.56, 0.064);
+        sleeve.rotation.z = -0.38;
+        setUniformVertexColor(sleeve, cuffNavy);
+        sleeve.material = gloveMat;
+        this.reg(sleeve, pdaNode);
+        this.cyl(pdaNode, "m18GloveCuffTrim", 0.156, 0.018, -0.112, -0.42, 0.058, "#EAB308", { rotZ: -0.36, mat: paintMat });
         this.addLight(root, "m18PdaHandLight", -0.35, 1.50, 1.65, "#E2E8F0", 14, 6);
       }
       return;
     }
 
     if (stillId === 9) {
-      // P0 #1 & P1 #6: 台11線 curving coastal highway + turnout bay disappearing around a seated cliff headland into warm dawn haze!
-      roadMat.roughness = 0.72;
+      // Restore daytime dry asphalt tint & roughness for S9
+      roadMat.albedoColor.set(0.92, 0.90, 0.88);
+      roadMat.roughness = 0.76;
+      roadMat.metallic = 0.02;
       roadMat.clearCoat.isEnabled = false;
+      roadMat.environmentIntensity = 0.85;
       this.ground(root, "m18CoastalRoad", 12, 62, 0.5, 0.04, 24, roadMat, 2.2, 11.5, false, 0, false);
       this.ground(root, "m18TurnoutBay", 5.6, 22, -7.2, 0.045, 14.5, roadMat, 1.2, 4.4, false, 0, false);
       this.box(root, "m18RoadEdgeR", 0.18, 0.02, 60, 5.9, 0.058, 24, "#E2E8F0", paintMat);
@@ -2056,20 +2247,63 @@ export class M18RailFerryRuntime {
         this.box(root, `m18CurveDash_${i}`, 0.16, 0.02, 3.0, cx, 0.056, cz, "#EAB308", paintMat, { rotY: cyaw });
       }
 
-      // Solidly seated coastal cliffs, gravel turnout embankment & distant headland promontory (ZERO ocean gap on left!)
+      // P1 #6: Lush East-Taiwan subtropical coastal cliffs & headlands populated with dense grounded shrubs & broad-canopy trees!
       this.ground(root, "m18TurnoutShoulder", 18, 62, -12.5, 0.025, 36, this.sharedPbr("pbrV2_gravelShoulder"), 4, 12, false, 0, false);
       this.box(root, "m18CoastalWindbreak", 0.32, 3.0, 26, -10.4, 1.55, 18, "#B8C4D0", atlasMat, { uvRect: COOP_UV_GALV, m18Plate: true });
       this.addContactShadow(root, "m18WindbreakAo", 1.8, 26, -10.2, 0.055, 18);
-      this.addCraggyHillside(root, "m18CoastalCliff", -25, 0.0, 36, 32, 22, 118, 7.3);
-      this.addCraggyHillside(root, "m18CoastalHeadlandFar", -24, 0.0, 108, 92, 28, 78, 19.8);
-      this.addCraggyHillside(root, "m18CoastalHeadlandOuter", 14, 0.0, 138, 98, 20, 68, 42.1);
-      // Coastal scrub & hillside shrubs along the cliff base
-      for (const [fx, fz, sc] of [[-12, 34, 1.1], [-14, 46, 1.3], [-16, 58, 1.4], [-11, 8, 1.0]]) {
-        this.addFoliageBush(root, `m18CoastBush_${fx}_${fz}`, fx, 0.1, fz, sc, fz * 0.25);
+      this.addCraggyHillside(root, "m18CoastalCliff", -25, 0.0, 36, 32, 22, 118, 7.3, { coastalLush: true });
+      this.addCraggyHillside(root, "m18CoastalHeadlandFar", -24, 0.0, 108, 92, 28, 78, 19.8, { coastalLush: true });
+      this.addCraggyHillside(root, "m18CoastalHeadlandOuter", 14, 0.0, 138, 98, 20, 68, 42.1, { coastalLush: true });
+
+      // Blanket the visible 台11線 coastal slope with 34 large subtropical shrubs & 12 broad-canopy coastal trees (zero bald brown cliff!)
+      const cliffBushes: readonly [number, number, number][] = [
+        [-11.2, 10, 1.45], [-13.5, 14, 1.65], [-12.0, 18, 1.55], [-15.2, 20, 1.85],
+        [-11.0, 24, 1.50], [-14.2, 26, 1.80], [-17.4, 24, 2.05], [-12.2, 30, 1.65],
+        [-15.8, 32, 1.95], [-19.2, 30, 2.15], [-11.4, 36, 1.55], [-14.6, 38, 1.90],
+        [-18.0, 38, 2.10], [-21.5, 36, 2.25], [-12.4, 42, 1.70], [-16.2, 44, 2.00],
+        [-19.8, 44, 2.20], [-13.2, 48, 1.75], [-17.0, 50, 2.05], [-21.0, 52, 2.25],
+        [-14.2, 54, 1.85], [-18.2, 56, 2.15], [-12.6, 58, 1.65], [-16.0, 62, 1.95],
+        [-20.2, 64, 2.20], [-14.8, 68, 1.85], [-18.5, 70, 2.10], [-15.8, 74, 1.90],
+        [-21.0, 76, 2.25], [-13.0, 78, 1.75], [-17.2, 82, 2.05], [-22.5, 26, 2.20],
+        [-23.0, 42, 2.25], [-23.5, 58, 2.30],
+      ];
+      for (let i = 0; i < cliffBushes.length; i += 1) {
+        const [bx, bz, sc] = cliffBushes[i];
+        const gy = Math.max(0.05, this.sampleHillHeight(bx, bz, -25, 0.0, 36, 32, 22, 118, 7.3));
+        this.addFoliageBush(root, `m18CoastBush_${i}`, bx, gy - 0.65, bz, sc, i * 1.13);
+      }
+      const cliffTrees: readonly [number, number, number][] = [
+        [-14.5, 22, 1.28], [-17.8, 28, 1.40], [-15.6, 34, 1.32], [-19.4, 40, 1.48],
+        [-16.2, 46, 1.38], [-20.5, 50, 1.52], [-14.8, 56, 1.36], [-18.8, 62, 1.48],
+        [-16.5, 70, 1.42], [-20.2, 76, 1.55], [-14.2, 84, 1.45], [-18.0, 88, 1.55],
+      ];
+      for (let i = 0; i < cliffTrees.length; i += 1) {
+        const [tx, tz, sc] = cliffTrees[i];
+        const gy = Math.max(0.05, this.sampleHillHeight(tx, tz, -25, 0.0, 36, 32, 22, 118, 7.3));
+        this.addFoliageTree(root, `m18CoastTree_${i}`, tx, gy - 0.65, tz, sc, i * 1.57, 0.52);
+      }
+      // Populate the visible distant headland dome (m18CoastalHeadlandFar) with lush coastal bushes & wind-sculpted trees!
+      const headlandBushes: readonly [number, number, number][] = [
+        [-22, 78, 2.3], [-16, 80, 2.2], [-10, 82, 2.1], [-4, 84, 2.0], [2, 86, 2.0],
+        [-20, 88, 2.5], [-13, 90, 2.4], [-6, 92, 2.3], [1, 94, 2.2], [7, 96, 2.1],
+        [-18, 98, 2.6], [-10, 100, 2.5], [-2, 102, 2.4], [6, 104, 2.3],
+        [-26, 86, 2.5], [-24, 96, 2.6],
+      ];
+      for (let i = 0; i < headlandBushes.length; i += 1) {
+        const [hx, hz, sc] = headlandBushes[i];
+        const gy = Math.max(0.2, this.sampleHillHeight(hx, hz, -24, 0.0, 108, 92, 28, 78, 19.8));
+        this.addFoliageBush(root, `m18HeadlandBush_${i}`, hx, gy - 0.70, hz, sc, i * 1.29);
+      }
+      for (const [hx, hz, sc] of [
+        [-18, 86, 1.75], [-10, 90, 1.70], [-2, 94, 1.65], [6, 98, 1.60],
+        [-22, 98, 1.85], [-12, 102, 1.80], [-4, 106, 1.75], [4, 112, 1.70],
+      ]) {
+        const gy = Math.max(0.2, this.sampleHillHeight(hx, hz, -24, 0.0, 108, 92, 28, 78, 19.8));
+        this.addFoliageTree(root, `m18HeadlandTree_${hx}_${hz}`, hx, gy - 0.75, hz, sc, hx * 0.4, 0.48);
       }
 
-      // Rippled Fresnel Pacific Ocean with golden dawn sun-glint
-      this.ground(root, "m18PacificOcean", 380, 280, 180, -1.55, 86, waterMat, 4, 4, false, 0, false);
+      // Rippled 3D-swell Fresnel Pacific Ocean with golden dawn sun-glint
+      this.addOceanPlane(root, "m18PacificOcean", 380, 280, 180, -1.55, 86, waterMat);
 
       // Detailed oncoming 花東觀光 tour bus
       const bus = new TransformNode("m18TourBusRoot", this.scene);
@@ -2084,15 +2318,33 @@ export class M18RailFerryRuntime {
           this.cyl(bus, `m18BusHub_${wx}_${wz}`, 0.56, 0.33, wx, 0.49, wz, "#CBD5E1", { rotZ: Math.PI / 2, mat: steelMat });
         }
       }
+      // P1 #6: Glossy clearcoat tour bus with recessed windshield frame, side-window mullions, brow visor & luggage seams!
+      const busCoat = this.sharedPbr("pbrV2_vehicleClearcoat");
       this.box(bus, "m18TourBusChassis", 2.52, 0.65, 10.6, 0, 0.78, 0, "#334155", steelMat);
-      this.box(bus, "m18TourBusBody", 2.58, 2.55, 10.7, 0, 2.22, 0, "#EEF2F6", this.sharedPbr("pbrV2_vehicleClearcoat"));
-      this.box(bus, "m18TourBusRoofAc", 1.75, 0.30, 4.4, 0, 3.60, 0.4, "#CBD5E1", steelMat);
-      this.box(bus, "m18TourBusStripeT", 2.62, 0.62, 10.74, 0, 1.25, 0, "#0D9488", paintMat);
-      this.box(bus, "m18TourBusStripeA", 2.62, 0.24, 10.74, 0, 1.66, 0, "#F59E0B", paintMat);
-      this.box(bus, "m18TourBusSideWinBg", 2.60, 1.05, 9.1, 0, 2.68, 0.3, "#0B1826", paintMat);
-      this.box(bus, "m18TourBusSideWin", 2.62, 1.02, 9.0, 0, 2.68, 0.3, "#142B42", glassMat);
-      this.box(bus, "m18TourBusWindshieldBg", 2.38, 1.25, 0.12, 0, 2.48, -5.32, "#0B1826", paintMat, { rotX: -0.06 });
-      this.box(bus, "m18TourBusWindshield", 2.34, 1.20, 0.14, 0, 2.48, -5.34, "#15324E", glassMat, { rotX: -0.06 });
+      this.box(bus, "m18TourBusBody", 2.58, 2.55, 10.7, 0, 2.22, 0, "#F1F5F9", busCoat);
+      // Chamfered roof crown + AC pod + front brow clearance lights
+      this.box(bus, "m18TourBusRoofCrown", 2.38, 0.18, 10.4, 0, 3.55, 0, "#E2E8F0", busCoat);
+      this.box(bus, "m18TourBusRoofAc", 1.75, 0.28, 4.4, 0, 3.72, 0.4, "#CBD5E1", steelMat);
+      for (const mx of [-0.95, 0.95]) {
+        this.box(bus, `m18BusMarker_${mx}`, 0.18, 0.07, 0.06, mx, 3.44, -5.36, "#F59E0B", this.getSharedEmissiveMat());
+      }
+      // Glossy teal & amber 花東觀光 livery stripes + lower luggage bay seam lines
+      this.box(bus, "m18TourBusStripeT", 2.62, 0.62, 10.74, 0, 1.25, 0, "#0D9488", busCoat);
+      this.box(bus, "m18TourBusStripeA", 2.62, 0.24, 10.74, 0, 1.66, 0, "#F59E0B", busCoat);
+      for (const lz of [-2.2, 0.0, 2.2]) {
+        this.box(bus, `m18BusBaySeam_${lz}`, 2.64, 0.82, 0.04, 0, 1.05, lz, "#1E293B", steelMat);
+      }
+      // Side panoramic windows + 6 dark metallic structural window mullions
+      this.box(bus, "m18TourBusSideWinBg", 2.60, 1.05, 9.1, 0, 2.68, 0.3, "#0E2034", paintMat);
+      this.box(bus, "m18TourBusSideWin", 2.62, 1.02, 9.0, 0, 2.68, 0.3, "#1D3B58", glassMat);
+      for (let mz = -3.8; mz <= 4.2; mz += 1.6) {
+        this.box(bus, `m18BusSideMull_${mz}`, 2.65, 1.06, 0.08, 0, 2.68, mz, "#1E293B", steelMat);
+      }
+      // Recessed front windshield outer frame + semi-reflective tinted glass + center mullion + interior dash silhouette
+      this.box(bus, "m18TourBusWinFrame", 2.52, 1.38, 0.10, 0, 2.48, -5.33, "#1E293B", steelMat, { rotX: -0.06 });
+      this.box(bus, "m18TourBusWindshieldBg", 2.34, 1.22, 0.10, 0, 2.48, -5.30, "#122940", paintMat, { rotX: -0.06 });
+      this.box(bus, "m18TourBusWindshield", 2.32, 1.18, 0.14, 0, 2.48, -5.36, "#2A547A", glassMat, { rotX: -0.06 });
+      this.box(bus, "m18TourBusWinMullC", 0.07, 1.24, 0.16, 0, 2.48, -5.37, "#1E293B", steelMat, { rotX: -0.06 });
       this.box(bus, "m18BusWiperL", 0.75, 0.04, 0.04, -0.55, 1.98, -5.42, "#111827", steelMat, { rotZ: 0.28 });
       this.box(bus, "m18BusWiperR", 0.75, 0.04, 0.04, 0.45, 1.98, -5.42, "#111827", steelMat, { rotZ: 0.28 });
       for (const side of [-1, 1]) {
@@ -2123,14 +2375,17 @@ export class M18RailFerryRuntime {
       return;
     }
 
-    // S10: Traditional 都蘭柑仔店 — half-open mint shutter revealing warm shop interior, flanking poles/shrubs, dual 郵筒, rippled ocean!
+    // S10: Traditional 都蘭柑仔店 — lived-in warm interior behind half-open shutter, flanking poles/shrubs, rippled ocean!
+    roadMat.albedoColor.set(0.92, 0.90, 0.88);
     roadMat.roughness = 0.78;
+    roadMat.metallic = 0.02;
     roadMat.clearCoat.isEnabled = false;
+    roadMat.environmentIntensity = 0.85;
     this.ground(root, "m18DulanRoad", 44, 42, 0, 0.04, 6, roadMat, 8, 8, false, 0, false);
     this.ground(root, "m18DulanApron", 22, 11.5, 0, 0.055, 16.5, concreteMat, 5, 2.6, false, 0, false, "#C9C2B6");
-    this.ground(root, "m18DulanSea", 360, 260, 128, -1.45, 92, waterMat, 4, 4, false, 0, false);
-    this.addCraggyHillside(root, "m18DulanHillBgL", -26, 0.0, 42, 48, 19, 64, 23.1);
-    this.addCraggyHillside(root, "m18DulanHillBgR", 46, 0.0, 74, 72, 18, 56, 37.5);
+    this.addOceanPlane(root, "m18DulanSea", 360, 260, 128, -1.45, 92, waterMat);
+    this.addCraggyHillside(root, "m18DulanHillBgL", -26, 0.0, 42, 48, 19, 64, 23.1, { coastalLush: true });
+    this.addCraggyHillside(root, "m18DulanHillBgR", 46, 0.0, 74, 72, 18, 56, 37.5, { coastalLush: true });
 
     // P1 #11: Flanking Taiwanese concrete utility poles + lush roadside shrubs & potted plants framing the apron!
     for (const [ux, uz] of [[-7.2, 14.6], [7.8, 15.2]]) {
@@ -2155,15 +2410,41 @@ export class M18RailFerryRuntime {
     this.box(root, "m18CoopWallBack", 9.8, 4.4, 0.4, 0, 2.22, 20.9, "#B6A896", wallMat, { tileU: 3, tileV: 1.5 });
     this.box(root, "m18CoopWallTop", 5.8, 1.45, 5.4, 0, 3.70, 18.4, "#D6CEC0", wallMat, { tileU: 2, tileV: 0.5 });
     this.box(root, "m18CoopRoofParapet", 10.2, 0.38, 5.8, 0, 4.55, 18.4, "#5C564E", wallMat);
-    // Warm lit shop interior behind the half-raised shutter: counter, stocked shelves & warm glowing shop lamp!
-    this.box(root, "m18CoopIntWallGlow", 5.4, 2.6, 0.12, 0, 1.35, 17.8, "#F2C882", this.getSharedEmissiveMat());
-    this.box(root, "m18CoopCounter", 3.4, 0.92, 0.65, -0.6, 0.51, 16.55, "#784B2A", paintMat);
-    this.box(root, "m18CoopShelfL", 1.6, 1.45, 0.42, -1.8, 0.78, 17.45, "#5C3A21", paintMat);
-    this.box(root, "m18CoopShelfR", 1.6, 1.45, 0.42, 1.6, 0.78, 17.45, "#5C3A21", paintMat);
-    this.box(root, "m18CoopCooler", 0.95, 1.55, 0.62, 2.15, 0.84, 16.45, "#E0F2FE", this.getSharedEmissiveMat());
-    // Mint-green rolling shutter raised 38% (bottom at y=1.22, leaving warm lit 1.16m doorway open!)
-    this.box(root, "m18CoopShutter", 5.8, 1.72, 0.16, 0, 2.08, 15.65, "#FFFFFF", atlasMat, { uvRect: COOP_UV_SHUTTER, m18Plate: true });
-    this.box(root, "m18CoopShutterBar", 5.84, 0.08, 0.22, 0, 1.22, 15.65, "#334155", steelMat);
+    // P1 #7: Warm lived-in Taiwanese 柑仔店 interior behind half-raised shutter (warm amber glow, stocked shelves, beverage fridge!)
+    this.box(root, "m18CoopIntWallBack", 5.6, 2.8, 0.14, 0, 1.42, 18.2, "#8C6843", wallMat);
+    this.box(root, "m18CoopIntFloor", 5.6, 0.06, 2.8, 0, 0.08, 16.9, "#6E5A47", concreteMat);
+    // Warm wooden shop counter with dark trim, register & parcel sign-off ledger
+    this.box(root, "m18CoopCounter", 3.1, 0.90, 0.68, -0.85, 0.50, 16.35, "#784B2A", paintMat);
+    this.box(root, "m18CoopCounterTop", 3.22, 0.07, 0.76, -0.85, 0.97, 16.35, "#9A673D", paintMat);
+    this.box(root, "m18CoopRegister", 0.42, 0.26, 0.34, -1.65, 1.12, 16.32, "#334155", steelMat);
+    this.box(root, "m18CoopLedger", 0.36, 0.04, 0.26, -0.35, 1.02, 16.30, "#F8FAFC", paintMat);
+    // Stocked multi-tier grocery shelves behind counter with colorful snack/drink goods!
+    for (const sx of [-1.85, -0.35]) {
+      this.box(root, `m18CoopShelfUnit_${sx}`, 1.35, 1.55, 0.42, sx, 0.85, 17.75, "#5C3A21", paintMat);
+      for (let ti = 0; ti < 3; ti += 1) {
+        const ty = 0.48 + ti * 0.38;
+        this.box(root, `m18CoopGoodsA_${sx}_${ti}`, 0.34, 0.24, 0.24, sx - 0.38, ty, 17.55, ti % 2 === 0 ? "#DC2626" : "#EAB308", paintMat);
+        this.box(root, `m18CoopGoodsB_${sx}_${ti}`, 0.34, 0.26, 0.24, sx + 0.02, ty, 17.55, ti % 2 === 0 ? "#15803D" : "#0284C7", paintMat);
+        this.box(root, `m18CoopGoodsC_${sx}_${ti}`, 0.32, 0.22, 0.24, sx + 0.40, ty, 17.55, "#F97316", paintMat);
+      }
+    }
+    // Glass-door upright beverage refrigerator cooler (replaces flat white doorway box!)
+    this.box(root, "m18CoopCoolerFrame", 1.12, 1.85, 0.68, 1.85, 0.98, 16.95, "#1E293B", steelMat);
+    this.box(root, "m18CoopCoolerBack", 0.96, 1.62, 0.12, 1.85, 0.98, 17.18, "#FFE6B8", this.getSharedEmissiveMat());
+    for (let cy = 0.45; cy <= 1.35; cy += 0.30) {
+      this.box(root, `m18CoopCoolerShelf_${cy}`, 0.92, 0.03, 0.42, 1.85, cy, 16.92, "#94A3B8", steelMat);
+      this.box(root, `m18CoopDrinkRowA_${cy}`, 0.26, 0.18, 0.22, 1.56, cy + 0.11, 16.86, "#16A34A", paintMat);
+      this.box(root, `m18CoopDrinkRowB_${cy}`, 0.26, 0.18, 0.22, 1.85, cy + 0.11, 16.86, "#DC2626", paintMat);
+      this.box(root, `m18CoopDrinkRowC_${cy}`, 0.26, 0.18, 0.22, 2.14, cy + 0.11, 16.86, "#0284C7", paintMat);
+    }
+    this.box(root, "m18CoopCoolerGlass", 0.98, 1.68, 0.04, 1.85, 0.98, 16.60, "#1E3A5F", glassMat);
+    // Warm amber interior ceiling bulb & point light (#FFB86C) glowing softly outward!
+    this.cyl(root, "m18CoopIntBulb", 0.22, 0.16, 0, 1.24, 16.85, "#FFD28E", { mat: this.getSharedEmissiveMat() });
+    this.addLight(root, "m18CoopInteriorWarm", 0, 1.28, 16.75, "#FFB86C", 28, 9);
+
+    // Mint-green rolling shutter raised 38% (bottom at y=1.28, cleanly revealing lived-in warm shop!)
+    this.box(root, "m18CoopShutter", 5.8, 1.66, 0.16, 0, 2.11, 15.65, "#FFFFFF", atlasMat, { uvRect: COOP_UV_SHUTTER, m18Plate: true });
+    this.box(root, "m18CoopShutterBar", 5.84, 0.08, 0.22, 0, 1.28, 15.65, "#334155", steelMat);
 
     this.box(root, "m18CoopAwning", 9.8, 0.16, 2.8, 0, 3.16, 14.42, "#FFFFFF", atlasMat, { uvRect: COOP_UV_AWNING, rotX: 0.26, m18Plate: true });
     for (const ax of [-4.4, 0, 4.4]) {
@@ -2211,10 +2492,10 @@ export class M18RailFerryRuntime {
     this.box(root, "m18ShopParcel1", 0.52, 0.38, 0.42, 3.4, 0.66, 14.9, "#B98B5A", this.sharedPbr("pbrV2_cardboardParcel"));
     this.box(root, "m18ShopParcel2", 0.44, 0.32, 0.38, 2.75, 0.22, 14.7, "#C29666", this.sharedPbr("pbrV2_cardboardParcel"));
 
-    // Articulated shopkeeper (receiving parcel) & courier (verifying OTP on PDA)
-    this.addCourierFigure(root, "m18DulanShopkeeper", 1.95, 0.055, 14.55, Math.PI + 0.52, "#15803D", { isShopkeeper: true, holdingParcel: true });
-    this.addCourierFigure(root, "m18DulanCourier", 0.72, 0.055, 13.78, 0.68, "#0284C7", { holdingPda: true });
-    this.addLight(root, "m18CoopAwningLamp", 0, 2.6, 15.2, "#FFE6B8", 28, 16);
+    // Relaxed, natural-interaction shopkeeper & courier (angled toward each other during OTP parcel handoff!)
+    this.addCourierFigure(root, "m18DulanShopkeeper", 1.98, 0.055, 14.52, Math.PI + 0.78, "#15803D", { isShopkeeper: true, holdingParcel: true });
+    this.addCourierFigure(root, "m18DulanCourier", 0.82, 0.055, 13.88, 0.92, "#0284C7", { holdingPda: true });
+    this.addLight(root, "m18CoopAwningLamp", 0, 2.6, 15.0, "#FFE6B8", 22, 14);
   }
 
   async stageStill(stillId: number, opts?: M18StageOptions): Promise<Record<string, unknown>> {
