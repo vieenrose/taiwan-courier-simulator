@@ -1,12 +1,34 @@
-# Taiwan Courier Simulator (台灣宅配模擬器) — v3.2.0
+# Taiwan Courier Simulator (台灣宅配模擬器) — v3.3.0
 
-> **Status: `v3.2.0` (M17 Gold Master)** · **Gemini 4 Neon Gate: `UNCONDITIONAL PASS — 8.93 / 10`**, **`10 / 10` binary rules PASS**, **`50 / 50` scorecard cells `≥ 8.0`** · DGX Spark NVIDIA GB10 (`gl-egl`): `stage1Cold = 593.8 ms`, `stage2Cold = 2,151.3 ms` (`≤ 3.2 s`; warm `853.9 / 1,707.2 ms`), `Career estVram = 362.7 / 365.0 MB` (`Crucible = 242.1 / 245.0 MB`), `maxDraws = 1,070 / 1,100`, `maxMats = 200 / 200`, `0.000 MB` 600-frame heap growth · **`1,529 / 1,529`** unit tests (`114` M17) · **`verify-aa-m17.mjs` `28 / 28`** + all existing gl-egl suites PASS · **`120 / 120`** locked `m1..m16` hashes intact · **`8 / 8`** pure-TS M17 modules · **`6 / 6`** real Nano Banana 3 M17 PBR plates (`18 / 18` maps, zone residency `≤ 2` resident plates) · fictional parody brands only.
+> **Status: `v3.3.0` (M18 Gold Master)** · **Gemini 4 Neon (`Tâche`) Gate: `UNCONDITIONAL PASS — 9.07 / 10`** (`453.6 / 500`, `+0.14` vs `v3.2.0` `8.93 / 10`), **`10 / 10` binary rules PASS (`R1..R10`)**, **`50 / 50` scorecard cells `≥ 8.0`** (min `8.5`, max `9.6`) · DGX Spark NVIDIA GB10 (`--use-angle=gl-egl`): `stage2Cold = 2,454.3 ms` (`≤ 3.2 s`), `Career estVram = 348.95 / 350.0 MB` (hard cap `365.0 MB`), `maxDraws = 918 / 1,100`, `maxMats = 181 / 185` (hard cap `200`), `maxUnifiedPlates = 4 / 4`, `maxM18Plates = 2 / 2`, `0.000 MB` 600-frame heap growth (`nanCount = 0`) · **`1,649 / 1,649`** unit tests (`840` tsx + `809` node) · **`verify:m18:aa` `20 / 20`**, **`verify:m17:aa` `28 / 28`** · **`128 / 128`** locked `m1..m17` hashes intact · **`8 / 8`** pure-TS M18 modules (no `index.ts`) · **`4 / 4`** real Nano Banana 3 M18 2K PBR plates (`12 / 12` maps, `12 MiB` BC7-mipmapped; M16 ORM repacked to `512px`, `15 MiB` est BC7 VRAM) · `SIM-18-01..06`, zero tofu glyphs (`bad = 0`), `0` CDN/page/HTTP errors, fictional parody brands only.
 
-An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Complete the **M1–M16 East-Taiwan Courier Arc** across Hualien–Taitung and South-Link corridors on real **MOI 20 m DTM** terrain and **OpenStreetMap** coastline/road geometry: **`v1.0.0`** (M1–M6 Core Loop / 4-Tier Fleet / 1P Immersion) → **`v1.1.0`** (M7–M8 Mountain Crossings & Cold-Chain Night-Shift) → **`v1.2.0`** (M9 Typhoon Dispatch) → **`v1.3.0`** (M10 Procedural WebAudio/Foley & Taitung Southern Extension) → **`v2.0.0`** (3D Modeling & PBR Rendering Overhaul) → **`v2.1.0`** (South-Link Highway PBR, DualSense/Xbox Gamepad Haptics, 90s Replay/Photo Mode & Daily Seeds) → **`v2.2.0`** (Game Feel & Kinesthetics, `?mode=crucible400` 400m 5-Beat Calibration Track, `window.__gfTelemetry` & `PG-01..PG-10` Playability Gate, HUD Subtraction, Driver-Canted GPS Cradle, Concentric 3D Chrome Gauge Bezels, Synchronous Career CSM Shadows & Live Dawu Harbor / Jinlun Viaduct RTT Mirrors) → **`v2.3.0`** (Milestone 13 — Commercial AA Hero Modeling, 1P Cab, Hero Fleet, Taiwan Qilou Streetscape, HDR Bloom/CSM/Triplanar Coastal Shaders & `< 3.2 s` Off-Thread Worker Boot) → **`v2.4.0`** (Milestone 14 — Commercial AA 24h Dynamic Time-of-Day, Wet-Puddle/Wiper Shaders, `草埔森永隧道` Interior & East-Taiwan WebAudio Soundscape) → **`v3.0.0`** (Milestone 15 — Living Taiwan World: Taiwanese scooter traffic, 6-DOF cab suspension, closed-loop 5-stop East-Taiwan delivery shift, diegetic MFD/GPS settlement & triple live RTT mirrors) → **`v3.1.0`** (Milestone 16 — Playable 125cc Scooter, Rockfall Control, Jinlun Crosswinds, Career Garage & Nano Banana 3 PBR Gold Master) → **`v3.2.0`** (Milestone 17 — Harbor Auction Cold Chain, Yuli Night Market Closure, Parcel Fragility, East-Taiwan Microclimate Fronts, Township Multi-Stop Shift, Rival Courier AI, Scooter Maintenance & Zone-Resident Nano Banana 3 PBR Gold Master).
+An original 3D **East-Taiwan B2C parcel courier simulator** built with **Babylon.js**, **TypeScript**, **Vite**, and **Havok** physics. Complete the **M1–M18 East-Taiwan Courier Arc** across Hualien–Taitung and South-Link corridors on real **MOI 20 m DTM** terrain and **OpenStreetMap** coastline/road geometry: **`v1.0.0`** (M1–M6 Core Loop / 4-Tier Fleet / 1P Immersion) → **`v1.1.0`** (M7–M8 Mountain Crossings & Cold-Chain Night-Shift) → **`v1.2.0`** (M9 Typhoon Dispatch) → **`v1.3.0`** (M10 Procedural WebAudio/Foley & Taitung Southern Extension) → **`v2.0.0`** (3D Modeling & PBR Rendering Overhaul) → **`v2.1.0`** (South-Link Highway PBR, DualSense/Xbox Gamepad Haptics, 90s Replay/Photo Mode & Daily Seeds) → **`v2.2.0`** (Game Feel & Kinesthetics, `?mode=crucible400` 400m 5-Beat Calibration Track, `window.__gfTelemetry` & `PG-01..PG-10` Playability Gate, HUD Subtraction, Driver-Canted GPS Cradle, Concentric 3D Chrome Gauge Bezels, Synchronous Career CSM Shadows & Live Dawu Harbor / Jinlun Viaduct RTT Mirrors) → **`v2.3.0`** (Milestone 13 — Commercial AA Hero Modeling, 1P Cab, Hero Fleet, Taiwan Qilou Streetscape, HDR Bloom/CSM/Triplanar Coastal Shaders & `< 3.2 s` Off-Thread Worker Boot) → **`v2.4.0`** (Milestone 14 — Commercial AA 24h Dynamic Time-of-Day, Wet-Puddle/Wiper Shaders, `草埔森永隧道` Interior & East-Taiwan WebAudio Soundscape) → **`v3.0.0`** (Milestone 15 — Living Taiwan World: Taiwanese scooter traffic, 6-DOF cab suspension, closed-loop 5-stop East-Taiwan delivery shift, diegetic MFD/GPS settlement & triple live RTT mirrors) → **`v3.1.0`** (Milestone 16 — Playable 125cc Scooter, Rockfall Control, Jinlun Crosswinds, Career Garage & Nano Banana 3 PBR Gold Master) → **`v3.2.0`** (Milestone 17 — Harbor Auction Cold Chain, Yuli Night Market Closure, Parcel Fragility, East-Taiwan Microclimate Fronts, Township Multi-Stop Shift, Rival Courier AI, Scooter Maintenance & Zone-Resident Nano Banana 3 PBR Gold Master) → **`v3.3.0`** (Milestone 18 — Fugang Ferry Pier Cutoff, TRA Level Crossing & Express Handoff, Zhiben Hot-Spring Switchback, Smart-Locker Overflow/RMA & Dulan Coastal Co-op Proxy Gold Master).
 
 Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://github.com/vieenrose/taiwan-courier-simulator)
 
 ![Commercial AA 24h Golden Hour Taimali Post Office with warm atmospheric haze and coastal lighting in v2.4.0 Gold Master](docs/screenshots/m14-aa-03-golden-hour-taimali-po-3p.jpg)
+
+## v3.3.0 (Milestone 18 — Fugang Ferry Pier, TRA Rail Crossing, Zhiben Hot-Spring Switchback, Smart-Locker Overflow/RMA & Dulan Coastal Co-op — Gold Master)
+
+- **Gate Result:** **`UNCONDITIONAL PASS — 9.07 / 10`** (`453.6 / 500`, `+0.14` vs `v3.2.0` `8.93 / 10`, Gemini 4 Neon (`Tâche`) M18 Gold Master gate; **`10 / 10`** binary rules PASS `R1..R10`, **`50 / 50`** scorecard cells `≥ 8.0`, min `8.5` on S6 Composition & Geometry Integrity, max `9.6` on S10 Taiwan Cultural Authenticity).
+- **M18 Modules & PBR:** `8/8` pure-TS modules (no `index.ts`, zero Babylon/DOM/WebAudio/Node imports), `4/4` real Nano Banana 3 2K PBR plates (`12/12` runtime maps: `1024px` Albedo + `1024px` OpenGL `+Y` Normal + `512px` packed ORM; `12.0 MiB` BC7-mipmapped estimate; M16 ORM repacked to `512px`, `15.0 MiB` est BC7 VRAM; unified residency `≤ 4/4` plates and M18 residency `≤ 2/2` plates), `SIM-18-01..06` and zero-GC `M18InvariantVerifier`.
+- **DGX Spark NVIDIA GB10 (`--use-angle=gl-egl`) Benchmarks:** `stage2Cold = 2,454.3 ms` (`≤ 3.2 s`), `Career estVram = 348.95 / 350.0 MB` (hard cap `365.0 MB`), `maxDraws = 918 / 1,100`, `maxMats = 181 / 185` (hard cap `200`), `maxUnifiedPlates = 4 / 4`, `maxM18Plates = 2 / 2`, `0.000 MB` 600-frame heap growth (`nanCount = 0`).
+- **Verification Proof:** **`1,649 / 1,649`** unit tests (`840` tsx + `809` node), **`verify:m18:aa` `20 / 20`**, **`verify:m17:aa` `28 / 28`**, **`128 / 128`** locked `m1..m17` SHA-256 hashes intact, `8/8` pure-TS M18 modules, `10/10` fresh `2560×1440` M18 AA stills, zero tofu glyphs (`bad = 0`), `0` CDN/page/HTTP errors, fictional parody brands only.
+
+### v3.3.0 Gold Master Showcase (10/10 Tracked 2560×1440 Stills)
+
+| | |
+|:---:|:---:|
+| ![M18 Fugang ferry ramp cutoff T2B 3P](docs/screenshots/m18-aa-01-fugang-ferry-ramp-cutoff-t2b-3p.jpg) | ![M18 Fugang weighbridge salt-wrap 1P](docs/screenshots/m18-aa-02-fugang-weighbridge-saltwrap-1p.jpg) |
+| **01 — Fugang Ferry Ramp Cutoff 3P** — `黑潮海運` Ro-Ro ferry ramp, backed T2B reefer, T-10 cutoff board & marine concrete pier | **02 — Fugang Weighbridge & Salt-Wrap 1P** — `168 / 180 kg` digital scale, forklift-cutout pallets & brass-grommet salt-spray tarp |
+| ![M18 TRA crossing boom yellow box T2A 3P](docs/screenshots/m18-aa-03-tra-crossing-boom-yellowbox-t2a-3p.jpg) | ![M18 TRA station express handoff 1P](docs/screenshots/m18-aa-04-tra-station-express-handoff-1p.jpg) |
+| **03 — TRA Crossing Boom & Yellow Box 3P** — `東線鐵路局` passing EMU, lowered boom, `停止線`, yellow `網狀線` & weathered wet asphalt | **04 — TRA Station Express Handoff 1P** — `關山車站行李轉運站` canopy, slanted rain streaks, cowl wipers & live dual RTT mirrors |
+| ![M18 Zhiben hot-spring steam switchback T2A 3P](docs/screenshots/m18-aa-05-zhiben-hotspring-steam-switchback-t2a-3p.jpg) | ![M18 hot-spring inn scooter shuttle 1P](docs/screenshots/m18-aa-06-hotspring-inn-scooter-shuttle-1p.jpg) |
+| **05 — Zhiben Hot-Spring Switchback 3P** — `知本溫泉路` 14% wet basalt grade, geothermal curb steam & `湯泉旅宿聯盟` gate | **06 — Hot-Spring Inn Scooter Shuttle 1P** — `12 km/h` T0 shuttle entry, live dual RTT mirrors, sulfur mist & volcanic hillside |
+| ![M18 smart-locker overflow RMA T2A 3P](docs/screenshots/m18-aa-07-smartlocker-overflow-rma-t2a-3p.jpg) | ![M18 smart-locker reslot scanner 1P](docs/screenshots/m18-aa-08-smartlocker-reslot-scanner-1p.jpg) |
+| **07 — Smart-Locker Overflow & RMA 3P** — `好鄰居智取店 100% 滿櫃`, `出貨配送` / `退貨 RMA` totes, `科技執法 紅線禁停` & wet neon reflections | **08 — Smart-Locker Reslot Scanner 1P** — gloved 1P rugged PDA (`出倉件：12 / 12 清點無誤 ✓`) & rain-night street reflections |
+| ![M18 coastal turnout tour-bus yield T2B 3P](docs/screenshots/m18-aa-09-coastal-turnout-tourbus-yield-t2b-3p.jpg) | ![M18 Dulan co-op proxy signoff 3P](docs/screenshots/m18-aa-10-dulan-coop-proxy-signoff-3p.jpg) |
+| **09 — Coastal Turnout Tour-Bus Yield 3P** — `台11線` 07:10 Pacific dawn, lush coastal headland, `花東觀光` tour bus & T2B turnout yield | **10 — Dulan Co-op Proxy Signoff 3P** — `都蘭柑仔店` raised mint shutter, warm stocked interior, dual red/green `郵筒` & OTP handoff |
 
 ## v3.2.0 (Milestone 17 — Harbor Harvest, Night Market Closure, East-Taiwan Microclimate & Zone-Resident NB3 PBR — Gold Master)
 
@@ -349,7 +371,7 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 - **Light-Duty Fleet & On-Foot Loop (`heavyCoeRigCount === 0`):** `T0` `125cc` scooter, `T1` compact van, `T2A` `3.5t` dry box truck, and `T2B` dual-zone reefer with curb parking, hazards, hydraulic tail-lift/roll-cage handling, PDA scanning, COD cash change, smart lockers, guard lobbies, 2-call absent-recipient redirects, and return pickups.
 - **East-Taiwan World & Safe-Parody Brands:** Real East-Taiwan `營業所` depots, **`東油加油站 / EAST OIL`** pit-stop maintenance & 3 fleet upgrades, safe-parody carriers (**`山貓宅急送`**, **`竹風快運`**, **`東榮貨運`**, **`台灣海鷗通`**, **`橘皮智取店`**, **`東華郵務`** — `0` real corporate trademarks), `單線雙向施工號誌管制`, `測速照相` enforcement, 9-car IDM-lite traffic AI, 1P LHD cockpits with 30 Hz wing-mirror RTT, and procedural WebAudio cues.
 
-## East-Taiwan Courier Progression (M1–M14)
+## East-Taiwan Courier Progression (M1–M18)
 
 | Milestone | Release | Focus | Visual / Eng (Carbon) | Status |
 |---|---|---|---|---|
@@ -371,11 +393,13 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 | **M15** | **`v3.0.0`** | **Living Taiwan World Commercial AA Gold Master** (`機車待轉區` two-stage turns & curb filtering, `台9線` coastal platoon & `草埔森永隧道` zero-125cc law, 6-DOF cab suspension + `出入平安` pendulum, Xbox/DualSense haptics, 5-stop `營業所 -> 透天厝 / 郵局 / 智取店 / 漁港冷鏈 COD` shift, diegetic MFD + `花東配送 GPS · 結算`, triple live RTT mirrors, `stage2Cold 2.18 s`) | **Commercial AA `8.73 / 10`** (`+0.12` vs `v2.4.0`, `+0.21` vs `v2.3.0`, `+0.33` vs `v2.2.0`) | **Gold Master** |
 | **M16** | **`v3.1.0`** | **Playable 125cc Scooter, Rockfall Control, Jinlun Crosswinds & Career Garage** (`?aa=1`, 2 M16 GLBs, 5 NB3 PBR plates, `落石警戒單線雙向管制`, live RTT mirrors, `stage2Cold 2.31 s`) | **Commercial AA `8.77 / 10`** | **Gold Master** |
 | **M17** | **`v3.2.0`** | **Harbor Harvest, Night Market Closure, East-Taiwan Microclimate & Zone-Resident NB3 PBR Gold Master** (`8` pure-TS modules, `114` tests, 6 NB3 2K PBR plates with zone residency, `10` fresh AA stills, `stage2Cold 2.15 s`) | **Gemini 4 Neon `8.93 / 10` UNCONDITIONAL PASS** (`10/10` rules, `50/50` cells ≥ 8.0) | **Gold Master** |
+| **M18** | **`v3.3.0`** | **Fugang Ferry Pier Cutoff, TRA Level Crossing & Express Handoff, Zhiben Hot-Spring Switchback, Smart-Locker Overflow/RMA & Dulan Coastal Co-op Proxy** (`8` pure-TS modules, `4` NB3 2K PBR plates with `≤ 4` unified / `≤ 2` M18 residency, M16 ORM `512px` repack, `10` fresh AA stills, `stage2Cold 2.45 s`) | **Gemini 4 Neon `9.07 / 10` UNCONDITIONAL PASS** (`10/10` rules, `50/50` cells ≥ 8.0) | **Gold Master** |
 
 ## Integrity & Verification Table
 
 | Check | Result | Details |
 |---|---|---|
+| **M18 Rail-Ferry & Coastal Co-op Verifier (`verify-aa-m18.mjs`)** | **`20 / 20` PASS · `SIM-18-01..06`** | DGX Spark GB10 (`gl-egl`): `stage2Cold = 2,454.3 ms ≤ 3.2 s`, `Career estVram = 348.95 / 350.0 MB` (hard cap `365.0 MB`), `maxDraws = 918 / 1,100`, `maxMats = 181 / 185` (hard cap `200`), `maxUnifiedPlates = 4 / 4`, `maxM18Plates = 2 / 2`, `0.000 MB` 600-frame heap growth (`nanCount = 0`), `4/4` NB3 plates (`12` maps, `12 MiB` BC7; M16 ORM `512px`, `15 MiB`), `128/128` locked `m1..m17` hashes, `8/8` pure-TS M18 modules, `10/10` fresh `2560×1440` stills, zero tofu (`bad = 0`) |
 | **M17 Harbor/Night-Market & Zone-Resident PBR Verifier (`verify-aa-m17.mjs`)** | **`28 / 28` PASS · `SIM-17-01..06`** | DGX Spark GB10 (`gl-egl`): `stage2Cold = 2.26 s ≤ 3.2 s`, `Career estVram = 362.7 / 365.0 MB`, `Crucible = 242.1 / 245.0 MB`, `maxDraws = 840 / 1,100`, `maxMats = 191 / 200`, `0.000 MB` 600-frame heap growth, `6/6` NB3 plates (`18` maps, 1024/512, `18.0 MiB` BC7), `≤2` resident zone plates, `120/120` locked m1..m16 hashes, `8/8` m17 modules, `114` M17 tests, `10/10` fresh `2560×1440` stills |
 | **M16 AA Verifier (`verify-aa-m16.mjs`)** | **`33 / 33` PASS · `SIM-16-01..05` · `DSP-01..05`** | DGX Spark GB10 (`gl-egl`): `stage2Cold = 2.15 s ≤ 3.2 s`, `Career estVram = 356.7 / 365.0 MB`, `Crucible = 236.1 / 245.0 MB`, `maxDraws = 878 / 1,100`, `maxMats = 196 / 200`, `0.000 MB` 600-frame heap growth, `112/112` locked m1..m15 hashes, `10/10` untouched `2560×1440` stills |
 | **Carbon (`Tâche`) Strict Uncurved Commercial AA Gate (`v3.0.0`)** | **`8.73 / 10` UNCONDITIONAL PASS** | `436.3 / 500` (`8.726 / 10` exact), `10 / 10` rules PASS, `50 / 50` cells `≥ 8.0` (min `8.1`, max `9.1`), `+0.12` vs `v2.4.0` (`8.61/10`), `+0.21` vs `v2.3.0` (`8.52/10`), `+0.33` vs `v2.2.0` (`8.40/10`) |
@@ -385,8 +409,8 @@ Repository: [https://github.com/vieenrose/taiwan-courier-simulator](https://gith
 | **M12 Playability Gate (`PG-01..PG-10`)** | **`10 / 10` PASS** | `node scripts/verify-playability-pg.mjs` · `PG-09 8.20 ms` GB10 APPROVED, `89/89` locked SHA-256 hashes, `8/8` M12 stills |
 | **M11 South-Link PBR & Haptics E2E** | **`172 / 172` PASS** | `node scripts/verify-courier-m11.mjs` · **`349d`** (`≤ 380d`), **`93m`** (`≤ 95m`, `m11Mat=1`, `m11Light=0`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `0` CDN/404/console errors |
 | **v2.0.0 PBR Slice E2E** | **`74 / 74` PASS** | `node scripts/verify-v20-pbr-slice.mjs` · **`347d`** (`≤ 380d`), **`94m`** (`≤ 95m`), RTT **`8`** (`darkPct: 0`), **`17.83 MB`** (`≤ 19.5 MB`), `20/20` live GLBs, `0` CDN/404/console errors |
-| **Locked SHA-256 Modules** | **`120 / 120` exact + `8 / 8` M17** | `112/112` locked `m1..m15` (`75` M1–M10 + `7` M11 + `7` M12 + `7` M13 + `8` M14 + `8` M15) + `8/8` locked pure-TS `m16` modules + `8/8` pure-TS `m17` modules |
-| **Unit Test Suite (`npm test`)** | **`1,529 / 1,529` PASS** | `192` repo + `100` M13 + `93` M14 + `104` M15 + `117` M16 + `114` M17 = `720` tsx tests + `809` courier (`test/courierM1..M12.test.mjs`) |
+| **Locked SHA-256 Modules** | **`128 / 128` exact + `8 / 8` M18** | `120/120` locked `m1..m16` + `8/8` locked pure-TS `m17` modules (`128/128` intact) + `8/8` pure-TS `m18` modules (no `index.ts`) |
+| **Unit Test Suite (`npm test`)** | **`1,649 / 1,649` PASS** | `840` tsx tests (repo + M13 + M14 + M15 + M16 + M17 + M18) + `809` courier (`test/courierM1..M12.test.mjs`) |
 | **Blind Carbon High Gold Master Gate (`v2.4.0`)** | **`8.61 / 10` UNCONDITIONAL PASS** | `430.4 / 500` (`8.608 / 10` exact), `10/10` R1..R10 PASS, `50/50` cells `≥ 8.0` (min `8.1`, max `8.9`), `+0.09` vs `v2.3.0` (`8.52/10`), `+0.21` vs `v2.2.0` (`8.40/10`) |
 | **Carbon Strict Commercial AA Gate (`v2.3.0`)** | **`8.52 / 10` UNCONDITIONAL PASS** | `425.8 / 500`, `10/10` R1..R10 PASS, `50/50` cells `≥ 8.0` (min `8.1`, max `8.9`), `+1.07` vs `3a6b72f` (`7.45/10`), `+0.12` vs `v2.2.0` (`8.40/10`) |
 | **M11–M7 Regression E2E** | **All PASS** | `m11 172/172` · `m10 133/133` · `m9 124/124` · `m8 108/108` · `m7 97/97` |
@@ -402,7 +426,8 @@ npm install
 npm run dev                                        # http://127.0.0.1:5173/ (?aa=1 for AA Career, ?aa=1&mode=crucible400 for AA 400m Crucible)
 npx tsx tools/m13_assets/audit_m13_manifest.mjs    # 10/10 manifest-valid M13 AA GLBs (26.825 / 110 MB, 0 violations)
 npm run build                                      # tsc --noEmit && vite build
-npm test                                           # 1,529/1,529 unit tests (720 tsx incl. 114 M17 + 809 courier M1–M12)
+npm test                                           # 1,649/1,649 unit tests (840 tsx incl. M13–M18 + 809 courier M1–M12)
+node scripts/verify-aa-m18.mjs                     # 20/20 M18 AA verifier + SIM-18-01..06 + 4-plate NB3 PBR (<=4 unified / <=2 M18) + 10 fresh 2560×1440 stills
 node scripts/verify-aa-m17.mjs                     # 28/28 M17 AA verifier + SIM-17-01..06 + zone-resident 6-plate NB3 PBR + 10 fresh 2560×1440 stills
 node scripts/verify-aa-m16.mjs                     # 33/33 M16 AA verifier + SIM-16-01..05 + DSP-01..05 + 10 untouched 2560×1440 stills
 node scripts/verify-aa-m15.mjs                     # 25/25 M15 AA verifier + SIM-01..05 + DSP-01..05 + 104/104 hashes + 8/8 M15 + 10 untouched 2560×1440 stills
@@ -441,7 +466,7 @@ src/
   assets/    glTF/GLB asset library & meshopt loader integration
   audio/     Procedural WebAudio engine, ambience, effects, M12 AVH runtime dispatcher & M14 East-Taiwan WebAudio engine
   camera/    1P cockpit spring look-ahead, horizon lock & Gear-R mirror glance controller
-  rendering/ PBR v2 1K WebP material library, CSM/SSAO2/HDR IBL/ACES lighting, Fresnel harbor water, M14 AA atmosphere, M15 living world, M16 scooter/rockfall & M17 zone-resident PBR runtime
+  rendering/ PBR v2 1K WebP material library, CSM/SSAO2/HDR IBL/ACES lighting, Fresnel harbor water, M14 AA atmosphere, M15 living world, M16 scooter/rockfall, M17 zone-resident PBR & M18 rail-ferry/coastal co-op runtime
   scenes/    ?mode=crucible400 400 m 5-beat calibration track builder
   courier/
     m2/      Fleet specs, reefer thermodynamics, scooter dynamics & tail-lift/roll-cage
@@ -460,6 +485,7 @@ src/
     m15/     Living Taiwan World pure-TS modules: scooter traffic AI, 6-DOF cab suspension, gamepad haptics, on-foot delivery director, spatial hash pool, courier manifest/payout & living-world contracts
     m16/     Playable 125cc scooter kinematics, top-box manifest, rockfall director, Jinlun crosswind, career garage, dispatch radio, NB3 PBR manifest & telemetry verifier
     m17/     Harbor auction cold chain, night-market closure router, parcel fragility/moisture, microclimate fronts, township multi-stop shift, rival courier AI, scooter maintenance & dispatch verifier
+    m18/     Fugang ferry cutoff, TRA rail crossing, Zhiben hot-spring switchback, smart-locker overflow/RMA, coastal turnout/Dulan co-op proxy, unified PBR residency, ledger & M18 invariant verifier
     m11*.ts  South-Link corridor PBR craft, haptics adapter & replay/photo runtime
     v20*.ts  v2.0.0 beveled street curbs/gutters/storm-drain edge kit & WP3 sculpted asset overlay
   geo/       MOI 20 m DTM loader/sampler, mip pyramid, OSM highway compiler & corridor profile solver
@@ -476,9 +502,9 @@ public/
 tools/
   m13_assets/ Deterministic Python AA .glb compilers & audit_m13_manifest.mjs
 test/        Courier M1–M12 unit test suites (node --experimental-strip-types --test)
-tests/       Repository, M13, M14, M15, M16 & M17 unit test suites (tsx --test, including tests/m13/, tests/m14/, tests/m15/, tests/m16/ and tests/m17/)
-scripts/     Asset builders & headless Chromium CDP verification harnesses (verify-aa-m17.mjs, verify-aa-m16.mjs, verify-aa-m14.mjs, verify-aa-m13.mjs, verify-playability-pg.mjs, verify-v20-pbr-slice.mjs, verify-courier-m1..m11.mjs)
-docs/        Screenshots (m17-aa-*.jpg, m16-aa-*.jpg, m15-aa-*.jpg, m14-aa-*.jpg, m13-aa-*.jpg, m12-*.jpg, m11-*.jpg & v20-*.jpg stills), gate telemetry & 15-min playtest report (docs/gates/)
+tests/       Repository, M13, M14, M15, M16, M17 & M18 unit test suites (tsx --test, including tests/m13/..tests/m18/)
+scripts/     Asset builders & headless Chromium CDP verification harnesses (verify-aa-m18.mjs, verify-aa-m17.mjs, verify-aa-m16.mjs, verify-aa-m14.mjs, verify-aa-m13.mjs, verify-playability-pg.mjs, verify-v20-pbr-slice.mjs, verify-courier-m1..m11.mjs)
+docs/        Screenshots (m18-aa-*.jpg, m17-aa-*.jpg, m16-aa-*.jpg, m15-aa-*.jpg, m14-aa-*.jpg, m13-aa-*.jpg, m12-*.jpg, m11-*.jpg & v20-*.jpg stills), gate telemetry & 15-min playtest report (docs/gates/)
 data/        GIS attribution notes (data/ATTRIBUTION.md)
 ```
 
