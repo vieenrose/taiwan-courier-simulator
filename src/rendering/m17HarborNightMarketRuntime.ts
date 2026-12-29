@@ -133,11 +133,11 @@ import {
   type M17ZoneId,
 } from "../courier/m17/m17DispatchGrammarAndVerifier";
 
-// M17 Career/Crucible VRAM accounting baselines inherited from M16 gold master.
-export const M17_CAREER_BASE_VRAM_MB = 356.7 as const;
+// M17 Career/Crucible VRAM accounting baselines inherited from M16 gold master (-5.0 MB from M16 512px ORM repack in WP18.2).
+export const M17_CAREER_BASE_VRAM_MB = 351.7 as const;
 export const M17_CAREER_TARGET_VRAM_CAP_MB = 365.0 as const;
 export const M17_CAREER_HARD_VRAM_CAP_MB = 384.0 as const;
-export const M17_CRUCIBLE_BASE_VRAM_MB = 236.1 as const;
+export const M17_CRUCIBLE_BASE_VRAM_MB = 231.1 as const;
 export const M17_CRUCIBLE_VRAM_CAP_MB = 245.0 as const;
 export const M17_RUNTIME_MAX_RESIDENT_PLATES = 5 as const;
 
@@ -1150,6 +1150,15 @@ export class M17HarborNightMarketRuntime {
     return direct;
   }
 
+  public evictAllPlates(): number {
+    const ids = [...this.resident.keys()];
+    for (const id of ids) {
+      this.disposePlate(id);
+    }
+    this.residentPlateMask = 0;
+    return ids.length;
+  }
+
   private getM16DarkTrimMat(): PBRMaterial {
     const direct = this.scene.getMaterialByName("m16_scooterDarkTrimMat");
     if (direct instanceof PBRMaterial) return direct;
@@ -1706,6 +1715,34 @@ export class M17HarborNightMarketRuntime {
     this.pbrOverlayCount = 0;
     this.propCount = 0;
     this.backdropCount = 0;
+    this.disposeUnusedStageMaterials();
+  }
+
+  private disposeUnusedStageMaterials(): void {
+    const stageCachedNames = new Set([
+      "m17_brickWallMat",
+      "m17_templeRoofMat",
+      "m17_templeDoorMat",
+      "m17_bronzeMat",
+      "m17_stallWoodMat",
+      "m17_tireRubberMat",
+      "m17_signAtlasMat",
+      "m17_stencilMat",
+      "m17_rivalVestMat",
+    ]);
+    const inUse = new Set<Material>();
+    for (const mesh of this.scene.meshes) {
+      if (mesh.material) inUse.add(mesh.material);
+    }
+    for (const mat of [...this.scene.materials]) {
+      if (!stageCachedNames.has(mat.name)) continue;
+      if (inUse.has(mat)) continue;
+      try {
+        mat.dispose(false, true);
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   clearShowcase(): void {
@@ -2169,7 +2206,7 @@ export class M17HarborNightMarketRuntime {
       {
         path: [new Vector3(ax, ay, az), new Vector3(bx, by, bz)],
         radius,
-        tessellation: 10,
+        tessellation: 16,
         cap: Mesh.CAP_ALL,
       },
       this.scene,

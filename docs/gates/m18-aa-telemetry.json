@@ -1,0 +1,414 @@
+{
+  "schemaVersion": "m18.aa-telemetry.v1",
+  "milestone": "M18 (v3.3-dev)",
+  "generatedAt": "2026-12-29T11:03:25.086Z",
+  "angleBackend": "gl-egl",
+  "passed": 20,
+  "totalChecks": 20,
+  "stage2ColdInPageMs": 2260.6,
+  "zeroGcProbe": {
+    "heapGrowthMB": 0,
+    "nanCount": 0
+  },
+  "budgets": {
+    "maxDraws": 555,
+    "maxMats": 181,
+    "maxCareerEstVramMb": 348.95,
+    "maxUnifiedPlates": 4,
+    "maxM18Plates": 2
+  },
+  "checks": [
+    {
+      "id": "G0_LOCKED_HASHES_128",
+      "pass": true,
+      "detail": "128/128 intact"
+    },
+    {
+      "id": "G0_M18_PURE_TS_8_NO_INDEX",
+      "pass": true,
+      "detail": "modules=8/8 hasIndex=false badImports=0 tests=8/8"
+    },
+    {
+      "id": "G0_M18_PBR_MANIFEST_4",
+      "pass": true,
+      "detail": "plates=4/4 maps=12/12 vram=12MiB bad=0"
+    },
+    {
+      "id": "G0_M16_ORM_REPACKED_512",
+      "pass": true,
+      "detail": "ormPx=512 estBc7Vram=15MiB bad=0"
+    },
+    {
+      "id": "G0_ZERO_TOFU_GLYPHS",
+      "pass": true,
+      "detail": "bad=0"
+    },
+    {
+      "id": "PERF_STAGE2_COLD_BOOT",
+      "pass": true,
+      "detail": "stage2ColdMs=2260.6ms / 3200ms"
+    },
+    {
+      "id": "SIM_18_01",
+      "pass": true,
+      "detail": "result=1 failCode=0"
+    },
+    {
+      "id": "SIM_18_02",
+      "pass": true,
+      "detail": "result=1 failCode=0"
+    },
+    {
+      "id": "SIM_18_03",
+      "pass": true,
+      "detail": "result=1 failCode=0"
+    },
+    {
+      "id": "SIM_18_04",
+      "pass": true,
+      "detail": "result=1 failCode=0"
+    },
+    {
+      "id": "SIM_18_05",
+      "pass": true,
+      "detail": "result=1 failCode=0"
+    },
+    {
+      "id": "SIM_18_06",
+      "pass": true,
+      "detail": "result=1 failCode=0"
+    },
+    {
+      "id": "PERF_ZERO_GC_600_FRAMES",
+      "pass": true,
+      "detail": "heapGrowthMB=0MB nanCount=0"
+    },
+    {
+      "id": "BUDGET_MATS_TARGET_185",
+      "pass": true,
+      "detail": "maxMats=181 (target <= 185, hard <= 200)"
+    },
+    {
+      "id": "BUDGET_VRAM_TARGET_350",
+      "pass": true,
+      "detail": "maxCareerEstVram=348.95MB (target <= 350MB, hard <= 365MB)"
+    },
+    {
+      "id": "BUDGET_DRAWS_1100",
+      "pass": true,
+      "detail": "maxDraws=555 / 1100"
+    },
+    {
+      "id": "BUDGET_UNIFIED_RESIDENCY",
+      "pass": true,
+      "detail": "maxUnified=4/4, maxM18=2/2"
+    },
+    {
+      "id": "M18_DUAL_RTT_MIRRORS_1P",
+      "pass": true,
+      "detail": "S4 L=0% R=0% | S6 L=0.02% R=0.3% (<35%)"
+    },
+    {
+      "id": "M18_LIGHTING_EXPOSURE_FLOOR",
+      "pass": true,
+      "detail": "S2 bright=0.133% (<1.0%) | S6 lum=61.23 dark=10.66% | S7 lum=44.31 dark=11.712% | S8 lum=48.15 dark=14.913%"
+    },
+    {
+      "id": "RUNTIME_ERRORS_ZERO",
+      "pass": true,
+      "detail": "pageErrors=0 httpErrors=0 cdn=0"
+    }
+  ],
+  "shotMetrics": [
+    {
+      "stillId": 1,
+      "filename": "m18-aa-01-fugang-ferry-ramp-cutoff-t2b-3p.jpg",
+      "zone": "FUGANG_FERRY_PIER",
+      "draws": 351,
+      "mats": 173,
+      "careerEstVramMb": 345.45,
+      "m18ResidentPlates": 2,
+      "unifiedResidentPlates": 3,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 1011999,
+      "meanLum": 95.08,
+      "stdLum": 52.82,
+      "brightPct": 0.167,
+      "darkPct": 2.27
+    },
+    {
+      "stillId": 2,
+      "filename": "m18-aa-02-fugang-weighbridge-saltwrap-1p.jpg",
+      "zone": "FUGANG_FERRY_PIER",
+      "draws": 382,
+      "mats": 173,
+      "careerEstVramMb": 345.45,
+      "m18ResidentPlates": 2,
+      "unifiedResidentPlates": 3,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 950074,
+      "meanLum": 65.63,
+      "stdLum": 50.02,
+      "brightPct": 0.133,
+      "darkPct": 7.353
+    },
+    {
+      "stillId": 3,
+      "filename": "m18-aa-03-tra-crossing-boom-yellowbox-t2a-3p.jpg",
+      "zone": "TRA_RAIL_CROSSING",
+      "draws": 531,
+      "mats": 173,
+      "careerEstVramMb": 345.45,
+      "m18ResidentPlates": 2,
+      "unifiedResidentPlates": 3,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 561912,
+      "meanLum": 62.66,
+      "stdLum": 42.61,
+      "brightPct": 0.124,
+      "darkPct": 5.795
+    },
+    {
+      "stillId": 4,
+      "filename": "m18-aa-04-tra-station-express-handoff-1p.jpg",
+      "zone": "TRA_RAIL_CROSSING",
+      "draws": 529,
+      "mats": 173,
+      "careerEstVramMb": 345.45,
+      "m18ResidentPlates": 2,
+      "unifiedResidentPlates": 3,
+      "mirrors": {
+        "m4_leftMirrorRtt": {
+          "name": "m4_leftMirrorRtt",
+          "draws": 42,
+          "darkPct": 0,
+          "meanLum": 81.7
+        },
+        "m4_rightMirrorRtt": {
+          "name": "m4_rightMirrorRtt",
+          "draws": 42,
+          "darkPct": 0,
+          "meanLum": 86.9
+        }
+      },
+      "width": 2560,
+      "height": 1440,
+      "bytes": 696302,
+      "meanLum": 37.13,
+      "stdLum": 41.83,
+      "brightPct": 0.09,
+      "darkPct": 28.915
+    },
+    {
+      "stillId": 5,
+      "filename": "m18-aa-05-zhiben-hotspring-steam-switchback-t2a-3p.jpg",
+      "zone": "HOTSPRING_HILLTOWN",
+      "draws": 448,
+      "mats": 173,
+      "careerEstVramMb": 345.45,
+      "m18ResidentPlates": 2,
+      "unifiedResidentPlates": 3,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 773760,
+      "meanLum": 55.66,
+      "stdLum": 41.31,
+      "brightPct": 0.083,
+      "darkPct": 1.944
+    },
+    {
+      "stillId": 6,
+      "filename": "m18-aa-06-hotspring-inn-scooter-shuttle-1p.jpg",
+      "zone": "HOTSPRING_HILLTOWN",
+      "draws": 555,
+      "mats": 179,
+      "careerEstVramMb": 348.95,
+      "m18ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": {
+        "mirror_rtt_L": {
+          "name": "mirror_rtt_L",
+          "draws": 42,
+          "darkPct": 0.02,
+          "meanLum": 53.4
+        },
+        "mirror_rtt_R": {
+          "name": "mirror_rtt_R",
+          "draws": 42,
+          "darkPct": 0.3,
+          "meanLum": 56
+        }
+      },
+      "width": 2560,
+      "height": 1440,
+      "bytes": 706774,
+      "meanLum": 61.23,
+      "stdLum": 51.75,
+      "brightPct": 0.052,
+      "darkPct": 10.66
+    },
+    {
+      "stillId": 7,
+      "filename": "m18-aa-07-smartlocker-overflow-rma-t2a-3p.jpg",
+      "zone": "COASTAL_COOP_LANE",
+      "draws": 435,
+      "mats": 180,
+      "careerEstVramMb": 348.95,
+      "m18ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 859727,
+      "meanLum": 44.31,
+      "stdLum": 43.22,
+      "brightPct": 0.048,
+      "darkPct": 11.712
+    },
+    {
+      "stillId": 8,
+      "filename": "m18-aa-08-smartlocker-reslot-scanner-1p.jpg",
+      "zone": "COASTAL_COOP_LANE",
+      "draws": 429,
+      "mats": 181,
+      "careerEstVramMb": 348.95,
+      "m18ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 811574,
+      "meanLum": 48.15,
+      "stdLum": 50.49,
+      "brightPct": 0.035,
+      "darkPct": 14.913
+    },
+    {
+      "stillId": 9,
+      "filename": "m18-aa-09-coastal-turnout-tourbus-yield-t2b-3p.jpg",
+      "zone": "COASTAL_COOP_LANE",
+      "draws": 444,
+      "mats": 178,
+      "careerEstVramMb": 348.95,
+      "m18ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 1004172,
+      "meanLum": 93.99,
+      "stdLum": 49.92,
+      "brightPct": 0.048,
+      "darkPct": 2.22
+    },
+    {
+      "stillId": 10,
+      "filename": "m18-aa-10-dulan-coop-proxy-signoff-3p.jpg",
+      "zone": "COASTAL_COOP_LANE",
+      "draws": 502,
+      "mats": 178,
+      "careerEstVramMb": 348.95,
+      "m18ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 1088645,
+      "meanLum": 91.86,
+      "stdLum": 46.08,
+      "brightPct": 0.049,
+      "darkPct": 0.506
+    }
+  ],
+  "simSuite": {
+    "pass": true,
+    "failCount": 0,
+    "verifierResults": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "verifierFailCodes": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "callout": "【優先調度】山海速運：富岡渡輪末班裝櫃剩餘10分鐘，請於碼頭截關線前完成報到。",
+    "zonesTested": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "snapshot": {
+      "dispatchCalloutZeroTofu": true,
+      "zeroRealTrademarks": true,
+      "manifestValid": true,
+      "budgetGateMask": 0,
+      "ledgerConserved": true,
+      "crossingDeadlockCount": 0,
+      "coastalTurnoutBlockedCount": 0,
+      "leakedPoolSlots": 0,
+      "hilltownThermalWithinBounds": true
+    },
+    "audit": {
+      "ready": true,
+      "stageStillId": null,
+      "activeZoneId": "FUGANG_FERRY_PIER",
+      "m18ResidentPlates": 0,
+      "m18ResidentPlateIds": [],
+      "unifiedResidentPlates": 0,
+      "maxM18PlatesAllowed": 2,
+      "maxUnifiedPlatesAllowed": 4,
+      "maxObservedM18Plates": 0,
+      "maxObservedUnifiedPlates": 0,
+      "totalLoads": 0,
+      "totalEvictions": 0,
+      "lastLoadMs": 0,
+      "pbrOverlayCount": 0,
+      "props": 0,
+      "careerEstVramMb": 341.2,
+      "careerTargetCapMb": 350,
+      "careerHardCapMb": 365,
+      "sceneMatCount": 72,
+      "matTargetCap": 185,
+      "matHardCap": 200,
+      "withinTargetVram": true,
+      "withinTargetMats": true,
+      "headroom": {
+        "residentPlates": 0,
+        "m18ResidentPlates": 0,
+        "totalMaterials": 161,
+        "targetCap": 185,
+        "hardCap": 200,
+        "targetHeadroom": 24,
+        "hardHeadroom": 39,
+        "withinTarget": true,
+        "withinHard": true,
+        "vramMb": 341.2,
+        "vramTargetHeadroomMb": 8.8,
+        "vramHardHeadroomMb": 23.8,
+        "vramWithinTarget": true,
+        "vramWithinHard": true
+      },
+      "manifestValid": true
+    }
+  },
+  "pageErrors": [],
+  "httpErrors": [],
+  "externalCdnViolations": []
+}

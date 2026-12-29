@@ -27,6 +27,7 @@ import { M14AaAtmosphereController } from "./rendering/m14AaAtmosphereRuntime";
 import { M15LivingWorldRuntime, installWindowM15Probes } from "./rendering/m15LivingWorldRuntime";
 import { M16ScooterAndPbrRuntime, installWindowM16Probes } from "./rendering/m16ScooterAndPbrRuntime";
 import { M17HarborNightMarketRuntime, installWindowM17Probes } from "./rendering/m17HarborNightMarketRuntime";
+import { M18RailFerryRuntime, installWindowM18Probes } from "./rendering/m18RailFerryRuntime";
 import { installWindowM14AudioProbe } from "./audio/m14WebAudioEngine";
 import type { M14WeatherRegimeId } from "./courier/m14/weather_regime_director";
 import type { WiperModeM14 } from "./courier/m14/wiper_rain_fbo_contract";
@@ -63,6 +64,7 @@ if (IS_AA_MODE) {
   installWindowM15Probes();
   installWindowM16Probes();
   installWindowM17Probes();
+  installWindowM18Probes();
 }
 const params = new URLSearchParams(location.search);
 const crucibleUrlConfig = parseCrucibleUrlConfig(location.search);
@@ -569,6 +571,13 @@ async function init(): Promise<void> {
         getFleetTier: () => String((courier.getDebugApi() as unknown as { getFleetTier?: () => string }).getFleetTier?.() ?? "TIER_0_SCOOTER_125"),
         courierDebug: courier.getDebugApi() as unknown as Record<string, unknown>,
         isPaused: () => session.paused,
+      })
+    : null;
+  const m18AaCareer = IS_AA_MODE && m14AaCareer
+    ? M18RailFerryRuntime.forScene(scene, {
+        getM16: () => m16AaCareer,
+        getM17: () => m17AaCareer,
+        truck,
       })
     : null;
   engine.runRenderLoop(() => {
@@ -1321,6 +1330,17 @@ async function init(): Promise<void> {
           stageStill: (stillId: number, opts?: import("./rendering/m17HarborNightMarketRuntime").M17StageOptions) =>
             m17AaCareer.stageStill(stillId, opts),
           clearShowcase: () => m17AaCareer.clearShowcase(),
+        }
+      : null,
+    m18Aa: m18AaCareer
+      ? {
+          runtime: m18AaCareer,
+          audit: () => m18AaCareer.getAudit(),
+          runSuite: () => m18AaCareer.runSuite(),
+          waitReady: (ms = 15000) => m18AaCareer.waitReady(ms),
+          stageStill: (stillId: number, opts?: import("./rendering/m18RailFerryRuntime").M18StageOptions) =>
+            m18AaCareer.stageStill(stillId, opts),
+          clearShowcase: () => m18AaCareer.clearShowcase(),
         }
       : null,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,

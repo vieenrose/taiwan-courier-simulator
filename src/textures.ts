@@ -1681,6 +1681,11 @@ export function grassTuftMaterial(scene: Scene, dry = false): StandardMaterial {
     }
   });
   tex.hasAlpha = true;
+  const isAa = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("aa") === "1";
+  if (isAa && dry) {
+    const existingGrass = scene.getMaterialByName("grassTuftMat");
+    if (existingGrass instanceof StandardMaterial) return existingGrass;
+  }
   const mat = new StandardMaterial("grassTuftMat" + (dry ? "Dry" : ""), scene);
   mat.diffuseTexture = tex;
   mat.useAlphaFromDiffuseTexture = true;

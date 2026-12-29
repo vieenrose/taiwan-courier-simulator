@@ -465,7 +465,13 @@ export class M13TriplanarCoastalPlugin extends MaterialPluginBase {
         CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
           #ifdef M13_TRIPLANAR_COASTAL
             ${evalSnippet}
-            surfaceAlbedo = mix(surfaceAlbedo, m13Coastal.rgb * 0.72, uM13CoastalBlend);
+            // M17.5 S6 polish: subtle multi-octave hillside shrub/micro-variation breakup (0 extra mats, 0 VRAM).
+            float m13MicroA = sin(vPositionW.x * 0.19 + vPositionW.z * 0.13) * cos(vPositionW.z * 0.23 - vPositionW.y * 0.17);
+            float m13MicroB = sin(vPositionW.x * 0.61 - vPositionW.z * 0.47 + vPositionW.y * 0.31);
+            float m13SlopeBreakup = smoothstep(0.18, 0.85, 1.0 - m13Up) * smoothstep(2.0, 14.0, vPositionW.y);
+            vec3 m13ShrubVar = vec3(0.94, 1.03, 0.90) + vec3(0.08, 0.10, 0.05) * (0.6 * m13MicroA + 0.4 * m13MicroB);
+            vec3 m13CoastalVaried = m13Coastal.rgb * mix(vec3(1.0), m13ShrubVar, m13SlopeBreakup * 0.65);
+            surfaceAlbedo = mix(surfaceAlbedo, m13CoastalVaried * 0.72, uM13CoastalBlend);
           #endif
         `,
         CUSTOM_FRAGMENT_BEFORE_FOG: `

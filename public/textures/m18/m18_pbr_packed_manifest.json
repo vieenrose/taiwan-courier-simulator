@@ -1,0 +1,237 @@
+{
+  "schemaVersion": "m18.pbr-packed-manifest.v1",
+  "masterResolutionPx": 2048,
+  "runtimeAlbedoNormalPx": 1024,
+  "runtimeOrmPx": 512,
+  "normalSpace": "OPENGL_PLUS_Y",
+  "plateCount": 4,
+  "totalTextureMaps": 12,
+  "totalDiskBytes": 21928785,
+  "totalEstGpuVramBc7MipmappedBytes": 12583232,
+  "totalEstGpuVramBc7MipmappedMiB": 12.0,
+  "totalEstGpuVramRgba8MipmappedBytes": 50331632,
+  "totalEstimatedVramMb": 12.0,
+  "maxUnifiedResidentPlates": 4,
+  "maxM18ResidentPlates": 2,
+  "zoneResidencyModes": {
+    "FUGANG_FERRY_PIER": [
+      0,
+      3
+    ],
+    "TRA_RAIL_CROSSING": [
+      1
+    ],
+    "HOTSPRING_HILLTOWN": [
+      2
+    ],
+    "COASTAL_COOP_LANE": [
+      3
+    ]
+  },
+  "plates": [
+    {
+      "plateId": "pbr_tw_fugang_ferry_pier_2k",
+      "zone": "FUGANG_FERRY_PIER",
+      "zoneBit": 1,
+      "isAtlas": false,
+      "wrapMode": "both",
+      "residencyPriority": 6,
+      "estimatedVramMb": 3.0,
+      "source": "pbr_tw_fugang_ferry_pier_2k.png",
+      "sourceSha256": "283524a676a6a38af045b244d9667937eba2032e6c5b77d3c17af25c1d8d03de",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": false,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.58,
+          1.0
+        ],
+        "roughnessMeasuredMinMax": [
+          0.46,
+          0.94
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.0667
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_fugang_ferry_pier_2k_albedo.png",
+          "bytes": 2330610,
+          "sha256": "dadac4e82efd0dd554cbbe382c204feea629751f2b8854ad798d0db10aa6452a"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_fugang_ferry_pier_2k_normal_gl.png",
+          "bytes": 3092917,
+          "sha256": "5a4c9dff4d6b57e48b3e26d1904a056d8aa4ac20fc0fa11275076b05a2b89de6"
+        },
+        "orm": {
+          "filename": "pbr_tw_fugang_ferry_pier_2k_orm.png",
+          "bytes": 453207,
+          "sha256": "f36e1091bd6345afc4beb6bb51835447e3951701dd2e8f227a4b9d491fe97894"
+        }
+      },
+      "diskTotalBytes": 5876734,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    },
+    {
+      "plateId": "pbr_tw_tra_crossing_asphalt_2k",
+      "zone": "TRA_RAIL_CROSSING",
+      "zoneBit": 2,
+      "isAtlas": false,
+      "wrapMode": "x",
+      "residencyPriority": 5,
+      "estimatedVramMb": 3.0,
+      "source": "pbr_tw_tra_crossing_asphalt_2k.png",
+      "sourceSha256": "aa1163d8d0c0adcbd7f6c78cbb0ee0b308132bf6726a9538406aaeca23159e97",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": false,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.52,
+          0.98
+        ],
+        "roughnessMeasuredMinMax": [
+          0.28,
+          0.95
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.88
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_tra_crossing_asphalt_2k_albedo.png",
+          "bytes": 2167968,
+          "sha256": "bf2e1fd2f2bdf6df194414fbda1584cb197083ce0f58cc1db1dc16e3a132f369"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_tra_crossing_asphalt_2k_normal_gl.png",
+          "bytes": 3015223,
+          "sha256": "2e9dd6814cf4bcb7c2db7ed3c86e5d62d190c2bd9337e352a4e5a6677e20da82"
+        },
+        "orm": {
+          "filename": "pbr_tw_tra_crossing_asphalt_2k_orm.png",
+          "bytes": 330785,
+          "sha256": "850fe4f5eb1bf82348ca1561d1b1c6f77d7239c73769d37991c01041cd918795"
+        }
+      },
+      "diskTotalBytes": 5513976,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    },
+    {
+      "plateId": "pbr_tw_zhiben_hotspring_basalt_2k",
+      "zone": "HOTSPRING_HILLTOWN",
+      "zoneBit": 4,
+      "isAtlas": false,
+      "wrapMode": "y",
+      "residencyPriority": 4,
+      "estimatedVramMb": 3.0,
+      "source": "pbr_tw_zhiben_hotspring_basalt_2k.png",
+      "sourceSha256": "6535399db8dc45cebd0940cf8d096d66366ad4089984935b37679a07c58d5448",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": false,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.5,
+          0.98
+        ],
+        "roughnessMeasuredMinMax": [
+          0.2627,
+          0.88
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.76
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_zhiben_hotspring_basalt_2k_albedo.png",
+          "bytes": 2206047,
+          "sha256": "4b8089b044652dfcb4f62c712a02e3c8b4313d61548d7ab4c6c579886b2b14f5"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_zhiben_hotspring_basalt_2k_normal_gl.png",
+          "bytes": 3061751,
+          "sha256": "502cf3733cede5265e1d4864a18718b988970887be0b11c27361b083a3712047"
+        },
+        "orm": {
+          "filename": "pbr_tw_zhiben_hotspring_basalt_2k_orm.png",
+          "bytes": 442859,
+          "sha256": "fadae050a74f2b52310ee9997442f45c71cde1e5eefe40a031e8c35540fb5214"
+        }
+      },
+      "diskTotalBytes": 5710657,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    },
+    {
+      "plateId": "pbr_tw_coastal_coop_awning_atlas_2k",
+      "zone": "COASTAL_COOP_LANE",
+      "zoneBit": 9,
+      "isAtlas": true,
+      "wrapMode": "none",
+      "residencyPriority": 3,
+      "estimatedVramMb": 3.0,
+      "source": "pbr_tw_coastal_coop_awning_atlas_2k.png",
+      "sourceSha256": "36cc04f2eaf77f1be7271118c706b00d74f25ecef818742ce2eb0727b876ae6b",
+      "seamlessTileable": false,
+      "watermarkHealedBottomRight": false,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.651,
+          0.99
+        ],
+        "roughnessMeasuredMinMax": [
+          0.3176,
+          0.92
+        ],
+        "metallicMeasuredMinMax": [
+          0.0,
+          0.8039
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_coastal_coop_awning_atlas_2k_albedo.png",
+          "bytes": 1908440,
+          "sha256": "77a1a5205f12177794b9d64c9f6045ddc687236b59f4ac39f3cbf304c1ae2b7a"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_coastal_coop_awning_atlas_2k_normal_gl.png",
+          "bytes": 2666240,
+          "sha256": "3e32a7f79e63372ea7a482b2975c5a6cbbec515101857685db675e7aec47a1a3"
+        },
+        "orm": {
+          "filename": "pbr_tw_coastal_coop_awning_atlas_2k_orm.png",
+          "bytes": 252738,
+          "sha256": "706ff18cd74cac5dcf59ef820e3f5c6a215a2845e183d362054bd47561d9bc2a"
+        }
+      },
+      "diskTotalBytes": 4827418,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    }
+  ]
+}

@@ -3,10 +3,10 @@
   "runtimeResolutionPx": 1024,
   "plateCount": 5,
   "totalTextureMaps": 15,
-  "totalDiskBytes": 26906237,
-  "totalEstGpuVramBc7MipmappedBytes": 20971920,
-  "totalEstGpuVramBc7MipmappedMiB": 20.0,
-  "totalEstGpuVramRgba8MipmappedBytes": 83886060,
+  "totalDiskBytes": 22728366,
+  "totalEstGpuVramBc7MipmappedBytes": 15729040,
+  "totalEstGpuVramBc7MipmappedMiB": 15.0,
+  "totalEstGpuVramRgba8MipmappedBytes": 62914540,
   "plates": [
     {
       "plateId": "pbr_tw_xishizi_qilou_2k",
@@ -42,13 +42,15 @@
         },
         "orm": {
           "filename": "pbr_tw_xishizi_qilou_2k_orm.png",
-          "bytes": 1280936,
-          "sha256": "aeb5205aa9c8dcc80725093161c8a2f5551d2214a4b615c2379b69039d97d7d7"
+          "bytes": 340975,
+          "sha256": "0cdaa6f4a962424aa00cde456346986dfa9eafafa7ca4a2e14d760875f10f1c4"
         }
       },
-      "diskTotalBytes": 6673760,
-      "estGpuVramBc7MipmappedBytes": 4194384,
-      "estGpuVramRgba8MipmappedBytes": 16777212
+      "diskTotalBytes": 5733799,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512
     },
     {
       "plateId": "pbr_tw_toutian_mosaic_tile_2k",
@@ -84,13 +86,15 @@
         },
         "orm": {
           "filename": "pbr_tw_toutian_mosaic_tile_2k_orm.png",
-          "bytes": 963343,
-          "sha256": "c2aa15417e8010c281ef58df8f68769695e597febfbd41004988fdef1c157d93"
+          "bytes": 258404,
+          "sha256": "896b6a0097322c1aacaca0fb38d05c9c9aa2a335c9611e7a2b4adaf55355e0d1"
         }
       },
-      "diskTotalBytes": 5093298,
-      "estGpuVramBc7MipmappedBytes": 4194384,
-      "estGpuVramRgba8MipmappedBytes": 16777212
+      "diskTotalBytes": 4388359,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512
     },
     {
       "plateId": "pbr_tw_tai9_weathered_asphalt_2k",
@@ -126,13 +130,15 @@
         },
         "orm": {
           "filename": "pbr_tw_tai9_weathered_asphalt_2k_orm.png",
-          "bytes": 1373096,
-          "sha256": "e4b4f8dca9d393dfa0784a663626500bdd48def10710953b25b81bd4f0476510"
+          "bytes": 323440,
+          "sha256": "f860152c680dc8e389855373ef52e693924dcad3454ca11ba951105a6e73f48d"
         }
       },
-      "diskTotalBytes": 6658007,
-      "estGpuVramBc7MipmappedBytes": 4194384,
-      "estGpuVramRgba8MipmappedBytes": 16777212
+      "diskTotalBytes": 5608351,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512
     },
     {
       "plateId": "pbr_tw_tiepiwu_corrugated_2k",
@@ -168,13 +174,15 @@
         },
         "orm": {
           "filename": "pbr_tw_tiepiwu_corrugated_2k_orm.png",
-          "bytes": 1481946,
-          "sha256": "52252dd2bfe76633862f094ef68e3fca3b63eeefeaae8d814d1704b61eccb812"
+          "bytes": 382350,
+          "sha256": "99ffba07d1241f6947fc5c1af95efec754d85449cd041530394f924926986a96"
         }
       },
-      "diskTotalBytes": 5858455,
-      "estGpuVramBc7MipmappedBytes": 4194384,
-      "estGpuVramRgba8MipmappedBytes": 16777212
+      "diskTotalBytes": 4758859,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512
     },
     {
       "plateId": "pbr_tw_scooter_topbox_atlas_2k",
@@ -210,13 +218,17 @@
         },
         "orm": {
           "filename": "pbr_tw_scooter_topbox_atlas_2k_orm.png",
-          "bytes": 590931,
-          "sha256": "e227445e36d1a73813286c2a7eae700761a6f81a6e120ce5d8dfa2884270f0be"
+          "bytes": 207212,
+          "sha256": "6158bc734e8161564b29c2f8c8f2c78f0c7721529a6c0c5dd80b010659547a7f"
         }
       },
-      "diskTotalBytes": 2622717,
-      "estGpuVramBc7MipmappedBytes": 4194384,
-      "estGpuVramRgba8MipmappedBytes": 16777212
+      "diskTotalBytes": 2238998,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512
     }
-  ]
+  ],
+  "runtimeAlbedoNormalPx": 1024,
+  "runtimeOrmPx": 512
 }

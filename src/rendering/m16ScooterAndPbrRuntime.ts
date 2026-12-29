@@ -506,7 +506,11 @@ export class M16ScooterAndPbrRuntime {
     mat.invertNormalMapX = false;
     mat.invertNormalMapY = false;
     mat.ambientTextureStrength = 0.85;
-    mat.environmentIntensity = 0.86;
+    mat.environmentIntensity = entry.plateId === "pbr_tw_tiepiwu_corrugated_2k" ? 0.98 : 0.86;
+    if (entry.plateId === "pbr_tw_tiepiwu_corrugated_2k") {
+      // M17.5 S1 polish: lift dark corrugated shed shadow-side ambient floor to >= 42 lum without blowing highlights.
+      mat.ambientColor = new Color3(0.15, 0.14, 0.13);
+    }
     mat.directIntensity = 1.32;
     mat.maxSimultaneousLights = 4;
     mat.backFaceCulling = true;
@@ -1116,6 +1120,38 @@ void main() {
     this.m16BackdropPlaneCount = 0;
     this.pbrOverlayCount = 0;
     this.stageStillId = null;
+    this.cleanupUnusedM16Materials();
+  }
+
+  /**
+   * WP18.2 unified residency hook: evicts non-active M16 PBR plates whose materials
+   * are not referenced by any surviving mesh, freeing VRAM and material slots.
+   */
+  public evictInactivePbrPlates(keepIds: readonly M16PbrPlateId[]): number {
+    const keepSet = new Set<M16PbrPlateId>(keepIds);
+    const inUse = new Set<Material>();
+    for (const m of this.scene.meshes) {
+      if (m.material) inUse.add(m.material);
+    }
+    let evicted = 0;
+    for (const [plateId, mat] of [...this.pbrMaterials.entries()]) {
+      if (keepSet.has(plateId)) continue;
+      if (inUse.has(mat)) continue;
+      this.pbrMaterials.delete(plateId);
+      const idx = this.m16OwnedMaterials.indexOf(mat);
+      if (idx >= 0) this.m16OwnedMaterials.splice(idx, 1);
+      try {
+        mat.dispose(false, true);
+      } catch {
+        /* ignore */
+      }
+      evicted += 1;
+    }
+    if (evicted > 0) {
+      this.pbrReady = false;
+      this.pbrLoadPromise = null;
+    }
+    return evicted;
   }
 
   // -------------------------------------------------------------------------
