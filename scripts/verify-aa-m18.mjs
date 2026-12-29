@@ -188,14 +188,18 @@ const SHOTS = [
     tier: 'TIER_2B_REEFER_DUAL',
     tierLabel: 'T2B 冷鏈',
     mode: '3p_truck',
-    truckPose: { lx: -3.0, lz: 14.2, yaw: 0.12, speed: 0 },
-    camLocal: { cx: -7.6, cy: 2.75, cz: 4.4, tx: 1.4, ty: 1.75, tz: 19.6, fov: 0.92 },
+    truckPose: { lx: -1.65, lz: 17.6, yaw: Math.PI - 0.08, speed: 0 },
+    camLocal: { cx: -5.0, cy: 2.68, cz: 3.6, tx: 1.4, ty: 1.72, tz: 20.4, fov: 0.92 },
     activeStopIdx: 0,
     hideBottomPill: false,
     speedKmh: 0,
-    gearLabel: 'P/N',
+    gearLabel: 'R',
+    navHighway: '台11線',
+    navDist: '0.4 km',
+    navLabel: '富岡漁港客貨輪碼頭 · 黑潮海運',
+    navEta: 'ETA 09:30',
     badge: '富岡開船倒數 09:30 · 黑潮海運截單 T-10 分',
-    badgeSub: '富岡漁港客貨輪碼頭｜綠島／蘭嶼冷鏈貨板待上坡道',
+    badgeSub: '富岡漁港客貨輪碼頭｜冷鏈車倒車對準客貨輪坡道',
   },
   {
     stillId: 2,
@@ -209,12 +213,16 @@ const SHOTS = [
     tier: 'TIER_2B_REEFER_DUAL',
     tierLabel: 'T2B 冷鏈',
     mode: '1p_foot',
-    truckPose: { lx: -3.4, lz: 14.5, yaw: 0.22, speed: 0 },
-    camLocal: { cx: 2.55, cy: 1.72, cz: 7.9, tx: 3.45, ty: 1.02, tz: 13.4, fov: 0.90 },
+    truckPose: { lx: -3.2, lz: 15.2, yaw: Math.PI - 0.18, speed: 0 },
+    camLocal: { cx: 2.45, cy: 1.54, cz: 8.15, tx: 3.45, ty: 0.96, tz: 13.1, fov: 0.88 },
     activeStopIdx: 1,
     hideBottomPill: false,
     speedKmh: 0,
     gearLabel: 'P/N',
+    navHighway: '台11線',
+    navDist: '0.1 km',
+    navLabel: '富岡漁港過磅檢核區 · 截單倒數',
+    navEta: 'ETA 09:30',
     badge: '過磅檢核 168 / 180 kg · 防水纏繞膜已封',
     badgeSub: '東北季風鹽霧警戒｜富岡開船倒數 07:45',
   },
@@ -230,12 +238,16 @@ const SHOTS = [
     tier: 'TIER_2A_BOX_3T5',
     tierLabel: 'T2A 3.5t',
     mode: '3p_truck',
-    truckPose: { lx: -1.65, lz: 4.5, yaw: 0.04, speed: 0 },
-    camLocal: { cx: -5.3, cy: 2.75, cz: -3.2, tx: 0.6, ty: 2.05, tz: 15.8, fov: 0.94 },
+    truckPose: { lx: -1.65, lz: 4.3, yaw: 0.04, speed: 0 },
+    camLocal: { cx: -5.3, cy: 2.75, cz: -3.2, tx: 0.6, ty: 2.02, tz: 15.8, fov: 0.94 },
     activeStopIdx: 2,
     hideBottomPill: false,
     speedKmh: 0,
     gearLabel: 'P/N',
+    navHighway: '台9線',
+    navDist: '0.3 km',
+    navLabel: '關山平交道 · 東線鐵路局警戒',
+    navEta: 'ETA 17:55',
     badge: '平交道警戒 · 黃色網狀線禁停',
     badgeSub: '東線鐵路局自強號通過中｜遮斷桿已放下',
   },
@@ -246,8 +258,8 @@ const SHOTS = [
     regime: 'PURPLE_DUSK',
     todHours: 17.87,
     wetness: 0.55,
-    rain: 0.22,
-    hook: 'tra_dusk',
+    rain: 0.0,
+    hook: 'tra_dusk_s4',
     tier: 'TIER_2A_BOX_3T5',
     tierLabel: 'T2A 3.5t',
     mode: '1p_cab',
@@ -256,6 +268,10 @@ const SHOTS = [
     hideBottomPill: true,
     speedKmh: 0,
     gearLabel: 'P/N',
+    navHighway: '台9線',
+    navDist: '0.1 km',
+    navLabel: '關山車站行李轉運站 · 鐵道聯運',
+    navEta: 'ETA 17:55',
     auditMirrors: ['m4_leftMirrorRtt', 'm4_rightMirrorRtt'],
     badge: '鐵道聯運準點獎金 · 關山車站行李轉運站',
     badgeSub: '雙閃警示運作中｜停於網狀線外靜候通行',
@@ -278,6 +294,10 @@ const SHOTS = [
     hideBottomPill: false,
     speedKmh: 18,
     gearLabel: 'D2',
+    navHighway: '縣194',
+    navDist: '0.8 km',
+    navLabel: '知本溫泉路 14% 陡坡 · 硫霧警戒',
+    navEta: 'ETA 18:20',
     badge: '硫霧能見度 62% · 知本溫泉路陡坡 14%',
     badgeSub: '煞車熱度 48%｜濕玄武岩路面減速慢行',
   },
@@ -298,6 +318,10 @@ const SHOTS = [
     hideBottomPill: true,
     speedKmh: 12,
     gearLabel: '1檔',
+    navHighway: '縣194',
+    navDist: '0.2 km',
+    navLabel: '湯泉旅宿聯盟 · 機車接駁入園',
+    navEta: 'ETA 19:38',
     auditMirrors: ['mirror_rtt_L', 'mirror_rtt_R'],
     badge: '湯泉旅宿聯盟 · 機車接駁入園',
     badgeSub: '硫霧能見度 54%｜煞車熱度 56% · 窄庭院門禁',
@@ -320,6 +344,10 @@ const SHOTS = [
     hideBottomPill: false,
     speedKmh: 0,
     gearLabel: 'P/N',
+    navHighway: '台11線',
+    navDist: '0.3 km',
+    navLabel: '台東好鄰居智取店 · 滿櫃分流',
+    navEta: 'ETA 20:28',
     badge: '智取滿櫃改派 · 逆物流退貨箱分流',
     badgeSub: '好鄰居智取店 100% 滿櫃｜紅線科技執法監控中',
   },
@@ -341,18 +369,22 @@ const SHOTS = [
     hideBottomPill: true,
     speedKmh: 0,
     gearLabel: 'P/N',
+    navHighway: '台11線',
+    navDist: '0.1 km',
+    navLabel: '台東好鄰居智取店 · PDA 改派核銷',
+    navEta: 'ETA 20:42',
     badge: 'PDA 核銷完成 · 改派鄰近門市成功',
-    badgeSub: '出倉件 12/12 守恆｜退貨箱獨立槽位已鎖定',
+    badgeSub: '出倉件 12/12 全數核銷｜退貨箱獨立槽位已鎖定',
   },
   {
     stillId: 9,
     filename: 'm18-aa-09-coastal-turnout-tourbus-yield-t2b-3p.jpg',
     anchorZone: 'dawu',
-    regime: 'CLEAR_NOON',
-    todHours: 8.2,
-    wetness: 0.06,
+    regime: 'PACIFIC_DAWN',
+    todHours: 7.17,
+    wetness: 0.08,
     rain: 0,
-    hook: 'coastal_day',
+    hook: 'coastal_dawn',
     tier: 'TIER_2B_REEFER_DUAL',
     tierLabel: 'T2B 冷鏈',
     mode: '3p_truck',
@@ -362,6 +394,10 @@ const SHOTS = [
     hideBottomPill: false,
     speedKmh: 0,
     gearLabel: 'P/N',
+    navHighway: '台11線',
+    navDist: '2.4 km',
+    navLabel: '台11海線避車彎 · 晨間海線會車',
+    navEta: 'ETA 07:35',
     badge: '避車彎讓行 · 花東觀光遊覽車會車中',
     badgeSub: '台11線海線窄路｜側向淨距 >= 1.2 m 安全通過',
   },
@@ -383,6 +419,10 @@ const SHOTS = [
     hideBottomPill: false,
     speedKmh: 0,
     gearLabel: 'P/N',
+    navHighway: '台11線',
+    navDist: '0.2 km',
+    navLabel: '都蘭柑仔店特約代收站 · OTP 簽收',
+    navEta: 'ETA 14:48',
     badge: '柑仔店代收覆核 · 電話 OTP 簽收完成',
     badgeSub: '都蘭柑仔店特約站｜東榮速配零失誤聯運',
   },
@@ -619,15 +659,12 @@ async function main() {
       await t.m13Aa?.waitAll(25000);
       await t.m15Aa?.waitReady(30000);
       await t.m16Aa?.waitReady(30000);
-      // Hide pause modal, tutorial banners, and raw auto-updating HUD cards; M18 mounts a dedicated synced HUD layer
+      // Strictly hide ALL stray legacy DOM overlays (including HUD [H], two-green-dot overlay, pause modal, tutorial banner);
+      // render ONLY the canvas and our dedicated race-free M18 HUD layer!
       document.getElementById('m18-aa-clean-css')?.remove();
       const st = document.createElement('style');
       st.id = 'm18-aa-clean-css';
-      st.textContent = [
-        '#paused, #pauseCard, #hudToggleBtn, #hudToggle, #hudBtn, #tutorialBanner, #sumOverlay, #toast, #warn, #prompt,',
-        '#courierHudRoot, #courierManifest, #courierNavPill, #courierParkingBanner, #courierDrivingPill, #courierPdaHud,',
-        '[data-m5o-act], #m5OnboardingPill, #hud { display: none !important; }',
-      ].join(' ');
+      st.textContent = 'body > *:not(#renderCanvas):not(#m18-aa-hud-layer) { display: none !important; }';
       document.head.appendChild(st);
     });
 
@@ -719,6 +756,11 @@ async function main() {
               wm.environmentIntensity = 0.92;
             }
             if (k === 'harbor_s1') {
+              const fog = new C3(0.56, 0.72, 0.86).toLinearSpace();
+              scene.fogEnabled = true;
+              scene.fogMode = 1;
+              scene.fogDensity = 0.0034;
+              scene.fogColor.copyFrom(fog);
               if (params.hemiLight) {
                 params.hemiLight.intensity = 1.05;
                 params.hemiLight.diffuse.set(0.82, 0.87, 0.95);
@@ -729,7 +771,11 @@ async function main() {
               if (params.exposureTarget) params.exposureTarget.exposure = 0.78;
               scene.environmentIntensity = 0.98;
             } else if (k === 'harbor_s2') {
-              // Clamp bright highlights so S2 weighbridge brightPct < 0.8%
+              const fog = new C3(0.56, 0.72, 0.86).toLinearSpace();
+              scene.fogEnabled = true;
+              scene.fogMode = 1;
+              scene.fogDensity = 0.0032;
+              scene.fogColor.copyFrom(fog);
               if (params.hemiLight) {
                 params.hemiLight.intensity = 0.88;
                 params.hemiLight.diffuse.set(0.78, 0.83, 0.90);
@@ -739,21 +785,22 @@ async function main() {
               if (params.csm) params.csm.darkness = 0.10;
               if (params.exposureTarget) params.exposureTarget.exposure = 0.74;
               scene.environmentIntensity = 0.84;
-            } else if (k === 'tra_dusk') {
+            } else if (k === 'tra_dusk' || k === 'tra_dusk_s4') {
+              const isS4 = k === 'tra_dusk_s4';
               const skyMat = scene.getMaterialByName('m14ProceduralPacificSky24hMat');
               if (skyMat && typeof skyMat.setColor3 === 'function') {
-                skyMat.setColor3('uZenithRayleighRgb', new C3(0.08, 0.13, 0.28).toLinearSpace());
-                skyMat.setColor3('uHorizonScatterRgb', new C3(0.62, 0.45, 0.38).toLinearSpace());
-                skyMat.setColor3('uMarineMistRgb', new C3(0.40, 0.38, 0.48).toLinearSpace());
+                skyMat.setColor3('uZenithRayleighRgb', new C3(isS4 ? 0.14 : 0.08, isS4 ? 0.20 : 0.13, isS4 ? 0.38 : 0.28).toLinearSpace());
+                skyMat.setColor3('uHorizonScatterRgb', new C3(isS4 ? 0.78 : 0.62, isS4 ? 0.56 : 0.45, isS4 ? 0.46 : 0.38).toLinearSpace());
+                skyMat.setColor3('uMarineMistRgb', new C3(isS4 ? 0.52 : 0.40, isS4 ? 0.48 : 0.38, isS4 ? 0.56 : 0.48).toLinearSpace());
               }
               if (params.hemiLight) {
-                params.hemiLight.intensity = 0.72;
-                params.hemiLight.diffuse.set(0.72, 0.72, 0.86);
-                params.hemiLight.groundColor.set(0.32, 0.28, 0.32);
+                params.hemiLight.intensity = isS4 ? 1.24 : 0.72;
+                params.hemiLight.diffuse.set(isS4 ? 0.84 : 0.72, isS4 ? 0.82 : 0.72, isS4 ? 0.94 : 0.86);
+                params.hemiLight.groundColor.set(isS4 ? 0.52 : 0.32, isS4 ? 0.48 : 0.28, isS4 ? 0.52 : 0.32);
               }
-              if (params.sunLight) params.sunLight.intensity = 2.6;
-              if (params.exposureTarget) params.exposureTarget.exposure = 1.04;
-              scene.environmentIntensity = 0.86;
+              if (params.sunLight) params.sunLight.intensity = isS4 ? 3.6 : 2.6;
+              if (params.exposureTarget) params.exposureTarget.exposure = isS4 ? 1.32 : 1.04;
+              scene.environmentIntensity = isS4 ? 1.32 : 0.86;
             } else if (k === 'zhiben_dusk') {
               if (params.hemiLight) {
                 params.hemiLight.intensity = 0.78;
@@ -764,24 +811,28 @@ async function main() {
               if (params.exposureTarget) params.exposureTarget.exposure = 1.08;
               scene.environmentIntensity = 0.88;
             } else if (k === 'zhiben_night') {
-              // Warm lantern & moonlight bounce so S6 meanLum ~ 55-68 and darkPct < 20% without washing out steam
               const fog = new C3(0.08, 0.09, 0.14).toLinearSpace();
+              scene.fogEnabled = true;
+              scene.fogMode = 1;
+              scene.fogDensity = 0.0042;
               scene.fogColor.copyFrom(fog);
               scene.clearColor.set(fog.r, fog.g, fog.b, 1);
               if (params.hemiLight) {
-                params.hemiLight.intensity = 0.72;
+                params.hemiLight.intensity = 0.74;
                 params.hemiLight.diffuse.set(0.58, 0.62, 0.76);
                 params.hemiLight.groundColor.set(0.36, 0.28, 0.20);
               }
               if (params.sunLight) {
-                params.sunLight.intensity = 0.85;
+                params.sunLight.intensity = 0.90;
                 params.sunLight.diffuse.set(0.85, 0.78, 0.70);
               }
-              if (params.exposureTarget) params.exposureTarget.exposure = 1.06;
-              scene.environmentIntensity = 0.88;
+              if (params.exposureTarget) params.exposureTarget.exposure = 1.08;
+              scene.environmentIntensity = 0.90;
             } else if (k === 'locker_night') {
-              // Well-lit urban night street so S7/S8 have rich legible walls & wet asphalt (no crushed black!)
               const fog = new C3(0.11, 0.13, 0.19).toLinearSpace();
+              scene.fogEnabled = true;
+              scene.fogMode = 1;
+              scene.fogDensity = 0.0038;
               scene.fogColor.copyFrom(fog);
               scene.clearColor.set(fog.r, fog.g, fog.b, 1);
               if (params.hemiLight) {
@@ -795,7 +846,45 @@ async function main() {
               }
               if (params.exposureTarget) params.exposureTarget.exposure = 1.20;
               scene.environmentIntensity = 0.96;
-            } else if (k === 'coastal_day' || k === 'dulan_day') {
+            } else if (k === 'coastal_dawn') {
+              // P1 #6: Authentic 07:10 East-Taiwan Pacific Dawn — low 12° golden amber sun (#FFBE7A) + warm horizon marine haze!
+              const skyMat = scene.getMaterialByName('m14ProceduralPacificSky24hMat');
+              if (skyMat && typeof skyMat.setColor3 === 'function') {
+                skyMat.setColor3('uZenithRayleighRgb', new C3(0.24, 0.36, 0.56).toLinearSpace());
+                skyMat.setColor3('uHorizonScatterRgb', new C3(0.98, 0.68, 0.42).toLinearSpace());
+                skyMat.setColor3('uMarineMistRgb', new C3(0.92, 0.74, 0.56).toLinearSpace());
+                skyMat.setFloat('uMieTurbidity', 4.8);
+                skyMat.setFloat('uMarineMistDensity', 0.78);
+                skyMat.setFloat('uPacificDawnGlow', 0.55);
+              }
+              const fog = new C3(0.84, 0.68, 0.54).toLinearSpace();
+              scene.fogEnabled = true;
+              scene.fogMode = 1;
+              scene.fogDensity = 0.0046;
+              scene.fogColor.copyFrom(fog);
+              scene.clearColor.set(fog.r, fog.g, fog.b, 1);
+              if (params.sunLight) {
+                params.sunLight.intensity = 4.6;
+                params.sunLight.diffuse.set(1.0, 0.745, 0.478); // #FFBE7A warm dawn key
+                params.sunLight.specular.set(1.0, 0.78, 0.52);
+                if (params.sunLight.direction) {
+                  params.sunLight.direction.set(-0.88, -0.21, -0.42).normalize(); // ~12° low elevation from Pacific East
+                }
+              }
+              if (params.hemiLight) {
+                params.hemiLight.intensity = 0.82;
+                params.hemiLight.diffuse.set(0.98, 0.78, 0.60);
+                params.hemiLight.groundColor.set(0.42, 0.34, 0.28);
+              }
+              if (params.csm) params.csm.darkness = 0.08;
+              if (params.exposureTarget) params.exposureTarget.exposure = 0.90;
+              scene.environmentIntensity = 0.92;
+            } else if (k === 'dulan_day') {
+              const fog = new C3(0.62, 0.76, 0.88).toLinearSpace();
+              scene.fogEnabled = true;
+              scene.fogMode = 1;
+              scene.fogDensity = 0.0036;
+              scene.fogColor.copyFrom(fog);
               if (params.hemiLight) {
                 params.hemiLight.intensity = 0.96;
                 params.hemiLight.diffuse.set(0.82, 0.87, 0.94);
@@ -803,7 +892,7 @@ async function main() {
               }
               if (params.sunLight) params.sunLight.intensity = Math.min(params.sunLight.intensity ?? 3.4, 3.4);
               if (params.csm) params.csm.darkness = 0.08;
-              if (params.exposureTarget) params.exposureTarget.exposure = k === 'dulan_day' ? 0.82 : 0.85;
+              if (params.exposureTarget) params.exposureTarget.exposure = 0.82;
               scene.environmentIntensity = 0.92;
             }
           };
@@ -926,14 +1015,7 @@ async function main() {
             })
             .join('');
 
-          const navHtml =
-            s.stillId <= 2
-              ? '<span style="background:#0f766e;color:#ecfdf5;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:800;">台11線</span><b style="color:#6fe6bc;">0.4 km</b><span>富岡漁港客貨輪碼頭 · 黑潮海運</span><span style="color:#94a3b8;font-size:11px;">ETA 09:30</span>'
-              : s.stillId <= 4
-                ? '<span style="background:#0f766e;color:#ecfdf5;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:800;">台9線</span><b style="color:#6fe6bc;">0.2 km</b><span>關山車站行李轉運站 · 平交道警戒</span><span style="color:#94a3b8;font-size:11px;">ETA 17:52</span>'
-                : s.stillId <= 6
-                  ? '<span style="background:#0f766e;color:#ecfdf5;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:800;">縣194</span><b style="color:#6fe6bc;">0.6 km</b><span>知本溫泉路 · 湯泉旅宿聯盟</span><span style="color:#94a3b8;font-size:11px;">ETA 19:38</span>'
-                  : '<span style="background:#0f766e;color:#ecfdf5;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:800;">台11線</span><b style="color:#6fe6bc;">1.2 km</b><span>台東智取店 → 都蘭柑仔店</span><span style="color:#94a3b8;font-size:11px;">ETA 14:40</span>';
+          const navHtml = `<span style="background:#0f766e;color:#ecfdf5;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:800;">${s.navHighway}</span><b style="color:#6fe6bc;">${s.navDist}</b><span>${s.navLabel}</span><span style="color:#94a3b8;font-size:11px;">${s.navEta}</span>`;
 
           const tiers = [
             ['TIER_0_SCOOTER_125', '機車'],
@@ -1125,6 +1207,20 @@ async function main() {
           t.resetLook();
           const rig = c.m4.getRig();
           if (rig) {
+            // Hide polka-dot glass plane in S4 so vertical 1:14 rain streaks + swept 3D wiper blades read cleanly!
+            if (rig.raindropGlassMesh) rig.raindropGlassMesh.setEnabled(false);
+            if (rig.wiperLeftPivot) {
+              rig.wiperLeftPivot.setEnabled(true);
+              for (const ch of rig.wiperLeftPivot.getChildMeshes(false)) ch.setEnabled(true);
+              rig.wiperLeftPivot.position.set(-0.22, -0.04, 0.74);
+              rig.wiperLeftPivot.rotation.z = 0.36;
+            }
+            if (rig.wiperRightPivot) {
+              rig.wiperRightPivot.setEnabled(true);
+              for (const ch of rig.wiperRightPivot.getChildMeshes(false)) ch.setEnabled(true);
+              rig.wiperRightPivot.position.set(0.32, -0.04, 0.74);
+              rig.wiperRightPivot.rotation.z = 0.34;
+            }
             rig.atlas.updateCabCluster(14312, 'P/N', 0, 74, '平交道警戒 · 關山車站聯運', 780);
             if (!rig.__m18MirrorWrap) {
               rig.__m18MirrorWrap = true;
@@ -1133,6 +1229,15 @@ async function main() {
                 const out = origUpd(input);
                 try {
                   window.__m18Cap.bindCabMirrors(anc);
+                  if (rig.raindropGlassMesh) rig.raindropGlassMesh.setEnabled(false);
+                  if (rig.wiperLeftPivot) {
+                    rig.wiperLeftPivot.setEnabled(true);
+                    rig.wiperLeftPivot.rotation.z = 0.36;
+                  }
+                  if (rig.wiperRightPivot) {
+                    rig.wiperRightPivot.setEnabled(true);
+                    rig.wiperRightPivot.rotation.z = 0.34;
+                  }
                 } catch {
                   /* ignore */
                 }
@@ -1285,11 +1390,12 @@ async function main() {
       'M18_LIGHTING_EXPOSURE_FLOOR',
       Boolean(
         s2 && s2.brightPct < 1.0 &&
+        s4 && s4.meanLum >= 42 && s4.darkPct < 24 &&
         s6 && s6.meanLum >= 42 && s6.darkPct < 30 &&
         s7 && s7.meanLum >= 36 && s7.darkPct < 30 &&
         s8 && s8.meanLum >= 36 && s8.darkPct < 30,
       ),
-      `S2 bright=${s2?.brightPct}% (<1.0%) | S6 lum=${s6?.meanLum} dark=${s6?.darkPct}% | S7 lum=${s7?.meanLum} dark=${s7?.darkPct}% | S8 lum=${s8?.meanLum} dark=${s8?.darkPct}%`,
+      `S2 bright=${s2?.brightPct}% (<1.0%) | S4 lum=${s4?.meanLum} dark=${s4?.darkPct}% | S6 lum=${s6?.meanLum} dark=${s6?.darkPct}% | S7 lum=${s7?.meanLum} dark=${s7?.darkPct}% | S8 lum=${s8?.meanLum} dark=${s8?.darkPct}%`,
     );
     recordCheck(
       checks,
