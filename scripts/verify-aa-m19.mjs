@@ -230,7 +230,7 @@ const SHOTS = [
     tier: 'TIER_1_COMPACT_VAN',
     tierLabel: 'T1 小貨車',
     mode: '1p_cab',
-    truckPose: { lx: -1.25, lz: 9.6, yaw: 0.06, speed: 18 },
+    truckPose: { lx: -1.35, lz: 9.2, yaw: 0.03, speed: 18 },
     activeStopIdx: 1,
     hideBottomPill: true,
     speedKmh: 18,
@@ -255,8 +255,8 @@ const SHOTS = [
     tier: 'TIER_2B_REEFER_DUAL',
     tierLabel: 'T2B 冷鏈',
     mode: '3p_truck',
-    truckPose: { lx: -2.6, lz: 15.6, yaw: Math.PI - 0.14, speed: 0 },
-    camLocal: { cx: -5.8, cy: 2.75, cz: 4.4, tx: 1.8, ty: 2.05, tz: 19.8, fov: 0.94 },
+    truckPose: { lx: -2.4, lz: 15.6, yaw: Math.PI - 0.14, speed: 0 },
+    camLocal: { cx: -2.3, cy: 2.85, cz: 2.0, tx: 2.3, ty: 2.38, tz: 19.6, fov: 0.96 },
     activeStopIdx: 2,
     hideBottomPill: false,
     speedKmh: 0,
@@ -381,7 +381,7 @@ const SHOTS = [
     tierLabel: '步行推車',
     mode: '1p_pda',
     truckPose: { lx: -5.2, lz: 2.0, yaw: 0.02, speed: 0, hazard: true },
-    camLocal: { cx: 0.08, cy: 1.48, cz: 5.76, tx: 0.34, ty: 1.32, tz: 12.6, fov: 0.84 },
+    camLocal: { cx: -0.06, cy: 1.48, cz: 5.44, tx: 0.28, ty: 1.32, tz: 13.4, fov: 0.86 },
     activeStopIdx: 4,
     hideBottomPill: true,
     speedKmh: 4,
@@ -430,9 +430,9 @@ const SHOTS = [
     tier: 'TIER_2B_REEFER_DUAL',
     tierLabel: 'T2B + 機車',
     mode: '3p_dual_fleet',
-    truckPose: { lx: -3.2, lz: 15.0, yaw: Math.PI - 0.18, speed: 0 },
-    scooterPose: { lx: -0.40, lz: 11.6, localYaw: 0.48, leanDeg: 0, forkSteerDeg: -8, speedKmh: 0, ticker: '縱谷農聯集配 · 花東豐收日結算完成' },
-    camLocal: { cx: -5.4, cy: 2.55, cz: 4.6, tx: 0.85, ty: 1.92, tz: 18.6, fov: 0.94 },
+    truckPose: { lx: -2.2, lz: 14.8, yaw: Math.PI + 0.22, speed: 0 },
+    scooterPose: { lx: 1.45, lz: 12.2, localYaw: -0.58, leanDeg: 0, forkSteerDeg: 8, speedKmh: 0, ticker: '縱谷農聯集配 · 花東豐收日結算完成' },
+    camLocal: { cx: 8.2, cy: 3.05, cz: 3.6, tx: -1.1, ty: 2.15, tz: 17.6, fov: 0.96 },
     activeStopIdx: 6,
     hideBottomPill: false,
     showSettlementCard: true,
@@ -835,23 +835,33 @@ async function main() {
               if (params.exposureTarget) params.exposureTarget.exposure = 1.02;
               scene.environmentIntensity = 1.08;
             } else if (k === 'county193_afternoon') {
-              const fog = new C3(0.76, 0.82, 0.86).toLinearSpace();
+              // P0-7.4: Warm 15:50 golden-afternoon raking sunlight across County 193 orchards & rice paddies!
+              if (skyMat && typeof skyMat.setColor3 === 'function') {
+                skyMat.setColor3('uZenithRayleighRgb', new C3(0.24, 0.42, 0.68).toLinearSpace());
+                skyMat.setColor3('uHorizonScatterRgb', new C3(0.98, 0.76, 0.48).toLinearSpace());
+                skyMat.setColor3('uMarineMistRgb', new C3(0.92, 0.80, 0.60).toLinearSpace());
+              }
+              const fog = new C3(0.86, 0.78, 0.62).toLinearSpace();
               scene.fogEnabled = true;
               scene.fogMode = 1;
-              scene.fogDensity = 0.0034;
+              scene.fogDensity = 0.0032;
               scene.fogColor.copyFrom(fog);
               if (params.hemiLight) {
-                params.hemiLight.intensity = 1.02;
-                params.hemiLight.diffuse.set(0.95, 0.90, 0.82);
-                params.hemiLight.groundColor.set(0.46, 0.48, 0.36);
+                params.hemiLight.intensity = 1.08;
+                params.hemiLight.diffuse.set(1.0, 0.88, 0.72);
+                params.hemiLight.groundColor.set(0.50, 0.46, 0.34);
               }
               if (params.sunLight) {
-                params.sunLight.intensity = 3.4;
-                params.sunLight.diffuse.set(1.0, 0.90, 0.72);
+                params.sunLight.intensity = 3.9;
+                params.sunLight.diffuse.set(1.0, 0.82, 0.54);
+                params.sunLight.specular.set(1.0, 0.86, 0.60);
+                if (params.sunLight.direction) {
+                  params.sunLight.direction.set(-0.78, -0.32, -0.54).normalize();
+                }
               }
-              if (params.csm) params.csm.darkness = 0.08;
-              if (params.exposureTarget) params.exposureTarget.exposure = 0.88;
-              scene.environmentIntensity = 0.96;
+              if (params.csm) params.csm.darkness = 0.06;
+              if (params.exposureTarget) params.exposureTarget.exposure = 0.92;
+              scene.environmentIntensity = 1.04;
             } else if (k === 'valley_sunset') {
               if (skyMat && typeof skyMat.setColor3 === 'function') {
                 skyMat.setColor3('uZenithRayleighRgb', new C3(0.22, 0.34, 0.58).toLinearSpace());

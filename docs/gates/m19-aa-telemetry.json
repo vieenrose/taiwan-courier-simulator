@@ -1,17 +1,17 @@
 {
   "schemaVersion": "m19.aa-telemetry.v1",
   "milestone": "M19 (v3.4-dev)",
-  "generatedAt": "2026-12-30T01:14:05.364Z",
+  "generatedAt": "2026-12-30T02:10:22.852Z",
   "angleBackend": "gl-egl",
   "passed": 19,
   "totalChecks": 19,
-  "stage2ColdInPageMs": 2338.2,
+  "stage2ColdInPageMs": 2269.6,
   "zeroGcProbe": {
     "heapGrowthMB": 0,
     "nanCount": 0
   },
   "budgets": {
-    "maxDraws": 741,
+    "maxDraws": 878,
     "maxMats": 179,
     "maxCareerEstVramMb": 348.95,
     "maxUnifiedPlates": 4,
@@ -41,7 +41,7 @@
     {
       "id": "PERF_STAGE2_COLD_BOOT",
       "pass": true,
-      "detail": "stage2ColdMs=2338.2ms / 3200ms"
+      "detail": "stage2ColdMs=2269.6ms / 3200ms"
     },
     {
       "id": "SIM_19_01",
@@ -91,7 +91,7 @@
     {
       "id": "BUDGET_DRAWS_1050",
       "pass": true,
-      "detail": "maxDraws=741 / 1050 (hard <= 1100)"
+      "detail": "maxDraws=878 / 1050 (hard <= 1100)"
     },
     {
       "id": "BUDGET_UNIFIED_RESIDENCY",
@@ -101,12 +101,12 @@
     {
       "id": "M19_DUAL_RTT_MIRRORS_1P",
       "pass": true,
-      "detail": "S2 L=0%/42d R=0%/42d | S6 L=0.08%/42d R=0.15%/42d (<35%)"
+      "detail": "S2 L=0%/42d R=0%/42d | S6 L=0.01%/42d R=0%/42d (<35%)"
     },
     {
       "id": "M19_LIGHTING_EXPOSURE_FLOOR",
       "pass": true,
-      "detail": "minLum=64.9 (>=58) | maxBright=0.155% (<1%) | maxDark=14.528% (<22%)"
+      "detail": "minLum=64.03 (>=58) | maxBright=0.158% (<1%) | maxDark=14.967% (<22%)"
     },
     {
       "id": "RUNTIME_ERRORS_ZERO",
@@ -119,7 +119,7 @@
       "stillId": 1,
       "filename": "m19-aa-01-liushishi-daylily-switchback-t1-3p.jpg",
       "zone": "DAYLILY_RIDGE_SWITCHBACK",
-      "draws": 359,
+      "draws": 478,
       "mats": 178,
       "careerEstVramMb": 347.2,
       "m19ResidentPlates": 2,
@@ -127,17 +127,17 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1197215,
-      "meanLum": 81.26,
-      "stdLum": 41.38,
-      "brightPct": 0.155,
-      "darkPct": 0.491
+      "bytes": 1217454,
+      "meanLum": 81.92,
+      "stdLum": 41.99,
+      "brightPct": 0.158,
+      "darkPct": 0.414
     },
     {
       "stillId": 2,
       "filename": "m19-aa-02-liushishi-checkpoint-embankment-1p.jpg",
       "zone": "DAYLILY_RIDGE_SWITCHBACK",
-      "draws": 460,
+      "draws": 529,
       "mats": 178,
       "careerEstVramMb": 347.2,
       "m19ResidentPlates": 2,
@@ -147,28 +147,28 @@
           "name": "m4_leftMirrorRtt",
           "draws": 42,
           "darkPct": 0,
-          "meanLum": 155.8
+          "meanLum": 149.3
         },
         "m4_rightMirrorRtt": {
           "name": "m4_rightMirrorRtt",
           "draws": 42,
           "darkPct": 0,
-          "meanLum": 154.5
+          "meanLum": 155.4
         }
       },
       "width": 2560,
       "height": 1440,
-      "bytes": 880041,
-      "meanLum": 64.9,
-      "stdLum": 56.65,
-      "brightPct": 0.13,
-      "darkPct": 14.528
+      "bytes": 885223,
+      "meanLum": 64.03,
+      "stdLum": 55.71,
+      "brightPct": 0.124,
+      "darkPct": 14.967
     },
     {
       "stillId": 3,
       "filename": "m19-aa-03-agricoop-precool-dock-t2b-3p.jpg",
       "zone": "AGRI_COOP_COLDCHAIN",
-      "draws": 543,
+      "draws": 673,
       "mats": 178,
       "careerEstVramMb": 347.2,
       "m19ResidentPlates": 2,
@@ -176,17 +176,17 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 994675,
-      "meanLum": 105.65,
-      "stdLum": 61.46,
-      "brightPct": 0.12,
-      "darkPct": 0.522
+      "bytes": 1011182,
+      "meanLum": 107.96,
+      "stdLum": 60.26,
+      "brightPct": 0.117,
+      "darkPct": 0.424
     },
     {
       "stillId": 4,
       "filename": "m19-aa-04-agricoop-batch-scanner-1p.jpg",
       "zone": "AGRI_COOP_COLDCHAIN",
-      "draws": 564,
+      "draws": 655,
       "mats": 179,
       "careerEstVramMb": 347.2,
       "m19ResidentPlates": 2,
@@ -194,17 +194,17 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 959771,
-      "meanLum": 97.59,
-      "stdLum": 71.08,
+      "bytes": 981433,
+      "meanLum": 97.41,
+      "stdLum": 70.73,
       "brightPct": 0.108,
-      "darkPct": 6.069
+      "darkPct": 7.218
     },
     {
       "stillId": 5,
       "filename": "m19-aa-05-morning-market-alley-scooter-3p.jpg",
       "zone": "MORNING_MARKET_ALLEY",
-      "draws": 734,
+      "draws": 878,
       "mats": 178,
       "careerEstVramMb": 348.95,
       "m19ResidentPlates": 2,
@@ -212,17 +212,17 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1219895,
-      "meanLum": 105.93,
-      "stdLum": 45.94,
-      "brightPct": 0.109,
-      "darkPct": 0.081
+      "bytes": 1189163,
+      "meanLum": 103.99,
+      "stdLum": 44.51,
+      "brightPct": 0.105,
+      "darkPct": 0.084
     },
     {
       "stillId": 6,
       "filename": "m19-aa-06-morning-market-stall-cod-1p.jpg",
       "zone": "MORNING_MARKET_ALLEY",
-      "draws": 741,
+      "draws": 875,
       "mats": 178,
       "careerEstVramMb": 348.95,
       "m19ResidentPlates": 2,
@@ -231,29 +231,29 @@
         "mirror_rtt_L": {
           "name": "mirror_rtt_L",
           "draws": 42,
-          "darkPct": 0.08,
-          "meanLum": 133.9
+          "darkPct": 0.01,
+          "meanLum": 137.3
         },
         "mirror_rtt_R": {
           "name": "mirror_rtt_R",
           "draws": 42,
-          "darkPct": 0.15,
-          "meanLum": 128.6
+          "darkPct": 0,
+          "meanLum": 131
         }
       },
       "width": 2560,
       "height": 1440,
-      "bytes": 1170346,
-      "meanLum": 92.72,
-      "stdLum": 49.52,
-      "brightPct": 0.091,
-      "darkPct": 4.848
+      "bytes": 1099807,
+      "meanLum": 94.72,
+      "stdLum": 48.53,
+      "brightPct": 0.088,
+      "darkPct": 4.813
     },
     {
       "stillId": 7,
       "filename": "m19-aa-07-school-lane-fluorescent-cutoff-t2a-3p.jpg",
       "zone": "SCHOOL_LANE_CUTOFF",
-      "draws": 476,
+      "draws": 690,
       "mats": 178,
       "careerEstVramMb": 347.2,
       "m19ResidentPlates": 2,
@@ -261,17 +261,17 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1000915,
-      "meanLum": 90.85,
-      "stdLum": 41.27,
-      "brightPct": 0.082,
-      "darkPct": 0.428
+      "bytes": 1043967,
+      "meanLum": 87.8,
+      "stdLum": 43.6,
+      "brightPct": 0.085,
+      "darkPct": 0.562
     },
     {
       "stillId": 8,
       "filename": "m19-aa-08-school-guardhouse-handtruck-1p.jpg",
       "zone": "SCHOOL_LANE_CUTOFF",
-      "draws": 528,
+      "draws": 726,
       "mats": 179,
       "careerEstVramMb": 347.2,
       "m19ResidentPlates": 2,
@@ -279,17 +279,17 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 940578,
-      "meanLum": 86.38,
-      "stdLum": 59.5,
-      "brightPct": 0.074,
-      "darkPct": 10.164
+      "bytes": 987491,
+      "meanLum": 94.28,
+      "stdLum": 58.36,
+      "brightPct": 0.076,
+      "darkPct": 5.366
     },
     {
       "stillId": 9,
       "filename": "m19-aa-09-county193-agricart-yield-t2a-3p.jpg",
       "zone": "COUNTY193_ORCHARD_LANE",
-      "draws": 353,
+      "draws": 501,
       "mats": 178,
       "careerEstVramMb": 347.2,
       "m19ResidentPlates": 2,
@@ -297,17 +297,17 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1006246,
-      "meanLum": 82.94,
-      "stdLum": 40.39,
-      "brightPct": 0.065,
-      "darkPct": 0.317
+      "bytes": 1133455,
+      "meanLum": 89.29,
+      "stdLum": 45.92,
+      "brightPct": 0.067,
+      "darkPct": 0.512
     },
     {
       "stillId": 10,
       "filename": "m19-aa-10-valley-harvest-settlement-sunset-3p.jpg",
       "zone": "AGRI_COOP_COLDCHAIN",
-      "draws": 681,
+      "draws": 770,
       "mats": 178,
       "careerEstVramMb": 348.95,
       "m19ResidentPlates": 2,
@@ -315,11 +315,11 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1008793,
-      "meanLum": 93.05,
-      "stdLum": 57.44,
-      "brightPct": 0.056,
-      "darkPct": 0.909
+      "bytes": 1050066,
+      "meanLum": 102.53,
+      "stdLum": 57.08,
+      "brightPct": 0.044,
+      "darkPct": 0.177
     }
   ],
   "simSuite": {
