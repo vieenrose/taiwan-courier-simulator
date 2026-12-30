@@ -1,11 +1,11 @@
 {
   "schemaVersion": "m19.aa-telemetry.v1",
   "milestone": "M19 (v3.4-dev)",
-  "generatedAt": "2026-12-30T02:10:22.852Z",
+  "generatedAt": "2026-12-30T06:13:04.782Z",
   "angleBackend": "gl-egl",
   "passed": 19,
   "totalChecks": 19,
-  "stage2ColdInPageMs": 2269.6,
+  "stage2ColdInPageMs": 2293.3,
   "zeroGcProbe": {
     "heapGrowthMB": 0,
     "nanCount": 0
@@ -41,7 +41,7 @@
     {
       "id": "PERF_STAGE2_COLD_BOOT",
       "pass": true,
-      "detail": "stage2ColdMs=2269.6ms / 3200ms"
+      "detail": "stage2ColdMs=2293.3ms / 3200ms"
     },
     {
       "id": "SIM_19_01",
@@ -106,7 +106,7 @@
     {
       "id": "M19_LIGHTING_EXPOSURE_FLOOR",
       "pass": true,
-      "detail": "minLum=64.03 (>=58) | maxBright=0.158% (<1%) | maxDark=14.967% (<22%)"
+      "detail": "minLum=64.02 (>=58) | maxBright=0.158% (<1%) | maxDark=14.876% (<22%)"
     },
     {
       "id": "RUNTIME_ERRORS_ZERO",
@@ -127,11 +127,11 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1217454,
-      "meanLum": 81.92,
-      "stdLum": 41.99,
+      "bytes": 1216964,
+      "meanLum": 81.93,
+      "stdLum": 42,
       "brightPct": 0.158,
-      "darkPct": 0.414
+      "darkPct": 0.415
     },
     {
       "stillId": 2,
@@ -158,11 +158,11 @@
       },
       "width": 2560,
       "height": 1440,
-      "bytes": 885223,
-      "meanLum": 64.03,
-      "stdLum": 55.71,
-      "brightPct": 0.124,
-      "darkPct": 14.967
+      "bytes": 886482,
+      "meanLum": 64.02,
+      "stdLum": 55.66,
+      "brightPct": 0.126,
+      "darkPct": 14.876
     },
     {
       "stillId": 3,
@@ -176,11 +176,11 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1011182,
-      "meanLum": 107.96,
-      "stdLum": 60.26,
-      "brightPct": 0.117,
-      "darkPct": 0.424
+      "bytes": 1005213,
+      "meanLum": 107.76,
+      "stdLum": 60.25,
+      "brightPct": 0.116,
+      "darkPct": 0.423
     },
     {
       "stillId": 4,
@@ -194,11 +194,11 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 981433,
-      "meanLum": 97.41,
-      "stdLum": 70.73,
+      "bytes": 973829,
+      "meanLum": 97.1,
+      "stdLum": 70.66,
       "brightPct": 0.108,
-      "darkPct": 7.218
+      "darkPct": 7.275
     },
     {
       "stillId": 5,
@@ -212,11 +212,11 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1189163,
+      "bytes": 1189086,
       "meanLum": 103.99,
       "stdLum": 44.51,
       "brightPct": 0.105,
-      "darkPct": 0.084
+      "darkPct": 0.085
     },
     {
       "stillId": 6,
@@ -243,11 +243,11 @@
       },
       "width": 2560,
       "height": 1440,
-      "bytes": 1099807,
+      "bytes": 1099750,
       "meanLum": 94.72,
-      "stdLum": 48.53,
-      "brightPct": 0.088,
-      "darkPct": 4.813
+      "stdLum": 48.5,
+      "brightPct": 0.089,
+      "darkPct": 4.808
     },
     {
       "stillId": 7,
@@ -261,11 +261,11 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1043967,
-      "meanLum": 87.8,
-      "stdLum": 43.6,
+      "bytes": 1043051,
+      "meanLum": 87.81,
+      "stdLum": 43.61,
       "brightPct": 0.085,
-      "darkPct": 0.562
+      "darkPct": 0.564
     },
     {
       "stillId": 8,
@@ -279,11 +279,11 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 987491,
+      "bytes": 982444,
       "meanLum": 94.28,
-      "stdLum": 58.36,
-      "brightPct": 0.076,
-      "darkPct": 5.366
+      "stdLum": 58.39,
+      "brightPct": 0.075,
+      "darkPct": 5.365
     },
     {
       "stillId": 9,
@@ -297,11 +297,11 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1133455,
-      "meanLum": 89.29,
+      "bytes": 1133213,
+      "meanLum": 89.3,
       "stdLum": 45.92,
       "brightPct": 0.067,
-      "darkPct": 0.512
+      "darkPct": 0.527
     },
     {
       "stillId": 10,
@@ -315,11 +315,11 @@
       "mirrors": null,
       "width": 2560,
       "height": 1440,
-      "bytes": 1050066,
-      "meanLum": 102.53,
-      "stdLum": 57.08,
-      "brightPct": 0.044,
-      "darkPct": 0.177
+      "bytes": 1042454,
+      "meanLum": 102.22,
+      "stdLum": 56.99,
+      "brightPct": 0.043,
+      "darkPct": 0.182
     }
   ],
   "simSuite": {

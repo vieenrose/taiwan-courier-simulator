@@ -247,6 +247,63 @@ function buildSignFont(px: number, bold = true): string {
   return `${bold ? "700 " : "500 "}${px}px "Noto Sans CJK TC","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif`;
 }
 
+/**
+ * Draw crisp sign text guaranteed to stay inside its inner border with horizontal
+ * padding (`padFrac` on each side for centered text, default 5.5%). Automatically
+ * shrinks font size when measured advance or ink bounding box exceeds available width
+ * and passes `availW` to `fillText` as a hard clip-prevention guard.
+ */
+function drawFittedSignText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  centerY: number,
+  innerBoxW: number,
+  preferredPx: number,
+  opts?: {
+    bold?: boolean;
+    padFrac?: number;
+    minPx?: number;
+    align?: CanvasTextAlign;
+  },
+): number {
+  const bold = opts?.bold ?? true;
+  const align = opts?.align ?? "center";
+  const padFrac = opts?.padFrac ?? (align === "center" ? 0.055 : 0);
+  const minPx = opts?.minPx ?? 14;
+  const availW = Math.max(24, innerBoxW * (1 - padFrac * 2));
+
+  ctx.save();
+  ctx.textAlign = align;
+  ctx.textBaseline = "middle";
+
+  const measureSpan = (px: number): number => {
+    ctx.font = buildSignFont(px, bold);
+    const m = ctx.measureText(text);
+    const bboxW =
+      typeof m.actualBoundingBoxLeft === "number" && typeof m.actualBoundingBoxRight === "number"
+        ? m.actualBoundingBoxLeft + m.actualBoundingBoxRight
+        : 0;
+    return Math.max(m.width, bboxW);
+  };
+
+  let px = preferredPx;
+  let measured = measureSpan(px);
+  if (measured > availW && measured > 0) {
+    px = Math.max(minPx, Math.floor((px * availW) / measured));
+    measured = measureSpan(px);
+    while (measured > availW && px > minPx) {
+      px -= 1;
+      measured = measureSpan(px);
+    }
+  }
+
+  ctx.font = buildSignFont(px, bold);
+  ctx.fillText(text, x, centerY, availW);
+  ctx.restore();
+  return px;
+}
+
 function seededRand(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
@@ -1786,25 +1843,22 @@ export class M19ValleyHarvestRuntime {
         ctx.strokeStyle = "#FACC15";
         ctx.lineWidth = 10;
         ctx.strokeRect(10, 10, w - 20, h / 2 - 20);
+        const topInnerW = w - 30;
         ctx.fillStyle = "#FDE047";
-        ctx.font = buildSignFont(60);
-        ctx.textAlign = "center";
-        ctx.fillText("六十石山產業道路 · 單向上山管制", w / 2, 105);
+        drawFittedSignText(ctx, "六十石山產業道路 · 單向上山管制", w / 2, 92, topInnerW, 58, { padFrac: 0.055 });
         ctx.fillStyle = "#F8FAFC";
-        ctx.font = buildSignFont(36);
-        ctx.fillText("08:00-17:00 竹田上山 ｜ 貨車請由阿眉溪下山", w / 2, 188);
+        drawFittedSignText(ctx, "08:00-17:00 竹田上山 ｜ 貨車請由阿眉溪下山", w / 2, 180, topInnerW, 35, { padFrac: 0.055 });
 
         ctx.fillStyle = "#1E3A5F";
         ctx.fillRect(0, h / 2, w, h / 2);
         ctx.strokeStyle = "#F8FAFC";
         ctx.lineWidth = 8;
         ctx.strokeRect(10, h / 2 + 10, w - 20, h / 2 - 20);
+        const botInnerW = w - 28;
         ctx.fillStyle = "#F8FAFC";
-        ctx.font = buildSignFont(56);
-        ctx.fillText("竹田第 1 管制站 · 金針山莊冷鏈", w / 2, h / 2 + 112);
+        drawFittedSignText(ctx, "竹田第 1 管制站 · 金針山莊冷鏈", w / 2, h / 2 + 94, botInnerW, 56, { padFrac: 0.055 });
         ctx.fillStyle = "#6EE7B7";
-        ctx.font = buildSignFont(34);
-        ctx.fillText("花季單向通行檢核 ｜ 限載小貨車及機車", w / 2, h / 2 + 190);
+        drawFittedSignText(ctx, "花季單向通行檢核 ｜ 限載小貨車及機車", w / 2, h / 2 + 180, botInnerW, 34, { padFrac: 0.055 });
       },
       0.18,
     );
@@ -1956,25 +2010,22 @@ export class M19ValleyHarvestRuntime {
         ctx.strokeStyle = "#FDE047";
         ctx.lineWidth = 10;
         ctx.strokeRect(10, 10, w - 20, h / 2 - 20);
+        const topInnerW = w - 30;
         ctx.fillStyle = "#FEF08A";
-        ctx.font = buildSignFont(62);
-        ctx.textAlign = "center";
-        ctx.fillText("縱谷農聯集配 · 花東農會預冷集貨站", w / 2, 112);
+        drawFittedSignText(ctx, "縱谷農聯集配 · 花東農會預冷集貨站", w / 2, 92, topInnerW, 56, { padFrac: 0.055 });
         ctx.fillStyle = "#FFFFFF";
-        ctx.font = buildSignFont(33);
-        ctx.fillText("產銷履歷批次冷鏈 ｜ 新鮮金針 4°C · 鶴岡文旦 12°C · 舞鶴茗茶", w / 2, 190);
+        drawFittedSignText(ctx, "產銷履歷批次冷鏈 ｜ 新鮮金針 4°C · 鶴岡文旦 12°C · 舞鶴茗茶", w / 2, 180, topInnerW, 33, { padFrac: 0.055 });
 
         ctx.fillStyle = "#0B1120";
         ctx.fillRect(0, h / 2, w, h / 2);
         ctx.strokeStyle = "#38BDF8";
         ctx.lineWidth = 8;
         ctx.strokeRect(12, h / 2 + 12, w - 24, h / 2 - 24);
+        const botInnerW = w - 32;
         ctx.fillStyle = "#38BDF8";
-        ctx.font = buildSignFont(52);
-        ctx.fillText("預冷庫A：4.0°C  ｜  蔬果庫B：12.0°C", w / 2, h / 2 + 108);
+        drawFittedSignText(ctx, "預冷庫A：4.0°C  ｜  蔬果庫B：12.0°C", w / 2, h / 2 + 94, botInnerW, 52, { padFrac: 0.055 });
         ctx.fillStyle = "#4ADE80";
-        ctx.font = buildSignFont(34);
-        ctx.fillText("舞鶴茗茶產銷班 · 17:30 幹線發車倒數準點", w / 2, h / 2 + 190);
+        drawFittedSignText(ctx, "舞鶴茗茶產銷班 · 17:30 幹線發車倒數準點", w / 2, h / 2 + 180, botInnerW, 34, { padFrac: 0.055 });
       },
       stillId === 10 ? 0.38 : 0.24,
     );
@@ -2035,18 +2086,13 @@ export class M19ValleyHarvestRuntime {
           ctx.fillStyle = "#1E293B";
           ctx.fillRect(0, 0, w, 46);
           ctx.fillStyle = "#94A3B8";
-          ctx.font = buildSignFont(22, false);
-          ctx.textAlign = "left";
-          ctx.fillText("11:00 · 縱谷農聯 5G", 20, 31);
-          ctx.textAlign = "right";
-          ctx.fillText("電量 92%", w - 20, 31);
+          drawFittedSignText(ctx, "11:00 · 縱谷農聯 5G", 22, 24, 300, 22, { bold: false, align: "left", padFrac: 0 });
+          drawFittedSignText(ctx, "電量 92%", w - 22, 24, 150, 22, { bold: false, align: "right", padFrac: 0 });
 
           ctx.fillStyle = "#15803D";
           ctx.fillRect(22, 62, w - 44, 86);
           ctx.fillStyle = "#FEF08A";
-          ctx.font = buildSignFont(34);
-          ctx.textAlign = "center";
-          ctx.fillText("產銷履歷批次掃描 · 預冷站", w / 2, 118);
+          drawFittedSignText(ctx, "產銷履歷批次掃描 · 預冷站", w / 2, 105, w - 44, 34, { padFrac: 0.06 });
 
           ctx.fillStyle = "#111C33";
           ctx.fillRect(24, 170, w - 48, 308);
@@ -2054,16 +2100,15 @@ export class M19ValleyHarvestRuntime {
           ctx.lineWidth = 3;
           ctx.strokeRect(24, 170, w - 48, 308);
 
+          const cardInnerW = w - 54;
           ctx.fillStyle = "#38BDF8";
-          ctx.font = buildSignFont(30);
-          ctx.fillText("4°C 新鮮金針：8 箱已掃描 ✓", w / 2, 232);
+          drawFittedSignText(ctx, "4°C 新鮮金針：8 箱已掃描 ✓", w / 2, 222, cardInnerW, 30, { padFrac: 0.06 });
           ctx.fillStyle = "#FDE047";
-          ctx.fillText("12°C 鶴岡文旦：6 箱已掃描 ✓", w / 2, 306);
+          drawFittedSignText(ctx, "12°C 鶴岡文旦：6 箱已掃描 ✓", w / 2, 294, cardInnerW, 30, { padFrac: 0.06 });
           ctx.fillStyle = "#86EFAC";
-          ctx.fillText("舞鶴蜜香紅茶：4 箱常溫 ✓", w / 2, 380);
+          drawFittedSignText(ctx, "舞鶴蜜香紅茶：4 箱常溫 ✓", w / 2, 366, cardInnerW, 30, { padFrac: 0.06 });
           ctx.fillStyle = "#CBD5E1";
-          ctx.font = buildSignFont(26);
-          ctx.fillText("後軸配重 51% · 隔溫門鎖定", w / 2, 444);
+          drawFittedSignText(ctx, "後軸配重 51% · 隔溫門鎖定", w / 2, 434, cardInnerW, 26, { padFrac: 0.06 });
 
           ctx.fillStyle = "#0F172A";
           ctx.fillRect(46, 496, w - 92, 64);
@@ -2075,8 +2120,7 @@ export class M19ValleyHarvestRuntime {
           ctx.fillStyle = "#22C55E";
           ctx.fillRect(40, 584, w - 80, 116);
           ctx.fillStyle = "#052E16";
-          ctx.font = buildSignFont(42);
-          ctx.fillText("確認批次封條並裝車", w / 2, 656);
+          drawFittedSignText(ctx, "確認批次封條並裝車", w / 2, 642, w - 80, 42, { padFrac: 0.06 });
         },
         0.74,
       );
@@ -2186,13 +2230,11 @@ export class M19ValleyHarvestRuntime {
         ctx.strokeStyle = "#FDE047";
         ctx.lineWidth = 10;
         ctx.strokeRect(10, 10, w - 20, h / 2 - 20);
+        const topInnerW = w - 30;
         ctx.fillStyle = "#FEF08A";
-        ctx.font = buildSignFont(64);
-        ctx.textAlign = "center";
-        ctx.fillText("玉穗早市商行 · 晨間鮮果市集", w / 2, 112);
+        drawFittedSignText(ctx, "玉穗早市商行 · 晨間鮮果市集", w / 2, 92, topInnerW, 62, { padFrac: 0.055 });
         ctx.fillStyle = "#FFFFFF";
-        ctx.font = buildSignFont(34);
-        ctx.fillText("06:30-08:30 機車慢行限速 12 ｜ 08:30 行人徒步管制", w / 2, 192);
+        drawFittedSignText(ctx, "06:30-08:30 機車慢行限速 12 ｜ 08:30 行人徒步管制", w / 2, 180, topInnerW, 34, { padFrac: 0.055 });
 
         // Bottom-left 72%: Stall #08 COD sign
         const sW = 740;
@@ -2201,12 +2243,11 @@ export class M19ValleyHarvestRuntime {
         ctx.strokeStyle = "#FEF08A";
         ctx.lineWidth = 8;
         ctx.strokeRect(10, h / 2 + 10, sW - 20, h / 2 - 20);
+        const stallInnerW = sW - 28;
         ctx.fillStyle = "#FEF08A";
-        ctx.font = buildSignFont(50);
-        ctx.fillText("08號鮮果攤 · 攤位貨到付款", sW / 2, h / 2 + 114);
+        drawFittedSignText(ctx, "08號鮮果攤 · 攤位貨到付款", sW / 2, h / 2 + 94, stallInnerW, 50, { padFrac: 0.055 });
         ctx.fillStyle = "#FFFFFF";
-        ctx.font = buildSignFont(28);
-        ctx.fillText("鶴岡文旦 · 金針鮮蔬 · COD NT$1,480", sW / 2, h / 2 + 188);
+        drawFittedSignText(ctx, "鶴岡文旦 · 金針鮮蔬 · COD NT$1,480", sW / 2, h / 2 + 180, stallInnerW, 28, { padFrac: 0.055 });
 
         // Bottom-right 28%: Hand-lettered market price tag (`文旦 $60/斤`)
         ctx.fillStyle = "#FEF9C3";
@@ -2214,12 +2255,12 @@ export class M19ValleyHarvestRuntime {
         ctx.strokeStyle = "#B91C1C";
         ctx.lineWidth = 8;
         ctx.strokeRect(sW + 14, h / 2 + 14, w - sW - 28, h / 2 - 28);
+        const tagInnerW = w - sW - 36;
+        const tagCenterX = sW + (w - sW) / 2;
         ctx.fillStyle = "#B91C1C";
-        ctx.font = buildSignFont(44);
-        ctx.fillText("鶴岡文旦", sW + (w - sW) / 2, h / 2 + 95);
+        drawFittedSignText(ctx, "鶴岡文旦", tagCenterX, h / 2 + 88, tagInnerW, 44, { padFrac: 0.06 });
         ctx.fillStyle = "#111827";
-        ctx.font = buildSignFont(50);
-        ctx.fillText("$60/斤", sW + (w - sW) / 2, h / 2 + 182);
+        drawFittedSignText(ctx, "$60/斤", tagCenterX, h / 2 + 172, tagInnerW, 50, { padFrac: 0.06 });
       },
       0.24,
     );
@@ -2503,25 +2544,22 @@ export class M19ValleyHarvestRuntime {
         ctx.strokeStyle = "#FDE047";
         ctx.lineWidth = 10;
         ctx.strokeRect(10, 10, w - 20, h / 2 - 20);
+        const topInnerW = w - 30;
         ctx.fillStyle = "#FEF08A";
-        ctx.font = buildSignFont(60);
-        ctx.textAlign = "center";
-        ctx.fillText("花東學區安心站 · 玉穗國小校門守衛室", w / 2, 112);
+        drawFittedSignText(ctx, "花東學區安心站 · 玉穗國小校門守衛室", w / 2, 92, topInnerW, 56, { padFrac: 0.055 });
         ctx.fillStyle = "#FFFFFF";
-        ctx.font = buildSignFont(34);
-        ctx.fillText("通學巷步行推車配送免罰 ｜ 接送緩衝區外停放", w / 2, 192);
+        drawFittedSignText(ctx, "通學巷步行推車配送免罰 ｜ 接送緩衝區外停放", w / 2, 180, topInnerW, 34, { padFrac: 0.055 });
 
         ctx.fillStyle = "#D9F99D";
         ctx.fillRect(0, h / 2, w, h / 2);
         ctx.strokeStyle = "#111827";
         ctx.lineWidth = 12;
         ctx.strokeRect(12, h / 2 + 12, w - 24, h / 2 - 24);
+        const botInnerW = w - 36;
         ctx.fillStyle = "#111827";
-        ctx.font = buildSignFont(60);
-        ctx.fillText("通學巷時段禁行 07:20-08:00", w / 2, h / 2 + 112);
+        drawFittedSignText(ctx, "通學巷時段禁行 07:20-08:00", w / 2, h / 2 + 94, botInnerW, 58, { padFrac: 0.055 });
         ctx.fillStyle = "#DC2626";
-        ctx.font = buildSignFont(46);
-        ctx.fillText("螢光黃通學區 · 速限 30 · 禮讓導護志工", w / 2, h / 2 + 194);
+        drawFittedSignText(ctx, "螢光黃通學區 · 速限 30 · 禮讓導護志工", w / 2, h / 2 + 180, botInnerW, 44, { padFrac: 0.055 });
       },
       0.20,
     );
@@ -2609,18 +2647,13 @@ export class M19ValleyHarvestRuntime {
           ctx.fillStyle = "#1E293B";
           ctx.fillRect(0, 0, w, 46);
           ctx.fillStyle = "#94A3B8";
-          ctx.font = buildSignFont(22, false);
-          ctx.textAlign = "left";
-          ctx.fillText("07:32 · 花東學區安心站", 20, 31);
-          ctx.textAlign = "right";
-          ctx.fillText("電量 89%", w - 20, 31);
+          drawFittedSignText(ctx, "07:32 · 花東學區安心站", 22, 24, 300, 22, { bold: false, align: "left", padFrac: 0 });
+          drawFittedSignText(ctx, "電量 89%", w - 22, 24, 150, 22, { bold: false, align: "right", padFrac: 0 });
 
           ctx.fillStyle = "#EAB308";
           ctx.fillRect(22, 62, w - 44, 86);
           ctx.fillStyle = "#0F172A";
-          ctx.font = buildSignFont(34);
-          ctx.textAlign = "center";
-          ctx.fillText("通學巷步行推車 · 守衛室簽收", w / 2, 118);
+          drawFittedSignText(ctx, "通學巷步行推車 · 守衛室簽收", w / 2, 105, w - 44, 34, { padFrac: 0.06 });
 
           ctx.fillStyle = "#111C33";
           ctx.fillRect(24, 170, w - 48, 308);
@@ -2628,22 +2661,20 @@ export class M19ValleyHarvestRuntime {
           ctx.lineWidth = 3;
           ctx.strokeRect(24, 170, w - 48, 308);
 
+          const cardInnerW = w - 54;
           ctx.fillStyle = "#4ADE80";
-          ctx.font = buildSignFont(31);
-          ctx.fillText("時段禁行免罰：步行推車 ✓", w / 2, 234);
+          drawFittedSignText(ctx, "時段禁行免罰：步行推車 ✓", w / 2, 222, cardInnerW, 31, { padFrac: 0.06 });
           ctx.fillStyle = "#38BDF8";
-          ctx.fillText("收件單位：玉穗國小守衛室", w / 2, 310);
+          drawFittedSignText(ctx, "收件單位：玉穗國小守衛室", w / 2, 294, cardInnerW, 31, { padFrac: 0.06 });
           ctx.fillStyle = "#FDE047";
-          ctx.fillText("件數：2 箱果物營養午餐", w / 2, 386);
+          drawFittedSignText(ctx, "件數：2 箱果物營養午餐", w / 2, 366, cardInnerW, 31, { padFrac: 0.06 });
           ctx.fillStyle = "#CBD5E1";
-          ctx.font = buildSignFont(25);
-          ctx.fillText("安全模範司機獎金 +NT$500", w / 2, 446);
+          drawFittedSignText(ctx, "安全模範司機獎金 +NT$500", w / 2, 434, cardInnerW, 25, { padFrac: 0.06 });
 
           ctx.fillStyle = "#22C55E";
           ctx.fillRect(40, 566, w - 80, 120);
           ctx.fillStyle = "#052E16";
-          ctx.font = buildSignFont(42);
-          ctx.fillText("完成校門守衛簽核", w / 2, 640);
+          drawFittedSignText(ctx, "完成校門守衛簽核", w / 2, 626, w - 80, 42, { padFrac: 0.06 });
         },
         0.72,
       );
@@ -2842,13 +2873,11 @@ export class M19ValleyHarvestRuntime {
         ctx.strokeStyle = "#F8FAFC";
         ctx.lineWidth = 10;
         ctx.strokeRect(10, 10, w - 20, h - 20);
+        const innerW = w - 30;
         ctx.fillStyle = "#FEF08A";
-        ctx.font = buildSignFont(64);
-        ctx.textAlign = "center";
-        ctx.fillText("縣道 193 · 鶴岡文旦果園避車點", w / 2, 114);
+        drawFittedSignText(ctx, "縣道 193 · 鶴岡文旦果園避車點", w / 2, 94, innerW, 60, { padFrac: 0.055 });
         ctx.fillStyle = "#FFFFFF";
-        ctx.font = buildSignFont(35);
-        ctx.fillText("右側水圳路肩 ｜ 禮讓農用搬運車慢行通過", w / 2, 194);
+        drawFittedSignText(ctx, "右側水圳路肩 ｜ 禮讓農用搬運車慢行通過", w / 2, 180, innerW, 35, { padFrac: 0.055 });
       },
       0.18,
     );
