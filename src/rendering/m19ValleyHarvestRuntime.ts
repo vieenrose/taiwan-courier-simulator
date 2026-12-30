@@ -970,6 +970,9 @@ export class M19ValleyHarvestRuntime {
     mesh.thinInstanceSetBuffer("matrix", buf, 16, false);
   }
 
+  private static readonly BASALT_HILL_NX = 26;
+  private static readonly BASALT_HILL_NZ = 22;
+
   /**
    * Backlog Fix #2: Lush subtropical emerald grass-over-fractured-basalt PBR terraced hillside
    * using `pbr_tw_liushishi_daylily_basalt_2k` (zero smooth brown clay cliffs!).
@@ -1005,6 +1008,88 @@ export class M19ValleyHarvestRuntime {
     return cy - 1.2 + raw;
   }
 
+  /**
+   * Exact barycentric triangle-surface height sampler matching `addBasaltDaylilyHillside`'s
+   * `(a, c, b)` / `(b, c, d)` grid triangulation so placed props sit 0.000m on the rendered surface.
+   */
+  private sampleBasaltHillMeshHeight(
+    wx: number,
+    wz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    w: number,
+    h: number,
+    d: number,
+    seed: number,
+    terraceSteps = 0,
+  ): number {
+    const fx = (wx - cx) / w + 0.5;
+    const fz = (wz - cz) / d + 0.5;
+    if (fx <= 0.001 || fx >= 0.999 || fz <= 0.001 || fz >= 0.999) return cy - 6.0;
+    const nx = M19ValleyHarvestRuntime.BASALT_HILL_NX;
+    const nz = M19ValleyHarvestRuntime.BASALT_HILL_NZ;
+    const gx = fx * nx;
+    const gz = fz * nz;
+    const ix = Math.min(nx - 1, Math.max(0, Math.floor(gx)));
+    const iz = Math.min(nz - 1, Math.max(0, Math.floor(gz)));
+    const u = gx - ix;
+    const v = gz - iz;
+    const x0 = cx + (ix / nx - 0.5) * w;
+    const x1 = cx + ((ix + 1) / nx - 0.5) * w;
+    const z0 = cz + (iz / nz - 0.5) * d;
+    const z1 = cz + ((iz + 1) / nz - 0.5) * d;
+    const ha = this.sampleBasaltHillHeight(x0, z0, cx, cy, cz, w, h, d, seed, terraceSteps);
+    const hb = this.sampleBasaltHillHeight(x1, z0, cx, cy, cz, w, h, d, seed, terraceSteps);
+    const hc = this.sampleBasaltHillHeight(x0, z1, cx, cy, cz, w, h, d, seed, terraceSteps);
+    const hd = this.sampleBasaltHillHeight(x1, z1, cx, cy, cz, w, h, d, seed, terraceSteps);
+    if (ha <= cy - 5.5 || hb <= cy - 5.5 || hc <= cy - 5.5 || hd <= cy - 5.5) return cy - 6.0;
+    if (u + v <= 1.0) {
+      return ha + u * (hb - ha) + v * (hc - ha);
+    }
+    return hd + (1.0 - u) * (hc - hd) + (1.0 - v) * (hb - hd);
+  }
+
+  /**
+   * M19.4 P0-1: Finite-difference (±0.6m) slope-normal sampler on the rendered basalt hillside mesh.
+   * Returns `null` when outside the hill footprint or on the steep edge drop-off skirt.
+   */
+  private sampleHillSlope(
+    x: number,
+    z: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    w: number,
+    h: number,
+    d: number,
+    seed: number,
+    steps = 0,
+  ): { y: number; tiltX: number; tiltZ: number; slopeMag: number } | null {
+    const fx = (x - cx) / w + 0.5;
+    const fz = (z - cz) / d + 0.5;
+    if (fx <= 0.05 || fx >= 0.95 || fz <= 0.05 || fz >= 0.95) return null;
+    const y0 = this.sampleBasaltHillMeshHeight(x, z, cx, cy, cz, w, h, d, seed, steps);
+    if (y0 <= cy - 5.5) return null;
+    const eps = 0.6;
+    const yXp = this.sampleBasaltHillMeshHeight(x + eps, z, cx, cy, cz, w, h, d, seed, steps);
+    const yXm = this.sampleBasaltHillMeshHeight(x - eps, z, cx, cy, cz, w, h, d, seed, steps);
+    const yZp = this.sampleBasaltHillMeshHeight(x, z + eps, cx, cy, cz, w, h, d, seed, steps);
+    const yZm = this.sampleBasaltHillMeshHeight(x, z - eps, cx, cy, cz, w, h, d, seed, steps);
+    const sxp = yXp <= cy - 5.5 ? y0 : yXp;
+    const sxm = yXm <= cy - 5.5 ? y0 : yXm;
+    const szp = yZp <= cy - 5.5 ? y0 : yZp;
+    const szm = yZm <= cy - 5.5 ? y0 : yZm;
+    const dxSpan = (yXp <= cy - 5.5 ? 0 : eps) + (yXm <= cy - 5.5 ? 0 : eps);
+    const dzSpan = (yZp <= cy - 5.5 ? 0 : eps) + (yZm <= cy - 5.5 ? 0 : eps);
+    const dydx = dxSpan > 0 ? (sxp - sxm) / dxSpan : 0;
+    const dydz = dzSpan > 0 ? (szp - szm) / dzSpan : 0;
+    // Babylon LH: qSlope = FromEulerAngles(tiltX, 0, tiltZ) aligns local +Y to (-dydx, 1, -dydz)
+    const tiltX = Math.max(-0.62, Math.min(0.62, -Math.atan(dydz)));
+    const tiltZ = Math.max(-0.62, Math.min(0.62, Math.atan(dydx)));
+    return { y: y0, tiltX, tiltZ, slopeMag: Math.hypot(dydx, dydz) };
+  }
+
   private addBasaltDaylilyHillside(
     root: TransformNode,
     name: string,
@@ -1016,11 +1101,17 @@ export class M19ValleyHarvestRuntime {
     d: number,
     seed: number,
     basaltMat: PBRMaterial,
-    opts?: { readonly tileU?: number; readonly tileV?: number; readonly terraceSteps?: number; readonly emeraldBoost?: boolean },
+    opts?: {
+      readonly tileU?: number;
+      readonly tileV?: number;
+      readonly terraceSteps?: number;
+      readonly emeraldBoost?: boolean;
+      readonly atmosphericTint?: readonly [number, number, number];
+    },
   ): Mesh {
     const mesh = new Mesh(name, this.scene);
-    const nx = 26;
-    const nz = 22;
+    const nx = M19ValleyHarvestRuntime.BASALT_HILL_NX;
+    const nz = M19ValleyHarvestRuntime.BASALT_HILL_NZ;
     const positions: number[] = [];
     const indices: number[] = [];
     const colors: number[] = [];
@@ -1028,6 +1119,7 @@ export class M19ValleyHarvestRuntime {
     const tU = opts?.tileU ?? 8;
     const tV = opts?.tileV ?? 8;
     const steps = opts?.terraceSteps ?? 0;
+    const atm = opts?.atmosphericTint;
 
     for (let iz = 0; iz <= nz; iz += 1) {
       for (let ix = 0; ix <= nx; ix += 1) {
@@ -1038,13 +1130,27 @@ export class M19ValleyHarvestRuntime {
         const py = this.sampleBasaltHillHeight(x + px, z + pz, x, y, z, w, h, d, seed, steps) - y;
         positions.push(px, py, pz);
         uvs.push(fx * tU, fz * tV);
-        // Subtle subtropical emerald tint modulation on top of fractured basalt-grass PBR plate (keeps basalt rich & green lush)
+        // M19.4 P0-5: Steeper elevation + ridge-crevice contrast & optional far atmospheric perspective tint (0 new mats!)
         const elev = Math.min(1, Math.max(0, (py + 1.0) / Math.max(1, h)));
+        const fold = 0.87 + 0.13 * Math.sin(px * 0.16 + pz * 0.12 + seed);
+        let r: number;
+        let g: number;
+        let b: number;
         if (opts?.emeraldBoost) {
-          colors.push(0.68 + 0.14 * elev, 0.94 + 0.06 * elev, 0.72 + 0.08 * elev, 1);
+          r = (0.44 + 0.40 * elev) * fold;
+          g = (0.62 + 0.38 * elev) * fold;
+          b = (0.46 + 0.32 * elev) * fold;
         } else {
-          colors.push(0.84 + 0.12 * elev, 0.96 + 0.04 * elev, 0.84 + 0.08 * elev, 1);
+          r = (0.68 + 0.28 * elev) * fold;
+          g = (0.80 + 0.20 * elev) * fold;
+          b = (0.68 + 0.24 * elev) * fold;
         }
+        if (atm) {
+          r *= atm[0];
+          g *= atm[1];
+          b *= atm[2];
+        }
+        colors.push(Math.min(1, r), Math.min(1, g), Math.min(1, b), 1);
       }
     }
     for (let iz = 0; iz < nz; iz += 1) {
@@ -1053,7 +1159,8 @@ export class M19ValleyHarvestRuntime {
         const b = a + 1;
         const c = a + nx + 1;
         const dIdx = c + 1;
-        indices.push(a, c, b, b, c, dIdx);
+        // Babylon LH outward (+Y) front-facing winding (matches sampleBasaltHillMeshHeight diagonal b-c!)
+        indices.push(a, b, c, b, dIdx, c);
       }
     }
     const normals: number[] = [];
@@ -1071,8 +1178,8 @@ export class M19ValleyHarvestRuntime {
   }
 
   /**
-   * Backlog Fix #1: Thin-instanced woody-stem shrubs with deeply buried dark ground-contact AO root collars
-   * anchored directly into embankment/roadside surfaces (zero floating oval discs on steep slopes, only 3 draw calls!).
+   * Backlog Fix #1 + M19.4 P0-1: Thin-instanced woody-stem shrubs with enlarged buried dark
+   * contact-AO root collars and slope-aligned foliage crowns (zero floating clusters, 3 draw calls!).
    */
   private addWoodyEmbankmentShrubs(
     root: TransformNode,
@@ -1082,15 +1189,14 @@ export class M19ValleyHarvestRuntime {
     if (placements.length === 0) return;
     const barkMat = this.sharedPbr("pbrV2_foliageBark");
     const foliageMat = this.sharedPbr("pbrV2_foliageAlpha");
-    const paintMat = this.sharedPbr("pbrV2_vertexPaint");
 
-    // 1. Deeply embedded tapered root-collar mound (narrower top/bottom, tall buried base => ZERO floating edge on steep slopes!)
+    // 1. Deeply embedded widened root-collar mound reading as dark contact-AO into step faces
     const rootSkirt = MeshBuilder.CreateCylinder(
       `${prefix}_rootSkirts`,
-      { diameterTop: 0.24, diameterBottom: 0.44, height: 0.56, tessellation: 10 },
+      { diameterTop: 0.30, diameterBottom: 0.62, height: 0.80, tessellation: 10 },
       this.scene,
     );
-    setUniformVertexColor(rootSkirt, "#241B14");
+    setUniformVertexColor(rootSkirt, "#1B140E");
     rootSkirt.material = barkMat;
     this.reg(rootSkirt, root, false);
 
@@ -1104,7 +1210,7 @@ export class M19ValleyHarvestRuntime {
     stemMaster.material = barkMat;
     this.reg(stemMaster, root, false);
 
-    // 3. Crossed leafy subtropical foliage cards anchored ON the upper stems (thin-instanced)
+    // 3. Crossed leafy subtropical foliage cards seated deeper & aligned to local slope normal
     const leafMaster = MeshBuilder.CreatePlane(
       `${prefix}_foliageLeaves`,
       { width: 1.46, height: 1.16, sideOrientation: Mesh.DOUBLESIDE },
@@ -1122,13 +1228,16 @@ export class M19ValleyHarvestRuntime {
       const sc = p.scale;
       const tx = p.tiltX ?? 0;
       const tz = p.tiltZ ?? 0;
+      const qSlopeSkirt = Quaternion.FromEulerAngles(tx * 0.72, 0, tz * 0.72);
+      const qSlopeStem = Quaternion.FromEulerAngles(tx * 0.45, 0, tz * 0.45);
+      const qSlopeLeaf = Quaternion.FromEulerAngles(tx * 0.70, 0, tz * 0.70);
 
-      // Buried root-collar mound extending -0.44m below terrain surface so it NEVER floats on slopes
+      // Buried root-collar mound extending -0.76m below terrain surface so it NEVER floats on slopes
       skirtMats.push(
         Matrix.Compose(
           new Vector3(sc, sc, sc),
-          Quaternion.FromEulerAngles(tx * 0.35, p.yaw, tz * 0.35),
-          new Vector3(p.x, p.y - 0.16 * sc, p.z),
+          qSlopeSkirt.multiply(Quaternion.RotationAxis(Vector3.Up(), p.yaw)),
+          new Vector3(p.x, p.y - 0.34 * sc, p.z),
         ),
       );
 
@@ -1136,33 +1245,33 @@ export class M19ValleyHarvestRuntime {
       for (let s = 0; s < 4; s += 1) {
         const ang = p.yaw + (s * Math.PI) / 2 + 0.35;
         const splay = 0.22 + (s % 2) * 0.14;
-        const stemH = 0.34 * sc;
+        const stemH = 0.28 * sc;
         const sx = p.x + Math.cos(ang) * 0.10 * sc;
         const sz = p.z + Math.sin(ang) * 0.10 * sc;
-        const q = Quaternion.FromEulerAngles(Math.sin(ang) * splay + tx * 0.35, ang, Math.cos(ang) * splay + tz * 0.35);
+        const qLocal = Quaternion.FromEulerAngles(Math.sin(ang) * splay, ang, Math.cos(ang) * splay);
         stemMats.push(
           Matrix.Compose(
             new Vector3(sc * (0.9 + (s % 2) * 0.2), sc * (0.88 + (s % 3) * 0.14), sc * (0.9 + (s % 2) * 0.2)),
-            q,
+            qSlopeStem.multiply(qLocal),
             new Vector3(sx, p.y + stemH, sz),
           ),
         );
       }
 
-      // 3 intersecting foliage crowns seated on top of the woody stems so stems stay clearly visible!
+      // 3 intersecting foliage crowns seated lower (0.62*sc) & tilted to local terrain normal
       for (let c = 0; c < 3; c += 1) {
         const cyaw = p.yaw + (c * Math.PI) / 3;
+        const qLocal = Quaternion.FromEulerAngles(0.08 * (c - 1), cyaw, 0);
         leafMats.push(
           Matrix.Compose(
             new Vector3(sc, sc * 0.90, sc),
-            Quaternion.FromEulerAngles(0.08 * (c - 1), cyaw, 0),
-            new Vector3(p.x, p.y + 0.74 * sc, p.z),
+            qSlopeLeaf.multiply(qLocal),
+            new Vector3(p.x, p.y + 0.62 * sc, p.z),
           ),
         );
       }
     }
 
-    void paintMat;
     this.setThinInstances(rootSkirt, skirtMats);
     this.setThinInstances(stemMaster, stemMats);
     this.setThinInstances(leafMaster, leafMats);
@@ -1170,12 +1279,12 @@ export class M19ValleyHarvestRuntime {
 
   /**
    * Thin-instanced golden-orange daylily (金針花) blooms + lush emerald foliage tufts
-   * deeply rooted into the slope (only 2 draw calls, zero floating discs!).
+   * deeply rooted & tilted to local hillside slope (only 2 draw calls, zero floating discs!).
    */
   private addDaylilyMeadowInstances(
     root: TransformNode,
     prefix: string,
-    placements: readonly { x: number; y: number; z: number; scale: number; yaw: number }[],
+    placements: readonly { x: number; y: number; z: number; scale: number; yaw: number; tiltX?: number; tiltZ?: number }[],
   ): void {
     if (placements.length === 0) return;
     const paintMat = this.sharedPbr("pbrV2_vertexPaint");
@@ -1200,35 +1309,44 @@ export class M19ValleyHarvestRuntime {
 
     const leafMats: Matrix[] = [];
     const bloomMats: Matrix[] = [];
+    const slopeRotMat = Matrix.Identity();
+    const tmpOff = new Vector3();
     for (let i = 0; i < placements.length; i += 1) {
       const p = placements[i];
       const sc = p.scale;
+      const tx = p.tiltX ?? 0;
+      const tz = p.tiltZ ?? 0;
+      const qSlope = Quaternion.FromEulerAngles(tx, 0, tz);
+      qSlope.toRotationMatrix(slopeRotMat);
+
       for (let c = 0; c < 2; c += 1) {
         leafMats.push(
           Matrix.Compose(
             new Vector3(sc, sc * 0.85, sc),
-            Quaternion.FromEulerAngles(0, p.yaw + c * 1.57, 0),
-            new Vector3(p.x, p.y + 0.16 * sc, p.z),
+            qSlope.multiply(Quaternion.RotationAxis(Vector3.Up(), p.yaw + c * 1.57)),
+            new Vector3(p.x, p.y + 0.10 * sc, p.z),
           ),
         );
       }
       for (let b = 0; b < 3; b += 1) {
         const ang = p.yaw + b * 2.094;
-        const rad = 0.17 * sc;
-        const bx = p.x + Math.cos(ang) * rad;
-        const by = p.y + (0.30 + (b % 2) * 0.08) * sc;
-        const bz = p.z + Math.sin(ang) * rad;
+        const rad = 0.16 * sc;
+        tmpOff.set(Math.cos(ang) * rad, (0.22 + (b % 2) * 0.06) * sc, Math.sin(ang) * rad);
+        Vector3.TransformNormalToRef(tmpOff, slopeRotMat, tmpOff);
+        const bx = p.x + tmpOff.x;
+        const by = p.y + tmpOff.y;
+        const bz = p.z + tmpOff.z;
         bloomMats.push(
           Matrix.Compose(
             new Vector3(sc * 0.9, sc, sc * 0.9),
-            Quaternion.FromEulerAngles(0.22, ang, 0.18),
+            qSlope.multiply(Quaternion.FromEulerAngles(0.22, ang, 0.18)),
             new Vector3(bx, by, bz),
           ),
         );
         bloomMats.push(
           Matrix.Compose(
             new Vector3(sc * 0.9, sc, sc * 0.9),
-            Quaternion.FromEulerAngles(-0.22, ang + 1.57, -0.18),
+            qSlope.multiply(Quaternion.FromEulerAngles(-0.22, ang + 1.57, -0.18)),
             new Vector3(bx, by, bz),
           ),
         );
@@ -1280,6 +1398,8 @@ export class M19ValleyHarvestRuntime {
       readonly pantsHex?: string;
       readonly capHex?: string;
       readonly apronHex?: string;
+      readonly backpackHex?: string;
+      readonly glasses?: boolean;
       readonly role?: "courier" | "vendor" | "guard" | "farmer" | "student" | "marshal";
       readonly holdingPda?: boolean;
       readonly holdingClipboard?: boolean;
@@ -1363,7 +1483,7 @@ export class M19ValleyHarvestRuntime {
       this.box(g, `${name}_apronPocket`, 0.15, 0.095, 0.022, 0.008, hipBaseY - 0.04, 0.145, "#3E2A20", paint, { rotY: torsoYaw });
     } else if (role === "student") {
       // Rounded elementary school backpack sitting snugly on upper back
-      this.box(g, `${name}_backpack`, 0.25, 0.30, 0.14, 0, hipBaseY + 0.31, -0.12, "#B91C1C", paint);
+      this.box(g, `${name}_backpack`, 0.25, 0.30, 0.14, 0, hipBaseY + 0.31, -0.12, opts.backpackHex ?? "#B91C1C", paint);
       this.box(g, `${name}_packTrim`, 0.21, 0.04, 0.02, 0, hipBaseY + 0.24, -0.195, "#FACC15", paint);
     } else if (role === "courier") {
       this.cyl(g, `${name}_vestStripe`, 0.325, 0.036, 0.01, hipBaseY + 0.26, 0.03, "#D9A81E", { tess: 14, mat: paint });
@@ -1396,8 +1516,9 @@ export class M19ValleyHarvestRuntime {
       this.reg(el, g);
       this.addLimb(g, `${name}_fArm_${side}`, elbowX, elbowY, elbowZ, handX, handY, handZ, 0.040, role === "vendor" || role === "farmer" ? skin : opts.jerseyHex, paint);
       const hand = MeshBuilder.CreateSphere(`${name}_hand_${side}`, { diameter: 0.074, segments: 10 }, this.scene);
+      hand.scaling.set(0.84, 0.72, 1.18);
       hand.position.set(handX, handY, handZ + 0.01);
-      setUniformVertexColor(hand, skin);
+      setUniformVertexColor(hand, role === "guard" || role === "marshal" ? "#E2E8F0" : skin);
       hand.material = paint;
       this.reg(hand, g);
 
@@ -1435,6 +1556,51 @@ export class M19ValleyHarvestRuntime {
     setUniformVertexColor(hair, "#1C1917");
     hair.material = paint;
     this.reg(hair, g);
+
+    // M19.4 P0-4: Sculpted facial features merged into 1 draw call per figure (0 new materials!)
+    const faceParts: Mesh[] = [];
+    const hy = hipBaseY + 0.715;
+    const hz = 0.04;
+    const addFaceBox = (
+      partName: string,
+      bw: number,
+      bh: number,
+      bd: number,
+      fx: number,
+      fy: number,
+      fz: number,
+      hex: string,
+      rz = 0,
+    ) => {
+      const m = MeshBuilder.CreateBox(partName, { width: bw, height: bh, depth: bd }, this.scene);
+      m.position.set(0.008 + fx, hy + fy, hz + fz);
+      if (rz) m.rotation.z = rz;
+      setUniformVertexColor(m, hex);
+      m.material = paint;
+      faceParts.push(m);
+    };
+    // Eyebrows + expressive dark eyes + subtle nose bridge + warm mouth
+    addFaceBox(`${name}_browL`, 0.036, 0.009, 0.012, -0.036, 0.030, 0.101, "#1C1613", 0.08);
+    addFaceBox(`${name}_browR`, 0.036, 0.009, 0.012, 0.036, 0.030, 0.101, "#1C1613", -0.08);
+    addFaceBox(`${name}_eyeSclL`, 0.026, 0.017, 0.010, -0.036, 0.011, 0.103, "#EFECE6");
+    addFaceBox(`${name}_eyeSclR`, 0.026, 0.017, 0.010, 0.036, 0.011, 0.103, "#EFECE6");
+    addFaceBox(`${name}_eyeL`, 0.016, 0.015, 0.012, -0.036, 0.011, 0.107, "#14110F");
+    addFaceBox(`${name}_eyeR`, 0.016, 0.015, 0.012, 0.036, 0.011, 0.107, "#14110F");
+    addFaceBox(`${name}_nose`, 0.018, 0.032, 0.022, 0, -0.010, 0.109, "#B07A56");
+    addFaceBox(`${name}_mouth`, 0.040, 0.011, 0.010, 0, -0.042, 0.101, "#8D5241");
+    if (opts.glasses) {
+      addFaceBox(`${name}_glBridge`, 0.022, 0.007, 0.008, 0, 0.014, 0.114, "#1E293B");
+      addFaceBox(`${name}_glRimL`, 0.040, 0.024, 0.006, -0.036, 0.011, 0.114, "#1E293B");
+      addFaceBox(`${name}_glRimR`, 0.040, 0.024, 0.006, 0.036, 0.011, 0.114, "#1E293B");
+    }
+    const mergedFace = Mesh.MergeMeshes(faceParts, true, true, undefined, false, false);
+    if (mergedFace) {
+      mergedFace.name = `${name}_face`;
+      mergedFace.material = paint;
+      this.reg(mergedFace, g);
+    } else {
+      for (const fp of faceParts) this.reg(fp, g);
+    }
 
     if (role === "farmer") {
       // Authentic Taiwanese woven conical bamboo/straw hat (斗笠) with chin strap
@@ -1694,6 +1860,81 @@ export class M19ValleyHarvestRuntime {
     }
   }
 
+  /**
+   * M19.4 P0-5: Apply per-vertex fold shading to the T1 flatbed olive canvas tarp and
+   * alternating timber plank shading to the wooden bed slats (0 new materials, 0 new textures!).
+   */
+  private applyT1FlatbedVertexShading(): void {
+    for (const raw of this.scene.meshes) {
+      if (!(raw instanceof Mesh)) continue;
+      const matName = raw.material?.name ?? "";
+      const isTarp = matName.includes("mat_t1_canvas_tarp_olive");
+      const isSlats = matName.includes("mat_t1_bed_wood_slats");
+      if (!isTarp && !isSlats) continue;
+      const meta = (raw.metadata ?? {}) as Record<string, unknown>;
+      if (meta._m19T1FoldShaded) continue;
+      const pos = raw.getVerticesData("position");
+      if (!pos || pos.length < 9) continue;
+
+      const vCount = pos.length / 3;
+      let minX = Infinity, maxX = -Infinity;
+      let minY = Infinity, maxY = -Infinity;
+      let minZ = Infinity, maxZ = -Infinity;
+      for (let i = 0; i < vCount; i += 1) {
+        const px = pos[i * 3];
+        const py = pos[i * 3 + 1];
+        const pz = pos[i * 3 + 2];
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+        if (pz < minZ) minZ = pz;
+        if (pz > maxZ) maxZ = pz;
+      }
+      const spanX = Math.max(0.01, maxX - minX);
+      const spanY = Math.max(0.01, maxY - minY);
+      const spanZ = Math.max(0.01, maxZ - minZ);
+
+      const origCol = raw.getVerticesData("color");
+      const stride = origCol && origCol.length === vCount * 3 ? 3 : 4;
+      const out = new Float32Array(vCount * 4);
+
+      for (let i = 0; i < vCount; i += 1) {
+        const nx = (pos[i * 3] - minX) / spanX;
+        const ny = (pos[i * 3 + 1] - minY) / spanY;
+        const nz = (pos[i * 3 + 2] - minZ) / spanZ;
+        const br = origCol ? origCol[i * stride] : 1;
+        const bg = origCol ? origCol[i * stride + 1] : 1;
+        const bb = origCol ? origCol[i * stride + 2] : 1;
+        const ba = origCol && stride === 4 ? origCol[i * 4 + 3] : 1;
+
+        let mul = 1.0;
+        if (isTarp) {
+          // Billowing fold bands matching the 3 ratchet tie-down straps + diagonal tension drape + lower-hem AO
+          const strapWave = Math.sin(nz * Math.PI * 6.0);
+          const diagFold = Math.cos(nx * Math.PI * 4.0 + nz * 5.2);
+          const hemAo = 0.74 + 0.28 * Math.pow(Math.max(0, ny), 0.65);
+          mul = Math.min(1.22, Math.max(0.56, hemAo * (0.94 + 0.16 * strapWave + 0.06 * diagFold)));
+        } else {
+          // Alternate two weathered timber slat tones across horizontal bed-rail bands + subtle longitudinal grain
+          const band = Math.floor(ny * 6.5);
+          const alt = band % 2 === 0 ? 1.10 : 0.76;
+          const grain = 0.94 + 0.08 * Math.sin(nz * 11.0 + nx * 7.5 + band * 1.7);
+          mul = Math.min(1.20, Math.max(0.62, alt * grain));
+        }
+
+        out[i * 4] = Math.min(1, br * mul);
+        out[i * 4 + 1] = Math.min(1, bg * mul);
+        out[i * 4 + 2] = Math.min(1, bb * mul);
+        out[i * 4 + 3] = ba;
+      }
+
+      raw.setVerticesData("color", out, false);
+      raw.useVertexColors = true;
+      raw.metadata = { ...meta, _m19T1FoldShaded: true };
+    }
+  }
+
   // =========================================================================
   // ZONE 1: DAYLILY_RIDGE_SWITCHBACK (S1 & S2 — 六十石山金針花季單向上山管制)
   // =========================================================================
@@ -1753,81 +1994,92 @@ export class M19ValleyHarvestRuntime {
       }
     }
 
-    // Backlog Fix #2: Lush terraced fractured basalt + emerald grass + golden daylily mountain slopes!
+    // Backlog Fix #2 + M19.4 P0-5: Lush terraced fractured basalt + emerald grass + layered atmospheric alpine ridges!
     this.addBasaltDaylilyHillside(root, "m19UphillBasaltSlope", -25.5, 0.0, 24, 38, 17.5, 82, 7.3, basaltMat, { tileU: 11, tileV: 15, terraceSteps: 5, emeraldBoost: true });
     this.addBasaltDaylilyHillside(root, "m19RightDaylilyTerrace", 25.0, -1.2, 24, 38, 12.2, 78, 14.1, basaltMat, { tileU: 11, tileV: 13, terraceSteps: 4, emeraldBoost: true });
     this.addBasaltDaylilyHillside(root, "m19DistantAlpineRidge", 4, 0.0, 82, 195, 36, 76, 23.8, basaltMat, { tileU: 22, tileV: 11, emeraldBoost: true });
-    // Mid-ridge daylily slope directly behind switchback bend so road disappears naturally into lush terraces!
-    this.addBasaltDaylilyHillside(root, "m19CrestBridgeRidge", -12, 0.0, 56, 36, 15.5, 42, 31.2, basaltMat, { tileU: 9, tileV: 9, terraceSteps: 4, emeraldBoost: true });
+    this.addBasaltDaylilyHillside(root, "m19FarBlueAlpineRidge", -18, 0.0, 128, 260, 56, 86, 47.5, basaltMat, {
+      tileU: 26,
+      tileV: 12,
+      emeraldBoost: true,
+      atmosphericTint: [0.50, 0.62, 0.72],
+    });
+    // Mid-ridge daylily slope tucked cleanly on the left/inside of the switchback bend (never intruding onto asphalt!)
+    this.addBasaltDaylilyHillside(root, "m19CrestBridgeRidge", -21, 0.0, 58, 36, 15.5, 42, 31.2, basaltMat, { tileU: 9, tileV: 9, terraceSteps: 4, emeraldBoost: true });
 
-    // P0-1.1: Iconic red-roofed octagonal viewing pavilion (`忘憂亭`) anchored with a SOLID 4m stone/concrete plinth deep into the hillside!
+    // M19.4 P0-2: Iconic red-roofed octagonal viewing pavilion (`忘憂亭`) with deep 11m stepped stone retaining plinth (ZERO floating edges!)
     const pavX = 16.0;
     const pavZ = 34.5;
-    const pavY = this.sampleBasaltHillHeight(pavX, pavZ, 25.0, -1.2, 24, 38, 12.2, 78, 14.1, 4);
+    const pavY = this.sampleBasaltHillMeshHeight(pavX, pavZ, 25.0, -1.2, 24, 38, 12.2, 78, 14.1, 4);
     const pav = new TransformNode("m19DaylilyPavilion", this.scene);
     pav.parent = root;
     pav.position.set(pavX, pavY - 0.15, pavZ);
     pav.rotation.y = -0.36;
     this.stageNodes.push(pav);
-    // Deep masonry foundation plinth burying 4.2m straight into the slope so ZERO corners ever float!
-    this.box(pav, "m19PavFoundation", 4.9, 4.4, 4.9, 0, -2.25, 0, "#7A766E", wallMat, { tileU: 3, tileV: 3 });
+    // Stepped stone retaining skirt widening downward (5.4 -> 5.9 -> 6.4) buried 11m deep straight into hillside!
+    this.box(pav, "m19PavSkirtTop", 5.4, 0.56, 5.4, 0, -0.28, 0, "#7A766E", wallMat, { tileU: 3, tileV: 1 });
+    this.box(pav, "m19PavSkirtMid", 5.9, 0.68, 5.9, 0, -0.84, 0, "#6B6760", wallMat, { tileU: 4, tileV: 1 });
+    this.box(pav, "m19PavFoundation", 6.4, 10.4, 6.4, 0, -6.30, 0, "#5E5A52", wallMat, { tileU: 4, tileV: 6 });
     this.box(pav, "m19PavDeck", 5.2, 0.36, 5.2, 0, 0.04, 0, "#7C5332", barkMat);
     for (const [px, pz] of [[-1.95, -1.95], [1.95, -1.95], [-1.95, 1.95], [1.95, 1.95]]) {
       this.cyl(pav, `m19PavCol_${px}_${pz}`, 0.24, 3.0, px, 1.62, pz, "#991B1B", { tess: 10, mat: paintMat });
     }
     this.cyl(pav, "m19PavRoof", 6.8, 1.85, 0, 3.74, 0, "#C2410C", { diamTop: 0.32, diamBot: 6.8, tess: 8, mat: paintMat });
 
-    // Thin-instanced golden-orange daylily bloom sea (金針花海) anchored strictly INSIDE solid terrain surfaces!
+    // M19.4 P0-1: Thin-instanced golden-orange daylily bloom sea (金針花海) slope-aligned & strictly grounded on rendered triangles!
     const rng = seededRand(190101);
-    const daylilySpots: { x: number; y: number; z: number; scale: number; yaw: number }[] = [];
-    // Left embankment bench golden daylilies (cleanly seated on y=1.24 basalt terrace!)
+    const daylilySpots: { x: number; y: number; z: number; scale: number; yaw: number; tiltX?: number; tiltZ?: number }[] = [];
+    // Left embankment bench golden daylilies (flat-seated at y=1.24 when on bench, slope-tilted when on hillside!)
     for (let i = 0; i < 42; i += 1) {
       const lx = -6.0 - rng() * 6.2;
       const lz = 4.0 + rng() * 34.0;
-      const hillY = this.sampleBasaltHillHeight(lx, lz, -25.5, 0.0, 24, 38, 17.5, 82, 7.3, 5);
-      const ly = Math.max(1.24, hillY);
-      daylilySpots.push({ x: lx, y: ly - 0.08, z: lz, scale: 0.72 + rng() * 0.45, yaw: rng() * Math.PI * 2 });
+      const slope = this.sampleHillSlope(lx, lz, -25.5, 0.0, 24, 38, 17.5, 82, 7.3, 5);
+      if (slope && slope.y > 1.24) {
+        if (slope.slopeMag <= 1.25) {
+          daylilySpots.push({ x: lx, y: slope.y - 0.04, z: lz, scale: 0.72 + rng() * 0.45, yaw: rng() * Math.PI * 2, tiltX: slope.tiltX, tiltZ: slope.tiltZ });
+        }
+      } else {
+        daylilySpots.push({ x: lx, y: 1.24 - 0.04, z: lz, scale: 0.72 + rng() * 0.45, yaw: rng() * Math.PI * 2 });
+      }
     }
-    // Hillside daylilies strictly inside solid interior [0.18..0.82] of both ridges
-    for (let i = 0; i < 185; i += 1) {
-      const onLeft = i < 85;
+    // Hillside daylilies strictly inside valid interior of both ridges (drop outside footprint or sheer risers!)
+    for (let i = 0; i < 210; i += 1) {
+      const onLeft = i < 95;
       const lx = onLeft ? -11.5 - rng() * 14.0 : 10.2 + rng() * 16.5;
       const lz = 10.0 + rng() * 38.0;
-      const ly = onLeft
-        ? this.sampleBasaltHillHeight(lx, lz, -25.5, 0.0, 24, 38, 17.5, 82, 7.3, 5)
-        : this.sampleBasaltHillHeight(lx, lz, 25.0, -1.2, 24, 38, 12.2, 78, 14.1, 4);
-      if (ly > 0.8 && ly < 13.5) {
-        daylilySpots.push({ x: lx, y: ly - 0.14, z: lz, scale: 0.78 + rng() * 0.56, yaw: rng() * Math.PI * 2 });
+      const slope = onLeft
+        ? this.sampleHillSlope(lx, lz, -25.5, 0.0, 24, 38, 17.5, 82, 7.3, 5)
+        : this.sampleHillSlope(lx, lz, 25.0, -1.2, 24, 38, 12.2, 78, 14.1, 4);
+      if (slope && slope.y > 0.8 && slope.y < 13.5 && slope.slopeMag <= 1.20) {
+        daylilySpots.push({ x: lx, y: slope.y - 0.05, z: lz, scale: 0.78 + rng() * 0.56, yaw: rng() * Math.PI * 2, tiltX: slope.tiltX, tiltZ: slope.tiltZ });
       }
     }
     this.addDaylilyMeadowInstances(root, "m19DaylilySea", daylilySpots);
 
-    // Backlog Fix #1 (P0-1.1 & P0-2.1): Grounded woody-stem embankment shrubs with buried root collars (ZERO floating ovals!)
+    // M19.4 P0-1: Grounded woody-stem embankment shrubs with buried contact-AO root collars & slope alignment!
     const shrubSpots: { x: number; y: number; z: number; scale: number; yaw: number; tiltX?: number; tiltZ?: number }[] = [];
-    // Close-up left embankment terrace shrubs (visibly framed on S1 left bench AND S2 1P windshield!)
+    // Close-up left embankment bench shrubs (strictly flat-seated on m19LeftBenchTop at y=1.24 with zero tilt!)
     for (let sz = 5.5; sz <= 34.0; sz += 2.8) {
       const lx = -6.0 - (sz % 3) * 0.32;
-      const hillY = this.sampleBasaltHillHeight(lx, sz, -25.5, 0.0, 24, 38, 17.5, 82, 7.3, 5);
-      const ly = Math.max(1.24, hillY);
-      shrubSpots.push({ x: lx, y: ly, z: sz, scale: 0.88 + (sz % 4) * 0.08, yaw: sz * 1.1, tiltZ: -0.06 });
+      shrubSpots.push({ x: lx, y: 1.24, z: sz, scale: 0.88 + (sz % 4) * 0.08, yaw: sz * 1.1 });
     }
-    // Right shoulder basalt shrubs behind guardrail (adds close-up right woody-stem proof in S2!)
+    // Right shoulder basalt shrubs behind guardrail (slope-sampled & dropped if outside footprint!)
     for (let sz = 21.5; sz <= 35.0; sz += 3.4) {
-      const rx = 9.2 + (sz % 2) * 0.8;
-      const ry = this.sampleBasaltHillHeight(rx, sz, 25.0, -1.2, 24, 38, 12.2, 78, 14.1, 4);
-      if (ry > 0.6) {
-        shrubSpots.push({ x: rx, y: ry - 0.06, z: sz, scale: 0.86 + (sz % 3) * 0.1, yaw: sz * 0.9, tiltZ: 0.08 });
+      const rx = 9.8 + (sz % 2) * 0.8;
+      const slope = this.sampleHillSlope(rx, sz, 25.0, -1.2, 24, 38, 12.2, 78, 14.1, 4);
+      if (slope && slope.y > 0.6 && slope.slopeMag <= 1.25) {
+        shrubSpots.push({ x: rx, y: slope.y - 0.04, z: sz, scale: 0.86 + (sz % 3) * 0.1, yaw: sz * 0.9, tiltX: slope.tiltX, tiltZ: slope.tiltZ });
       }
     }
-    for (let i = 0; i < 36; i += 1) {
-      const onLeft = i < 18;
+    for (let i = 0; i < 42; i += 1) {
+      const onLeft = i < 21;
       const lx = onLeft ? -11.5 - rng() * 11.0 : 11.5 + rng() * 12.0;
       const lz = 10.0 + rng() * 34.0;
-      const ly = onLeft
-        ? this.sampleBasaltHillHeight(lx, lz, -25.5, 0.0, 24, 38, 17.5, 82, 7.3, 5)
-        : this.sampleBasaltHillHeight(lx, lz, 25.0, -1.2, 24, 38, 12.2, 78, 14.1, 4);
-      if (ly > 1.4 && ly < 11.5) {
-        shrubSpots.push({ x: lx, y: ly - 0.08, z: lz, scale: 0.82 + rng() * 0.50, yaw: rng() * Math.PI * 2, tiltZ: onLeft ? -0.10 : 0.10 });
+      const slope = onLeft
+        ? this.sampleHillSlope(lx, lz, -25.5, 0.0, 24, 38, 17.5, 82, 7.3, 5)
+        : this.sampleHillSlope(lx, lz, 25.0, -1.2, 24, 38, 12.2, 78, 14.1, 4);
+      if (slope && slope.y > 1.4 && slope.y < 11.5 && slope.slopeMag <= 1.20) {
+        shrubSpots.push({ x: lx, y: slope.y - 0.05, z: lz, scale: 0.82 + rng() * 0.50, yaw: rng() * Math.PI * 2, tiltX: slope.tiltX, tiltZ: slope.tiltZ });
       }
     }
     this.addWoodyEmbankmentShrubs(root, "m19BasaltShrubs", shrubSpots);
@@ -1872,10 +2124,10 @@ export class M19ValleyHarvestRuntime {
     this.box(root, "m19SignBack", 5.8, 1.48, 0.14, 0, gantryY, gantryZ, "#334155", steelMat);
     this.atlasSignFace(root, "m19DaylilySignFace", 5.65, 1.38, 0, gantryY, gantryZ - 0.10, signSheetMat, DYN_TOP_HALF, { flipV: false });
 
-    // Brushed aluminum 東部 directional right-turn sign from atlas BR!
-    this.cyl(root, "m19EastSignPost", 0.12, 3.2, 4.45, 1.6, 17.5, "#64748B", { mat: steelMat });
+    // Brushed aluminum 東部 directional right-turn sign from atlas BR (pole set cleanly behind back box!)
+    this.cyl(root, "m19EastSignPost", 0.12, 3.2, 4.45, 1.6, 17.58, "#64748B", { mat: steelMat });
     this.box(root, "m19EastSignBack", 0.88, 2.10, 0.06, 4.45, 2.55, 17.5, "#64748B", steelMat, { rotY: -0.20 });
-    this.atlasSignFace(root, "m19EastSignFace", 0.84, 2.06, 4.42, 2.55, 17.44, atlasMat, UV_EAST_SIGN, { rotY: -0.20 });
+    this.atlasSignFace(root, "m19EastSignFace", 0.84, 2.06, 4.43, 2.55, 17.44, atlasMat, UV_EAST_SIGN, { rotY: -0.20 });
 
     // P0-1.3 & P0-2.2/2.3: 竹田 checkpoint shoulder apron + booth + boom seated cleanly upright on right housing (NEVER slicing windshield!)
     const cpZ = stillId === 2 ? 21.8 : 26.5;
@@ -1922,6 +2174,8 @@ export class M19ValleyHarvestRuntime {
         this.box(cargo, `m19T1CratePeek_${cx}`, 0.56, 0.32, 0.34, cx, 1.40, -1.78, "#EEF4F8", paintMat);
         this.box(cargo, `m19T1CrateBand_${cx}`, 0.57, 0.045, 0.35, cx, 1.46, -1.78, "#0284C7", paintMat);
       }
+      // M19.4 P0-5: Per-vertex fold shading on T1 flatbed olive tarp + alternating slat shading on wood bed rails (0 new mats/VRAM!)
+      this.applyT1FlatbedVertexShading();
     }
 
     if (stillId === 2) {
@@ -1980,16 +2234,32 @@ export class M19ValleyHarvestRuntime {
       this.addContactShadow(root, `m19CanopyColAo_${px}`, 0.9, 0.9, px, 0.055, 18.2);
     }
 
-    // P0-5.2: Crisp horizontal corrugated rolling-shutter ribs (strictly Z-separated from portal frame => ZERO z-fighting!)
+    // P0-5.2 + M19.4 P2-1: Crisp horizontal corrugated rolling-shutter ribs with subtle lower-third grime gradient (ZERO z-fighting!)
+    const shutterGrimeHex = ["#58616A", "#69737D", "#7F8B96", "#96A2AE"];
     for (const [bIdx, bx] of [[-7.2], [-1.0]].map((v, i) => [i, v[0]])) {
       this.box(root, `m19BayFrame_${bIdx}`, 4.1, 3.40, 0.12, bx, 2.74, 21.18, "#334155", paintMat);
-      this.box(root, `m19BayShutterBack_${bIdx}`, 3.6, 3.05, 0.08, bx, 2.66, 21.08, "#64748B", paintMat);
-      // 11 crisp horizontal corrugated rolling-shutter slats + galvanized bottom lock rail strictly in front of shutter backing!
+      const backMesh = this.box(root, `m19BayShutterBack_${bIdx}`, 3.6, 3.05, 0.08, bx, 2.66, 21.08, "#64748B", paintMat);
+      const bPos = backMesh.getVerticesData("position");
+      if (bPos) {
+        const bCols = new Float32Array((bPos.length / 3) * 4);
+        const cBot = Color3.FromHexString("#3D454E").toLinearSpace();
+        const cTop = Color3.FromHexString("#64748B").toLinearSpace();
+        for (let vi = 0; vi < bPos.length / 3; vi += 1) {
+          const t = Math.min(1, Math.max(0, (bPos[vi * 3 + 1] + 1.525) / 1.15));
+          bCols[vi * 4] = cBot.r + (cTop.r - cBot.r) * t;
+          bCols[vi * 4 + 1] = cBot.g + (cTop.g - cBot.g) * t;
+          bCols[vi * 4 + 2] = cBot.b + (cTop.b - cBot.b) * t;
+          bCols[vi * 4 + 3] = 1;
+        }
+        backMesh.setVerticesData("color", bCols, false);
+      }
+      // 11 crisp horizontal corrugated rolling-shutter slats + lower-third grime gradient
       for (let ri = 0; ri < 11; ri += 1) {
         const ry = 1.24 + ri * 0.26;
-        this.box(root, `m19ShutterRib_${bIdx}_${ri}`, 3.58, 0.14, 0.05, bx, ry, 20.99, ri % 2 === 0 ? "#CBD5E1" : "#94A3B8", paintMat);
+        const ribHex = ri < shutterGrimeHex.length ? shutterGrimeHex[ri] : ri % 2 === 0 ? "#CBD5E1" : "#94A3B8";
+        this.box(root, `m19ShutterRib_${bIdx}_${ri}`, 3.58, 0.14, 0.05, bx, ry, 20.99, ribHex, paintMat);
       }
-      this.box(root, `m19ShutterHandle_${bIdx}`, 3.62, 0.11, 0.08, bx, 1.15, 20.95, "#334155", paintMat);
+      this.box(root, `m19ShutterHandle_${bIdx}`, 3.62, 0.11, 0.08, bx, 1.15, 20.95, "#2B3440", paintMat);
       // Yellow-black dock bumper bollards flanking bay portal
       for (const side of [-2.25, 2.25]) {
         this.box(root, `m19BayBollard_${bIdx}_${side}`, 0.22, 0.96, 0.22, bx + side, 1.54, 20.55, "#FFFFFF", atlasMat, {
@@ -2124,8 +2394,8 @@ export class M19ValleyHarvestRuntime {
         },
         0.74,
       );
-      this.buildArticulatedPdaRig(root, "m19S4PdaRig", new Vector3(0.0, 1.38, 2.24), new Vector3(-0.08, -0.04, 0.015), pdaScrMat);
-      this.addLight(root, "m19S4HandKey", -0.42, 1.56, 1.55, "#FFF7ED", 16, 7);
+      this.buildArticulatedPdaRig(root, "m19S4PdaRig", new Vector3(0.0, 1.30, 2.24), new Vector3(-0.08, -0.04, 0.015), pdaScrMat);
+      this.addLight(root, "m19S4HandKey", -0.42, 1.48, 1.55, "#FFF7ED", 16, 7);
     } else if (stillId === 10) {
       // S10: Sunset shift settlement — courier + depot manager concluding shift beside parked fleet!
       this.addArticulatedFigure(root, "m19S10Mgr", 2.05, 0.04, 14.8, Math.PI + 0.62, {
@@ -2183,16 +2453,45 @@ export class M19ValleyHarvestRuntime {
       }
     }
 
-    // P0-4.1: OPEN sunlit cross-street town vista at the far end of the market alley (NO flat beige box sealing the street!)
-    // Flanking cross-street shophouses left & right leaving a bright open street corridor to East-Taiwan foothills & morning sky!
-    this.ground(root, "m19MarketCrossRoad", 64, 14, 0, 0.038, 45, this.getRoadAsphaltMat(), 10, 3, false, 0, false);
+    // M19.4 P0-4: Cross-street Taiwanese 3-story shophouse facade terminating the alley in a real town street (0 new mats!)
+    this.ground(root, "m19MarketCrossRoad", 64, 14, 0, 0.038, 45, this.sharedPbr("pbrV2_asphaltApron"), 10, 3, false, 0, false);
     this.box(root, "m19CrossShopL", 12, 8.8, 8.0, -11.5, 4.4, 52.0, "#DDD3C2", wallMat, { tileU: 3, tileV: 3 });
     this.box(root, "m19CrossShopLTrim", 12.4, 0.50, 8.4, -11.5, 4.2, 51.8, "#991B1B", paintMat);
     this.box(root, "m19CrossShopR", 12, 8.2, 8.0, 12.2, 4.1, 52.0, "#D3C8B8", wallMat, { tileU: 3, tileV: 3 });
     this.box(root, "m19CrossShopRTrim", 12.4, 0.50, 8.4, 12.2, 4.0, 51.8, "#1E40AF", paintMat);
+
+    // Center cross-street building across the T-intersection (wallMat + glassMat window grid + paintMat awning)
+    this.box(root, "m19CrossCenterBody", 14.8, 10.6, 5.8, 0.3, 5.3, 53.2, "#DFD6C6", wallMat, { tileU: 4, tileV: 3 });
+    this.box(root, "m19CrossCenterParapet", 15.2, 0.55, 6.2, 0.3, 10.65, 53.1, "#9E9383", wallMat);
+    this.box(root, "m19CrossCenterLedge2F", 15.0, 0.36, 1.0, 0.3, 3.85, 49.9, "#C5BBA8", wallMat);
+    this.box(root, "m19CrossCenterLedge3F", 15.0, 0.36, 1.0, 0.3, 7.15, 49.9, "#C5BBA8", wallMat);
+    // Ground-floor qilou storefront glass bays + dark frames + warm shop header + columns + sloped red awning
+    this.box(root, "m19CrossCenterBackRecess", 12.2, 2.75, 0.14, 0.3, 1.55, 50.22, "#1E293B", paintMat);
+    for (const bx of [-3.4, 0.2, 3.8]) {
+      this.box(root, `m19CrossShopWin_${bx}`, 2.95, 2.25, 0.12, bx, 1.48, 50.10, "#1E3A5F", glassMat);
+      this.box(root, `m19CrossShopFrameTop_${bx}`, 3.12, 0.14, 0.16, bx, 2.66, 50.06, "#334155", paintMat);
+      this.box(root, `m19CrossShopGlow_${bx}`, 2.55, 0.42, 0.08, bx, 2.28, 50.02, "#FDE68A", this.getSharedEmissiveMat());
+    }
+    for (const cx of [-5.2, -1.6, 2.0, 5.6]) {
+      this.box(root, `m19CrossCol_${cx}`, 0.54, 3.7, 0.54, cx, 1.85, 49.55, "#B7AFA0", wallMat);
+    }
+    this.box(root, "m19CrossAwning", 12.6, 0.16, 1.85, 0.3, 3.45, 49.35, "#B91C1C", paintMat, { rotX: 0.24 });
+    this.box(root, "m19CrossAwningValance", 12.6, 0.28, 0.08, 0.3, 3.16, 48.48, "#F8FAFC", paintMat);
+    this.box(root, "m19CrossVertSign", 0.92, 3.4, 0.22, -3.4, 5.8, 49.55, "#0F766E", paintMat);
+    this.box(root, "m19CrossVertSignTrim", 0.72, 3.1, 0.08, -3.4, 5.8, 49.42, "#FDE047", paintMat);
+    // 2F & 3F window grid + aluminum sills + rooftop AC boxes
+    for (const wy of [5.4, 8.65]) {
+      for (const wx of [-4.4, -1.3, 1.8, 4.9]) {
+        this.box(root, `m19CrossWin_${wy}_${wx}`, 2.15, 1.65, 0.14, wx, wy, 50.24, "#1E3A5F", glassMat);
+        this.box(root, `m19CrossWinFrame_${wy}_${wx}`, 2.30, 0.14, 0.22, wx, wy - 0.86, 50.20, "#64748B", paintMat);
+      }
+    }
+    this.box(root, "m19CrossAcUnit1", 0.85, 0.62, 0.42, 3.6, 4.42, 49.75, "#CBD5E1", paintMat);
+    this.box(root, "m19CrossAcUnit2", 0.85, 0.62, 0.42, -0.1, 7.72, 49.75, "#CBD5E1", paintMat);
+
     this.addCampusTree(root, "m19MarketEndTreeL", -5.2, 0.04, 48.0, 1.10, 0.7);
     this.addCampusTree(root, "m19MarketEndTreeR", 5.8, 0.04, 49.5, 1.05, 1.9);
-    this.addBasaltDaylilyHillside(root, "m19MarketBgHills", 0, 0, 92, 160, 26, 56, 51.3, grassMat, { tileU: 18, tileV: 8, emeraldBoost: true });
+    this.addBasaltDaylilyHillside(root, "m19MarketBgHills", 0, 0, 92, 165, 34, 56, 51.3, grassMat, { tileU: 18, tileV: 8, emeraldBoost: true });
 
     // P0-4.2: Overhead striped sun-tarps leaving a clean sunlit gap around the red-and-gold `玉穗早市商行` archway (z = 21.8)
     // Raise ti===2 (z=14.2) slightly outward & higher so ZERO tarp corner ever overlaps the archway lettering in S5 or S6!
@@ -2302,18 +2601,42 @@ export class M19ValleyHarvestRuntime {
     redFruitMaster.material = paintMat;
     this.reg(redFruitMaster, root, false);
 
+    // M19.4 P0-4: Leafy stems & foliage sprigs on top of market produce piles (reuses existing barkMat & foliageMat, +2 draws, 0 new mats!)
+    const barkMat = this.sharedPbr("pbrV2_foliageBark");
+    const foliageMat = this.sharedPbr("pbrV2_foliageAlpha");
+    const fruitStemMaster = MeshBuilder.CreateCylinder(
+      "m19MarketFruitStems",
+      { diameterTop: 0.012, diameterBottom: 0.020, height: 0.062, tessellation: 6 },
+      this.scene,
+    );
+    setUniformVertexColor(fruitStemMaster, "#4A3623");
+    fruitStemMaster.material = barkMat;
+    this.reg(fruitStemMaster, root, false);
+
+    const fruitLeafMaster = MeshBuilder.CreatePlane(
+      "m19MarketFruitLeaves",
+      { width: 0.15, height: 0.10, sideOrientation: Mesh.DOUBLESIDE },
+      this.scene,
+    );
+    fruitLeafMaster.material = foliageMat;
+    this.reg(fruitLeafMaster, root, false);
+
     const gCrateMats: Matrix[] = [];
     const bCrateMats: Matrix[] = [];
     const pomeloMats: Matrix[] = [];
     const orangeMats: Matrix[] = [];
     const leafyMats: Matrix[] = [];
     const redMats: Matrix[] = [];
+    const stemMats: Matrix[] = [];
+    const leafSprigMats: Matrix[] = [];
 
-    const fruitOffsets: readonly [number, number, number][] = [
-      [-0.14, 0.14, -0.09], [0.0, 0.14, -0.09], [0.14, 0.14, -0.09],
-      [-0.14, 0.14, 0.08], [0.0, 0.14, 0.08], [0.14, 0.14, 0.08],
-      [-0.07, 0.23, 0.0], [0.07, 0.23, 0.0],
+    const fruitOffsets: readonly [number, number, number, boolean][] = [
+      [-0.15, 0.14, -0.09, false], [0.0, 0.14, -0.09, false], [0.15, 0.14, -0.09, false],
+      [-0.15, 0.14, 0.09, false], [0.0, 0.14, 0.09, false], [0.15, 0.14, 0.09, false],
+      [-0.09, 0.23, -0.03, true], [0.09, 0.23, -0.02, true], [0.0, 0.24, 0.07, true],
+      [0.01, 0.31, 0.0, true],
     ];
+    const prodRng = seededRand(190505);
 
     for (let si = 0; si < 6; si += 1) {
       const sz = 6.5 + si * 4.4;
@@ -2345,28 +2668,58 @@ export class M19ValleyHarvestRuntime {
             doubleSide: true,
           });
         }
-        // 3 slatted rectangular crates per stall brimming with 8-fruit multi-sphere stacked produce!
+        // 3 slatted rectangular crates per stall brimming with varied, organic mounded fruit/veg + leafy stems!
         for (let b = -1; b <= 1; b += 1) {
           const bx = sx - side * 0.14;
           const bz = sz + b * 0.84;
           const tilt = Matrix.Compose(
             new Vector3(1, 1, 1),
-            Quaternion.FromEulerAngles(0, (si + b) * 0.08, side * 0.10),
+            Quaternion.FromEulerAngles(0, (si + b) * 0.08 + (prodRng() - 0.5) * 0.08, side * 0.10),
             new Vector3(bx, 0.98, bz),
           );
           const kind = (si * 3 + (b + 1) + (side > 0 ? 2 : 0)) % 4;
           if (kind % 2 === 0) gCrateMats.push(tilt);
           else bCrateMats.push(tilt);
-          for (const [ox, oy, oz] of fruitOffsets) {
-            const fm = Matrix.Compose(
-              new Vector3(1.05, 0.92, 1.05),
-              Quaternion.Identity(),
-              new Vector3(bx + ox, 0.98 + oy, bz + oz),
+          for (const [ox, oy, oz, isTop] of fruitOffsets) {
+            const jx = (prodRng() - 0.5) * 0.04;
+            const jy = (prodRng() - 0.5) * 0.025;
+            const jz = (prodRng() - 0.5) * 0.04;
+            const baseS = 0.86 + prodRng() * 0.30;
+            const sxF = kind === 2 ? baseS * 1.18 : baseS;
+            const syF = kind === 0 ? baseS * 1.10 : kind === 1 ? baseS * 0.88 : kind === 2 ? baseS * 0.80 : baseS * 1.06;
+            const szF = baseS * (0.94 + prodRng() * 0.12);
+            const fx = bx + ox + jx;
+            const fy = 0.98 + oy + jy;
+            const fz = bz + oz + jz;
+            const rotQ = Quaternion.FromEulerAngles(
+              (prodRng() - 0.5) * 0.55,
+              prodRng() * Math.PI * 2,
+              (prodRng() - 0.5) * 0.55,
             );
+            const fm = Matrix.Compose(new Vector3(sxF, syF, szF), rotQ, new Vector3(fx, fy, fz));
             if (kind === 0) pomeloMats.push(fm);
             else if (kind === 1) orangeMats.push(fm);
             else if (kind === 2) leafyMats.push(fm);
             else redMats.push(fm);
+
+            if (isTop) {
+              const topY = fy + 0.075 * syF;
+              const sYaw = prodRng() * Math.PI * 2;
+              stemMats.push(
+                Matrix.Compose(
+                  new Vector3(1, 0.85 + prodRng() * 0.4, 1),
+                  Quaternion.FromEulerAngles((prodRng() - 0.5) * 0.35, sYaw, (prodRng() - 0.5) * 0.35),
+                  new Vector3(fx, topY + 0.018, fz),
+                ),
+              );
+              leafSprigMats.push(
+                Matrix.Compose(
+                  new Vector3(0.9 + prodRng() * 0.45, 0.9 + prodRng() * 0.35, 1),
+                  Quaternion.FromEulerAngles(0.55 + prodRng() * 0.35, sYaw + 0.4, (prodRng() - 0.5) * 0.4),
+                  new Vector3(fx + Math.cos(sYaw) * 0.04, topY + 0.028, fz + Math.sin(sYaw) * 0.04),
+                ),
+              );
+            }
           }
         }
       }
@@ -2377,6 +2730,8 @@ export class M19ValleyHarvestRuntime {
     this.setThinInstances(orangePileMaster, orangeMats);
     this.setThinInstances(leafyPileMaster, leafyMats);
     this.setThinInstances(redFruitMaster, redMats);
+    this.setThinInstances(fruitStemMaster, stemMats);
+    this.setThinInstances(fruitLeafMaster, leafSprigMats);
 
     // Hero Stall #08 COD banner inside its own TransformNode so sign face points cleanly toward the rider!
     const heroStallZ = stillId === 6 ? 13.8 : 16.5;
@@ -2388,18 +2743,19 @@ export class M19ValleyHarvestRuntime {
     this.box(stallSignNode, "m19Stall08SignBack", 2.86, 0.72, 0.08, 0, 0, 0.05, "#134E4A", steelMat);
     this.atlasSignFace(stallSignNode, "m19Stall08SignFace", 2.78, 0.66, 0, 0, -0.01, marketSignMat, uvStall08, { flipV: false });
 
-    // Articulated stall vendors & early morning market shoppers (with natural flush-conforming aprons!)
+    // Articulated stall vendors & early morning market shoppers (distinct palette, sculpted faces & flush aprons!)
     this.addArticulatedFigure(root, "m19Vendor08", 2.25, 0.04, heroStallZ, -Math.PI / 2 - 0.35, {
       jerseyHex: "#0F766E",
       capHex: "#991B1B",
-      apronHex: "#3F4E4F",
+      apronHex: "#1E3A5F",
+      glasses: true,
       role: "vendor",
       holdingClipboard: true,
     });
     this.addArticulatedFigure(root, "m19VendorLeft", -2.35, 0.04, 15.2, Math.PI / 2 + 0.25, {
-      jerseyHex: "#B45309",
-      capHex: "#78350F",
-      apronHex: "#5C4033",
+      jerseyHex: "#C2410C",
+      capHex: "#451A03",
+      apronHex: "#3F4D36",
       role: "vendor",
     });
     this.addArticulatedFigure(root, "m19ShopperA", -1.92, 0.04, 20.4, Math.PI - 0.22, {
@@ -2491,20 +2847,33 @@ export class M19ValleyHarvestRuntime {
     chevQuad.material = atlasMat;
     this.reg(chevQuad, root, true);
 
-    // **UPRIGHT 90°-CW ROTATED FLUORESCENT-YELLOW `當心兒童` SCHOOL-ZONE SIGN** (from atlas TL!)
+    // M19.4 P0-3: UPRIGHT 90°-CW ROTATED FLUORESCENT-YELLOW `當心兒童` SCHOOL-ZONE SIGNS
+    // Pole placed cleanly BEHIND back box (signZ + 0.14) and face offset clear in front (signZ - 0.06)!
     const signZ = stillId === 8 ? 13.8 : 16.0;
     for (const [idx, sx] of [[-5.6], [5.3]].map((v, i) => [i, v[0]])) {
-      this.cyl(root, `m19SchoolSignPole_${idx}`, 0.13, 3.6, sx, 1.80, signZ, "#64748B", { mat: steelMat });
-      this.box(root, `m19SchoolSignBack_${idx}`, 1.12, 2.15, 0.06, sx, 2.68, signZ, "#D9F99D", paintMat, { rotY: sx < 0 ? 0.18 : -0.18 });
-      this.atlasSignFace(root, `m19SchoolSignFace_${idx}`, 1.08, 2.10, sx + (sx < 0 ? 0.01 : -0.01), 2.68, signZ - 0.04, atlasMat, UV_SCHOOL_SIGN_ROT90, {
-        rotY: sx < 0 ? 0.18 : -0.18,
-        rot90Cw: true,
-      });
+      const ry = sx < 0 ? 0.18 : -0.18;
+      this.cyl(root, `m19SchoolSignPole_${idx}`, 0.13, 3.6, sx, 1.80, signZ + 0.14, "#64748B", { mat: steelMat });
+      this.box(root, `m19SchoolSignBack_${idx}`, 1.12, 2.15, 0.06, sx, 2.68, signZ, "#D9F99D", paintMat, { rotY: ry });
+      this.atlasSignFace(
+        root,
+        `m19SchoolSignFace_${idx}`,
+        1.08,
+        2.10,
+        sx - Math.sin(ry) * 0.06,
+        2.68,
+        signZ - Math.cos(ry) * 0.06,
+        atlasMat,
+        UV_SCHOOL_SIGN_ROT90,
+        {
+          rotY: ry,
+          rot90Cw: true,
+        },
+      );
     }
 
-    // P0-6.1: Elementary School Gate Arch (`花東學區安心站 · 玉穗國小`) separated cleanly in height & Z from the yellow gantry!
+    // P0-6.1 + P1-1: Elementary School Gate Arch (`花東學區安心站 · 玉穗國小`) separated cleanly in height & Z from the yellow gantry!
     const gateZ = stillId === 8 ? 17.6 : 27.5;
-    const gateH = stillId === 8 ? 4.85 : 3.95;
+    const gateH = stillId === 8 ? 5.05 : 3.95;
     this.box(root, "m19SchoolWallL", 22.0, 2.35, 0.42, -14.8, 1.24, gateZ, "#E7DFD1", wallMat, { tileU: 8, tileV: 1 });
     this.box(root, "m19SchoolWallR", 22.0, 2.35, 0.42, 14.8, 1.24, gateZ, "#E7DFD1", wallMat, { tileU: 8, tileV: 1 });
     this.box(root, "m19SchoolWallRailL", 22.0, 0.48, 0.10, -14.8, 2.65, gateZ, "#334155", steelMat);
@@ -2564,8 +2933,8 @@ export class M19ValleyHarvestRuntime {
       0.20,
     );
     this.atlasSignFace(root, "m19GateArchSign", 8.4, 1.04, 0, gateH, gateZ - 0.48, schoolSignMat, DYN_TOP_HALF, { flipV: false });
-    // P0-6.1 & P0-3.2: Separate yellow gantry cleanly ABOVE the blue gate in S7 (y=5.48) and cleanly BELOW top HUD in S8 (y=3.48)!
-    const banBoardY = stillId === 8 ? 3.48 : 5.48;
+    // P0-6.1 & P1-1: Separate yellow gantry cleanly ABOVE the blue gate in S7 (y=5.48) and cleanly BELOW blue gate & HUD in S8 (y=3.28)!
+    const banBoardY = stillId === 8 ? 3.28 : 5.48;
     const banBoardZ = stillId === 8 ? signZ + 1.15 : signZ + 1.25;
     this.box(root, "m19BanBoardBack", 4.9, 1.18, 0.12, 0.15, banBoardY, banBoardZ + 0.10, "#111827", steelMat);
     this.atlasSignFace(root, "m19BanBoardFace", 4.75, 1.08, 0.15, banBoardY, banBoardZ, schoolSignMat, DYN_BOT_HALF, { flipV: false });
@@ -2573,10 +2942,11 @@ export class M19ValleyHarvestRuntime {
     this.cyl(root, "m19BanArchPostR", 0.16, banBoardY + 0.65, 5.4, (banBoardY + 0.65) * 0.5, banBoardZ + 0.22, "#64748B", { mat: steelMat });
     this.box(root, "m19BanArchBar", 11.4, 0.16, 0.16, -0.1, banBoardY + 0.54, banBoardZ + 0.22, "#475569", steelMat);
 
-    // Articulated crossing guard (導護志工) + 2 elementary school students with yellow safety caps & backpacks!
+    // Articulated crossing guard (導護志工) + 2 distinct elementary school students with sculpted faces, yellow safety caps & backpacks!
     this.addArticulatedFigure(root, "m19CrossingGuard", 3.35, 0.04, zebraZ - 0.4, -Math.PI / 2 - 0.35, {
-      jerseyHex: "#0284C7",
+      jerseyHex: "#0369A1",
       capHex: "#FACC15",
+      glasses: true,
       role: "guard",
       holdingFlag: true,
     });
@@ -2584,13 +2954,15 @@ export class M19ValleyHarvestRuntime {
       jerseyHex: "#F8FAFC",
       pantsHex: "#1E3A8A",
       capHex: "#FACC15",
+      backpackHex: "#B91C1C",
       role: "student",
       scale: 0.72,
     });
     this.addArticulatedFigure(root, "m19StudentB", -0.35, 0.04, zebraZ - 0.35, Math.PI / 2 + 0.10, {
-      jerseyHex: "#F8FAFC",
-      pantsHex: "#1E3A8A",
+      jerseyHex: "#DBEAFE",
+      pantsHex: "#1E293B",
       capHex: "#FACC15",
+      backpackHex: "#1D4ED8",
       role: "student",
       scale: 0.68,
     });
@@ -2678,8 +3050,8 @@ export class M19ValleyHarvestRuntime {
         },
         0.72,
       );
-      this.buildArticulatedPdaRig(root, "m19S8PdaRig", new Vector3(0.24, 1.38, 6.72), new Vector3(-0.08, 0.16, 0.02), s8PdaMat);
-      this.addLight(root, "m19S8HandKey", 0.55, 1.65, 6.1, "#FFFBEB", 14, 7);
+      this.buildArticulatedPdaRig(root, "m19S8PdaRig", new Vector3(0.24, 1.35, 6.72), new Vector3(-0.08, 0.16, 0.02), s8PdaMat);
+      this.addLight(root, "m19S8HandKey", 0.55, 1.62, 6.1, "#FFFBEB", 14, 7);
     }
   }
 
@@ -2786,10 +3158,16 @@ export class M19ValleyHarvestRuntime {
     }
     this.setThinInstances(riceMaster, riceMats);
 
-    // Backlog Fix #2: Sunlit rolling Huadong Rift Valley hills behind the curving road & paddies!
+    // Backlog Fix #2 + M19.4 P0-5: Sunlit rolling Huadong Rift Valley hills + layered far atmospheric range!
     this.addBasaltDaylilyHillside(root, "m19C193ValleyRidgeL", -46, 0.0, 86, 130, 26, 68, 19.2, basaltMat, { tileU: 16, tileV: 9, emeraldBoost: true });
     this.addBasaltDaylilyHillside(root, "m19C193ValleyRidgeR", 52, 0.0, 84, 130, 24, 66, 27.6, basaltMat, { tileU: 16, tileV: 9, emeraldBoost: true });
     this.addBasaltDaylilyHillside(root, "m19C193ValleyRidgeFar", 2, 0.0, 104, 165, 30, 62, 41.8, basaltMat, { tileU: 18, tileV: 8, emeraldBoost: true });
+    this.addBasaltDaylilyHillside(root, "m19C193FarAlpineRange", -12, 0.0, 144, 260, 52, 84, 63.4, basaltMat, {
+      tileU: 24,
+      tileV: 10,
+      emeraldBoost: true,
+      atmosphericTint: [0.58, 0.56, 0.52],
+    });
 
     // Thin-instanced `鶴岡文旦` pomelo orchard trees with trunks, ground-AO root collars, branching crowns & tucked pomelos!
     const rootMaster = MeshBuilder.CreateCylinder("m19PomeloRootCollars", { diameterTop: 0.34, diameterBottom: 0.68, height: 0.26, tessellation: 10 }, this.scene);
@@ -2885,7 +3263,7 @@ export class M19ValleyHarvestRuntime {
     this.box(root, "m19C193SignBack", 3.6, 0.96, 0.08, -2.55, 3.65, 21.85, "#14532D", steelMat, { rotY: 0.14 });
     this.atlasSignFace(root, "m19C193SignFace", 3.5, 0.88, -2.56, 3.65, 21.74, c193SignMat, DYN_FULL, { rotY: 0.14, flipV: false });
 
-    this.cyl(root, "m19C193EastPost", 0.12, 3.0, 5.2, 1.5, 22.4, "#64748B", { mat: steelMat });
+    this.cyl(root, "m19C193EastPost", 0.12, 3.0, 5.2, 1.5, 22.48, "#64748B", { mat: steelMat });
     this.box(root, "m19C193EastBack", 0.78, 1.88, 0.06, 5.2, 2.35, 22.4, "#64748B", steelMat, { rotY: -0.18 });
     this.atlasSignFace(root, "m19C193EastFace", 0.74, 1.84, 5.18, 2.35, 22.34, atlasMat, UV_EAST_SIGN, { rotY: -0.18 });
 

@@ -234,7 +234,7 @@ const SHOTS = [
     activeStopIdx: 1,
     hideBottomPill: true,
     speedKmh: 18,
-    gearLabel: 'D2',
+    gearLabel: 'D1',
     navHighway: '台9線',
     navDist: '0.1 km',
     navLabel: '竹田第 1 管制站 · 金針山莊冷鏈',
@@ -281,7 +281,7 @@ const SHOTS = [
     tierLabel: 'T2B 冷鏈',
     mode: '1p_pda',
     truckPose: { lx: -4.2, lz: 14.5, yaw: Math.PI - 0.12, speed: 0 },
-    camLocal: { cx: -0.04, cy: 1.43, cz: 1.24, tx: 0.0, ty: 1.38, tz: 2.24, fov: 0.78 },
+    camLocal: { cx: -0.04, cy: 1.43, cz: 1.24, tx: 0.0, ty: 1.41, tz: 2.24, fov: 0.78 },
     activeStopIdx: 2,
     hideBottomPill: true,
     speedKmh: 0,
@@ -381,7 +381,7 @@ const SHOTS = [
     tierLabel: '步行推車',
     mode: '1p_pda',
     truckPose: { lx: -5.2, lz: 2.0, yaw: 0.02, speed: 0, hazard: true },
-    camLocal: { cx: -0.06, cy: 1.48, cz: 5.44, tx: 0.28, ty: 1.32, tz: 13.4, fov: 0.86 },
+    camLocal: { cx: -0.06, cy: 1.48, cz: 5.44, tx: 0.28, ty: 1.78, tz: 13.4, fov: 0.86 },
     activeStopIdx: 4,
     hideBottomPill: true,
     speedKmh: 4,
@@ -1216,12 +1216,14 @@ async function main() {
             longitudinalG: 0.08,
             lateralG: 0.04,
           });
-          c.m11.setDriveTelemetryOverride(18);
+          const authGear = c.m11.setDriveTelemetryOverride(s.speedKmh);
+          const gearCode = authGear?.gearCode || s.gearLabel;
+          s.gearLabel = gearCode;
           t.resetLook();
           const rig = c.m4.getRig();
           if (rig) {
             if (rig.raindropGlassMesh) rig.raindropGlassMesh.setEnabled(false);
-            rig.atlas.updateCabCluster(19240, 'D2', 18, 86, '六十石山 · 竹田管制站單向上山', 1850);
+            rig.atlas.updateCabCluster(19240, gearCode, s.speedKmh, 86, '六十石山 · 竹田管制站單向上山', 1850);
             if (!rig.__m19MirrorWrap) {
               rig.__m19MirrorWrap = true;
               const origUpd = rig.update.bind(rig);
@@ -1231,6 +1233,7 @@ async function main() {
                   if (window.__m19M14Hook === 'mountain_cab_1p') {
                     window.__m19Cap.bindCabMirrors();
                     if (rig.raindropGlassMesh) rig.raindropGlassMesh.setEnabled(false);
+                    rig.atlas.updateCabCluster(19240, window.__m19CabGearCode || 'D1', 18, 86, '六十石山 · 竹田管制站單向上山', 1850);
                   }
                 } catch {
                   /* ignore */
@@ -1238,6 +1241,7 @@ async function main() {
                 return out;
               };
             }
+            window.__m19CabGearCode = gearCode;
           }
           cap.bindCabMirrors();
         } else if (s.mode === '1p_scooter' && scooterWorld) {
