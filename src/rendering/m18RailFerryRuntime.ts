@@ -868,6 +868,13 @@ export class M18RailFerryRuntime {
     this.stageStillId = null;
   }
 
+  evictAllPlates(): void {
+    for (const id of [...this.resident.keys()]) {
+      this.disposePlate(id);
+    }
+    this.ledger.activeMask[0] = 0;
+  }
+
   private reg(mesh: Mesh, root: TransformNode, isM18Plate = false): Mesh {
     mesh.parent = root;
     mesh.receiveShadows = true;

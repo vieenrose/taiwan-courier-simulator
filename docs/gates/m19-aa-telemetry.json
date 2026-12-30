@@ -1,0 +1,437 @@
+{
+  "schemaVersion": "m19.aa-telemetry.v1",
+  "milestone": "M19 (v3.4-dev)",
+  "generatedAt": "2026-12-30T01:14:05.364Z",
+  "angleBackend": "gl-egl",
+  "passed": 19,
+  "totalChecks": 19,
+  "stage2ColdInPageMs": 2338.2,
+  "zeroGcProbe": {
+    "heapGrowthMB": 0,
+    "nanCount": 0
+  },
+  "budgets": {
+    "maxDraws": 741,
+    "maxMats": 179,
+    "maxCareerEstVramMb": 348.95,
+    "maxUnifiedPlates": 4,
+    "maxM19Plates": 2
+  },
+  "checks": [
+    {
+      "id": "G0_LOCKED_HASHES_136",
+      "pass": true,
+      "detail": "136/136 intact"
+    },
+    {
+      "id": "G0_M19_PURE_TS_8_NO_INDEX",
+      "pass": true,
+      "detail": "modules=8/8 hasIndex=false badImports=0 tests=8/8"
+    },
+    {
+      "id": "G0_M19_PBR_MANIFEST_4",
+      "pass": true,
+      "detail": "plates=4/4 maps=12/12 vram=12MiB bad=0"
+    },
+    {
+      "id": "G0_ZERO_TOFU_GLYPHS",
+      "pass": true,
+      "detail": "bad=0"
+    },
+    {
+      "id": "PERF_STAGE2_COLD_BOOT",
+      "pass": true,
+      "detail": "stage2ColdMs=2338.2ms / 3200ms"
+    },
+    {
+      "id": "SIM_19_01",
+      "pass": true,
+      "detail": "result=1 failCode=0"
+    },
+    {
+      "id": "SIM_19_02",
+      "pass": true,
+      "detail": "result=1 failCode=0"
+    },
+    {
+      "id": "SIM_19_03",
+      "pass": true,
+      "detail": "result=1 failCode=0"
+    },
+    {
+      "id": "SIM_19_04",
+      "pass": true,
+      "detail": "result=1 failCode=0"
+    },
+    {
+      "id": "SIM_19_05",
+      "pass": true,
+      "detail": "result=1 failCode=0"
+    },
+    {
+      "id": "SIM_19_06",
+      "pass": true,
+      "detail": "result=1 failCode=0"
+    },
+    {
+      "id": "PERF_ZERO_GC_600_FRAMES",
+      "pass": true,
+      "detail": "heapGrowthMB=0MB nanCount=0"
+    },
+    {
+      "id": "BUDGET_MATS_TARGET_185",
+      "pass": true,
+      "detail": "maxMats=179 (target <= 185, hard <= 200)"
+    },
+    {
+      "id": "BUDGET_VRAM_TARGET_350",
+      "pass": true,
+      "detail": "maxCareerEstVram=348.95MB (target <= 350MB, hard <= 365MB)"
+    },
+    {
+      "id": "BUDGET_DRAWS_1050",
+      "pass": true,
+      "detail": "maxDraws=741 / 1050 (hard <= 1100)"
+    },
+    {
+      "id": "BUDGET_UNIFIED_RESIDENCY",
+      "pass": true,
+      "detail": "maxUnified=4/4, maxM19=2/2"
+    },
+    {
+      "id": "M19_DUAL_RTT_MIRRORS_1P",
+      "pass": true,
+      "detail": "S2 L=0%/42d R=0%/42d | S6 L=0.08%/42d R=0.15%/42d (<35%)"
+    },
+    {
+      "id": "M19_LIGHTING_EXPOSURE_FLOOR",
+      "pass": true,
+      "detail": "minLum=64.9 (>=58) | maxBright=0.155% (<1%) | maxDark=14.528% (<22%)"
+    },
+    {
+      "id": "RUNTIME_ERRORS_ZERO",
+      "pass": true,
+      "detail": "pageErrors=0 httpErrors=0 cdn=0"
+    }
+  ],
+  "shotMetrics": [
+    {
+      "stillId": 1,
+      "filename": "m19-aa-01-liushishi-daylily-switchback-t1-3p.jpg",
+      "zone": "DAYLILY_RIDGE_SWITCHBACK",
+      "draws": 359,
+      "mats": 178,
+      "careerEstVramMb": 347.2,
+      "m19ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 1197215,
+      "meanLum": 81.26,
+      "stdLum": 41.38,
+      "brightPct": 0.155,
+      "darkPct": 0.491
+    },
+    {
+      "stillId": 2,
+      "filename": "m19-aa-02-liushishi-checkpoint-embankment-1p.jpg",
+      "zone": "DAYLILY_RIDGE_SWITCHBACK",
+      "draws": 460,
+      "mats": 178,
+      "careerEstVramMb": 347.2,
+      "m19ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": {
+        "m4_leftMirrorRtt": {
+          "name": "m4_leftMirrorRtt",
+          "draws": 42,
+          "darkPct": 0,
+          "meanLum": 155.8
+        },
+        "m4_rightMirrorRtt": {
+          "name": "m4_rightMirrorRtt",
+          "draws": 42,
+          "darkPct": 0,
+          "meanLum": 154.5
+        }
+      },
+      "width": 2560,
+      "height": 1440,
+      "bytes": 880041,
+      "meanLum": 64.9,
+      "stdLum": 56.65,
+      "brightPct": 0.13,
+      "darkPct": 14.528
+    },
+    {
+      "stillId": 3,
+      "filename": "m19-aa-03-agricoop-precool-dock-t2b-3p.jpg",
+      "zone": "AGRI_COOP_COLDCHAIN",
+      "draws": 543,
+      "mats": 178,
+      "careerEstVramMb": 347.2,
+      "m19ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 994675,
+      "meanLum": 105.65,
+      "stdLum": 61.46,
+      "brightPct": 0.12,
+      "darkPct": 0.522
+    },
+    {
+      "stillId": 4,
+      "filename": "m19-aa-04-agricoop-batch-scanner-1p.jpg",
+      "zone": "AGRI_COOP_COLDCHAIN",
+      "draws": 564,
+      "mats": 179,
+      "careerEstVramMb": 347.2,
+      "m19ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 959771,
+      "meanLum": 97.59,
+      "stdLum": 71.08,
+      "brightPct": 0.108,
+      "darkPct": 6.069
+    },
+    {
+      "stillId": 5,
+      "filename": "m19-aa-05-morning-market-alley-scooter-3p.jpg",
+      "zone": "MORNING_MARKET_ALLEY",
+      "draws": 734,
+      "mats": 178,
+      "careerEstVramMb": 348.95,
+      "m19ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 1219895,
+      "meanLum": 105.93,
+      "stdLum": 45.94,
+      "brightPct": 0.109,
+      "darkPct": 0.081
+    },
+    {
+      "stillId": 6,
+      "filename": "m19-aa-06-morning-market-stall-cod-1p.jpg",
+      "zone": "MORNING_MARKET_ALLEY",
+      "draws": 741,
+      "mats": 178,
+      "careerEstVramMb": 348.95,
+      "m19ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": {
+        "mirror_rtt_L": {
+          "name": "mirror_rtt_L",
+          "draws": 42,
+          "darkPct": 0.08,
+          "meanLum": 133.9
+        },
+        "mirror_rtt_R": {
+          "name": "mirror_rtt_R",
+          "draws": 42,
+          "darkPct": 0.15,
+          "meanLum": 128.6
+        }
+      },
+      "width": 2560,
+      "height": 1440,
+      "bytes": 1170346,
+      "meanLum": 92.72,
+      "stdLum": 49.52,
+      "brightPct": 0.091,
+      "darkPct": 4.848
+    },
+    {
+      "stillId": 7,
+      "filename": "m19-aa-07-school-lane-fluorescent-cutoff-t2a-3p.jpg",
+      "zone": "SCHOOL_LANE_CUTOFF",
+      "draws": 476,
+      "mats": 178,
+      "careerEstVramMb": 347.2,
+      "m19ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 1000915,
+      "meanLum": 90.85,
+      "stdLum": 41.27,
+      "brightPct": 0.082,
+      "darkPct": 0.428
+    },
+    {
+      "stillId": 8,
+      "filename": "m19-aa-08-school-guardhouse-handtruck-1p.jpg",
+      "zone": "SCHOOL_LANE_CUTOFF",
+      "draws": 528,
+      "mats": 179,
+      "careerEstVramMb": 347.2,
+      "m19ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 940578,
+      "meanLum": 86.38,
+      "stdLum": 59.5,
+      "brightPct": 0.074,
+      "darkPct": 10.164
+    },
+    {
+      "stillId": 9,
+      "filename": "m19-aa-09-county193-agricart-yield-t2a-3p.jpg",
+      "zone": "COUNTY193_ORCHARD_LANE",
+      "draws": 353,
+      "mats": 178,
+      "careerEstVramMb": 347.2,
+      "m19ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 1006246,
+      "meanLum": 82.94,
+      "stdLum": 40.39,
+      "brightPct": 0.065,
+      "darkPct": 0.317
+    },
+    {
+      "stillId": 10,
+      "filename": "m19-aa-10-valley-harvest-settlement-sunset-3p.jpg",
+      "zone": "AGRI_COOP_COLDCHAIN",
+      "draws": 681,
+      "mats": 178,
+      "careerEstVramMb": 348.95,
+      "m19ResidentPlates": 2,
+      "unifiedResidentPlates": 4,
+      "mirrors": null,
+      "width": 2560,
+      "height": 1440,
+      "bytes": 1008793,
+      "meanLum": 93.05,
+      "stdLum": 57.44,
+      "brightPct": 0.056,
+      "darkPct": 0.909
+    }
+  ],
+  "simSuite": {
+    "pass": true,
+    "failCount": 0,
+    "verifierResults": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "verifierFailCodes": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "callout": "【金針山莊冷鏈】六十石山稜線：金針山稜線窄道會車，注意路肩玄武岩落石與側傾角度。（派單序號#4217）",
+    "allCallouts": [
+      "【金針山莊冷鏈】六十石山稜線：金針山稜線窄道會車，注意路肩玄武岩落石與側傾角度。（派單序號#4217）",
+      "【舞鶴茗茶產銷班】農會預冷站：農會月台鮮果預冷完畢，請於時限內完成裝載與封條點交。（派單序號#7074）",
+      "【金針山莊冷鏈】玉穗早市巷：早市蔬果生鮮代收件到點，請避開買菜人潮並確認貨款金額。（派單序號#6969）",
+      "【金針山莊冷鏈】花東通學巷：學區路口設有減速丘與行人優先區，請勿急煞或鳴按長喇叭。（派單序號#1873）",
+      "【黑熊快遞】縣道一九三果園：縣道一九三線果園路段農機緩行，請保持安全距離耐心禮讓。（派單序號#5510）"
+    ],
+    "zonesTested": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "settlement": {
+      "grossFareNtd": 1400,
+      "surgeBonusNtd": 850,
+      "tipNtd": 250,
+      "fineNtd": 0,
+      "damageNtd": 0,
+      "netNtd": 2500,
+      "codCollectedNtd": 1480,
+      "codRemittedNtd": 1480,
+      "codShortageNtd": 0,
+      "startingWalletNtd": 15000,
+      "endingWalletNtd": 17500,
+      "rank": "A",
+      "conserved": true
+    },
+    "snapshot": {
+      "switchbackMaxRollDeg": 9.4,
+      "switchbackMaxWheelSlip": 0.12,
+      "switchbackOffRoadCount": 0,
+      "reeferTempC": 3.5,
+      "coldChainBreachSec": 0,
+      "marketPedestrianNearMissCount": 0,
+      "marketStallCollisionCount": 0,
+      "schoolLaneMaxSpeedKmh": 22,
+      "schoolLaneCurfewViolations": 0,
+      "ledgerConserved": true,
+      "ledgerNetDriftNtd": 0,
+      "budgetGateMask": 0,
+      "manifestValid": true,
+      "calloutValid": true,
+      "forbiddenTrademarkCount": 0
+    },
+    "leakedPoolSlots": 0,
+    "thermalOk": true,
+    "audit": {
+      "ready": true,
+      "stageStillId": null,
+      "activeZoneId": "DAYLILY_RIDGE_SWITCHBACK",
+      "m19ResidentPlates": 0,
+      "m19ResidentPlateIds": [],
+      "m18ResidentPlates": 0,
+      "m17ResidentPlates": 0,
+      "unifiedResidentPlates": 0,
+      "maxM19PlatesAllowed": 2,
+      "maxUnifiedPlatesAllowed": 4,
+      "maxObservedM19Plates": 0,
+      "maxObservedUnifiedPlates": 0,
+      "totalLoads": 0,
+      "totalEvictions": 0,
+      "lastLoadMs": 0,
+      "pbrOverlayCount": 0,
+      "props": 0,
+      "careerEstVramMb": 341.2,
+      "careerTargetCapMb": 350,
+      "careerHardCapMb": 365,
+      "sceneMatCount": 72,
+      "matTargetCap": 185,
+      "matHardCap": 200,
+      "withinTargetVram": true,
+      "withinTargetMats": true,
+      "headroom": {
+        "residentPlates": 0,
+        "m19ResidentPlates": 0,
+        "vramMb": 341.2,
+        "targetVramHeadroomMb": 8.8,
+        "hardVramHeadroomMb": 23.8,
+        "totalMaterials": 161,
+        "targetMatHeadroom": 24,
+        "hardMatHeadroom": 39,
+        "withinTargetCaps": true,
+        "withinHardCaps": true
+      },
+      "manifestValid": true
+    }
+  },
+  "pageErrors": [],
+  "httpErrors": [],
+  "externalCdnViolations": []
+}

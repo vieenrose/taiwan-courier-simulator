@@ -28,6 +28,7 @@ import { M15LivingWorldRuntime, installWindowM15Probes } from "./rendering/m15Li
 import { M16ScooterAndPbrRuntime, installWindowM16Probes } from "./rendering/m16ScooterAndPbrRuntime";
 import { M17HarborNightMarketRuntime, installWindowM17Probes } from "./rendering/m17HarborNightMarketRuntime";
 import { M18RailFerryRuntime, installWindowM18Probes } from "./rendering/m18RailFerryRuntime";
+import { M19ValleyHarvestRuntime, installWindowM19Probes } from "./rendering/m19ValleyHarvestRuntime";
 import { installWindowM14AudioProbe } from "./audio/m14WebAudioEngine";
 import type { M14WeatherRegimeId } from "./courier/m14/weather_regime_director";
 import type { WiperModeM14 } from "./courier/m14/wiper_rain_fbo_contract";
@@ -65,6 +66,7 @@ if (IS_AA_MODE) {
   installWindowM16Probes();
   installWindowM17Probes();
   installWindowM18Probes();
+  installWindowM19Probes();
 }
 const params = new URLSearchParams(location.search);
 const crucibleUrlConfig = parseCrucibleUrlConfig(location.search);
@@ -577,6 +579,14 @@ async function init(): Promise<void> {
     ? M18RailFerryRuntime.forScene(scene, {
         getM16: () => m16AaCareer,
         getM17: () => m17AaCareer,
+        truck,
+      })
+    : null;
+  const m19AaCareer = IS_AA_MODE && m14AaCareer
+    ? M19ValleyHarvestRuntime.forScene(scene, {
+        getM16: () => m16AaCareer,
+        getM17: () => m17AaCareer,
+        getM18: () => m18AaCareer,
         truck,
       })
     : null;
@@ -1343,8 +1353,21 @@ async function init(): Promise<void> {
           clearShowcase: () => m18AaCareer.clearShowcase(),
         }
       : null,
+    m19Aa: m19AaCareer
+      ? {
+          runtime: m19AaCareer,
+          audit: () => m19AaCareer.getAudit(),
+          runSuite: () => m19AaCareer.runSuite(),
+          stepZeroGcSoak: (frameIdx: number) => m19AaCareer.stepZeroGcSoak(frameIdx),
+          waitReady: (ms = 15000) => m19AaCareer.waitReady(ms),
+          stageStill: (stillId: number, opts?: import("./rendering/m19ValleyHarvestRuntime").M19StageOptions) =>
+            m19AaCareer.stageStill(stillId, opts),
+          clearShowcase: () => m19AaCareer.clearShowcase(),
+        }
+      : null,
     camera: cameraRig.camera, cameraRig, mirrorSystem, assetManager, renderPipeline,
   };
+  (window as unknown as { __m19Aa?: unknown }).__m19Aa = (window as unknown as { __tts?: { m19Aa?: unknown } }).__tts?.m19Aa ?? null;
   (window as unknown as { __ttsCourierDebug?: unknown }).__ttsCourierDebug = courier.getDebugApi();
 
   console.log(
