@@ -1,0 +1,230 @@
+{
+  "version": "2.0.0-dev",
+  "generatedAt": "2026-12-23T06:17:39.803Z",
+  "resolution": 1024,
+  "format": "webp",
+  "totalBytes": 5946292,
+  "totalMB": 5.67,
+  "sets": [
+    {
+      "id": "asphalt",
+      "size": 1024,
+      "albedo": "assets/pbr-v2/asphalt_albedo.webp",
+      "normal": "assets/pbr-v2/asphalt_normal.webp",
+      "orm": "assets/pbr-v2/asphalt_orm.webp",
+      "alphaCutout": false,
+      "source": "asphalt-height.png (4× tiled fine-grain + micro-grit)",
+      "roughnessRange": [
+        0.68,
+        0.92
+      ],
+      "metallicRange": [
+        0,
+        0
+      ],
+      "normalStrength": 2.1,
+      "albedoBytes": 19400,
+      "normalBytes": 134026,
+      "ormBytes": 25276,
+      "totalBytes": 178702
+    },
+    {
+      "id": "concrete-wall",
+      "size": 1024,
+      "albedo": "assets/pbr-v2/concrete-wall_albedo.webp",
+      "normal": "assets/pbr-v2/concrete-wall_normal.webp",
+      "orm": "assets/pbr-v2/concrete-wall_orm.webp",
+      "alphaCutout": false,
+      "source": "concrete-wall-seamless.png",
+      "roughnessRange": [
+        0.71,
+        0.93
+      ],
+      "metallicRange": [
+        0,
+        0
+      ],
+      "normalStrength": 3.6,
+      "albedoBytes": 229352,
+      "normalBytes": 285382,
+      "ormBytes": 26262,
+      "totalBytes": 540996
+    },
+    {
+      "id": "concrete-apron",
+      "size": 1024,
+      "albedo": "assets/pbr-v2/concrete-apron_albedo.webp",
+      "normal": "assets/pbr-v2/concrete-apron_normal.webp",
+      "orm": "assets/pbr-v2/concrete-apron_orm.webp",
+      "alphaCutout": false,
+      "source": "concrete-wall-seamless.png (synthesized 2×2 expansion joints)",
+      "roughnessRange": [
+        0.68,
+        0.94
+      ],
+      "metallicRange": [
+        0,
+        0
+      ],
+      "normalStrength": 5.8,
+      "albedoBytes": 184454,
+      "normalBytes": 271996,
+      "ormBytes": 24526,
+      "totalBytes": 480976
+    },
+    {
+      "id": "building-facade",
+      "size": 1024,
+      "albedo": "assets/pbr-v2/building-facade_albedo.webp",
+      "normal": "assets/pbr-v2/building-facade_normal.webp",
+      "orm": "assets/pbr-v2/building-facade_orm.webp",
+      "alphaCutout": false,
+      "source": "building-facade.png",
+      "roughnessRange": [
+        0.18,
+        0.84
+      ],
+      "metallicRange": [
+        0,
+        0.12
+      ],
+      "normalStrength": 4.4,
+      "albedoBytes": 178722,
+      "normalBytes": 192206,
+      "ormBytes": 64202,
+      "totalBytes": 435130
+    },
+    {
+      "id": "corrugated-metal",
+      "size": 1024,
+      "albedo": "assets/pbr-v2/corrugated-metal_albedo.webp",
+      "normal": "assets/pbr-v2/corrugated-metal_normal.webp",
+      "orm": "assets/pbr-v2/corrugated-metal_orm.webp",
+      "alphaCutout": false,
+      "source": "corrugated-metal-seamless.png",
+      "roughnessRange": [
+        0.32,
+        0.62
+      ],
+      "metallicRange": [
+        0.63,
+        0.81
+      ],
+      "normalStrength": 6.2,
+      "albedoBytes": 146664,
+      "normalBytes": 272892,
+      "ormBytes": 28058,
+      "totalBytes": 447614
+    },
+    {
+      "id": "grass-field",
+      "size": 1024,
+      "albedo": "assets/pbr-v2/grass-field_albedo.webp",
+      "normal": "assets/pbr-v2/grass-field_normal.webp",
+      "orm": "assets/pbr-v2/grass-field_orm.webp",
+      "alphaCutout": false,
+      "source": "grass-field-seamless.png",
+      "roughnessRange": [
+        0.86,
+        0.94
+      ],
+      "metallicRange": [
+        0,
+        0
+      ],
+      "normalStrength": 4,
+      "albedoBytes": 494306,
+      "normalBytes": 458074,
+      "ormBytes": 103460,
+      "totalBytes": 1055840
+    },
+    {
+      "id": "gravel-dirt",
+      "size": 1024,
+      "albedo": "assets/pbr-v2/gravel-dirt_albedo.webp",
+      "normal": "assets/pbr-v2/gravel-dirt_normal.webp",
+      "orm": "assets/pbr-v2/gravel-dirt_orm.webp",
+      "alphaCutout": false,
+      "source": "gravel-dirt-seamless.png",
+      "roughnessRange": [
+        0.82,
+        0.94
+      ],
+      "metallicRange": [
+        0,
+        0
+      ],
+      "normalStrength": 5,
+      "albedoBytes": 354546,
+      "normalBytes": 475906,
+      "ormBytes": 64176,
+      "totalBytes": 894628
+    },
+    {
+      "id": "rock-cliff",
+      "size": 1024,
+      "albedo": "assets/pbr-v2/rock-cliff_albedo.webp",
+      "normal": "assets/pbr-v2/rock-cliff_normal.webp",
+      "orm": "assets/pbr-v2/rock-cliff_orm.webp",
+      "alphaCutout": false,
+      "source": "rock-cliff-seamless.png",
+      "roughnessRange": [
+        0.77,
+        0.93
+      ],
+      "metallicRange": [
+        0,
+        0
+      ],
+      "normalStrength": 5.6,
+      "albedoBytes": 340430,
+      "normalBytes": 384444,
+      "ormBytes": 49356,
+      "totalBytes": 774230
+    },
+    {
+      "id": "rusty-steel",
+      "size": 1024,
+      "albedo": "assets/pbr-v2/rusty-steel_albedo.webp",
+      "normal": "assets/pbr-v2/rusty-steel_normal.webp",
+      "orm": "assets/pbr-v2/rusty-steel_orm.webp",
+      "alphaCutout": false,
+      "source": "rusty-steel-seamless.png",
+      "roughnessRange": [
+        0.42,
+        0.92
+      ],
+      "metallicRange": [
+        0.12,
+        0.84
+      ],
+      "normalStrength": 4.8,
+      "albedoBytes": 206844,
+      "normalBytes": 335616,
+      "ormBytes": 76774,
+      "totalBytes": 619234
+    },
+    {
+      "id": "tree-foliage",
+      "size": 1024,
+      "albedo": "assets/pbr-v2/tree-foliage_albedo.webp",
+      "normal": "assets/pbr-v2/tree-foliage_normal.webp",
+      "orm": "assets/pbr-v2/tree-foliage_orm.webp",
+      "alphaCutout": true,
+      "source": "tree-foliage.png + tree-foliage-alpha.png",
+      "roughnessRange": [
+        0.62,
+        0.8
+      ],
+      "metallicRange": [
+        0,
+        0
+      ],
+      "normalStrength": 3.2,
+      "albedoBytes": 276252,
+      "normalBytes": 196576,
+      "ormBytes": 46114,
+      "totalBytes": 518942
+    }
+  ]
+}

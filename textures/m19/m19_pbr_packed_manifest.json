@@ -1,0 +1,244 @@
+{
+  "schemaVersion": "m19.pbr-packed-manifest.v1",
+  "masterResolutionPx": 2048,
+  "runtimeAlbedoNormalPx": 1024,
+  "runtimeOrmPx": 512,
+  "normalSpace": "OPENGL_PLUS_Y",
+  "plateCount": 4,
+  "totalTextureMaps": 12,
+  "totalDiskBytes": 23730490,
+  "totalEstGpuVramBc7MipmappedBytes": 12583232,
+  "totalEstGpuVramBc7MipmappedMiB": 12,
+  "totalEstGpuVramRgba8MipmappedBytes": 50331632,
+  "totalEstimatedVramMb": 12,
+  "maxUnifiedResidentPlates": 4,
+  "maxM19ResidentPlates": 2,
+  "zoneResidencyModes": {
+    "DAYLILY_RIDGE_SWITCHBACK": [
+      0,
+      3
+    ],
+    "AGRI_COOP_COLDCHAIN": [
+      1,
+      3
+    ],
+    "MORNING_MARKET_ALLEY": [
+      2,
+      3
+    ],
+    "SCHOOL_LANE_CUTOFF": [
+      2,
+      3
+    ],
+    "COUNTY193_ORCHARD_LANE": [
+      0,
+      3
+    ]
+  },
+  "plates": [
+    {
+      "plateId": "pbr_tw_liushishi_daylily_basalt_2k",
+      "zone": "DAYLILY_RIDGE_SWITCHBACK",
+      "zoneBit": 1,
+      "isAtlas": false,
+      "wrapMode": "both",
+      "residencyPriority": 6,
+      "estimatedVramMb": 3,
+      "source": "pbr_tw_liushishi_daylily_basalt_2k.png",
+      "sourceSha256": "48ef4db9f9381e84e9b52491b6a152054f0317396ede2fa66fab498e8b0e4626",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": false,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.4784,
+          0.9804
+        ],
+        "roughnessMeasuredMinMax": [
+          0.4039,
+          0.9412
+        ],
+        "metallicMeasuredMinMax": [
+          0,
+          0.0431
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_liushishi_daylily_basalt_2k_albedo.png",
+          "bytes": 2694606,
+          "sha256": "9799b06c431cf833fdb5cefd9b3d6699ee2025d9dd13f69d01b448b3402d164e"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_liushishi_daylily_basalt_2k_normal_gl.png",
+          "bytes": 3129369,
+          "sha256": "62f5b6f19eec0b0ee7f50cf23f245f2b37489fd8e83e418e329d4709a255f210"
+        },
+        "orm": {
+          "filename": "pbr_tw_liushishi_daylily_basalt_2k_orm.png",
+          "bytes": 521194,
+          "sha256": "17e09670f558b8355c2f931c8ffd6f0629e75094a294287e2aaab71873dc3a8e"
+        }
+      },
+      "diskTotalBytes": 6345169,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    },
+    {
+      "plateId": "pbr_tw_agri_coop_precool_concrete_2k",
+      "zone": "AGRI_COOP_COLDCHAIN",
+      "zoneBit": 2,
+      "isAtlas": false,
+      "wrapMode": "x",
+      "residencyPriority": 5,
+      "estimatedVramMb": 3,
+      "source": "pbr_tw_agri_coop_precool_concrete_2k.png",
+      "sourceSha256": "fdda65838d77c1f3bd7cb52e296a7f82029932be1f41a50d1ae1a84b65a3b855",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": false,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.5412,
+          0.9843
+        ],
+        "roughnessMeasuredMinMax": [
+          0.3059,
+          0.9216
+        ],
+        "metallicMeasuredMinMax": [
+          0,
+          0.7804
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_agri_coop_precool_concrete_2k_albedo.png",
+          "bytes": 2110761,
+          "sha256": "1df9afc34f20972a1db81403e23efa5e59842445954eb2d83747407a0da37d3e"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_agri_coop_precool_concrete_2k_normal_gl.png",
+          "bytes": 3069001,
+          "sha256": "d8292472e4b003c5eb6b0c8b885159e78e76b8a5ca9aebc196c44b985544e9d2"
+        },
+        "orm": {
+          "filename": "pbr_tw_agri_coop_precool_concrete_2k_orm.png",
+          "bytes": 298925,
+          "sha256": "ec358587baea3cca7fd35a0e5270e4c8432ede660de42f214b1c0e4cb822543a"
+        }
+      },
+      "diskTotalBytes": 5478687,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    },
+    {
+      "plateId": "pbr_tw_morning_market_wet_alley_2k",
+      "zone": "MORNING_MARKET_ALLEY",
+      "zoneBit": 4,
+      "isAtlas": false,
+      "wrapMode": "y",
+      "residencyPriority": 5,
+      "estimatedVramMb": 3,
+      "source": "pbr_tw_morning_market_wet_alley_2k.png",
+      "sourceSha256": "323df3c9dceaf1d708eaf7b489fce6d802964cd5ff99ba77fe11c0c1bca9dc69",
+      "seamlessTileable": true,
+      "watermarkHealedBottomRight": false,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.502,
+          0.9804
+        ],
+        "roughnessMeasuredMinMax": [
+          0.2196,
+          0.8902
+        ],
+        "metallicMeasuredMinMax": [
+          0,
+          0.8196
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_morning_market_wet_alley_2k_albedo.png",
+          "bytes": 2630308,
+          "sha256": "488fab235086b31297d87278d8170bc57f138ce7688d55d164db116a095818d1"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_morning_market_wet_alley_2k_normal_gl.png",
+          "bytes": 3111333,
+          "sha256": "c80f002a1803ad22c9d8850741d49e4726a5021486a90f3a574606b3d44fd3b6"
+        },
+        "orm": {
+          "filename": "pbr_tw_morning_market_wet_alley_2k_orm.png",
+          "bytes": 468957,
+          "sha256": "f9c3cad858dbe0143f9974fe8e00427151d8666153f34b3bf816218b78fa0215"
+        }
+      },
+      "diskTotalBytes": 6210598,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    },
+    {
+      "plateId": "pbr_tw_valley_market_school_atlas_2k",
+      "zone": "SCHOOL_LANE_CUTOFF",
+      "zoneBit": 15,
+      "isAtlas": true,
+      "wrapMode": "none",
+      "residencyPriority": 4,
+      "estimatedVramMb": 3,
+      "source": "pbr_tw_valley_market_school_atlas_2k.png",
+      "sourceSha256": "909dcc6c4187590b69aad41f1939425f2b56088e7a12abe4e0462c555283d069",
+      "seamlessTileable": false,
+      "watermarkHealedBottomRight": false,
+      "masterResolutionPx": 2048,
+      "runtimeAlbedoNormalPx": 1024,
+      "runtimeOrmPx": 512,
+      "normalSpace": "OPENGL_PLUS_Y",
+      "ormStats": {
+        "aoMeasuredMinMax": [
+          0.6196,
+          0.9882
+        ],
+        "roughnessMeasuredMinMax": [
+          0.3333,
+          0.9216
+        ],
+        "metallicMeasuredMinMax": [
+          0,
+          0.8392
+        ]
+      },
+      "files": {
+        "albedo": {
+          "filename": "pbr_tw_valley_market_school_atlas_2k_albedo.png",
+          "bytes": 2606560,
+          "sha256": "c7db11b74e414a5af6540abf246b8ff652deee796f80323b2af3ed864e818618"
+        },
+        "normalGl": {
+          "filename": "pbr_tw_valley_market_school_atlas_2k_normal_gl.png",
+          "bytes": 2789711,
+          "sha256": "6d7ec2c2feb7b26f1a1d9ec1cbd61ddd5e4d3fe427282855f3083532d4e9a0d1"
+        },
+        "orm": {
+          "filename": "pbr_tw_valley_market_school_atlas_2k_orm.png",
+          "bytes": 299765,
+          "sha256": "967fa1c00b57b8d08f3538c5037f48851791a2e6b166de930b3539c1e283a59c"
+        }
+      },
+      "diskTotalBytes": 5696036,
+      "estGpuVramBc7MipmappedBytes": 3145808,
+      "estGpuVramRgba8MipmappedBytes": 12582908
+    }
+  ]
+}

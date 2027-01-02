@@ -1,0 +1,32 @@
+{
+  "version": "2.0.0-dev",
+  "workPackage": "WP20.3",
+  "generatedBy": "scripts/build-v20-wp3-glbs.mjs",
+  "externalReferences": [
+    {
+      "name": "ClearCoatCarPaint.glb",
+      "source": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/ClearCoatCarPaint/glTF-Binary/ClearCoatCarPaint.glb",
+      "license": "CC0 1.0 Universal",
+      "fetchedBytes": 117760,
+      "role": "Clearcoat PBR calibration reference (not bundled directly at runtime to avoid unbranded bloat; parameters mirrored in pbrV2_vehicleClearcoat and pbrV2_fleetLiveryAtlas)"
+    }
+  ],
+  "authoredAssets": {
+    "method": "Deterministic pure-Node lofted, subdivided, face-weighted beveled, and skeletal-skinned glTF 2.0 binary compiler (zero external CDN/runtime fetches, zero corporate trademarks, exact Taiwan B2C light-fleet & East-Taiwan subtropical specs)",
+    "note": "To guarantee zero real corporate trademarks, exact child-node rigging contracts (doors, wheels, steering forks, wiper arms, shore-power socket, dolly plate, RTT mirror planes), skeletal skinning with 4 named Courier_* AnimationGroups, and strict vertex/material budgets (< 19.5 MB new assets, <= 94m), all 12 WP20.3 runtime .glb assets are compiled deterministically in scripts/build-v20-wp3-glbs.mjs with CC0-compatible ClearCoat calibration.",
+    "assets": [
+      "fleet_t0_scooter.glb",
+      "fleet_t1_van.glb",
+      "fleet_t2a_box35t.glb",
+      "fleet_t2b_reefer35t.glb",
+      "traffic_sedan.glb",
+      "traffic_suv.glb",
+      "courier_avatar.glb",
+      "courier_dolly.glb",
+      "cockpit_lhd_v2.glb",
+      "foliage_banyan.glb",
+      "foliage_coconut_palm.glb",
+      "foliage_bamboo_clump.glb"
+    ]
+  }
+}

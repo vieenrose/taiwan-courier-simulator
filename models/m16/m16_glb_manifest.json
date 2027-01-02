@@ -1,0 +1,124 @@
+{
+  "schemaVersion": "m16.glb-manifest.v1",
+  "coordinateConvention": "+Z forward, +Y up, right-handed meters",
+  "assets": {
+    "m16_hero_scooter_1p.glb": {
+      "triangleCount": 4054,
+      "vertexCount": 5977,
+      "byteSize": 1191556,
+      "sha256": "1fb92b3080ce1f6e3bca15b998ef28045ed6e735367f5ba06ca707670683f681",
+      "aabbMin": [
+        -0.2521,
+        -0.7526,
+        -0.886
+      ],
+      "aabbMax": [
+        0.2521,
+        0.86,
+        0.7
+      ],
+      "nodeNames": [
+        "scooter_root",
+        "scooter_lean_pivot",
+        "scooter_fork_steer_pivot",
+        "handlebar_grip_L",
+        "handlebar_grip_R",
+        "brake_lever_L",
+        "brake_lever_R",
+        "dash_lcd_screen",
+        "mirror_rtt_L",
+        "mirror_rtt_R",
+        "windscreen_rain_mesh",
+        "rear_rack_pivot",
+        "topbox_body",
+        "topbox_lid_hinge",
+        "topbox_latch"
+      ],
+      "materialNames": [
+        "mat_scooter_atlas_body",
+        "mat_scooter_dark_trim",
+        "mat_topbox_epe_foil",
+        "mat_scooter_seat_vinyl",
+        "mat_scooter_tire_rubber",
+        "mat_scooter_chrome_metal",
+        "mat_scooter_dash_lcd",
+        "mat_scooter_mirror_rtt_L",
+        "mat_scooter_mirror_rtt_R",
+        "mat_scooter_windscreen_glass",
+        "mat_scooter_led_taillight"
+      ],
+      "maxTrianglesCap": 14500,
+      "maxBytesCap": 1887436,
+      "embeddedAtlas": true,
+      "requiredNodesVerified": [
+        "scooter_root",
+        "scooter_lean_pivot",
+        "scooter_fork_steer_pivot",
+        "handlebar_grip_L",
+        "handlebar_grip_R",
+        "brake_lever_L",
+        "brake_lever_R",
+        "dash_lcd_screen",
+        "mirror_rtt_L",
+        "mirror_rtt_R",
+        "windscreen_rain_mesh",
+        "rear_rack_pivot",
+        "topbox_body",
+        "topbox_lid_hinge",
+        "topbox_latch"
+      ]
+    },
+    "m16_rockfall_control_kit.glb": {
+      "triangleCount": 1886,
+      "vertexCount": 2370,
+      "byteSize": 100580,
+      "sha256": "6e8d9fafacab9f936794040b9afcd9bf1e44ce4a0fbf41ed9445feffb2c678ce",
+      "aabbMin": [
+        -0.638,
+        -0.53,
+        -0.99
+      ],
+      "aabbMax": [
+        0.638,
+        3.062,
+        1.24
+      ],
+      "nodeNames": [
+        "rockfall_control_kit_root",
+        "signal_trailer_root",
+        "signal_head_pivot",
+        "led_red_mesh",
+        "led_green_mesh",
+        "countdown_digit_mesh",
+        "jersey_barrier_01",
+        "tw_cone_01",
+        "tripod_warning_board"
+      ],
+      "materialNames": [
+        "mat_trailer_galvanized_steel",
+        "mat_trailer_safety_yellow",
+        "mat_signal_black_housing",
+        "mat_solar_pv_panel",
+        "mat_kit_rubber_black",
+        "mat_signal_led_red",
+        "mat_signal_led_green",
+        "mat_signal_countdown_matrix",
+        "mat_jersey_weathered_concrete",
+        "mat_tw_cone_orange",
+        "mat_retroreflective_white",
+        "mat_tripod_warning_board_face"
+      ],
+      "maxTrianglesCap": 4800,
+      "maxBytesCap": 734003,
+      "requiredNodesVerified": [
+        "signal_head_pivot",
+        "led_red_mesh",
+        "led_green_mesh",
+        "countdown_digit_mesh",
+        "jersey_barrier_01",
+        "tw_cone_01",
+        "tripod_warning_board"
+      ]
+    }
+  }
+}
